@@ -83,6 +83,13 @@ func (o *StagedConfigOperations) beginChange(ctx context.Context, stagedID strin
 }
 
 func beginStagedConfigWrite(serverID string) (*datawrite.Lease, error) {
+	// TryShared rejects only an empty ID and reports that as a plain error, so
+	// mapping every failure to 409 would present an unusable request as
+	// publication contention. Reject an empty or whitespace ID as a client error
+	// first, leaving real contention (ErrExclusiveHeld) as the retryable 409.
+	if strings.TrimSpace(serverID) == "" {
+		return nil, stagedError(http.StatusBadRequest, "server data write requires a server ID")
+	}
 	write, err := datawrite.TryShared(serverID)
 	if err != nil {
 		return nil, stagedError(http.StatusConflict, err.Error())
