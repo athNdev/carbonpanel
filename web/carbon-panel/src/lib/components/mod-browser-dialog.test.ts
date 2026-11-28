@@ -46,7 +46,8 @@ test('install names the selected root file so a dependency-only response is not 
 	);
 	assert.ok(
 		store.includes('const rootInstalled = isInstalled(options.rootFileName);') &&
-			store.includes('const installedName = (fileName: string): string =>') &&
+			store.includes('const installedName = (fileName:') &&
+			store.includes('installedFiles.has(base)') &&
 			store.includes('isInstalled(item.file_name)'),
 		'the store must compare the root and every item by installed basename'
 	);
