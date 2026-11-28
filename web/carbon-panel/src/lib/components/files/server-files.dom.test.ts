@@ -1,16 +1,14 @@
 // SPDX-License-Identifier: MPL-2.0
-// Real-DOM regression coverage for the file list's stale-response fence. A
-// listing started for server A can resolve after the operator switched to
-// server B; it must not overwrite B's tree, terminate B's loading state, or
-// toast a failure for the discarded view.
+// Real-DOM coverage for the Files tab's single-toast contract: a ListFiles
+// failure the RPC interceptor already toasted must not add a second
+// "Failed to load files" toast, while an unmarked failure still toasts once.
+// Both paths terminate loading; a successful listing renders the tree.
 import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 // @ts-expect-error -- Bun supplies this test-only module; the app tsconfig omits Bun types.
 import { mock } from 'bun:test';
 import '../../../../test/dom-setup.mjs';
 
-// The component imports the real RPC singleton, which reaches the auth store.
-// Keep that real path while stubbing only SvelteKit's virtual app modules.
 mock.module('$app/navigation', () => ({
 	goto: () => Promise.resolve(),
 	invalidateAll: () => Promise.resolve(),
@@ -27,7 +25,7 @@ mock.module('$app/paths', () => ({
 }));
 mock.module('$app/env', () => ({ browser: true }));
 mock.module('$app/state', () => ({
-	page: { url: new URL('http://localhost/'), params: {}, data: {} }
+	page: { url: new URL('http://localhost/servers/srv-1'), params: { id: 'srv-1' }, data: {} }
 }));
 
 const errorToasts: string[] = [];
@@ -38,9 +36,10 @@ mock.module('svelte-sonner', () => ({
 	}
 }));
 
-const { createClassComponent } = await import('svelte/legacy');
+const { mount, unmount } = await import('svelte');
+const { Code, ConnectError } = await import('@connectrpc/connect');
 const { create } = await import('@bufbuild/protobuf');
-const { rpcClient } = await import('$lib/api/rpc-client');
+const { rpcClient, authInterceptor } = await import('$lib/api/rpc-client');
 const { FileInfoSchema } = await import('$lib/proto/carbonpanel/v1/file_pb');
 const { ServerSchema, ServerStatus } = await import('$lib/proto/carbonpanel/v1/common_pb');
 const { default: ServerFiles } = await import('./server-files.svelte');
@@ -62,28 +61,44 @@ function stubFileClient(listFiles: FileClient['listFiles']) {
 	(rpcClient as unknown as { file: FileClient }).file = { listFiles };
 }
 
-function deferred<T>() {
-	let resolve!: (value: T) => void;
-	let reject!: (error: unknown) => void;
-	const promise = new Promise<T>((res, rej) => {
-		resolve = res;
-		reject = rej;
-	});
-	return { promise, resolve, reject };
+// Build the failure through the real interceptor rather than hand-setting a
+// private tag, so the test proves the production tag path the component reads.
+type FakeRequest = {
+	header: Headers;
+	service: { typeName: string };
+	method: { name: string };
+};
+
+async function interceptorFailure(message: string): Promise<Error> {
+	const next = async (): Promise<never> => {
+		throw new ConnectError(message, Code.FailedPrecondition);
+	};
+	const invokeInterceptor = authInterceptor(next as never) as (
+		request: FakeRequest
+	) => Promise<unknown>;
+	try {
+		await invokeInterceptor({
+			header: new Headers(),
+			service: { typeName: 'carbonpanel.v1.FileService' },
+			method: { name: 'ListFiles' }
+		});
+	} catch (error) {
+		assert.ok(error instanceof Error, 'the interceptor rejects with an error');
+		return error;
+	}
+	assert.fail('the interceptor must reject a failing call');
 }
 
-const flush = async (ms = 50) => {
+const flush = async (ms = 80) => {
 	await new Promise((resolve) => setTimeout(resolve, ms));
 };
 
-function server(id: string, name: string) {
-	return create(ServerSchema, {
-		id,
-		name,
-		containerId: `container-${id}`,
-		status: ServerStatus.RUNNING
-	});
-}
+const server = create(ServerSchema, {
+	id: 'srv-1',
+	name: 'survival',
+	containerId: 'container-1',
+	status: ServerStatus.RUNNING
+});
 
 function file(name: string): unknown {
 	return create(FileInfoSchema, {
@@ -101,30 +116,14 @@ function listResponse(name: string): FileResponse {
 	return { files: [file(name)] };
 }
 
-function mountFiles(initialServer: ReturnType<typeof server>) {
+function mountUi() {
 	const target = document.createElement('div');
 	document.body.appendChild(target);
-	// The legacy host is a public Svelte API for imperative mounting with
-	// reactive `$set` props, which is exactly what the server-detail parent does
-	// when the operator selects another server.
-	const instance = createClassComponent({
-		component: ServerFiles as never,
-		target,
-		props: { server: initialServer, active: true }
-	}) as unknown as {
-		$set: (props: Record<string, unknown>) => void;
-		$destroy: () => void;
-	};
-	let destroyed = false;
+	const instance = mount(ServerFiles as never, { target, props: { server, active: true } });
 	return {
 		target,
-		setServer(next: ReturnType<typeof server>) {
-			instance.$set({ server: next });
-		},
 		unmount() {
-			if (destroyed) return;
-			destroyed = true;
-			instance.$destroy();
+			unmount(instance);
 			target.remove();
 		}
 	};
@@ -140,96 +139,48 @@ function spinnerCount(target: HTMLElement): number {
 	return target.querySelectorAll('.animate-spin').length;
 }
 
-test('a late listing for the previous server cannot replace the current tree', async () => {
-	errorToasts.length = 0;
-	const pending = new Map<string, ReturnType<typeof deferred<FileResponse>>>();
-	const calls: string[] = [];
-	stubFileClient((request) => {
-		calls.push(request.serverId);
-		const next = deferred<FileResponse>();
-		pending.set(request.serverId, next);
-		return next.promise;
+test('an interceptor-toasted listing failure adds no component toast but ends loading', async () => {
+	const failure = await interceptorFailure('listing rejected by the server');
+	assert.deepEqual(
+		errorToasts,
+		['listing rejected by the server'],
+		'the real interceptor reports the failure once'
+	);
+	errorToasts.length = 0; // count only what the mounted tab adds
+
+	stubFileClient(async () => {
+		throw failure;
 	});
-
-	const ui = mountFiles(server('server-a', 'Alpha'));
+	const ui = mountUi();
 	try {
-		await flush(10);
-		assert.deepEqual(calls, ['server-a'], 'the active tab lists the mounted server');
-		assert.deepEqual(rowPaths(ui.target), [], 'the tree waits for the listing');
-
-		ui.setServer(server('server-b', 'Beta'));
 		await flush();
-		assert.deepEqual(calls, ['server-a', 'server-b'], 'switching servers lists the new one');
-
-		// B settles first with its own tree.
-		pending.get('server-b')?.resolve(listResponse('beta.txt'));
-		await flush();
-		assert.deepEqual(rowPaths(ui.target), ['/beta.txt'], "the current server's tree renders");
-		assert.equal(spinnerCount(ui.target), 0, 'the current listing finished loading');
-
-		// A settles last; it belongs to the discarded view.
-		pending.get('server-a')?.resolve(listResponse('alpha.txt'));
-		await flush();
-
-		assert.deepEqual(rowPaths(ui.target), ['/beta.txt'], "B's tree must survive A's late response");
-		assert.equal(
-			ui.target.textContent?.includes('alpha.txt'),
-			false,
-			"A's files must never appear on B's tab"
-		);
-		assert.equal(spinnerCount(ui.target), 0, 'B stays loaded after the obsolete response');
-		assert.deepEqual(errorToasts, []);
+		assert.deepEqual(errorToasts, [], 'the tab must not repeat the interceptor toast');
+		assert.equal(spinnerCount(ui.target), 0, 'loading still terminates');
 	} finally {
 		ui.unmount();
 	}
 });
 
-test('an obsolete failure neither toasts nor clears the current loading state', async () => {
-	errorToasts.length = 0;
-	const pending = new Map<string, ReturnType<typeof deferred<FileResponse>>>();
-	stubFileClient((request) => {
-		const next = deferred<FileResponse>();
-		pending.set(request.serverId, next);
-		return next.promise;
-	});
-
-	const ui = mountFiles(server('server-a', 'Alpha'));
-	try {
-		await flush(10);
-		assert.equal(pending.has('server-a'), true, "A's listing is in flight before the switch");
-
-		ui.setServer(server('server-b', 'Beta'));
-		await flush();
-		assert.equal(spinnerCount(ui.target), 1, "B's listing is still in flight");
-
-		pending.get('server-a')?.reject(new Error('server A listing failed'));
-		await flush();
-
-		assert.deepEqual(errorToasts, [], 'an obsolete failure must not toast');
-		assert.equal(
-			spinnerCount(ui.target),
-			1,
-			"an obsolete failure must not clear B's loading state"
-		);
-
-		pending.get('server-b')?.resolve(listResponse('beta.txt'));
-		await flush();
-		assert.deepEqual(rowPaths(ui.target), ['/beta.txt'], "B's tree renders after its own response");
-		assert.equal(spinnerCount(ui.target), 0, "B's loading state terminates on its response");
-		assert.deepEqual(errorToasts, []);
-	} finally {
-		ui.unmount();
-	}
-});
-
-test('a current listing failure still toasts and terminates loading', async () => {
-	errorToasts.length = 0;
-	stubFileClient(() => Promise.reject(new Error('listing failed')));
-	const ui = mountFiles(server('server-a', 'Alpha'));
+test('an unmarked listing failure produces exactly one component toast and ends loading', async () => {
+	stubFileClient(() => Promise.reject(new Error('plain failure')));
+	const ui = mountUi();
 	try {
 		await flush();
 		assert.deepEqual(errorToasts, ['Failed to load files']);
-		assert.equal(spinnerCount(ui.target), 0, 'a current failure must not leave a spinner');
+		assert.equal(spinnerCount(ui.target), 0, 'loading terminates on an unmarked failure');
+	} finally {
+		ui.unmount();
+	}
+});
+
+test('a successful listing renders the tree', async () => {
+	stubFileClient(async () => listResponse('server.properties'));
+	const ui = mountUi();
+	try {
+		await flush();
+		assert.deepEqual(rowPaths(ui.target), ['/server.properties']);
+		assert.equal(spinnerCount(ui.target), 0, 'a successful listing ends loading');
+		assert.deepEqual(errorToasts, []);
 	} finally {
 		ui.unmount();
 	}

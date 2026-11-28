@@ -32,7 +32,7 @@ one at https://mozilla.org/MPL/2.0/.
 		RefreshCw,
 		Search
 	} from '@lucide/svelte';
-	import { rpcClient, silentCallOptions } from '$lib/api/rpc-client';
+	import { rpcClient, silentCallOptions, wasRpcErrorToasted } from '$lib/api/rpc-client';
 	import { triggerStreamDownload } from '$lib/api/stream-download';
 	import { toast } from 'svelte-sonner';
 	import { CarbonConfirm } from '$lib/components/carbon';
@@ -224,9 +224,12 @@ one at https://mozilla.org/MPL/2.0/.
 			});
 			if (!isCurrent()) return;
 			files = response.files;
-		} catch {
-			// An obsolete request must not toast or clear the current view.
-			if (isCurrent()) toast.error('Failed to load files');
+		} catch (error) {
+			// An obsolete request must not toast or clear the current view, and the
+			// interceptor may already have surfaced this failure.
+			if (isCurrent() && !wasRpcErrorToasted(error)) {
+				toast.error('Failed to load files');
+			}
 		} finally {
 			if (isCurrent()) loading = false;
 		}
