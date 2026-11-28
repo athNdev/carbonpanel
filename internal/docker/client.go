@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"net"
 	"net/http"
@@ -2081,6 +2082,29 @@ func (c *Client) GetContainerStats(ctx context.Context, containerID string) (*Co
 	}, nil
 }
 
+// demuxExecStream copies the multiplexed output of a hijacked exec attach
+// stream into out. The copy runs in its own goroutine so a stream that stalls
+// after the exec has been created cannot pin the caller: cancellation closes
+// the attach connection through closeStream, which unblocks the pending read,
+// then waits for the copy to finish before returning ctx.Err(). A nil result
+// means the stream reached EOF; the caller still inspects the exit code.
+func demuxExecStream(ctx context.Context, src io.Reader, closeStream func(), out io.Writer) error {
+	copied := make(chan error, 1)
+	go func() {
+		_, err := stdcopy.StdCopy(out, out, src)
+		copied <- err
+	}()
+
+	select {
+	case err := <-copied:
+		return err
+	case <-ctx.Done():
+		closeStream()
+		<-copied
+		return ctx.Err()
+	}
+}
+
 // Runs shell command, script, or executable inside the container and returns the output
 func (c *Client) Exec(ctx context.Context, containerID string, execCmd []string) (string, error) {
 	// Create exec configuration
@@ -2103,12 +2127,19 @@ func (c *Client) Exec(ctx context.Context, containerID string, execCmd []string)
 	if err != nil {
 		return "", fmt.Errorf("failed to attach to exec: %w", err)
 	}
-	defer attachResp.Close()
+	// The deferred close and the cancellation path in demuxExecStream share
+	// this guard so the hijacked connection is never closed twice.
+	var closeAttachOnce sync.Once
+	closeAttach := func() {
+		closeAttachOnce.Do(attachResp.Close)
+	}
+	defer closeAttach()
 
-	// Read output using stdcopy to demultiplex the stream
+	// Read output using stdcopy to demultiplex the stream. A stalled attach
+	// stream is released on context cancellation instead of leaking the exec
+	// connection past the caller's deadline.
 	var outputBuf bytes.Buffer
-	_, err = stdcopy.StdCopy(&outputBuf, &outputBuf, attachResp.Reader)
-	if err != nil {
+	if err := demuxExecStream(ctx, attachResp.Reader, closeAttach, &outputBuf); err != nil {
 		return "", fmt.Errorf("failed to read exec output: %w", err)
 	}
 
