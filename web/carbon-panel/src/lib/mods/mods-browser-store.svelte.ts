@@ -455,14 +455,21 @@ export function createModsBrowserStore(ports: ModsBrowserPorts) {
 				const installedFiles = new Set(response.installed);
 				// The server reports installed files by the base name of the trimmed
 				// request name (`filepath.Base(strings.TrimSpace(...))`), so an item
-				// or the selected version's name may be padded or path-bearing and
+				// or the selected version's name may be padded or slash-separated and
 				// still match. The raw name stays in the failure message.
-				const installedName = (fileName: string): string => {
-					const trimmed = fileName.trim();
-					return trimmed.split(/[\\/]/).pop() || trimmed;
+				const installedName = (fileName: string | undefined): string => {
+					const trimmed = (fileName ?? '').trim();
+					// The server applies filepath.Base on Unix: only '/' separates
+					// segments, trailing slashes are dropped and a backslash is an
+					// ordinary filename character.
+					const segments = trimmed.split('/').filter((segment) => segment !== '');
+					if (segments.length === 0) return trimmed === '' ? '' : '/';
+					return segments[segments.length - 1];
 				};
-				const isInstalled = (fileName: string): boolean =>
-					installedFiles.has(installedName(fileName));
+				const isInstalled = (fileName: string | undefined): boolean => {
+					const base = installedName(fileName);
+					return base !== '' && installedFiles.has(base);
+				};
 				const rootInstalled = isInstalled(options.rootFileName);
 				const succeeded = response.success && rootInstalled;
 				// The server names each failed item inside its error strings

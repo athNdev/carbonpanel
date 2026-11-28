@@ -84,6 +84,20 @@ async function openWithResults(): Promise<Store> {
 	return store;
 }
 
+async function installSingleFile(fileName: string | undefined, installed: string[]) {
+	const store = makeStore({
+		install: async () => ({ success: true, installed, errors: [], message: 'ok' })
+	});
+	store.setTarget(serverTarget);
+	await store.submitSearch();
+	const response = await store.installServerItems({
+		items: [{ name: 'Root', file_name: fileName as string, download_url: 'u' }],
+		root: { platform: 'modrinth', id: 'root', title: 'Root', version: '1', depCount: 0 },
+		rootFileName: fileName as string
+	});
+	return { store, response };
+}
+
 describe('mods browser store — catalog region', () => {
 	test('a search round-trips through the ports and clears the error state', async () => {
 		const store = await openWithResults();
@@ -314,6 +328,42 @@ describe('mods browser store — install region', () => {
 			[['Root', 'green']],
 			'the padded/path-bearing root row must use the same basename match'
 		);
+	});
+
+	test('a slash-separated name compares by the Unix basename', async () => {
+		const { store, response } = await installSingleFile('foo/bar.jar', ['bar.jar']);
+		assert.equal(response.success, true, 'the last slash segment is the installed file');
+		assert.equal(store.installOutcomes[0].tone, 'green');
+	});
+
+	test('a trailing slash is stripped like filepath.Base', async () => {
+		const { store, response } = await installSingleFile('bar.jar/', ['bar.jar']);
+		assert.equal(response.success, true, 'the server drops the trailing separator');
+		assert.equal(store.installOutcomes[0].tone, 'green');
+	});
+
+	test('a backslash is a filename character, not a path separator', async () => {
+		const different = await installSingleFile('mods\\bar.jar', ['bar.jar']);
+		assert.equal(
+			different.response.success,
+			false,
+			'Unix would install the literal backslash name, so a bare bar.jar must not match'
+		);
+		assert.equal(different.store.installOutcomes[0].tone, 'red');
+
+		const exact = await installSingleFile('mods\\bar.jar', ['mods\\bar.jar']);
+		assert.equal(exact.response.success, true, 'the literal backslash name is the basename');
+		assert.equal(exact.store.installOutcomes[0].tone, 'green');
+	});
+
+	test('an empty or undefined name never matches an installed entry', async () => {
+		const empty = await installSingleFile('', ['']);
+		assert.equal(empty.response.success, false, 'an empty basename is not installed');
+		assert.equal(empty.store.installOutcomes[0].tone, 'red');
+
+		const missing = await installSingleFile(undefined, ['']);
+		assert.equal(missing.response.success, false, 'a missing name must not throw or match');
+		assert.equal(missing.store.installOutcomes[0].tone, 'red');
 	});
 
 	test('the root mod is recorded when only a dependency failed', async () => {
