@@ -545,7 +545,9 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 </script>
 
 <DialogPrimitive.Root bind:open>
-	<DialogContent class="flex max-h-[90vh] !max-w-4xl flex-col overflow-hidden p-4 sm:p-6">
+	<DialogContent
+		class="flex max-h-[90vh] !max-w-4xl flex-col overflow-x-hidden overflow-y-auto p-4 sm:overflow-hidden sm:p-6"
+	>
 		<DialogHeader>
 			<div class="flex items-center justify-between">
 				<div class="flex items-center gap-3">
@@ -772,7 +774,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 			<!-- Search Results / Mod List -->
 			<div
-				class="mt-4 max-h-[500px] min-h-[280px] flex-1 space-y-3 overflow-y-auto pr-1 sm:min-h-[360px]"
+				class="mt-4 max-h-[500px] min-h-[280px] flex-1 space-y-3 overflow-y-auto pr-1 max-sm:max-h-none max-sm:min-h-0 max-sm:flex-none max-sm:overflow-visible sm:min-h-[360px]"
 			>
 				{#if searchError}
 					<div
@@ -814,7 +816,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		{:else}
 			<!-- Mod Versions & Install View -->
 			<div
-				class="mt-4 max-h-[500px] min-h-[280px] flex-1 space-y-4 overflow-y-auto pr-1 sm:min-h-[360px]"
+				class="mt-4 max-h-[500px] min-h-[280px] flex-1 space-y-4 overflow-y-auto pr-1 max-sm:max-h-none max-sm:min-h-0 max-sm:flex-none max-sm:overflow-visible sm:min-h-[360px]"
 			>
 				<div class="space-y-2 rounded-none border bg-muted/20 p-4">
 					<div class="flex items-center justify-between">

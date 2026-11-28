@@ -129,6 +129,35 @@ test('session summary lists mods added this session above the results', () => {
 	);
 });
 
+test('narrow dialogs expose one scroll region so every install outcome stays reachable', () => {
+	// At 360px the install outcome block sits above the results region. The
+	// dialog content itself scrolls at phone widths while the results region
+	// keeps its constrained desktop scroller only from `sm` up, so the outcome
+	// rows are not clipped below an unreachable nested scroller.
+	const dialogContent = content.match(/<DialogContent\s+class="([^"]+)"/)?.[1] ?? '';
+	assert.match(dialogContent, /overflow-y-auto/, 'the dialog content must scroll at narrow widths');
+	assert.match(
+		dialogContent,
+		/sm:overflow-hidden/,
+		'desktop keeps the constrained card layout with a single results scroller'
+	);
+
+	const resultsRegions = [...content.matchAll(/class="([^"]*max-h-\[500px\][^"]*)"/g)].map(
+		(match) => match[1]
+	);
+	assert.equal(resultsRegions.length, 2, 'catalog and detail views each own a results region');
+	for (const region of resultsRegions) {
+		assert.match(region, /max-sm:max-h-none/, 'the results region grows to content on a phone');
+		assert.match(region, /max-sm:min-h-0/, 'the results region must not hold a fixed floor');
+		assert.match(region, /max-sm:flex-none/, 'the results region must not shrink away its content');
+		assert.match(
+			region,
+			/max-sm:overflow-visible/,
+			'the results region must not become a second scroll trap on a phone'
+		);
+	}
+});
+
 test('result cards use the Carbon green tag for installed state', () => {
 	// The badge vocabulary moved to the shared result card used by every
 	// mods surface.
