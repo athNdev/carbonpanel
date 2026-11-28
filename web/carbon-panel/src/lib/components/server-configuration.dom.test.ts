@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // Real-DOM coverage for the server configuration staging window. An older
-// getUpdateBatch read may resolve after the operator saves; it must not
-// overwrite the window they just stored.
+// getUpdateBatch read may resolve after the operator saves, or after the panel
+// has switched to another server; it must not overwrite the window shown.
 import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 // @ts-expect-error -- Bun supplies this test-only module; the app tsconfig omits Bun types.
@@ -32,6 +32,7 @@ mock.module('svelte-sonner', () => ({
 }));
 
 const { mount, unmount } = await import('svelte');
+const { createClassComponent } = await import('svelte/legacy');
 const { create } = await import('@bufbuild/protobuf');
 const { rpcClient } = await import('$lib/api/rpc-client');
 const { ServerSchema, ServerStatus } = await import('$lib/proto/carbonpanel/v1/common_pb');
@@ -66,6 +67,12 @@ const flush = async (ms = 60) => {
 const server = create(ServerSchema, {
 	id: 'srv-1',
 	name: 'survival',
+	status: ServerStatus.STOPPED
+});
+
+const otherServer = create(ServerSchema, {
+	id: 'srv-2',
+	name: 'creative',
 	status: ServerStatus.STOPPED
 });
 
@@ -178,5 +185,78 @@ test('a late staging-window read cannot overwrite the window the operator just s
 		);
 	} finally {
 		cleanup();
+	}
+});
+
+test('a batch read held for one server cannot paint another server after the prop changes', async () => {
+	const calls: Array<{ serverId: string; pending: Deferred<ReturnType<typeof batch>> }> = [];
+	const bUnix = Math.floor(new Date(2026, 11, 1, 10, 0, 0).getTime() / 1000);
+	const aUnix = bUnix + 7 * 24 * 60 * 60;
+	const configClient = {
+		getServerConfig: async () => ({ categories: config('value') }),
+		getUpdateBatch: (request: { serverId: string }) => {
+			const pending = deferred<ReturnType<typeof batch>>();
+			calls.push({ serverId: request.serverId, pending });
+			return pending.promise;
+		},
+		updateServerConfig: async () => ({ categories: config('saved') })
+	};
+	(rpcClient as unknown as { config: typeof configClient }).config = configClient;
+
+	const target = document.createElement('div');
+	document.body.appendChild(target);
+	const ui = createClassComponent({
+		component: ServerConfiguration as never,
+		target,
+		props: { server }
+	});
+
+	try {
+		await flush();
+		const heldA = calls.filter((call) => call.serverId === server.id);
+		assert.ok(heldA.length >= 1, 'server A reads its open batch');
+
+		// The route drops the server while the next one loads. No batch read
+		// starts without a server, so A's read is still the newest generation
+		// when it settles.
+		ui.$set({ server: undefined });
+		await flush();
+		heldA[heldA.length - 1].pending.resolve(batch(ConfigApplyWindow.AT_TIME, BigInt(aUnix)));
+		await flush();
+
+		// The panel now mounts server B, whose own read is still in flight.
+		ui.$set({ server: otherServer });
+		await flush();
+		assert.ok(
+			calls.some((call) => call.serverId === otherServer.id),
+			'server B reads its own open batch'
+		);
+
+		const leaked = target.querySelector('input[type="datetime-local"]') as HTMLInputElement | null;
+		assert.notEqual(
+			leaked?.value,
+			localValue(aUnix),
+			"server A's staging window must not paint server B"
+		);
+
+		const heldB = calls.find((call) => call.serverId === otherServer.id);
+		assert.ok(heldB, 'server B read is captured');
+		heldB.pending.resolve(batch(ConfigApplyWindow.AT_TIME, BigInt(bUnix)));
+		await flush();
+
+		const applyAt = target.querySelector('input[type="datetime-local"]') as HTMLInputElement | null;
+		assert.ok(applyAt, 'server B renders the staging window after its own read settles');
+		assert.equal(applyAt.value, localValue(bUnix), 'server B shows its own staging window');
+		assert.notEqual(
+			applyAt.value,
+			localValue(aUnix),
+			"server A's staging window never reaches server B"
+		);
+	} finally {
+		// Settle anything still held so no read outlives the mounted component.
+		for (const call of calls) call.pending.resolve(batch(ConfigApplyWindow.NEXT_RESTART, 0n));
+		await flush(0);
+		ui.$destroy();
+		target.remove();
 	}
 });

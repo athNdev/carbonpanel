@@ -198,14 +198,16 @@ one at https://mozilla.org/MPL/2.0/.
 	});
 
 	// A save starts a fresh batch read. An older read that resolves later must
-	// not replace the window the operator just stored.
+	// not replace the window the operator just stored, and a read started for a
+	// previous server must not paint into the current server's panel.
 	let batchRead = 0;
 	async function loadBatch() {
 		if (!server) return;
+		const requestedId = server.id;
 		const generation = ++batchRead;
 		try {
-			const batch = await rpcClient.config.getUpdateBatch({ serverId: server.id });
-			if (generation !== batchRead) return;
+			const batch = await rpcClient.config.getUpdateBatch({ serverId: requestedId });
+			if (generation !== batchRead || server?.id !== requestedId) return;
 			batchOpen = batch.open;
 			batchItems = batch.items ?? [];
 			if (batch.window === ConfigApplyWindow.AT_TIME) applyWindow = 'time';
@@ -218,7 +220,7 @@ one at https://mozilla.org/MPL/2.0/.
 				applyAtLocal = `${when.getFullYear()}-${pad(when.getMonth() + 1)}-${pad(when.getDate())}T${pad(when.getHours())}:${pad(when.getMinutes())}`;
 			}
 		} catch (error) {
-			if (generation !== batchRead) return;
+			if (generation !== batchRead || server?.id !== requestedId) return;
 			console.error(error);
 		}
 	}
