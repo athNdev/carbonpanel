@@ -54,6 +54,11 @@ func TestSharedWritersCoexistAndRefuseAnExclusiveClaimUntilTheyFinish(t *testing
 	select {
 	case err := <-acquireErr:
 		t.Fatalf("exclusive claim failed early: %v", err)
+	case lease := <-acquired:
+		// A second shared writer still holds the path, so ownership here means
+		// the gate admitted the exclusive claim before the drain completed.
+		lease.Release()
+		t.Fatal("exclusive claim was acquired while a shared writer still held the path")
 	case <-time.After(20 * time.Millisecond):
 	}
 
