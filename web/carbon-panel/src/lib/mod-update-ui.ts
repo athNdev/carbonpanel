@@ -115,11 +115,11 @@ export interface UpdateSelectionPrune {
 
 // Reconcile a selection with a fresh listing. Only a check supplies previews;
 // a plain reload must not read their absence as "every candidate changed". With
-// previews, a still-available row whose identity changed is cleared, a row that
-// is merely no longer available is retained (it cannot stage until a later
-// check offers the reviewed candidate again), and a vanished row is dropped
-// silently. Without previews only vanished rows are dropped and the recorded
-// fingerprints are kept for the next check.
+// previews, a still-available row whose identity changed is reported as changed
+// so the operator is told to review it again, while a row that is no longer
+// available is cleared silently because the check summary already explains why.
+// A vanished row is dropped silently. Without previews only vanished rows are
+// dropped and the recorded fingerprints are kept for the next check.
 export function pruneUpdateSelections(
 	mods: ModLike[],
 	selectedIds: string[],
@@ -138,13 +138,12 @@ export function pruneUpdateSelections(
 			missing.push(id);
 			continue;
 		}
-		if (
-			previewsSupplied &&
-			mod.updatePreview?.state === 'available' &&
-			updateCandidateFingerprint(mod.updatePreview) !== recorded
-		) {
-			changed.push(id);
-			continue;
+		if (previewsSupplied) {
+			if (mod.updatePreview?.state !== 'available') continue;
+			if (updateCandidateFingerprint(mod.updatePreview) !== recorded) {
+				changed.push(id);
+				continue;
+			}
 		}
 		kept.push(id);
 		fingerprints[id] = recorded;

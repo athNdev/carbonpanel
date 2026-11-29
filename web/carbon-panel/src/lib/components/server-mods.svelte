@@ -337,8 +337,8 @@ one at https://mozilla.org/MPL/2.0/.
 	// A refresh can replace or withdraw the candidate an operator selected. Drop
 	// only what the refresh proves stale, so a provider outage cannot discard
 	// intent: a plain reload has no previews and only drops deleted rows, a check
-	// clears a changed available candidate, and a row that is merely no longer
-	// available stays selected but unstageable until the reviewed one returns.
+	// clears a changed available candidate and reports it, and a row that is no
+	// longer available is cleared silently because the check summary explains it.
 	$effect(() => {
 		const prune = pruneUpdateSelections(
 			mods,
@@ -346,7 +346,7 @@ one at https://mozilla.org/MPL/2.0/.
 			selectedUpdateFingerprints,
 			previewsSupplied
 		);
-		if (prune.changed.length === 0 && prune.missing.length === 0) return;
+		if (prune.kept.length === selectedUpdates.length) return;
 		selectedUpdates = prune.kept;
 		selectedUpdateFingerprints = prune.fingerprints;
 		if (prune.changed.length > 0) {

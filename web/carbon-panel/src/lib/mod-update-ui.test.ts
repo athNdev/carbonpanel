@@ -101,13 +101,18 @@ test('a row leaving the available state invalidates the selection', () => {
 	);
 });
 
-test('a retained non-available selection is not stageable until the reviewed candidate returns', () => {
+test('a same-fingerprint non-available row is excluded by both staging helpers', () => {
 	const fingerprint = updateCandidateFingerprint(available.updatePreview);
 	const fingerprints = { 'mod-1': fingerprint };
 	const unavailable = withPreview({ state: 'unavailable' });
+	assert.equal(
+		updateCandidateFingerprint(unavailable.updatePreview),
+		fingerprint,
+		'only the state guard can keep this row out'
+	);
 	assert.deepEqual(currentUpdateSelectionIds([unavailable], ['mod-1'], fingerprints), []);
 	assert.deepEqual(buildUpdateSelections([unavailable], ['mod-1'], fingerprints), []);
-	// A provider recovery that offers the same candidate revalidates the intent.
+	// The same recorded identity still stages while the row is available.
 	assert.deepEqual(currentUpdateSelectionIds([available], ['mod-1'], fingerprints), ['mod-1']);
 	assert.deepEqual(buildUpdateSelections([available], ['mod-1'], fingerprints), [
 		{
@@ -175,7 +180,7 @@ test('the candidate fingerprint distinguishes version, digest and filename', () 
 	assert.equal(updateCandidateFingerprint(null), '');
 });
 
-test('pruning clears only a changed available candidate and keeps the rest selected', () => {
+test('pruning clears a changed available candidate with a notice and drops withdrawn rows quietly', () => {
 	const fingerprint = updateCandidateFingerprint(available.updatePreview);
 	const unchanged: ModLike = { ...available, id: 'mod-1' };
 	const changed: ModLike = {
@@ -184,8 +189,8 @@ test('pruning clears only a changed available candidate and keeps the rest selec
 		fileName: 'changed.jar'
 	};
 	// A withdrawn row can carry a different installed file and candidate too.
-	// Only the availability guard keeps it out of `changed`, so it must stay
-	// selected with the fingerprint recorded at review time.
+	// It is cleared silently; only availability plus an identity change is a
+	// reviewed-candidate change worth a notice.
 	const withdrawn: ModLike = {
 		...withPreview({
 			state: 'unavailable',
@@ -203,13 +208,13 @@ test('pruning clears only a changed available candidate and keeps the rest selec
 		{ 'mod-1': fingerprint, 'mod-2': fingerprint, 'mod-3': fingerprint },
 		true
 	);
-	assert.deepEqual(prune.kept, ['mod-1', 'mod-3']);
+	assert.deepEqual(prune.kept, ['mod-1']);
 	assert.deepEqual(prune.changed, ['mod-2']);
 	assert.deepEqual(prune.missing, []);
-	assert.deepEqual(prune.fingerprints, { 'mod-1': fingerprint, 'mod-3': fingerprint });
+	assert.deepEqual(prune.fingerprints, { 'mod-1': fingerprint });
 });
 
-test('a check that withdraws availability retains the reviewed selection quietly', () => {
+test('a check that withdraws availability clears the reviewed selection silently', () => {
 	const fingerprint = updateCandidateFingerprint(available.updatePreview);
 	const prune = pruneUpdateSelections(
 		[withPreview({ state: 'unavailable' })],
@@ -217,16 +222,16 @@ test('a check that withdraws availability retains the reviewed selection quietly
 		{ 'mod-1': fingerprint },
 		true
 	);
-	assert.deepEqual(prune.kept, ['mod-1']);
+	assert.deepEqual(prune.kept, []);
 	assert.deepEqual(prune.changed, []);
 	assert.deepEqual(prune.missing, []);
-	assert.deepEqual(prune.fingerprints, { 'mod-1': fingerprint });
+	assert.deepEqual(prune.fingerprints, {});
 });
 
-test('a withdrawn row with a different identity is retained quietly and stays unstageable', () => {
-	// The availability guard, not identity equality, is what keeps this row out
-	// of `changed`: every field the fingerprint covers has moved, yet the row is
-	// no longer offered, so the review is retained rather than blamed.
+test('a withdrawn row with a different identity clears silently without a notice', () => {
+	// Every field the fingerprint covers has moved, yet the row is no longer
+	// offered. The check summary explains the withdrawal, so this must not be
+	// reported as "the release changed".
 	const fingerprint = updateCandidateFingerprint(available.updatePreview);
 	const withdrawn = withPreview({
 		state: 'unavailable',
@@ -236,15 +241,14 @@ test('a withdrawn row with a different identity is retained quietly and stays un
 		candidateFilename: 'mod-4.jar'
 	});
 	assert.notEqual(updateCandidateFingerprint(withdrawn.updatePreview), fingerprint);
-	const fingerprints = { 'mod-1': fingerprint };
-	const prune = pruneUpdateSelections([withdrawn], ['mod-1'], fingerprints, true);
-	assert.deepEqual(prune.kept, ['mod-1']);
+	const prune = pruneUpdateSelections([withdrawn], ['mod-1'], { 'mod-1': fingerprint }, true);
+	assert.deepEqual(prune.kept, []);
 	assert.deepEqual(prune.changed, []);
 	assert.deepEqual(prune.missing, []);
-	assert.deepEqual(prune.fingerprints, { 'mod-1': fingerprint });
-	// Retained intent must not reach the staging request.
-	assert.deepEqual(currentUpdateSelectionIds([withdrawn], ['mod-1'], fingerprints), []);
-	assert.deepEqual(buildUpdateSelections([withdrawn], ['mod-1'], fingerprints), []);
+	assert.deepEqual(prune.fingerprints, {});
+	// Even if stale ids were passed on, staging stays empty.
+	assert.deepEqual(currentUpdateSelectionIds([withdrawn], ['mod-1'], { 'mod-1': fingerprint }), []);
+	assert.deepEqual(buildUpdateSelections([withdrawn], ['mod-1'], { 'mod-1': fingerprint }), []);
 });
 
 test('a reload without previews keeps reviewed candidates and drops only deleted mods', () => {
