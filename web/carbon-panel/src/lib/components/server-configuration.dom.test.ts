@@ -97,8 +97,18 @@ function config(value: string) {
 	];
 }
 
-function batch(window: number, applyAtUnix: bigint) {
-	return { open: true, window, applyAtUnix, idleMinutes: 0, items: [] };
+function batch(window: number, applyAtUnix: bigint, idleMinutes = 0) {
+	return { open: true, window, applyAtUnix, idleMinutes, items: [] };
+}
+
+function closedBatch() {
+	return {
+		open: false,
+		window: ConfigApplyWindow.UNSPECIFIED,
+		applyAtUnix: 0n,
+		idleMinutes: 0,
+		items: []
+	};
 }
 
 // The component renders the UTC value as a local datetime input; mirror its
@@ -255,6 +265,185 @@ test('a batch read held for one server cannot paint another server after the pro
 	} finally {
 		// Settle anything still held so no read outlives the mounted component.
 		for (const call of calls) call.pending.resolve(batch(ConfigApplyWindow.NEXT_RESTART, 0n));
+		await flush(0);
+		ui.$destroy();
+		target.remove();
+	}
+});
+
+test('a window applied for the previous server is cleared before the next read settles', async () => {
+	const calls: Array<{ serverId: string; pending: Deferred<ReturnType<typeof batch>> }> = [];
+	const aUnix = Math.floor(new Date(2026, 11, 1, 10, 0, 0).getTime() / 1000);
+	const configClient = {
+		getServerConfig: async () => ({ categories: config('value') }),
+		getUpdateBatch: (request: { serverId: string }) => {
+			const pending = deferred<ReturnType<typeof batch>>();
+			calls.push({ serverId: request.serverId, pending });
+			return pending.promise;
+		},
+		updateServerConfig: async () => ({ categories: config('saved') })
+	};
+	(rpcClient as unknown as { config: typeof configClient }).config = configClient;
+
+	const target = document.createElement('div');
+	document.body.appendChild(target);
+	const ui = createClassComponent({
+		component: ServerConfiguration as never,
+		target,
+		props: { server }
+	});
+
+	const pendingFor = (serverId: string) =>
+		calls.filter((call) => call.serverId === serverId).at(-1);
+
+	try {
+		await flush();
+		const heldA = pendingFor(server.id);
+		assert.ok(heldA, 'server A reads its open batch');
+
+		// Resolve A's read while A is displayed so its window is really applied.
+		heldA.pending.resolve(batch(ConfigApplyWindow.AT_TIME, BigInt(aUnix), 45));
+		await flush();
+		const shownOnA = target.querySelector(
+			'input[type="datetime-local"]'
+		) as HTMLInputElement | null;
+		assert.ok(shownOnA, 'server A renders its own staging window');
+		assert.equal(shownOnA.value, localValue(aUnix), "server A's applied window is shown on A");
+
+		// Switch to B while B's read is still in flight.
+		ui.$set({ server: otherServer });
+		await flush();
+		const heldB = pendingFor(otherServer.id);
+		assert.ok(heldB, 'server B reads its own open batch');
+
+		const defaultChoice = target.querySelector(
+			'input[type="radio"][value="next"]'
+		) as HTMLInputElement | null;
+		assert.ok(defaultChoice?.checked, 'server B starts from the default window');
+		assert.equal(
+			target.querySelector('input[type="datetime-local"]'),
+			null,
+			"server A's timestamp control is not carried into server B"
+		);
+		const discardWhilePending = Array.from(target.querySelectorAll('button')).find(
+			(button) => button.textContent?.trim() === 'Discard batch'
+		);
+		assert.equal(
+			discardWhilePending,
+			undefined,
+			"server A's open batch is not carried into server B"
+		);
+
+		// A's timestamp and idle minutes must not be offered as B's window either.
+		(target.querySelector('input[type="radio"][value="time"]') as HTMLInputElement).click();
+		await flush(10);
+		assert.equal(
+			(target.querySelector('input[type="datetime-local"]') as HTMLInputElement).value,
+			'',
+			"server A's timestamp is not offered on server B"
+		);
+		(target.querySelector('input[type="radio"][value="idle"]') as HTMLInputElement).click();
+		await flush(10);
+		assert.equal(
+			(target.querySelector('input[type="number"]') as HTMLInputElement).value,
+			'15',
+			"server A's idle minutes are not offered on server B"
+		);
+		(target.querySelector('input[type="radio"][value="next"]') as HTMLInputElement).click();
+		await flush(10);
+
+		// B has no open batch: the default window must survive the closed read.
+		heldB.pending.resolve(closedBatch());
+		await flush();
+		const settledChoice = target.querySelector(
+			'input[type="radio"][value="next"]'
+		) as HTMLInputElement | null;
+		assert.ok(settledChoice?.checked, 'server B stays on the default window after a closed batch');
+		assert.equal(
+			target.querySelector('input[type="datetime-local"]'),
+			null,
+			"server B's closed batch leaves no timestamp control"
+		);
+	} finally {
+		for (const call of calls) call.pending.resolve(closedBatch());
+		await flush(0);
+		ui.$destroy();
+		target.remove();
+	}
+});
+
+test('a closed batch read clears the window an earlier read reported', async () => {
+	const calls: Deferred<ReturnType<typeof batch>>[] = [];
+	const tUnix = Math.floor(new Date(2026, 11, 1, 10, 0, 0).getTime() / 1000);
+	const configClient = {
+		getServerConfig: async () => ({ categories: config('value') }),
+		getUpdateBatch: () => {
+			const pending = deferred<ReturnType<typeof batch>>();
+			calls.push(pending);
+			return pending.promise;
+		},
+		updateServerConfig: async () => ({ categories: config('saved') }),
+		discardUpdateBatch: async () => ({})
+	};
+	(rpcClient as unknown as { config: typeof configClient }).config = configClient;
+
+	const target = document.createElement('div');
+	document.body.appendChild(target);
+	const ui = createClassComponent({
+		component: ServerConfiguration as never,
+		target,
+		props: { server }
+	});
+
+	try {
+		await flush();
+		const applied = calls.at(-1);
+		assert.ok(applied, 'the panel reads the open batch');
+		applied.resolve(batch(ConfigApplyWindow.AT_TIME, BigInt(tUnix), 42));
+		await flush();
+		assert.equal(
+			(target.querySelector('input[type="datetime-local"]') as HTMLInputElement).value,
+			localValue(tUnix),
+			'the reported window is applied'
+		);
+
+		const discard = Array.from(target.querySelectorAll('button')).find(
+			(button) => button.textContent?.trim() === 'Discard batch'
+		) as HTMLButtonElement | undefined;
+		assert.ok(discard, 'the open batch can be discarded');
+		discard.click();
+		await flush();
+
+		const reread = calls.at(-1);
+		assert.ok(reread, 'discarding reads the batch back');
+		reread.resolve(closedBatch());
+		await flush();
+
+		const cleared = target.querySelector('input[type="datetime-local"]') as HTMLInputElement | null;
+		assert.equal(cleared, null, 'a closed batch removes the timestamp control');
+		const nextChoice = target.querySelector(
+			'input[type="radio"][value="next"]'
+		) as HTMLInputElement | null;
+		assert.ok(nextChoice?.checked, 'a closed batch restores the default window');
+
+		// The stale timestamp and idle minutes must not come back when the
+		// operator opens those controls after the closed read.
+		(target.querySelector('input[type="radio"][value="time"]') as HTMLInputElement).click();
+		await flush(10);
+		assert.equal(
+			(target.querySelector('input[type="datetime-local"]') as HTMLInputElement).value,
+			'',
+			'a closed batch clears the timestamp an earlier read reported'
+		);
+		(target.querySelector('input[type="radio"][value="idle"]') as HTMLInputElement).click();
+		await flush(10);
+		assert.equal(
+			(target.querySelector('input[type="number"]') as HTMLInputElement).value,
+			'15',
+			'a closed batch resets idle minutes to the default'
+		);
+	} finally {
+		for (const call of calls) call.resolve(closedBatch());
 		await flush(0);
 		ui.$destroy();
 		target.remove();
