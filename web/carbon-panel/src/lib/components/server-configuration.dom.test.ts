@@ -372,6 +372,80 @@ test('a window applied for the previous server is cleared before the next read s
 	}
 });
 
+test('a batch read held while the server is unloaded cannot paint the same server when it returns', async () => {
+	const calls: Array<{ serverId: string; pending: Deferred<ReturnType<typeof batch>> }> = [];
+	const aUnix = Math.floor(new Date(2026, 11, 1, 10, 0, 0).getTime() / 1000);
+	const configClient = {
+		getServerConfig: async () => ({ categories: config('value') }),
+		getUpdateBatch: (request: { serverId: string }) => {
+			const pending = deferred<ReturnType<typeof batch>>();
+			calls.push({ serverId: request.serverId, pending });
+			return pending.promise;
+		},
+		updateServerConfig: async () => ({ categories: config('saved') })
+	};
+	(rpcClient as unknown as { config: typeof configClient }).config = configClient;
+
+	const target = document.createElement('div');
+	document.body.appendChild(target);
+	const ui = createClassComponent({
+		component: ServerConfiguration as never,
+		target,
+		props: { server }
+	});
+
+	try {
+		await flush();
+		const heldA = calls.filter((call) => call.serverId === server.id);
+		assert.ok(heldA.length >= 1, 'server A reads its open batch');
+		const mountReads = heldA.length;
+
+		// The route drops the server while the same server reloads. No reset and
+		// no new read run, so the generation check alone cannot reject A's read.
+		ui.$set({ server: undefined });
+		await flush();
+		// Only the newest of A's mount reads passes the generation check.
+		for (const call of heldA) {
+			call.pending.resolve(batch(ConfigApplyWindow.AT_TIME, BigInt(aUnix), 45));
+		}
+		await flush();
+
+		// Back to the same server: the id is unchanged, so the server-change
+		// reset must not run and must not hide a leaked window either.
+		ui.$set({ server });
+		await flush();
+		assert.equal(
+			calls.filter((call) => call.serverId === server.id).length,
+			mountReads,
+			'returning to the same server starts no new batch read'
+		);
+
+		const applyAt = target.querySelector('input[type="datetime-local"]') as HTMLInputElement | null;
+		assert.equal(
+			applyAt,
+			null,
+			"server A's read, held while the server was unloaded, is not applied when A returns"
+		);
+		const defaultChoice = target.querySelector(
+			'input[type="radio"][value="next"]'
+		) as HTMLInputElement | null;
+		assert.ok(
+			defaultChoice?.checked,
+			'returning to the same server keeps the default next-restart window'
+		);
+		assert.notEqual(
+			(target.querySelector('input[type="datetime-local"]') as HTMLInputElement | null)?.value,
+			localValue(aUnix),
+			"server A's held timestamp is never offered as its window"
+		);
+	} finally {
+		for (const call of calls) call.pending.resolve(closedBatch());
+		await flush(0);
+		ui.$destroy();
+		target.remove();
+	}
+});
+
 test('a closed batch read clears the window an earlier read reported', async () => {
 	const calls: Deferred<ReturnType<typeof batch>>[] = [];
 	const tUnix = Math.floor(new Date(2026, 11, 1, 10, 0, 0).getTime() / 1000);
