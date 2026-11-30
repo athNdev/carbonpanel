@@ -613,12 +613,24 @@ def pages_baseline_artifact(identity, artifacts):
             "artifact_verified": True}, ""
 
 
+def _scalar_text(value):
+    """Normalize a usable metadata scalar, or None when the value is not one."""
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        return value
+    return None
+
+
 def pages_baseline_is_rollback(identity):
     """Whether the last successful deploy step restored prior bytes."""
     if not isinstance(identity, dict):
         return False
-    return (identity.get("deploy_step") in PAGES_ROLLBACK_DEPLOY_STEPS
-            or identity.get("artifact_name") in PAGES_ROLLBACK_ARTIFACT_NAMES)
+    deploy_step = identity.get("deploy_step")
+    artifact_name = identity.get("artifact_name")
+    return ((isinstance(deploy_step, str) and deploy_step in PAGES_ROLLBACK_DEPLOY_STEPS)
+            or (isinstance(artifact_name, str)
+                and artifact_name in PAGES_ROLLBACK_ARTIFACT_NAMES))
 
 
 def qualify_pages_baseline_provenance(identity, artifacts, live_bytes, read_artifact,
@@ -630,15 +642,26 @@ def qualify_pages_baseline_provenance(identity, artifacts, live_bytes, read_arti
     own deployment SHA is NOT a live-byte source; a SHA rebuild is refused even
     when it is offered. ``artifacts=None`` means no artifact listing is
     available (only the deployment SHA); an empty sequence means a listing was
-    observed with zero artifacts. ``read_artifact`` and ``same_bytes`` are
+    observed with zero artifacts, and any other artifact shape is treated as an
+    unavailable listing. ``live_bytes`` must be non-empty bytes; anything else is
+    refused rather than compared. ``read_artifact`` and ``same_bytes`` are
     injected so the decision is pure and testable without network access.
     ``rebuild_from_sha`` is accepted solely to prove it is never invoked.
     """
     same_bytes = same_bytes or (lambda left, right: left == right)
+    # A missing or non-sequence listing carries no artifact evidence; iterating
+    # a hostile scalar would raise instead of refusing.
+    if not isinstance(artifacts, (list, tuple)):
+        artifacts = None
     record = identity if isinstance(identity, dict) else {}
+    deploy_step = _scalar_text(record.get("deploy_step"))
+    artifact_name = _scalar_text(record.get("artifact_name"))
+    metadata_valid = deploy_step is not None and artifact_name is not None
+    record = {**record, "deploy_step": deploy_step or "",
+              "artifact_name": artifact_name or ""}
     rollback_shaped = pages_baseline_is_rollback(record)
-    live_hash = ("sha256:" + sha256_bytes(live_bytes)
-                 if isinstance(live_bytes, (bytes, bytearray)) else "")
+    live_available = isinstance(live_bytes, (bytes, bytearray)) and len(live_bytes) > 0
+    live_hash = "sha256:" + sha256_bytes(live_bytes) if live_available else ""
 
     def decision(accepted, reason, artifact=None, detail=""):
         artifact = artifact if isinstance(artifact, dict) else {}
@@ -647,9 +670,11 @@ def qualify_pages_baseline_provenance(identity, artifacts, live_bytes, read_arti
             "verified": accepted,
             "reason": reason,
             "baseline_source": "exact_artifact" if accepted else "",
+            # No SHA build occurs here, so an accepted forward deployment is
+            # sourced from its exact artifact; only a rollback restores prior bytes.
             "live_byte_source": (
                 "restored_prior_bytes" if accepted and rollback_shaped
-                else "deployment_sha_build" if accepted else ""),
+                else "deployment_artifact" if accepted else ""),
             "rollback_shaped": rollback_shaped,
             "deployment_id": str(record.get("deployment_id") or ""),
             "run_id": str(record.get("run_id") or ""),
@@ -669,18 +694,22 @@ def qualify_pages_baseline_provenance(identity, artifacts, live_bytes, read_arti
             "detail": detail,
         }
 
+    if not live_available:
+        return decision(False, "live_bytes_unavailable",
+                        detail="live bytes are missing, empty or not bytes")
+    if not metadata_valid:
+        return decision(False, "deployment_status_unknown",
+                        detail="deployment step or artifact name is not a string")
     if not isinstance(identity, dict) or identity.get("state") != "success":
         return decision(False, "deployment_status_unknown",
                         detail="deployment status is absent or not successful")
-    artifact_name = str(identity.get("artifact_name") or "")
     if not artifact_name:
-        deploy_step = identity.get("deploy_step")
         artifact_name = PAGES_DEPLOY_STEPS.get(deploy_step, "")
     if not artifact_name:
         return decision(False, "deployment_status_unknown",
                         detail="deployment step has no recognized artifact identity")
     # Normalize the resolved artifact name without mutating the caller's record.
-    record = {**identity, "artifact_name": artifact_name}
+    record = {**record, "artifact_name": artifact_name}
     listed = [item for item in artifacts or []
               if isinstance(item, dict)
               and item.get("name") == artifact_name
@@ -706,7 +735,7 @@ def qualify_pages_baseline_provenance(identity, artifacts, live_bytes, read_arti
             return decision(True, "exact_artifact_verified", artifact,
                             detail="exact retained artifact matches live bytes")
     if failures and len(failures) == len(available):
-        return decision(False, "exact_artifact_missing",
+        return decision(False, "exact_artifact_unreadable",
                         detail="the exact deployment artifact is unreadable: "
                                + "; ".join(failures))
     return decision(False, "exact_artifact_byte_mismatch",

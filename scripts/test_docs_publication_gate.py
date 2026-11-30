@@ -611,9 +611,69 @@ class PagesBaselineProvenanceTests(unittest.TestCase):
             lambda _artifact: self.LIVE)
         self.assertTrue(decision["accepted"])
         self.assertEqual(decision["reason"], "exact_artifact_verified")
-        self.assertEqual(decision["live_byte_source"], "deployment_sha_build")
+        self.assertEqual(decision["live_byte_source"], "deployment_artifact")
         self.assertFalse(decision["rollback_shaped"])
         self.assertEqual(decision["artifact_id"], artifact["id"])
+
+    def test_non_bytes_live_payload_is_refused(self):
+        for live in (None, '{"schema_version":3}', bytearray()):
+            with self.subTest(live=live):
+                decision = gate.qualify_pages_baseline_provenance(
+                    self.rollback_identity(), [self.artifact()], live,
+                    lambda _artifact, live=live: live)
+                self.assertFalse(decision["accepted"])
+                self.assertFalse(decision["verified"])
+                self.assertEqual(decision["reason"], "live_bytes_unavailable")
+                self.assertEqual(decision["live_hash"], "")
+                self.assertEqual(decision["live_byte_source"], "")
+
+    def test_valid_bytes_live_payload_is_accepted(self):
+        for live in (self.LIVE, bytearray(self.LIVE)):
+            with self.subTest(live=type(live).__name__):
+                decision = gate.qualify_pages_baseline_provenance(
+                    self.rollback_identity(), [self.artifact()], live,
+                    lambda _artifact, live=live: live)
+                self.assertTrue(decision["accepted"])
+                self.assertEqual(decision["reason"], "exact_artifact_verified")
+                self.assertEqual(decision["live_hash"],
+                                 "sha256:" + gate.sha256_bytes(live))
+
+    def test_odd_metadata_types_refuse_without_raising(self):
+        cases = (
+            ({**self.rollback_identity(),
+              "deploy_step": ["Deploy the exact prior docs bytes"]},
+             [self.artifact()], "deployment_status_unknown"),
+            ({**self.rollback_identity(),
+              "deploy_step": {"name": "Deploy the exact prior docs bytes"}},
+             [self.artifact()], "deployment_status_unknown"),
+            ({**self.identity(), "artifact_name": ["github-pages"]},
+             [self.artifact()], "deployment_status_unknown"),
+            ({**self.identity(), "artifact_name": {"name": "github-pages"}},
+             [self.artifact()], "deployment_status_unknown"),
+            (self.identity(), 5, "exact_artifact_missing"),
+            (self.identity(), True, "exact_artifact_missing"),
+            (self.rollback_identity(), 5, "rollback_source_unproven"),
+            (self.rollback_identity(), True, "rollback_source_unproven"),
+        )
+        for identity, artifacts, reason in cases:
+            with self.subTest(artifacts=artifacts, identity=identity):
+                decision = gate.qualify_pages_baseline_provenance(
+                    identity, artifacts, self.LIVE,
+                    lambda _artifact: self.LIVE)
+                self.assertFalse(decision["accepted"])
+                self.assertEqual(decision["reason"], reason)
+
+    def test_unreadable_exact_artifact_is_refused(self):
+        def read_artifact(_artifact):
+            raise OSError("artifact host unavailable")
+
+        decision = gate.qualify_pages_baseline_provenance(
+            self.rollback_identity(), [self.artifact()], self.LIVE,
+            read_artifact)
+        self.assertFalse(decision["accepted"])
+        self.assertEqual(decision["reason"], "exact_artifact_unreadable")
+        self.assertEqual(decision["live_byte_source"], "")
+        self.assertIn("artifact host unavailable", decision["detail"])
 
     def test_unknown_or_absent_deployment_status_is_refused(self):
         missing_state = self.identity()
