@@ -59,6 +59,14 @@ PAGES_DEPLOY_STEPS = {
     "Deploy the exact prior stable docs bytes": "github-pages-prior-stable",
 }
 PAGES_ARTIFACT_NAMES = tuple(dict.fromkeys(PAGES_DEPLOY_STEPS.values()))
+# A rollback deployment restores bytes produced by an earlier commit; its own
+# deployment SHA is only the SHA of the restoring run, never the live source.
+PAGES_ROLLBACK_ARTIFACT_NAMES = frozenset({
+    "github-pages-prior", "github-pages-prior-stable",
+})
+PAGES_ROLLBACK_DEPLOY_STEPS = frozenset(
+    name for name, artifact in PAGES_DEPLOY_STEPS.items()
+    if artifact in PAGES_ROLLBACK_ARTIFACT_NAMES)
 PAGES_ENVIRONMENT = "github-pages"
 LIVE_INDEX_URL = "https://carbonpanel.dev/version-index.json"
 DEPLOYMENT_STATES = frozenset({
@@ -603,6 +611,106 @@ def pages_baseline_artifact(identity, artifacts):
             "artifact_name": candidates[0].get("name", ""),
             "artifact_candidates": [str(item["id"]) for item in candidates],
             "artifact_verified": True}, ""
+
+
+def pages_baseline_is_rollback(identity):
+    """Whether the last successful deploy step restored prior bytes."""
+    if not isinstance(identity, dict):
+        return False
+    return (identity.get("deploy_step") in PAGES_ROLLBACK_DEPLOY_STEPS
+            or identity.get("artifact_name") in PAGES_ROLLBACK_ARTIFACT_NAMES)
+
+
+def qualify_pages_baseline_provenance(identity, artifacts, live_bytes, read_artifact,
+                                      same_bytes=None, rebuild_from_sha=None):
+    """Qualify the retained source of live Pages bytes before using it.
+
+    The only acceptable baseline is an exact retained artifact whose bytes equal
+    the live bytes. A rollback-shaped deployment restored prior bytes, so its
+    own deployment SHA is NOT a live-byte source; a SHA rebuild is refused even
+    when it is offered. ``artifacts=None`` means no artifact listing is
+    available (only the deployment SHA); an empty sequence means a listing was
+    observed with zero artifacts. ``read_artifact`` and ``same_bytes`` are
+    injected so the decision is pure and testable without network access.
+    ``rebuild_from_sha`` is accepted solely to prove it is never invoked.
+    """
+    same_bytes = same_bytes or (lambda left, right: left == right)
+    record = identity if isinstance(identity, dict) else {}
+    rollback_shaped = pages_baseline_is_rollback(record)
+    live_hash = ("sha256:" + sha256_bytes(live_bytes)
+                 if isinstance(live_bytes, (bytes, bytearray)) else "")
+
+    def decision(accepted, reason, artifact=None, detail=""):
+        artifact = artifact if isinstance(artifact, dict) else {}
+        return {
+            "accepted": accepted,
+            "verified": accepted,
+            "reason": reason,
+            "baseline_source": "exact_artifact" if accepted else "",
+            "live_byte_source": (
+                "restored_prior_bytes" if accepted and rollback_shaped
+                else "deployment_sha_build" if accepted else ""),
+            "rollback_shaped": rollback_shaped,
+            "deployment_id": str(record.get("deployment_id") or ""),
+            "run_id": str(record.get("run_id") or ""),
+            "job_id": str(record.get("job_id") or ""),
+            "sha": str(record.get("sha") or ""),
+            "deploy_step": str(record.get("deploy_step") or ""),
+            "artifact_name": str(record.get("artifact_name") or ""),
+            "artifact_id": str(artifact.get("id") or ""),
+            "artifact_candidates": [
+                str(item.get("id")) for item in artifacts or []
+                if isinstance(item, dict)
+                and item.get("id") not in (None, "")
+                and item.get("name") == record.get("artifact_name")],
+            "artifact_verified": accepted,
+            "sha_reconstruction_attempted": False,
+            "live_hash": live_hash,
+            "detail": detail,
+        }
+
+    if not isinstance(identity, dict) or identity.get("state") != "success":
+        return decision(False, "deployment_status_unknown",
+                        detail="deployment status is absent or not successful")
+    artifact_name = str(identity.get("artifact_name") or "")
+    if not artifact_name:
+        deploy_step = identity.get("deploy_step")
+        artifact_name = PAGES_DEPLOY_STEPS.get(deploy_step, "")
+    if not artifact_name:
+        return decision(False, "deployment_status_unknown",
+                        detail="deployment step has no recognized artifact identity")
+    # Normalize the resolved artifact name without mutating the caller's record.
+    record = {**identity, "artifact_name": artifact_name}
+    listed = [item for item in artifacts or []
+              if isinstance(item, dict)
+              and item.get("name") == artifact_name
+              and item.get("id") not in (None, "")]
+    if not listed:
+        if rollback_shaped and (artifacts is None or rebuild_from_sha is not None):
+            return decision(False, "rollback_source_unproven",
+                            detail="a rollback-restored deployment has no exact prior artifact")
+        return decision(False, "exact_artifact_missing",
+                        detail="the exact deployment artifact is not retained")
+    available = [item for item in listed if not item.get("expired")]
+    if not available:
+        return decision(False, "exact_artifact_expired",
+                        detail="every exact deployment artifact has expired")
+    failures = []
+    for artifact in available:
+        try:
+            observed = read_artifact(artifact)
+        except Exception as error:  # noqa: BLE001 - unavailable is a refusal
+            failures.append(str(error))
+            continue
+        if same_bytes(live_bytes, observed):
+            return decision(True, "exact_artifact_verified", artifact,
+                            detail="exact retained artifact matches live bytes")
+    if failures and len(failures) == len(available):
+        return decision(False, "exact_artifact_missing",
+                        detail="the exact deployment artifact is unreadable: "
+                               + "; ".join(failures))
+    return decision(False, "exact_artifact_byte_mismatch",
+                    detail="the exact deployment artifact differs from live bytes")
 
 
 def github_api(repository):
