@@ -18,8 +18,8 @@ a fatal `image_unpinned_strict` issue instead of a warning. Digest recording is
 unconditional and unchanged; strict mode only changes the severity of the
 moving-tag finding. Pinning an image reference satisfies the gate.
 
-Because the check lives in the shared runtime profile contract, Panel and the
-Cloud node agent evaluate the same rule. The default stays permissive because
+Because the check lives in the shared runtime profile contract, every caller
+evaluates the same rule. The default stays permissive because
 version selection in existing deployments relies on mutable tags; enabling the
 flag is an explicit operator choice with a visible failure at container create
 time rather than a silent image change.

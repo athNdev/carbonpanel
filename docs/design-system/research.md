@@ -16,9 +16,9 @@ system in Claude Design](https://support.claude.com/en/articles/14604397-set-up-
 [Get started with Claude Design](https://support.claude.com/en/articles/14604416-get-started-with-claude-design).
 
 Anthropic's setup guide specifically recommends `/design-sync` for an
-existing **React** component system. Carbon Panel and Carbon Cloud use Svelte,
-so this research does not establish that their components can be imported as
-live, editable components through that command. An [Anthropic issue
+existing **React** component system. Carbon Panel uses Svelte, so this
+research does not establish that its components can be imported as live,
+editable components through that command. An [Anthropic issue
 report](https://github.com/anthropics/claude-code/issues/71523) describes a
 React-only limitation in version 2.1.193; it is a user report, not evidence of
 the current behavior in every environment. No sync or authorization was
@@ -33,14 +33,10 @@ needs its own validation.
   utilities and reduced-motion handling. Its button primitive also embeds
   several literal color values, which will not automatically follow changed
   semantic tokens.
-- Cloud's `web/cloud-console/src/app.css` defines a separate set of semantic
-  colors; both its `:root` and `.dark` declarations currently use a dark
-  palette. `web/cloud-console/src/app.html` loads IBM Plex from Google Fonts.
-  Cloud has its own Svelte components, including button, table, field, modal
-  and shell.
-- Both use SvelteKit and Tailwind CSS 4. Their existing components and shipped
-  states are the baseline to document and evolve; the different implementations
-  should not be assumed to have identical behavior or accessibility.
+- The panel uses SvelteKit and Tailwind CSS 4. Its existing components and
+  shipped states are the baseline to document and evolve; the static specimens
+  on the design-system homepage should not be assumed to match their behavior
+  or accessibility.
 
 ## Accessibility and interaction references
 
@@ -70,6 +66,6 @@ aliases. It is a Design Tokens Community Group report, not a W3C standard.
 Token interchange is useful when there are real consumers for it; simply
 using a JSON file or CSS custom properties does not itself establish
 conformance to that format. For Carbon, the important design decision is an
-explicit source of truth, repeatable propagation to both repositories, and a
-way to detect drift. Component behavior, content guidance and accessibility
+explicit source of truth, repeatable propagation across the application and
+its generated assets, and a way to detect drift. Component behavior, content guidance and accessibility
 still need documentation and verification alongside token values.

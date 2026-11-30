@@ -14,8 +14,7 @@ sources:
   when the next navigation starts, and are skipped under `prefersReducedMotion()`
   (`prefers-reduced-motion` and `[data-carbon-motion='reduced']`). Svelte
   `transition:` helpers must use `motionDuration()` so they snap under reduced
-  motion. Animate color/opacity/transform only; do not `transition: all`. Cloud
-  visual verification of the same states is out of this repository.
+  motion. Animate color/opacity/transform only; do not `transition: all`.
 - Loading, empty and error states are part of the change, not follow-up work.
   Interactive components add DOM tests through their public props/events, and
   whole-page keyboard or reflow behavior is exercised by the owned-Chromium

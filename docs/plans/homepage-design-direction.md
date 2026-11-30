@@ -30,9 +30,8 @@ separate selling point.
 The OSS product is a self-hosted, single-tenant controller. Its Go daemon owns
 the API, console, scheduling, proxy and SQLite database, while Minecraft
 servers run in Docker containers on compatible local or remote nodes. The
-operator supplies infrastructure. Carbon Cloud's tenancy, purchasing and
-managed-service story belong to a different product. See the
-[product overview](../../knowledge/overview.md) and [README](../../README.md).
+operator supplies infrastructure. See the [product overview](../../knowledge/overview.md)
+and [README](../../README.md).
 
 The following audience priorities are design hypotheses derived from those
 capabilities, to be checked with users during the design review.
@@ -58,7 +57,7 @@ individual operator understanding their own servers.
 | Staged updates | Prepare compatible changes together and choose when they apply | Staging leaves the live tree untouched; applying to a running server includes a restart |
 | Idle modes | Choose how an empty server uses resources | Freeze retains memory; deep sleep releases JVM memory; wake can take time and depend on host/version/configuration |
 | Server operations | See state, inspect logs, manage files and configure backups | The interactive demo demonstrates UI with simulated operations; it does not establish runtime or recovery guarantees |
-| Node placement and routing | Run workloads on compatible machines under one controller | Do not imply automatic cloud purchasing, universal storage transport, controller HA or seamless migration |
+| Node placement and routing | Run workloads on compatible machines under one controller | Do not imply automatic infrastructure purchasing, universal storage transport, controller HA or seamless migration |
 
 The implementation basis includes the [Studio route](../../web/carbon-panel/src/routes/modpacks/studio/+page.svelte),
 [export handlers](../../internal/rpc/handlers/packwiz.go),
@@ -539,8 +538,8 @@ evidence. Keep release/beta context accurate. Avoid synthetic testimonials,
 unverified customer counts or recovery promises.
 
 Suggested FAQ topics: required infrastructure, supported server software,
-where world data lives, what sleep/wake changes, and whether a hosted account
-is needed. Link to exact documentation sections for the detail.
+where world data lives, what sleep/wake changes, and whether an account is
+needed. Link to exact documentation sections for the detail.
 
 ## Interaction and responsive design
 

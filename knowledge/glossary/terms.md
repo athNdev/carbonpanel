@@ -20,7 +20,7 @@ socket or a remote daemon.
 **Module** — a server-side content unit delivered into a server's runtime.
 
 **Proxy** — the TCP ingress that routes Minecraft handshakes to server
-containers. Not the managed Cloud control plane.
+containers. Not a multi-tenant control plane.
 
 **Blueprint** — a description of a server's desired configuration.
 
@@ -35,5 +35,4 @@ Recording it does not restart the server or write the live tree.
 
 # Boundary
 
-Carbon Cloud has additional terms (hosting instance, allocation, worker node).
-They live in the Cloud repository, not here.
+Terms for products outside this repository do not belong here.

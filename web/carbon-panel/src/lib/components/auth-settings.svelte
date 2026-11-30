@@ -80,15 +80,26 @@ one at https://mozilla.org/MPL/2.0/.
 
 	let canEdit = $derived($canUpdateSettings);
 
+	// Match the backend contract (internal/auth ErrSessionTimeoutMin): the
+	// server rejects timeouts below 300 seconds with InvalidArgument.
+	const sessionTimeoutMinSeconds = 300;
+	const sessionTimeoutMinHours = sessionTimeoutMinSeconds / 3600;
+
 	let parsedSessionHours = $derived.by(() => {
-		const text = sessionTimeoutText.trim();
+		// The number input binds a number (or null/undefined when cleared), so
+		// stringify before trimming; trimming a raw number throws.
+		const text = String(sessionTimeoutText ?? '').trim();
 		if (text === '') return null;
 		const hours = Number(text);
 		return Number.isFinite(hours) ? hours : null;
 	});
-	let sessionTimeoutError = $derived(
-		parsedSessionHours === null ? 'Enter the timeout in hours' : ''
-	);
+	let sessionTimeoutError = $derived.by(() => {
+		if (parsedSessionHours === null) return 'Enter the timeout in hours';
+		if (parsedSessionHours < sessionTimeoutMinHours) {
+			return 'Session timeout must be at least 5 minutes';
+		}
+		return '';
+	});
 
 	let hasChanges = $derived(
 		config != null &&
@@ -124,6 +135,10 @@ one at https://mozilla.org/MPL/2.0/.
 		if (!config) return;
 		if (parsedSessionHours === null) {
 			toast.error('Enter the timeout in hours');
+			return;
+		}
+		if (sessionTimeoutError !== '') {
+			toast.error(sessionTimeoutError);
 			return;
 		}
 		saving = true;

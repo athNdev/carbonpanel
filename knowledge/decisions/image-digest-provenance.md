@@ -39,7 +39,7 @@ require it. Inventing a digest for a tag would misreport identity.
 # Consequence
 
 Panel passes the operator flag through `ClientConfig.RequirePinnedImages` into
-`runtimeSpecFor`; the Cloud node agent uses the same shared contract. An
+`runtimeSpecFor`; other callers use the same shared contract. An
 operator enabling the flag must repin existing mutable-tag servers before their
 next container create. Digest recording itself never changes and worlds,
 backups and databases are untouched.

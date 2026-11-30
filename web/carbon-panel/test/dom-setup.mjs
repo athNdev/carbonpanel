@@ -107,5 +107,16 @@ Bun.plugin({
 			});
 			return { contents: js.code, loader: 'js' };
 		});
+		// Runes modules (.svelte.js) carry reactive state for stores the DOM tests
+		// mount; they need Svelte's module transform, not the component transform.
+		build.onLoad({ filter: /\.svelte\.js$/ }, async (args) => {
+			const source = readFileSync(args.path, 'utf8');
+			const { js } = compileModule(source, {
+				filename: args.path,
+				generate: 'client',
+				dev: true
+			});
+			return { contents: js.code, loader: 'js' };
+		});
 	}
 });

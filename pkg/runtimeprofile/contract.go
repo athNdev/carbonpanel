@@ -15,8 +15,8 @@ import (
 )
 
 // RunContract executes the shared runtime and storage fixture suite through
-// describe. Panel's container create path and Cloud's node agent both pass
-// their own describe function so the same cases cover both callers.
+// describe. Each caller passes its own describe function so the same cases
+// cover every implementation.
 func RunContract(t *testing.T, describe func(RuntimeSpec) RuntimeProfile) {
 	t.Helper()
 	for _, tc := range contractCases() {

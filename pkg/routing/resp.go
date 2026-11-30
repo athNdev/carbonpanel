@@ -37,8 +37,8 @@ type RouteInfo struct {
 	UpdatedAt   int64  `json:"updated_at"`
 }
 
-// ValkeyClient is the Valkey/Dragonfly KV and pub/sub surface Cloud and the
-// panel proxy share.
+// ValkeyClient is the Valkey/Dragonfly KV and pub/sub surface used by the
+// panel proxy.
 type ValkeyClient interface {
 	Ping(ctx context.Context) error
 	SetRoute(ctx context.Context, hostname string, route *RouteInfo) error
