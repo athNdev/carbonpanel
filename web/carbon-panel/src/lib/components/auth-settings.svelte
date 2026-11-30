@@ -83,7 +83,9 @@ one at https://mozilla.org/MPL/2.0/.
 	// Match the backend contract (internal/auth ErrSessionTimeoutMin): the
 	// server rejects timeouts below 300 seconds with InvalidArgument.
 	const sessionTimeoutMinSeconds = 300;
-	const sessionTimeoutMinHours = sessionTimeoutMinSeconds / 3600;
+	// Hours are shown to four decimals, so derive the minimum at the same
+	// precision; the 300-second boundary must satisfy the field's own min.
+	const sessionTimeoutMinHours = Math.round((sessionTimeoutMinSeconds / 3600) * 10000) / 10000;
 
 	let parsedSessionHours = $derived.by(() => {
 		// The number input binds a number (or null/undefined when cleared), so
@@ -95,7 +97,9 @@ one at https://mozilla.org/MPL/2.0/.
 	});
 	let sessionTimeoutError = $derived.by(() => {
 		if (parsedSessionHours === null) return 'Enter the timeout in hours';
-		if (parsedSessionHours < sessionTimeoutMinHours) {
+		// Compare the seconds that would be saved, so a displayed or typed
+		// value that rounds to the 300-second minimum is not rejected.
+		if (Math.round(parsedSessionHours * 3600) < sessionTimeoutMinSeconds) {
 			return 'Session timeout must be at least 5 minutes';
 		}
 		return '';
@@ -111,7 +115,9 @@ one at https://mozilla.org/MPL/2.0/.
 	);
 
 	function setSessionTimeoutFromSeconds(seconds: number) {
-		const hours = Math.round((seconds / 3600) * 100) / 100;
+		// Four decimals keep sub-hour server values round-tripping through the
+		// field (302s -> 0.0839h, 300s -> 0.0833h) while whole hours stay whole.
+		const hours = Math.round((seconds / 3600) * 10000) / 10000;
 		sessionTimeoutText = String(hours);
 	}
 
@@ -371,7 +377,7 @@ one at https://mozilla.org/MPL/2.0/.
 							<CarbonTextInput
 								id="session-timeout-hours"
 								type="number"
-								min={0.084}
+								min={sessionTimeoutMinHours}
 								step={0.5}
 								class="[&_input]:h-8 [&_input]:w-24 [&_input]:bg-background"
 								bind:value={sessionTimeoutText}

@@ -77,7 +77,12 @@ Object.assign(authClient, {
 	getAuthConfig: async () => authConfig,
 	updateAuthSettings: async (req: { sessionTimeout?: number }) => {
 		updateRequests.push(req);
-		return { config: authConfig };
+		return {
+			config: {
+				...authConfig,
+				sessionTimeout: req.sessionTimeout ?? authConfig.sessionTimeout
+			}
+		};
 	},
 	getAuthStatus: async () => ({
 		localAuthEnabled: false,
@@ -275,6 +280,119 @@ test('the five-minute boundary value still saves', async () => {
 			'0.084 hours must round to 302 seconds, above the 300-second minimum'
 		);
 	} finally {
+		ui.unmount();
+	}
+});
+
+test('a 302-second timeout loads without a range error or phantom change', async () => {
+	const previousTimeout = authConfig.sessionTimeout;
+	authConfig.sessionTimeout = 302;
+	errorToasts.length = 0;
+	updateRequests.length = 0;
+	const ui = mountUi();
+	try {
+		await flush();
+		const input = ui.target.querySelector<HTMLInputElement>('#session-timeout-hours');
+		assert.ok(input, 'the editable session timeout field must render for settings editors');
+		assert.equal(input.value, '0.0839', '302 seconds must render at four-decimal precision');
+		assert.ok(
+			Number(input.value) >= Number(input.min),
+			'the loaded value must satisfy the field min'
+		);
+		assert.equal(
+			ui.target.querySelector('#session-timeout-hours-desc'),
+			null,
+			'a server-accepted timeout must not show a range error'
+		);
+		assert.equal(input.getAttribute('aria-invalid'), null, 'the loaded field must not be invalid');
+		const save = Array.from(ui.target.querySelectorAll('button')).find((button) =>
+			button.textContent?.includes('Save Changes')
+		);
+		assert.ok(save, 'the save button must stay rendered');
+		assert.equal(save.disabled, true, 'an unchanged 302-second timeout must keep saving disabled');
+	} finally {
+		authConfig.sessionTimeout = previousTimeout;
+		ui.unmount();
+	}
+});
+
+test('the 300-second boundary loads without a range error or phantom change', async () => {
+	const previousTimeout = authConfig.sessionTimeout;
+	authConfig.sessionTimeout = 300;
+	errorToasts.length = 0;
+	updateRequests.length = 0;
+	const ui = mountUi();
+	try {
+		await flush();
+		const input = ui.target.querySelector<HTMLInputElement>('#session-timeout-hours');
+		assert.ok(input, 'the editable session timeout field must render for settings editors');
+		assert.equal(input.value, '0.0833', '300 seconds must render at four-decimal precision');
+		assert.ok(
+			Number(input.value) >= Number(input.min),
+			'the smallest accepted value must satisfy the field min'
+		);
+		assert.equal(
+			ui.target.querySelector('#session-timeout-hours-desc'),
+			null,
+			'the minimum accepted timeout must not show a range error'
+		);
+		assert.equal(input.getAttribute('aria-invalid'), null, 'the loaded field must not be invalid');
+		const save = Array.from(ui.target.querySelectorAll('button')).find((button) =>
+			button.textContent?.includes('Save Changes')
+		);
+		assert.ok(save, 'the save button must stay rendered');
+		assert.equal(save.disabled, true, 'an unchanged 300-second timeout must keep saving disabled');
+	} finally {
+		authConfig.sessionTimeout = previousTimeout;
+		ui.unmount();
+	}
+});
+
+test('saving 0.084 returns a 302-second config that round-trips cleanly', async () => {
+	const previousTimeout = authConfig.sessionTimeout;
+	authConfig.sessionTimeout = 86400;
+	errorToasts.length = 0;
+	updateRequests.length = 0;
+	const ui = mountUi();
+	try {
+		await flush();
+		const input = ui.target.querySelector<HTMLInputElement>('#session-timeout-hours');
+		assert.ok(input, 'the editable session timeout field must render for settings editors');
+		const save = Array.from(ui.target.querySelectorAll('button')).find((button) =>
+			button.textContent?.includes('Save Changes')
+		);
+		assert.ok(save, 'the save button must stay rendered');
+
+		input.value = '0.084';
+		input.dispatchEvent(new Event('input', { bubbles: true }));
+		await flush();
+		save.click();
+		await flush();
+
+		assert.equal(updateRequests.length, 1, 'the boundary value must send one update');
+		assert.equal(updateRequests[0].sessionTimeout, 302, '0.084 hours must save as 302 seconds');
+		assert.equal(
+			input.value,
+			'0.0839',
+			'the returned 302-second config must render at four-decimal precision'
+		);
+		assert.ok(
+			Number(input.value) >= Number(input.min),
+			'the saved value must satisfy the field min'
+		);
+		assert.equal(
+			ui.target.querySelector('#session-timeout-hours-desc'),
+			null,
+			'the saved value must not show a range error'
+		);
+		assert.equal(input.getAttribute('aria-invalid'), null, 'the saved field must not be invalid');
+		assert.equal(save.disabled, true, 'the saved value must not look like an unsaved change');
+
+		save.click();
+		await flush();
+		assert.equal(updateRequests.length, 1, 'a disabled save must not send another update');
+	} finally {
+		authConfig.sessionTimeout = previousTimeout;
 		ui.unmount();
 	}
 });
