@@ -1,8 +1,8 @@
 # Motion, transitions and elevation
 
-These definitions extend the shared Carbon design system. The canonical
-CSS token source is owned by Panel; Cloud consumes a content-pinned snapshot.
-The standalone [design-system homepage](index.html#motion) demonstrates the roles.
+These definitions extend the Carbon design system. The canonical CSS token
+source is owned by Panel. The standalone
+[design-system homepage](index.html#motion) demonstrates the roles.
 The keyframes and tokens are defined in the canonical CSS source. Test actual
 components before claiming that a product surface uses or conforms to them.
 
@@ -56,8 +56,8 @@ action to play an effect.
 Honor `prefers-reduced-motion: reduce` in every consuming surface, and the
 stored `data-carbon-motion` preference where the product keeps one. Replace
 transform, looping pulse, shimmer and route animation with a stable result;
-retain labels and non-motion state cues. The standalone homepage and both
-applications have reduced-motion rules, but individual legacy components still
+retain labels and non-motion state cues. The standalone homepage and the
+application have reduced-motion rules, but individual legacy components still
 need review. Test with the preference enabled and verify that tasks remain
 understandable and operable.
 
@@ -77,8 +77,8 @@ card. Check clipping and stacking contexts at narrow widths and zoom.
 
 ## Change and review
 
-Change the canonical tokens and document their meaning before propagating to
-Cloud. Check hover, focus, active, disabled, loading and reduced-motion states
-in both themes. Verify keyboard use, focus restoration for overlays and the
-actual adjacent colors. A matching token snapshot cannot prove that a legacy
-component consumes the tokens or that a screen is accessible.
+Change the canonical tokens and document their meaning. Check hover, focus,
+active, disabled, loading and reduced-motion states in both themes. Verify
+keyboard use, focus restoration for overlays and the actual adjacent colors.
+Using the tokens cannot prove that a legacy component consumes them or that a
+screen is accessible.

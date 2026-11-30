@@ -127,8 +127,3 @@ test('tab hover motion only animates color, not layout', () => {
 	assert.match(tab, /var\(--carbon-transition-color\)/);
 	assert.doesNotMatch(tab, /transition:\s*all/);
 });
-
-// Cloud visual verification of the same login, signup, route-change, and
-// sidebar interaction states lives in the Cloud console snapshot, which is
-// out of this repository. Do not treat that gap as missing OSS work.
-// test.todo('Cloud: login, signup, route change, and sidebar collapse match OSS gutters');
