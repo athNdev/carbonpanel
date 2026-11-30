@@ -29,7 +29,7 @@ The **homepage** in this plan is the public static site in
 [`landing/`](../../landing/index.html). The SvelteKit application and docs
 are in scope for brand replacement, not a wholesale redesign of their
 workflows. Preserve the project's self-hosted identity: the landing page must
-not imply that a hosted service or managed cloud is required.
+present the self-hosted installation as complete on its own.
 
 The logo files were added in a separate commit. The implementation updates the
 homepage and repository-owned brand surfaces; the baseline observations below

@@ -17,8 +17,8 @@
 
 Carbon Panel supports local accounts, roles, server-scoped permissions, API
 tokens, an audit log, and OIDC single sign-on (SSO). It is designed for
-self-hosted installations: there is no required Carbon Cloud account, and the
-operator controls the infrastructure, worlds, configuration, and database.
+self-hosted installations: no account is required, and the operator controls
+the infrastructure, worlds, configuration, and database.
 
 ## Important links
 

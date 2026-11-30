@@ -25,8 +25,8 @@ when the world directory is still owned by host uid 0 (`rootless_host_root_data`
 chown the data to the game user first. Daemon rootless mode is read from Engine
 `GET /info` during create preflight. The rules and their remedies live in `pkg/runtimeprofile`. Panel's
 `CreateContainer` path builds a `RuntimeSpec` after overrides and calls that
-package through `docker.DescribeRuntime` / `docker.PreflightRuntime`. Cloud
-imports the same package; it does not copy the checks. Supported and unsupported combinations
+package through `docker.DescribeRuntime` / `docker.PreflightRuntime`. Other
+callers import the same package; they do not copy the checks. Supported and unsupported combinations
 are encoded as a table against the same resolved request `CreateContainer`
 builds (`DescribeRuntime` / `PreflightRuntime`): root-then-drop versus an
 explicit non-root uid, a read-only root with and without the nsswitch skip,
