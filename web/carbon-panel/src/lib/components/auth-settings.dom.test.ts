@@ -201,3 +201,80 @@ test('typing a session timeout parses as hours instead of throwing', async () =>
 		ui.unmount();
 	}
 });
+
+test('an out-of-range session timeout is rejected before the RPC', async () => {
+	errorToasts.length = 0;
+	updateRequests.length = 0;
+	const pageErrors: unknown[] = [];
+	const onError = (event: ErrorEvent) => pageErrors.push(event.error ?? event.message);
+	window.addEventListener('error', onError);
+	const ui = mountUi();
+	try {
+		await flush();
+		const input = ui.target.querySelector<HTMLInputElement>('#session-timeout-hours');
+		assert.ok(input, 'the editable session timeout field must render for settings editors');
+		const save = Array.from(ui.target.querySelectorAll('button')).find((button) =>
+			button.textContent?.includes('Save Changes')
+		);
+		assert.ok(save, 'the save button must stay rendered');
+
+		for (const value of ['-5', '0.01']) {
+			input.value = value;
+			input.dispatchEvent(new Event('input', { bubbles: true }));
+			await flush();
+
+			assert.deepEqual(pageErrors, [], `${value} must not throw a page error`);
+			assert.equal(
+				ui.target.querySelector('#session-timeout-hours-desc')?.textContent?.trim(),
+				'Session timeout must be at least 5 minutes',
+				`${value} must show the minimum-timeout error`
+			);
+			assert.equal(input.getAttribute('aria-invalid'), 'true', 'the input must be marked invalid');
+			assert.equal(save.disabled, true, `${value} must keep saving disabled`);
+
+			save.click();
+			await flush();
+			assert.equal(updateRequests.length, 0, `${value} must not send updateAuthSettings`);
+		}
+	} finally {
+		window.removeEventListener('error', onError);
+		ui.unmount();
+	}
+});
+
+test('the five-minute boundary value still saves', async () => {
+	errorToasts.length = 0;
+	updateRequests.length = 0;
+	const ui = mountUi();
+	try {
+		await flush();
+		const input = ui.target.querySelector<HTMLInputElement>('#session-timeout-hours');
+		assert.ok(input, 'the editable session timeout field must render for settings editors');
+		const save = Array.from(ui.target.querySelectorAll('button')).find((button) =>
+			button.textContent?.includes('Save Changes')
+		);
+		assert.ok(save, 'the save button must stay rendered');
+
+		input.value = '0.084';
+		input.dispatchEvent(new Event('input', { bubbles: true }));
+		await flush();
+
+		assert.equal(
+			ui.target.querySelector('#session-timeout-hours-desc'),
+			null,
+			'the five-minute boundary must be accepted'
+		);
+		assert.equal(save.disabled, false, 'the five-minute boundary must allow saving');
+
+		save.click();
+		await flush();
+		assert.equal(updateRequests.length, 1, 'the boundary value must send one update');
+		assert.equal(
+			updateRequests[0].sessionTimeout,
+			302,
+			'0.084 hours must round to 302 seconds, above the 300-second minimum'
+		);
+	} finally {
+		ui.unmount();
+	}
+});
