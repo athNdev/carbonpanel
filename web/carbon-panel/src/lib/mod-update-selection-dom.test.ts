@@ -11,7 +11,19 @@ import { ModLoader, ServerSchema } from './proto/carbonpanel/v1/common_pb';
 import { InstalledModUpdateSchema, ModSchema, type Mod } from './proto/carbonpanel/v1/mod_pb';
 
 const { mock } = await import('bun:test' as string);
-mock.module('$app/navigation', () => ({ goto: async () => undefined }));
+// Bun's module mocks are process-wide, so a mock registered here is also what
+// later test files' mounted components link against. Every named export those
+// components import must exist or linking fails with a SyntaxError.
+mock.module('$app/navigation', () => ({
+	goto: async () => undefined,
+	invalidateAll: async () => undefined,
+	onNavigate: () => {},
+	beforeNavigate: () => {},
+	afterNavigate: () => {},
+	pushState: () => {},
+	replaceState: () => {},
+	preloadData: async () => undefined
+}));
 mock.module('$app/paths', () => ({
 	resolve: (path: string) => path,
 	asset: (path: string) => path

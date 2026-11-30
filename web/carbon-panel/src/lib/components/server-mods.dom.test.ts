@@ -45,9 +45,11 @@ mock.module('$lib/components/mod-browser-dialog.svelte', () => ({ default: () =>
 
 const { rpcClient } = await import('$lib/api/rpc-client');
 const originalModClient = rpcClient.mod;
+const originalTaskClient = { ...rpcClient.task };
 afterEach(() => {
 	errorToasts.length = 0;
 	(rpcClient as unknown as { mod: typeof originalModClient }).mod = originalModClient;
+	Object.assign(rpcClient.task, originalTaskClient);
 });
 const { ModSchema } = await import('$lib/proto/carbonpanel/v1/mod_pb');
 const { ModLoader, ServerSchema, ServerStatus } =
@@ -101,6 +103,13 @@ const server = create(ServerSchema, {
 });
 
 function mountUi() {
+	// The tab loads the per-server mod-update policy on mount. This test covers
+	// the mod call sites, so the policy seam answers "no policy configured"
+	// explicitly instead of letting the real client fail and add a policy toast.
+	Object.assign(rpcClient.task, {
+		listTasks: async () => ({ tasks: [] }),
+		listTaskExecutions: async () => ({ executions: [] })
+	});
 	const target = document.createElement('div');
 	document.body.appendChild(target);
 	const instance = mount(ServerMods as never, { target, props: { server, active: true } });
