@@ -72,16 +72,41 @@ from the template. A missing identity, a missing enforcer, a denied decision or
 an enforcer error, and a module or template that cannot be loaded, all fail
 closed before mutation.
 
-The gate is not yet universal. Recreation triggered by `UpdateModule` /
-staged-config and background dependency or reconcile provisioning still lack a
-caller check; those contexts carry no user identity, so covering them needs an
-explicit grant or consent model rather than the RPC permission check. A role
-holding `module_templates/update` plus `modules/restart` but not
-`servers/manage_docker_privileged` could therefore still reach those
-provisioning paths and obtain the allowlisted capabilities. The capability set
-remains bounded — `SYS_ADMIN`, `NET_ADMIN` and the Docker socket stay outside
-the allowlist — but this is a residual gap tracked for an OSS-369 follow-up,
-not closed by this ADR.
+The gate is not yet universal. `RestartModule` in
+`internal/rpc/services/module.go` is a residual path of its own: the RPC calls
+`Manager.RestartModule` without `requireModuleConfinementException`, and the
+manager (`internal/module/manager.go`) stops the module and then calls
+`startModule`, which clears a missing or stale stored container ID and
+provisions a new container from the template. `RecreateModule` and
+`RestartModule` both map to `modules/restart`
+(`internal/rbac/mapping.go`), so a role holding that action but not
+`servers/manage_docker_privileged` can still reach a recreate through
+`RestartModule` even though `RecreateModule` is now gated. The recreate
+`UpdateModule` performs after a direct, non-staged edit, and the staged-module
+recreate applied from `StartServer`/`RestartServer`, are also still ungated.
+`UpdateModule` maps to `modules/update`, not `module_templates/update`, so no
+template-update grant is involved.
+
+The missing caller check does not have a single identity story. The
+asynchronous `UpdateModule` recreate runs under `context.Background()`, and
+scheduler, dependency and reconcile paths that run in the background also lack
+a request identity; covering those needs an explicit grant or consent model
+rather than the RPC permission check. By contrast, the staged-module recreate
+reached from `StartServer`/`RestartServer` through `recreateStagedModule`, and
+caller-triggered dependency starts under the request context, do carry an
+identity but still do not re-check the profile. The
+`MODULE_EVENT_ACTION_START` hook in `internal/module/hooks.go` is another
+background provisioning path not covered by the lists above:
+`ensureModuleStarted` creates a container from the template
+when the stored container ID is empty, with no confinement gate. Whether that
+path is reachable depends on who can configure or trigger the hook and on the
+module having no container; it is not claimed here as an independent
+escalation.
+
+The capability set remains bounded — `SYS_ADMIN`, `NET_ADMIN` and the Docker
+socket stay outside the allowlist — but these are residual gaps tracked for an
+OSS-369 follow-up, not closed by this ADR. The OSS-369 epic is not complete
+while they remain, and the B-14 item remains external to this ADR.
 
 **Evidence.** Effective-config coverage lives in
 `internal/docker/module_confinement_test.go`.
@@ -101,7 +126,20 @@ profiles fall back to hardened and that the named profile is case-insensitive.
 `internal/rpc/services/module_security_profile_authz_test.go` calls
 `requireModuleSecurityException` directly over a five-case matrix (no
 identity, no enforcer, denied, enforcer error, granted); it exercises the
-helper, not the `CreateModule` conditional that decides when to call it.
+helper, not the entry-point conditional that decides when to call it. The
+entry-point tests in the same file cover the post-#762 claims:
+`TestStartModuleWithoutContainerRequiresHostExtensionPermission` and
+`TestStartModuleStaleContainerRequiresHostExtensionPermission` assert a
+`permission_denied` refusal before a container is provisioned or the stale
+stored ID is cleared, `TestRecreateModuleRequiresHostExtensionPermission`
+asserts the same before the existing container is removed, and
+`TestStartModuleStaleContainerHardenedProfileNeedsNoElevation` plus
+`TestStartModuleWithoutContainerHardenedProfileNeedsNoElevation` show a
+baseline module reaches the manager without the elevated grant. Limits: there
+is no `RestartModule` authorization test, and no test at the
+`StartModule`/`RecreateModule` entry points for a module or template that fails
+to load. The helper test covers the enforcer-error and granted cases; the
+entry-point tests cover no identity, no enforcer and denied.
 
 Scope note: this remains an in-process, effective-config contract. The Docker
 daemon still owns enforcement, and no live two-node or daemon-level
