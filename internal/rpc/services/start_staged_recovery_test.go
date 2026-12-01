@@ -259,7 +259,7 @@ func TestStartPreDispatchInterruptedNoContainerResumesStandardCreation(t *testin
 	stageMixedNextRestartRows(t, svc, server)
 
 	// The prepared snapshot and live writes exist; no dispatch intent does.
-	commit, err := staging.CommitNextRestartFiles(ctx, svc.store, server, nil)
+	commit, err := staging.CommitNextRestartFiles(ctx, svc.store, server, nil, nil)
 	require.NoError(t, err)
 	require.NotNil(t, commit)
 	_, err = commit.ApplyConfigs(ctx, svc.store)
@@ -326,7 +326,7 @@ func TestStartUnrelatedCanonicalDriftRefusesAcknowledgement(t *testing.T) {
 	})
 	stageMixedNextRestartRows(t, svc, server)
 
-	commit, err := staging.CommitNextRestartFiles(ctx, svc.store, server, nil)
+	commit, err := staging.CommitNextRestartFiles(ctx, svc.store, server, nil, nil)
 	require.NoError(t, err)
 	applied, err := commit.ApplyConfigs(ctx, svc.store)
 	require.NoError(t, err)

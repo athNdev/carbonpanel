@@ -35,7 +35,7 @@ func TestLegacyOnRestartBatchPublishesOnRestart(t *testing.T) {
 	require.NoError(t, store.DB().Model(&storage.ServerUpdateBatch{}).Where("id = ?", cfg.BatchID).
 		Update("window", string(storage.StagedApplyOnRestart)).Error)
 
-	commit, err := CommitNextRestartFiles(ctx, store, server, nil)
+	commit, err := CommitNextRestartFiles(ctx, store, server, nil, nil)
 	require.NoError(t, err)
 	require.NotNil(t, commit)
 	require.Equal(t, 1, commit.ConfigSnapshot(), "the legacy batch config must join the restart")
@@ -94,7 +94,7 @@ func TestLegacyUnbatchedRuntimeConfigBlocksReviewedPublication(t *testing.T) {
 				stageReviewedModRow(t, store, data, batchID, server, "candidate")
 			}
 
-			commit, err := CommitNextRestartFiles(ctx, store, server, nil)
+			commit, err := CommitNextRestartFiles(ctx, store, server, nil, nil)
 			require.ErrorIs(t, err, storage.ErrStagedModVersionChange)
 			require.Nil(t, commit)
 			body, err := os.ReadFile(live)

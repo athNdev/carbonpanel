@@ -38,7 +38,7 @@ func TestRestartPublicationCompensatesOnlyBeforeRuntimeMutation(t *testing.T) {
 			cfg, err := store.StageServerConfigUpdate(ctx, server.ID, map[string]any{"motd": "later"}, storage.UpdateWindowNextRestart, nil, 0)
 			require.NoError(t, err)
 			stageFile(t, store, data, cfg.BatchID, server.ID, "file.txt", "new")
-			commit, err := CommitNextRestartFiles(ctx, store, server, nil)
+			commit, err := CommitNextRestartFiles(ctx, store, server, nil, nil)
 			require.NoError(t, err)
 			t.Cleanup(commit.Finish)
 			applied, err := commit.ApplyConfigs(ctx, store)
@@ -81,7 +81,7 @@ func TestRestartPublicationCompensatesOnlyBeforeRuntimeMutation(t *testing.T) {
 				require.NoError(t, readErr)
 				require.Equal(t, "new", string(body))
 				if !tc.accepted {
-					retry, retryErr := CommitNextRestartFiles(ctx, store, server, nil)
+					retry, retryErr := CommitNextRestartFiles(ctx, store, server, nil, nil)
 					require.NoError(t, retryErr)
 					require.NotNil(t, retry)
 					require.True(t, retry.HasPriorRuntimeState(), "a prior attempt may have left a replacement")
@@ -142,7 +142,7 @@ func TestNextRestartConfigSnapshotIncludesOwnedAndLegacyRows(t *testing.T) {
 		ApplyMode: storage.StagedApplyIdle, IdleMinutes: 5, Status: storage.StagedStatusStaged,
 	}).Error)
 
-	commit, err := CommitNextRestartFiles(ctx, store, server, nil)
+	commit, err := CommitNextRestartFiles(ctx, store, server, nil, nil)
 	require.NoError(t, err)
 	t.Cleanup(commit.Finish)
 	require.Equal(t, 3, commit.ConfigSnapshot(), "owned batch plus legacy '' and NULL unbatched rows")
@@ -203,7 +203,7 @@ func TestNextRestartWithoutBatchAppliesOnlyLegacyConfig(t *testing.T) {
 		ApplyMode: storage.StagedApplyAtTime, ApplyAt: &now, Status: storage.StagedStatusStaged,
 	}).Error)
 
-	commit, err := CommitNextRestartFiles(ctx, store, server, nil)
+	commit, err := CommitNextRestartFiles(ctx, store, server, nil, nil)
 	require.NoError(t, err)
 	require.NotNil(t, commit, "legacy rows still need an owned snapshot")
 	t.Cleanup(commit.Finish)
@@ -237,7 +237,7 @@ func TestConfigOnlyNextRestartFinalizeDoesNotOpenFileStorage(t *testing.T) {
 	_, err := store.StageServerConfigUpdate(ctx, server.ID, map[string]any{"motd": "only"}, storage.UpdateWindowNextRestart, nil, 0)
 	require.NoError(t, err)
 
-	commit, err := CommitNextRestartFiles(ctx, store, server, nil)
+	commit, err := CommitNextRestartFiles(ctx, store, server, nil, nil)
 	require.NoError(t, err)
 	t.Cleanup(commit.Finish)
 	require.False(t, commit.HasContent())
@@ -260,7 +260,7 @@ func TestNextRestartCleanupFailureLeavesRetryableBatch(t *testing.T) {
 	require.NoError(t, store.SaveServerConfig(ctx, store.CreateDefaultServerConfig(server.ID)))
 	batch := openBatch(t, store, server.ID, storage.UpdateWindowNextRestart, nil, 0)
 	stageFile(t, store, data, batch, server.ID, "file.txt", "new")
-	commit, err := CommitNextRestartFiles(ctx, store, server, nil)
+	commit, err := CommitNextRestartFiles(ctx, store, server, nil, nil)
 	require.NoError(t, err)
 	t.Cleanup(commit.Finish)
 	// Make file recovery storage unreachable so cleanup has a real failure.
@@ -284,7 +284,7 @@ func TestNextRestartCleanupRetryAfterAppliedRowsClosesWithoutRepublish(t *testin
 	batch := openBatch(t, store, server.ID, storage.UpdateWindowNextRestart, nil, 0)
 	stageFile(t, store, data, batch, server.ID, "file.txt", "new")
 
-	commit, err := CommitNextRestartFiles(ctx, store, server, nil)
+	commit, err := CommitNextRestartFiles(ctx, store, server, nil, nil)
 	require.NoError(t, err)
 	require.True(t, commit.HasContent())
 	server.NodeID = "missing-node"
@@ -298,7 +298,7 @@ func TestNextRestartCleanupRetryAfterAppliedRowsClosesWithoutRepublish(t *testin
 	// published bytes.
 	require.FileExists(t, filepath.Join(data, "file.txt"))
 	server.NodeID = ""
-	retry, err := CommitNextRestartFiles(ctx, store, server, nil)
+	retry, err := CommitNextRestartFiles(ctx, store, server, nil, nil)
 	require.NoError(t, err)
 	require.NotNil(t, retry, "applied content keeps the next-restart finalize eligible")
 	require.True(t, retry.HasPriorRuntimeState())
@@ -337,7 +337,7 @@ func TestNextRestartPriorStateIncludesAppliedEvidenceBesideStagedRows(t *testing
 	require.NoError(t, err)
 	stageFile(t, store, data, cfg.BatchID, server.ID, "next.txt", "next")
 
-	commit, err := CommitNextRestartFiles(ctx, store, server, nil)
+	commit, err := CommitNextRestartFiles(ctx, store, server, nil, nil)
 	require.NoError(t, err)
 	t.Cleanup(commit.Finish)
 	require.True(t, commit.HasContent())
@@ -381,7 +381,7 @@ func TestRetainedNextRestartSealsAdmissionAndRetryResolvesSnapshot(t *testing.T)
 	stageFile(t, store, data, cfg.BatchID, server.ID, "already.txt", "already")
 	recovery := filepath.Join(data, ".carbon-panel", "undo", cfg.BatchID)
 
-	commit, err := CommitNextRestartFiles(ctx, store, server, nil)
+	commit, err := CommitNextRestartFiles(ctx, store, server, nil, nil)
 	require.NoError(t, err)
 	applied, err := commit.ApplyConfigs(ctx, store)
 	require.NoError(t, err)
@@ -425,7 +425,7 @@ func TestRetainedNextRestartSealsAdmissionAndRetryResolvesSnapshot(t *testing.T)
 	// Retry verifies the exact replacement identity recorded at creation. It
 	// owes the unverified runtime publication, then finalizes the retained
 	// cleanup and closes.
-	retry, err := CommitNextRestartFiles(ctx, store, server, nil)
+	retry, err := CommitNextRestartFiles(ctx, store, server, nil, nil)
 	require.NoError(t, err)
 	require.NotNil(t, retry)
 	require.True(t, retry.HasPriorRuntimeState())
@@ -459,7 +459,7 @@ func TestPersistedMixedNextRestartRowsResolveByDiscardThenRetry(t *testing.T) {
 	stageFile(t, store, data, cfg.BatchID, server.ID, "prior.txt", "prior")
 	recovery := filepath.Join(data, ".carbon-panel", "undo", cfg.BatchID)
 
-	commit, err := CommitNextRestartFiles(ctx, store, server, nil)
+	commit, err := CommitNextRestartFiles(ctx, store, server, nil, nil)
 	require.NoError(t, err)
 	applied, err := commit.ApplyConfigs(ctx, store)
 	require.NoError(t, err)
@@ -484,7 +484,7 @@ func TestPersistedMixedNextRestartRowsResolveByDiscardThenRetry(t *testing.T) {
 	require.NoError(t, err)
 
 	// A new commit must not overwrite or delete the retained recovery tree.
-	_, err = CommitNextRestartFiles(ctx, store, server, nil)
+	_, err = CommitNextRestartFiles(ctx, store, server, nil, nil)
 	require.ErrorContains(t, err, "discard the newly staged rows")
 	require.FileExists(t, filepath.Join(recovery, "000000.data"))
 	require.NoFileExists(t, filepath.Join(data, "mixed.txt"))
@@ -497,7 +497,7 @@ func TestPersistedMixedNextRestartRowsResolveByDiscardThenRetry(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, open, "applied content keeps the batch open")
 
-	retry, err := CommitNextRestartFiles(ctx, store, server, nil)
+	retry, err := CommitNextRestartFiles(ctx, store, server, nil, nil)
 	require.NoError(t, err)
 	require.NotNil(t, retry)
 	require.True(t, retry.NeedsIdentityVerification())
@@ -528,7 +528,10 @@ func TestNextRestartSelectsWindowAfterDataAdmission(t *testing.T) {
 		err    error
 	}
 	done := make(chan result, 1)
-	go func() { commit, err := CommitNextRestartFiles(ctx, store, server, nil); done <- result{commit, err} }()
+	go func() {
+		commit, err := CommitNextRestartFiles(ctx, store, server, nil, nil)
+		done <- result{commit, err}
+	}()
 	require.Eventually(t, func() bool {
 		probe, err := datawrite.TryShared(server.ID)
 		if err == nil {
@@ -557,7 +560,7 @@ func TestIdentityUnresolvedReplacementIsSealedNotAcknowledged(t *testing.T) {
 	require.NoError(t, err)
 	stageFile(t, store, data, cfg.BatchID, server.ID, "file.txt", "new")
 
-	commit, err := CommitNextRestartFiles(ctx, store, server, nil)
+	commit, err := CommitNextRestartFiles(ctx, store, server, nil, nil)
 	require.NoError(t, err)
 	applied, err := commit.ApplyConfigs(ctx, store)
 	require.NoError(t, err)
@@ -580,7 +583,7 @@ func TestIdentityUnresolvedReplacementIsSealedNotAcknowledged(t *testing.T) {
 
 	// The retry knows the exact replacement identity captured at creation. It
 	// verifies that identity; discovery alone would not be publication evidence.
-	retry, err := CommitNextRestartFiles(ctx, store, server, nil)
+	retry, err := CommitNextRestartFiles(ctx, store, server, nil, nil)
 	require.NoError(t, err)
 	require.NotNil(t, retry)
 	require.True(t, retry.NeedsIdentityVerification())
@@ -605,7 +608,7 @@ func TestNextRestartClaimsAdmissionBeforeLiveWritesAndReleasesOnCompensation(t *
 	require.NoError(t, err)
 	stageFile(t, store, data, cfg.BatchID, server.ID, "file.txt", "new")
 
-	commit, err := CommitNextRestartFiles(ctx, store, server, nil)
+	commit, err := CommitNextRestartFiles(ctx, store, server, nil, nil)
 	require.NoError(t, err)
 	// DB config staging does not take the in-process data lease; the durable
 	// claim in the batch transaction must refuse it.
@@ -639,7 +642,7 @@ func TestNextRestartEmptyBatchDoesNotKeepItsClaim(t *testing.T) {
 	require.NoError(t, store.SaveServerConfig(ctx, store.CreateDefaultServerConfig(server.ID)))
 	batch := openBatch(t, store, server.ID, storage.UpdateWindowNextRestart, nil, 0)
 
-	commit, err := CommitNextRestartFiles(ctx, store, server, nil)
+	commit, err := CommitNextRestartFiles(ctx, store, server, nil, nil)
 	require.NoError(t, err)
 	require.Nil(t, commit)
 	open, err := store.OpenUpdateBatch(ctx, server.ID)
@@ -691,7 +694,7 @@ func TestInterruptedNextRestartRecoveryIsRestoredBeforeReuse(t *testing.T) {
 
 	// The retry restores the recorded snapshot, restages the interrupted row,
 	// then re-publishes normally.
-	commit, err := CommitNextRestartFiles(ctx, store, server, nil)
+	commit, err := CommitNextRestartFiles(ctx, store, server, nil, nil)
 	require.NoError(t, err)
 	require.NotNil(t, commit)
 	applied, err := commit.ApplyConfigs(ctx, store)
@@ -724,7 +727,7 @@ func TestAcknowledgementPersistenceFailureDoesNotCleanUpOrClose(t *testing.T) {
 	stageFile(t, store, data, batch, server.ID, "file.txt", "new")
 	recovery := filepath.Join(data, ".carbon-panel", "undo", batch)
 
-	commit, err := CommitNextRestartFiles(ctx, store, server, nil)
+	commit, err := CommitNextRestartFiles(ctx, store, server, nil, nil)
 	require.NoError(t, err)
 	applied, err := commit.ApplyConfigs(ctx, store)
 	require.NoError(t, err)
@@ -754,7 +757,7 @@ func TestNextRestartUndoReportsRestagingFailureAndReleasesGate(t *testing.T) {
 	require.NoError(t, store.CreateServer(ctx, server))
 	batch := openBatch(t, store, server.ID, storage.UpdateWindowNextRestart, nil, 0)
 	stageFile(t, store, data, batch, server.ID, "new.txt", "candidate")
-	commit, err := CommitNextRestartFiles(ctx, store, server, nil)
+	commit, err := CommitNextRestartFiles(ctx, store, server, nil, nil)
 	require.NoError(t, err)
 	t.Cleanup(commit.Finish)
 	require.NoError(t, store.DB().Exec(
@@ -789,7 +792,7 @@ func TestPreDispatchInterruptedWithoutContainerResumesStandardCreation(t *testin
 	require.NoError(t, err)
 	require.NoError(t, acc.Close())
 
-	commit, err := CommitNextRestartFiles(ctx, store, server, nil)
+	commit, err := CommitNextRestartFiles(ctx, store, server, nil, nil)
 	require.NoError(t, err)
 	require.NotNil(t, commit)
 	require.False(t, commit.NeedsIdentityVerification(), "no dispatch was recorded")
@@ -832,7 +835,7 @@ func TestRecordReplacementIgnoresTheBaselineIdentity(t *testing.T) {
 	batch := openBatch(t, store, server.ID, storage.UpdateWindowNextRestart, nil, 0)
 	stageFile(t, store, data, batch, server.ID, "file.txt", "new")
 
-	commit, err := CommitNextRestartFiles(ctx, store, server, nil)
+	commit, err := CommitNextRestartFiles(ctx, store, server, nil, nil)
 	require.NoError(t, err)
 	applied, err := commit.ApplyConfigs(ctx, store)
 	require.NoError(t, err)
@@ -856,7 +859,7 @@ func TestRecordReplacementSurvivesCanceledRequestContext(t *testing.T) {
 	batch := openBatch(t, store, server.ID, storage.UpdateWindowNextRestart, nil, 0)
 	stageFile(t, store, data, batch, server.ID, "file.txt", "new")
 
-	commit, err := CommitNextRestartFiles(ctx, store, server, nil)
+	commit, err := CommitNextRestartFiles(ctx, store, server, nil, nil)
 	require.NoError(t, err)
 	t.Cleanup(commit.Finish)
 	publication := &RestartPublication{Commit: commit, RuntimeAttempted: true}
@@ -874,7 +877,7 @@ func TestRecordReplacementSurvivesCanceledRequestContext(t *testing.T) {
 	require.Equal(t, "created-after-cancel", record.ExpectedContainerID)
 
 	commit.Finish()
-	retry, err := CommitNextRestartFiles(ctx, store, server, nil)
+	retry, err := CommitNextRestartFiles(ctx, store, server, nil, nil)
 	require.NoError(t, err)
 	t.Cleanup(retry.Finish)
 	require.True(t, retry.NeedsIdentityVerification())
@@ -893,7 +896,7 @@ func TestUnrelatedCanonicalDriftRefusesAcknowledgement(t *testing.T) {
 	stageFile(t, store, data, batch, server.ID, "file.txt", "new")
 	recovery := filepath.Join(data, ".carbon-panel", "undo", batch)
 
-	commit, err := CommitNextRestartFiles(ctx, store, server, nil)
+	commit, err := CommitNextRestartFiles(ctx, store, server, nil, nil)
 	require.NoError(t, err)
 	applied, err := commit.ApplyConfigs(ctx, store)
 	require.NoError(t, err)
@@ -902,7 +905,7 @@ func TestUnrelatedCanonicalDriftRefusesAcknowledgement(t *testing.T) {
 	require.NoError(t, first.RecordReplacement(ctx, "recorded-replacement"))
 	require.ErrorContains(t, first.Resolve(ctx, store, errors.New("unobserved")), "retained")
 
-	retry, err := CommitNextRestartFiles(ctx, store, server, nil)
+	retry, err := CommitNextRestartFiles(ctx, store, server, nil, nil)
 	require.NoError(t, err)
 	require.True(t, retry.NeedsIdentityVerification())
 	// A different canonical container is identity repair evidence only. It
@@ -935,7 +938,7 @@ func TestNewlyAppliedRowIsNotCoveredByOlderPublication(t *testing.T) {
 	require.NoError(t, err)
 	batch := cfg.BatchID
 
-	commit, err := CommitNextRestartFiles(ctx, store, server, nil)
+	commit, err := CommitNextRestartFiles(ctx, store, server, nil, nil)
 	require.NoError(t, err)
 	applied, err := commit.ApplyConfigs(ctx, store)
 	require.NoError(t, err)
@@ -978,7 +981,7 @@ func TestInterruptedBackupBeforeSnapshotIsDiscardedAndRetried(t *testing.T) {
 	require.NoError(t, os.MkdirAll(recovery, 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(recovery, "000000.data"), []byte("partial"), 0o600))
 
-	commit, err := CommitNextRestartFiles(ctx, store, server, nil)
+	commit, err := CommitNextRestartFiles(ctx, store, server, nil, nil)
 	require.NoError(t, err)
 	require.NotNil(t, commit)
 	applied, err := commit.ApplyConfigs(ctx, store)
@@ -1017,7 +1020,7 @@ func TestModuleIntentMakesInterruptedRecoveryAmbiguousAndSealed(t *testing.T) {
 	before, err := os.ReadFile(filepath.Join(recovery, "000000.data"))
 	require.NoError(t, err)
 
-	_, err = CommitNextRestartFiles(ctx, store, server, nil)
+	_, err = CommitNextRestartFiles(ctx, store, server, nil, nil)
 	require.ErrorContains(t, err, "module runtime mutation")
 	open, err := store.OpenUpdateBatch(ctx, server.ID)
 	require.NoError(t, err)
@@ -1066,7 +1069,7 @@ func failPublishingSecondFile(t *testing.T, store *storage.Store, server *storag
 	t.Helper()
 	require.Equal(t, "second.txt", rows[1].TargetPath, "rows are ordered by creation")
 	require.NoError(t, os.Remove(filepath.Join(data, filepath.FromSlash(rows[1].StagePath))))
-	_, err := CommitNextRestartFiles(context.Background(), store, server, nil)
+	_, err := CommitNextRestartFiles(context.Background(), store, server, nil, nil)
 	require.Error(t, err)
 	require.NotErrorIs(t, err, datawrite.ErrExclusiveBusy)
 	return err
@@ -1111,7 +1114,7 @@ func TestApplyingRecoveryRefusesToOverwriteAnOrdinarySave(t *testing.T) {
 	lease.Release()
 	recovery := filepath.Join(data, ".carbon-panel", "undo", batch)
 
-	_, err = CommitNextRestartFiles(ctx, store, server, nil)
+	_, err = CommitNextRestartFiles(ctx, store, server, nil, nil)
 	require.ErrorContains(t, err, "refuses to overwrite it")
 	live, err := os.ReadFile(filepath.Join(data, "file.txt"))
 	require.NoError(t, err)
@@ -1153,7 +1156,7 @@ func TestInterruptedApplyingAttemptRecoversItsOwnWrites(t *testing.T) {
 	before, err := store.GetUpdatePublication(ctx, batch)
 	require.NoError(t, err)
 
-	commit, err := CommitNextRestartFiles(ctx, store, server, nil)
+	commit, err := CommitNextRestartFiles(ctx, store, server, nil, nil)
 	require.NoError(t, err)
 	require.NotNil(t, commit)
 	t.Cleanup(commit.Finish)
@@ -1196,7 +1199,7 @@ func TestFailedApplyingAttemptKeepsTheLeaseUntilRetry(t *testing.T) {
 		"ordinary writes must stay refused while an APPLYING recovery is pending")
 
 	require.NoError(t, os.WriteFile(filepath.Join(data, filepath.FromSlash(rows[1].StagePath)), []byte("new-second.txt"), 0o644))
-	commit, err := CommitNextRestartFiles(ctx, store, server, nil)
+	commit, err := CommitNextRestartFiles(ctx, store, server, nil, nil)
 	require.NoError(t, err, "the retry re-adopts the retained lease")
 	require.NotNil(t, commit)
 	for _, target := range []string{"first.txt", "second.txt"} {

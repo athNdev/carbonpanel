@@ -5,7 +5,7 @@ description: "A server has one open update batch. Staging adds to that batch. It
 status: stable
 owners: [oss-runtime]
 code_refs: [internal/db/staged_config.go, internal/db/staged_content.go, internal/rpc/services/stage_content.go, internal/staging, internal/rpc/services/update_batch.go, internal/scheduler/scheduler.go, web/carbon-panel/src/lib/components/server-configuration.svelte, web/carbon-panel/src/lib/components/server-tasks.svelte]
-verified: { by: agent:opencode, at: 2026-12-01 }
+verified: { by: agent:opencode, at: 2026-12-02 }
 sources:
   - title: Parent concept
     resource: staged-updates.md
@@ -13,8 +13,7 @@ sources:
 # Rule
 
 A server has one open update batch. Staging adds to that batch. It must not call
-Docker, change server status, write the live `ServerConfig` row, or write the
-mods directory, the datapacks directory, or the world.
+Docker, change server status, write the live `ServerConfig` row, or write the mods/datapacks/world.
 
 One batch may hold at most one staged content row per normalized live target
 after expansion (case, separator and trailing-separator aliases name the same
@@ -52,9 +51,10 @@ staged byte is kept. A completed upload session for a staged datapack refused
 with `Aborted` or `FailedPrecondition` stays retryable; other datapack staging
 failures clean it up.
 
-StartServer and RestartServer authorize every staged module recreate before
-publication writes live rows; see [Staged server updates — Publication](staged-updates-publication.md).
+A background publish or scheduled restart decides every staged module recreate on the exact content it commits, before writing live files,
+config or module rows. A host-extension module without a matching persisted approval is refused, audited and left staged with its batch
+open; the check only reads. StartServer and RestartServer instead require the caller's named-profile grant and check no persisted marker,
+authorizing every staged module recreate before publication writes live rows; see [Staged server updates — Publication](staged-updates-publication.md).
 
 The server configuration screen reads that open batch. An admin chooses next
-restart, a UTC timestamp, or idle minutes, and can discard one item or the whole
-batch. Apply now still restarts the container.
+restart (or a UTC/idle window), can discard one item or all, and Apply now restarts.

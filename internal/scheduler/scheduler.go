@@ -33,6 +33,7 @@ import (
 	"github.com/athNdev/carbon-panel/internal/docker"
 	"github.com/athNdev/carbon-panel/internal/events"
 	"github.com/athNdev/carbon-panel/internal/metrics"
+	"github.com/athNdev/carbon-panel/internal/module"
 	"github.com/athNdev/carbon-panel/internal/nodestorage"
 	"github.com/athNdev/carbon-panel/internal/serverruntime"
 	"github.com/athNdev/carbon-panel/internal/snapshot"
@@ -1454,7 +1455,26 @@ func prepareStagedLifecycle(ctx context.Context, store *storage.Store, dockerCli
 		resolver = resolvers[0]
 	}
 	publication := &staging.RestartPublication{}
-	commit, err := staging.CommitNextRestartFiles(ctx, store, server, recreateModule, resolver)
+	// Scheduled restart/deep-sleep has no user identity. The commit runs this
+	// read-only check on the exact batch content it is about to publish, before
+	// live files or module rows change, so a denial never depends on the undo
+	// path.
+	preflight := func(ctx context.Context, moduleID string) error {
+		return module.CheckHostExtensionProvisioning(ctx, store, moduleID, log)
+	}
+	recreate := recreateModule
+	if recreate != nil {
+		recreate = func(ctx context.Context, moduleID string) error {
+			// Scheduled restart/deep-sleep has no user identity. A host-
+			// extension module may only be recreated when its persisted
+			// marker still matches the current template/profile.
+			if err := module.EnforceHostExtensionProvisioning(ctx, store, moduleID, log); err != nil {
+				return err
+			}
+			return recreateModule(ctx, moduleID)
+		}
+	}
+	commit, err := staging.CommitNextRestartFiles(ctx, store, server, recreate, preflight, resolver)
 	if err != nil {
 		return true, fmt.Errorf("failed to apply staged content: %w", err)
 	}

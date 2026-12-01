@@ -27,7 +27,7 @@ func preflightPublication(t *testing.T, serverID string) (*storage.Store, *stora
 	require.NoError(t, store.SaveServerConfig(ctx, store.CreateDefaultServerConfig(server.ID)))
 	batch := openBatch(t, store, server.ID, storage.UpdateWindowNextRestart, nil, 0)
 	stageFile(t, store, data, batch, server.ID, "file.txt", "new")
-	commit, err := CommitNextRestartFiles(ctx, store, server, nil)
+	commit, err := CommitNextRestartFiles(ctx, store, server, nil, nil)
 	require.NoError(t, err)
 	applied, err := commit.ApplyConfigs(ctx, store)
 	require.NoError(t, err)
@@ -52,7 +52,7 @@ func requireReopenedByPreflight(t *testing.T, store *storage.Store, server *stor
 	require.Nil(t, open.PublishedAt)
 	require.NoFileExists(t, filepath.Join(server.DataPath, "file.txt"))
 
-	retry, err := CommitNextRestartFiles(ctx, store, server, nil)
+	retry, err := CommitNextRestartFiles(ctx, store, server, nil, nil)
 	require.NoError(t, err)
 	require.NotNil(t, retry, "the retry must be able to reopen the batch")
 	t.Cleanup(retry.Finish)

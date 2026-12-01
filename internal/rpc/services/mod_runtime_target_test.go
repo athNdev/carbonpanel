@@ -114,7 +114,7 @@ func TestReviewedModPublicationSucceedsWithUnchangedRuntimeTarget(t *testing.T) 
 	require.Equal(t, "fabric", rows[0].ReviewedRuntimeLoader)
 	require.Equal(t, "1.21.1", rows[0].ReviewedRuntimeVersion)
 
-	commit, err := staging.CommitNextRestartFiles(ctx, store, server, nil)
+	commit, err := staging.CommitNextRestartFiles(ctx, store, server, nil, nil)
 	require.NoError(t, err)
 	require.NotNil(t, commit)
 	commit.Finish()
@@ -145,7 +145,7 @@ func TestNonRuntimeConfigChangeAllowedWithStagedReviewedMod(t *testing.T) {
 			}))
 			require.NoError(t, err, "a non-runtime config change must not invalidate the reviewed mod")
 
-			commit, err := staging.CommitNextRestartFiles(ctx, store, server, nil)
+			commit, err := staging.CommitNextRestartFiles(ctx, store, server, nil, nil)
 			require.NoError(t, err)
 			require.NotNil(t, commit)
 			commit.Finish()
@@ -168,7 +168,7 @@ func TestPublicationRefusesRuntimeTargetMovedOutOfBand(t *testing.T) {
 	require.NoError(t, store.DB().Model(&storage.ServerConfig{}).
 		Where("server_id = ?", server.ID).Update("version", "1.21.4").Error)
 
-	commit, err := staging.CommitNextRestartFiles(ctx, store, server, nil)
+	commit, err := staging.CommitNextRestartFiles(ctx, store, server, nil, nil)
 	require.ErrorIs(t, err, storage.ErrStagedModRuntimeTargetChanged)
 	require.Nil(t, commit)
 	live, err := os.ReadFile(filepath.Join(server.DataPath, "mods", "mod.jar"))

@@ -107,6 +107,54 @@ func (s *ModuleService) requireModuleConfinementException(ctx context.Context, m
 	return requireStoredModuleConfinement(ctx, s.store, s.enforcer, moduleID)
 }
 
+// withHostExtensionGrant marks a user request that already passed the named
+// profile permission check. It is deliberately a method so call handlers that
+// have a local variable named module can still reach the package helper.
+func (s *ModuleService) withHostExtensionGrant(ctx context.Context) context.Context {
+	return module.WithHostExtensionProvisioningGrant(ctx)
+}
+
+// hostExtensionApprovalFor renders the persisted marker for a user grant. It
+// returns an empty marker for every non-host-extension template. The caller
+// must already have passed the named-profile permission check.
+func hostExtensionApprovalFor(ctx context.Context, template *storage.ModuleTemplate) (string, error) {
+	if template == nil || docker.ModuleSecurityProfile(template) != docker.ModuleProfileHostExtension {
+		return "", nil
+	}
+	user := auth.GetUserFromContext(ctx)
+	if user == nil {
+		return "", connect.NewError(connect.CodePermissionDenied,
+			errors.New("named module security profile requires servers/manage_docker_privileged"))
+	}
+	approval, ok := module.BuildHostExtensionApproval(template, user.ID, user.Username, false)
+	if !ok {
+		return "", connect.NewError(connect.CodeInternal, errors.New("failed to build host-extension approval"))
+	}
+	return approval, nil
+}
+
+// refreshHostExtensionApproval persists a fresh marker after a user-initiated
+// host-extension action that provisions a container. Non-host templates and
+// failed lookups return without writing a marker.
+func (s *ModuleService) refreshHostExtensionApproval(ctx context.Context, moduleID string) error {
+	stored, err := s.store.GetModule(ctx, moduleID)
+	if err != nil {
+		return connect.NewError(connect.CodeNotFound, errors.New("module not found"))
+	}
+	template, err := s.store.GetModuleTemplate(ctx, stored.TemplateID)
+	if err != nil {
+		return connect.NewError(connect.CodeNotFound, errors.New("template not found"))
+	}
+	approval, err := hostExtensionApprovalFor(ctx, template)
+	if err != nil || approval == "" {
+		return err
+	}
+	if err := s.store.UpdateModuleHostExtensionApproval(ctx, moduleID, approval); err != nil {
+		return connect.NewError(connect.CodeInternal, fmt.Errorf("failed to persist host-extension approval: %w", err))
+	}
+	return nil
+}
+
 // requireStoredModuleConfinement resolves a stored module and its template and
 // demands the named-profile grant when the template broadens confinement.
 // ServerService reuses it for staged module recreates so every user-initiated
@@ -124,6 +172,36 @@ func requireStoredModuleConfinement(ctx context.Context, store *storage.Store, e
 		return nil
 	}
 	return requireModuleSecurityGrant(ctx, enforcer)
+}
+
+// moduleTemplateSecurityIdentity renders the digest-relevant identity of a
+// template by reusing the host-extension approval digest. Comparing it answers
+// whether an edit can change the confinement boundary an approval covers; name,
+// description and other presentation fields are deliberately absent.
+func moduleTemplateSecurityIdentity(template *storage.ModuleTemplate) string {
+	return module.HostExtensionProfileDigest(template)
+}
+
+// moduleTemplateUpdateNeedsSecurityGrant reports whether an update crosses the
+// named host-extension boundary and therefore needs the elevated Docker grant.
+// A profile change in either direction is gated: introducing the exception
+// widens the boundary and removing it narrows it, which would strand existing
+// modules whose stored container ID is rebuilt from the changed template. Once
+// the template resolves to host-extension, any digest-relevant change is gated;
+// baseline-only edits stay open to module_templates/update holders.
+func moduleTemplateUpdateNeedsSecurityGrant(existing, proposed *storage.ModuleTemplate) bool {
+	if existing == nil || proposed == nil {
+		return true
+	}
+	existingProfile := docker.ModuleSecurityProfile(existing)
+	proposedProfile := docker.ModuleSecurityProfile(proposed)
+	if existingProfile != proposedProfile {
+		return true
+	}
+	if proposedProfile != docker.ModuleProfileHostExtension {
+		return false
+	}
+	return moduleTemplateSecurityIdentity(existing) != moduleTemplateSecurityIdentity(proposed)
 }
 
 // SetStorageResolver supplies the instance-owned node storage resolver.
@@ -422,93 +500,107 @@ func (s *ModuleService) UpdateModuleTemplate(ctx context.Context, req *connect.R
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("template ID is required"))
 	}
 
-	template, err := s.store.GetModuleTemplate(ctx, msg.Id)
+	existing, err := s.store.GetModuleTemplate(ctx, msg.Id)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeNotFound, errors.New("template not found"))
 	}
 
 	// Don't allow modifying built-in templates' core fields
-	if template.Type == storage.ModuleTemplateTypeBuiltin {
+	if existing.Type == storage.ModuleTemplateTypeBuiltin {
 		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("cannot modify built-in template"))
 	}
 
-	// Update fields if provided
+	// Apply the edit to a copy so a refused security decision leaves the stored
+	// row (and anything returned to the caller) untouched.
+	proposed := *existing
 	if msg.Name != nil {
-		template.Name = *msg.Name
+		proposed.Name = *msg.Name
 	}
 	if msg.Description != nil {
-		template.Description = *msg.Description
+		proposed.Description = *msg.Description
 	}
 	if msg.DockerImage != nil {
-		template.DockerImage = *msg.DockerImage
+		proposed.DockerImage = *msg.DockerImage
 	}
 	if msg.DefaultEnv != nil {
-		template.DefaultEnv = *msg.DefaultEnv
+		proposed.DefaultEnv = *msg.DefaultEnv
 	}
 	if msg.DefaultVolumes != nil {
-		template.DefaultVolumes = *msg.DefaultVolumes
+		proposed.DefaultVolumes = *msg.DefaultVolumes
 	}
 	if msg.HealthCheckPath != nil {
-		template.HealthCheckPath = *msg.HealthCheckPath
+		proposed.HealthCheckPath = *msg.HealthCheckPath
 	}
 	if msg.HealthCheckPort != nil {
-		template.HealthCheckPort = int(*msg.HealthCheckPort)
+		proposed.HealthCheckPort = int(*msg.HealthCheckPort)
 	}
 	if msg.RequiresServer != nil {
-		template.RequiresServer = *msg.RequiresServer
+		proposed.RequiresServer = *msg.RequiresServer
 	}
 	if msg.SupportsProxy != nil {
-		template.SupportsProxy = *msg.SupportsProxy
+		proposed.SupportsProxy = *msg.SupportsProxy
 	}
 	if msg.Icon != nil {
-		template.Icon = *msg.Icon
+		proposed.Icon = *msg.Icon
 	}
 	if msg.Category != nil {
-		template.Category = *msg.Category
+		proposed.Category = *msg.Category
 	}
 	if msg.Documentation != nil {
-		template.Documentation = *msg.Documentation
+		proposed.Documentation = *msg.Documentation
 	}
 	if len(msg.Ports) > 0 {
-		template.Ports = msg.Ports
+		proposed.Ports = msg.Ports
 	}
 	if len(msg.SuggestedDependencies) > 0 {
-		template.SuggestedDependencies = msg.SuggestedDependencies
+		proposed.SuggestedDependencies = msg.SuggestedDependencies
 	}
 	if len(msg.DefaultHooks) > 0 {
-		template.DefaultHooks = msg.DefaultHooks
+		proposed.DefaultHooks = msg.DefaultHooks
 	}
 	if len(msg.Metadata) > 0 {
-		template.Metadata = msg.Metadata
+		proposed.Metadata = msg.Metadata
 	}
 	if msg.DefaultCmd != nil {
-		template.DefaultCmd = *msg.DefaultCmd
+		proposed.DefaultCmd = *msg.DefaultCmd
 	}
 	if len(msg.DefaultAccessUrls) > 0 {
-		template.DefaultAccessUrls = msg.DefaultAccessUrls
+		proposed.DefaultAccessUrls = msg.DefaultAccessUrls
 	}
 	if msg.DefaultUid != nil {
-		template.DefaultUID = *msg.DefaultUid
+		proposed.DefaultUID = *msg.DefaultUid
 	}
 	if msg.DefaultGid != nil {
-		template.DefaultGID = *msg.DefaultGid
+		proposed.DefaultGID = *msg.DefaultGid
 	}
 	if msg.DefaultInitCommand != nil {
-		template.DefaultInitCommand = *msg.DefaultInitCommand
+		proposed.DefaultInitCommand = *msg.DefaultInitCommand
 	}
 	if msg.DefaultInitCommandDelay != nil {
-		template.DefaultInitCommandDelay = int(*msg.DefaultInitCommandDelay)
+		proposed.DefaultInitCommandDelay = int(*msg.DefaultInitCommandDelay)
 	}
 	if msg.DefaultRestartAfterInit != nil {
-		template.DefaultRestartAfterInit = *msg.DefaultRestartAfterInit
+		proposed.DefaultRestartAfterInit = *msg.DefaultRestartAfterInit
 	}
 
-	if err := s.store.UpdateModuleTemplate(ctx, template); err != nil {
+	// A template edit is an indirect module-provisioning permission: the next
+	// container created from the template resolves the profile and fields
+	// edited here. Reuse the same servers/manage_docker_privileged decision the
+	// module RPCs apply whenever the edit introduces, removes, or redefines the
+	// named host-extension exception. Ordinary presentation edits and all
+	// baseline-only edits stay available to module_templates/update holders.
+	if moduleTemplateUpdateNeedsSecurityGrant(existing, &proposed) {
+		if err := s.requireModuleSecurityException(ctx); err != nil {
+			return nil, err
+		}
+	}
+
+	if err := s.store.UpdateModuleTemplate(ctx, &proposed); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to update template: %w", err))
 	}
 
 	return connect.NewResponse(&v1.UpdateModuleTemplateResponse{
-		Template: dbModuleTemplateToProto(template),
+		Template: dbModuleTemplateToProto(&proposed),
 	}), nil
 }
 
@@ -662,8 +754,15 @@ func (s *ModuleService) CreateModule(ctx context.Context, req *connect.Request[v
 	// A named confinement exception is only granted to callers holding the
 	// existing elevated Docker permission. The Docker layer still applies the
 	// baseline; this gate decides whether the exception may be requested.
+	// A successful grant is persisted on the module row before the asynchronous
+	// create starts, so background provisioning can validate it later.
+	hostExtensionApproval := ""
 	if docker.ModuleSecurityProfile(template) == docker.ModuleProfileHostExtension {
 		if err := s.requireModuleSecurityException(ctx); err != nil {
+			return nil, err
+		}
+		hostExtensionApproval, err = hostExtensionApprovalFor(ctx, template)
+		if err != nil {
 			return nil, err
 		}
 	}
@@ -773,6 +872,7 @@ func (s *ModuleService) CreateModule(ctx context.Context, req *connect.Request[v
 		InitCommand:           msg.InitCommand,
 		InitCommandDelay:      int(msg.InitCommandDelay),
 		RestartAfterInit:      msg.RestartAfterInit,
+		HostExtensionApproval: hostExtensionApproval,
 	}
 
 	// Generate module API token tied to the creating user
@@ -878,6 +978,15 @@ func (s *ModuleService) UpdateModule(ctx context.Context, req *connect.Request[v
 	// next restart. Decide before any stage row, lifecycle reservation, or
 	// asynchronous recreate exists.
 	if err := s.requireModuleConfinementException(ctx, module.ID); err != nil {
+		return nil, err
+	}
+
+	template, err := s.store.GetModuleTemplate(ctx, module.TemplateID)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeNotFound, errors.New("template not found"))
+	}
+	hostExtensionApproval, err := hostExtensionApprovalFor(ctx, template)
+	if err != nil {
 		return nil, err
 	}
 
@@ -1020,6 +1129,12 @@ func (s *ModuleService) UpdateModule(ctx context.Context, req *connect.Request[v
 		module.RestartAfterInit = *msg.RestartAfterInit
 	}
 
+	// A successful authorized update refreshes the marker for the current
+	// template/profile, whether the fields are applied now or staged.
+	if hostExtensionApproval != "" {
+		module.HostExtensionApproval = hostExtensionApproval
+	}
+
 	if msg.GetStage() {
 		if len(msg.Ports) > 0 || len(msg.Dependencies) > 0 || len(msg.EventHooks) > 0 || len(msg.Metadata) > 0 || len(msg.AccessUrls) > 0 {
 			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("stage this module change without ports, dependencies, hooks, metadata, or access URLs"))
@@ -1044,6 +1159,11 @@ func (s *ModuleService) UpdateModule(ctx context.Context, req *connect.Request[v
 				return nil, connect.NewError(connect.CodeFailedPrecondition, err)
 			}
 			return nil, connect.NewError(connect.CodeInternal, err)
+		}
+		if hostExtensionApproval != "" {
+			if err := s.store.UpdateModuleHostExtensionApproval(ctx, module.ID, hostExtensionApproval); err != nil {
+				return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to persist host-extension approval: %w", err))
+			}
 		}
 		fresh, err := s.store.GetModule(ctx, module.ID)
 		if err != nil {
@@ -1233,6 +1353,10 @@ func (s *ModuleService) StartModule(ctx context.Context, req *connect.Request[v1
 	if err := s.requireModuleConfinementException(ctx, module.ID); err != nil {
 		return nil, err
 	}
+	// The user grant covers any container this start provisions when the
+	// stored id is empty or stale. Background/event-hook starts never carry
+	// this context marker and must present the persisted approval instead.
+	ctx = s.withHostExtensionGrant(ctx)
 
 	module, transition, err := s.beginManagedBlueMapStart(ctx, module)
 	if err != nil {
@@ -1284,6 +1408,9 @@ func (s *ModuleService) RestartModule(ctx context.Context, req *connect.Request[
 	if err := s.requireModuleConfinementException(ctx, msg.Id); err != nil {
 		return nil, err
 	}
+	// The user grant covers the start step's rebuild of a missing or stale
+	// container. A marker refresh is reserved for create/update/stage/recreate.
+	ctx = s.withHostExtensionGrant(ctx)
 
 	transition, err := s.guardManagedBlueMapStart(ctx, msg.Id)
 	if err != nil {
@@ -1313,6 +1440,11 @@ func (s *ModuleService) RecreateModule(ctx context.Context, req *connect.Request
 	// Recreation provisions a new container from the template, re-requesting
 	// its confinement exception, so the create-time grant must hold here too.
 	if err := s.requireModuleConfinementException(ctx, msg.Id); err != nil {
+		return nil, err
+	}
+	// This is a fresh authorized grant: refresh the persisted marker before
+	// the manager decides whether the recreate may proceed.
+	if err := s.refreshHostExtensionApproval(ctx, msg.Id); err != nil {
 		return nil, err
 	}
 	if err := s.moduleManager.RecreateModule(ctx, msg.Id); err != nil {

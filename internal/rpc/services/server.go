@@ -168,6 +168,11 @@ func (s *ServerService) recreateStagedModule(ctx context.Context, moduleID strin
 	if err := s.checkStagedModuleConfinement(ctx, moduleID); err != nil {
 		return err
 	}
+	// This callback only runs from a user StartServer/RestartServer request
+	// after the preflight grant above. The manager may therefore provision the
+	// module even if its persisted marker is stale; background restart paths
+	// never set this context grant and must present a valid marker.
+	ctx = module.WithHostExtensionProvisioningGrant(ctx)
 	return s.moduleManager.RecreateModule(ctx, moduleID)
 }
 
@@ -2657,7 +2662,9 @@ func (s *ServerService) StartServer(ctx context.Context, req *connect.Request[v1
 		}
 	}
 
-	commit, fileErr := staging.CommitNextRestartFiles(ctx, s.store, server, s.recreateStagedModule, s.storageResolver)
+	// The preflight above already ran the read-only module check on this batch,
+	// so the commit passes no second one.
+	commit, fileErr := staging.CommitNextRestartFiles(ctx, s.store, server, s.recreateStagedModule, nil, s.storageResolver)
 	if fileErr != nil {
 		s.log.Error("Failed to apply staged content on start for server %s: %v", server.ID, fileErr)
 		return nil, stagedPublicationError("failed to apply staged content", fileErr)
@@ -3207,7 +3214,9 @@ func (s *ServerService) RestartServer(ctx context.Context, req *connect.Request[
 		s.log.Error("Refused staged content on restart for server %s: %v", server.ID, err)
 		return nil, stagedContentError(err)
 	}
-	commit, fileErr := staging.CommitNextRestartFiles(ctx, s.store, server, s.recreateStagedModule, s.storageResolver)
+	// The preflight above already ran the read-only module check on this batch,
+	// so the commit passes no second one.
+	commit, fileErr := staging.CommitNextRestartFiles(ctx, s.store, server, s.recreateStagedModule, nil, s.storageResolver)
 	if fileErr != nil {
 		s.log.Error("Failed to apply staged content on restart for server %s: %v", server.ID, fileErr)
 		return nil, stagedPublicationError("failed to apply staged content", fileErr)

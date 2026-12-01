@@ -88,7 +88,7 @@ func TestDiscardUpdateBatchRefusesRetainedPublication(t *testing.T) {
 	content, err := stageContentBytes(ctx, store, server, nil, storage.StagedKindFile, storage.StagedActionInstall, "retained.txt", "retained.txt", []byte("candidate"))
 	require.NoError(t, err)
 
-	commit, err := staging.CommitNextRestartFiles(ctx, store, server, nil)
+	commit, err := staging.CommitNextRestartFiles(ctx, store, server, nil, nil)
 	require.NoError(t, err)
 	require.ErrorContains(t, (&staging.RestartPublication{Commit: commit, RuntimeAttempted: true}).
 		Resolve(ctx, store, errors.New("runtime outcome unknown")), "retained")
@@ -112,7 +112,7 @@ func TestDiscardUpdateBatchWaitsForNextRestartOutcome(t *testing.T) {
 	require.NoError(t, store.CreateServer(ctx, server))
 	content, err := stageContentBytes(ctx, store, server, nil, storage.StagedKindFile, storage.StagedActionInstall, "keep.txt", "keep.txt", []byte("candidate"))
 	require.NoError(t, err)
-	commit, err := staging.CommitNextRestartFiles(ctx, store, server, nil)
+	commit, err := staging.CommitNextRestartFiles(ctx, store, server, nil, nil)
 	require.NoError(t, err)
 	t.Cleanup(commit.Finish)
 	for _, id := range []string{content.ID, ""} {

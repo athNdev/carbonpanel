@@ -27,7 +27,7 @@ func TestReviewedNextRestartRefusesLegacyMixedRuntimeBatch(t *testing.T) {
 	// This helper writes a reviewed row directly, bypassing current admission.
 	stageReviewedModRow(t, store, data, cfg.BatchID, server, "candidate")
 
-	commit, err := CommitNextRestartFiles(ctx, store, server, nil)
+	commit, err := CommitNextRestartFiles(ctx, store, server, nil, nil)
 	require.ErrorIs(t, err, storage.ErrStagedModVersionChange)
 	require.Nil(t, commit)
 	body, err := os.ReadFile(live)

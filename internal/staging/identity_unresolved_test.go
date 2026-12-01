@@ -30,7 +30,7 @@ func TestRecordReplacementVerifiesTheCreatedIdentityInTheSameCall(t *testing.T) 
 	batch := openBatch(t, store, server.ID, storage.UpdateWindowNextRestart, nil, 0)
 	stageFile(t, store, data, batch, server.ID, "file.txt", "new")
 
-	commit, err := CommitNextRestartFiles(ctx, store, server, nil)
+	commit, err := CommitNextRestartFiles(ctx, store, server, nil, nil)
 	require.NoError(t, err)
 	applied, err := commit.ApplyConfigs(ctx, store)
 	require.NoError(t, err)
@@ -67,7 +67,7 @@ func TestIdentityWriteFailureMarksUnresolvedAndRetryAdoptsReplacement(t *testing
 	batch := openBatch(t, store, server.ID, storage.UpdateWindowNextRestart, nil, 0)
 	stageFile(t, store, data, batch, server.ID, "file.txt", "new")
 
-	commit, err := CommitNextRestartFiles(ctx, store, server, nil)
+	commit, err := CommitNextRestartFiles(ctx, store, server, nil, nil)
 	require.NoError(t, err)
 	applied, err := commit.ApplyConfigs(ctx, store)
 	require.NoError(t, err)
@@ -96,7 +96,7 @@ func TestIdentityWriteFailureMarksUnresolvedAndRetryAdoptsReplacement(t *testing
 	require.Nil(t, open.PublishedAt)
 
 	require.NoError(t, store.DB().Exec(`DROP TRIGGER fail_replacement_identity`).Error)
-	retry, err := CommitNextRestartFiles(ctx, store, server, nil)
+	retry, err := CommitNextRestartFiles(ctx, store, server, nil, nil)
 	require.NoError(t, err)
 	require.NotNil(t, retry)
 	t.Cleanup(retry.Finish)

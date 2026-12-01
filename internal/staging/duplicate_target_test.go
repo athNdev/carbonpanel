@@ -46,7 +46,7 @@ func TestLegacyDuplicateTargetRefusedBeforeApplying(t *testing.T) {
 		Status:     storage.StagedStatusStaged,
 	}).Error)
 
-	_, err := CommitNextRestartFiles(ctx, store, server, nil)
+	_, err := CommitNextRestartFiles(ctx, store, server, nil, nil)
 	require.ErrorContains(t, err, "more than one row for target")
 	require.NoFileExists(t, filepath.Join(data, "file.txt"), "the refusal must precede every live write")
 
@@ -89,7 +89,7 @@ func TestModpackExpandedOverlapRefusedBeforeApplying(t *testing.T) {
 		Status:     storage.StagedStatusStaged,
 	}).Error)
 
-	_, err = CommitNextRestartFiles(ctx, store, server, nil)
+	_, err = CommitNextRestartFiles(ctx, store, server, nil, nil)
 	require.ErrorContains(t, err, "more than one row for target")
 	require.NoFileExists(t, filepath.Join(data, "config", "shared.txt"), "the refusal must precede every live write")
 

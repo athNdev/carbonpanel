@@ -97,6 +97,14 @@ func (m *Manager) releaseHookSlot() {
 	}
 }
 
+// recordHostExtensionProvisioningDenied leaves the module out of a running
+// state instead of retrying the same unapproved create. It only writes the
+// status column; existing containers and volumes are never stopped, removed or
+// purged by a denial.
+func (m *Manager) recordHostExtensionProvisioningDenied(ctx context.Context, module *storage.Module) {
+	markHostExtensionProvisioningDenied(ctx, m.store, module, m.logger)
+}
+
 // sleepCtx waits for d, returning false if ctx is cancelled first. Used instead
 // of time.Sleep so a shutdown or cancellation is not blocked for the full delay.
 func sleepCtx(ctx context.Context, d time.Duration) bool {
@@ -323,6 +331,12 @@ func (m *Manager) createAndStartModule(ctx context.Context, moduleID string, sta
 	template, err := m.store.GetModuleTemplate(ctx, module.TemplateID)
 	if err != nil {
 		return fmt.Errorf("failed to get module template: %w", err)
+	}
+
+	if denial := checkHostExtensionProvisioning(module, template, hasHostExtensionProvisioningGrant(ctx)); denial != nil {
+		auditHostExtensionDenial(m.store, denial, m.logger)
+		m.recordHostExtensionProvisioningDenied(ctx, module)
+		return denial
 	}
 
 	server, err := m.store.GetServer(ctx, module.ServerID)
@@ -847,6 +861,23 @@ func (m *Manager) recreateModule(ctx context.Context, moduleID string) error {
 	module, err := m.store.GetModule(ctx, moduleID)
 	if err != nil {
 		return fmt.Errorf("failed to get module: %w", err)
+	}
+
+	// Recreating swaps in a container built from the template. Background
+	// callers have no user identity, so the persisted marker is the only
+	// authorization they can present. A denial is decided before the existing
+	// container is stopped or removed.
+	template, err := m.store.GetModuleTemplate(ctx, module.TemplateID)
+	if err != nil {
+		denial := newHostExtensionDenial(module, nil, HostExtensionDenialTemplateUnresolved)
+		auditHostExtensionDenial(m.store, denial, m.logger)
+		m.recordHostExtensionProvisioningDenied(ctx, module)
+		return denial
+	}
+	if denial := checkHostExtensionProvisioning(module, template, hasHostExtensionProvisioningGrant(ctx)); denial != nil {
+		auditHostExtensionDenial(m.store, denial, m.logger)
+		m.recordHostExtensionProvisioningDenied(ctx, module)
+		return denial
 	}
 
 	dockerCli, err := m.resolveDocker(module.NodeID)

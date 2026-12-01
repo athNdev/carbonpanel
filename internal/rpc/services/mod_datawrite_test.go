@@ -111,7 +111,7 @@ func TestModWritesAreRefusedDuringNextRestartCompensation(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	commit, err := staging.CommitNextRestartFiles(ctx, store, server, nil)
+	commit, err := staging.CommitNextRestartFiles(ctx, store, server, nil, nil)
 	require.NoError(t, err)
 	require.NotNil(t, commit)
 	t.Cleanup(commit.Finish)
