@@ -21,16 +21,32 @@ var ErrModuleArchiveExport = errors.New("a server archive export is in progress"
 // is in flight.
 var ErrServerDataWrite = errors.New("a panel file write is in progress")
 
-// moduleGate serializes panel-driven module lifecycle operations for one
-// server. An archive fence is exclusive with every mutation and with direct
-// panel file writes; mutations serialize with each other but fail fast when an
-// archive is being read.
+// ErrStagedPublication reports that a staged update is applying to the
+// server's data path. An archive export must not claim stopped consistency and
+// a direct panel write must not start while the publication owns the tree.
+var ErrStagedPublication = errors.New("a staged update is applying to the server data path")
+
+// moduleGate serializes panel-driven module lifecycle operations and data-path
+// ownership for one server. An archive fence is exclusive with every mutation,
+// with direct panel file writes and with a staged publication. Mutations
+// serialize with each other but fail fast when an archive is being read. A
+// staged publication is exclusive with the archive fence and direct writes; it
+// remains compatible with module mutations because publication itself may
+// recreate a module.
+//
+// Lock order: a server lifecycle transition may be held before this gate
+// (archive export does), and a staged publication holds this gate before the
+// operation journal and before any module mutation it drives. No path takes
+// the journal or a module mutation before this gate and then waits for it, and
+// every data-path acquisition on this gate is non-waiting, so the order cannot
+// cycle.
 type moduleGate struct {
-	mu         sync.Mutex
-	mutation   bool
-	export     bool
-	dataWrites int
-	changed    chan struct{}
+	mu          sync.Mutex
+	mutation    bool
+	export      bool
+	publication bool
+	dataWrites  int
+	changed     chan struct{}
 }
 
 var moduleGates = struct {
@@ -116,9 +132,10 @@ func beginServerModuleMutation(ctx context.Context, serverID string) (*ModuleTra
 }
 
 // TryBeginServerModuleArchive claims the exclusive stopped-export fence. It
-// fails rather than waiting when any module mutation is already in flight, so
-// an export never reads while a module create, start, update or delete could
-// still change the effective writer state.
+// fails rather than waiting when a module mutation or staged publication is
+// already in flight, so an export never reads while a module create, start,
+// update or delete could still change the effective writer state or while a
+// batch is rewriting the same data tree. Direct panel writes are refused too.
 func TryBeginServerModuleArchive(serverID string) (*ModuleTransition, error) {
 	if serverID == "" {
 		return nil, errors.New("module archive fence requires a server ID")
@@ -128,6 +145,9 @@ func TryBeginServerModuleArchive(serverID string) (*ModuleTransition, error) {
 	defer gate.mu.Unlock()
 	if gate.mutation || gate.export {
 		return nil, ErrModuleLifecycleInFlight
+	}
+	if gate.publication {
+		return nil, ErrStagedPublication
 	}
 	if gate.dataWrites > 0 {
 		return nil, ErrServerDataWrite
@@ -191,8 +211,9 @@ func (w *DataWrite) Release() {
 }
 
 // TryBeginServerDataWrite admits a direct panel file write unless an archive
-// export is already reading the server data. It does not wait: the caller can
-// report a retryable refusal instead of queueing a writer behind a long export.
+// export or a staged publication already owns the server data. It does not
+// wait: the caller can report a retryable refusal instead of queueing a writer
+// behind a long export or publication.
 func TryBeginServerDataWrite(serverID string) (*DataWrite, error) {
 	if serverID == "" {
 		return nil, errors.New("server data write requires a server ID")
@@ -203,6 +224,57 @@ func TryBeginServerDataWrite(serverID string) (*DataWrite, error) {
 	if gate.export {
 		return nil, ErrModuleArchiveExport
 	}
+	if gate.publication {
+		return nil, ErrStagedPublication
+	}
 	gate.dataWrites++
 	return &DataWrite{gate: gate}, nil
+}
+
+// StagedPublication is one exclusive claim on a server's data path while a
+// staged batch commits live files or rolls them back. Archive export and direct
+// panel writes are refused while it is held; module mutations stay admitted
+// because the publication may itself recreate a module.
+type StagedPublication struct {
+	gate *moduleGate
+	once sync.Once
+}
+
+// Release ends the publication claim.
+func (p *StagedPublication) Release() {
+	if p == nil {
+		return
+	}
+	p.once.Do(func() {
+		gate := p.gate
+		gate.mu.Lock()
+		gate.publication = false
+		close(gate.changed)
+		gate.changed = make(chan struct{})
+		gate.mu.Unlock()
+	})
+}
+
+// TryBeginServerStagedPublication admits a staged publication unless an archive
+// export, another publication or a direct panel write already owns the server
+// data path. It does not wait: the sweep can leave the batch staged and retry
+// instead of queueing a long file commit behind another owner.
+func TryBeginServerStagedPublication(serverID string) (*StagedPublication, error) {
+	if serverID == "" {
+		return nil, errors.New("staged publication requires a server ID")
+	}
+	gate := moduleGateFor(serverID)
+	gate.mu.Lock()
+	defer gate.mu.Unlock()
+	if gate.export {
+		return nil, ErrModuleArchiveExport
+	}
+	if gate.publication {
+		return nil, ErrStagedPublication
+	}
+	if gate.dataWrites > 0 {
+		return nil, ErrServerDataWrite
+	}
+	gate.publication = true
+	return &StagedPublication{gate: gate}, nil
 }
