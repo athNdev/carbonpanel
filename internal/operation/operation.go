@@ -69,6 +69,15 @@ func RecoverInterrupted(ctx context.Context, store Store, observer Observer, log
 			summary.NeedsReview++
 			continue
 		}
+		if op.Kind == KindDiscardBatch {
+			// A staged discard needs its batch rows reconciled, not a
+			// container observation. staging.RecoverInterruptedDiscards
+			// finishes the idempotent discard and only then releases the
+			// lock; observing here would release it with rows and staged
+			// bytes still disagreeing.
+			summary.NeedsReview++
+			continue
+		}
 		observed, observeErr := observer.Observe(ctx, op.ServerID, op.ContainerID)
 		if observeErr != nil {
 			summary.NeedsReview++
@@ -177,10 +186,13 @@ func ResumeInterruptedBackups(ctx context.Context, store Store, observer Observe
 // A world-bind swap can leave a retained old level family and a promoted new
 // one on disk. A stopped container does not say which family is live, so a
 // stopped observation must not release this lock: Binder.Recover observes the
-// filesystem and only an operator may settle an ambiguous state.
+// filesystem and only an operator may settle an ambiguous state. A staged
+// discard is also lock-keeping: its rows must be reconciled by
+// staging.RecoverInterruptedDiscards, and a container observation says nothing
+// about the staged batch.
 func keepsWorldLock(kind string) bool {
 	switch kind {
-	case "delete", "restore", "migrate", "world-bind":
+	case "delete", "restore", "migrate", "world-bind", KindDiscardBatch:
 		return true
 	default:
 		return false
@@ -209,6 +221,8 @@ func nextAction(kind string) string {
 		return "migration was interrupted; confirm which node holds the world before starting the server."
 	case "world-bind":
 		return "world bind was interrupted; confirm the live level family on the node before starting the server."
+	case KindDiscardBatch:
+		return "discard was interrupted; the staged batch is reconciled at startup before the lock is released."
 	default:
 		return ""
 	}

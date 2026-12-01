@@ -4,7 +4,7 @@ title: Staged server updates
 description: Staging a config, mod, datapack, file, modpack, or module edit records the open batch and does not restart the server or write the live tree.
 status: stable
 owners: [oss-runtime]
-code_refs: [internal/db/staged_config.go, internal/db/staged_content.go, internal/rpc/services/stage_content.go, internal/staging, internal/staging/publish.go, internal/staging/recovery.go, internal/docker/cleanup.go, internal/rpc/services/update_batch.go, internal/scheduler/scheduler.go, internal/scheduler/staged_config.go, web/carbon-panel/src/lib/components/server-configuration.svelte, web/carbon-panel/src/lib/components/server-tasks.svelte]
+code_refs: [internal/db/staged_config.go, internal/db/staged_content.go, internal/rpc/services/stage_content.go, internal/staging, internal/staging/publish.go, internal/staging/recovery.go, internal/staging/discard.go, internal/operation, internal/docker/cleanup.go, internal/rpc/services/update_batch.go, internal/scheduler/scheduler.go, internal/scheduler/staged_config.go, web/carbon-panel/src/lib/components/server-configuration.svelte, web/carbon-panel/src/lib/components/server-tasks.svelte]
 sources:
   - title: Staged update research
     resource: ../../docs/research/staged-update-application.md
@@ -15,6 +15,16 @@ review_after: 2027-01-28
 # Parts
 
 - [Staged server updates — Rule](staged-updates-rule.md) — A server has one open update batch. Staging adds to that batch. It must not
+
+# Discard outcome
+
+Discard holds the per-server operation lease and replaces its batch rows before
+it deletes any staged byte: content and config rows become discarded and the
+batch closes in one transaction, then the staged directories are removed. A
+crash can therefore leave only unreferenced bytes, never a staged delete row that
+a later apply would publish. The journal kind `discard-update-batch` records the
+batch or item target, generic container observation keeps its lock, and startup
+reconciliation finishes that target before releasing the lease.
 
 # Publisher outcome
 

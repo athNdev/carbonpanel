@@ -10,13 +10,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"path"
 	"strings"
 
 	"connectrpc.com/connect"
 	storage "github.com/athNdev/carbon-panel/internal/db"
 	"github.com/athNdev/carbon-panel/internal/nodestorage"
+	"github.com/athNdev/carbon-panel/internal/staging"
 	"github.com/google/uuid"
 )
 
@@ -108,8 +108,10 @@ func stageContentBytes(ctx context.Context, store *storage.Store, server *storag
 	return row, nil
 }
 
-// discardStagedContent deletes staged bytes, then marks the row discarded.
-// The live tree is left as it is. A delete item has no bytes to remove.
+// discardStagedContent replaces the row before it removes staged bytes. The row
+// update is the durable effect: a crash after it leaves only unreferenced
+// bytes, which startup reconciliation removes. A discarded DELETE row therefore
+// never stays staged for a later apply to remove live data.
 func discardStagedContent(ctx context.Context, store *storage.Store, server *storage.Server, resolver *nodestorage.Resolver, id string) error {
 	row, err := store.GetStagedContent(ctx, id)
 	if err != nil {
@@ -118,18 +120,25 @@ func discardStagedContent(ctx context.Context, store *storage.Store, server *sto
 	if row.ServerID != server.ID {
 		return fmt.Errorf("staged content %s is not on this server", id)
 	}
-	if row.StagePath != "" {
-		acc, err := serverAccessor(ctx, store, server, resolver)
-		if err != nil {
-			return err
-		}
-		defer func() { _ = acc.Close() }()
-		if err := acc.RemoveAll(path.Dir(row.StagePath)); err != nil && !os.IsNotExist(err) {
-			return err
-		}
+	discarded, err := store.DiscardStagedContent(ctx, id)
+	if err != nil {
+		return err
 	}
-	_, err = store.DiscardStagedContent(ctx, id)
-	return err
+	return removeStagedContentBytes(ctx, store, server, resolver, *discarded)
+}
+
+// removeStagedContentBytes deletes the staged directory for a row that is
+// already discarded. A delete item has no bytes to remove.
+func removeStagedContentBytes(ctx context.Context, store *storage.Store, server *storage.Server, resolver *nodestorage.Resolver, row storage.StagedContentChange) error {
+	if row.StagePath == "" {
+		return nil
+	}
+	acc, err := serverAccessor(ctx, store, server, resolver)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = acc.Close() }()
+	return staging.RemoveStagedBytes(acc, row.StagePath)
 }
 
 func stageContentError(err error) error {
