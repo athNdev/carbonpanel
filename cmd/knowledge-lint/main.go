@@ -181,6 +181,7 @@ func lint(root string, fix bool) report {
 		}
 	}
 	r.Errors = append(r.Errors, checkLinks(absRoot, concepts)...)
+	r.Errors = append(r.Errors, checkADRNumberPrefixes(absRoot)...)
 	r.Errors = append(r.Errors, checkIndexes(absRoot, kroot, concepts, fix, &r)...)
 	r.Warnings = append(r.Warnings, duplicateTitles(concepts)...)
 
