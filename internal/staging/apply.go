@@ -121,31 +121,37 @@ func applyBatch(ctx context.Context, store *storage.Store, log *logger.Logger, s
 		return err
 	}
 	defer publication.Release()
-	return operation.RunJournaled(ctx, store, log, server, "apply-batch", "", func() error {
+	// The publish outcome may be uncertain: Docker can accept a replacement and
+	// then time out before the caller learns it. RunJournaledOutcome keeps the
+	// active server lock and records an explicit uncertainty note in that case,
+	// so a retry or startup recovery must reconcile the observed container
+	// identity before compensating or publishing again.
+	_, err = operation.RunJournaledOutcome(ctx, store, log, server, "apply-batch", "", "", func(runCtx context.Context) (bool, error) {
+		ctx := runCtx
 		// Hold the data path from before the undo snapshot through publication
 		// and any rollback. Ordinary panel file mutations take the shared side
 		// of this gate, so they cannot straddle snapshot and commit.
 		write, err := datawrite.AcquireExclusive(ctx, server.ID)
 		if err != nil {
-			return err
+			return false, err
 		}
 		defer write.Release()
 		// Admission can retarget the batch after Sweep decides it is due but
 		// before this journal owns it. Let the next sweep evaluate any change.
 		current, err := store.OpenUpdateBatch(ctx, server.ID)
 		if err != nil {
-			return err
+			return false, err
 		}
 		if current == nil || current.ID != batch.ID || current.Window != batch.Window ||
 			!current.UpdatedAt.Equal(batch.UpdatedAt) || !sameApplyInstant(current.ApplyAt, batch.ApplyAt) || current.IdleMinutes != batch.IdleMinutes {
-			return nil
+			return false, nil
 		}
 		if err := reconcileOpenBatchState(ctx, store, batch.ID); err != nil {
-			return err
+			return false, err
 		}
 		configs, err := store.ListBatchConfig(ctx, batch.ID)
 		if err != nil {
-			return err
+			return false, err
 		}
 		dueConfigIDs := make([]string, 0, len(configs))
 		for _, config := range configs {
@@ -154,34 +160,34 @@ func applyBatch(ctx context.Context, store *storage.Store, log *logger.Logger, s
 			}
 		}
 		if err := store.StagedConfigConflictForIDs(ctx, server.ID, dueConfigIDs); err != nil {
-			return err
+			return false, err
 		}
 		content, err := store.ListBatchContent(ctx, batch.ID)
 		if err != nil {
-			return err
+			return false, err
 		}
 		// Applied rows survive a failed cleanup. They are the durable evidence
 		// that this batch already created file recovery, so a retry owes the
 		// idempotent cleanup even though no staged row remains to republish.
 		appliedContent, err := store.CountBatchContentByStatus(ctx, batch.ID, storage.StagedStatusApplied)
 		if err != nil {
-			return err
+			return false, err
 		}
 		hadContent := len(content) > 0 || appliedContent > 0
 		if err := stagedModuleConflict(ctx, store, server, content, resolver); err != nil {
-			return err
+			return false, err
 		}
 		if err := requireReviewedModRuntimeConsistency(ctx, store, server, content); err != nil {
-			return err
+			return false, err
 		}
 		if err := preflightStagedModules(ctx, store, server, content, preflight, resolver); err != nil {
-			return err
+			return false, err
 		}
 		var restore func() error
 		if len(content) > 0 {
 			acc, accErr := openAccessor(ctx, store, server, resolver)
 			if accErr != nil {
-				return accErr
+				return false, accErr
 			}
 			snaps, commitErr := commitFiles(ctx, acc, content)
 			_ = acc.Close()
@@ -197,9 +203,9 @@ func applyBatch(ctx context.Context, store *storage.Store, log *logger.Logger, s
 			}
 			if commitErr != nil {
 				if restore != nil {
-					return errors.Join(commitErr, restore())
+					return false, errors.Join(commitErr, restore())
 				}
-				return commitErr
+				return false, commitErr
 			}
 		}
 		// Independently scheduled (cron) config rows are not part of this
@@ -219,13 +225,13 @@ func applyBatch(ctx context.Context, store *storage.Store, log *logger.Logger, s
 		for _, cfg := range dueConfigs {
 			rec, applyErr := store.ApplyStagedConfigChange(ctx, cfg.ID)
 			if applyErr != nil {
-				return errors.Join(applyErr, undoApply(ctx, store, restore, applied, nil))
+				return false, errors.Join(applyErr, undoApply(ctx, store, restore, applied, nil))
 			}
 			applied = append(applied, rec)
 		}
 		moduleIDs, undoModules, modErr := applyStagedModules(ctx, store, server, content, resolver)
 		if modErr != nil {
-			return errors.Join(modErr, undoApply(ctx, store, restore, applied, nil))
+			return false, errors.Join(modErr, undoApply(ctx, store, restore, applied, nil))
 		}
 		plan := PlanFor(server.Status, len(applied) > 0)
 		plan.ModuleIDs = moduleIDs
@@ -237,20 +243,25 @@ func applyBatch(ctx context.Context, store *storage.Store, log *logger.Logger, s
 		pendingWork := len(applied) > 0 || len(content) > 0 || len(moduleIDs) > 0
 		if pendingWork && plan.NeedsPublish() {
 			if publish == nil {
-				return errors.Join(errors.New("staged batch needs a container publish"), undoApply(ctx, store, moduleRestore(undoModules, restore), applied, nil))
+				return false, errors.Join(errors.New("staged batch needs a container publish"), undoApply(ctx, store, moduleRestore(undoModules, restore), applied, nil))
 			}
-			// Known limit: RunJournaled records this publisher error as definite.
-			// A transport-ambiguous Docker outcome can therefore reach undoApply
-			// after the daemon accepted the mutation. See
-			// knowledge/failures/staged-publication-timed-outcome.md; automatic
-			// compensation is claimed only for the typed next-restart paths.
 			if pubErr := publish(ctx, server, plan); pubErr != nil {
-				return errors.Join(pubErr, undoApply(ctx, store, moduleRestore(undoModules, restore), applied, nil))
+				if IsUncertainPublish(pubErr) {
+					// Docker may already run the replacement with this batch's
+					// files and config. Never restore them underneath it. Keep the
+					// staged rows, undo snapshot, batch and active journal lock so
+					// recovery can observe the container identity first.
+					if log != nil {
+						log.Warn("Staged publication for batch %s is uncertain; retaining the batch, recovery snapshot and lifecycle lock: %v", batch.ID, pubErr)
+					}
+					return true, pubErr
+				}
+				return false, errors.Join(pubErr, undoApply(ctx, store, moduleRestore(undoModules, restore), applied, nil))
 			}
 		}
 		for i := range content {
 			if err := store.MarkStagedContentApplied(ctx, content[i].ID); err != nil {
-				return err
+				return false, err
 			}
 		}
 		if len(scheduledConfigs) > 0 {
@@ -260,24 +271,28 @@ func applyBatch(ctx context.Context, store *storage.Store, log *logger.Logger, s
 			// due window that brought us here.
 			if hadContent {
 				if err := cleanupBatchRecovery(ctx, store, server, batch.ID, resolver); err != nil {
-					return err
+					return false, err
 				}
 			}
 			if _, err := store.SetOpenBatchWindow(ctx, server.ID, storage.UpdateWindowNextRestart, nil, 0); err != nil {
-				return err
+				return false, err
 			}
-			return nil
+			return false, nil
 		}
 		// A config-only batch has no undo tree to remove. Do not open file
 		// storage for it, and clean up before closing so a cleanup failure is
 		// retryable instead of hiding behind an already-applied batch.
 		if hadContent {
 			if err := cleanupBatchRecovery(ctx, store, server, batch.ID, resolver); err != nil {
-				return err
+				return false, err
 			}
 		}
-		return store.CloseUpdateBatch(ctx, batch.ID, storage.UpdateBatchApplied)
+		if err := store.CloseUpdateBatch(ctx, batch.ID, storage.UpdateBatchApplied); err != nil {
+			return false, err
+		}
+		return false, nil
 	})
+	return err
 }
 
 // sameApplyInstant compares the window's absolute deadline without requiring
