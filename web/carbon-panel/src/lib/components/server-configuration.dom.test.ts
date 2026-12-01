@@ -446,6 +446,81 @@ test('a batch read held while the server is unloaded cannot paint the same serve
 	}
 });
 
+test('a save that resolves after a server switch does not apply the previous server response', async () => {
+	const update = deferred<{ categories: ReturnType<typeof config> }>();
+	const updateRequests: Array<{ serverId: string; updates: Record<string, string> }> = [];
+	const configClient = {
+		getServerConfig: async (request: { serverId: string }) => ({
+			categories: config(request.serverId === server.id ? 'a-value' : 'b-value')
+		}),
+		getUpdateBatch: async () => closedBatch(),
+		updateServerConfig: (request: {
+			serverId: string;
+			updates: Record<string, string>;
+		}) => {
+			updateRequests.push({ serverId: request.serverId, updates: request.updates });
+			return update.promise;
+		}
+	};
+	(rpcClient as unknown as { config: typeof configClient }).config = configClient;
+
+	const target = document.createElement('div');
+	document.body.appendChild(target);
+	const ui = createClassComponent({
+		component: ServerConfiguration as never,
+		target,
+		props: { server }
+	});
+
+	try {
+		await flush();
+		const motdA = target.querySelector('input[id$="-motd"]') as HTMLInputElement | null;
+		assert.ok(motdA, 'server A renders its configuration');
+		assert.equal(motdA.value, 'a-value');
+
+		motdA.value = 'a-edited';
+		motdA.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true }));
+		await flush(10);
+
+		const applyNow = Array.from(target.querySelectorAll('button')).find(
+			(button) => button.textContent?.trim() === 'Apply now'
+		) as HTMLButtonElement | undefined;
+		assert.ok(applyNow, 'server A can save its configuration');
+		applyNow.click();
+		await flush(10);
+		assert.equal(updateRequests.length, 1, 'server A sent its own save');
+		assert.equal(updateRequests[0].serverId, server.id);
+
+		// The operator moves to server B while A's save is still in flight.
+		ui.$set({ server: otherServer });
+		await flush();
+		const motdB = target.querySelector('input[id$="-motd"]') as HTMLInputElement | null;
+		assert.ok(motdB, 'server B renders its own configuration');
+		assert.equal(motdB.value, 'b-value');
+
+		update.resolve({ categories: config('a-saved') });
+		await flush();
+
+		const reset = Array.from(target.querySelectorAll('button')).find(
+			(button) => button.textContent?.trim() === 'Reset'
+		) as HTMLButtonElement | undefined;
+		assert.ok(reset, 'the configuration toolbar exposes Reset');
+		assert.equal(
+			(target.querySelector('input[id$="-motd"]') as HTMLInputElement).value,
+			'b-value',
+			"server A's response must not replace the configuration shown for server B"
+		);
+		assert.equal(
+			reset.disabled,
+			true,
+			"server A's stale baseline must not mark server B's configuration dirty"
+		);
+	} finally {
+		ui.$destroy();
+		target.remove();
+	}
+});
+
 test('a closed batch read clears the window an earlier read reported', async () => {
 	const calls: Deferred<ReturnType<typeof batch>>[] = [];
 	const tUnix = Math.floor(new Date(2026, 11, 1, 10, 0, 0).getTime() / 1000);

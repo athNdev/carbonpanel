@@ -52,6 +52,7 @@ interface BunTestBuilder {
 // `dom-setup` registers the DOM and the .svelte compiler plugin before these
 // dynamic imports resolve. Svelte itself must also use its client build.
 const { mount, unmount } = await import('svelte');
+const { createClassComponent } = await import('svelte/legacy');
 const { default: CarbonFloatingActionBar } = await import('./CarbonFloatingActionBar.svelte');
 const { dirtySections } = await import('../../stores/dirty-sections.svelte');
 
@@ -400,6 +401,66 @@ test('a refusal moves focus to the bar, and focus inside it is kept', async () =
 	} finally {
 		dirtySections.unregister('overview');
 		ui.unmount();
+	}
+});
+
+test('save all stops when the server changes mid-batch', async () => {
+	const settings = makeSection('overview', 'Server Settings');
+	const configuration = makeSection('configuration', 'Server Configuration');
+	let ui: { $set: (props: Record<string, unknown>) => void; $destroy: () => void };
+	dirtySections.register({
+		id: settings.id,
+		label: settings.label,
+		isDirty: () => settings.flags.dirty,
+		saving: () => settings.flags.saving,
+		save: async () => {
+			await new Promise((resolve) => setTimeout(resolve, 10));
+			settings.saves += 1;
+			// The route switched to another server while this save was in flight.
+			ui.$set({ serverId: 'srv-b' });
+			await new Promise((resolve) => setTimeout(resolve, 0));
+		},
+		undo: () => {
+			settings.undos += 1;
+		}
+	});
+	dirtySections.register({
+		id: configuration.id,
+		label: configuration.label,
+		isDirty: () => configuration.flags.dirty,
+		saving: () => configuration.flags.saving,
+		save: async () => {
+			configuration.saves += 1;
+		},
+		undo: () => {
+			configuration.undos += 1;
+		}
+	});
+
+	const target = document.createElement('div');
+	document.body.appendChild(target);
+	ui = createClassComponent({
+		component: CarbonFloatingActionBar as never,
+		target,
+		props: { serverId: 'srv-a', onSelectSection: () => {} }
+	});
+
+	try {
+		await flush(0);
+		findButton(barElement(), 'Save all')?.click();
+		await flush(150);
+
+		assert.equal(settings.saves, 1, "the first section saved against server A");
+		assert.equal(
+			configuration.saves,
+			0,
+			'sections after the server change must not be saved against server B with A values'
+		);
+	} finally {
+		dirtySections.unregister('overview');
+		dirtySections.unregister('configuration');
+		ui.$destroy();
+		target.remove();
 	}
 });
 
