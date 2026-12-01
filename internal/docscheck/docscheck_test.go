@@ -528,6 +528,9 @@ func TestAdminAuditInventoryAcceptsRangeLoopAssertion(t *testing.T) {
 	writeAuditFixtureFile(t, root, "internal/rpc/services/range_loop_test.go", `package services
 
 func TestRangeLoopAuditQuery(t *testing.T) {
+	if len(adminAuditRows(t)) == 0 {
+		t.Fatal("expected at least one audit row")
+	}
 	for _, r := range adminAuditRows(t) {
 		if r.Event != "alpha.one" {
 			t.Fatalf("event = %q, want alpha.one", r.Event)
@@ -554,6 +557,9 @@ func TestAdminAuditInventoryAcceptsRangeVariableAssertion(t *testing.T) {
 
 func TestRangeVariableAuditQuery(t *testing.T) {
 	rows := adminAuditRows(t)
+	if len(rows) == 0 {
+		t.Fatal("expected at least one audit row")
+	}
 	for _, r := range rows {
 		if r.Event != "alpha.one" {
 			t.Fatalf("event = %q, want alpha.one", r.Event)
@@ -579,6 +585,9 @@ func TestAdminAuditInventoryAcceptsRangeSwitchAssertion(t *testing.T) {
 	writeAuditFixtureFile(t, root, "internal/rpc/services/range_switch_test.go", `package services
 
 func TestRangeSwitchAuditQuery(t *testing.T) {
+	if len(adminAuditRows(t)) == 0 {
+		t.Fatal("expected at least one audit row")
+	}
 	for _, r := range adminAuditRows(t) {
 		switch r.Event {
 		case "alpha.one":
@@ -597,6 +606,292 @@ func TestRangeSwitchAuditQuery(t *testing.T) {
 	if problems := auditProblems(t, root, row); len(problems) != 0 {
 		t.Fatalf("range-switch assertion problems = %v, want none", problems)
 	}
+}
+
+// TestAdminAuditInventoryRejectsRangeLoopWithoutNonEmptyGuard rejects the
+// vacuous range assertion: an empty result runs no loop body, so the loop alone
+// proves nothing unless the test also rejects an empty result.
+func TestAdminAuditInventoryRejectsRangeLoopWithoutNonEmptyGuard(t *testing.T) {
+	root := newAuditInventoryFixture(t)
+	writeAuditFixtureFile(t, root, "internal/rpc/services/range_unbounded_test.go", `package services
+
+func TestRangeLoopWithoutNonEmptyGuard(t *testing.T) {
+	for _, r := range adminAuditRows(t) {
+		if r.Event != "alpha.one" {
+			t.Fatalf("event = %q, want alpha.one", r.Event)
+		}
+	}
+}
+`)
+	row := auditInventoryRow(
+		"`alpha.one`",
+		"none",
+		"`internal/rpc/services/range_unbounded_test.go:TestRangeLoopWithoutNonEmptyGuard`",
+		"Covered",
+	)
+	requireAuditProblem(t, auditProblems(t, root, row), `test "TestRangeLoopWithoutNonEmptyGuard" does not assert an activity row`)
+}
+
+// TestAdminAuditInventoryRejectsSkipBoundRange rejects a skip guard as the
+// non-empty bound: a skipped test asserts nothing.
+func TestAdminAuditInventoryRejectsSkipBoundRange(t *testing.T) {
+	root := newAuditInventoryFixture(t)
+	writeAuditFixtureFile(t, root, "internal/rpc/services/range_skip_test.go", `package services
+
+func TestSkipBoundRange(t *testing.T) {
+	rows := adminAuditRows(t)
+	if len(rows) == 0 {
+		t.Skip()
+	}
+	for _, r := range rows {
+		if r.Event != "alpha.one" {
+			t.Fatalf("event = %q, want alpha.one", r.Event)
+		}
+	}
+}
+`)
+	row := auditInventoryRow(
+		"`alpha.one`",
+		"none",
+		"`internal/rpc/services/range_skip_test.go:TestSkipBoundRange`",
+		"Covered",
+	)
+	requireAuditProblem(t, auditProblems(t, root, row), `test "TestSkipBoundRange" does not assert an activity row`)
+}
+
+// TestAdminAuditInventoryAcceptsNotEmptyBoundRange is the positive control for
+// the non-empty bound: require.NotEmpty on the collected rows lets the range
+// body assert row content.
+func TestAdminAuditInventoryAcceptsNotEmptyBoundRange(t *testing.T) {
+	root := newAuditInventoryFixture(t)
+	writeAuditFixtureFile(t, root, "internal/rpc/services/range_notempty_test.go", `package services
+
+func TestNotEmptyBoundRange(t *testing.T) {
+	rows := adminAuditRows(t)
+	require.NotEmpty(t, rows)
+	for _, r := range rows {
+		if r.Event != "alpha.one" {
+			t.Fatalf("event = %q, want alpha.one", r.Event)
+		}
+	}
+}
+`)
+	row := auditInventoryRow(
+		"`alpha.one`",
+		"none",
+		"`internal/rpc/services/range_notempty_test.go:TestNotEmptyBoundRange`",
+		"Covered",
+	)
+	if problems := auditProblems(t, root, row); len(problems) != 0 {
+		t.Fatalf("non-empty-bound range problems = %v, want none", problems)
+	}
+}
+
+// TestAdminAuditInventoryRejectsUnrelatedGuardBodyAssertion rejects a guard
+// whose body asserts an unrelated value; the condition would otherwise be
+// treated as reading the rows.
+func TestAdminAuditInventoryRejectsUnrelatedGuardBodyAssertion(t *testing.T) {
+	root := newAuditInventoryFixture(t)
+	writeAuditFixtureFile(t, root, "internal/rpc/services/guard_unrelated_test.go", `package services
+
+func TestUnrelatedGuardBodyAssertion(t *testing.T) {
+	rows := adminAuditRows(t)
+	var err error
+	if len(rows) != 1 {
+		assert.NoError(t, err)
+	}
+}
+`)
+	row := auditInventoryRow(
+		"`alpha.one`",
+		"none",
+		"`internal/rpc/services/guard_unrelated_test.go:TestUnrelatedGuardBodyAssertion`",
+		"Covered",
+	)
+	requireAuditProblem(t, auditProblems(t, root, row), `test "TestUnrelatedGuardBodyAssertion" does not assert an activity row`)
+}
+
+// TestAdminAuditInventoryRejectsNilGuardBodyAssertion is the exact F3 shape: a
+// nil guard whose body only asserts an error is not activity-row evidence.
+func TestAdminAuditInventoryRejectsNilGuardBodyAssertion(t *testing.T) {
+	root := newAuditInventoryFixture(t)
+	writeAuditFixtureFile(t, root, "internal/rpc/services/guard_nil_test.go", `package services
+
+func TestNilGuardBodyAssertion(t *testing.T) {
+	rows := adminAuditRows(t)
+	var err error
+	if rows == nil {
+		assert.NoError(t, err)
+	}
+}
+`)
+	row := auditInventoryRow(
+		"`alpha.one`",
+		"none",
+		"`internal/rpc/services/guard_nil_test.go:TestNilGuardBodyAssertion`",
+		"Covered",
+	)
+	requireAuditProblem(t, auditProblems(t, root, row), `test "TestNilGuardBodyAssertion" does not assert an activity row`)
+}
+
+// TestAdminAuditInventoryRejectsNilGuardAsEvidence keeps a genuine fatal guard
+// non-evidence: `if rows == nil { t.Fatal(...) }` can bound a range loop but
+// does not itself read a row.
+func TestAdminAuditInventoryRejectsNilGuardAsEvidence(t *testing.T) {
+	root := newAuditInventoryFixture(t)
+	writeAuditFixtureFile(t, root, "internal/rpc/services/guard_nil_fatal_test.go", `package services
+
+func TestNilGuardIsNotEvidence(t *testing.T) {
+	rows := adminAuditRows(t)
+	if rows == nil {
+		t.Fatal("expected activity rows")
+	}
+}
+`)
+	row := auditInventoryRow(
+		"`alpha.one`",
+		"none",
+		"`internal/rpc/services/guard_nil_fatal_test.go:TestNilGuardIsNotEvidence`",
+		"Covered",
+	)
+	requireAuditProblem(t, auditProblems(t, root, row), `test "TestNilGuardIsNotEvidence" does not assert an activity row`)
+}
+
+// TestAdminAuditInventoryAcceptsFatalGuardBodyAssertion is the positive control
+// for a count assertion whose body fails the test unconditionally.
+func TestAdminAuditInventoryAcceptsFatalGuardBodyAssertion(t *testing.T) {
+	root := newAuditInventoryFixture(t)
+	writeAuditFixtureFile(t, root, "internal/rpc/services/guard_fatal_test.go", `package services
+
+func TestFatalGuardBodyAssertion(t *testing.T) {
+	rows := adminAuditRows(t)
+	if len(rows) != 1 {
+		t.Fatal("expected exactly one activity row")
+	}
+}
+`)
+	row := auditInventoryRow(
+		"`alpha.one`",
+		"none",
+		"`internal/rpc/services/guard_fatal_test.go:TestFatalGuardBodyAssertion`",
+		"Covered",
+	)
+	if problems := auditProblems(t, root, row); len(problems) != 0 {
+		t.Fatalf("fatal-guard problems = %v, want none", problems)
+	}
+}
+
+// TestAdminAuditInventoryAcceptsTypeSwitchAssertion covers the TypeSwitchStmt
+// path: the query result is asserted through the type-switch assign.
+func TestAdminAuditInventoryAcceptsTypeSwitchAssertion(t *testing.T) {
+	root := newAuditInventoryFixture(t)
+	writeAuditFixtureFile(t, root, "internal/rpc/services/type_switch_test.go", `package services
+
+func TestTypeSwitchAuditQuery(t *testing.T) {
+	rows := adminAuditRows(t)
+	switch v := any(rows).(type) {
+	case []ActivityLog:
+		if len(v) != 1 {
+			t.Fatalf("rows = %d, want 1", len(v))
+		}
+	default:
+		t.Fatalf("unexpected rows type %T", v)
+	}
+}
+`)
+	row := auditInventoryRow(
+		"`alpha.one`",
+		"none",
+		"`internal/rpc/services/type_switch_test.go:TestTypeSwitchAuditQuery`",
+		"Covered",
+	)
+	if problems := auditProblems(t, root, row); len(problems) != 0 {
+		t.Fatalf("type-switch problems = %v, want none", problems)
+	}
+}
+
+// TestAdminAuditInventoryRejectsTypeSwitchWithoutCaseAssertion keeps the type
+// switch fail-closed: without an asserting case body the assign is not evidence.
+func TestAdminAuditInventoryRejectsTypeSwitchWithoutCaseAssertion(t *testing.T) {
+	root := newAuditInventoryFixture(t)
+	writeAuditFixtureFile(t, root, "internal/rpc/services/type_switch_quiet_test.go", `package services
+
+func TestTypeSwitchWithoutCaseAssertion(t *testing.T) {
+	rows := adminAuditRows(t)
+	switch v := any(rows).(type) {
+	case []ActivityLog:
+		_ = v
+	}
+}
+`)
+	row := auditInventoryRow(
+		"`alpha.one`",
+		"none",
+		"`internal/rpc/services/type_switch_quiet_test.go:TestTypeSwitchWithoutCaseAssertion`",
+		"Covered",
+	)
+	requireAuditProblem(t, auditProblems(t, root, row), `test "TestTypeSwitchWithoutCaseAssertion" does not assert an activity row`)
+}
+
+// TestAdminAuditInventoryAcceptsLiteralOnlySwitchAssertion isolates the switch
+// path: the row variable appears only in the switch tag, so the test fails if
+// switch handling is removed.
+func TestAdminAuditInventoryAcceptsLiteralOnlySwitchAssertion(t *testing.T) {
+	root := newAuditInventoryFixture(t)
+	writeAuditFixtureFile(t, root, "internal/rpc/services/switch_literal_test.go", `package services
+
+func TestLiteralOnlySwitchAuditQuery(t *testing.T) {
+	rows := adminAuditRows(t)
+	if len(rows) == 0 {
+		t.Fatal("expected at least one audit row")
+	}
+	for _, r := range rows {
+		switch r.Event {
+		case "alpha.one":
+		default:
+			t.Fatal("unexpected event")
+		}
+	}
+}
+`)
+	row := auditInventoryRow(
+		"`alpha.one`",
+		"none",
+		"`internal/rpc/services/switch_literal_test.go:TestLiteralOnlySwitchAuditQuery`",
+		"Covered",
+	)
+	if problems := auditProblems(t, root, row); len(problems) != 0 {
+		t.Fatalf("literal-only switch problems = %v, want none", problems)
+	}
+}
+
+// TestAdminAuditInventoryRejectsSwitchWithoutCaseAssertion keeps the switch
+// path fail-closed: a case body that only skips is not evidence.
+func TestAdminAuditInventoryRejectsSwitchWithoutCaseAssertion(t *testing.T) {
+	root := newAuditInventoryFixture(t)
+	writeAuditFixtureFile(t, root, "internal/rpc/services/switch_skip_test.go", `package services
+
+func TestSwitchWithoutCaseAssertion(t *testing.T) {
+	rows := adminAuditRows(t)
+	if len(rows) == 0 {
+		t.Fatal("expected at least one audit row")
+	}
+	for _, r := range rows {
+		switch r.Event {
+		case "alpha.one":
+		default:
+			t.Skip()
+		}
+	}
+}
+`)
+	row := auditInventoryRow(
+		"`alpha.one`",
+		"none",
+		"`internal/rpc/services/switch_skip_test.go:TestSwitchWithoutCaseAssertion`",
+		"Covered",
+	)
+	requireAuditProblem(t, auditProblems(t, root, row), `test "TestSwitchWithoutCaseAssertion" does not assert an activity row`)
 }
 
 func TestArchitectureSeamsAreCitedAndExist(t *testing.T) {
