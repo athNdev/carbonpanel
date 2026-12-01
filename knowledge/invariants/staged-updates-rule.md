@@ -45,8 +45,8 @@ config are restored and the batch stays open. Failed publications keep rows
 staged and reconcile rolled-back batch configs; retries only finish bookkeeping.
 A live config field that moved after it was staged stops the publish before
 anything is written. StartServer/RestartServer authorize staged module recreates
-before writing live rows, and rollback runs detached from the request, so
-neither a refusal nor a canceled caller leaves the batch half-applied.
+before writing live rows. File and module-row rollback runs detached from the
+request; staged-row status bookkeeping still uses the request context.
 
 A modpack task can join that batch. The fetched tree is copied into staging and
 the live pack stays as it is until the window, which commits the pack with any
