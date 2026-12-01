@@ -160,10 +160,15 @@ func recoverPublication(ctx context.Context, store *storage.Store, observer oper
 			return publicationRecoveryRetried, err
 		}
 	}
-	if hasStagedModuleRuntime(content) {
+	recreatesModule, err := hasStagedModuleRecreate(ctx, store, server, content, resolver)
+	if err != nil {
+		return publicationRecoveryRetried, err
+	}
+	if recreatesModule {
 		// The server container stayed put, but a module recreate may already have
 		// replaced its own container. That identity is not on the server row, so
-		// restoring the module row could land under the replacement.
+		// restoring the module row could land under the replacement. An in-place
+		// module change leaves that runtime where it was and is safe to restore.
 		if err := notePublicationRetained(ctx, store, op, "staged module runtime may already have been replaced; confirm the module container and batch before retrying"); err != nil {
 			return publicationRecoveryRetried, err
 		}
@@ -314,13 +319,41 @@ func shortContainerID(id string) string {
 	return id
 }
 
-func hasStagedModuleRuntime(rows []storage.StagedContentChange) bool {
+// hasStagedModuleRecreate reports whether any staged module in rows will
+// recreate its container. Only that case replaces a module runtime whose
+// identity is not recorded on the server row; an in-place change leaves the
+// runtime where it was and its row can be restored safely.
+func hasStagedModuleRecreate(ctx context.Context, store *storage.Store, server *storage.Server, rows []storage.StagedContentChange, resolver *nodestorage.Resolver) (bool, error) {
+	hasModule := false
 	for _, row := range rows {
 		if row.Kind == storage.StagedKindModule {
-			return true
+			hasModule = true
+			break
 		}
 	}
-	return false
+	if !hasModule {
+		return false, nil
+	}
+	acc, err := openAccessor(ctx, store, server, resolver)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = acc.Close() }()
+	for _, row := range rows {
+		if row.Kind != storage.StagedKindModule {
+			continue
+		}
+		payload, err := readModulePayload(acc, row.StagePath)
+		if err != nil {
+			// An unreadable payload came from the same uncertain publication.
+			// Fail closed by retaining the batch rather than compensating blindly.
+			return false, err
+		}
+		if payload.NeedsRecreate {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // restoreBatchRecovery restores the recovery snapshot committed by this batch
