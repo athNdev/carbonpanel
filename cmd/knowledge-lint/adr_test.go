@@ -101,3 +101,36 @@ func TestLintRejectsDuplicateADRNumber(t *testing.T) {
 		t.Fatalf("expected duplicate ADR number error through lint, got %v", r.Errors)
 	}
 }
+
+func TestADRNumberPrefixesRejectsMissingDirectory(t *testing.T) {
+	root := t.TempDir()
+
+	errs := checkADRNumberPrefixes(root)
+	if !hasSubstring(errs, adrDir+":") {
+		t.Fatalf("expected a missing %s error, got %v", adrDir, errs)
+	}
+}
+
+func TestADRNumberPrefixesRejectsSubdirectory(t *testing.T) {
+	root := t.TempDir()
+	writeADR(t, root, "0001-example.md")
+	writeFile(t, root, adrDir+"/archive/0004-hidden.md", "# ADR\n")
+
+	errs := checkADRNumberPrefixes(root)
+	if !hasSubstring(errs, adrDir+"/archive: subdirectories are not supported") {
+		t.Fatalf("expected a subdirectory error naming %s/archive, got %v", adrDir, errs)
+	}
+}
+
+// The allowlist only exempts duplicate groups, so it does not pin the five
+// historical files. A solitary new ADR that reuses 0004 after every historical
+// 0004 is gone is accepted; this test records that documented boundary so the
+// comment and README cannot drift from the behaviour.
+func TestADRNumberPrefixesAllowsSolitaryNumberAfterHistoricalFilesRemoved(t *testing.T) {
+	root := t.TempDir()
+	writeADR(t, root, "0004-replacement-seam.md")
+
+	if errs := checkADRNumberPrefixes(root); len(errs) != 0 {
+		t.Fatalf("expected a solitary replacement number to pass, got %v", errs)
+	}
+}

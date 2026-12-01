@@ -12,8 +12,11 @@ import (
 const adrDir = "docs/adr"
 
 // Historical duplicates predate this guard. The allowlist is keyed by exact
-// filename so a new ADR can never reuse 0004 or 0005: a duplicate group passes
-// only when every file in it is listed here.
+// filename and is consulted only for a number used by two or more files: such
+// a group passes only when every member is listed here. While any historical
+// file for a number remains, a new ADR therefore cannot reuse that number. The
+// check does not pin the historical files: if all files for a number are
+// deleted, a solitary new ADR with that number is accepted.
 var historicalDuplicateADRs = map[string]bool{
 	"0004-docker-locator.md":         true,
 	"0004-proxy-route-plans.md":      true,
@@ -28,7 +31,8 @@ var adrFilenamePattern = regexp.MustCompile(`^([0-9]{4})-[^/]+\.md$`)
 
 // checkADRNumberPrefixes rejects duplicate ADR numbers even when the complete
 // filenames differ. It also rejects filenames that do not carry an explicit
-// four-digit numeric prefix.
+// four-digit numeric prefix and any subdirectory under docs/adr, because the
+// corpus is intentionally flat and a nested ADR would escape these checks.
 func checkADRNumberPrefixes(root string) []string {
 	dir := filepath.Join(root, filepath.FromSlash(adrDir))
 	entries, err := os.ReadDir(dir)
@@ -39,10 +43,11 @@ func checkADRNumberPrefixes(root string) []string {
 	numbers := map[string][]string{}
 	var errs []string
 	for _, entry := range entries {
+		name := entry.Name()
 		if entry.IsDir() {
+			errs = append(errs, fmt.Sprintf("%s/%s: subdirectories are not supported; keep ADRs flat in %s", adrDir, name, adrDir))
 			continue
 		}
-		name := entry.Name()
 		match := adrFilenamePattern.FindStringSubmatch(name)
 		if match == nil {
 			errs = append(errs, fmt.Sprintf("%s/%s: filename must start with a four-digit ADR number and a slug, for example 0051-example.md", adrDir, name))
