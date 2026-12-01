@@ -142,7 +142,7 @@ func TestApplyBatchAcceptedThenTimeoutRetainsRecovery(t *testing.T) {
 // new canonical id completes the batch; the original id compensates and leaves
 // the batch retryable.
 func TestRecoverInterruptedPublicationReconcilesIdentity(t *testing.T) {
-	t.Run("replacement accepted", func(t *testing.T) {
+	t.Run("recorded replacement completes", func(t *testing.T) {
 		ctx := context.Background()
 		store, data := newStageStore(t)
 		server, batch, batchID := seededPublicBatch(t, ctx, store, data, "accepted", "old")
@@ -152,6 +152,11 @@ func TestRecoverInterruptedPublicationReconcilesIdentity(t *testing.T) {
 		})
 		require.Error(t, err)
 
+		// The publisher replaces the container and durably records the new id
+		// before its request times out, so recovery can prove this exact
+		// identity is the replacement it created.
+		require.NoError(t, store.UpdateServerContainerID(ctx, server.ID, "replacement"))
+
 		summary, err := RecoverInterruptedPublications(ctx, store, fixedObserve{observed: operation.Observed{
 			Exists: true, Running: true, ContainerID: "replacement",
 		}}, nil)
@@ -160,7 +165,7 @@ func TestRecoverInterruptedPublicationReconcilesIdentity(t *testing.T) {
 
 		reconciled, err := store.GetServer(ctx, server.ID)
 		require.NoError(t, err)
-		require.Equal(t, "replacement", reconciled.ContainerID, "recovery records the observed container identity")
+		require.Equal(t, "replacement", reconciled.ContainerID, "recovery keeps the recorded container identity")
 		cfg, err := store.GetServerConfig(ctx, server.ID)
 		require.NoError(t, err)
 		require.NotNil(t, cfg.MOTD)
@@ -175,6 +180,52 @@ func TestRecoverInterruptedPublicationReconcilesIdentity(t *testing.T) {
 		active, err := store.ListActiveServerOperations(ctx)
 		require.NoError(t, err)
 		require.Empty(t, active)
+	})
+
+	t.Run("third identity retains lock and snapshot", func(t *testing.T) {
+		ctx := context.Background()
+		store, data := newStageStore(t)
+		server, batch, batchID := seededPublicBatch(t, ctx, store, data, "third", "old")
+
+		err := ApplyBatch(ctx, store, nil, server, *batch, func(context.Context, *storage.Server, Plan) error {
+			return UncertainPublishError(errors.New("docker request timed out after the replacement may have been accepted"))
+		})
+		require.Error(t, err)
+		require.NoError(t, store.UpdateServerContainerID(ctx, server.ID, "replacement"))
+
+		// An out-of-band Docker change produced an identity that is neither the
+		// journal baseline nor the replacement the publisher recorded. Treating
+		// it as acceptance would delete the only rollback evidence.
+		summary, err := RecoverInterruptedPublications(ctx, store, fixedObserve{observed: operation.Observed{
+			Exists: true, Running: true, ContainerID: "third-identity",
+		}}, nil)
+		require.NoError(t, err)
+		require.Equal(t, 1, summary.NeedsReview)
+		require.Zero(t, summary.Completed)
+		require.Zero(t, summary.Retried)
+
+		reconciled, err := store.GetServer(ctx, server.ID)
+		require.NoError(t, err)
+		require.Equal(t, "replacement", reconciled.ContainerID, "a third identity must not overwrite the recorded replacement")
+		body, err := os.ReadFile(filepath.Join(data, "keep.txt"))
+		require.NoError(t, err)
+		require.Equal(t, "new", string(body))
+		cfg, err := store.GetServerConfig(ctx, server.ID)
+		require.NoError(t, err)
+		require.NotNil(t, cfg.MOTD)
+		require.Equal(t, "new", *cfg.MOTD)
+		rows, err := store.ListBatchContent(ctx, batchID)
+		require.NoError(t, err)
+		require.Len(t, rows, 1)
+		require.Equal(t, storage.StagedStatusStaged, rows[0].Status)
+		open, err := store.OpenUpdateBatch(ctx, server.ID)
+		require.NoError(t, err)
+		require.NotNil(t, open, "the batch stays open")
+		require.DirExists(t, filepath.Join(data, ".carbon-panel", "undo", batchID), "the undo snapshot is retained")
+		active, err := store.ListActiveServerOperations(ctx)
+		require.NoError(t, err)
+		require.Len(t, active, 1)
+		require.Equal(t, storage.ServerOperationExecuting, active[0].Phase)
 	})
 
 	t.Run("original container retained", func(t *testing.T) {
