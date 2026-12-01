@@ -23,13 +23,25 @@ declare exactly one named exception through
 capabilities from a fixed allowlist and, with an explicit writable-root flag, a
 writable rootfs; it still keeps CapDrop ALL, no-new-privileges, pids and
 zero-swap, and never enables `Privileged` or mounts the Docker socket.
-`ModuleService.CreateModule` grants the exception only to callers holding
+`ModuleService` grants the exception only to callers holding
 `servers/manage_docker_privileged`; missing identity, missing enforcer, denied
-decision or enforcer error all fail closed. The same gate also guards the
-CreateModule, StartModule (including a stale stored container ID the manager
-clears and recreates) and RecreateModule RPC paths. Recreate triggered by
-UpdateModule/staged-config and background dependency/reconcile provisioning
-still lack a caller check and remain a separate follow-up.
+decision or enforcer error all fail closed. The same gate guards CreateModule,
+StartModule and RestartModule (including a stale stored container ID the
+manager clears and recreates), RecreateModule, UpdateModule and the
+staged-module recreate performed by StartServer/RestartServer.
+
+UpdateModule gates every host-extension edit, not only the ones that recreate
+the container. Non-recreate fields such as `AutoStart`,
+`FollowServerLifecycle`, `Detached` and `InitCommand` feed the still-ungated
+background restore/auto-start paths, so a lower-privilege edit that set them
+would reopen provisioning; the breadth is fail-closed on purpose.
+
+StartServer/RestartServer decide the staged recreate before
+`CommitNextRestartFiles` writes live files or module rows: `staging.
+PreflightStagedModules` reads the next-restart payloads and runs the same check
+for every module with `NeedsRecreate`, so a denial never depends on the
+post-mutation undo. Background dependency/reconcile provisioning still lacks a
+caller check and remains a separate follow-up (OSS-369).
 
 # Alternatives
 
