@@ -84,7 +84,25 @@ the audit proves the verifier path works against real GitHub runs.
 The live OSS team-managed workflow (project 10001) has a blocking `ALL` condition
 group on the global Done edge: most-recent status must be In Review, and only the
 Administrator project role may move to Done. A validator requires the description
-to contain a `Completion Evidence:` section with a durable http(s) URL. Reopening
+to **end with a well-formed http(s) URL (durable by policy) that is the next
+non-whitespace content after a `Completion Evidence:` marker**, on the same line
+or on a following line; one blank line is allowed. Narrative text after the URL
+is refused, and the URL must be the final content. An accepted minimal form is:
+
+```text
+Completion Evidence: https://github.com/athNdev/carbonpanel/commit/<sha>
+```
+
+A marker line followed by the URL on a following line, with one blank line allowed
+between them, is also accepted. Non-blank text between the marker and the URL is
+not covered by these docs. A `## Completion Evidence` heading followed only by
+bulleted URLs is likewise refused. For example, this is refused:
+
+```text
+Completion Evidence: https://github.com/athNdev/carbonpanel/commit/<sha> — see notes
+```
+
+A description with no `Completion Evidence:` marker is refused as well. Reopening
 and all non-Done transitions are unchanged.
 
 Limits stated plainly:
