@@ -9,8 +9,12 @@
  * pack's loader/MC version. Optional dependencies are skipped, versions
  * already in the pack are not reinstalled, cycles are guarded by a visited
  * set and the walk is depth-bounded. Unresolvable dependencies are skipped
- * without failing the whole workflow.
+ * without failing the whole workflow. Version lookup uses the generated
+ * ModBrowse RPC; adding a resolved dependency still uses the Packwiz adapter.
  */
+
+import { rpcClient } from '$lib/api/rpc-client';
+import { mapModVersion } from './mod-actions';
 
 /** One dependency entry of a mod version payload (Modrinth/CurseForge shape). */
 export interface VersionDependency {
@@ -98,17 +102,20 @@ async function resolveAndAddDependencies(
 			continue;
 		}
 		try {
-			const vParams = new URLSearchParams({
-				platform: input.platform,
-				loader: input.modLoader.toLowerCase(),
-				mc_version: input.mcVersion
-			});
-			const vRes = await apiFetch(
-				`/api/v1/servers/none/mods/${depId}/versions?${vParams.toString()}`
-			);
-			if (!vRes.ok) continue;
-			const vData = await vRes.json();
-			const versions = vData.versions || [];
+			let versionResponse;
+			try {
+				versionResponse = await rpcClient.modBrowse.getModVersions({
+					serverId: 'none',
+					project: depId,
+					platform: input.platform,
+					loader: input.modLoader.toLowerCase(),
+					mcVersion: input.mcVersion
+				});
+			} catch {
+				// A missing/unsupported version lookup is best-effort, as before.
+				continue;
+			}
+			const versions = versionResponse.versions.map(mapModVersion);
 			if (versions.length === 0) continue;
 			const ver = versions[0];
 			const depSlug = depId.toLowerCase();

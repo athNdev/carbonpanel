@@ -486,8 +486,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 				searchQuery,
 				platform,
 				pack.mod_loader,
-				pack.mc_version,
-				apiFetch
+				pack.mc_version
 			);
 			if (result.error) {
 				searchError = result.error;
@@ -505,7 +504,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	async function addModToPack(item: SearchModResult, side: 'both' | 'client' | 'server' = 'both') {
 		if (!pack) return;
 		try {
-			const versions = await findModVersions(item, pack.mod_loader, pack.mc_version, apiFetch);
+			const versions = await findModVersions(item, pack.mod_loader, pack.mc_version);
 			if (versions.length === 0) {
 				toast.error(
 					`No compatible versions of ${item.title} for MC ${pack.mc_version} on ${pack.mod_loader}`
