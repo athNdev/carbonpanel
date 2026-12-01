@@ -77,12 +77,18 @@ func (s *ModuleService) SetEnforcer(enforcer ModuleAuthorizer) {
 // behind the existing elevated Docker permission. Missing identity or enforcer
 // fails closed: a broadened profile is never granted by default.
 func (s *ModuleService) requireModuleSecurityException(ctx context.Context) error {
+	return requireModuleSecurityGrant(ctx, s.enforcer)
+}
+
+// requireModuleSecurityGrant is the shared named-profile decision used by the
+// module RPCs and the server staged-recreate callback.
+func requireModuleSecurityGrant(ctx context.Context, enforcer ModuleAuthorizer) error {
 	user := auth.GetUserFromContext(ctx)
-	if user == nil || s.enforcer == nil {
+	if user == nil || enforcer == nil {
 		return connect.NewError(connect.CodePermissionDenied,
 			errors.New("named module security profile requires servers/manage_docker_privileged"))
 	}
-	allowed, err := s.enforcer.Enforce(user.Roles, rbac.ResourceServers, rbac.ActionManageDockerPrivileged, "*")
+	allowed, err := enforcer.Enforce(user.Roles, rbac.ResourceServers, rbac.ActionManageDockerPrivileged, "*")
 	if err != nil || !allowed {
 		return connect.NewError(connect.CodePermissionDenied,
 			errors.New("named module security profile requires servers/manage_docker_privileged"))
@@ -97,18 +103,26 @@ func (s *ModuleService) requireModuleSecurityException(ctx context.Context) erro
 // or template that cannot be loaded fails closed: the profile cannot be
 // resolved, so no exception is granted.
 func (s *ModuleService) requireModuleConfinementException(ctx context.Context, moduleID string) error {
-	stored, err := s.store.GetModule(ctx, moduleID)
+	return requireStoredModuleConfinement(ctx, s.store, s.enforcer, moduleID)
+}
+
+// requireStoredModuleConfinement resolves a stored module and its template and
+// demands the named-profile grant when the template broadens confinement.
+// ServerService reuses it for staged module recreates so every user-initiated
+// provisioning path makes the same decision.
+func requireStoredModuleConfinement(ctx context.Context, store *storage.Store, enforcer ModuleAuthorizer, moduleID string) error {
+	stored, err := store.GetModule(ctx, moduleID)
 	if err != nil {
 		return connect.NewError(connect.CodeNotFound, errors.New("module not found"))
 	}
-	template, err := s.store.GetModuleTemplate(ctx, stored.TemplateID)
+	template, err := store.GetModuleTemplate(ctx, stored.TemplateID)
 	if err != nil {
 		return connect.NewError(connect.CodeNotFound, errors.New("template not found"))
 	}
 	if docker.ModuleSecurityProfile(template) != docker.ModuleProfileHostExtension {
 		return nil
 	}
-	return s.requireModuleSecurityException(ctx)
+	return requireModuleSecurityGrant(ctx, enforcer)
 }
 
 // SetStorageResolver supplies the instance-owned node storage resolver.
@@ -856,6 +870,14 @@ func (s *ModuleService) UpdateModule(ctx context.Context, req *connect.Request[v
 	module, err := s.store.GetModule(ctx, msg.Id)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeNotFound, errors.New("module not found"))
+	}
+
+	// Updating a module created with the named host-extension profile reuses
+	// the elevated grant, whether the change is applied now or staged for the
+	// next restart. Decide before any stage row, lifecycle reservation, or
+	// asynchronous recreate exists.
+	if err := s.requireModuleConfinementException(ctx, module.ID); err != nil {
+		return nil, err
 	}
 
 	module, transition, err := s.beginManagedBlueMapStart(ctx, module)

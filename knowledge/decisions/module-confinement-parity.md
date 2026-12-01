@@ -23,13 +23,14 @@ declare exactly one named exception through
 capabilities from a fixed allowlist and, with an explicit writable-root flag, a
 writable rootfs; it still keeps CapDrop ALL, no-new-privileges, pids and
 zero-swap, and never enables `Privileged` or mounts the Docker socket.
-`ModuleService.CreateModule` grants the exception only to callers holding
+`ModuleService` grants the exception only to callers holding
 `servers/manage_docker_privileged`; missing identity, missing enforcer, denied
-decision or enforcer error all fail closed. The same gate also guards the
-CreateModule, StartModule (including a stale stored container ID the manager
-clears and recreates) and RecreateModule RPC paths. Recreate triggered by
-UpdateModule/staged-config and background dependency/reconcile provisioning
-still lack a caller check and remain a separate follow-up.
+decision or enforcer error all fail closed. The same gate guards CreateModule,
+StartModule (including a stale stored container ID the manager clears and
+recreates), RecreateModule, UpdateModule (direct and staged changes) and the
+staged-module recreate performed by StartServer/RestartServer. Background
+dependency/reconcile provisioning still lacks a caller check and remains a
+separate follow-up.
 
 # Alternatives
 

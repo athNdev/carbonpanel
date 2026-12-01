@@ -95,6 +95,10 @@ type ServerService struct {
 	bus              *events.Bus
 	enforcer         *rbac.Enforcer
 
+	// moduleAuthorizer is the named-profile RBAC seam for a staged module
+	// recreate. It is normally the same enforcer; nil fails closed.
+	moduleAuthorizer ModuleAuthorizer
+
 	// admission is the shared in-process start gate. It is supplied by the
 	// composition root and serializes same-node starts across RPC and scheduler
 	// entrypoints. Nil fails closed at the acquire helper.
@@ -143,7 +147,22 @@ func (s *ServerService) recreateStagedModule(ctx context.Context, moduleID strin
 	if s.moduleManager == nil {
 		return errors.New("module recreate is not configured")
 	}
+	// A staged change is applied from the same request that starts or restarts
+	// the server, so the named-profile decision must match the module service.
+	if err := requireStoredModuleConfinement(ctx, s.store, s.moduleAuthorizer, moduleID); err != nil {
+		return err
+	}
 	return s.moduleManager.RecreateModule(ctx, moduleID)
+}
+
+// stagedContentError preserves an authorization refusal raised by the staged
+// module recreate callback. Other staged-content failures stay internal.
+func stagedContentError(err error) error {
+	var connectErr *connect.Error
+	if errors.As(err, &connectErr) {
+		return connectErr
+	}
+	return connect.NewError(connect.CodeInternal, fmt.Errorf("failed to apply staged content: %w", err))
 }
 
 func (s *ServerService) getDockerClientStrict(nodeID string) (*docker.Client, error) {
@@ -576,7 +595,7 @@ func NewServerService(
 	if placementEngine == nil && store != nil {
 		placementEngine = docker.NewPlacementEngine(store)
 	}
-	return &ServerService{
+	svc := &ServerService{
 		store:            store,
 		docker:           dockerCli,
 		pool:             pool,
@@ -595,6 +614,12 @@ func NewServerService(
 		admission:  serverruntime.NewAdmissionCoordinator(),
 		daemonInfo: make(map[string]daemonEnforcementCache),
 	}
+	if enforcer != nil {
+		// Avoid storing a typed nil *rbac.Enforcer in the interface: the
+		// confinement gate must see a genuinely missing authorizer.
+		svc.moduleAuthorizer = enforcer
+	}
+	return svc
 }
 
 // checkDockerPrivilegedOverrides enforces that only callers holding the
@@ -2491,7 +2516,7 @@ func (s *ServerService) StartServer(ctx context.Context, req *connect.Request[v1
 	undoFiles, fileErr := staging.CommitNextRestartFiles(ctx, s.store, server, s.recreateStagedModule, s.storageResolver)
 	if fileErr != nil {
 		s.log.Error("Failed to apply staged content on start for server %s: %v", server.ID, fileErr)
-		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to apply staged content: %w", fileErr))
+		return nil, stagedContentError(fileErr)
 	}
 	contentReady := undoFiles != nil
 	if undoFiles == nil {
@@ -2928,7 +2953,7 @@ func (s *ServerService) RestartServer(ctx context.Context, req *connect.Request[
 	undoFiles, fileErr := staging.CommitNextRestartFiles(ctx, s.store, server, s.recreateStagedModule, s.storageResolver)
 	if fileErr != nil {
 		s.log.Error("Failed to apply staged content on restart for server %s: %v", server.ID, fileErr)
-		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to apply staged content: %w", fileErr))
+		return nil, stagedContentError(fileErr)
 	}
 	if undoFiles == nil {
 		undoFiles = func() {}
