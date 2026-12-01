@@ -16,7 +16,8 @@ const adrDir = "docs/adr"
 // a group passes only when every member is listed here. While any historical
 // file for a number remains, a new ADR therefore cannot reuse that number. The
 // check does not pin the historical files: if all files for a number are
-// deleted, a solitary new ADR with that number is accepted.
+// deleted, a solitary new ADR with that number is accepted. The key set is a
+// frozen historical boundary pinned by test; do not add new exemptions here.
 var historicalDuplicateADRs = map[string]bool{
 	"0004-docker-locator.md":         true,
 	"0004-proxy-route-plans.md":      true,

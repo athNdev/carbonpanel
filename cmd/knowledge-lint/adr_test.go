@@ -122,6 +122,28 @@ func TestADRNumberPrefixesRejectsSubdirectory(t *testing.T) {
 	}
 }
 
+// The allowlist is a frozen historical boundary, not a general exemption list.
+// Pin both the count and every name so an unused extra key or a deleted
+// historical key fails loudly instead of leaving the suite green.
+func TestHistoricalDuplicateADRsPinnedToExactHistoricalSet(t *testing.T) {
+	expected := []string{
+		"0004-docker-locator.md",
+		"0004-proxy-route-plans.md",
+		"0004-world-data-seam.md",
+		"0005-lifecycle-transitions.md",
+		"0005-node-aware-file-access.md",
+	}
+
+	if got, want := len(historicalDuplicateADRs), len(expected); got != want {
+		t.Fatalf("historicalDuplicateADRs has %d keys, want exactly %d: %v", got, want, expected)
+	}
+	for _, name := range expected {
+		if !historicalDuplicateADRs[name] {
+			t.Errorf("historicalDuplicateADRs is missing historical filename %q", name)
+		}
+	}
+}
+
 // The allowlist only exempts duplicate groups, so it does not pin the five
 // historical files. A solitary new ADR that reuses 0004 after every historical
 // 0004 is gone is accepted; this test records that documented boundary so the
