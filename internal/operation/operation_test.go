@@ -49,6 +49,26 @@ func (f *fakeObserver) Observe(_ context.Context, serverID, _ string) (Observed,
 	return f.observed[serverID], nil
 }
 
+func TestRecoverInterruptedLeavesStagedPublicationForIdentityRecovery(t *testing.T) {
+	store := &fakeStore{ops: []db.ServerOperation{{
+		ID: "op-apply", ServerID: "srv-1", Kind: "apply-batch", Phase: db.ServerOperationExecuting,
+		LastError: UncertainOutcomeMarker,
+	}}}
+	observer := &fakeObserver{observed: map[string]Observed{
+		"srv-1": {Exists: true, Running: true, ContainerID: "replacement"},
+	}}
+	summary, err := RecoverInterrupted(context.Background(), store, observer, logger.New())
+	if err != nil {
+		t.Fatalf("RecoverInterrupted: %v", err)
+	}
+	if summary.NeedsReview != 1 || summary.Recovered != 0 {
+		t.Fatalf("summary = %+v, want one review and no release", summary)
+	}
+	if len(store.advances) != 0 || len(store.notes) != 0 {
+		t.Fatalf("staged publication was released or rewritten: advances=%v notes=%v", store.advances, store.notes)
+	}
+}
+
 func TestRecoverInterruptedReleasesObservedOperations(t *testing.T) {
 	store := &fakeStore{ops: []db.ServerOperation{
 		{ID: "op-1", ServerID: "srv-running", Kind: "start", Phase: db.ServerOperationExecuting},

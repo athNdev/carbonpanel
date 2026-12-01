@@ -60,6 +60,15 @@ func RecoverInterrupted(ctx context.Context, store Store, observer Observer, log
 
 	summary := Summary{Scanned: len(ops)}
 	for _, op := range ops {
+		if op.Kind == "apply-batch" {
+			// A staged publication has its own batch, snapshot and publisher
+			// outcome. The scheduler recovers it through
+			// staging.RecoverInterruptedPublications, which observes the
+			// canonical container identity before completing or compensating.
+			// Releasing the lock here would allow a blind retry first.
+			summary.NeedsReview++
+			continue
+		}
 		observed, observeErr := observer.Observe(ctx, op.ServerID, op.ContainerID)
 		if observeErr != nil {
 			summary.NeedsReview++

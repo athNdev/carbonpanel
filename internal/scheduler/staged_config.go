@@ -8,6 +8,8 @@ package scheduler
 import (
 	"context"
 	"errors"
+	"io"
+	"net"
 	"time"
 
 	storage "github.com/athNdev/carbon-panel/internal/db"
@@ -83,7 +85,16 @@ func (s *Scheduler) publishStagedBatch(ctx context.Context, server *storage.Serv
 			return err
 		}
 		if err := s.recreateModule(ctx, id); err != nil {
-			return err
+			if errors.Is(err, module.ErrModuleRecreatePreMutation) {
+				// The module recreate failed before the existing container was
+				// stopped or replaced, so the live files and rows are still ours
+				// to compensate exactly as a container pre-acceptance failure.
+				return staging.DefinitePublishError(err)
+			}
+			// Any other module error may mean a container was already replaced.
+			// Retain the staged batch and let identity recovery decide instead of
+			// restoring live files under a runtime that may contain them.
+			return staging.UncertainPublishError(err)
 		}
 	}
 	if server.ContainerID == "" || !plan.TouchesContainer() {
@@ -103,25 +114,58 @@ func (s *Scheduler) publishStagedBatch(ctx context.Context, server *storage.Serv
 			return errors.New("server configuration is empty")
 		}
 		serverruntime.PrepareConfig(ctx, s.store, server, cfg)
+		baseline := server.ContainerID
 		result, err := serverruntime.Recreate(ctx, s.store, dockerClient, server, cfg)
 		if err != nil {
-			return err
+			return classifyRecreateFailure(baseline, result, err)
 		}
 
 		if plan.StartAfter && (result == nil || !result.WasRunning) {
-			return serverruntime.Start(ctx, s.store, dockerClient, server)
+			if err := serverruntime.Start(ctx, s.store, dockerClient, server); err != nil {
+				// The replacement was already accepted; a failed start must not
+				// restore files or config underneath it.
+				return staging.UncertainPublishError(err)
+			}
 		}
 		return nil
 	}
 	if plan.Restart {
 		if _, err := dockerClient.StopContainer(ctx, server.ContainerID); err != nil {
-			return err
+			// A stop request may have been accepted before the transport failed.
+			return staging.UncertainPublishError(err)
 		}
 		if plan.StartAfter {
-			return serverruntime.Start(ctx, s.store, dockerClient, server)
+			if err := serverruntime.Start(ctx, s.store, dockerClient, server); err != nil {
+				return staging.UncertainPublishError(err)
+			}
 		}
 	}
 	return nil
+}
+
+// classifyRecreateFailure keeps a proven pre-acceptance failure on the existing
+// compensation path. A different canonical id, a failed identity persistence, a
+// transport timeout or an unknown result is uncertain: the daemon may already
+// run the replacement.
+func classifyRecreateFailure(baseline string, result *docker.RecreateContainerResult, err error) error {
+	if result != nil && result.NewContainerID == baseline {
+		var recreationErr *serverruntime.RecreationError
+		if (!errors.As(err, &recreationErr) || recreationErr.Persistence == nil) && !runtimeOutcomeUncertain(err) {
+			return staging.DefinitePublishError(err)
+		}
+	}
+	return staging.UncertainPublishError(err)
+}
+
+func runtimeOutcomeUncertain(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return true
+	}
+	var transportErr net.Error
+	return errors.As(err, &transportErr)
 }
 
 // stagedConfigStore is the subset of storage.Store used for staged rollouts,
