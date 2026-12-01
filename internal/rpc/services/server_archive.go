@@ -66,6 +66,9 @@ func (s *ServerService) ExportServerArchive(ctx context.Context, req *connect.Re
 		if errors.Is(err, module.ErrServerDataWrite) {
 			message = "a panel file write is in progress; wait for it to finish, then export again"
 		}
+		if errors.Is(err, module.ErrStagedPublication) {
+			message = "a staged update is applying to this server; wait for it to finish, then export again"
+		}
 		return nil, connect.NewError(connect.CodeAborted, errors.New(message))
 	}
 	defer moduleFence.Release()
