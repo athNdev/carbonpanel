@@ -54,7 +54,7 @@ updates:
       security-bun:
         applies-to: "security-updates"
         patterns: ["*"]
-    # TypeScript 7 is not supported by SvelteKit/svelte-check yet (OSS-482).
+    # TypeScript 7+ is not supported by SvelteKit/svelte-check yet (OSS-482).
     # Exit condition: docs/dependency-security-review.md.
     ignore:
       - dependency-name: "typescript"
