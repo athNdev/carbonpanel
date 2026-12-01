@@ -26,6 +26,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -283,27 +284,35 @@ func resolveAlias(path string) string {
 var (
 	auditRowID = regexp.MustCompile(`^\|\s*(A\d{2,3})\s*\|`)
 	auditSpan  = regexp.MustCompile("`([^`]+)`")
-	// eventConstant matches a declared activity constant and its literal value.
-	eventConstant = regexp.MustCompile(`(?m)^\s*(Event[A-Za-z0-9_]+)\s*=\s*"([^"]+)"`)
 )
 
 var auditDispositions = []string{"Added", "Covered", "Deferred", "Internal"}
 
-// auditAssertionMarkers are call shapes that read stored activity rows. A
-// covering test must contain at least one of them; merely naming an entry point
-// or exercising an operation is not audit coverage.
-var auditAssertionMarkers = []string{
-	"adminAuditRows(",
-	"requireOneAdminAuditRow(",
-	"requireAuditRowForActor(",
-	"commandAuditRows(",
-	"activity.List(",
-	"ListActivityLogs(",
-	"countAudit(",
-	"countWorldEvents(",
-	"auditor.all()",
-	".Where(",
-	"ActivityLog",
+// auditAssertionHelpers assert a stored activity row themselves, so a bare call
+// is evidence even when the test does not consume the return value.
+var auditAssertionHelpers = map[string]bool{
+	"requireOneAdminAuditRow": true,
+	"requireAuditRowForActor": true,
+}
+
+// auditQueryHelpers read stored activity rows, or count them. Their value must
+// feed an assertion: calling one and discarding the result is not coverage.
+var auditQueryHelpers = map[string]bool{
+	"adminAuditRows":   true,
+	"commandAuditRows": true,
+	"countAudit":       true,
+	"countWorldEvents": true,
+}
+
+// auditQueryTerminals end a GORM-style query chain and fill their destination.
+var auditQueryTerminals = map[string]bool{
+	"Find":  true,
+	"First": true,
+	"Last":  true,
+	"Take":  true,
+	"Count": true,
+	"Scan":  true,
+	"Pluck": true,
 }
 
 // CheckAuditInventory verifies the OSS-358 admin-action inventory. The
@@ -466,32 +475,31 @@ func checkAuditPathSymbol(root, ref string) string {
 	if path == "" {
 		return fmt.Sprintf("reference %q has no path", ref)
 	}
-	body, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(path)))
-	if err != nil {
+	if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(path))); err != nil {
 		return fmt.Sprintf("path %q does not exist", path)
 	}
 	if symbol == "" {
 		return ""
 	}
-	if !strings.Contains(string(body), symbol+"(") {
-		return fmt.Sprintf("symbol %q not found in %s", symbol, path)
+	if !goDeclarationExists(root, path, symbol) {
+		return fmt.Sprintf("symbol %q is not declared in %s", symbol, path)
 	}
 	return ""
 }
 
 func checkAuditEvent(root, literal string) string {
-	path := "internal/activity/activity.go"
-	if strings.HasPrefix(literal, "world_view.") {
-		path = "internal/worldview/service.go"
-	}
-	body, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(path)))
+	path := eventSourcePath(literal)
+	filename := filepath.Join(root, filepath.FromSlash(path))
+	body, err := os.ReadFile(filename)
 	if err != nil {
 		return fmt.Sprintf("event source %q does not exist", path)
 	}
-	if !strings.Contains(string(body), `"`+literal+`"`) {
-		return fmt.Sprintf("event %q not declared in %s", literal, path)
+	for _, decl := range constStringDeclarations(filename, body) {
+		if decl.Value == literal {
+			return ""
+		}
 	}
-	return ""
+	return fmt.Sprintf("event %q not declared in %s", literal, path)
 }
 
 func checkAuditTest(root, ref string) string {
@@ -513,11 +521,12 @@ func checkAuditTest(root, ref string) string {
 }
 
 // checkAuditTestAsserts requires the cited test function to read an activity
-// row. Added rows must also name the row's event, so a test that only checks
-// request/response behavior cannot pass as audit coverage.
+// row and feed the result into an assertion. Naming a query, calling one and
+// discarding it, or asserting an unrelated row is not audit coverage. Added
+// rows must also name the row's event.
 func checkAuditTestAsserts(root, ref string, events []string, requireEvent bool) string {
 	path, testName := splitAuditReference(ref)
-	body, ok := goFunctionBody(root, path, testName)
+	body, fn, ok := goFunction(root, path, testName)
 	if !ok {
 		return fmt.Sprintf("test %q not found in %s", testName, path)
 	}
@@ -528,7 +537,7 @@ func checkAuditTestAsserts(root, ref string, events []string, requireEvent bool)
 			}
 		}
 	}
-	if !containsAny(body, auditAssertionMarkers) {
+	if !goFunctionAssertsAuditRow(fn) {
 		return fmt.Sprintf("test %q does not assert an activity row", testName)
 	}
 	return ""
@@ -542,7 +551,7 @@ func checkAuditWriteContainsEvents(root, ref string, events []string) string {
 	if path == "" || symbol == "" {
 		return fmt.Sprintf("reference %q must be a path plus write symbol", ref)
 	}
-	body, ok := goFunctionBody(root, path, symbol)
+	body, _, ok := goFunction(root, path, symbol)
 	if !ok {
 		return fmt.Sprintf("symbol %q not found in %s", symbol, path)
 	}
@@ -554,33 +563,386 @@ func checkAuditWriteContainsEvents(root, ref string, events []string) string {
 	return ""
 }
 
-// goFunctionBody returns the exact source of the named function or method. It
-// uses the Go parser so braces in strings and comments cannot confuse the
-// boundary.
-func goFunctionBody(root, path, name string) (string, bool) {
+// goDeclarationExists reports whether path declares name as a function, method,
+// const, var or type. A comment or a call site that merely mentions the name is
+// not a declaration.
+func goDeclarationExists(root, path, name string) bool {
+	file, _, _, ok := parseGoFile(root, path)
+	if !ok {
+		return false
+	}
+	for _, decl := range file.Decls {
+		switch node := decl.(type) {
+		case *ast.FuncDecl:
+			if node.Name != nil && node.Name.Name == name {
+				return true
+			}
+		case *ast.GenDecl:
+			for _, spec := range node.Specs {
+				switch item := spec.(type) {
+				case *ast.TypeSpec:
+					if item.Name != nil && item.Name.Name == name {
+						return true
+					}
+				case *ast.ValueSpec:
+					for _, ident := range item.Names {
+						if ident.Name == name {
+							return true
+						}
+					}
+				}
+			}
+		}
+	}
+	return false
+}
+
+// parseGoFile parses a repository file and keeps its source bytes so callers
+// can slice exact declarations without a second read.
+func parseGoFile(root, path string) (*ast.File, *token.FileSet, []byte, bool) {
 	filename := filepath.Join(root, filepath.FromSlash(path))
 	src, err := os.ReadFile(filename)
 	if err != nil {
-		return "", false
+		return nil, nil, nil, false
 	}
 	fset := token.NewFileSet()
 	file, err := parser.ParseFile(fset, filename, src, 0)
 	if err != nil {
-		return "", false
+		return nil, nil, nil, false
+	}
+	return file, fset, src, true
+}
+
+// goFunction returns the exact source of the named function or method together
+// with its AST node. Braces in strings and comments cannot confuse the
+// boundary because the parser supplies it.
+func goFunction(root, path, name string) (string, *ast.FuncDecl, bool) {
+	fn, fset, src, ok := goFunctionDecl(root, path, name)
+	if !ok {
+		return "", nil, false
+	}
+	start := fset.Position(fn.Pos()).Offset
+	end := fset.Position(fn.End()).Offset
+	if start < 0 || end > len(src) || start >= end {
+		return "", nil, false
+	}
+	return string(src[start:end]), fn, true
+}
+
+func goFunctionDecl(root, path, name string) (*ast.FuncDecl, *token.FileSet, []byte, bool) {
+	file, fset, src, ok := parseGoFile(root, path)
+	if !ok {
+		return nil, nil, nil, false
 	}
 	for _, decl := range file.Decls {
 		fn, ok := decl.(*ast.FuncDecl)
 		if !ok || fn.Name == nil || fn.Name.Name != name {
 			continue
 		}
-		start := fset.Position(fn.Pos()).Offset
-		end := fset.Position(fn.End()).Offset
-		if start < 0 || end > len(src) || start >= end {
-			return "", false
-		}
-		return string(src[start:end]), true
+		return fn, fset, src, true
 	}
-	return "", false
+	return nil, nil, nil, false
+}
+
+// goFunctionBody returns the exact source of the named function or method.
+func goFunctionBody(root, path, name string) (string, bool) {
+	body, _, ok := goFunction(root, path, name)
+	return body, ok
+}
+
+// goFunctionAssertsAuditRow reports whether the function reads an activity row
+// and uses the result in an assertion. Recognised assertion helpers assert on
+// their own; every other query must feed an `if` condition or a test assertion.
+func goFunctionAssertsAuditRow(fn *ast.FuncDecl) bool {
+	if fn == nil || fn.Body == nil {
+		return false
+	}
+
+	activityVars := map[string]bool{}
+	assertVars := map[string]bool{}
+	var assertionRanges [][2]token.Pos
+
+	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		switch node := n.(type) {
+		case *ast.ValueSpec:
+			if node.Type == nil {
+				break
+			}
+			for _, name := range node.Names {
+				if exprMentions(node.Type, "ActivityLog") {
+					activityVars[name.Name] = true
+				}
+			}
+		case *ast.IfStmt:
+			assertionRanges = append(assertionRanges, [2]token.Pos{node.Cond.Pos(), node.Cond.End()})
+			collectIdentifiers(node.Cond, assertVars)
+		case *ast.CallExpr:
+			if isTestAssertionCall(node) {
+				assertionRanges = append(assertionRanges, [2]token.Pos{node.Pos(), node.End()})
+				for _, arg := range node.Args {
+					collectIdentifiers(arg, assertVars)
+				}
+			}
+		}
+		return true
+	})
+
+	// Map the value expression of each assignment to the names it is bound to,
+	// so a query result can be traced to the variable an assertion reads.
+	assigned := map[ast.Node][]string{}
+	bare := map[ast.Node]bool{}
+	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		switch node := n.(type) {
+		case *ast.AssignStmt:
+			if len(node.Rhs) == 1 {
+				for _, lhs := range node.Lhs {
+					if ident, ok := lhs.(*ast.Ident); ok {
+						assigned[node.Rhs[0]] = append(assigned[node.Rhs[0]], ident.Name)
+					}
+				}
+			}
+		case *ast.ValueSpec:
+			if len(node.Values) == 1 {
+				for _, name := range node.Names {
+					assigned[node.Values[0]] = append(assigned[node.Values[0]], name.Name)
+				}
+			}
+		case *ast.ExprStmt:
+			if call, ok := node.X.(*ast.CallExpr); ok {
+				bare[call] = true
+			}
+		}
+		return true
+	})
+
+	found, asserted := false, false
+	mark := func(node ast.Node, dests []string) {
+		if withinAssertion(node, assertionRanges) {
+			asserted = true
+		}
+		for _, name := range dests {
+			if name != "" && name != "_" && name != "err" && assertVars[name] {
+				asserted = true
+			}
+		}
+	}
+	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		switch {
+		case isAuditAssertionHelper(call):
+			found = true
+			if bare[call] {
+				asserted = true
+			}
+			mark(call, assigned[call])
+		case isAuditQueryHelper(call):
+			found = true
+			mark(call, assigned[call])
+		default:
+			dests, activity := inlineAuditQuery(call, activityVars)
+			if !activity {
+				return true
+			}
+			found = true
+			mark(call, dests)
+		}
+		return true
+	})
+	return found && asserted
+}
+
+// isAuditAssertionHelper reports a helper whose call asserts an activity row by
+// itself.
+func isAuditAssertionHelper(call *ast.CallExpr) bool {
+	switch fn := call.Fun.(type) {
+	case *ast.Ident:
+		return auditAssertionHelpers[fn.Name]
+	}
+	return false
+}
+
+// isAuditQueryHelper reports a helper that returns activity rows or a count.
+func isAuditQueryHelper(call *ast.CallExpr) bool {
+	switch fn := call.Fun.(type) {
+	case *ast.Ident:
+		return auditQueryHelpers[fn.Name]
+	case *ast.SelectorExpr:
+		if fn.Sel == nil {
+			return false
+		}
+		switch fn.Sel.Name {
+		case "List":
+			id, ok := fn.X.(*ast.Ident)
+			return ok && id.Name == "activity"
+		case "ListActivityLogs":
+			return true
+		case "all":
+			recv, ok := fn.X.(*ast.SelectorExpr)
+			return ok && recv.Sel != nil && recv.Sel.Name == "auditor"
+		}
+	}
+	return false
+}
+
+// inlineAuditQuery reports the destination variables of a GORM-style activity
+// query written directly in the test, and whether the chain is about activity
+// rows. A query of some other table is not audit evidence.
+func inlineAuditQuery(call *ast.CallExpr, activityVars map[string]bool) ([]string, bool) {
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok || sel.Sel == nil || !auditQueryTerminals[sel.Sel.Name] {
+		return nil, false
+	}
+	var dests []string
+	for _, arg := range call.Args {
+		if name := destinationName(arg); name != "" {
+			dests = append(dests, name)
+		}
+	}
+	activity := exprMentions(call, "ActivityLog")
+	for _, dest := range dests {
+		if activityVars[dest] {
+			activity = true
+		}
+	}
+	return dests, activity
+}
+
+// destinationName returns the identifier a query fills, either `x` or `&x`.
+func destinationName(expr ast.Expr) string {
+	switch node := expr.(type) {
+	case *ast.Ident:
+		return node.Name
+	case *ast.UnaryExpr:
+		if node.Op == token.AND {
+			if ident, ok := node.X.(*ast.Ident); ok {
+				return ident.Name
+			}
+		}
+	}
+	return ""
+}
+
+// withinAssertion reports whether node sits inside an assertion context such as
+// an `if` condition or the arguments of a test assertion call.
+func withinAssertion(node ast.Node, ranges [][2]token.Pos) bool {
+	for _, span := range ranges {
+		if node.Pos() >= span[0] && node.End() <= span[1] {
+			return true
+		}
+	}
+	return false
+}
+
+// isTestAssertionCall reports a call that fails the test or belongs to a
+// require/assert helper family.
+func isTestAssertionCall(call *ast.CallExpr) bool {
+	switch fn := call.Fun.(type) {
+	case *ast.Ident:
+		return isAssertionName(fn.Name)
+	case *ast.SelectorExpr:
+		if fn.Sel == nil {
+			return false
+		}
+		if isAssertionName(fn.Sel.Name) {
+			return true
+		}
+		if id, ok := fn.X.(*ast.Ident); ok && (id.Name == "require" || id.Name == "assert") {
+			return true
+		}
+	}
+	return false
+}
+
+func isAssertionName(name string) bool {
+	switch name {
+	case "Fatal", "Fatalf", "Error", "Errorf", "Fail", "FailNow":
+		return true
+	}
+	return strings.HasPrefix(name, "require") || strings.HasPrefix(name, "assert")
+}
+
+// collectIdentifiers records every identifier used by expr.
+func collectIdentifiers(expr ast.Expr, into map[string]bool) {
+	ast.Inspect(expr, func(n ast.Node) bool {
+		if ident, ok := n.(*ast.Ident); ok {
+			into[ident.Name] = true
+		}
+		return true
+	})
+}
+
+// exprMentions reports whether expr names the given identifier.
+func exprMentions(expr ast.Expr, name string) bool {
+	found := false
+	ast.Inspect(expr, func(n ast.Node) bool {
+		if found {
+			return false
+		}
+		switch node := n.(type) {
+		case *ast.Ident:
+			found = node.Name == name
+		case *ast.SelectorExpr:
+			found = node.Sel != nil && node.Sel.Name == name
+		}
+		return !found
+	})
+	return found
+}
+
+// eventDeclaration is one string constant declared by an event source.
+type eventDeclaration struct {
+	Name  string
+	Value string
+}
+
+// eventSourcePath is the file that declares an event literal's constant.
+func eventSourcePath(literal string) string {
+	if strings.HasPrefix(literal, "world_view.") {
+		return "internal/worldview/service.go"
+	}
+	return "internal/activity/activity.go"
+}
+
+// constStringDeclarations parses const declarations and returns their string
+// values. A quoted literal in a comment or a non-const expression is not a
+// declaration.
+func constStringDeclarations(filename string, src []byte) []eventDeclaration {
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, filename, src, 0)
+	if err != nil {
+		return nil
+	}
+	var decls []eventDeclaration
+	for _, decl := range file.Decls {
+		gen, ok := decl.(*ast.GenDecl)
+		if !ok || gen.Tok != token.CONST {
+			continue
+		}
+		for _, spec := range gen.Specs {
+			value, ok := spec.(*ast.ValueSpec)
+			if !ok {
+				continue
+			}
+			for i, name := range value.Names {
+				if i >= len(value.Values) {
+					continue
+				}
+				lit, ok := value.Values[i].(*ast.BasicLit)
+				if !ok || lit.Kind != token.STRING {
+					continue
+				}
+				decoded, err := strconv.Unquote(lit.Value)
+				if err != nil {
+					continue
+				}
+				decls = append(decls, eventDeclaration{Name: name.Name, Value: decoded})
+			}
+		}
+	}
+	return decls
 }
 
 // eventTokens returns the quoted literal plus any declared constant name for an
@@ -588,17 +950,15 @@ func goFunctionBody(root, path, name string) (string, bool) {
 // fixture tests may use the literal string.
 func eventTokens(root, literal string) []string {
 	tokens := []string{`"` + literal + `"`}
-	path := "internal/activity/activity.go"
-	if strings.HasPrefix(literal, "world_view.") {
-		path = "internal/worldview/service.go"
-	}
-	body, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(path)))
+	path := eventSourcePath(literal)
+	filename := filepath.Join(root, filepath.FromSlash(path))
+	body, err := os.ReadFile(filename)
 	if err != nil {
 		return tokens
 	}
-	for _, match := range eventConstant.FindAllStringSubmatch(string(body), -1) {
-		if match[2] == literal {
-			tokens = append(tokens, match[1])
+	for _, decl := range constStringDeclarations(filename, body) {
+		if decl.Value == literal {
+			tokens = append(tokens, decl.Name)
 		}
 	}
 	return tokens
