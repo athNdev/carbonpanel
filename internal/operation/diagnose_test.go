@@ -202,6 +202,8 @@ func TestRedactErrorRemovesCredentials(t *testing.T) {
 		"dial tcp://admin:hunter2@10.0.0.5:2376: connection refused": "dial tcp://<redacted>@10.0.0.5:2376: connection refused",
 		"https://user:token@registry.example/v2/ failed":             "https://<redacted>@registry.example/v2/ failed",
 		"Authorization: Bearer abcdefghijklmnop failed":              "Authorization: Bearer <redacted> failed",
+		"dial tcp://user:pass@10.0.0.9:2375?token=abc failed":        "dial tcp://<redacted>@10.0.0.9:2375?token=<redacted> failed",
+		"pull https://registry.example/v2/?access_token=xyz failed":  "pull https://registry.example/v2/?access_token=<redacted> failed",
 		"plain message with no secret":                               "plain message with no secret",
 		"":                                                           "",
 	}

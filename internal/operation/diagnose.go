@@ -310,6 +310,10 @@ var credentialURL = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)[^\s/@]+@`)
 // bearerToken matches an inline bearer or basic credential in a header dump.
 var bearerToken = regexp.MustCompile(`(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,}`)
 
+// credentialQuery matches a credential carried in a URL query or form value.
+// The key is kept so the operator still sees which value was withheld.
+var credentialQuery = regexp.MustCompile(`(?i)\b(token|access_token|refresh_token|api_key|apikey|password|secret)=[^&\s"']*`)
+
 // RedactError removes credentials from daemon and client error text before it
 // is written to a diagnostic. Hosts, paths and messages are kept: they are the
 // evidence an operator needs.
@@ -318,7 +322,8 @@ func RedactError(text string) string {
 		return ""
 	}
 	redacted := credentialURL.ReplaceAllString(text, "$1<redacted>@")
-	return bearerToken.ReplaceAllString(redacted, "$1 <redacted>")
+	redacted = bearerToken.ReplaceAllString(redacted, "$1 <redacted>")
+	return credentialQuery.ReplaceAllString(redacted, "$1=<redacted>")
 }
 
 // CountByOutcome counts the projected operations by outcome, which is what a
