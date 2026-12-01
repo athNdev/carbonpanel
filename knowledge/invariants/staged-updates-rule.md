@@ -42,11 +42,12 @@ and start and is left running. If that publish fails, the previous files and
 config are restored and the batch stays open. Failed publications keep rows
 staged and reconcile rolled-back batch configs; retries only finish bookkeeping.
 A live config field that moved after it was staged stops the publish before
-anything is written. StartServer/RestartServer and the background publish and
-scheduled-restart paths decide every staged module recreate before writing live
-files, config or module rows. A host-extension module without a matching
-persisted approval is refused, audited and left staged with its batch open; the
-decision reads, it does not write. Undo runs detached; staged-row status
+anything is written. The background publish and scheduled-restart paths decide
+every staged module recreate before writing live files, config or module rows. A
+host-extension module without a matching persisted approval is refused, audited
+and left staged with its batch open; the decision reads, it does not write.
+StartServer and RestartServer instead require the caller's named-profile grant
+and do not check a persisted marker. Undo runs detached; staged-row status
 bookkeeping uses the request context.
 
 A modpack task can join that batch. The fetched tree is copied into staging and
