@@ -240,6 +240,14 @@ func relativeBindSource(serverDataPath, source string) (string, bool) {
 // the tree there, and creation is skipped rather than guessed.
 func (c *Client) prepareServerDataDirs(serverDataPath string) error {
 	if c.nodeStorage.IsLocal || c.nodeStorage.StorageRoot == "" {
+		// A remote daemon does not share this process's filesystem. Creating
+		// the panel-side path would only make an unrelated directory and
+		// would also make a data root look measurable when the controller
+		// cannot actually see the daemon's world. Docker's CreateMountpoint
+		// owns the bind source on that node.
+		if c.IsRemote() {
+			return nil
+		}
 		if err := os.MkdirAll(serverDataPath, 0755); err != nil {
 			return fmt.Errorf("failed to create server data directory: %w", err)
 		}
