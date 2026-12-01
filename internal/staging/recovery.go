@@ -1,0 +1,343 @@
+// SPDX-License-Identifier: MPL-2.0
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+package staging
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path"
+	"time"
+
+	storage "github.com/athNdev/carbon-panel/internal/db"
+	"github.com/athNdev/carbon-panel/internal/nodestorage"
+	"github.com/athNdev/carbon-panel/internal/operation"
+	"github.com/athNdev/carbon-panel/pkg/logger"
+)
+
+// PublicationRecoverySummary reports how many interrupted staged publications
+// were resolved by observing the daemon identity.
+type PublicationRecoverySummary struct {
+	Scanned     int
+	Completed   int
+	Retried     int
+	NeedsReview int
+}
+
+type publicationRecoveryResult int
+
+const (
+	publicationRecoveryRetried publicationRecoveryResult = iota
+	publicationRecoveryCompleted
+)
+
+// RecoverInterruptedPublications resolves a journaled "apply-batch" operation
+// whose publisher outcome may be uncertain. It observes the canonical container
+// identity before writing anything:
+//   - a new identity proves the replacement accepted the batch, so the batch is
+//     finalized without touching the container again;
+//   - the original identity (or no container when there was none) proves the
+//     replacement was not accepted, so the retained files, config, module rows
+//     and snapshot are compensated and the batch becomes retryable;
+//   - an observation error, absent old container or failed write keeps the
+//     journal lock and reports the batch for review.
+//
+// The caller must run this before a sweep can retry the batch.
+func RecoverInterruptedPublications(ctx context.Context, store *storage.Store, observer operation.Observer, log *logger.Logger, resolvers ...*nodestorage.Resolver) (PublicationRecoverySummary, error) {
+	var summary PublicationRecoverySummary
+	if store == nil {
+		return summary, nil
+	}
+	ops, err := store.ListActiveServerOperations(ctx)
+	if err != nil {
+		return summary, fmt.Errorf("list interrupted staged publications: %w", err)
+	}
+	resolver := firstResolver(resolvers)
+	for i := range ops {
+		op := ops[i]
+		if op.Kind != "apply-batch" {
+			continue
+		}
+		summary.Scanned++
+		result, recoverErr := recoverPublication(ctx, store, observer, op, resolver)
+		if recoverErr != nil {
+			summary.NeedsReview++
+			if noteErr := notePublicationReview(ctx, store, log, op, recoverErr); noteErr != nil && log != nil {
+				log.Error("Interrupted staged publication %s for server %s stays locked: %v", op.ID, op.ServerID, noteErr)
+			}
+			continue
+		}
+		switch result {
+		case publicationRecoveryCompleted:
+			summary.Completed++
+		default:
+			summary.Retried++
+		}
+	}
+	return summary, nil
+}
+
+func recoverPublication(ctx context.Context, store *storage.Store, observer operation.Observer, op storage.ServerOperation, resolver *nodestorage.Resolver) (publicationRecoveryResult, error) {
+	if observer == nil {
+		return publicationRecoveryRetried, errors.New("no container observer is configured")
+	}
+	server, err := store.GetServer(ctx, op.ServerID)
+	if err != nil {
+		return publicationRecoveryRetried, err
+	}
+	observed, err := observer.Observe(ctx, op.ServerID, op.ContainerID)
+	if err != nil {
+		return publicationRecoveryRetried, fmt.Errorf("observe container identity: %w", err)
+	}
+	if observed.Exists && observed.ContainerID == "" {
+		return publicationRecoveryRetried, errors.New("the daemon reported a container without an identity")
+	}
+	if observed.Exists && observed.ContainerID != server.ContainerID {
+		server.ContainerID = observed.ContainerID
+		identityCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if err := store.UpdateServer(identityCtx, server); err != nil {
+			return publicationRecoveryRetried, fmt.Errorf("record observed container identity: %w", err)
+		}
+	}
+	batch, err := store.OpenUpdateBatch(ctx, op.ServerID)
+	if err != nil {
+		return publicationRecoveryRetried, err
+	}
+	if batch == nil {
+		// Publication bookkeeping finished before the journal; only the lock is
+		// left. Nothing may be replayed.
+		if err := advancePublicationRecovery(ctx, store, op, "staged publication completed; released the interrupted journal lock"); err != nil {
+			return publicationRecoveryRetried, err
+		}
+		return publicationRecoveryCompleted, nil
+	}
+	content, err := store.ListBatchContent(ctx, batch.ID)
+	if err != nil {
+		return publicationRecoveryRetried, err
+	}
+	accepted := observed.Exists && (op.ContainerID == "" || observed.ContainerID != op.ContainerID)
+	if !observed.Exists && op.ContainerID != "" {
+		// The known container disappeared. That is not proof the replacement was
+		// rejected, so keep the lock instead of compensating under an unknown
+		// runtime.
+		if err := notePublicationRetained(ctx, store, op, "container identity is absent; confirm the live container and batch before retrying"); err != nil {
+			return publicationRecoveryRetried, err
+		}
+		return publicationRecoveryRetried, fmt.Errorf("container %s is absent; staged publication retained", op.ContainerID)
+	}
+	if accepted {
+		if err := completeRecoveredPublication(ctx, store, server, batch, resolver); err != nil {
+			return publicationRecoveryCompleted, err
+		}
+		if err := advancePublicationRecovery(ctx, store, op, fmt.Sprintf("replacement %s accepted the staged batch; completed publication", shortContainerID(observed.ContainerID))); err != nil {
+			return publicationRecoveryCompleted, err
+		}
+		return publicationRecoveryCompleted, nil
+	}
+	if hasStagedModuleRuntime(content) {
+		// The server container stayed put, but a module recreate may already have
+		// replaced its own container. That identity is not on the server row, so
+		// restoring the module row could land under the replacement.
+		if err := notePublicationRetained(ctx, store, op, "staged module runtime may already have been replaced; confirm the module container and batch before retrying"); err != nil {
+			return publicationRecoveryRetried, err
+		}
+		return publicationRecoveryRetried, errors.New("staged module runtime identity is unverified; publication retained")
+	}
+	if err := compensateRecoveredPublication(ctx, store, server, batch, resolver); err != nil {
+		return publicationRecoveryRetried, err
+	}
+	if err := advancePublicationRecovery(ctx, store, op, "original container retained; staged publication compensated and left retryable"); err != nil {
+		return publicationRecoveryRetried, err
+	}
+	return publicationRecoveryRetried, nil
+}
+
+func completeRecoveredPublication(ctx context.Context, store *storage.Store, server *storage.Server, batch *storage.ServerUpdateBatch, resolver *nodestorage.Resolver) error {
+	content, err := store.ListBatchContent(ctx, batch.ID)
+	if err != nil {
+		return err
+	}
+	for i := range content {
+		if err := store.MarkStagedContentApplied(ctx, content[i].ID); err != nil {
+			return fmt.Errorf("mark recovered staged content %s applied: %w", content[i].ID, err)
+		}
+	}
+	if err := cleanupBatchRecovery(ctx, store, server, batch.ID, resolver); err != nil {
+		return fmt.Errorf("clean recovered publication snapshot: %w", err)
+	}
+	return store.CloseUpdateBatch(ctx, batch.ID, storage.UpdateBatchApplied)
+}
+
+func compensateRecoveredPublication(ctx context.Context, store *storage.Store, server *storage.Server, batch *storage.ServerUpdateBatch, resolver *nodestorage.Resolver) error {
+	acc, err := openAccessor(ctx, store, server, resolver)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = acc.Close() }()
+
+	content, err := store.ListBatchContent(ctx, batch.ID)
+	if err != nil {
+		return err
+	}
+	if err := restoreStagedModuleRows(ctx, store, server, content, acc); err != nil {
+		return err
+	}
+	if err := restoreBatchRecovery(ctx, acc, batch.ID); err != nil {
+		return err
+	}
+	configs, err := store.ListStagedConfigChanges(ctx, server.ID, storage.StagedStatusApplied)
+	if err != nil {
+		return err
+	}
+	for _, cfg := range configs {
+		if cfg.BatchID != batch.ID {
+			continue
+		}
+		if _, err := store.RevertStagedConfigApplyToStaged(ctx, cfg.ID); err != nil {
+			return fmt.Errorf("restage config %s after uncertain publication: %w", cfg.ID, err)
+		}
+	}
+	return nil
+}
+
+// restoreStagedModuleRows puts a staged module row back to its recorded base
+// value. It refuses when the live row no longer holds the staged value, because
+// then an unrelated later change must not be overwritten.
+func restoreStagedModuleRows(ctx context.Context, store *storage.Store, server *storage.Server, rows []storage.StagedContentChange, acc nodestorage.Accessor) error {
+	for _, row := range rows {
+		if row.Kind != storage.StagedKindModule {
+			continue
+		}
+		payload, err := readModulePayload(acc, row.StagePath)
+		if err != nil {
+			return err
+		}
+		module, err := store.GetModule(ctx, payload.ModuleID)
+		if err != nil {
+			return err
+		}
+		if module.ServerID != server.ID {
+			return fmt.Errorf("staged module %s is not on this server", payload.ModuleID)
+		}
+		for name, field := range payload.Fields {
+			current, err := moduleFieldValue(name, currentModuleField(module, name))
+			if err != nil {
+				return err
+			}
+			stagedValue, err := moduleFieldValue(name, field.Value)
+			if err != nil {
+				return err
+			}
+			if current != stagedValue {
+				return fmt.Errorf("staged module %s field %s changed after the uncertain publication; resolve the batch manually", payload.ModuleID, name)
+			}
+		}
+		base := make(map[string]ModuleField, len(payload.Fields))
+		for name, field := range payload.Fields {
+			base[name] = ModuleField{Base: field.Base, Value: field.Base}
+		}
+		if err := assignModuleFields(module, base); err != nil {
+			return err
+		}
+		if err := store.UpdateModule(ctx, module); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func advancePublicationRecovery(ctx context.Context, store *storage.Store, op storage.ServerOperation, detail string) error {
+	recoveryCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	return store.AdvanceServerOperation(recoveryCtx, op.ID, op.Phase, storage.ServerOperationRecovered, detail)
+}
+
+func notePublicationReview(ctx context.Context, store *storage.Store, log *logger.Logger, op storage.ServerOperation, cause error) error {
+	noteCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	detail := fmt.Sprintf("%s; staged publication retained before identity reconciliation: %v", operation.UncertainOutcomeMarker, cause)
+	if err := store.NoteActiveServerOperation(noteCtx, op.ID, detail); err != nil {
+		return err
+	}
+	if log != nil {
+		log.Error("Interrupted staged publication %s for server %s requires review: %v", op.ID, op.ServerID, cause)
+	}
+	return nil
+}
+
+func notePublicationRetained(ctx context.Context, store *storage.Store, op storage.ServerOperation, detail string) error {
+	noteCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	return store.NoteActiveServerOperation(noteCtx, op.ID, detail)
+}
+
+func shortContainerID(id string) string {
+	if len(id) > 12 {
+		return id[:12]
+	}
+	return id
+}
+
+func hasStagedModuleRuntime(rows []storage.StagedContentChange) bool {
+	for _, row := range rows {
+		if row.Kind == storage.StagedKindModule {
+			return true
+		}
+	}
+	return false
+}
+
+// restoreBatchRecovery restores the recovery snapshot committed by this batch
+// before its first live write. A missing manifest means no live write began, so
+// any partial preparation directory is discarded and the batch can retry.
+func restoreBatchRecovery(ctx context.Context, acc nodestorage.Accessor, batchID string) error {
+	recovery := path.Join(undoRoot, batchID)
+	data, err := acc.ReadFile(path.Join(recovery, "manifest.json"))
+	if err != nil {
+		if os.IsNotExist(err) {
+			if _, statErr := acc.Stat(recovery); statErr == nil {
+				return acc.RemoveAll(recovery)
+			}
+			return nil
+		}
+		return err
+	}
+	var manifest struct {
+		Version int         `json:"version"`
+		BatchID string      `json:"batch_id"`
+		Entries []undoEntry `json:"entries"`
+	}
+	if err := json.Unmarshal(data, &manifest); err != nil {
+		return fmt.Errorf("staged recovery manifest for batch %s is corrupt: %w", batchID, err)
+	}
+	if manifest.BatchID != batchID {
+		return fmt.Errorf("staged recovery manifest belongs to batch %s, not %s", manifest.BatchID, batchID)
+	}
+	snaps := make([]fileSnap, 0, len(manifest.Entries))
+	for _, entry := range manifest.Entries {
+		if entry.Backup != "" && !pathWithin(recovery, entry.Backup) {
+			return fmt.Errorf("staged recovery entry for %s names a backup outside %s", entry.Target, recovery)
+		}
+		snaps = append(snaps, fileSnap{
+			target:       entry.Target,
+			existed:      entry.Existed,
+			backup:       entry.Backup,
+			recoveryRoot: recovery,
+			size:         entry.Size,
+			sha256:       entry.SHA256,
+		})
+	}
+	return restoreFiles(ctx, acc, snaps)
+}
+
+func pathWithin(root, candidate string) bool {
+	root = path.Clean(root)
+	candidate = path.Clean(candidate)
+	return candidate == root || len(candidate) > len(root) && candidate[:len(root)] == root && candidate[len(root)] == '/'
+}

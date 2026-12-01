@@ -33,6 +33,7 @@ import (
 	"github.com/athNdev/carbon-panel/internal/metrics"
 	"github.com/athNdev/carbon-panel/internal/module"
 	"github.com/athNdev/carbon-panel/internal/nodestorage"
+	"github.com/athNdev/carbon-panel/internal/operation"
 	"github.com/athNdev/carbon-panel/internal/serverruntime"
 	"github.com/athNdev/carbon-panel/internal/snapshot"
 	"github.com/athNdev/carbon-panel/internal/staging"
@@ -228,6 +229,19 @@ func (s *Scheduler) Start() error {
 			s.log.Error("Failed to recover orphaned task executions: %v", err)
 		} else if count > 0 {
 			s.log.Warn("Recovered %d orphaned task execution(s) from prior session", count)
+		}
+		// Startup recovery leaves an interrupted staged publication locked: a
+		// publisher may have been accepted even though its caller saw an error.
+		// Observe the canonical container identity before the first sweep can
+		// complete the batch or compensate it for a safe retry.
+		if s.docker != nil {
+			summary, err := staging.RecoverInterruptedPublications(ctx, s.store, operation.NewDockerObserver(s.docker), s.log, s.storageResolver)
+			if err != nil {
+				s.log.Error("Failed to recover interrupted staged publications: %v", err)
+			} else if summary.Scanned > 0 {
+				s.log.Warn("Interrupted staged publications: %d scanned, %d completed, %d compensated for retry, %d require review",
+					summary.Scanned, summary.Completed, summary.Retried, summary.NeedsReview)
+			}
 		}
 	}
 
