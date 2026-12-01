@@ -26,9 +26,10 @@ zero-swap, and never enables `Privileged` or mounts the Docker socket.
 `ModuleService` grants the exception only to callers holding
 `servers/manage_docker_privileged`; missing identity, missing enforcer, denied
 decision or enforcer error all fail closed. The same gate guards CreateModule,
-StartModule (including a stale stored container ID the manager clears and
-recreates), RecreateModule, UpdateModule (direct and staged changes) and the
-staged-module recreate performed by StartServer/RestartServer. Background
+StartModule and RestartModule (including a stale stored container ID the
+manager clears and recreates), RecreateModule, UpdateModule (direct and staged
+changes) and the staged-module recreate performed by
+StartServer/RestartServer. Background
 dependency/reconcile provisioning still lacks a caller check and remains a
 separate follow-up.
 

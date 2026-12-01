@@ -324,6 +324,88 @@ func TestRecreateModuleRequiresHostExtensionPermission(t *testing.T) {
 	}
 }
 
+// Restart stops the module and its start step clears a stale container ID and
+// rebuilds the container from the template, so the named-profile grant must be
+// decided before the manager can stop, clear or create anything.
+func TestRestartModuleRequiresHostExtensionPermission(t *testing.T) {
+	for _, tc := range profileUpdateCases(context.Background()) {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			store, _, serverID, templateID := profileFixture(t, ctx, hostExtensionMetadata())
+			manager, containerCalls := newCountingProfileManager(t, store)
+			mod := &storage.Module{
+				ID: "restart-profile-module", Name: "extension", ServerID: serverID, TemplateID: templateID,
+				NodeID: "local", Status: storage.ModuleStatusRunning, ContainerID: "stale-container",
+			}
+			if err := store.CreateModule(ctx, mod); err != nil {
+				t.Fatalf("CreateModule: %v", err)
+			}
+			svc := &ModuleService{store: store, moduleManager: manager, enforcer: tc.enforcer, log: logger.New()}
+
+			_, err := svc.RestartModule(tc.ctx, connect.NewRequest(&v1.RestartModuleRequest{Id: mod.ID}))
+			persisted, getErr := store.GetModule(ctx, mod.ID)
+			if getErr != nil {
+				t.Fatalf("GetModule: %v", getErr)
+			}
+
+			if !tc.grant {
+				if got := connect.CodeOf(err); got != connect.CodePermissionDenied {
+					t.Fatalf("RestartModule code = %v, want permission_denied (%v)", got, err)
+				}
+				if persisted.ContainerID != "stale-container" || persisted.Status != storage.ModuleStatusRunning {
+					t.Fatalf("denied RestartModule mutated the module before the profile gate: container=%q status=%q",
+						persisted.ContainerID, persisted.Status)
+				}
+				if got := containerCalls.Load(); got != 0 {
+					t.Fatalf("denied RestartModule performed %d container API calls", got)
+				}
+				return
+			}
+
+			if connect.CodeOf(err) == connect.CodePermissionDenied {
+				t.Fatalf("granted RestartModule was refused as permission_denied: %v", err)
+			}
+			if persisted.ContainerID != "" {
+				t.Fatalf("granted RestartModule did not reach the manager's stale-container recreate: %q", persisted.ContainerID)
+			}
+			if got := containerCalls.Load(); got == 0 {
+				t.Fatal("granted RestartModule never reached the manager")
+			}
+		})
+	}
+}
+
+// The baseline profile needs no elevated grant to restart, and the restart still
+// reaches the manager, which clears and rebuilds the stale container.
+func TestRestartModuleHardenedProfileNeedsNoElevation(t *testing.T) {
+	ctx := context.Background()
+	store, _, serverID, templateID := profileFixture(t, ctx, nil)
+	manager, containerCalls := newCountingProfileManager(t, store)
+	mod := &storage.Module{
+		ID: "restart-hardened-module", Name: "baseline", ServerID: serverID, TemplateID: templateID,
+		NodeID: "local", Status: storage.ModuleStatusRunning, ContainerID: "stale-container",
+	}
+	if err := store.CreateModule(ctx, mod); err != nil {
+		t.Fatalf("CreateModule: %v", err)
+	}
+
+	svc := &ModuleService{store: store, moduleManager: manager, log: logger.New()}
+	_, err := svc.RestartModule(ctx, connect.NewRequest(&v1.RestartModuleRequest{Id: mod.ID}))
+	if connect.CodeOf(err) == connect.CodePermissionDenied {
+		t.Fatalf("hardened restart was refused as permission_denied: %v", err)
+	}
+	if got := containerCalls.Load(); got == 0 {
+		t.Fatal("hardened restart never reached the manager")
+	}
+	persisted, getErr := store.GetModule(ctx, mod.ID)
+	if getErr != nil {
+		t.Fatalf("GetModule: %v", getErr)
+	}
+	if persisted.ContainerID != "" {
+		t.Fatalf("hardened restart did not clear the stale container ID: %q", persisted.ContainerID)
+	}
+}
+
 func profileUpdateCases(ctx context.Context) []struct {
 	name     string
 	ctx      context.Context

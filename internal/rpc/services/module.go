@@ -1269,6 +1269,14 @@ func (s *ModuleService) RestartModule(ctx context.Context, req *connect.Request[
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("module ID is required"))
 	}
 
+	// Restart stops the module and its start step rebuilds a missing or stale
+	// container from the template, re-applying the template's confinement
+	// profile. Decide the named exception before the transition or any manager
+	// call so a denial cannot be masked by stop/start work.
+	if err := s.requireModuleConfinementException(ctx, msg.Id); err != nil {
+		return nil, err
+	}
+
 	transition, err := s.guardManagedBlueMapStart(ctx, msg.Id)
 	if err != nil {
 		return nil, err
