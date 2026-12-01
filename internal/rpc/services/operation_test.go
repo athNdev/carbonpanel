@@ -13,7 +13,9 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/google/uuid"
 
+	"github.com/athNdev/carbon-panel/internal/activity"
 	"github.com/athNdev/carbon-panel/internal/config"
 	storage "github.com/athNdev/carbon-panel/internal/db"
 	"github.com/athNdev/carbon-panel/internal/operation"
@@ -79,6 +81,32 @@ func backdate(t *testing.T, store *storage.Store, opID string, age time.Duration
 	past := time.Now().Add(-age).UTC()
 	if err := store.DB().Model(&storage.ServerOperation{}).Where("id = ?", opID).Update("updated_at", past).Error; err != nil {
 		t.Fatalf("backdate %s: %v", opID, err)
+	}
+}
+
+// assertJournalUnchanged fails when a refused call created a journal row or
+// rewrote an existing one. Only the fields the API could touch are compared, so
+// a plain re-read cannot make the check flaky.
+func assertJournalUnchanged(t *testing.T, store *storage.Store, before []storage.ServerOperation) {
+	t.Helper()
+
+	after, err := store.ListServerOperations(context.Background())
+	if err != nil {
+		t.Fatalf("ListServerOperations: %v", err)
+	}
+	if len(after) != len(before) {
+		t.Fatalf("journal rows = %d, want %d: a refused call must not write", len(after), len(before))
+	}
+	for i := range before {
+		got, want := after[i], before[i]
+		sameLock := (got.ActiveServer == nil) == (want.ActiveServer == nil)
+		if sameLock && got.ActiveServer != nil {
+			sameLock = *got.ActiveServer == *want.ActiveServer
+		}
+		if got.ID != want.ID || got.Phase != want.Phase || got.LastError != want.LastError || !got.UpdatedAt.Equal(want.UpdatedAt) || !sameLock {
+			t.Fatalf("journal row %s changed after a refused call: phase %q -> %q, last error %q -> %q, lock %v -> %v",
+				want.ID, want.Phase, got.Phase, want.LastError, got.LastError, want.ActiveServer != nil, got.ActiveServer != nil)
+		}
 	}
 }
 
@@ -267,6 +295,71 @@ func TestGetOperationRefusesAServerThatDoesNotOwnIt(t *testing.T) {
 	if connect.CodeOf(err) != connect.CodeNotFound {
 		t.Fatalf("code = %v, want not_found", connect.CodeOf(err))
 	}
+}
+
+// TestGetOperationReturnsNotFoundForAnUnknownOperation covers the case the
+// ownership test cannot: the operation id does not exist at all. The endpoint
+// must answer not-found rather than leaking an internal error, and the read must
+// not leave a row behind.
+func TestGetOperationReturnsNotFoundForAnUnknownOperation(t *testing.T) {
+	service, store := newJournalTestService(t)
+	beginInterrupted(t, store, "srv-1", "start")
+	before, err := store.ListServerOperations(context.Background())
+	if err != nil {
+		t.Fatalf("ListServerOperations: %v", err)
+	}
+
+	unknownID := uuid.NewString()
+	_, err = service.GetOperation(context.Background(), connect.NewRequest(&v1.GetOperationRequest{
+		ServerId:    "srv-1",
+		OperationId: unknownID,
+	}))
+	if connect.CodeOf(err) != connect.CodeNotFound {
+		t.Fatalf("code = %v, want not_found for an operation that was never journaled", connect.CodeOf(err))
+	}
+	if _, getErr := store.GetServerOperation(context.Background(), unknownID); getErr == nil {
+		t.Fatalf("GetOperation created a journal row for unknown id %s", unknownID)
+	}
+	assertJournalUnchanged(t, store, before)
+}
+
+// TestResolveOperationReturnsNotFoundForAnUnknownOperation proves a refused
+// release is inert: no lock is released, no audit entry is written and the
+// reconciler is not nudged for an operation that does not exist.
+func TestResolveOperationReturnsNotFoundForAnUnknownOperation(t *testing.T) {
+	service, store := newJournalTestService(t)
+	beginInterrupted(t, store, "srv-1", "start")
+	before, err := store.ListServerOperations(context.Background())
+	if err != nil {
+		t.Fatalf("ListServerOperations: %v", err)
+	}
+
+	var nudged []string
+	service.SetReconcilerNudge(func(serverID string) { nudged = append(nudged, serverID) })
+
+	unknownID := uuid.NewString()
+	_, err = service.ResolveOperation(context.Background(), connect.NewRequest(&v1.ResolveOperationRequest{
+		ServerId:    "srv-1",
+		OperationId: unknownID,
+		Note:        "release a lock that does not exist",
+	}))
+	if connect.CodeOf(err) != connect.CodeNotFound {
+		t.Fatalf("code = %v, want not_found for an operation that was never journaled", connect.CodeOf(err))
+	}
+	if len(nudged) != 0 {
+		t.Fatalf("nudged = %v, want no reconciler wake-up for a refused resolve", nudged)
+	}
+
+	var audits int64
+	if err := store.DB().Model(&storage.ActivityLog{}).
+		Where("event = ?", activity.EventServerOperationResolve).
+		Count(&audits).Error; err != nil {
+		t.Fatalf("count resolve audit entries: %v", err)
+	}
+	if audits != 0 {
+		t.Fatalf("resolve audit entries = %d, want 0: nothing was resolved", audits)
+	}
+	assertJournalUnchanged(t, store, before)
 }
 
 func TestResolveOperationReleasesTheLockAndNudgesTheReconciler(t *testing.T) {
