@@ -67,6 +67,35 @@ func TestCreateContainerWorldQuotaMeasuresControllerVisibleWorld(t *testing.T) {
 	}
 }
 
+func TestCreateContainerWorldQuotaRefusesUnmeasuredRoot(t *testing.T) {
+	f := &recreateFixture{imagePresent: true}
+	dockerClient := newRecreateClient(t, f)
+	dockerClient.host = "tcp://fixture.invalid:2375"
+	dockerClient.nodeStorage = nodestorage.NodeInfo{Name: "local-node", IsLocal: true}
+	dockerClient.config = ClientConfig{WorldQuotaMB: 1}
+
+	// The controller never sees this data root, so the world stays unmeasured.
+	server := &models.Server{
+		ID:          "srv-1",
+		Port:        25565,
+		DataPath:    filepath.Join(t.TempDir(), "missing", "srv-1"),
+		DockerImage: "itzg/minecraft-server:java21",
+		Memory:      1024,
+	}
+	_, err := dockerClient.CreateContainer(context.Background(), server, &models.ServerConfig{})
+	if err == nil {
+		t.Fatal("CreateContainer() error = nil, want world_quota_unmeasured")
+	}
+	if !strings.Contains(err.Error(), string(RuntimeIssueWorldQuotaUnmeasured)) {
+		t.Fatalf("CreateContainer() error = %v, want %s", err, RuntimeIssueWorldQuotaUnmeasured)
+	}
+	for _, call := range f.snapshot() {
+		if strings.Contains(call, "/containers/create") {
+			t.Fatalf("container was created without a measured world: %q", call)
+		}
+	}
+}
+
 func TestWorldQuotaRootFollowsControllerVisibleStorage(t *testing.T) {
 	base := t.TempDir()
 	localData := filepath.Join(base, "local", "servers", "srv-1")
@@ -114,6 +143,16 @@ func TestWorldQuotaRootFollowsControllerVisibleStorage(t *testing.T) {
 			}},
 			data: sharedData,
 			want: wantShared,
+			ok:   true,
+		},
+		{
+			name: "remote node without shared storage measures the controller data path",
+			client: &Client{nodeStorage: nodestorage.NodeInfo{
+				Name:    "remote",
+				IsLocal: false,
+			}},
+			data: localData,
+			want: localData,
 			ok:   true,
 		},
 		{

@@ -232,16 +232,17 @@ func relativeBindSource(serverDataPath, source string) (string, bool) {
 // necessarily visible to this process (a containerised panel sees the volume
 // mount, not the host path; a remote node sees its own storage root), so
 // measuring the bind source returns zero and silently disables admission.
-// Local and legacy clients measure the server data path as this process sees
-// it; a node with its own storage layout is mapped through the controller's
-// mount. A root that is not visible is reported as unknown so the quota fails
-// closed instead of admitting a world it did not measure.
+// Local, legacy and identical-path clients measure the server data path as
+// this process sees it; only a node with its own storage layout (a non-empty
+// StorageRoot, as in bindSource) is mapped through the controller's mount. A
+// root that is not visible is reported as unknown so the quota fails closed
+// instead of admitting a world it did not measure.
 func (c *Client) worldQuotaRoot(server *models.Server) (string, bool) {
 	if c == nil || server == nil || strings.TrimSpace(server.DataPath) == "" {
 		return "", false
 	}
 	root := server.DataPath
-	if node := c.nodeStorage; node.Name != "" && !node.IsLocal {
+	if node := c.nodeStorage; node.Name != "" && !node.IsLocal && node.StorageRoot != "" {
 		mapped, err := nodestorage.MapDataPath(node, server.DataPath)
 		if err != nil {
 			return "", false
