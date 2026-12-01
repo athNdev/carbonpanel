@@ -73,7 +73,7 @@ func writeOperationList(ctx context.Context, store *storage.Store, out io.Writer
 		if err != nil {
 			node = nil
 		}
-		detail := strings.ReplaceAll(op.LastError, "\n", " ")
+		detail := strings.ReplaceAll(operation.RedactError(op.LastError), "\n", " ")
 		if _, err := fmt.Fprintf(out, "%s\t%s\t%s\t%s\t%s\t%s\t%d\t%s\t%s\t%s\t%s\n",
 			op.ID, op.ServerID, op.Kind, op.Phase, active, op.NodeID, op.EndpointGeneration,
 			operation.Correlate(&op, node), op.RequestKey, op.UpdatedAt.UTC().Format(time.RFC3339), detail); err != nil {
