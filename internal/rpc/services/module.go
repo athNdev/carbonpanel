@@ -90,6 +90,27 @@ func (s *ModuleService) requireModuleSecurityException(ctx context.Context) erro
 	return nil
 }
 
+// requireModuleConfinementException re-applies the named-profile gate for a
+// stored module. Start (with no container or a stale stored one) and recreate
+// provision a container from the module's template, so they request the same
+// confinement exception CreateModule gates from the request template. A module
+// or template that cannot be loaded fails closed: the profile cannot be
+// resolved, so no exception is granted.
+func (s *ModuleService) requireModuleConfinementException(ctx context.Context, moduleID string) error {
+	stored, err := s.store.GetModule(ctx, moduleID)
+	if err != nil {
+		return connect.NewError(connect.CodeNotFound, errors.New("module not found"))
+	}
+	template, err := s.store.GetModuleTemplate(ctx, stored.TemplateID)
+	if err != nil {
+		return connect.NewError(connect.CodeNotFound, errors.New("template not found"))
+	}
+	if docker.ModuleSecurityProfile(template) != docker.ModuleProfileHostExtension {
+		return nil
+	}
+	return s.requireModuleSecurityException(ctx)
+}
+
 // SetStorageResolver supplies the instance-owned node storage resolver.
 func (s *ModuleService) SetStorageResolver(resolver *nodestorage.Resolver) {
 	s.storageResolver = resolver
@@ -1174,6 +1195,15 @@ func (s *ModuleService) StartModule(ctx context.Context, req *connect.Request[v1
 		return nil, connect.NewError(connect.CodeNotFound, errors.New("module not found"))
 	}
 
+	// Every start may provision a container from the template: with no stored
+	// container this RPC creates one, and with a stale stored ID the manager
+	// clears the ID and recreates it. Both re-apply the template's confinement
+	// profile, so the named exception needs the same grant as CreateModule
+	// before either manager call is made.
+	if err := s.requireModuleConfinementException(ctx, module.ID); err != nil {
+		return nil, err
+	}
+
 	module, transition, err := s.beginManagedBlueMapStart(ctx, module)
 	if err != nil {
 		return nil, err
@@ -1242,6 +1272,11 @@ func (s *ModuleService) RecreateModule(ctx context.Context, req *connect.Request
 		return nil, err
 	}
 	defer transition.Release()
+	// Recreation provisions a new container from the template, re-requesting
+	// its confinement exception, so the create-time grant must hold here too.
+	if err := s.requireModuleConfinementException(ctx, msg.Id); err != nil {
+		return nil, err
+	}
 	if err := s.moduleManager.RecreateModule(ctx, msg.Id); err != nil {
 		return nil, moduleLifecycleError(fmt.Errorf("failed to recreate module: %w", err))
 	}
