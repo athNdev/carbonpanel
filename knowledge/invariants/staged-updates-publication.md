@@ -10,7 +10,7 @@ sources:
     resource: staged-updates.md
   - title: Publication phase record decision
     resource: ../../docs/adr/0059-staged-publication-phase-record.md
-verified: { by: agent:opencode, at: 2026-12-01 }
+verified: { by: agent:opencode, at: 2026-12-02 }
 ---
 # Rule
 
