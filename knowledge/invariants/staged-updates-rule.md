@@ -5,7 +5,7 @@ description: "A server has one open update batch. Staging adds to that batch. It
 status: stable
 owners: [oss-runtime]
 code_refs: [internal/db/staged_config.go, internal/db/staged_content.go, internal/rpc/services/stage_content.go, internal/staging, internal/rpc/services/update_batch.go, internal/scheduler/scheduler.go, web/carbon-panel/src/lib/components/server-configuration.svelte, web/carbon-panel/src/lib/components/server-tasks.svelte]
-verified: { by: agent:opencode, at: 2026-11-20 }
+verified: { by: agent:opencode, at: 2026-12-01 }
 sources:
   - title: Parent concept
     resource: staged-updates.md
@@ -13,8 +13,7 @@ sources:
 # Rule
 
 A server has one open update batch. Staging adds to that batch. It must not call
-Docker, change server status, write the live `ServerConfig` row, or write the
-mods directory, the datapacks directory, or the world.
+Docker, change server status, write the live `ServerConfig` row, or write the mods/datapacks/world.
 
 File bytes for a staged install or replace go through node storage under
 `.carbon-panel/staged/<id>/` inside the server data root. A delete removes
@@ -31,8 +30,7 @@ directory. Staging and direct commit also refuse targets inside the undo
 subtree, including case and separator aliases. See
 [storage recovery](../../docs/storage-streaming.md).
 
-Client-only mod jars and archives that are not datapacks are rejected before any
-staged byte is kept.
+Client-only mod jars and archives that are not datapacks are rejected before any staged byte is kept.
 
 Publishing a due batch is journaled. A future timestamp or an unfinished idle
 stretch stays staged across an incidental restart. Idle does not fire unless the
@@ -45,16 +43,18 @@ config are restored and the batch stays open. Failed publications keep rows
 staged and reconcile rolled-back batch configs; retries only finish bookkeeping.
 A live config field that moved after it was staged stops the publish before
 anything is written. StartServer/RestartServer authorize staged module recreates
-before writing live rows. File and module-row rollback runs detached from the
-request; staged-row status bookkeeping still uses the request context.
+before writing live rows. A background publish or scheduled restart recreates a
+host-extension module only with a matching persisted approval; otherwise it
+refuses, audits the denial and keeps the staged row/batch. File and module-row
+rollback runs detached from the request; staged-row status bookkeeping still
+uses the request context.
 
 A modpack task can join that batch. The fetched tree is copied into staging and
 the live pack stays as it is until the window, which commits the pack with any
 staged config, mods, and datapacks. A module config or container-spec change can
 join the same batch; its live row stays until the window, which recreates the
-module container when the spec changed and still does not start a deep-sleeping
-server.
+module container when the spec changed and does not start a deep-sleeping server.
 
 The server configuration screen reads that open batch. An admin chooses next
-restart, a UTC timestamp, or idle minutes, and can discard one item or the whole
-batch. Apply now still restarts the container.
+restart (or a UTC/idle window), can discard one item or all, and Apply now restarts.
+

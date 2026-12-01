@@ -7,11 +7,11 @@ owners: [oss-runtime]
 code_refs:
   - internal/docker/module.go
   - internal/rpc/services/module.go
+  - internal/module/host_extension_approval.go
 sources:
   - title: Contributor guide
     resource: ../../AGENTS.md
 ---
-
 # Choice
 
 `applyModuleConfinement` sets `Privileged=false`, `CapDrop ALL`,
@@ -30,31 +30,31 @@ StartModule and RestartModule (including a stale stored container ID the
 manager clears and recreates), RecreateModule, UpdateModule and the
 staged-module recreate performed by StartServer/RestartServer.
 
-UpdateModule gates every host-extension edit, not only the ones that recreate
-the container. Non-recreate fields such as `AutoStart`,
-`FollowServerLifecycle`, `Detached` and `InitCommand` feed the still-ungated
-background restore/auto-start paths, so a lower-privilege edit that set them
-would reopen provisioning; the breadth is fail-closed on purpose.
+UpdateModule gates every host-extension edit, not only recreating ones:
+`AutoStart`, `FollowServerLifecycle`, `Detached` and `InitCommand` feed
+background provisioning, so the breadth is deliberate and fail-closed.
+StartServer/RestartServer preflight staged recreates before any live write via
+`staging.PreflightStagedModules`, so a denial never depends on the undo.
 
-StartServer/RestartServer decide the staged recreate before
-`CommitNextRestartFiles` writes live files or module rows: `staging.
-PreflightStagedModules` reads the next-restart payloads and runs the same check
-for every module with `NeedsRecreate`, so a denial never depends on the
-post-mutation undo. Background dependency/reconcile provisioning still lacks a
-caller check and remains a separate follow-up (OSS-369).
+Background dependency/reconcile provisioning is closed by OSS-478: a
+host-extension module may be provisioned or recreated from a system path only
+when a persisted marker matches the current template/profile. The marker records
+scope `host_extension_provision`, template id, profile digest, approving actor
+and timestamp. Missing, stale or malformed markers fail closed, write a
+`module.host_extension.provision_denied` activity row with module/template/
+server/reason, and create nothing; staged rows stay recoverable. A fresh user
+grant travels only in that request context, never into a background path.
+Startup grandfathers an already-provisioned host-extension module once with a
+system-attributed legacy marker and provisions nothing.
 
 # Alternatives
 
-Leaving sidecars at `Privileged=false` alone lets a module template inherit a
-weaker isolation boundary than its game server. Silently auto-enabling
-privileged mode to recover from a failed start hides the exception and bypasses
-audit. An arbitrary metadata-driven HostConfig merge would turn a UI/template
-edit into a host privilege grant without a permission check.
+Leaving sidecars at `Privileged=false` alone inherits a weaker boundary than
+the game server. A metadata-driven HostConfig merge would turn a template edit
+into a host grant without a permission check.
 
 # Consequence
 
-Effective-config tests must assert the resolved HostConfig after defaults and
-overrides, not just the template fields. New named profiles need an explicit
-allowlist entry and the same RPC permission gate; unknown profile names fall
-back to the hardened baseline. This is an in-process permission decision, not a
-cross-process Docker daemon guarantee; the daemon still owns enforcement.
+Effective-config tests must assert the resolved HostConfig. New named profiles
+need an allowlist entry and the same gate. This is in-process; the daemon still
+owns enforcement.
