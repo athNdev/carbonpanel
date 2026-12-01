@@ -32,8 +32,15 @@ publish. Recovery observes the canonical container identity before either path:
 the durably recorded replacement completes the batch without another container
 mutation, the original journal baseline compensates the retained snapshot and
 leaves the batch retryable, and an unobservable, changed or absent identity
-(including a replacement that was never recorded, and an unverified module
-runtime) keeps the lock for review. Startup container reconciliation leaves the
+(including a replacement that was never recorded) keeps the lock for review. A
+module row whose staged change needs no container recreate is safe to restore
+with the other compensated state; only a staged module recreate can have
+replaced a runtime whose identity is not recorded on the server row, so that
+case still retains the batch for review. Startup recovery runs once, then a
+bounded scheduler retry (three attempts, thirty seconds apart, before the
+sweep) re-observes a batch retained because the daemon was unreachable. The
+retry never publishes: a still-unknown identity leaves the batch, snapshot and
+review lock exactly as they were. Startup container reconciliation leaves the
 recorded identity of a server with an active staged publication unadopted so
 recovery makes that comparison first.
 

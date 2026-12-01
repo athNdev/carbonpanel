@@ -74,6 +74,19 @@ type modUpdateRunBudget struct {
 	exhausted bool
 }
 
+// A startup recovery pass that cannot observe the daemon leaves the staged
+// publication locked. The tick then retries at most this many times at this
+// spacing, so an unreachable node is reconciled without a restart but a
+// permanently absent daemon never becomes a busy loop.
+const (
+	publicationRecoveryMaxRetries = 3
+	publicationRecoveryRetryDelay = 30 * time.Second
+)
+
+// publicationRecoveryFunc is the staged-publication recovery entry point. It is
+// a field so the retry schedule can be tested without a Docker daemon.
+type publicationRecoveryFunc func(context.Context, *storage.Store, operation.Observer, *logger.Logger, ...*nodestorage.Resolver) (staging.PublicationRecoverySummary, error)
+
 // Scheduler manages scheduled tasks for all servers
 type Scheduler struct {
 	store         *storage.Store
@@ -144,6 +157,13 @@ type Scheduler struct {
 	// modUpdatePlanner is injected at composition root. It is the same planner
 	// the manual review-and-apply RPC uses, so a schedule cannot fork policy.
 	modUpdatePlanner ModUpdatePlanner
+
+	// recoverPublications is the staged-publication recovery entry point used by
+	// the bounded retry. The counters are driven only by Start and the single
+	// runLoop goroutine.
+	recoverPublications        publicationRecoveryFunc
+	publicationRecoveryRetries int
+	publicationRecoveryNext    time.Time
 }
 
 // SetModUpdatePlanner supplies the shared manual/scheduled mod update planner.
@@ -212,6 +232,7 @@ func NewScheduler(store *storage.Store, docker *docker.Client, sender *command.S
 		snapshotEngine:       snapEngine,
 		admission:            admission,
 		storageResolver:      cfg.StorageResolver,
+		recoverPublications:  staging.RecoverInterruptedPublications,
 	}
 }
 
@@ -288,6 +309,54 @@ func (s *Scheduler) publicationObserver() operation.Observer {
 	return newNodePublicationObserver(store, pool, local)
 }
 
+// recoverStagedPublications runs one observation pass. It never publishes: the
+// staging recovery only completes an accepted replacement or compensates the
+// original container, and any unproven identity keeps the journal lock.
+func (s *Scheduler) recoverStagedPublications(ctx context.Context, observer operation.Observer) (staging.PublicationRecoverySummary, error) {
+	recover := s.recoverPublications
+	if recover == nil {
+		recover = staging.RecoverInterruptedPublications
+	}
+	return recover(ctx, s.store, observer, s.log, s.storageResolver)
+}
+
+// armPublicationRecoveryRetry schedules the bounded post-startup retry only when
+// the one-shot pass failed or left an operation for review.
+func (s *Scheduler) armPublicationRecoveryRetry(summary staging.PublicationRecoverySummary, err error) {
+	if err == nil && summary.NeedsReview == 0 {
+		s.publicationRecoveryRetries = 0
+		return
+	}
+	s.publicationRecoveryRetries = publicationRecoveryMaxRetries
+	s.publicationRecoveryNext = time.Now().Add(publicationRecoveryRetryDelay)
+}
+
+// retryStagedPublications performs at most one retry per delay and stops once
+// the armed attempts are spent or no operation needs review. It runs before the
+// sweep so a compensated batch becomes retryable in the same tick, and it can
+// only ever release a lock whose identity recovery proved.
+func (s *Scheduler) retryStagedPublications(ctx context.Context, now time.Time) {
+	if s.publicationRecoveryRetries <= 0 || now.Before(s.publicationRecoveryNext) {
+		return
+	}
+	s.publicationRecoveryRetries--
+	s.publicationRecoveryNext = now.Add(publicationRecoveryRetryDelay)
+	summary, err := s.recoverStagedPublications(ctx, s.publicationObserver())
+	if err != nil {
+		if s.log != nil {
+			s.log.Error("Failed to retry interrupted staged publications: %v", err)
+		}
+		return
+	}
+	if summary.Scanned > 0 && s.log != nil {
+		s.log.Warn("Retried interrupted staged publications: %d scanned, %d completed, %d compensated for retry, %d require review",
+			summary.Scanned, summary.Completed, summary.Retried, summary.NeedsReview)
+	}
+	if summary.NeedsReview == 0 {
+		s.publicationRecoveryRetries = 0
+	}
+}
+
 // Start begins the scheduler loop
 func (s *Scheduler) Start() error {
 	s.mu.Lock()
@@ -317,6 +386,7 @@ func (s *Scheduler) Start() error {
 				s.log.Warn("Interrupted staged publications: %d scanned, %d completed, %d compensated for retry, %d require review",
 					summary.Scanned, summary.Completed, summary.Retried, summary.NeedsReview)
 			}
+			s.armPublicationRecoveryRetry(summary, err)
 		}
 	}
 
@@ -428,6 +498,11 @@ func (s *Scheduler) checkAndRunDueTasks() {
 	s.mu.Unlock()
 
 	ctx := context.Background()
+
+	// A staged publication retained by the startup pass because its daemon was
+	// unreachable gets a bounded retry before this tick's sweep. Recovery only
+	// observes identity, so a still-unknown lock stays held.
+	s.retryStagedPublications(ctx, time.Now())
 
 	// Audit-trail retention (MINE-141): prune daily, keep 90 days / min 1000 rows.
 	if time.Since(s.lastActivityPrune) > 24*time.Hour {
