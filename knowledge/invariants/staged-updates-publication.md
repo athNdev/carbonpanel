@@ -10,7 +10,7 @@ sources:
     resource: staged-updates.md
   - title: Publication phase record decision
     resource: ../../docs/adr/0059-staged-publication-phase-record.md
-verified: { by: agent:opencode, at: 2026-11-28 }
+verified: { by: agent:opencode, at: 2026-12-01 }
 ---
 # Rule
 
@@ -18,7 +18,7 @@ Publishing a due batch is journaled. A future timestamp or unfinished idle stret
 freeze/deep-sleep player-count provider; the stretch start is stored on the batch and a player joining clears it. Deep sleep commits onto the stopped
 server without starting the JVM; a running server is saved and restarted once; a frozen server is stopped, started and left running. A failed publish
 restores previous files/config and keeps rows staged for retry; completed retries only finish bookkeeping. A live field changed after staging stops the
-publish before any write. A reviewed mod candidate is validated against the effective Docker `ServerConfig` type and version, and a runtime config
+publish before any write. StartServer and RestartServer authorize every staged module recreate before the commit writes live rows or files. File and module-row rollback runs detached from the request; staged-row status bookkeeping still uses the request context. A reviewed mod candidate is validated against the effective Docker `ServerConfig` type and version, and a runtime config
 rollback or direct runtime-target save is refused while one is still staged. The admitted row persists that normalized loader/version and publication
 revalidates it against the current effective target before any live-tree mutation; a changed target is a typed refusal that preserves live bytes. The reviewed installed SHA-512 selects the copy: no match is drift, two matches are ambiguous. A fetched
 release with a required or incompatible dependency, or a temporary release lookup (network, timeout, rate limit, 5xx or decode), is refused before

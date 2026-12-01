@@ -95,6 +95,10 @@ type ServerService struct {
 	bus              *events.Bus
 	enforcer         *rbac.Enforcer
 
+	// moduleAuthorizer is the named-profile RBAC seam for a staged module
+	// recreate. It is normally the same enforcer; nil fails closed.
+	moduleAuthorizer ModuleAuthorizer
+
 	// admission is the shared in-process start gate. It is supplied by the
 	// composition root and serializes same-node starts across RPC and scheduler
 	// entrypoints. Nil fails closed at the acquire helper.
@@ -133,8 +137,13 @@ func beginServerLifecycleTransition(id string) (*docker.Transition, error) {
 
 // stagedPublicationError keeps reviewed-mod admission refusals as
 // FailedPrecondition with their re-review guidance instead of flattening them
-// into an internal lifecycle failure.
+// into an internal lifecycle failure. An authorization refusal raised by the
+// staged module recreate keeps its own code for the same reason.
 func stagedPublicationError(prefix string, err error) *connect.Error {
+	var connectErr *connect.Error
+	if errors.As(err, &connectErr) {
+		return connectErr
+	}
 	if errors.Is(err, storage.ErrStagedModVersionChange) ||
 		errors.Is(err, storage.ErrStagedModRuntimeTargetChanged) {
 		return connect.NewError(connect.CodeFailedPrecondition, err)
@@ -154,7 +163,31 @@ func (s *ServerService) recreateStagedModule(ctx context.Context, moduleID strin
 	if s.moduleManager == nil {
 		return errors.New("module recreate is not configured")
 	}
+	// A staged change is applied from the same request that starts or restarts
+	// the server, so the named-profile decision must match the module service.
+	if err := s.checkStagedModuleConfinement(ctx, moduleID); err != nil {
+		return err
+	}
 	return s.moduleManager.RecreateModule(ctx, moduleID)
+}
+
+// checkStagedModuleConfinement is the preflight form of recreateStagedModule:
+// it resolves the stored module and template and demands the named-profile
+// grant without touching a container. StartServer and RestartServer run it
+// across the batch before CommitNextRestartFiles mutates any live row or file,
+// so a denial never depends on an undo running after that mutation.
+func (s *ServerService) checkStagedModuleConfinement(ctx context.Context, moduleID string) error {
+	return requireStoredModuleConfinement(ctx, s.store, s.moduleAuthorizer, moduleID)
+}
+
+// stagedContentError preserves an authorization refusal raised by the staged
+// module recreate callback. Other staged-content failures stay internal.
+func stagedContentError(err error) error {
+	var connectErr *connect.Error
+	if errors.As(err, &connectErr) {
+		return connectErr
+	}
+	return connect.NewError(connect.CodeInternal, fmt.Errorf("failed to apply staged content: %w", err))
 }
 
 func (s *ServerService) getDockerClientStrict(nodeID string) (*docker.Client, error) {
@@ -587,7 +620,7 @@ func NewServerService(
 	if placementEngine == nil && store != nil {
 		placementEngine = docker.NewPlacementEngine(store)
 	}
-	return &ServerService{
+	svc := &ServerService{
 		store:            store,
 		docker:           dockerCli,
 		pool:             pool,
@@ -606,6 +639,12 @@ func NewServerService(
 		admission:  serverruntime.NewAdmissionCoordinator(),
 		daemonInfo: make(map[string]daemonEnforcementCache),
 	}
+	if enforcer != nil {
+		// Avoid storing a typed nil *rbac.Enforcer in the interface: the
+		// confinement gate must see a genuinely missing authorizer.
+		svc.moduleAuthorizer = enforcer
+	}
+	return svc
 }
 
 // checkDockerPrivilegedOverrides enforces that only callers holding the
@@ -2595,6 +2634,16 @@ func (s *ServerService) StartServer(ctx context.Context, req *connect.Request[v1
 		return nil, err
 	}
 
+	// Apply staged configs on restart/start (STAGED-CONFIG). Content waiting
+	// for a clock time or an idle window stays staged. Re-authorize every
+	// staged container recreate before the commit writes live files or module
+	// rows, or any container lookup runs: the commit path can only undo after
+	// mutating.
+	if err := staging.PreflightStagedModules(ctx, s.store, server, s.checkStagedModuleConfinement, s.storageResolver); err != nil {
+		s.log.Error("Refused staged content on start for server %s: %v", server.ID, err)
+		return nil, stagedContentError(err)
+	}
+
 	// If container doesn't exist (e.g. ContainerID lost/never persisted), try to recover an
 	// existing-but-untracked container before creating a duplicate (MINE-103).
 	if server.ContainerID == "" {
@@ -2608,8 +2657,6 @@ func (s *ServerService) StartServer(ctx context.Context, req *connect.Request[v1
 		}
 	}
 
-	// Apply staged configs on restart/start (STAGED-CONFIG). Content waiting
-	// for a clock time or an idle window stays staged.
 	commit, fileErr := staging.CommitNextRestartFiles(ctx, s.store, server, s.recreateStagedModule, s.storageResolver)
 	if fileErr != nil {
 		s.log.Error("Failed to apply staged content on start for server %s: %v", server.ID, fileErr)
@@ -3153,7 +3200,13 @@ func (s *ServerService) RestartServer(ctx context.Context, req *connect.Request[
 	}
 
 	// Apply any staged config changes marked for restart. A future time or idle
-	// window is not published by this restart.
+	// window is not published by this restart. Re-authorize every staged
+	// container recreate before the commit writes live files or module rows;
+	// the commit path can only undo after mutating.
+	if err := staging.PreflightStagedModules(ctx, s.store, server, s.checkStagedModuleConfinement, s.storageResolver); err != nil {
+		s.log.Error("Refused staged content on restart for server %s: %v", server.ID, err)
+		return nil, stagedContentError(err)
+	}
 	commit, fileErr := staging.CommitNextRestartFiles(ctx, s.store, server, s.recreateStagedModule, s.storageResolver)
 	if fileErr != nil {
 		s.log.Error("Failed to apply staged content on restart for server %s: %v", server.ID, fileErr)
