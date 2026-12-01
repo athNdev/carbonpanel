@@ -47,8 +47,8 @@ on the content they commit, before writing live files, config or module rows. A
 host-extension module without a matching persisted approval is refused, audited
 and left staged with its batch open; the decision reads, it does not write.
 StartServer and RestartServer instead require the caller's named-profile grant
-and do not check a persisted marker. Undo runs detached; staged-row status
-bookkeeping uses the request context.
+and do not check a persisted marker. File and module-row rollback run detached;
+config revert and staged-row status bookkeeping use the request context.
 
 A modpack task can join that batch. The fetched tree is copied into staging and
 the live pack stays as it is until the window, which commits the pack with any
