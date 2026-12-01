@@ -12,6 +12,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -123,6 +124,53 @@ func requireStoredModuleConfinement(ctx context.Context, store *storage.Store, e
 		return nil
 	}
 	return requireModuleSecurityGrant(ctx, enforcer)
+}
+
+// moduleTemplateSecurityPolicyVersion mirrors the policy version bound by the
+// host-extension approval digest. A bump invalidates stored approvals; it is
+// part of the identity here so the template-edit rule tracks the same policy
+// fields as the digest that authorizes background provisioning.
+const moduleTemplateSecurityPolicyVersion = 1
+
+// moduleTemplateSecurityIdentity renders the digest-relevant identity of a
+// template: the resolved profile plus the fields the host-extension approval
+// digest binds. Comparing it answers whether an edit can change the
+// confinement boundary an approval covers. Name, description and other
+// presentation fields are deliberately absent.
+func moduleTemplateSecurityIdentity(template *storage.ModuleTemplate) string {
+	if template == nil {
+		return ""
+	}
+	return strings.Join([]string{
+		fmt.Sprintf("v%d", moduleTemplateSecurityPolicyVersion),
+		template.ID,
+		docker.ModuleSecurityProfile(template),
+		strings.TrimSpace(template.DockerImage),
+		strings.TrimSpace(template.Metadata[docker.ModuleSecurityCapAddMetadataKey]),
+		strings.TrimSpace(template.Metadata[docker.ModuleSecurityWritableRootMetadataKey]),
+	}, "\x00")
+}
+
+// moduleTemplateUpdateNeedsSecurityGrant reports whether an update crosses the
+// named host-extension boundary and therefore needs the elevated Docker grant.
+// A profile change in either direction is gated: introducing the exception
+// widens the boundary and removing it narrows it, which would strand existing
+// modules whose stored container ID is rebuilt from the changed template. Once
+// the template resolves to host-extension, any digest-relevant change is gated;
+// baseline-only edits stay open to module_templates/update holders.
+func moduleTemplateUpdateNeedsSecurityGrant(existing, proposed *storage.ModuleTemplate) bool {
+	if existing == nil || proposed == nil {
+		return true
+	}
+	existingProfile := docker.ModuleSecurityProfile(existing)
+	proposedProfile := docker.ModuleSecurityProfile(proposed)
+	if existingProfile != proposedProfile {
+		return true
+	}
+	if proposedProfile != docker.ModuleProfileHostExtension {
+		return false
+	}
+	return moduleTemplateSecurityIdentity(existing) != moduleTemplateSecurityIdentity(proposed)
 }
 
 // SetStorageResolver supplies the instance-owned node storage resolver.
@@ -421,93 +469,107 @@ func (s *ModuleService) UpdateModuleTemplate(ctx context.Context, req *connect.R
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("template ID is required"))
 	}
 
-	template, err := s.store.GetModuleTemplate(ctx, msg.Id)
+	existing, err := s.store.GetModuleTemplate(ctx, msg.Id)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeNotFound, errors.New("template not found"))
 	}
 
 	// Don't allow modifying built-in templates' core fields
-	if template.Type == storage.ModuleTemplateTypeBuiltin {
+	if existing.Type == storage.ModuleTemplateTypeBuiltin {
 		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("cannot modify built-in template"))
 	}
 
-	// Update fields if provided
+	// Apply the edit to a copy so a refused security decision leaves the stored
+	// row (and anything returned to the caller) untouched.
+	proposed := *existing
 	if msg.Name != nil {
-		template.Name = *msg.Name
+		proposed.Name = *msg.Name
 	}
 	if msg.Description != nil {
-		template.Description = *msg.Description
+		proposed.Description = *msg.Description
 	}
 	if msg.DockerImage != nil {
-		template.DockerImage = *msg.DockerImage
+		proposed.DockerImage = *msg.DockerImage
 	}
 	if msg.DefaultEnv != nil {
-		template.DefaultEnv = *msg.DefaultEnv
+		proposed.DefaultEnv = *msg.DefaultEnv
 	}
 	if msg.DefaultVolumes != nil {
-		template.DefaultVolumes = *msg.DefaultVolumes
+		proposed.DefaultVolumes = *msg.DefaultVolumes
 	}
 	if msg.HealthCheckPath != nil {
-		template.HealthCheckPath = *msg.HealthCheckPath
+		proposed.HealthCheckPath = *msg.HealthCheckPath
 	}
 	if msg.HealthCheckPort != nil {
-		template.HealthCheckPort = int(*msg.HealthCheckPort)
+		proposed.HealthCheckPort = int(*msg.HealthCheckPort)
 	}
 	if msg.RequiresServer != nil {
-		template.RequiresServer = *msg.RequiresServer
+		proposed.RequiresServer = *msg.RequiresServer
 	}
 	if msg.SupportsProxy != nil {
-		template.SupportsProxy = *msg.SupportsProxy
+		proposed.SupportsProxy = *msg.SupportsProxy
 	}
 	if msg.Icon != nil {
-		template.Icon = *msg.Icon
+		proposed.Icon = *msg.Icon
 	}
 	if msg.Category != nil {
-		template.Category = *msg.Category
+		proposed.Category = *msg.Category
 	}
 	if msg.Documentation != nil {
-		template.Documentation = *msg.Documentation
+		proposed.Documentation = *msg.Documentation
 	}
 	if len(msg.Ports) > 0 {
-		template.Ports = msg.Ports
+		proposed.Ports = msg.Ports
 	}
 	if len(msg.SuggestedDependencies) > 0 {
-		template.SuggestedDependencies = msg.SuggestedDependencies
+		proposed.SuggestedDependencies = msg.SuggestedDependencies
 	}
 	if len(msg.DefaultHooks) > 0 {
-		template.DefaultHooks = msg.DefaultHooks
+		proposed.DefaultHooks = msg.DefaultHooks
 	}
 	if len(msg.Metadata) > 0 {
-		template.Metadata = msg.Metadata
+		proposed.Metadata = msg.Metadata
 	}
 	if msg.DefaultCmd != nil {
-		template.DefaultCmd = *msg.DefaultCmd
+		proposed.DefaultCmd = *msg.DefaultCmd
 	}
 	if len(msg.DefaultAccessUrls) > 0 {
-		template.DefaultAccessUrls = msg.DefaultAccessUrls
+		proposed.DefaultAccessUrls = msg.DefaultAccessUrls
 	}
 	if msg.DefaultUid != nil {
-		template.DefaultUID = *msg.DefaultUid
+		proposed.DefaultUID = *msg.DefaultUid
 	}
 	if msg.DefaultGid != nil {
-		template.DefaultGID = *msg.DefaultGid
+		proposed.DefaultGID = *msg.DefaultGid
 	}
 	if msg.DefaultInitCommand != nil {
-		template.DefaultInitCommand = *msg.DefaultInitCommand
+		proposed.DefaultInitCommand = *msg.DefaultInitCommand
 	}
 	if msg.DefaultInitCommandDelay != nil {
-		template.DefaultInitCommandDelay = int(*msg.DefaultInitCommandDelay)
+		proposed.DefaultInitCommandDelay = int(*msg.DefaultInitCommandDelay)
 	}
 	if msg.DefaultRestartAfterInit != nil {
-		template.DefaultRestartAfterInit = *msg.DefaultRestartAfterInit
+		proposed.DefaultRestartAfterInit = *msg.DefaultRestartAfterInit
 	}
 
-	if err := s.store.UpdateModuleTemplate(ctx, template); err != nil {
+	// A template edit is an indirect module-provisioning permission: the next
+	// container created from the template resolves the profile and fields
+	// edited here. Reuse the same servers/manage_docker_privileged decision the
+	// module RPCs apply whenever the edit introduces, removes, or redefines the
+	// named host-extension exception. Ordinary presentation edits and all
+	// baseline-only edits stay available to module_templates/update holders.
+	if moduleTemplateUpdateNeedsSecurityGrant(existing, &proposed) {
+		if err := s.requireModuleSecurityException(ctx); err != nil {
+			return nil, err
+		}
+	}
+
+	if err := s.store.UpdateModuleTemplate(ctx, &proposed); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to update template: %w", err))
 	}
 
 	return connect.NewResponse(&v1.UpdateModuleTemplateResponse{
-		Template: dbModuleTemplateToProto(template),
+		Template: dbModuleTemplateToProto(&proposed),
 	}), nil
 }
 
