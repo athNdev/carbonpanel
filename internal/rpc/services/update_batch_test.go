@@ -121,6 +121,49 @@ func TestDiscardUpdateBatchRefusesRetainedPublication(t *testing.T) {
 	open, err := store.OpenUpdateBatch(ctx, server.ID)
 	require.NoError(t, err)
 	require.NotNil(t, open)
+
+	// The refusal runs before the journal, so startup must not find a whole
+	// batch discard to repeat over the retained publication.
+	ops, err := store.ListServerOperations(ctx)
+	require.NoError(t, err)
+	for _, op := range ops {
+		require.NotEqual(t, operation.KindDiscardBatch, op.Kind, "a refused discard must not create a journal row")
+	}
+	active, err := store.ListActiveServerOperations(ctx)
+	require.NoError(t, err)
+	require.Empty(t, active)
+}
+
+func TestDiscardUpdateBatchRefusesAppliedRowsBeforeJournaling(t *testing.T) {
+	ctx := context.Background()
+	svc, store := setupConfigTestService(t)
+	server := &storage.Server{ID: "discard-applied", Name: "discard-applied", DataPath: t.TempDir(), Status: storage.StatusRunning}
+	require.NoError(t, store.CreateServer(ctx, server))
+	content, err := stageContentBytes(ctx, store, server, nil, storage.StagedKindFile, storage.StagedActionInstall, "applied.txt", "applied.txt", []byte("candidate"))
+	require.NoError(t, err)
+	require.NoError(t, store.MarkStagedContentApplied(ctx, content.ID))
+
+	// Applied rows are cleanup evidence. A whole-batch discard must refuse
+	// before it journals instead of closing the batch and orphaning them.
+	_, err = svc.DiscardUpdateBatch(ctx, connect.NewRequest(&v1.DiscardUpdateBatchRequest{ServerId: server.ID}))
+	require.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
+	require.Contains(t, err.Error(), "awaiting finalization")
+
+	batch, err := store.GetUpdateBatch(ctx, content.BatchID)
+	require.NoError(t, err)
+	require.Equal(t, storage.UpdateBatchOpen, batch.Status)
+	applied, err := store.GetStagedContent(ctx, content.ID)
+	require.NoError(t, err)
+	require.Equal(t, storage.StagedStatusApplied, applied.Status)
+	open, err := store.OpenUpdateBatch(ctx, server.ID)
+	require.NoError(t, err)
+	require.NotNil(t, open)
+	ops, err := store.ListServerOperations(ctx)
+	require.NoError(t, err)
+	require.Empty(t, ops, "a refused discard must not create a journal row")
+	active, err := store.ListActiveServerOperations(ctx)
+	require.NoError(t, err)
+	require.Empty(t, active)
 }
 
 func TestDiscardUpdateBatchWaitsForNextRestartOutcome(t *testing.T) {
@@ -133,10 +176,12 @@ func TestDiscardUpdateBatchWaitsForNextRestartOutcome(t *testing.T) {
 	commit, err := staging.CommitNextRestartFiles(ctx, store, server, nil, nil)
 	require.NoError(t, err)
 	t.Cleanup(commit.Finish)
-	for _, id := range []string{content.ID, ""} {
-		_, err = svc.DiscardUpdateBatch(ctx, connect.NewRequest(&v1.DiscardUpdateBatchRequest{ServerId: server.ID, ItemId: id}))
-		require.Equal(t, connect.CodeAborted, connect.CodeOf(err))
-	}
+	_, err = svc.DiscardUpdateBatch(ctx, connect.NewRequest(&v1.DiscardUpdateBatchRequest{ServerId: server.ID, ItemId: content.ID}))
+	require.Equal(t, connect.CodeAborted, connect.CodeOf(err))
+	// A whole-batch discard refuses the retained publication before it takes
+	// the journal, so the lifecycle retry must resolve it first.
+	_, err = svc.DiscardUpdateBatch(ctx, connect.NewRequest(&v1.DiscardUpdateBatchRequest{ServerId: server.ID}))
+	require.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
 	_, err = svc.UpdateServerConfig(ctx, connect.NewRequest(&v1.UpdateServerConfigRequest{ServerId: server.ID, Stage: true, Updates: map[string]string{"motd": "later"}}))
 	require.Equal(t, connect.CodeAborted, connect.CodeOf(err))
 	_, err = handlers.NewStagedConfigOperations(store).Stage(ctx, server.ID, map[string]any{"motd": "later"}, storage.StagedApplyOnRestart, "")

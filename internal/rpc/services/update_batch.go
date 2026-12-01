@@ -80,6 +80,13 @@ func (s *ConfigService) discardOpenBatch(ctx context.Context, server *storage.Se
 	}
 	payload := ""
 	if batch != nil {
+		// Refuse before taking the journal: a retained publication or applied
+		// row must not leave a discard operation behind for startup recovery to
+		// repeat. The in-mutation check still covers a batch that seals between
+		// this read and the lease.
+		if err := s.refuseRetainedDiscard(ctx, batch.ID); err != nil {
+			return nil, err
+		}
 		payload = operation.DiscardBatchPayload(batch.ID)
 	}
 	// The lease and journal are taken even when no batch is open: a staged

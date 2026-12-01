@@ -30,6 +30,12 @@ sources:
 - Generic container recovery keeps this kind's lock. Startup reconciliation
   reviews the batch, not the container, and advances the row only after the rows
   are discarded and leftover staged bytes are removed.
+- A discarded batch must not own a retained publication or applied-row cleanup
+  evidence. The RPC refuses such a whole-batch discard before it journals, and
+  startup reconciliation refuses the same batches (and never closes a sealed or
+  published batch after an allowed item discard). Those cases keep the lock,
+  leave the retained rows and undo tree in place, and report review instead of
+  orphaning them.
 - A journal row written before the target existed is reconciled only when the
   server has no staged content or config left; recovery never guesses that a
   still-staged row was meant to vanish. The operation stays locked and goes to
