@@ -25,9 +25,11 @@ writable rootfs; it still keeps CapDrop ALL, no-new-privileges, pids and
 zero-swap, and never enables `Privileged` or mounts the Docker socket.
 `ModuleService.CreateModule` grants the exception only to callers holding
 `servers/manage_docker_privileged`; missing identity, missing enforcer, denied
-decision or enforcer error all fail closed. The same gate guards every path that
-provisions a container from the template: `StartModule` (including the stale
-stored container ID the manager clears and recreates) and `RecreateModule`.
+decision or enforcer error all fail closed. The same gate also guards the
+CreateModule, StartModule (including a stale stored container ID the manager
+clears and recreates) and RecreateModule RPC paths. Recreate triggered by
+UpdateModule/staged-config and background dependency/reconcile provisioning
+still lack a caller check and remain a separate follow-up.
 
 # Alternatives
 
