@@ -78,6 +78,10 @@ func (s *SubuserService) RemoveSubuser(ctx context.Context, req *connect.Request
 	return connect.NewResponse(&v1.RemoveSubuserResponse{Success: true}), nil
 }
 
+// auditSubuserPermissionsMax bounds the recorded grant list so a very large
+// permission set cannot bloat the audit table.
+const auditSubuserPermissionsMax = 64
+
 // auditSubuser records a subuser grant change in the Activity tab. Auditing is
 // best-effort: a write failure is logged and never changes the RPC result.
 // Properties are limited to the target user id and, for a set, the granted
@@ -93,6 +97,10 @@ func (s *SubuserService) auditSubuser(ctx context.Context, event, serverID strin
 		case string:
 			bounded[key] = boundAuditString(typed)
 		case []string:
+			if len(typed) > auditSubuserPermissionsMax {
+				typed = typed[:auditSubuserPermissionsMax]
+				bounded["permissions_truncated"] = true
+			}
 			list := make([]string, len(typed))
 			for i, item := range typed {
 				list[i] = boundAuditString(item)
@@ -102,10 +110,13 @@ func (s *SubuserService) auditSubuser(ctx context.Context, event, serverID strin
 			bounded[key] = value
 		}
 	}
-	encoded, err := json.Marshal(bounded)
-	if err != nil {
+	propsJSON := ""
+	if encoded, err := json.Marshal(bounded); err != nil {
+		// Keep the row even when a value cannot be encoded; the event and
+		// subject still matter for the audit trail.
 		s.log.Error("Audit properties could not be encoded for %s: %v", event, err)
-		return
+	} else {
+		propsJSON = string(encoded)
 	}
 	if err := activity.Log(s.store.DB(), activity.Entry{
 		ActorID:    actorID,
@@ -114,7 +125,7 @@ func (s *SubuserService) auditSubuser(ctx context.Context, event, serverID strin
 		SubjectTyp: "server",
 		SubjectID:  serverID,
 		ServerID:   serverID,
-		Properties: string(encoded),
+		Properties: propsJSON,
 	}); err != nil {
 		s.log.Error("Audit log failed for %s: %v", event, err)
 	}

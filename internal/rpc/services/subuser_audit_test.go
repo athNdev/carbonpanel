@@ -8,6 +8,8 @@ package services
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"strings"
 	"testing"
 
 	"connectrpc.com/connect"
@@ -157,5 +159,61 @@ func TestSetSubuserFailureWritesNoAuditRow(t *testing.T) {
 	}
 	if count != 0 {
 		t.Fatalf("activity rows = %d, want none for a rejected set", count)
+	}
+}
+
+func TestSetSubuserInvalidPermissionWritesNoAuditRow(t *testing.T) {
+	f := newSubuserAuditFixture(t)
+
+	_, err := f.service.SetSubuser(f.ctx, connect.NewRequest(&v1.SetSubuserRequest{
+		ServerId: "srv-1", UserId: "target-user", Permissions: []string{"invalid"},
+	}))
+	if connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Fatalf("SetSubuser error = %v, want invalid_argument", err)
+	}
+
+	var count int64
+	if err := f.store.DB().Model(&storage.ActivityLog{}).Count(&count).Error; err != nil {
+		t.Fatalf("count activity: %v", err)
+	}
+	if count != 0 {
+		t.Fatalf("activity rows = %d, want none when the store write fails", count)
+	}
+}
+
+func TestSetSubuserBoundsAuditPermissions(t *testing.T) {
+	f := newSubuserAuditFixture(t)
+	permissions := make([]string, auditSubuserPermissionsMax+3)
+	for i := range permissions {
+		permissions[i] = fmt.Sprintf("servers.action%d", i)
+	}
+	permissions[0] = "servers." + strings.Repeat("x", auditPropertyStringMaxBytes*2)
+
+	if _, err := f.service.SetSubuser(f.ctx, connect.NewRequest(&v1.SetSubuserRequest{
+		ServerId: "srv-1", UserId: "target-user", Permissions: permissions,
+	})); err != nil {
+		t.Fatalf("SetSubuser: %v", err)
+	}
+
+	rows := f.rows(t, activity.EventSubuserSet)
+	if len(rows) != 1 {
+		t.Fatalf("subuser.set rows = %d, want 1", len(rows))
+	}
+	props := decodeAuditProps(t, rows[0])
+	got, ok := props["permissions"].([]any)
+	if !ok || len(got) != auditSubuserPermissionsMax {
+		t.Fatalf("permissions = %v (len %d), want %d entries", props["permissions"], len(got), auditSubuserPermissionsMax)
+	}
+	if props["permissions_truncated"] != true {
+		t.Fatalf("permissions_truncated = %v, want true", props["permissions_truncated"])
+	}
+	for i, item := range got {
+		text, ok := item.(string)
+		if !ok {
+			t.Fatalf("permissions[%d] = %v, want string", i, item)
+		}
+		if len(text) > auditPropertyStringMaxBytes {
+			t.Fatalf("permissions[%d] length = %d, want <= %d", i, len(text), auditPropertyStringMaxBytes)
+		}
 	}
 }
