@@ -35,8 +35,8 @@ field on a host-extension template; name/description and baseline-only edits nee
 only `module_templates/update`, and refusal precedes the write.
 
 StartServer/RestartServer, background staged publish and scheduled restart
-preflight every staged recreate before live files, config or module rows change,
-so an approval denial never depends on the undo and the batch stays staged.
+preflight each staged recreate on the content committed before live files,
+config or module rows; a denial never needs the undo and the batch stays staged.
 
 Background dependency/reconcile provisioning is closed by OSS-478: a
 host-extension module may be provisioned or recreated from a system path only

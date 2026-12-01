@@ -147,8 +147,11 @@ writes the same audited denial with module, template, server and reason, but it
 does not change a module row. The background staged publish
 (`staging.SweepWithModulePreflight`, whose check runs inside the journaled
 `ApplyBatch` before `commitFiles` or `applyStagedModules`) and the scheduled
-restart/deep-sleep `CommitNextRestartFiles` path call it for every staged module
-recreate before any live file, config or module row is written. A denial
+restart/deep-sleep path call it for every staged module recreate before any live
+file, config or module row is written. The scheduled path passes the check into
+`staging.CommitNextRestartFiles`, which runs it on the exact batch content it is
+about to commit, after that load and before `commitFiles`/`applyStagedModules`,
+so a module staged after an earlier batch read is decided as well. A denial
 therefore leaves the files, config, module rows, staged rows and batch
 untouched and recoverable without depending on the undo path. Approval leaves
 the existing publish/restart behavior unchanged. The enforcing gate and its
@@ -222,10 +225,12 @@ and its fail-closed template case, the manager cases
 marker-write/denial tests in `module_host_extension_approval_test.go`.
 OSS-480 slice 2 adds `TestStagedPublishDeniesHostExtensionBeforeMutation`,
 `TestStagedPublishAllowsHostExtensionWithMatchingApproval`,
-`TestStagedPublishBaselineModuleNeedsNoApproval` and the extended
-`TestScheduledRestartStagedModuleDeniedWithoutApproval` in
-`internal/scheduler/host_extension_approval_test.go`, plus
-`TestCheckHostExtensionProvisioningIsReadOnlyAndAudits` in
+`TestStagedPublishBaselineModuleNeedsNoApproval`,
+`TestScheduledRestartCommitNextRestartFilesUsesRealHostExtensionCheck` and the
+extended `TestScheduledRestartStagedModuleDeniedWithoutApproval` in
+`internal/scheduler/host_extension_approval_test.go`,
+`TestCommitNextRestartFilesPreflightsExactBatchContent` in `internal/staging`,
+plus `TestCheckHostExtensionProvisioningIsReadOnlyAndAudits` in
 `internal/module/host_extension_approval_test.go`. The denial cases assert live
 file bytes, the config row and the module row are unchanged, with staged rows
 still staged and the batch open; the approved case asserts the same publication

@@ -207,9 +207,12 @@ func reconcileOpenBatchState(ctx context.Context, store *storage.Store, batchID 
 // CommitNextRestartFiles copies content for a next-restart batch onto the live
 // tree. A batch waiting for a time or an idle window is left untouched, so an
 // incidental restart does not publish it. recreateModule runs for a staged
-// module whose container spec changed. The returned function puts the files
-// and module fields back and returns the rows to staged.
-func CommitNextRestartFiles(ctx context.Context, store *storage.Store, server *storage.Server, recreateModule func(context.Context, string) error, resolvers ...*nodestorage.Resolver) (func(), error) {
+// module whose container spec changed. preflight decides those staged recreates
+// read-only on the exact content this call commits, after the batch load below,
+// so a module staged since an earlier batch read cannot reach commitFiles
+// undecided; a nil preflight skips the check. The returned function puts the
+// files and module fields back and returns the rows to staged.
+func CommitNextRestartFiles(ctx context.Context, store *storage.Store, server *storage.Server, recreateModule func(context.Context, string) error, preflight ModulePreflight, resolvers ...*nodestorage.Resolver) (func(), error) {
 	resolver := firstResolver(resolvers)
 	batch, err := store.OpenUpdateBatch(ctx, server.ID)
 	if err != nil || batch == nil || batch.Window != string(storage.UpdateWindowNextRestart) {
@@ -220,6 +223,9 @@ func CommitNextRestartFiles(ctx context.Context, store *storage.Store, server *s
 		return nil, err
 	}
 	if err := stagedModuleConflict(ctx, store, server, content, resolver); err != nil {
+		return nil, err
+	}
+	if err := preflightStagedModules(ctx, store, server, content, preflight, resolver); err != nil {
 		return nil, err
 	}
 	acc, err := openAccessor(ctx, store, server, resolver)

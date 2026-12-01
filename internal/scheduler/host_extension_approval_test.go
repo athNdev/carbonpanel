@@ -333,6 +333,58 @@ func TestScheduledRestartStagedModuleDeniedWithoutApproval(t *testing.T) {
 	requireAuditDenial(t, store, "mod-restart")
 }
 
+// The scheduler must pass the real host-extension check into
+// CommitNextRestartFiles, not nil, and that check must run before the commit
+// writes anything. With nil the live file and module row would be written and
+// only the later recreate callback would refuse; the end state matches after the
+// undo, so observe the live module-row writes themselves.
+func TestScheduledRestartCommitNextRestartFilesUsesRealHostExtensionCheck(t *testing.T) {
+	ctx := context.Background()
+	store := setupTestStore(t)
+	t.Cleanup(func() { _ = store.Close() })
+	server := &storage.Server{
+		ID: "srv-restart-check", Name: "server", NodeID: "local", Status: storage.StatusRunning,
+		DataPath: t.TempDir(),
+	}
+	require.NoError(t, store.CreateServer(ctx, server))
+	seedSchedulerModule(t, store, server.ID, "mod-restart-check", "tmpl-restart-check", true, "")
+	require.NoError(t, os.WriteFile(filepath.Join(server.DataPath, "keep.txt"), []byte("old"), 0o644))
+	_, err := staging.StageModuleChange(ctx, store, server, "mod-restart-check", "restart", true,
+		map[string]staging.ModuleField{"memory": {Base: 512, Value: 1024}})
+	require.NoError(t, err)
+	stageSchedulerFile(t, store, server, "keep.txt", "new")
+
+	liveModuleWrites := 0
+	require.NoError(t, store.DB().Callback().Update().Before("gorm:update").Register("test:commit-time-host-extension-check", func(tx *gorm.DB) {
+		if tx.Statement.Schema != nil && tx.Statement.Schema.Table == "modules" {
+			liveModuleWrites++
+		}
+	}))
+
+	recreates := 0
+	handled, err := recreateForPendingStagedConfig(ctx, store, nil, logger.New(), server, true, true,
+		func(context.Context, string) error {
+			recreates++
+			return nil
+		})
+	require.True(t, handled)
+	require.Error(t, err)
+	require.True(t, module.IsHostExtensionProvisioningDenied(err))
+	require.Zero(t, liveModuleWrites, "the commit must receive the real check and refuse before writing the live module row")
+	require.Zero(t, recreates, "a denial must not reach the module recreate callback")
+
+	body, readErr := os.ReadFile(filepath.Join(server.DataPath, "keep.txt"))
+	require.NoError(t, readErr)
+	require.Equal(t, "old", string(body), "the commit-time denial happens before the first live file write")
+	live, getErr := store.GetModule(ctx, "mod-restart-check")
+	require.NoError(t, getErr)
+	require.Equal(t, 512, live.Memory)
+	open, openErr := store.OpenUpdateBatch(ctx, server.ID)
+	require.NoError(t, openErr)
+	require.NotNil(t, open, "the batch stays staged for a later grant")
+	requireAuditDenial(t, store, "mod-restart-check")
+}
+
 func requireAuditDenial(t *testing.T, store *storage.Store, moduleID string) {
 	t.Helper()
 	var rows []storage.ActivityLog
