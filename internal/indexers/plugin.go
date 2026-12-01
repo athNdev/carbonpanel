@@ -140,11 +140,13 @@ func PluginIndexersFor(name, apiKey string, cfg *config.Config) ([]PluginIndexer
 // version, and a listed range such as "1.8-1.21.10" covers every version
 // ordered inclusively between its endpoints. Otherwise matching is
 // segment-aware: a listing of "1.21" covers "1.21.1" and vice versa, but
-// "1.21.1" never matches "1.21.10". An empty game version is treated as
-// unfiltered; with an empty platform the union of every platform's list is
-// consulted.
+// "1.21.1" never matches "1.21.10". A requested "LATEST" is the panel's
+// "no fixed version" sentinel (blueprint and database default), so it is
+// treated as unfiltered like an empty request. With an empty platform the
+// union of every platform's list is consulted.
 func SupportsGameVersion(platforms map[string][]string, platform, gameVersion string) bool {
-	if strings.TrimSpace(gameVersion) == "" {
+	requested := strings.TrimSpace(gameVersion)
+	if requested == "" || strings.EqualFold(requested, "LATEST") {
 		return true
 	}
 	for listedPlatform, versions := range platforms {
@@ -152,7 +154,7 @@ func SupportsGameVersion(platforms map[string][]string, platform, gameVersion st
 			continue
 		}
 		for _, listed := range versions {
-			if gameVersionSegmentMatch(listed, gameVersion) {
+			if gameVersionSegmentMatch(listed, requested) {
 				return true
 			}
 		}

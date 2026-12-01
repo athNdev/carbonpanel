@@ -28,12 +28,28 @@ func TestSupportsGameVersionCoverage(t *testing.T) {
 		{name: "patch never covers a longer patch", listed: []string{"1.21.1"}, requested: "1.21.10", want: false},
 		{name: "exact version", listed: []string{"1.21.1"}, requested: "1.21.1", want: true},
 		{name: "empty request is unfiltered", listed: []string{"1.21"}, requested: "", want: true},
+		{name: "requested LATEST is unfiltered", listed: []string{"1.21.4", "1.20.1"}, requested: "LATEST", want: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			if got := SupportsGameVersion(map[string][]string{platform: test.listed}, platform, test.requested); got != test.want {
 				t.Fatalf("SupportsGameVersion(%v, %q) = %v, want %v", test.listed, test.requested, got, test.want)
 			}
 		})
+	}
+}
+
+func TestSupportsGameVersionRequestedLatestIsUnfiltered(t *testing.T) {
+	// Servers created from the default blueprint carry MCVersion "LATEST".
+	// That sentinel must not filter out a project with a concrete support
+	// list, while a real requested version still filters normally.
+	platforms := map[string][]string{"paper": {"1.21.4", "1.20.1"}}
+	for _, requested := range []string{"LATEST", "latest", " Latest "} {
+		if !SupportsGameVersion(platforms, "paper", requested) {
+			t.Fatalf("SupportsGameVersion(paper, %q) = false, want true", requested)
+		}
+	}
+	if SupportsGameVersion(platforms, "paper", "1.21.10") {
+		t.Fatal("a concrete unsupported version must still be filtered")
 	}
 }
 
