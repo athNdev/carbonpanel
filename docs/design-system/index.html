@@ -1,258 +1,89 @@
 <!doctype html>
 <html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="color-scheme" content="dark light" />
-    <title>Carbon design system | Carbon Panel</title>
-    <meta
-      name="description"
-      content="The shared design language for Carbon Panel and Carbon Cloud: color, type, spacing, elevation, motion, components and patterns."
-    />
-    <meta
-      name="robots"
-      content="index, follow, max-image-preview:large, max-snippet:-1"
-    />
-    <link rel="canonical" href="https://carbonpanel.dev/design-system/" />
-    <meta property="og:type" content="website" />
-    <meta property="og:site_name" content="Carbon Panel" />
-    <meta property="og:locale" content="en_US" />
-    <meta property="og:title" content="Carbon design system | Carbon Panel" />
-    <meta
-      property="og:description"
-      content="The shared design language for Carbon Panel and Carbon Cloud: color, type, spacing, elevation, motion, components and patterns."
-    />
-    <meta property="og:url" content="https://carbonpanel.dev/design-system/" />
-    <meta
-      property="og:image"
-      content="https://carbonpanel.dev/assets/og-design-system.png?v=20261118"
-    />
-    <meta property="og:image:type" content="image/png" />
-    <meta property="og:image:width" content="1200" />
-    <meta property="og:image:height" content="630" />
-    <meta
-      property="og:image:alt"
-      content="Carbon Design System. Foundations, components and patterns shared by Carbon Panel and Carbon Cloud."
-    />
-    <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="Carbon design system | Carbon Panel" />
-    <meta
-      name="twitter:description"
-      content="The shared design language for Carbon Panel and Carbon Cloud: color, type, spacing, elevation, motion, components and patterns."
-    />
-    <meta
-      name="twitter:image"
-      content="https://carbonpanel.dev/assets/og-design-system.png?v=20261118"
-    />
-    <meta
-      name="twitter:image:alt"
-      content="Carbon Design System. Foundations, components and patterns shared by Carbon Panel and Carbon Cloud."
-    />
-    <script type="application/ld+json">
-      {
-        "@context": "https://schema.org",
-        "@type": "WebPage",
-        "url": "https://carbonpanel.dev/design-system/",
-        "name": "Carbon design system | Carbon Panel",
-        "description": "The shared design language for Carbon Panel and Carbon Cloud: color, type, spacing, elevation, motion, components and patterns.",
-        "isPartOf": { "@id": "https://carbonpanel.dev/#website" },
-        "inLanguage": "en",
-        "primaryImageOfPage": {
-          "@type": "ImageObject",
-          "url": "https://carbonpanel.dev/assets/og-design-system.png?v=20261118",
-          "width": 1200,
-          "height": 630
-        }
-      }
-    </script>
-    <link
-      rel="stylesheet"
-      href="../../web/carbon-panel/src/lib/design-system/tokens.css"
-    />
-    <link rel="stylesheet" href="./site.css" />
-    <link rel="icon" href="../../landing/assets/favicon.png" />
-    <script src="./site.js" defer></script>
-  </head>
-  <body>
-    <a class="skip-link" href="#main">Skip to content</a>
-    <header class="topbar">
-      <a
-        class="wordmark"
-        href="../../landing/index.html"
-        aria-label="Carbon Panel home"
-        ><img
-          src="../../landing/assets/brand-horizontal-light.svg"
-          width="156"
-          height="30"
-          alt="Carbon Panel"
-      /></a>
-      <nav class="website-nav" aria-label="Website">
-        <a href="../../landing/index.html">Home</a
-        ><a href="../carbon-panel/src/content/docs/index.mdx">Docs</a
-        ><a href="https://github.com/athNdev/carbonpanel" class="source-link"
-          >GitHub
-          <svg
-            class="arrow-up-right"
-            width="16"
-            height="16"
-            viewBox="0 0 16 16"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.5"
-            aria-hidden="true"
-            focusable="false"
-          >
-            <path d="M3 13 13 3M3 3h10v10" /></svg></a
-        ><a
-          class="website-install"
-          href="../carbon-panel/src/content/docs/getting-started/docker-compose.mdx"
-          >Install
-          <svg
-            class="arrow-up-right"
-            width="16"
-            height="16"
-            viewBox="0 0 16 16"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.5"
-            aria-hidden="true"
-            focusable="false"
-          >
-            <path d="M3 13 13 3M3 3h10v10" /></svg
-        ></a>
-      </nav>
-    </header>
-    <div class="guide-bar">
-      <nav aria-label="Breadcrumb">
-        <a href="../../landing/index.html">Carbon Panel</a
-        ><span aria-hidden="true">/</span
-        ><a href="#overview" aria-current="page">Design system</a>
-      </nav>
-      <button
-        class="theme-toggle"
-        type="button"
-        data-theme-toggle
-        aria-label="Switch to light preview"
-      >
-        Light preview <span aria-hidden="true">◐</span>
-      </button>
-    </div>
-    <details class="mobile-nav">
-      <summary>Contents</summary>
-      <nav aria-label="Design system sections">
-        <a href="#overview">Overview</a><a href="#color">Color</a
-        ><a href="#type">Typography</a><a href="#space">Space and geometry</a
-        ><a href="#elevation">Elevation</a><a href="#motion">Motion</a
-        ><a href="#components">Components</a
-        ><a href="#composition">Composition</a><a href="#patterns">Patterns</a
-        ><a href="#accessibility">Accessibility</a
-        ><a href="#workflow">Workflow</a>
-      </nav>
-    </details>
-    <div class="layout" id="top">
-      <aside class="sidebar" aria-label="Page sections">
-        <p class="side-label">CONTENTS</p>
-        <nav aria-label="Design system sections">
-          <a href="#overview">Overview</a><a href="#color">Color</a
-          ><a href="#type">Typography</a><a href="#space">Space and geometry</a
-          ><a href="#elevation">Elevation</a><a href="#motion">Motion</a
-          ><a href="#components">Components</a
-          ><a href="#composition">Composition</a><a href="#patterns">Patterns</a
-          ><a href="#accessibility">Accessibility</a
-          ><a href="#workflow">Workflow</a>
-        </nav>
-        <p class="side-note">
-          Source of record<br /><code>tokens.css</code><br /><code
-            >components/carbon</code
-          >
-        </p>
-      </aside>
-      <main id="main">
-        <section class="hero" id="overview" aria-labelledby="hero-title">
-          <p class="eyebrow">
-            <span class="eyebrow-dot"></span> REFERENCE / FOUNDATIONS
-            <span class="draft">WORKING SYSTEM</span>
-          </p>
-          <h1 id="hero-title">
-            The details<br /><span>that make it Carbon.</span>
-          </h1>
-          <p class="hero-copy">
-            The design language shared by Carbon Panel and Carbon Cloud. Explore
-            the colours, typography and controls that turn a collection of
-            features into one considered interface.
-          </p>
-          <p class="annotation">
-            A working reference for twenty-one Svelte components and their
-            foundations. Examples below are static HTML specimens; the component
-            source remains the implementation.
-          </p>
-          <div class="hero-actions">
-            <a class="button primary" href="#components"
-              >Component inventory
-              <svg
-                class="arrow-up-right"
-                width="16"
-                height="16"
-                viewBox="0 0 16 16"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.5"
-                aria-hidden="true"
-                focusable="false"
-              >
-                <path d="M3 13 13 3M3 3h10v10" /></svg></a
-            ><a class="button secondary" href="./README.md"
-              >Design contract <span aria-hidden="true">→</span></a
-            >
-          </div>
-          <dl class="source-list">
-            <div>
-              <dt>tokens.css</dt>
-              <dd>
-                <code>web/carbon-panel/src/lib/design-system/tokens.css</code
-                ><span
-                  >Canonical colour, spacing, control, motion and shadow values
-                  for both themes.</span
-                >
-              </dd>
-            </div>
-            <div>
-              <dt>index.ts</dt>
-              <dd>
-                <code>web/carbon-panel/src/lib/components/carbon/index.ts</code
-                ><span
-                  >Public export surface. Twenty-one components, no shared
-                  package boundary.</span
-                >
-              </dd>
-            </div>
-            <div>
-              <dt>app.css</dt>
-              <dd>
-                <code>web/carbon-panel/src/app.css</code
-                ><span
-                  >Tailwind theme mapping, utility contracts
-                  (<code>focus-ring</code>, <code>motion-press</code>,
-                  <code>scroll-strip</code>) and reduced-motion handling.</span
-                >
-              </dd>
-            </div>
-          </dl>
-          <div class="callout">
-            <p class="spec-label">THEME RESOLUTION</p>
-            <p>
-              Panel follows the operating system by default. Light and Dark
-              preferences override it in this browser. The root dark class and
-              <code>data-carbon-theme</code> both reflect the effective palette.
-              The shared CSS fallback uses <code>:where(:root)</code> for a dark
-              palette before preferences apply.
-            </p>
-          </div>
-          <div class="hero-meta">
-            <span>01 / FOUNDATIONS</span><span>02 / COMPONENTS</span
-            ><span>03 / COMPOSITION</span><span>04 / WORKFLOW</span>
-          </div>
-        </section>
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<meta name="color-scheme" content="dark light" />
+		<title>Carbon design system | Carbon Panel</title>
+		<meta name="description" content="The design language for Carbon Panel: color, type, spacing, elevation, motion, components and patterns." />
+		<meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1" />
+		<link rel="canonical" href="https://carbonpanel.dev/design-system/" />
+		<meta property="og:type" content="website" />
+		<meta property="og:site_name" content="Carbon Panel" />
+		<meta property="og:locale" content="en_US" />
+		<meta property="og:title" content="Carbon design system | Carbon Panel" />
+		<meta property="og:description" content="The design language for Carbon Panel: color, type, spacing, elevation, motion, components and patterns." />
+		<meta property="og:url" content="https://carbonpanel.dev/design-system/" />
+		<meta property="og:image" content="https://carbonpanel.dev/assets/og-design-system.png?v=20261201" />
+		<meta property="og:image:type" content="image/png" />
+		<meta property="og:image:width" content="1200" />
+		<meta property="og:image:height" content="630" />
+		<meta property="og:image:alt" content="Carbon Design System. Foundations, components and patterns for the self-hosted Carbon Panel." />
+		<meta name="twitter:card" content="summary_large_image" />
+		<meta name="twitter:title" content="Carbon design system | Carbon Panel" />
+		<meta name="twitter:description" content="The design language for Carbon Panel: color, type, spacing, elevation, motion, components and patterns." />
+		<meta name="twitter:image" content="https://carbonpanel.dev/assets/og-design-system.png?v=20261201" />
+		<meta name="twitter:image:alt" content="Carbon Design System. Foundations, components and patterns for the self-hosted Carbon Panel." />
+		<script type="application/ld+json">
+			{
+				"@context": "https://schema.org",
+				"@type": "WebPage",
+				"url": "https://carbonpanel.dev/design-system/",
+				"name": "Carbon design system | Carbon Panel",
+				"description": "The design language for Carbon Panel: color, type, spacing, elevation, motion, components and patterns.",
+				"isPartOf": { "@id": "https://carbonpanel.dev/#website" },
+				"inLanguage": "en",
+				"primaryImageOfPage": {
+					"@type": "ImageObject",
+					"url": "https://carbonpanel.dev/assets/og-design-system.png?v=20261201",
+					"width": 1200,
+					"height": 630
+				}
+			}
+		</script>
+		<link rel="stylesheet" href="../../web/carbon-panel/src/lib/design-system/tokens.css" />
+		<link rel="stylesheet" href="./site.css" />
+		<link rel="icon" href="../../landing/assets/favicon.png" />
+		<script src="./site.js" defer></script>
+	</head>
+	<body>
+		<a class="skip-link" href="#main">Skip to content</a>
+		<header class="topbar">
+			<a class="wordmark" href="../../landing/index.html" aria-label="Carbon Panel home"><img src="../../landing/assets/brand-horizontal-light.svg" width="156" height="30" alt="Carbon Panel" /></a>
+			<nav class="website-nav" aria-label="Website"><a href="../../landing/index.html">Home</a><a href="../carbon-panel/src/content/docs/index.mdx">Docs</a><a href="https://github.com/athNdev/carbonpanel" class="source-link">GitHub <svg class="arrow-up-right" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true" focusable="false"><path d="M3 13 13 3M3 3h10v10" /></svg></a><a class="website-install" href="../carbon-panel/src/content/docs/getting-started/docker-compose.mdx">Install <svg class="arrow-up-right" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true" focusable="false"><path d="M3 13 13 3M3 3h10v10" /></svg></a></nav>
+		</header>
+		<div class="guide-bar"><nav aria-label="Breadcrumb"><a href="../../landing/index.html">Carbon Panel</a><span aria-hidden="true">/</span><a href="#overview" aria-current="page">Design system</a></nav><button class="theme-toggle" type="button" data-theme-toggle aria-label="Switch to light preview">Light preview <span aria-hidden="true">◐</span></button></div>
+		<details class="mobile-nav">
+			<summary>Contents</summary>
+			<nav aria-label="Design system sections"><a href="#overview">Overview</a><a href="#color">Color</a><a href="#type">Typography</a><a href="#space">Space and geometry</a><a href="#elevation">Elevation</a><a href="#motion">Motion</a><a href="#components">Components</a><a href="#composition">Composition</a><a href="#patterns">Patterns</a><a href="#accessibility">Accessibility</a><a href="#workflow">Workflow</a></nav>
+		</details>
+		<div class="layout" id="top">
+			<aside class="sidebar" aria-label="Page sections">
+				<p class="side-label">CONTENTS</p>
+				<nav aria-label="Design system sections">
+					<a href="#overview">Overview</a><a href="#color">Color</a><a href="#type">Typography</a><a href="#space">Space and geometry</a><a href="#elevation">Elevation</a><a href="#motion">Motion</a><a href="#components">Components</a><a href="#composition">Composition</a><a href="#patterns">Patterns</a><a href="#accessibility">Accessibility</a><a href="#workflow">Workflow</a>
+				</nav>
+				<p class="side-note">Source of record<br /><code>tokens.css</code><br /><code>components/carbon</code></p>
+			</aside>
+			<main id="main">
+				<section class="hero" id="overview" aria-labelledby="hero-title">
+					<p class="eyebrow"><span class="eyebrow-dot"></span> REFERENCE / FOUNDATIONS <span class="draft">WORKING SYSTEM</span></p>
+					<h1 id="hero-title">The details<br /><span>that make it Carbon.</span></h1>
+					<p class="hero-copy">The design language behind Carbon Panel. Explore the colours, typography and controls that turn a collection of features into one considered interface.</p>
+					<p class="annotation">A working reference for twenty-one Svelte components and their foundations. Examples below are static HTML specimens; the component source remains the implementation.</p>
+					<div class="hero-actions"><a class="button primary" href="#components">Component inventory <svg class="arrow-up-right" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true" focusable="false"><path d="M3 13 13 3M3 3h10v10" /></svg></a><a class="button secondary" href="./README.md">Design contract <span aria-hidden="true">→</span></a></div>
+					<dl class="source-list">
+						<div><dt>tokens.css</dt><dd><code>web/carbon-panel/src/lib/design-system/tokens.css</code><span>Canonical colour, spacing, control, motion and shadow values for both themes.</span></dd></div>
+						<div><dt>index.ts</dt><dd><code>web/carbon-panel/src/lib/components/carbon/index.ts</code><span>Public export surface. Twenty-one components, no shared package boundary.</span></dd></div>
+						<div><dt>app.css</dt><dd><code>web/carbon-panel/src/app.css</code><span>Tailwind theme mapping, utility contracts (<code>focus-ring</code>, <code>motion-press</code>, <code>scroll-strip</code>) and reduced-motion handling.</span></dd></div>
+					</dl>
+					<div class="callout">
+						<p class="spec-label">THEME RESOLUTION</p>
+						<p>Panel follows the operating system by default. Light and Dark preferences override it in this browser. The root dark class and <code>data-carbon-theme</code> both reflect the effective palette. The shared CSS fallback uses <code>:where(:root)</code> for a dark palette before preferences apply.</p>
+					</div>
+					<div class="hero-meta"><span>01 / FOUNDATIONS</span><span>02 / COMPONENTS</span><span>03 / COMPOSITION</span><span>04 / WORKFLOW</span></div>
+				</section>
+
 
         <section class="section" id="color" aria-labelledby="color-title">
           <div class="section-heading">
@@ -1497,52 +1328,13 @@
           </p>
         </section>
 
-        <section
-          class="section"
-          id="components"
-          aria-labelledby="components-title"
-        >
-          <div class="section-heading">
-            <div>
-              <p class="eyebrow">06 / COMPONENTS</p>
-              <h2 id="components-title">Component inventory</h2>
-            </div>
-            <p>
-              All twenty-one exports from
-              <code>components/carbon/index.ts</code>. Props are quoted from the
-              component source; defaults are the destructured values.
-            </p>
-          </div>
-          <nav class="component-index" aria-label="Component index">
-            <a href="#c-button">CarbonButton</a
-            ><a href="#c-page-header">CarbonPageHeader</a
-            ><a href="#c-tile">CarbonTile</a><a href="#c-tag">CarbonTag</a
-            ><a href="#c-data-table">CarbonDataTable</a
-            ><a href="#c-modal">CarbonModal</a
-            ><a href="#c-confirm">CarbonConfirm</a
-            ><a href="#c-text-input">CarbonTextInput</a
-            ><a href="#c-select">CarbonSelect</a><a href="#c-tabs">CarbonTabs</a
-            ><a href="#c-inline-loading">CarbonInlineLoading</a
-            ><a href="#c-breadcrumbs">CarbonBreadcrumbs</a
-            ><a href="#c-shell">CarbonShell</a
-            ><a href="#c-search">CarbonSearch</a
-            ><a href="#c-accordion">CarbonAccordion</a
-            ><a href="#c-accordion-item">CarbonAccordionItem</a
-            ><a href="#c-structured-list">CarbonStructuredList</a
-            ><a href="#c-error-state">CarbonErrorState</a
-            ><a href="#c-empty-state">CarbonEmptyState</a
-            ><a href="#c-spinner">CarbonSpinner</a
-            ><a href="#c-floating-action-bar">CarbonFloatingActionBar</a>
-          </nav>
-          <p class="annotation">
-            These are independent Svelte components, not a shared package with a
-            compatibility guarantee. Cloud imports a pinned token snapshot and
-            carries its own component implementations; a prop name on this page
-            is authoritative for Panel only. "Tokenised" means the component
-            reads <code>var(--…)</code> roles; "literal" means it still contains
-            hard-coded dark-palette hex values and will not follow a theme
-            change.
-          </p>
+				<section class="section" id="components" aria-labelledby="components-title">
+					<div class="section-heading"><div><p class="eyebrow">06 / COMPONENTS</p><h2 id="components-title">Component inventory</h2></div><p>All twenty-one exports from <code>components/carbon/index.ts</code>. Props are quoted from the component source; defaults are the destructured values.</p></div>
+					<nav class="component-index" aria-label="Component index">
+						<a href="#c-button">CarbonButton</a><a href="#c-page-header">CarbonPageHeader</a><a href="#c-tile">CarbonTile</a><a href="#c-tag">CarbonTag</a><a href="#c-data-table">CarbonDataTable</a><a href="#c-modal">CarbonModal</a><a href="#c-confirm">CarbonConfirm</a><a href="#c-text-input">CarbonTextInput</a><a href="#c-select">CarbonSelect</a><a href="#c-tabs">CarbonTabs</a><a href="#c-inline-loading">CarbonInlineLoading</a><a href="#c-breadcrumbs">CarbonBreadcrumbs</a><a href="#c-shell">CarbonShell</a><a href="#c-search">CarbonSearch</a><a href="#c-accordion">CarbonAccordion</a><a href="#c-accordion-item">CarbonAccordionItem</a><a href="#c-structured-list">CarbonStructuredList</a><a href="#c-error-state">CarbonErrorState</a><a href="#c-empty-state">CarbonEmptyState</a><a href="#c-spinner">CarbonSpinner</a><a href="#c-floating-action-bar">CarbonFloatingActionBar</a>
+					</nav>
+					<p class="annotation">These are independent Svelte components, not a shared package with a compatibility guarantee. A prop name on this page is authoritative for Carbon Panel. "Tokenised" means the component reads <code>var(--…)</code> roles; "literal" means it still contains hard-coded dark-palette hex values and will not follow a theme change.</p>
+
 
           <article class="component" id="c-button">
             <header class="component-head">
@@ -2899,87 +2691,34 @@
             </ul>
           </article>
 
-          <article class="component" id="c-shell">
-            <header class="component-head">
-              <div>
-                <span class="spec-label">13 / STRUCTURE</span>
-                <h3>CarbonShell</h3>
-              </div>
-              <span class="coverage mixed">mixed</span>
-            </header>
-            <p class="component-intro">
-              The application frame: top bar, collapsible side navigation,
-              profile menu, preferences dialog and the scrolling main region. It
-              is the only component here that depends on the SvelteKit runtime.
-            </p>
-            <div class="component-grid">
-              <div class="demo-surface">
-                <span class="spec-label">Frame</span>
-                <div class="shell-demo" aria-hidden="true">
-                  <div class="shell-top"></div>
-                  <div class="shell-body">
-                    <div class="shell-side"></div>
-                    <div class="shell-main">
-                      <div class="shell-block short"></div>
-                      <div class="shell-block"></div>
-                      <div class="shell-block"></div>
-                    </div>
-                  </div>
-                </div>
-                <p class="annotation">
-                  Header 64 px; side nav 256 px expanded, 48 px collapsed, 0
-                  below <code>md</code>; main gutter 16 px, 24 px at
-                  <code>md</code>.
-                </p>
-              </div>
-              <div class="props">
-                <div class="props-scroll">
-                  <table class="doc-table props-table">
-                    <thead>
-                      <tr>
-                        <th scope="col">Prop</th>
-                        <th scope="col">Type</th>
-                        <th scope="col">Default</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      <tr>
-                        <td><code>children</code></td>
-                        <td><code>Snippet</code></td>
-                        <td>—</td>
-                      </tr>
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            </div>
-            <ul class="notes">
-              <li>
-                <code>&lt;main&gt;</code> owns <code>p-4</code> /
-                <code>md:p-6</code>, <code>scrollbar-stable</code>,
-                <code>md:ml-64</code> or <code>md:ml-12</code>, and an inner
-                <code>mx-auto max-w-7xl space-y-6</code>. Routes must not add
-                another page-level padding — nesting <code>p-6</code> doubles
-                the gutter.
-              </li>
-              <li>
-                Imports <code>$app/state</code>, <code>$app/paths</code>, the
-                auth and server stores, and the RPC client. It is product
-                infrastructure, not a portable layout primitive; Cloud has its
-                own <code>AppShell</code>.
-              </li>
-              <li>
-                Sidebar expansion persists in component state only. The profile
-                menu, password dialog and preferences dialog are mounted here,
-                so routes do not each re-implement them.
-              </li>
-              <li>
-                The header is fixed and paints above page content; the sidebar
-                is offset by 64 px. A fixed overlay rendered inside
-                <code>main</code> would sit below both — hence the modal portal.
-              </li>
-            </ul>
-          </article>
+					<article class="component" id="c-shell">
+						<header class="component-head"><div><span class="spec-label">13 / STRUCTURE</span><h3>CarbonShell</h3></div><span class="coverage mixed">mixed</span></header>
+						<p class="component-intro">The application frame: top bar, collapsible side navigation, profile menu, preferences dialog and the scrolling main region. It is the only component here that depends on the SvelteKit runtime.</p>
+						<div class="component-grid">
+							<div class="demo-surface">
+								<span class="spec-label">Frame</span><div class="shell-demo" aria-hidden="true">
+									<div class="shell-top"></div>
+									<div class="shell-body"><div class="shell-side"></div><div class="shell-main"><div class="shell-block short"></div><div class="shell-block"></div><div class="shell-block"></div></div></div>
+								</div>
+								<p class="annotation">Header 64 px; side nav 256 px expanded, 48 px collapsed, 0 below <code>md</code>; main gutter 16 px, 24 px at <code>md</code>.</p>
+							</div>
+							<div class="props"><div class="props-scroll">
+<table class="doc-table props-table">
+									<thead><tr><th scope="col">Prop</th><th scope="col">Type</th><th scope="col">Default</th></tr></thead>
+									<tbody>
+										<tr><td><code>children</code></td><td><code>Snippet</code></td><td>—</td></tr>
+									</tbody>
+								</table></div>
+							</div>
+						</div>
+						<ul class="notes">
+							<li><code>&lt;main&gt;</code> owns <code>p-4</code> / <code>md:p-6</code>, <code>scrollbar-stable</code>, <code>md:ml-64</code> or <code>md:ml-12</code>, and an inner <code>mx-auto max-w-7xl space-y-6</code>. Routes must not add another page-level padding — nesting <code>p-6</code> doubles the gutter.</li>
+							<li>Imports <code>$app/state</code>, <code>$app/paths</code>, the auth and server stores, and the RPC client. It is product infrastructure, not a portable layout primitive.</li>
+							<li>Sidebar expansion persists in component state only. The profile menu, password dialog and preferences dialog are mounted here, so routes do not each re-implement them.</li>
+							<li>The header is fixed and paints above page content; the sidebar is offset by 64 px. A fixed overlay rendered inside <code>main</code> would sit below both — hence the modal portal.</li>
+						</ul>
+					</article>
+
 
           <article class="component" id="c-search">
             <header class="component-head">
@@ -3836,354 +3575,22 @@
           </div>
         </section>
 
-        <section class="section" id="patterns" aria-labelledby="patterns-title">
-          <div class="section-heading">
-            <div>
-              <p class="eyebrow">08 / EXPERIENCE</p>
-              <h2 id="patterns-title">Interaction patterns</h2>
-            </div>
-            <p>State handling that is not expressible as a component prop.</p>
-          </div>
-          <div class="principle-grid">
-            <article>
-              <span>01</span>
-              <h3>Represent real state</h3>
-              <p>
-                Separate initial loading, empty, filtered-empty, stale, partial
-                and failed. A missing metric is unavailable, not zero. Never
-                render a placeholder value that could be mistaken for data.
-              </p>
-            </article>
-            <article>
-              <span>02</span>
-              <h3>Name the consequence</h3>
-              <p>
-                Destructive, long-running, billable and permission-sensitive
-                actions state the resource and the outcome before the request.
-                The confirm label repeats the verb, not "OK".
-              </p>
-            </article>
-            <article>
-              <span>03</span>
-              <h3>Preserve the work</h3>
-              <p>
-                Keep entered values on a recoverable error. Move focus to an
-                error summary for long forms. A failed request must not clear a
-                table or a draft.
-              </p>
-            </article>
-            <article>
-              <span>04</span>
-              <h3>Keep geometry stable</h3>
-              <p>
-                Reserve the accent-border space, the scrollbar gutter and the
-                loading slot. Hover, selection, focus and menus must not move
-                the layout or target a different row than the one under the
-                pointer.
-              </p>
-            </article>
-            <article>
-              <span>05</span>
-              <h3>Report honestly</h3>
-              <p>
-                Distinguish submitted, pending, running, complete, failed and
-                unknown. Show progress only when it is measured. Do not imply
-                completion before the backend confirms it.
-              </p>
-            </article>
-            <article>
-              <span>06</span>
-              <h3>Keep console output intact</h3>
-              <p>
-                Monospace for logs, meaningful line breaks preserved, connection
-                and reconnect state visible. Polling updates must not move the
-                scroll position of someone reading older output.
-              </p>
-            </article>
-            <article>
-              <span>07</span>
-              <h3>Refuse with a reason</h3>
-              <p>
-                When a gated action is blocked by unsaved state, refuse in one
-                motion: shake the floating action bar, announce the reason
-                politely and toast the sections that must be saved or undone.
-                Never shake for validation errors the user has not triggered,
-                and do not gate an action that neither consumes nor destroys the
-                unsaved edits.
-              </p>
-            </article>
-          </div>
-          <h3 class="table-title">Mods management patterns</h3>
-          <p class="annotation">
-            The shared mods components under <code>src/lib/mods/</code> are
-            app-internal, not part of the Carbon export surface; the conventions
-            below are their contract with the design system.
-          </p>
-          <h3 class="table-title">Installed mod update preview</h3>
-          <p class="annotation">
-            The server Mods tab keeps a read-only installed-mod preview. The
-            backend classifier in
-            <code>internal/rpc/services/mod_update_preview.go</code> reports
-            <code>available</code>, <code>current</code>,
-            <code>review_required</code>, <code>unknown_source</code> or
-            <code>unavailable</code> plus a fixed reason. The preview row
-            renders the provider, installed version, optional candidate version
-            and that reason as muted text; the status line summarizes the
-            states with <code>summarizeModUpdateCheck()</code> in
-            <code>src/lib/utils/mod-update-summary.ts</code>.
-          </p>
-          <p class="annotation">
-            The preview is read-only: it exposes no stage, apply or policy
-            control and never changes the container or the live files. Keep the
-            reason visible beside the state so color is never the sole carrier.
-          </p>
-          <div class="spec-grid">
-            <div>
-              <span class="spec-label">SEARCH AND RESULTS</span
-              ><code>ModsCatalogSearchBar / ModsCatalogResultCard</code>
-              <p>
-                The search bar pairs a pressed-state platform switcher
-                (<code>aria-pressed</code>, monospace uppercase) with an
-                underline input and a single primary CarbonButton carrying
-                <code>loading</code>. The result card keeps one anatomy on every
-                surface: a 48 px leading icon, title plus author plus state tag,
-                a two-line description, metadata as CarbonTag only (cyan
-                platform, gray downloads and categories, green or gray server
-                side), and one primary action. Icon-only actions need an
-                accessible name.
-              </p>
-            </div>
-            <div>
-              <span class="spec-label">RACE GUARDS</span
-              ><code>mods-browser-store.svelte.ts</code>
-              <p>
-                Each mods surface that needs the catalog drives it through this
-                store, created by <code>createModsBrowserStore()</code> with the
-                transport injected through ports. Every async region runs under
-                a sequence guard: responses from superseded requests are
-                dropped, a target change invalidates every sequence guard, and
-                selection is refused while an install is in flight. Reuse these
-                guards rather than ad-hoc timers or boolean flags.
-              </p>
-            </div>
-          </div>
-        </section>
+				<section class="section closing" id="workflow" aria-labelledby="workflow-title">
+					<div class="section-heading"><div><p class="eyebrow">10 / WORKFLOW</p><h2 id="workflow-title">Change and propagation</h2></div><p>The token file is a shared contract. A change is not finished when Panel renders correctly.</p></div>
+					<ol class="steps">
+						<li><div><strong>Propose the change against the contract.</strong><p>Update <code>tokens.css</code> or the component source, and describe the intended effect on both themes, every state, responsive behaviour and compatibility. Do not silently change the meaning of an existing token.</p></div></li>
+						<li><div><strong>Update Panel, this page and the regression checks.</strong><p>The static examples here mirror the Svelte props; a new component or prop must appear on this page in the same change. Run the frontend checks and the design-system tests.</p></div></li>
+						<li><div><strong>Verify the affected surfaces in the application.</strong><p>Keyboard, error, loading, reduced-motion, light and dark themes, both densities, and narrow widths. Tokens do not propagate through hard-coded colours and do not prove behavioural equivalence.</p></div></li>
+					</ol>
+					<div class="callout">
+						<p class="spec-label">SOURCE OF RECORD</p>
+						<p>The contract and the propagation procedure are documented in the design-system README. The token values on this page are copied from the canonical stylesheet at build time, not maintained by hand. Where this page and the component source disagree, the source file wins; open a change against this page.</p>
+					</div>
+					<div class="hero-actions"><a class="button primary" href="./README.md">Read the contract <span aria-hidden="true">→</span></a><a class="button secondary" href="../../web/carbon-panel/src/lib/design-system/tokens.css">Open tokens.css <svg class="arrow-up-right" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true" focusable="false"><path d="M3 13 13 3M3 3h10v10" /></svg></a></div>
+				</section>
+				<footer><span>CARBON / DESIGN SYSTEM</span><nav aria-label="More from Carbon"><a href="../../landing/index.html">Back to Carbon Panel</a><a href="../carbon-panel/src/content/docs/index.mdx">Documentation</a><a href="https://github.com/athNdev/carbonpanel">GitHub <svg class="arrow-up-right" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true" focusable="false"><path d="M3 13 13 3M3 3h10v10" /></svg></a></nav><span>Carbon Panel · 21 components · 2 themes</span></footer>
+			</main>
+		</div>
+	</body>
 
-        <section
-          class="section"
-          id="accessibility"
-          aria-labelledby="accessibility-title"
-        >
-          <div class="section-heading">
-            <div>
-              <p class="eyebrow">09 / EXPERIENCE</p>
-              <h2 id="accessibility-title">Accessibility contract</h2>
-            </div>
-            <p>
-              Review dimensions for every component and route. These are
-              targets, not a certification of either application.
-            </p>
-          </div>
-          <div class="access-grid">
-            <p>
-              <strong>4.5:1</strong><span>normal text contrast target</span>
-            </p>
-            <p>
-              <strong>3:1</strong
-              ><span>large text and essential non-text boundary target</span>
-            </p>
-            <p>
-              <strong>24 × 24</strong
-              ><span
-                >minimum target size in CSS pixels, subject to WCAG
-                exceptions</span
-              >
-            </p>
-          </div>
-          <div class="access-list">
-            <div>
-              <span class="spec-label">KEYBOARD</span>
-              <p>
-                Every action is reachable and operable without a pointer.
-                Composite widgets implement their APG pattern: tabs move
-                selection with arrows, Home and End; dialogs trap and restore
-                focus; disclosure content is removed from tab order when closed.
-              </p>
-            </div>
-            <div>
-              <span class="spec-label">NAMES AND LABELS</span>
-              <p>
-                Every control has an accessible name, including icon-only
-                buttons. Visible labels are associated with their field. Hints
-                and errors are referenced with <code>aria-describedby</code>,
-                and invalid state is exposed with <code>aria-invalid</code>.
-              </p>
-            </div>
-            <div>
-              <span class="spec-label">FOCUS</span>
-              <p>
-                A 2 px <code>--ring</code> outline at 2 px offset on
-                <code>:focus-visible</code>. Focus styling is never removed
-                without an equivalent. Focus is never moved by polling or by a
-                background refresh.
-              </p>
-            </div>
-            <div>
-              <span class="spec-label">LIVE REGIONS</span>
-              <p>
-                Async state changes that the user did not initiate are announced
-                once through a status or alert region. Repeated polling results
-                are not announced. <code>CarbonInlineLoading</code> needs a
-                caller-provided region; <code>CarbonErrorState</code> is already
-                <code>role="alert"</code>.
-              </p>
-            </div>
-            <div>
-              <span class="spec-label">MOTION AND ZOOM</span>
-              <p>
-                Both reduced-motion paths are supported: the media query and the
-                stored <code>data-carbon-motion</code> attribute. Layouts
-                survive 200% browser zoom and text enlargement, and no content
-                or action is lost at 320 px.
-              </p>
-            </div>
-            <div>
-              <span class="spec-label">COLOUR AND MEDIA</span>
-              <p>
-                Meaning is never carried by colour alone. Charts include labels
-                or patterns and a text alternative. Forced-colours mode,
-                translation, RTL and long labels are review dimensions, not
-                assumed to work.
-              </p>
-            </div>
-          </div>
-          <p class="annotation">
-            Automated checks catch a minority of these. Test real components in
-            context with a keyboard and a screen reader, including error,
-            loading and reduced-motion states.
-          </p>
-        </section>
-
-        <section
-          class="section closing"
-          id="workflow"
-          aria-labelledby="workflow-title"
-        >
-          <div class="section-heading">
-            <div>
-              <p class="eyebrow">10 / WORKFLOW</p>
-              <h2 id="workflow-title">Change and propagation</h2>
-            </div>
-            <p>
-              The token file is a shared contract. A change is not finished when
-              Panel renders correctly.
-            </p>
-          </div>
-          <ol class="steps">
-            <li>
-              <div>
-                <strong>Propose the change against the contract.</strong>
-                <p>
-                  Update <code>tokens.css</code> or the component source, and
-                  describe the intended effect on both themes, every state,
-                  responsive behaviour and compatibility. Do not silently change
-                  the meaning of an existing token.
-                </p>
-              </div>
-            </li>
-            <li>
-              <div>
-                <strong
-                  >Update Panel, this page and the regression checks.</strong
-                >
-                <p>
-                  The static examples here mirror the Svelte props; a new
-                  component or prop must appear on this page in the same change.
-                  Run the frontend checks and the design-system tests.
-                </p>
-              </div>
-            </li>
-            <li>
-              <div>
-                <strong>Propagate the snapshot to Cloud.</strong>
-                <p>
-                  Cloud consumes a content-pinned copy with a recorded digest.
-                  Its lock records the digest, so ordinary builds need no Panel
-                  checkout or network access; a local digest check detects edits
-                  to the snapshot. A newer upstream version is only visible
-                  through an explicit comparison.
-                </p>
-              </div>
-            </li>
-            <li>
-              <div>
-                <strong>Verify the affected surfaces in both products.</strong>
-                <p>
-                  Keyboard, error, loading, reduced-motion, light and dark
-                  themes, both densities, and narrow widths. Tokens do not
-                  propagate through hard-coded colours and do not prove
-                  behavioural equivalence.
-                </p>
-              </div>
-            </li>
-          </ol>
-          <div class="callout">
-            <p class="spec-label">SOURCE OF RECORD</p>
-            <p>
-              The contract and the propagation procedure are documented in the
-              design-system README. The token values on this page are copied
-              from the canonical stylesheet at build time, not maintained by
-              hand. Where this page and the component source disagree, the
-              source file wins; open a change against this page.
-            </p>
-          </div>
-          <div class="hero-actions">
-            <a class="button primary" href="./README.md"
-              >Read the contract <span aria-hidden="true">→</span></a
-            ><a
-              class="button secondary"
-              href="../../web/carbon-panel/src/lib/design-system/tokens.css"
-              >Open tokens.css
-              <svg
-                class="arrow-up-right"
-                width="16"
-                height="16"
-                viewBox="0 0 16 16"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.5"
-                aria-hidden="true"
-                focusable="false"
-              >
-                <path d="M3 13 13 3M3 3h10v10" /></svg
-            ></a>
-          </div>
-        </section>
-        <footer>
-          <span>CARBON / DESIGN SYSTEM</span>
-          <nav aria-label="More from Carbon">
-            <a href="../../landing/index.html">Back to Carbon Panel</a
-            ><a href="../carbon-panel/src/content/docs/index.mdx"
-              >Documentation</a
-            ><a href="https://github.com/athNdev/carbonpanel"
-              >GitHub
-              <svg
-                class="arrow-up-right"
-                width="16"
-                height="16"
-                viewBox="0 0 16 16"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.5"
-                aria-hidden="true"
-                focusable="false"
-              >
-                <path d="M3 13 13 3M3 3h10v10" /></svg
-            ></a>
-          </nav>
-          <span>Panel + Cloud · 21 components · 2 themes</span>
-        </footer>
-      </main>
-    </div>
-  </body>
 </html>

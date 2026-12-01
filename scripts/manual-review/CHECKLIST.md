@@ -43,7 +43,7 @@ paste only redacted material.
 | # | Steps | Current expected (Jira) |
 | --- | --- | --- |
 | E1 | Dashboard "Recent Activity"; start or wait for deep sleep | Red pip for non-error states (OSS-229 sibling item: MINE-294) |
-| E2 | Open Changelog | Cloud tab present; markdown rendered as raw `#` text (MINE-296) |
+| E2 | Open Changelog | Markdown rendered as raw `#` text (MINE-296) |
 | E3 | Inspect the header | "CARBON UI" badge, legacy logo, no profile menu (MINE-295) |
 | E4 | Switch server detail tabs | Choppy indicator/content transition (MINE-297) |
 | E5 | Modpack Studio at ~880px | Card action buttons clipped (MINE-298) |

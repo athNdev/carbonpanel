@@ -203,7 +203,7 @@ one at https://mozilla.org/MPL/2.0/.
 		} catch (error: unknown) {
 			if (error instanceof Error && error.message === 'Upload cancelled') {
 				toast.info('Upload cancelled');
-			} else {
+			} else if (!wasRpcErrorToasted(error)) {
 				toast.error('Failed to upload mod');
 			}
 		} finally {

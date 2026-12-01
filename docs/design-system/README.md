@@ -1,10 +1,10 @@
 # Carbon design system
 
-This is the shared design contract for Carbon Panel and Carbon Cloud. It is
-grounded in their existing IBM Carbon-derived visual language, not Claude's
-branding. The goal is to let people and coding agents inspect, use and evolve
-the same foundations across both products. The [research](research.md) explains
-the reference workflow and source evidence.
+This is the design contract for Carbon Panel. It is grounded in the panel's
+existing IBM Carbon-derived visual language, not Claude's branding. The goal is
+to let people and coding agents inspect, use and evolve the same foundations
+across the application. The [research](research.md) explains the reference
+workflow and source evidence.
 
 ## Start here
 
@@ -12,10 +12,10 @@ the reference workflow and source evidence.
    designing a screen. Use existing components before adding new ones.
 2. The canonical machine-readable values are in
    [tokens.css](../../web/carbon-panel/src/lib/design-system/tokens.css).
-   Both applications load those values; Cloud carries a verified snapshot.
+   The panel application and the standalone homepage load those values.
 3. Open the standalone [design-system homepage](index.html), or serve the
    repository root with a static HTTP server and visit /docs/design-system/.
-   It is independent of either application's runtime and authentication.
+   It is independent of the application's runtime and authentication.
    Its example controls are illustrative, not the actual Svelte components.
 4. For a new design, record the screen's purpose, primary task, users and
    permissions, content, states, responsive behavior and keyboard path. Review
@@ -28,8 +28,8 @@ the reference workflow and source evidence.
 - **Control with consequences:** make the primary next step clear; explain
   destructive, long-running, billable and permission-sensitive operations.
 - **Consistent foundations, appropriate density:** use the same roles and
-  interaction rules across the self-hosted panel and managed console. A
-  compact table and a mobile form can use different layouts.
+  interaction rules across the panel. A compact table and a mobile form can
+  use different layouts.
 - **Accessible by default:** keyboard, contrast, text alternatives, reduced
   motion and understandable feedback are requirements, not a final polish.
 - **Earn complexity:** reuse a primitive when its behavior fits; extend the
@@ -58,10 +58,10 @@ appearance changes. Explicit Light and Dark choices persist in this browser
 and take precedence over the OS. The panel's display preference owner applies
 the effective palette to both the root dark class and `data-carbon-theme`.
 Without JavaScript or a system color preference the underlying tokens use
-dark. Cloud starts with its dark class. Themes can also be previewed on a
-container with `data-carbon-theme`. The CSS fallback is written as
-`:where(:root)` to yield to those previews. Test contrast in the actual
-adjacent surfaces, including hover, selection and focus states.
+dark. Themes can also be previewed on a container with `data-carbon-theme`.
+The CSS fallback is written as `:where(:root)` to yield to those previews.
+Test contrast in the actual adjacent surfaces, including hover, selection and
+focus states.
 
 ### Type, spacing and geometry
 
@@ -141,31 +141,29 @@ decorative animation before proceeding. The stored reduced-motion preference
 
 ## Component inventory
 
-| Need            | Panel implementation                                                      | Cloud implementation           | Contract                                                                                                                                                                                                                                                                                                                              |
-| --------------- | ------------------------------------------------------------------------- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Action          | CarbonButton                                                              | Button                         | One primary action per task; distinguish secondary and destructive actions. Kinds are primary, secondary, tertiary, ghost and danger. Tertiary and ghost stay quiet: accent text, transparent border, hover layer. A disabled/loading control must not execute. Labels stay on one line; icon and label are centred with a fixed gap. |
-| Page header     | CarbonPageHeader                                                          | PageHeader                     | One title, optional tag, short description and right-aligned actions. The page shell owns the outer gutter; routes do not add their own page padding.                                                                                                                                                                                 |
-| Surface         | CarbonTile                                                                | Tile                           | Group related content; a whole tile is interactive only when its destination is clear and keyboard-operable. Metric tiles share one hierarchy: sans semibold uppercase label, one large value, footer strip above a divider. Dividers sit above footers, never under headers.                                                         |
-| Status          | CarbonTag                                                                 | Tag                            | Include a readable state label; color is supplemental.                                                                                                                                                                                                                                                                                |
-| Text input      | CarbonTextInput / CarbonSelect                                            | Field plus native control      | Label, hint, invalid state and error association; retain entered data on recoverable errors.                                                                                                                                                                                                                                          |
-| Table           | CarbonDataTable                                                           | DataTable                      | Semantic headers, responsive overflow, honest loading/empty/error states, raw-value sorting.                                                                                                                                                                                                                                          |
-| Dialog          | CarbonModal / CarbonConfirm                                               | Modal                          | Name, focus lifecycle, keyboard support and an explicit cancellation path. Confirm irreversible actions.                                                                                                                                                                                                                              |
-| Navigation      | CarbonShell / CarbonTabs / CarbonBreadcrumbs                              | AppShell / Tabs                | Identify current location and keep navigation predictable; do not expose inaccessible actions as usable. Tab selection uses an accent bar that paints above the active tab background; tabs support arrow-key travel.                                                                                                                 |
-| Feedback        | CarbonInlineLoading / CarbonSpinner / CarbonErrorState / CarbonEmptyState | LoadError / EmptyState / Toast | Explain what happened, whether data may be stale, and the next available step.                                                                                                                                                                                                                                                        |
-| Pending changes | CarbonFloatingActionBar                                                   | —                              | One save/undo surface per page while registered sections hold unsaved edits; chips deep-link to their section. Refusing a gated action shakes the bar and names the sections in a toast; the shake is inert under reduced motion and the toast and announcement carry the reason.                                                     |
+| Need | Implementation | Contract |
+| --- | --- | --- |
+| Action | CarbonButton | One primary action per task; distinguish secondary and destructive actions. Kinds are primary, secondary, tertiary, ghost and danger. Tertiary and ghost stay quiet: accent text, transparent border, hover layer. A disabled/loading control must not execute. Labels stay on one line; icon and label are centred with a fixed gap. |
+| Page header | CarbonPageHeader | One title, optional tag, short description and right-aligned actions. The page shell owns the outer gutter; routes do not add their own page padding. |
+| Surface | CarbonTile | Group related content; a whole tile is interactive only when its destination is clear and keyboard-operable. Metric tiles share one hierarchy: sans semibold uppercase label, one large value, footer strip above a divider. Dividers sit above footers, never under headers. |
+| Status | CarbonTag | Include a readable state label; color is supplemental. |
+| Text input | CarbonTextInput / CarbonSelect | Label, hint, invalid state and error association; retain entered data on recoverable errors. |
+| Table | CarbonDataTable | Semantic headers, responsive overflow, honest loading/empty/error states, raw-value sorting. |
+| Dialog | CarbonModal / CarbonConfirm | Name, focus lifecycle, keyboard support and an explicit cancellation path. Confirm irreversible actions. |
+| Navigation | CarbonShell / CarbonTabs / CarbonBreadcrumbs | Identify current location and keep navigation predictable; do not expose inaccessible actions as usable. Tab selection uses an accent bar that paints above the active tab background; tabs support arrow-key travel. |
+| Feedback | CarbonInlineLoading / CarbonSpinner / CarbonErrorState / CarbonEmptyState | Explain what happened, whether data may be stale, and the next available step. |
+| Pending changes | CarbonFloatingActionBar | One save/undo surface per page while registered sections hold unsaved edits; chips deep-link to their section. Refusing a gated action shakes the bar and names the sections in a toast; the shake is inert under reduced motion and the toast and announcement carry the reason. |
 
 These are separate Svelte implementations, not a shared component package.
-Their props and behavior are not interchangeable. The tokenized Panel button,
-tile, input and tag and Cloud button/tag are initial adoption points. Many
-older Panel views and primitives still contain literal colors; changing a token
-will not yet update those literals. Known remaining literals include the
-ServerLifecycleActions landing fragment's deepsleep purple (`#8a3ffc`, hover
-`#6929c4`), its start-server green (`#198038`, hover `#0e6027`) and its warning
-hover (`#d2a106`) — none of which have a both-theme token equivalent — plus the
-terminal palettes in the console and module-log views. Cloud has its own
-component-level choices and external font loading. Audit and migrate each
-surface before claiming complete propagation or theme/accessibility
-conformance.
+Their props and behavior are not interchangeable. The tokenized button, tile,
+input and tag are initial adoption points. Many older views and primitives still
+contain literal colors; changing a token will not yet update those literals.
+Known remaining literals include the ServerLifecycleActions landing fragment's
+deepsleep purple (`#8a3ffc`, hover `#6929c4`), its start-server green
+(`#198038`, hover `#0e6027`) and its warning hover (`#d2a106`) — none of
+which have a both-theme token equivalent — plus the terminal palettes in the
+console and module-log views. Audit and migrate each surface before claiming
+complete propagation or theme/accessibility conformance.
 
 ## Interaction patterns
 
@@ -214,10 +212,6 @@ conformance.
 - **Files, worlds and backups:** explain overwrite, restore and deletion
   consequences; preserve user data and surface errors without hiding partial
   results. Follow the product's actual data-safety rules.
-- **Cloud tenancy and billing:** always make the active organization and
-  authorization context clear. Display only authoritative prices, capacity,
-  charges and dates; if unknown, say so. Never imply a frontend control grants
-  authorization.
 - **Content:** use direct sentence-case labels and verbs; avoid unexplained
   acronyms. Dates, numbers and units must be localizable. Keep error detail
   useful without revealing credentials or private infrastructure.
@@ -230,24 +224,17 @@ conformance.
 2. Update the Panel source and standalone homepage, run its frontend checks and tests,
    and review the result. Record a breaking change and migration instructions
    when a role or component contract changes.
-3. Update Cloud's committed snapshot using its documented sync script. The
-   script can compare an explicitly selected source file during paired branch
-   work or fetch a full upstream commit after publication. Its lock records the
-   content digest; ordinary Cloud builds and tests need no Panel checkout or
-   network. A local digest check detects modifications to the snapshot; an
-   explicit upstream comparison is needed to detect a newer upstream version.
-4. Verify affected screens in both applications, including keyboard, error,
+3. Verify affected screens in the application, including keyboard, error,
    loading, reduced-motion, theme and narrow-screen states. Tokens alone do
    not propagate through hard-coded colors or prove behavioral equivalence.
-5. Review changes together across the two repositories. Keep the independent
-   build and deployment boundaries intact.
+4. Review changes against the repository's build and deployment boundaries.
 
 ## Claude Design handoff
 
 The guide, source tokens and real components provide a portable starting point
 for a design system imported into a design tool. Anthropic documents a
 React-oriented code sync; Svelte support and a live round trip have not been
-verified for these repositories. If importing, inspect the resulting colors,
+verified for this repository. If importing, inspect the resulting colors,
 components and states, validate edits against this source, and bring approved
 changes back through the workflow above. Do not treat an imported or generated
 design as proof that the running applications have changed.

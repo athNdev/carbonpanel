@@ -23,7 +23,7 @@ one at https://mozilla.org/MPL/2.0/.
 	} from '$lib/components/ui/dialog';
 	import { Dialog as DialogPrimitive } from 'bits-ui';
 	import { Folder, X, FilePlus, FolderPlus, Upload, RefreshCw, Search } from '@lucide/svelte';
-	import { rpcClient, silentCallOptions } from '$lib/api/rpc-client';
+	import { rpcClient, silentCallOptions, wasRpcErrorToasted } from '$lib/api/rpc-client';
 	import { triggerStreamDownload } from '$lib/api/stream-download';
 	import { toast } from 'svelte-sonner';
 	import { CarbonConfirm } from '$lib/components/carbon';
@@ -205,8 +205,10 @@ one at https://mozilla.org/MPL/2.0/.
 				tree: true
 			});
 			files = response.files;
-		} catch {
-			toast.error('Failed to load files');
+		} catch (error) {
+			if (!wasRpcErrorToasted(error)) {
+				toast.error('Failed to load files');
+			}
 		} finally {
 			loading = false;
 		}

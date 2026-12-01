@@ -44,7 +44,7 @@ sources:
 - removed. Login, signup, route-change layout and sidebar collapse inherit that
 - view-transitions use `--motion-page` (140 ms), skip an in-flight transition
 - `transition:` helpers must use `motionDuration()` so they snap under reduced
-- motion. Animate color/opacity/transform only; do not `transition: all`. Cloud
+- motion. Animate color/opacity/transform only; do not `transition: all`.
 - [Frontend accessibility coverage](../decisions/frontend-a11y-coverage.md).
 - `FileEditorSession` identity (generation, server ID and path). Closing or
 - UI callbacks also verify the currently displayed props before closing or

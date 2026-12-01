@@ -149,10 +149,7 @@ confused with the published 1.0.40 image.
   creating it is a separate, later, digest-proven operation. No Hub alpha image
   is fabricated. Its number does not determine stable `latest`, and product
   tags may not reuse `3.0.0-alpha.1` or the beta collision numbers.
-- Go proxy: 41 `v1.0.x` versions, `@latest = v1.0.40`. Downstream
-  `athNdev/carboncloud` pins `v1.0.40` on `main`, `v1.0.39` on branch
-  `codex/adopt-panel-v1.0.39`, and `v1.0.38` on `cloud-v0.2.0`. All three are
-  preserved; Carbon Cloud `go.mod` is not edited by this migration.
+- Go proxy: 41 `v1.0.x` versions, `@latest = v1.0.40`.
 
 ### Upstream-only and UNKNOWN
 

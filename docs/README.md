@@ -29,11 +29,8 @@ contain the page, so adding the slug breaks the website build. Registration must
 follow a separate, reviewed advance of the source pin. The guide is reachable in
 the repository and from the root README until then.
 
-## Cloud product policy
+## Deployment scope
 
-Carbon Cloud owns managed-hosting terminology and commercial decisions in its
-[glossary](https://github.com/athNdev/carbon-cloud/blob/main/CONTEXT.md),
-[decision register](https://github.com/athNdev/carbon-cloud/blob/main/docs/plans/hosted-minecraft-instance-catalog.md#11-decision-register)
-and [commercial-policy ADR](https://github.com/athNdev/carbon-cloud/blob/main/docs/adr/0010-managed-hosting-commercial-policy.md).
-Use those sources for Cloud work. The OSS [deployment matrix](deployment-modes.md)
-defines the installation modes shipped by this repository.
+The [deployment matrix](deployment-modes.md) defines the installation modes
+shipped by this repository. Features not listed there are not part of the
+supported self-hosted deployment.

@@ -22,7 +22,7 @@ sources:
 | `cmd/carbonpanel-mcp` | stdio MCP server binary for bounded operator workflows |
 | `cmd/geyser`, `cmd/status` | Auxiliary binaries |
 | `internal` | Controllers and subsystems (see the architecture concepts); `internal/mcp` owns the MCP tool catalog and typed Connect clients |
-| `pkg` | Public shared packages (`mcstatus`, `routing`) also used by Cloud |
+| `pkg` | Public shared packages (`mcstatus`, `routing`) with independent release compatibility |
 | `proto/carbonpanel/v1` | Connect-RPC contracts |
 | `web/carbon-panel` | SvelteKit 2 / Svelte 5 console |
 | `docs` | ADRs, plans, research, runbooks and issue write-ups |
