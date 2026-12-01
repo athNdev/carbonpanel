@@ -90,6 +90,10 @@ func recoverPublication(ctx context.Context, store *storage.Store, observer oper
 	if err != nil {
 		return publicationRecoveryRetried, err
 	}
+	// This is the identity the publisher durably recorded. Capture it before
+	// any update: an out-of-band Docker change must never become the recorded
+	// replacement just because it was observed first.
+	recorded := server.ContainerID
 	observed, err := observer.Observe(ctx, op.ServerID, op.ContainerID)
 	if err != nil {
 		return publicationRecoveryRetried, fmt.Errorf("observe container identity: %w", err)
@@ -97,13 +101,18 @@ func recoverPublication(ctx context.Context, store *storage.Store, observer oper
 	if observed.Exists && observed.ContainerID == "" {
 		return publicationRecoveryRetried, errors.New("the daemon reported a container without an identity")
 	}
-	if observed.Exists && observed.ContainerID != server.ContainerID {
-		server.ContainerID = observed.ContainerID
-		identityCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer cancel()
-		if err := store.UpdateServer(identityCtx, server); err != nil {
-			return publicationRecoveryRetried, fmt.Errorf("record observed container identity: %w", err)
+	recordedReplacement := recorded != "" && recorded != op.ContainerID
+	accepted := observed.Exists && ((recordedReplacement && observed.ContainerID == recorded) ||
+		(op.ContainerID == "" && recorded == ""))
+	baselineRetained := observed.Exists && op.ContainerID != "" && observed.ContainerID == op.ContainerID
+	if observed.Exists && !accepted && !baselineRetained {
+		// The observed container is neither the journal baseline nor the
+		// replacement this publisher recorded. Completing would delete the undo
+		// snapshot on the strength of an unrelated manual change.
+		if err := notePublicationRetained(ctx, store, op, "observed container identity matches neither the journal baseline nor the recorded replacement; confirm the live container and batch before retrying"); err != nil {
+			return publicationRecoveryRetried, err
 		}
+		return publicationRecoveryRetried, fmt.Errorf("container identity %s matches neither the journal baseline nor the recorded replacement; staged publication retained", shortContainerID(observed.ContainerID))
 	}
 	batch, err := store.OpenUpdateBatch(ctx, op.ServerID)
 	if err != nil {
@@ -121,8 +130,7 @@ func recoverPublication(ctx context.Context, store *storage.Store, observer oper
 	if err != nil {
 		return publicationRecoveryRetried, err
 	}
-	accepted := observed.Exists && (op.ContainerID == "" || observed.ContainerID != op.ContainerID)
-	if !observed.Exists && op.ContainerID != "" {
+	if !observed.Exists && (op.ContainerID != "" || recorded != "") {
 		// The known container disappeared. That is not proof the replacement was
 		// rejected, so keep the lock instead of compensating under an unknown
 		// runtime.
@@ -132,6 +140,11 @@ func recoverPublication(ctx context.Context, store *storage.Store, observer oper
 		return publicationRecoveryRetried, fmt.Errorf("container %s is absent; staged publication retained", op.ContainerID)
 	}
 	if accepted {
+		if observed.ContainerID != recorded {
+			if err := recordObservedIdentity(ctx, store, server, observed.ContainerID); err != nil {
+				return publicationRecoveryRetried, err
+			}
+		}
 		if err := completeRecoveredPublication(ctx, store, server, batch, resolver); err != nil {
 			return publicationRecoveryCompleted, err
 		}
@@ -139,6 +152,13 @@ func recoverPublication(ctx context.Context, store *storage.Store, observer oper
 			return publicationRecoveryCompleted, err
 		}
 		return publicationRecoveryCompleted, nil
+	}
+	if observed.Exists && observed.ContainerID != recorded {
+		// The observed container is the journal baseline again (a rolled-back
+		// replacement). Record that canonical identity before compensating.
+		if err := recordObservedIdentity(ctx, store, server, observed.ContainerID); err != nil {
+			return publicationRecoveryRetried, err
+		}
 	}
 	if hasStagedModuleRuntime(content) {
 		// The server container stayed put, but a module recreate may already have
@@ -248,6 +268,16 @@ func restoreStagedModuleRows(ctx context.Context, store *storage.Store, server *
 		if err := store.UpdateModule(ctx, module); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+func recordObservedIdentity(ctx context.Context, store *storage.Store, server *storage.Server, containerID string) error {
+	server.ContainerID = containerID
+	identityCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if err := store.UpdateServer(identityCtx, server); err != nil {
+		return fmt.Errorf("record observed container identity: %w", err)
 	}
 	return nil
 }

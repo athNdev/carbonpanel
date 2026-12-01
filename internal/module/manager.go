@@ -828,11 +828,11 @@ func (m *Manager) RestartModule(ctx context.Context, moduleID string) error {
 func (m *Manager) RecreateModule(ctx context.Context, moduleID string) error {
 	module, err := m.store.GetModule(ctx, moduleID)
 	if err != nil {
-		return fmt.Errorf("failed to get module: %w", err)
+		return fmt.Errorf("%w: failed to get module: %w", ErrModuleRecreatePreMutation, err)
 	}
 	transition, err := beginServerModuleMutation(ctx, module.ServerID)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", ErrModuleRecreatePreMutation, err)
 	}
 	defer transition.Release()
 	return m.recreateModule(ctx, moduleID)
@@ -849,10 +849,10 @@ func (m *Manager) RecreateModuleReserved(ctx context.Context, moduleID string, r
 	defer reservation.Release()
 	module, err := m.store.GetModule(ctx, moduleID)
 	if err != nil {
-		return fmt.Errorf("failed to get module: %w", err)
+		return fmt.Errorf("%w: failed to get module: %w", ErrModuleRecreatePreMutation, err)
 	}
 	if owner := reservation.ServerID(); owner != "" && owner != module.ServerID {
-		return fmt.Errorf("module lifecycle reservation belongs to another server")
+		return fmt.Errorf("%w: module lifecycle reservation belongs to another server", ErrModuleRecreatePreMutation)
 	}
 	return m.recreateModule(ctx, moduleID)
 }
@@ -860,7 +860,7 @@ func (m *Manager) RecreateModuleReserved(ctx context.Context, moduleID string, r
 func (m *Manager) recreateModule(ctx context.Context, moduleID string) error {
 	module, err := m.store.GetModule(ctx, moduleID)
 	if err != nil {
-		return fmt.Errorf("failed to get module: %w", err)
+		return fmt.Errorf("%w: failed to get module: %w", ErrModuleRecreatePreMutation, err)
 	}
 
 	// Recreating swaps in a container built from the template. Background
@@ -872,17 +872,17 @@ func (m *Manager) recreateModule(ctx context.Context, moduleID string) error {
 		denial := newHostExtensionDenial(module, nil, HostExtensionDenialTemplateUnresolved)
 		auditHostExtensionDenial(m.store, denial, m.logger)
 		m.recordHostExtensionProvisioningDenied(ctx, module)
-		return denial
+		return fmt.Errorf("%w: %w", ErrModuleRecreatePreMutation, denial)
 	}
 	if denial := checkHostExtensionProvisioning(module, template, hasHostExtensionProvisioningGrant(ctx)); denial != nil {
 		auditHostExtensionDenial(m.store, denial, m.logger)
 		m.recordHostExtensionProvisioningDenied(ctx, module)
-		return denial
+		return fmt.Errorf("%w: %w", ErrModuleRecreatePreMutation, denial)
 	}
 
 	dockerCli, err := m.resolveDocker(module.NodeID)
 	if err != nil {
-		return fmt.Errorf("failed to recreate module %s: %w", module.Name, err)
+		return fmt.Errorf("%w: failed to recreate module %s: %w", ErrModuleRecreatePreMutation, module.Name, err)
 	}
 
 	wasRunning := module.Status == storage.ModuleStatusRunning

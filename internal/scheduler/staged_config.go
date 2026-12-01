@@ -85,9 +85,15 @@ func (s *Scheduler) publishStagedBatch(ctx context.Context, server *storage.Serv
 			return err
 		}
 		if err := s.recreateModule(ctx, id); err != nil {
-			// A module container may already have been replaced. Retain the
-			// staged batch and let identity recovery decide instead of restoring
-			// live files under a runtime that may contain them.
+			if errors.Is(err, module.ErrModuleRecreatePreMutation) {
+				// The module recreate failed before the existing container was
+				// stopped or replaced, so the live files and rows are still ours
+				// to compensate exactly as a container pre-acceptance failure.
+				return staging.DefinitePublishError(err)
+			}
+			// Any other module error may mean a container was already replaced.
+			// Retain the staged batch and let identity recovery decide instead of
+			// restoring live files under a runtime that may contain them.
 			return staging.UncertainPublishError(err)
 		}
 	}

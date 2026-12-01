@@ -24,8 +24,9 @@ and the undo snapshot exactly as before, keeps rows staged and leaves the batch
 open. An uncertain outcome (for example a Docker timeout after the replacement
 may already have been accepted) keeps the open batch, undo snapshot and active
 journal lock, records the uncertainty marker, and runs no compensation or second
-publish. Recovery observes the canonical container identity before either path: a
-replacement completes the batch without another container mutation, the original
-identity compensates the retained snapshot and leaves the batch retryable, and an
-unobservable, changed or absent identity (including an unverified module runtime)
-keeps the lock for review.
+publish. Recovery observes the canonical container identity before either path:
+the durably recorded replacement completes the batch without another container
+mutation, the original journal baseline compensates the retained snapshot and
+leaves the batch retryable, and an unobservable, changed or absent identity
+(including a replacement that was never recorded, and an unverified module
+runtime) keeps the lock for review.
