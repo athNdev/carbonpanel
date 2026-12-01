@@ -21,7 +21,7 @@ import (
 // retry. The tick may attempt it once per delay and never spins.
 func TestPublicationRecoveryRetryIsBoundedAndSpaced(t *testing.T) {
 	store := setupTestStore(t)
-	defer store.Close()
+	t.Cleanup(func() { _ = store.Close() })
 	s := NewScheduler(store, nil, nil, nil, nil, logger.New())
 
 	calls := 0
@@ -56,7 +56,7 @@ func TestPublicationRecoveryRetryIsBoundedAndSpaced(t *testing.T) {
 // spending the remaining attempts.
 func TestPublicationRecoveryRetryStopsWhenNothingNeedsReview(t *testing.T) {
 	store := setupTestStore(t)
-	defer store.Close()
+	t.Cleanup(func() { _ = store.Close() })
 	s := NewScheduler(store, nil, nil, nil, nil, logger.New())
 
 	calls := 0
@@ -104,7 +104,7 @@ func TestArmPublicationRecoveryRetryOnlyAfterUnresolvedStartupPass(t *testing.T)
 // so a compensated batch is retryable in the same pass.
 func TestDueTickDrivesOnePublicationRecoveryRetry(t *testing.T) {
 	store := setupTestStore(t)
-	defer store.Close()
+	t.Cleanup(func() { _ = store.Close() })
 	s := NewScheduler(store, nil, nil, nil, nil, logger.New())
 
 	calls := 0
