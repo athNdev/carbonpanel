@@ -14,6 +14,10 @@ sources:
   caps only the container writable layer, and it applies only when the root is
   writable. `storage.world_quota_mb` is portable panel admission: when set,
   StartServer/create fails closed if measured world bytes meet or exceed it.
+  The bytes are measured at the controller-visible server data path (or the
+  controller-side mount of a node's shared storage), never at the daemon bind
+  source, which a containerised panel or a translated host path cannot see. A
+  root this process cannot see is unmeasured and refuses under the same rule.
   That is not an xfs/project or volume quota and must not be reported as
   `WorldDiskEnforced`. World growth is still unbounded at the filesystem until
   a node filesystem or volume quota is present. The metrics collector
