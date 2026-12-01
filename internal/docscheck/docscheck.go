@@ -656,40 +656,111 @@ func goFunctionAssertsAuditRow(fn *ast.FuncDecl) bool {
 	}
 
 	activityVars := map[string]bool{}
+	rowContainers := map[string]bool{}
+	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		spec, ok := n.(*ast.ValueSpec)
+		if !ok || spec.Type == nil {
+			return true
+		}
+		for _, name := range spec.Names {
+			if exprMentions(spec.Type, "ActivityLog") {
+				activityVars[name.Name] = true
+				rowContainers[name.Name] = true
+			}
+		}
+		return true
+	})
+	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		switch node := n.(type) {
+		case *ast.ValueSpec:
+			if len(node.Values) == 1 && isAuditQueryExpr(node.Values[0], activityVars) {
+				for _, name := range node.Names {
+					rowContainers[name.Name] = true
+				}
+			}
+		case *ast.AssignStmt:
+			if len(node.Rhs) == 1 && isAuditQueryExpr(node.Rhs[0], activityVars) {
+				for _, lhs := range node.Lhs {
+					if ident, ok := lhs.(*ast.Ident); ok {
+						rowContainers[ident.Name] = true
+					}
+				}
+			}
+		}
+		return true
+	})
+
 	assertVars := map[string]bool{}
 	nonEmptyVars := map[string]bool{}
 	nonEmptyCalls := map[ast.Node]bool{}
 	nonEmptyQueryNames := map[string]bool{}
 	var assertionRanges [][2]token.Pos
+	var ignoredRanges [][2]token.Pos
+	conditionalDepth := map[*ast.IfStmt]int{}
+	var controlStack []bool
+	controlDepth := 0
 
 	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		if n == nil {
+			if controlStack[len(controlStack)-1] {
+				controlDepth--
+			}
+			controlStack = controlStack[:len(controlStack)-1]
+			return true
+		}
+		control := false
+		switch n.(type) {
+		case *ast.IfStmt, *ast.SwitchStmt, *ast.TypeSwitchStmt, *ast.SelectStmt,
+			*ast.ForStmt, *ast.RangeStmt, *ast.CaseClause, *ast.CommClause:
+			control = true
+		}
+		if stmt, ok := n.(*ast.IfStmt); ok {
+			conditionalDepth[stmt] = controlDepth
+		}
+		controlStack = append(controlStack, control)
+		if control {
+			controlDepth++
+		}
+		if withinAny(n, ignoredRanges) {
+			return true
+		}
 		switch node := n.(type) {
-		case *ast.ValueSpec:
-			if node.Type == nil {
-				break
-			}
-			for _, name := range node.Names {
-				if exprMentions(node.Type, "ActivityLog") {
-					activityVars[name.Name] = true
-				}
-			}
 		case *ast.IfStmt:
-			if isNonEmptyCondition(node.Cond) {
-				// `if rows == nil` or `if len(rows) == 0` proves only that the
-				// result is non-empty/non-nil, not that a row was read. Treat
-				// it as a bound, and only when its body actually fails the
-				// test; a skip-only body bounds nothing.
-				if guardBodyAsserts(node.Body.List, node.Cond, activityVars) {
+			switch presenceGuardKind(node.Cond) {
+			case emptyPresenceGuard:
+				// `if rows == nil` or `if len(rows) == 0` proves only that
+				// the result is non-empty/non-nil, not that a row was read.
+				// Treat it as a bound, and only when it is unconditional and
+				// its body actually fails the test; a skip-only body bounds
+				// nothing and a nested guard may never run.
+				ignoredRanges = append(ignoredRanges, [2]token.Pos{node.Body.Pos(), node.Body.End()})
+				if conditionalDepth[node] == 0 && guardBodyAsserts(node.Body.List, node.Cond, activityVars) {
 					collectAssertionNodeIdentifiers(node.Cond, activityVars, nonEmptyVars)
 					collectNonEmptyQueryCalls(node.Cond, activityVars, nonEmptyCalls, nonEmptyQueryNames)
 				}
-				break
+				return true
+			case presentPresenceGuard:
+				// `if rows != nil` or `if len(rows) > 0` is true when the
+				// rows are present. Its body runs on the non-empty case, so
+				// a failure there does not show the empty case was rejected;
+				// it reads no row value either. It is neither a bound nor
+				// content evidence.
+				ignoredRanges = append(ignoredRanges, [2]token.Pos{node.Body.Pos(), node.Body.End()})
+				return true
+			}
+			if isCompoundPresenceCondition(node.Cond) && rowPresenceOnly(node.Cond, rowContainers, activityVars) {
+				// Compound (`rows == nil || len(rows) == 0`) and helper
+				// (`isEmpty(rows)`) conditions only test presence. They
+				// neither bound a range nor read a row, so their bodies are
+				// not evidence either.
+				ignoredRanges = append(ignoredRanges, [2]token.Pos{node.Body.Pos(), node.Body.End()})
+				return true
 			}
 			// A body that only asserts an unrelated value is not evidence:
 			// `if rows == nil { assert.NoError(t, err) }` says nothing about
 			// the rows. A skip-only body is likewise not evidence.
 			if !guardBodyAsserts(node.Body.List, node.Cond, activityVars) {
-				break
+				return true
 			}
 			assertionRanges = append(assertionRanges, [2]token.Pos{node.Cond.Pos(), node.Cond.End()})
 			collectAssertionIdentifiers(node.Cond, activityVars, assertVars)
@@ -887,6 +958,9 @@ func goFunctionAssertsAuditRow(fn *ast.FuncDecl) bool {
 		}
 	}
 	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		if withinAny(n, ignoredRanges) {
+			return false
+		}
 		call, ok := n.(*ast.CallExpr)
 		if !ok {
 			return true
@@ -980,26 +1054,48 @@ func switchCasesAssert(body *ast.BlockStmt) bool {
 	return false
 }
 
-// isNonEmptyCondition reports whether expr is a presence check on a collected
-// value: a nil comparison, or a comparison of len(x) with a zero or one bound.
-// These conditions prove that a result is non-empty, not that a row was read.
-func isNonEmptyCondition(expr ast.Expr) bool {
+// presenceGuard classifies an `if` condition that tests whether collected
+// activity rows are absent or present. Only a guard whose body runs when the
+// rows are absent can prove that a range loop cannot pass on an empty result.
+type presenceGuard int
+
+const (
+	notPresenceGuard presenceGuard = iota
+	emptyPresenceGuard
+	presentPresenceGuard
+)
+
+// presenceGuardKind reports how expr tests the presence of a collected value.
+// `x == nil`, `len(x) == 0`, `len(x) < 1` and `len(x) <= 0` are true when the
+// value is empty; their inverted forms are true when it is present. Exact
+// counts such as `len(rows) == 2` stay content assertions.
+func presenceGuardKind(expr ast.Expr) presenceGuard {
+	for {
+		paren, ok := expr.(*ast.ParenExpr)
+		if !ok {
+			break
+		}
+		expr = paren.X
+	}
 	bin, ok := expr.(*ast.BinaryExpr)
 	if !ok {
-		return false
+		return notPresenceGuard
 	}
 	if bin.Op == token.EQL || bin.Op == token.NEQ {
 		if (isNilExpr(bin.X) && isNamedIdent(bin.Y)) || (isNilExpr(bin.Y) && isNamedIdent(bin.X)) {
-			return true
+			if bin.Op == token.EQL {
+				return emptyPresenceGuard
+			}
+			return presentPresenceGuard
 		}
 	}
 	if _, ok := lenArgument(bin.X); ok {
-		return isNonEmptyCount(bin.Op, bin.Y)
+		return countGuardKind(bin.Op, bin.Y)
 	}
 	if _, ok := lenArgument(bin.Y); ok {
-		return isNonEmptyCount(flipComparison(bin.Op), bin.X)
+		return countGuardKind(flipComparison(bin.Op), bin.X)
 	}
-	return false
+	return notPresenceGuard
 }
 
 // isNilExpr reports whether expr is the nil identifier.
@@ -1027,27 +1123,117 @@ func lenArgument(expr ast.Expr) (ast.Expr, bool) {
 	return call.Args[0], true
 }
 
-// isNonEmptyCount reports whether comparing a length to expr rules out an empty
-// result. Exact counts such as len(rows) == 2 stay content assertions; only a
-// zero/one bound is a presence guard.
-func isNonEmptyCount(op token.Token, expr ast.Expr) bool {
+// countGuardKind classifies `len(x) op value`. Only a zero/one bound is a
+// presence guard; an exact count such as `len(rows) != 1` reads content.
+func countGuardKind(op token.Token, expr ast.Expr) presenceGuard {
 	lit, ok := expr.(*ast.BasicLit)
 	if !ok || lit.Kind != token.INT {
-		return false
+		return notPresenceGuard
 	}
 	value, err := strconv.Atoi(lit.Value)
 	if err != nil {
-		return false
+		return notPresenceGuard
 	}
-	switch op {
-	case token.EQL, token.NEQ, token.GTR:
-		return value == 0
-	case token.GEQ, token.LSS:
-		return value == 1
-	case token.LEQ:
-		return value == 0
+	switch {
+	case (op == token.EQL || op == token.LEQ) && value == 0:
+		return emptyPresenceGuard
+	case op == token.LSS && value == 1:
+		return emptyPresenceGuard
+	case (op == token.NEQ || op == token.GTR) && value == 0:
+		return presentPresenceGuard
+	case op == token.GEQ && value == 1:
+		return presentPresenceGuard
+	}
+	return notPresenceGuard
+}
+
+// presenceLenComparison reports whether a len comparison is a presence check
+// rather than an exact-count assertion.
+func presenceLenComparison(op token.Token, expr ast.Expr) bool {
+	return countGuardKind(op, expr) != notPresenceGuard
+}
+
+// isCompoundPresenceCondition reports whether expr is a compound (&&/||) or
+// helper-call condition, as opposed to a single nil or len check that
+// presenceGuardKind classifies directly.
+func isCompoundPresenceCondition(expr ast.Expr) bool {
+	switch node := expr.(type) {
+	case *ast.BinaryExpr:
+		return node.Op == token.LAND || node.Op == token.LOR
+	case *ast.UnaryExpr:
+		return node.Op == token.NOT && isCompoundPresenceCondition(node.X)
+	case *ast.ParenExpr:
+		return isCompoundPresenceCondition(node.X)
+	case *ast.CallExpr:
+		return true
 	}
 	return false
+}
+
+// rowPresenceOnly reports whether expr only checks whether activity rows are
+// present. Indexing a row (`rows[0]`), dereferencing a row pointer, or
+// asserting an exact count (`len(rows) != 1`) reads content instead.
+func rowPresenceOnly(expr ast.Expr, rowContainers, activityVars map[string]bool) bool {
+	mentioned, content := false, false
+	ast.Inspect(expr, func(n ast.Node) bool {
+		if content {
+			return false
+		}
+		switch node := n.(type) {
+		case *ast.Ident:
+			if rowContainers[node.Name] {
+				mentioned = true
+			}
+		case *ast.CallExpr:
+			if isAuditQueryCall(node, activityVars) {
+				mentioned = true
+			}
+		case *ast.IndexExpr:
+			if mentionsRows(node.X, rowContainers, activityVars) {
+				content = true
+			}
+		case *ast.StarExpr:
+			if mentionsRows(node.X, rowContainers, activityVars) {
+				content = true
+			}
+		case *ast.BinaryExpr:
+			if arg, ok := lenArgument(node.X); ok && mentionsRows(arg, rowContainers, activityVars) &&
+				!presenceLenComparison(node.Op, node.Y) {
+				content = true
+			}
+			if arg, ok := lenArgument(node.Y); ok && mentionsRows(arg, rowContainers, activityVars) &&
+				!presenceLenComparison(flipComparison(node.Op), node.X) {
+				content = true
+			}
+		}
+		return !content
+	})
+	return mentioned && !content
+}
+
+// mentionsRows reports whether expr names an activity-row container, either
+// directly or through an audit query call.
+func mentionsRows(expr ast.Expr, rowContainers, activityVars map[string]bool) bool {
+	mentioned := false
+	ast.Inspect(expr, func(n ast.Node) bool {
+		if mentioned {
+			return false
+		}
+		switch node := n.(type) {
+		case *ast.Ident:
+			mentioned = rowContainers[node.Name]
+		case *ast.CallExpr:
+			mentioned = isAuditQueryCall(node, activityVars)
+		}
+		return !mentioned
+	})
+	return mentioned
+}
+
+// isAuditQueryExpr reports whether expr is an audit query call.
+func isAuditQueryExpr(expr ast.Expr, activityVars map[string]bool) bool {
+	call, ok := expr.(*ast.CallExpr)
+	return ok && isAuditQueryCall(call, activityVars)
 }
 
 // flipComparison swaps the sides of a comparison.
@@ -1097,21 +1283,30 @@ func guardBodyAsserts(stmts []ast.Stmt, cond ast.Expr, activityVars map[string]b
 	return found
 }
 
-// isUnconditionalFailureCall reports a call that fails the test regardless of
-// its arguments.
+// isUnconditionalFailureCall reports a test-handle call that fails the test
+// regardless of its arguments. Calls on the assertion library are excluded:
+// `assert.Error(t, err)` can pass and `fmt.Errorf(...)` only builds an error,
+// so neither is tied to the guard's condition.
 func isUnconditionalFailureCall(call *ast.CallExpr) bool {
-	name := ""
-	switch fn := call.Fun.(type) {
-	case *ast.Ident:
-		name = fn.Name
-	case *ast.SelectorExpr:
-		if fn.Sel != nil {
-			name = fn.Sel.Name
-		}
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok || sel.Sel == nil {
+		return false
 	}
-	switch name {
-	case "Fatal", "Fatalf", "Error", "Errorf", "Fail", "FailNow":
-		return true
+	recv, ok := sel.X.(*ast.Ident)
+	if !ok {
+		return false
+	}
+	switch recv.Name {
+	case "t":
+		switch sel.Sel.Name {
+		case "Fatal", "Fatalf", "FailNow", "Fail", "Error", "Errorf":
+			return true
+		}
+	case "require":
+		switch sel.Sel.Name {
+		case "Fail", "Failf", "FailNow", "FailNowf":
+			return true
+		}
 	}
 	return false
 }
@@ -1268,6 +1463,14 @@ func destinationName(expr ast.Expr) string {
 // withinAssertion reports whether node sits inside an assertion context such as
 // an `if` condition or the arguments of a test assertion call.
 func withinAssertion(node ast.Node, ranges [][2]token.Pos) bool {
+	return withinAny(node, ranges)
+}
+
+// withinAny reports whether node sits inside one of the source spans.
+func withinAny(node ast.Node, ranges [][2]token.Pos) bool {
+	if node == nil {
+		return false
+	}
 	for _, span := range ranges {
 		if node.Pos() >= span[0] && node.End() <= span[1] {
 			return true
