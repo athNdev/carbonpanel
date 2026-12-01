@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	storage "github.com/athNdev/carbon-panel/internal/db"
 	"github.com/athNdev/carbon-panel/internal/nodestorage"
@@ -82,6 +83,48 @@ func StageModuleChange(ctx context.Context, store *storage.Store, server *storag
 	return row, nil
 }
 
+// PreflightStagedModules runs check for every staged module change that will
+// recreate its container. It only reads the staged payloads, so a caller can
+// refuse the whole batch before CommitNextRestartFiles writes live files or
+// applies live module rows; that commit path can only undo after mutating.
+// check receives the module id and must resolve the module and its template
+// itself. A nil check skips the preflight, which the background scheduler keeps
+// for its deferred caller check.
+func PreflightStagedModules(ctx context.Context, store *storage.Store, server *storage.Server, check func(context.Context, string) error, resolvers ...*nodestorage.Resolver) error {
+	if check == nil || store == nil || server == nil || server.ID == "" {
+		return nil
+	}
+	batch, err := store.OpenUpdateBatch(ctx, server.ID)
+	if err != nil || batch == nil || batch.Window != string(storage.UpdateWindowNextRestart) {
+		return err
+	}
+	content, err := store.ListBatchContent(ctx, batch.ID)
+	if err != nil || len(content) == 0 {
+		return err
+	}
+	acc, err := openAccessor(ctx, store, server, firstResolver(resolvers))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = acc.Close() }()
+	for _, row := range content {
+		if row.Kind != storage.StagedKindModule {
+			continue
+		}
+		payload, err := readModulePayload(acc, row.StagePath)
+		if err != nil {
+			return err
+		}
+		if !payload.NeedsRecreate {
+			continue
+		}
+		if err := check(ctx, payload.ModuleID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // applyStagedModules writes staged module fields onto the live rows. The
 // returned function puts those fields back. Module containers are not started
 // here; the caller recreates the returned ids.
@@ -107,9 +150,15 @@ func applyStagedModules(ctx context.Context, store *storage.Store, server *stora
 	applied := make([]prior, 0, len(moduleRows))
 	ids := make([]string, 0, len(moduleRows))
 	undo := func() error {
+		// A failed publish must not depend on the request still being live:
+		// otherwise a canceled or timed-out caller leaves the live row
+		// mutated and the stage row stuck. Use the same bounded detached
+		// context as the staged-file restore.
+		recoveryCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
+		defer cancel()
 		var failed error
 		for i := len(applied) - 1; i >= 0; i-- {
-			if err := store.UpdateModule(ctx, applied[i].module); err != nil {
+			if err := store.UpdateModule(recoveryCtx, applied[i].module); err != nil {
 				failed = errors.Join(failed, err)
 			}
 		}
