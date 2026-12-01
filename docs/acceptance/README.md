@@ -93,7 +93,7 @@ is refused, and the URL must be the final content. An accepted minimal form is:
 Completion Evidence: https://github.com/athNdev/carbonpanel/commit/<sha>
 ```
 
-A marker line followed by the URL on the next line, with at most one blank line
+A marker line followed by the URL on the next line, with one blank line allowed
 between them, is also accepted. Non-blank text between the marker and the URL is
 not covered by these docs. A `## Completion Evidence` heading followed only by
 bulleted URLs is likewise refused. For example, this is refused:
