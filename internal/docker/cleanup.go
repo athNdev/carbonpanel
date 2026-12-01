@@ -93,6 +93,29 @@ func planReconcile(cont managedContainer, ourInstallationID string, dbRecordExis
 	return actionQuarantine
 }
 
+// serversWithActiveStagedPublication returns the servers whose staged
+// publication journal still owns their lock. ReconcileStore does not require
+// the journal query so existing fakes keep working; *db.Store implements it.
+func serversWithActiveStagedPublication(ctx context.Context, store ReconcileStore) (map[string]bool, error) {
+	lister, ok := store.(interface {
+		ListActiveServerOperations(context.Context) ([]db.ServerOperation, error)
+	})
+	if !ok {
+		return nil, nil
+	}
+	ops, err := lister.ListActiveServerOperations(ctx)
+	if err != nil {
+		return nil, err
+	}
+	servers := make(map[string]bool)
+	for _, op := range ops {
+		if op.Kind == "apply-batch" {
+			servers[op.ServerID] = true
+		}
+	}
+	return servers, nil
+}
+
 // listManagedContainers lists all containers Carbon Panel manages and reduces them to the
 // decoupled managedContainer view used by decideReconcile.
 func (c *Client) listManagedContainers(ctx context.Context) ([]managedContainer, error) {
@@ -192,6 +215,18 @@ func ReconcileAndCleanupContainers(ctx context.Context, store ReconcileStore, do
 		modulesByID[m.ID] = m
 	}
 
+	// A retained staged publication holds the identity the publisher durably
+	// recorded so recovery can compare it with the daemon. Adopting a
+	// labelled out-of-band container here first would make that unrelated
+	// identity look like the recorded replacement and let recovery delete the
+	// undo snapshot. Leave those rows for staged recovery; without an active
+	// publication the normal adoption path still applies.
+	stagedPublicationServers, err := serversWithActiveStagedPublication(ctx, store)
+	if err != nil {
+		log.Error("Reconciliation aborted: failed to list active staged publications, refusing to adopt or purge any containers: %v", err)
+		return err
+	}
+
 	containers, err := dockerClient.listManagedContainers(ctx)
 	if err != nil {
 		log.Error("Reconciliation aborted: failed to list managed containers: %v", err)
@@ -220,6 +255,10 @@ func ReconcileAndCleanupContainers(ctx context.Context, store ReconcileStore, do
 			recordExists = exists
 			if exists {
 				currentID = server.ContainerID
+				if stagedPublicationServers[cont.ServerID] {
+					log.Info("Leaving server container %s (%s) unadopted: server %s has an active staged publication awaiting identity reconciliation", shortID(cont.ID), cont.Name, cont.ServerID)
+					continue
+				}
 				adopt = func() {
 					log.Info("Adopting server container %s (%s): DB ContainerID %q -> %q", shortID(cont.ID), cont.Name, currentID, cont.ID)
 					server.ContainerID = cont.ID
@@ -235,6 +274,10 @@ func ReconcileAndCleanupContainers(ctx context.Context, store ReconcileStore, do
 			recordExists = exists
 			if exists {
 				currentID = mod.ContainerID
+				if stagedPublicationServers[mod.ServerID] {
+					log.Info("Leaving module container %s (%s) unadopted: server %s has an active staged publication awaiting identity reconciliation", shortID(cont.ID), cont.Name, mod.ServerID)
+					continue
+				}
 				adopt = func() {
 					log.Info("Adopting module container %s (%s): DB ContainerID %q -> %q", shortID(cont.ID), cont.Name, currentID, cont.ID)
 					mod.ContainerID = cont.ID

@@ -4,7 +4,7 @@ title: Staged server updates
 description: Staging a config, mod, datapack, file, modpack, or module edit records the open batch and does not restart the server or write the live tree.
 status: stable
 owners: [oss-runtime]
-code_refs: [internal/db/staged_config.go, internal/db/staged_content.go, internal/rpc/services/stage_content.go, internal/staging, internal/staging/publish.go, internal/staging/recovery.go, internal/rpc/services/update_batch.go, internal/scheduler/scheduler.go, web/carbon-panel/src/lib/components/server-configuration.svelte, web/carbon-panel/src/lib/components/server-tasks.svelte]
+code_refs: [internal/db/staged_config.go, internal/db/staged_content.go, internal/rpc/services/stage_content.go, internal/staging, internal/staging/publish.go, internal/staging/recovery.go, internal/docker/cleanup.go, internal/rpc/services/update_batch.go, internal/scheduler/scheduler.go, internal/scheduler/staged_config.go, web/carbon-panel/src/lib/components/server-configuration.svelte, web/carbon-panel/src/lib/components/server-tasks.svelte]
 sources:
   - title: Staged update research
     resource: ../../docs/research/staged-update-application.md
@@ -21,15 +21,20 @@ review_after: 2027-01-28
 A due batch publisher returns a typed definite or uncertain outcome. A rejected
 publish or a proven pre-acceptance failure compensates files, config, module rows
 and the undo snapshot exactly as before, keeps rows staged and leaves the batch
-open. An uncertain outcome (for example a Docker timeout after the replacement
-may already have been accepted) keeps the open batch, undo snapshot and active
+open. Once any module container in the batch has been recreated, a later
+definite failure is treated as uncertain: the batch-wide undo would restore an
+earlier row under a runtime that already runs it, so the batch is retained. An
+uncertain outcome (for example a Docker timeout after the replacement may
+already have been accepted) keeps the open batch, undo snapshot and active
 journal lock, records the uncertainty marker, and runs no compensation or second
 publish. Recovery observes the canonical container identity before either path:
 the durably recorded replacement completes the batch without another container
 mutation, the original journal baseline compensates the retained snapshot and
 leaves the batch retryable, and an unobservable, changed or absent identity
 (including a replacement that was never recorded, and an unverified module
-runtime) keeps the lock for review.
+runtime) keeps the lock for review. Startup container reconciliation leaves the
+recorded identity of a server with an active staged publication unadopted so
+recovery makes that comparison first.
 
 A due sweep that meets a batch retained by its own active server-operation lock
 treats it as an intentional hold: no apply error, no republish and no second
