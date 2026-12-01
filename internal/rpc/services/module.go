@@ -91,11 +91,11 @@ func (s *ModuleService) requireModuleSecurityException(ctx context.Context) erro
 }
 
 // requireModuleConfinementException re-applies the named-profile gate for a
-// stored module. Start-without-container and recreate provision a container
-// from the module's template, so they request the same confinement exception
-// CreateModule gates from the request template. A module or template that
-// cannot be loaded fails closed: the profile cannot be resolved, so no
-// exception is granted.
+// stored module. Start (with no container or a stale stored one) and recreate
+// provision a container from the module's template, so they request the same
+// confinement exception CreateModule gates from the request template. A module
+// or template that cannot be loaded fails closed: the profile cannot be
+// resolved, so no exception is granted.
 func (s *ModuleService) requireModuleConfinementException(ctx context.Context, moduleID string) error {
 	stored, err := s.store.GetModule(ctx, moduleID)
 	if err != nil {
@@ -1195,6 +1195,15 @@ func (s *ModuleService) StartModule(ctx context.Context, req *connect.Request[v1
 		return nil, connect.NewError(connect.CodeNotFound, errors.New("module not found"))
 	}
 
+	// Every start may provision a container from the template: with no stored
+	// container this RPC creates one, and with a stale stored ID the manager
+	// clears the ID and recreates it. Both re-apply the template's confinement
+	// profile, so the named exception needs the same grant as CreateModule
+	// before either manager call is made.
+	if err := s.requireModuleConfinementException(ctx, module.ID); err != nil {
+		return nil, err
+	}
+
 	module, transition, err := s.beginManagedBlueMapStart(ctx, module)
 	if err != nil {
 		return nil, err
@@ -1203,11 +1212,6 @@ func (s *ModuleService) StartModule(ctx context.Context, req *connect.Request[v1
 
 	// If no container exists, create one first
 	if module.ContainerID == "" {
-		// Provisioning a container re-applies the template's confinement
-		// profile, so a named exception needs the same grant as CreateModule.
-		if err := s.requireModuleConfinementException(ctx, module.ID); err != nil {
-			return nil, err
-		}
 		if err := s.moduleManager.CreateAndStartModule(ctx, msg.Id, true); err != nil {
 			return nil, moduleLifecycleError(fmt.Errorf("failed to create and start module: %w", err))
 		}
