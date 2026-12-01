@@ -48,7 +48,9 @@ backups, tasks, modules, proxy, content catalog, world lifecycle, file writes an
 node credential revocation) are explicit gaps; no event schema is guessed until
 their property and secret policy is reviewed.
 
-`internal/docscheck` checks the inventory: every cited entry point, audit
-location and covering test must still exist. An **Added** row must name a
-declared event, a write site that references it, and a test that asserts the
-activity row.
+`internal/docscheck` checks the inventory: every cited entry point and audit
+location must resolve to a declared symbol, every event literal must be declared
+by a constant in its event source, and a covering test must assert a stored
+activity row (naming a query, discarding its result, or asserting an unrelated
+row is not coverage). An **Added** row must name a declared event, a write site
+that references it, and a test that asserts the activity row.
