@@ -32,11 +32,12 @@ The native condition group uses `operation: ALL` with:
 
 The validator is `system:validate-field-value` with
 `ruleType=fieldMatchesRegularExpression` on `description`. The description must
-end with a durable http(s) URL that immediately follows a `Completion Evidence:`
-marker, on the same line or a following line (blank lines are allowed); only
-trailing whitespace may follow the URL. Text after the URL is refused, and a
-`## Completion Evidence` heading followed only by bulleted URLs is refused, so
-earlier URL bullets are not sufficient by themselves. For example,
+end with a well-formed http(s) URL (durable by policy) that is the next
+non-whitespace content after a `Completion Evidence:` marker, on the same line or
+a following line; one blank line is allowed. Narrative text after the URL is
+refused, and the URL must be the final content. A `## Completion Evidence`
+heading followed only by bulleted URLs is refused. Non-blank text between the
+marker and the URL is not covered by these docs. For example,
 `Completion Evidence: https://example.com/evidence` is accepted, while
 `Completion Evidence: https://example.com/evidence — see notes` is refused. A
 dedicated custom field was attempted but the field API rejected creation, so the
