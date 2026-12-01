@@ -357,10 +357,7 @@ func contentFailure(spec ToolSpec, err error) (*sdkmcp.CallToolResult, ToolOutpu
 		)
 	}
 	out := ToolOutput{Status: "error", Error: &te}
-	return &sdkmcp.CallToolResult{
-		IsError: true,
-		Content: []sdkmcp.Content{&sdkmcp.TextContent{Text: te.Message}},
-	}, out, nil
+	return toolErrorResult(te, out), out, nil
 }
 
 // addContentTool binds one typed tool with a confirm gate and structured

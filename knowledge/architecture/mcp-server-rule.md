@@ -40,3 +40,9 @@ enabled auth provider and that the bearer token resolves to a concrete active
 user. A well-formed token against a no-auth installation is refused, and every
 call uses a bounded HTTP client timeout.
 
+Every failed tool call returns `isError: true` with a structured `ToolOutput`
+in `StructuredContent` naming the stable error kind, tool and procedure. The
+MCP Go SDK only derives structured output from successful typed results, so
+`internal/mcp/tools.go` attaches the failure payload explicitly; clients must
+not have to parse the unstructured error text to learn why a call was refused.
+

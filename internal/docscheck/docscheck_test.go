@@ -78,10 +78,10 @@ func TestAdminAuditInventoryReportsMissingCoveringTest(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(root, "internal"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, "internal", "x.go"), []byte("func Foo() {}\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "internal", "x.go"), []byte("package internal\n\nfunc Foo() {}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, "internal", "x_test.go"), []byte("func Present(t *testing.T) {}\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "internal", "x_test.go"), []byte("package internal\n\nfunc Present(t *testing.T) {}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	text := "| A01 | Test | `internal/x.go:Foo` | `x:y` | `none` | `none` | `internal/x_test.go:Missing` | **Covered** |\n"
@@ -122,7 +122,9 @@ func DoOther() {
 
 func TestAdminAudit(t *testing.T) {
 	rows := adminAuditRows(t)
-	_ = rows
+	if len(rows) != 2 {
+		t.Fatalf("rows = %d, want 2", len(rows))
+	}
 	_ = "alpha.one"
 	_ = "beta.two"
 }
@@ -133,20 +135,29 @@ func TestNotAnAudit(t *testing.T) {
 `,
 	}
 	for rel, content := range files {
-		path := filepath.Join(root, filepath.FromSlash(rel))
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		writeAuditFixtureFile(t, root, rel, content)
 	}
 	return root
 }
 
-func auditInventoryRow(event, write, testRef, disposition string) string {
-	return "| A01 | Test | `internal/rpc/services/admin.go:DoBoth` | `x:y` | " +
+func writeAuditFixtureFile(t *testing.T, root, rel, content string) {
+	t.Helper()
+	path := filepath.Join(root, filepath.FromSlash(rel))
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func auditInventoryRowFor(entry, event, write, testRef, disposition string) string {
+	return "| A01 | Test | " + entry + " | `x:y` | " +
 		event + " | " + write + " | " + testRef + " | **" + disposition + "** |\n"
+}
+
+func auditInventoryRow(event, write, testRef, disposition string) string {
+	return auditInventoryRowFor("`internal/rpc/services/admin.go:DoBoth`", event, write, testRef, disposition)
 }
 
 func auditProblems(t *testing.T, root, text string) []Problem {
@@ -250,6 +261,172 @@ func TestAdminAuditInventoryRejectsNonAuditCoveringTest(t *testing.T) {
 		"Covered",
 	)
 	requireAuditProblem(t, auditProblems(t, root, row), "does not assert an activity row")
+}
+
+// TestAdminAuditInventoryRequiresDeclaredEntrySymbol rejects the false evidence
+// where a comment and a call site name a symbol that the file never declares.
+func TestAdminAuditInventoryRequiresDeclaredEntrySymbol(t *testing.T) {
+	root := newAuditInventoryFixture(t)
+	writeAuditFixtureFile(t, root, "internal/rpc/services/ghost.go", `package services
+
+// GhostHandler looks like an entry point, but this is only a comment.
+// A call such as GhostHandler() is not a declaration either.
+
+func notAnEntryPoint() {
+	GhostHandler()
+}
+`)
+	row := auditInventoryRowFor(
+		"`internal/rpc/services/ghost.go:GhostHandler`",
+		"none",
+		"none",
+		"-",
+		"Covered",
+	)
+	requireAuditProblem(t, auditProblems(t, root, row), `symbol "GhostHandler" is not declared`)
+}
+
+// TestAdminAuditInventoryAcceptsDeclaredEntrySymbol is the positive control for
+// the declaration check: a real function declaration, even with a comment that
+// also names it, is accepted.
+func TestAdminAuditInventoryAcceptsDeclaredEntrySymbol(t *testing.T) {
+	root := newAuditInventoryFixture(t)
+	writeAuditFixtureFile(t, root, "internal/rpc/services/ghost.go", `package services
+
+// GhostHandler is mentioned here and declared below.
+func GhostHandler() {}
+`)
+	row := auditInventoryRowFor(
+		"`internal/rpc/services/ghost.go:GhostHandler`",
+		"none",
+		"none",
+		"-",
+		"Covered",
+	)
+	if problems := auditProblems(t, root, row); len(problems) != 0 {
+		t.Fatalf("declared entry-symbol problems = %v, want none", problems)
+	}
+}
+
+// TestAdminAuditInventoryRejectsEventLiteralOnlyInComment rejects a removed
+// event declaration whose quoted literal survives in a source comment.
+func TestAdminAuditInventoryRejectsEventLiteralOnlyInComment(t *testing.T) {
+	root := newAuditInventoryFixture(t)
+	writeAuditFixtureFile(t, root, "internal/activity/activity.go", `package activity
+
+const EventAlpha = "alpha.one"
+
+// EventBeta was removed; only the old literal "beta.two" survives here.
+`)
+	row := auditInventoryRow("`beta.two`", "none", "-", "Covered")
+	requireAuditProblem(t, auditProblems(t, root, row), `event "beta.two" not declared in internal/activity/activity.go`)
+}
+
+// TestAdminAuditInventoryRejectsEventLiteralInUnrelatedExpression rejects a
+// quoted literal held by a non-const declaration.
+func TestAdminAuditInventoryRejectsEventLiteralInUnrelatedExpression(t *testing.T) {
+	root := newAuditInventoryFixture(t)
+	writeAuditFixtureFile(t, root, "internal/activity/activity.go", `package activity
+
+const EventAlpha = "alpha.one"
+
+var legacyEventName = "beta.two"
+`)
+	row := auditInventoryRow("`beta.two`", "none", "-", "Covered")
+	requireAuditProblem(t, auditProblems(t, root, row), `event "beta.two" not declared in internal/activity/activity.go`)
+}
+
+// TestAdminAuditInventoryAcceptsDeclaredEventConstant is the positive control
+// for the event check: a real const declaration is accepted even when a comment
+// also quotes the literal.
+func TestAdminAuditInventoryAcceptsDeclaredEventConstant(t *testing.T) {
+	root := newAuditInventoryFixture(t)
+	writeAuditFixtureFile(t, root, "internal/activity/activity.go", `package activity
+
+const EventAlpha = "alpha.one"
+
+// The comment also quotes "beta.two", but the const below is the evidence.
+const EventBeta = "beta.two"
+`)
+	row := auditInventoryRow("`beta.two`", "none", "-", "Covered")
+	if problems := auditProblems(t, root, row); len(problems) != 0 {
+		t.Fatalf("declared event-constant problems = %v, want none", problems)
+	}
+}
+
+// TestAdminAuditInventoryRejectsDiscardedActivityQuery rejects a test that runs
+// an activity query but throws the rows away instead of asserting them.
+func TestAdminAuditInventoryRejectsDiscardedActivityQuery(t *testing.T) {
+	root := newAuditInventoryFixture(t)
+	writeAuditFixtureFile(t, root, "internal/rpc/services/discard_test.go", `package services
+
+func TestDiscardedAuditQuery(t *testing.T) {
+	var rows []ActivityLog
+	_ = store.DB().Where("event = ?", "alpha.one").Find(&rows)
+}
+`)
+	row := auditInventoryRowFor(
+		"`internal/rpc/services/admin.go:DoBoth`",
+		"`alpha.one`",
+		"none",
+		"`internal/rpc/services/discard_test.go:TestDiscardedAuditQuery`",
+		"Covered",
+	)
+	requireAuditProblem(t, auditProblems(t, root, row), `test "TestDiscardedAuditQuery" does not assert an activity row`)
+}
+
+// TestAdminAuditInventoryRejectsUnrelatedQueryAssertion rejects a test whose
+// asserted query reads some other table, not activity rows.
+func TestAdminAuditInventoryRejectsUnrelatedQueryAssertion(t *testing.T) {
+	root := newAuditInventoryFixture(t)
+	writeAuditFixtureFile(t, root, "internal/rpc/services/unrelated_test.go", `package services
+
+func TestUnrelatedQuery(t *testing.T) {
+	var users []User
+	if err := store.DB().Where("active = ?", true).Find(&users).Error; err != nil {
+		t.Fatalf("query: %v", err)
+	}
+	if len(users) != 1 {
+		t.Fatalf("users = %d, want 1", len(users))
+	}
+}
+`)
+	row := auditInventoryRowFor(
+		"`internal/rpc/services/admin.go:DoBoth`",
+		"`alpha.one`",
+		"none",
+		"`internal/rpc/services/unrelated_test.go:TestUnrelatedQuery`",
+		"Covered",
+	)
+	requireAuditProblem(t, auditProblems(t, root, row), `test "TestUnrelatedQuery" does not assert an activity row`)
+}
+
+// TestAdminAuditInventoryAcceptsInlineActivityQuery is the positive control for
+// an activity query written directly in the covering test.
+func TestAdminAuditInventoryAcceptsInlineActivityQuery(t *testing.T) {
+	root := newAuditInventoryFixture(t)
+	writeAuditFixtureFile(t, root, "internal/rpc/services/inline_test.go", `package services
+
+func TestInlineAuditQuery(t *testing.T) {
+	var rows []ActivityLog
+	if err := store.DB().Where("event = ?", "alpha.one").Find(&rows).Error; err != nil {
+		t.Fatalf("query: %v", err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("rows = %d, want 1", len(rows))
+	}
+}
+`)
+	row := auditInventoryRowFor(
+		"`internal/rpc/services/admin.go:DoBoth`",
+		"`alpha.one`",
+		"none",
+		"`internal/rpc/services/inline_test.go:TestInlineAuditQuery`",
+		"Covered",
+	)
+	if problems := auditProblems(t, root, row); len(problems) != 0 {
+		t.Fatalf("inline activity-query problems = %v, want none", problems)
+	}
 }
 
 func TestArchitectureSeamsAreCitedAndExist(t *testing.T) {
