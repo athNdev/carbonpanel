@@ -407,7 +407,6 @@ test('a refusal moves focus to the bar, and focus inside it is kept', async () =
 test('save all stops when the server changes mid-batch', async () => {
 	const settings = makeSection('overview', 'Server Settings');
 	const configuration = makeSection('configuration', 'Server Configuration');
-	let ui: { $set: (props: Record<string, unknown>) => void; $destroy: () => void };
 	dirtySections.register({
 		id: settings.id,
 		label: settings.label,
@@ -439,7 +438,7 @@ test('save all stops when the server changes mid-batch', async () => {
 
 	const target = document.createElement('div');
 	document.body.appendChild(target);
-	ui = createClassComponent({
+	const ui = createClassComponent({
 		component: CarbonFloatingActionBar as never,
 		target,
 		props: { serverId: 'srv-a', onSelectSection: () => {} }
