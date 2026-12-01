@@ -54,7 +54,7 @@ failures clean it up.
 A background publish or scheduled restart decides every staged module recreate on the exact content it commits, before writing live files,
 config or module rows. A host-extension module without a matching persisted approval is refused, audited and left staged with its batch
 open; the check only reads. StartServer and RestartServer instead require the caller's named-profile grant and check no persisted marker,
-authorizing every staged module recreate before publication writes live rows; see [Staged server updates — Publication](staged-updates-publication.md).
+authorizing every staged module recreate before publication writes live rows; see [Staged server updates — Publication](staged-updates-publication.md). File and module-row rollback run detached; config revert and staged-row status bookkeeping use the request context.
 
 The server configuration screen reads that open batch. An admin chooses next
 restart (or a UTC/idle window), can discard one item or all, and Apply now restarts.
