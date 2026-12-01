@@ -93,6 +93,26 @@ non-recreate fields such as `AutoStart`, `FollowServerLifecycle`, `Detached` and
 would reopen provisioning. `UpdateModule` maps to `modules/update`, not
 `module_templates/update`, so no template-update grant is involved.
 
+**Template edits.** `ModuleService.UpdateModuleTemplate`
+(`internal/rpc/services/module.go`) applies the same decision to the template
+itself, because a template edit is the indirect form of the provisioning
+permission: the next container built from the template resolves the profile and
+fields edited here. The handler resolves the stored and proposed template with
+`docker.ModuleSecurityProfile` and calls `requireModuleSecurityException` when
+the edit changes the resolved profile in either direction, or when a
+digest-relevant field changes while the template resolves to `host-extension`.
+The digest-relevant identity mirrors what the host-extension approval digest
+binds: template id, resolved profile, `DockerImage`,
+`metadata["security_cap_add"]`, `metadata["security_writable_root"]` and the
+policy version. A profile change in either direction is gated: introducing the
+exception widens the boundary and removing it narrows the boundary that existing
+modules rebuild against. Name/description edits and every baseline-only edit,
+including baseline `DockerImage` and metadata changes, remain available to a
+caller holding only `module_templates/update`. The decision runs before
+persistence, so a refusal leaves the stored template and its resolved profile
+unchanged. This does not change module create/recreate behavior and does not
+close the background provisioning gap below.
+
 The remaining gap is background/system provisioning. The asynchronous
 `UpdateModule` recreate runs under `context.Background()`, and scheduler apply,
 dependency starts, reconciler restore and the `MODULE_EVENT_ACTION_START` hook
@@ -185,6 +205,19 @@ and its fail-closed template case, the manager cases
 `TestPublishStagedBatchBaselineNeedsNoApproval` and
 `TestScheduledRestartStagedModuleDeniedWithoutApproval`, and the service
 marker-write/denial tests in `module_host_extension_approval_test.go`.
+OSS-480 adds the template-edit coverage in
+`internal/rpc/services/module_template_security_authz_test.go` against the real
+Casbin enforcer:
+`TestUpdateModuleTemplateIntroducesHostExtensionRequiresElevatedPermission`,
+`TestUpdateModuleTemplateRemovesHostExtensionRequiresElevatedPermission`,
+`TestUpdateModuleTemplateHostExtensionDigestEditRequiresElevatedPermission`
+(image, capability set, writable root),
+`TestUpdateModuleTemplatePresentationEditNeedsNoElevation`,
+`TestUpdateModuleTemplateBaselineEditNeedsNoElevation`,
+`TestModuleTemplateSecurityIdentityTracksDigestFields` and
+`TestModuleTemplateSecurityIdentityFailsClosed`. The refusal cases assert the
+stored template is unchanged; the granted cases assert the edited field is
+persisted.
 Limits: there is no test at the
 `StartModule`/`RecreateModule` entry points for a module or template that fails
 to load, and the staged Start/Restart success case is covered at the staging
