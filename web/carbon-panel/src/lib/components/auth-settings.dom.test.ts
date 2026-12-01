@@ -148,7 +148,7 @@ test('clearing the session timeout shows validation instead of throwing', async 
 			'the existing validation message must explain the empty field'
 		);
 		const save = Array.from(ui.target.querySelectorAll('button')).find((button) =>
-			button.textContent?.includes('Save Changes')
+			button.textContent?.includes('Save changes')
 		);
 		assert.ok(save, 'the save button must stay rendered');
 		assert.equal(save.disabled, true, 'an invalid timeout must keep saving disabled');
@@ -183,7 +183,7 @@ test('typing a session timeout parses as hours instead of throwing', async () =>
 			'a valid timeout must clear the validation message'
 		);
 		const save = Array.from(ui.target.querySelectorAll('button')).find((button) =>
-			button.textContent?.includes('Save Changes')
+			button.textContent?.includes('Save changes')
 		);
 		assert.ok(save, 'the save button must stay rendered');
 		assert.equal(save.disabled, false, 'a changed, valid timeout must allow saving');
@@ -214,7 +214,7 @@ test('an out-of-range session timeout is rejected before the RPC', async () => {
 		const input = ui.target.querySelector<HTMLInputElement>('#session-timeout-hours');
 		assert.ok(input, 'the editable session timeout field must render for settings editors');
 		const save = Array.from(ui.target.querySelectorAll('button')).find((button) =>
-			button.textContent?.includes('Save Changes')
+			button.textContent?.includes('Save changes')
 		);
 		assert.ok(save, 'the save button must stay rendered');
 
@@ -251,7 +251,7 @@ test('the five-minute boundary value still saves', async () => {
 		const input = ui.target.querySelector<HTMLInputElement>('#session-timeout-hours');
 		assert.ok(input, 'the editable session timeout field must render for settings editors');
 		const save = Array.from(ui.target.querySelectorAll('button')).find((button) =>
-			button.textContent?.includes('Save Changes')
+			button.textContent?.includes('Save changes')
 		);
 		assert.ok(save, 'the save button must stay rendered');
 
