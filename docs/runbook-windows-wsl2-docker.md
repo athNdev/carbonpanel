@@ -16,6 +16,16 @@ through WSL2 localhost forwarding or a small loopback TCP forwarder that
 resolves the distro's current NAT address. `tcp://` endpoints are
 unauthenticated: bind to loopback only.
 
+Then point the panel at that endpoint. The native default is the Unix socket
+(`docker.host: unix:///var/run/docker.sock`), which does not exist on
+Windows, so set `docker.host: tcp://127.0.0.1:2375` in `config.yaml` or the
+equivalent `CARBONPANEL_DOCKER_HOST=tcp://127.0.0.1:2375` environment
+variable, then restart the panel. A Compose-managed panel uses the same
+variable in its service `environment:` block, or the same `docker.host` key
+in its mounted config. Detection only lists candidate endpoints; it does not
+change the client's connection. Restart the panel after changing the
+endpoint, then continue to section 2.
+
 ## 2. Storage layout
 
 Server data must be one directory tree that both sides see:
