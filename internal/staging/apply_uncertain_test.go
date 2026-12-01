@@ -140,6 +140,55 @@ func TestApplyBatchAcceptedThenTimeoutRetainsRecovery(t *testing.T) {
 	require.Zero(t, publishes, "the retained journal lock prevents a blind retry")
 }
 
+// A recovery retry that still cannot reach the daemon must keep the batches,
+// snapshot and journal lock exactly as they were. Every later attempt observes
+// again; none may republish or compensate under an unknown runtime.
+func TestRecoverInterruptedPublicationUnreachableDaemonRetainsReview(t *testing.T) {
+	ctx := context.Background()
+	store, data := newStageStore(t)
+	server, batch, batchID := seededPublicBatch(t, ctx, store, data, "unreachable", "old")
+
+	err := ApplyBatch(ctx, store, nil, server, *batch, func(context.Context, *storage.Server, Plan) error {
+		return UncertainPublishError(errors.New("docker request timed out after the replacement may have been accepted"))
+	})
+	require.Error(t, err)
+
+	for attempt := 0; attempt < 3; attempt++ {
+		summary, err := RecoverInterruptedPublications(ctx, store, fixedObserve{err: errors.New("daemon unreachable")}, nil)
+		require.NoError(t, err)
+		require.Equal(t, 1, summary.NeedsReview)
+		require.Zero(t, summary.Completed)
+		require.Zero(t, summary.Retried)
+
+		body, readErr := os.ReadFile(filepath.Join(data, "keep.txt"))
+		require.NoError(t, readErr)
+		require.Equal(t, "new", string(body), "an unobservable daemon must not restore live files")
+		cfg, cfgErr := store.GetServerConfig(ctx, server.ID)
+		require.NoError(t, cfgErr)
+		require.NotNil(t, cfg.MOTD)
+		require.Equal(t, "new", *cfg.MOTD, "an unobservable daemon must not revert applied config")
+		rows, rowsErr := store.ListBatchContent(ctx, batchID)
+		require.NoError(t, rowsErr)
+		require.Len(t, rows, 1)
+		require.Equal(t, storage.StagedStatusStaged, rows[0].Status)
+		open, openErr := store.OpenUpdateBatch(ctx, server.ID)
+		require.NoError(t, openErr)
+		require.NotNil(t, open, "the batch stays open for a later observation")
+		require.DirExists(t, filepath.Join(data, ".carbon-panel", "undo", batchID), "the undo snapshot is retained")
+		active, activeErr := store.ListActiveServerOperations(ctx)
+		require.NoError(t, activeErr)
+		require.Len(t, active, 1, "the retained review lock is never released by a retry")
+		require.Equal(t, storage.ServerOperationExecuting, active[0].Phase)
+	}
+
+	publishes := 0
+	require.NoError(t, Sweep(ctx, store, nil, time.Now(), nil, func(context.Context, *storage.Server, Plan) error {
+		publishes++
+		return nil
+	}))
+	require.Zero(t, publishes, "a retained review lock prevents a republish")
+}
+
 // Recovery observes the daemon before deciding anything. A replacement with a
 // new canonical id completes the batch; the original id compensates and leaves
 // the batch retryable.
