@@ -297,13 +297,18 @@ func (s *Store) ListStagedContent(ctx context.Context, serverID string) ([]Stage
 	return rows, err
 }
 
-// DiscardStagedContent marks a staged row discarded. The caller removes any
-// staged bytes first; this does not touch the filesystem.
+// DiscardStagedContent marks a staged row discarded. It is idempotent for a row
+// that is already discarded, so startup reconciliation can repeat it. The
+// caller removes any staged bytes after this returns; this does not touch the
+// filesystem.
 func (s *Store) DiscardStagedContent(ctx context.Context, id string) (*StagedContentChange, error) {
 	var row StagedContentChange
 	err := s.db.WithContext(ctx).Where("id = ?", id).First(&row).Error
 	if err != nil {
 		return nil, err
+	}
+	if row.Status == StagedStatusDiscarded {
+		return &row, nil
 	}
 	if row.Status != StagedStatusStaged {
 		return nil, fmt.Errorf("staged content %s is %s", id, row.Status)
@@ -315,11 +320,59 @@ func (s *Store) DiscardStagedContent(ctx context.Context, id string) (*StagedCon
 	return &row, nil
 }
 
+// DiscardUpdateBatchState replaces every staged content and config row in one
+// batch with discarded and closes the batch in a single transaction. Recovery
+// repeats this, so it is idempotent. Callers remove staged bytes afterwards.
+// Replacing the rows before deleting any byte means a crash can leave only
+// unreferenced staged bytes, never a staged DELETE row that a later apply would
+// publish onto the live tree.
+func (s *Store) DiscardUpdateBatchState(ctx context.Context, batchID string) error {
+	if batchID == "" {
+		return errors.New("batch id is required")
+	}
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&StagedContentChange{}).
+			Where("batch_id = ? AND status = ?", batchID, StagedStatusStaged).
+			Update("status", StagedStatusDiscarded).Error; err != nil {
+			return err
+		}
+		if err := tx.Model(&StagedConfigChange{}).
+			Where("batch_id = ? AND status = ?", batchID, StagedStatusStaged).
+			Update("status", StagedStatusDiscarded).Error; err != nil {
+			return err
+		}
+		return tx.Model(&ServerUpdateBatch{}).
+			Where("id = ? AND status = ?", batchID, UpdateBatchOpen).
+			Updates(map[string]any{"status": UpdateBatchDiscarded, "open_key": nil}).Error
+	})
+}
+
+// ListDiscardedBatchContent returns discarded content rows in one batch that
+// still record staged bytes, so recovery can remove what a crash left behind.
+func (s *Store) ListDiscardedBatchContent(ctx context.Context, batchID string) ([]StagedContentChange, error) {
+	var rows []StagedContentChange
+	err := s.db.WithContext(ctx).
+		Where("batch_id = ? AND status = ? AND stage_path <> ''", batchID, StagedStatusDiscarded).
+		Order("created_at asc").
+		Find(&rows).Error
+	return rows, err
+}
+
 // ListOpenUpdateBatches returns every batch that can still receive or apply updates.
 func (s *Store) ListOpenUpdateBatches(ctx context.Context) ([]ServerUpdateBatch, error) {
 	var rows []ServerUpdateBatch
 	err := s.db.WithContext(ctx).Where("status = ?", UpdateBatchOpen).Order("created_at asc").Find(&rows).Error
 	return rows, err
+}
+
+// GetUpdateBatch loads one batch record, including a closed one, so a caller can
+// verify which server owns an id before mutating it.
+func (s *Store) GetUpdateBatch(ctx context.Context, id string) (*ServerUpdateBatch, error) {
+	var batch ServerUpdateBatch
+	if err := s.db.WithContext(ctx).Where("id = ?", id).First(&batch).Error; err != nil {
+		return nil, err
+	}
+	return &batch, nil
 }
 
 // OpenUpdateBatch returns the server's open batch, or nil when there is none.

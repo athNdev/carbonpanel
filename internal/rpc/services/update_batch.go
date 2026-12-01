@@ -16,6 +16,7 @@ import (
 	"connectrpc.com/connect"
 	storage "github.com/athNdev/carbon-panel/internal/db"
 	"github.com/athNdev/carbon-panel/internal/operation"
+	"github.com/athNdev/carbon-panel/internal/staging"
 	v1 "github.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1"
 	"gorm.io/gorm"
 )
@@ -49,46 +50,84 @@ func (s *ConfigService) GetUpdateBatch(ctx context.Context, req *connect.Request
 }
 
 // DiscardUpdateBatch drops one staged item, or the whole batch when no item is named.
+// The discard holds the shared data-write lease and the per-server operation
+// lease. Its journal row records the target so a crash leaves a reconcilable
+// batch: the rows are replaced before any staged byte is deleted, and startup
+// finishes the discard before releasing the lock.
 func (s *ConfigService) DiscardUpdateBatch(ctx context.Context, req *connect.Request[v1.DiscardUpdateBatchRequest]) (*connect.Response[v1.DiscardUpdateBatchResponse], error) {
 	server, err := s.store.GetServer(ctx, req.Msg.GetServerId())
 	if err != nil {
 		return nil, connect.NewError(connect.CodeNotFound, errors.New("server not found"))
 	}
-	release, err := beginDataWrite(server.ID)
-	if err != nil {
-		return nil, err
+	if req.Msg.GetItemId() == "" {
+		return s.discardOpenBatch(ctx, server)
 	}
-	defer release()
-	// Mod-update staging holds the same per-server operation while it commits
-	// a window and staged rows. Sharing the ownership prevents a discard from
-	// closing the chosen batch halfway through a staging write.
-	err = operation.RunJournaled(ctx, s.store, s.log, server, "discard-update-batch", "", func() error {
-		if req.Msg.GetItemId() == "" {
-			return s.discardWholeBatch(ctx, server)
-		}
+	if err := s.runDiscard(ctx, server, operation.DiscardItemPayload(req.Msg.GetItemId()), func() error {
 		if err := s.discardBatchItem(ctx, server, req.Msg.GetItemId()); err != nil {
 			return err
 		}
-		if err := s.closeBatchIfEmpty(ctx, server.ID); err != nil {
-			return err
-		}
-		return nil
-	})
-	if err != nil {
-		// Keep the typed refusal from the inner operation (for example a
-		// missing item or wrong server) instead of flattening it to Internal.
-		if _, ok := err.(*connect.Error); ok {
-			return nil, err
-		}
-		// A concurrent staging or publication owns the server journal. The
-		// discard did not run, so retrying after it finishes is valid.
-		if errors.Is(err, storage.ErrActiveOperation) || errors.Is(err, operation.ErrInProgress) {
-			return nil, connect.NewError(connect.CodeAborted,
-				fmt.Errorf("discard refused while another operation owns the server: %w", err))
-		}
-		return nil, connect.NewError(connect.CodeInternal, err)
+		return s.closeBatchIfEmpty(ctx, server.ID)
+	}); err != nil {
+		return nil, err
 	}
 	return connect.NewResponse(&v1.DiscardUpdateBatchResponse{}), nil
+}
+
+func (s *ConfigService) discardOpenBatch(ctx context.Context, server *storage.Server) (*connect.Response[v1.DiscardUpdateBatchResponse], error) {
+	batch, err := s.store.OpenUpdateBatch(ctx, server.ID)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	payload := ""
+	if batch != nil {
+		payload = operation.DiscardBatchPayload(batch.ID)
+	}
+	// The lease and journal are taken even when no batch is open: a staged
+	// publication or mod-update staging window that owns the server must refuse
+	// the discard instead of letting it no-op through the middle of a write.
+	// Without a batch there is no target to recover, so an empty payload keeps
+	// startup reconciliation on its conservative no-target path.
+	if err := s.runDiscard(ctx, server, payload, func() error {
+		if batch == nil {
+			return nil
+		}
+		return s.discardWholeBatch(ctx, server, batch.ID)
+	}); err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&v1.DiscardUpdateBatchResponse{}), nil
+}
+
+// runDiscard journals one discard and maps its result to the RPC. The target is
+// recorded in the journal payload, not inferred later from the batch.
+// The shared data-write lease keeps a discard from interleaving with a
+// mod-update staging window, which owns the same lease while it prepares the
+// batch and writes its rows.
+func (s *ConfigService) runDiscard(ctx context.Context, server *storage.Server, payload string, discard func() error) error {
+	releaseWrite, err := beginDataWrite(server.ID)
+	if err != nil {
+		return err
+	}
+	defer releaseWrite()
+	_, err = operation.RunJournaledOutcome(ctx, s.store, s.log, server, operation.KindDiscardBatch, "", payload, func(context.Context) (bool, error) {
+		return false, discard()
+	})
+	if err == nil {
+		return nil
+	}
+	// Keep the typed refusal from the inner operation (for example a
+	// missing item or wrong server) instead of flattening it to Internal.
+	var refusal *connect.Error
+	if errors.As(err, &refusal) {
+		return refusal
+	}
+	// A concurrent staging or publication owns the server journal. The
+	// discard did not run, so retrying after it finishes is valid.
+	if errors.Is(err, storage.ErrActiveOperation) || errors.Is(err, operation.ErrInProgress) {
+		return connect.NewError(connect.CodeAborted,
+			fmt.Errorf("discard refused while another operation owns the server: %w", err))
+	}
+	return connect.NewError(connect.CodeInternal, err)
 }
 
 func (s *ConfigService) batchItems(ctx context.Context, batchID string) ([]*v1.StagedUpdateItem, error) {
@@ -124,17 +163,28 @@ func (s *ConfigService) batchItems(ctx context.Context, batchID string) ([]*v1.S
 	return items, nil
 }
 
-func (s *ConfigService) discardWholeBatch(ctx context.Context, server *storage.Server) error {
-	batch, err := s.store.OpenUpdateBatch(ctx, server.ID)
+// discardWholeBatch replaces every staged row in the recorded batch and closes
+// it before removing any staged byte. A crash after the replacement leaves only
+// unreferenced bytes, which startup reconciliation removes.
+func (s *ConfigService) discardWholeBatch(ctx context.Context, server *storage.Server, batchID string) error {
+	if err := s.refuseRetainedDiscard(ctx, batchID); err != nil {
+		return err
+	}
+	if err := s.store.DiscardUpdateBatchState(ctx, batchID); err != nil {
+		return err
+	}
+	return s.removeDiscardedBatchBytes(ctx, server, batchID)
+}
+
+// refuseRetainedDiscard keeps a batch that still owns an acknowledged or
+// unresolved publication open. Closing it would orphan its recovery tree and
+// the applied rows that prove cleanup is owed, so the lifecycle retry must
+// resolve it first. The check runs before any row or byte mutation.
+func (s *ConfigService) refuseRetainedDiscard(ctx context.Context, batchID string) error {
+	batch, err := s.store.GetUpdateBatch(ctx, batchID)
 	if err != nil {
 		return connect.NewError(connect.CodeInternal, err)
 	}
-	if batch == nil {
-		return nil
-	}
-	// Closing a batch that retains an acknowledged or unresolved publication
-	// would orphan its recovery tree and the applied rows that prove cleanup is
-	// owed. A lifecycle retry must resolve it first.
 	if batch.SealedAt != nil || batch.PublishedAt != nil {
 		return connect.NewError(connect.CodeFailedPrecondition, errors.New("this update batch has a retained publication; retry the server start or restart before discarding it"))
 	}
@@ -145,26 +195,26 @@ func (s *ConfigService) discardWholeBatch(ctx context.Context, server *storage.S
 	if applied > 0 {
 		return connect.NewError(connect.CodeFailedPrecondition, errors.New("this update batch has published content awaiting finalization; retry the server start or restart before discarding it"))
 	}
-	content, err := s.store.ListBatchContent(ctx, batch.ID)
+	return nil
+}
+
+func (s *ConfigService) removeDiscardedBatchBytes(ctx context.Context, server *storage.Server, batchID string) error {
+	rows, err := s.store.ListDiscardedBatchContent(ctx, batchID)
 	if err != nil {
-		return connect.NewError(connect.CodeInternal, err)
+		return err
 	}
-	for i := range content {
-		if err := discardStagedContent(ctx, s.store, server, s.storageResolver, content[i].ID); err != nil {
-			return connect.NewError(connect.CodeInternal, err)
-		}
+	if len(rows) == 0 {
+		return nil
 	}
-	configs, err := s.store.ListBatchConfig(ctx, batch.ID)
+	acc, err := serverAccessor(ctx, s.store, server, s.storageResolver)
 	if err != nil {
-		return connect.NewError(connect.CodeInternal, err)
+		return err
 	}
-	for _, cfg := range configs {
-		if err := s.store.DiscardStagedConfigChange(ctx, cfg.ID); err != nil {
-			return connect.NewError(connect.CodeInternal, err)
+	defer func() { _ = acc.Close() }()
+	for i := range rows {
+		if err := staging.RemoveStagedBytes(acc, rows[i].StagePath); err != nil {
+			return err
 		}
-	}
-	if err := s.store.CloseUpdateBatch(ctx, batch.ID, storage.UpdateBatchDiscarded); err != nil {
-		return connect.NewError(connect.CodeInternal, err)
 	}
 	return nil
 }
