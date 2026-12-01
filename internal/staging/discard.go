@@ -1,0 +1,227 @@
+// SPDX-License-Identifier: MPL-2.0
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+package staging
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path"
+	"strings"
+	"time"
+
+	storage "github.com/athNdev/carbon-panel/internal/db"
+	"github.com/athNdev/carbon-panel/internal/nodestorage"
+	"github.com/athNdev/carbon-panel/internal/operation"
+	"github.com/athNdev/carbon-panel/pkg/logger"
+	"gorm.io/gorm"
+)
+
+// DiscardRecoverySummary reports how many interrupted staged discards were
+// finished at startup.
+type DiscardRecoverySummary struct {
+	Scanned     int
+	Reconciled  int
+	NeedsReview int
+}
+
+// RecoverInterruptedDiscards finishes a journaled "discard-update-batch"
+// operation that a crash left active. Discard replaces its batch rows before it
+// deletes staged bytes, so a crash can leave only unreferenced bytes or a row
+// replacement that never ran. Recovery repeats both steps for the recorded
+// target, which is idempotent, and releases the lock only after the batch rows
+// are discarded. Generic startup recovery keeps this lock because container
+// observation cannot prove the batch state.
+func RecoverInterruptedDiscards(ctx context.Context, store *storage.Store, log *logger.Logger, resolvers ...*nodestorage.Resolver) (DiscardRecoverySummary, error) {
+	var summary DiscardRecoverySummary
+	if store == nil {
+		return summary, nil
+	}
+	ops, err := store.ListActiveServerOperations(ctx)
+	if err != nil {
+		return summary, fmt.Errorf("list interrupted staged discards: %w", err)
+	}
+	resolver := firstResolver(resolvers)
+	for i := range ops {
+		op := ops[i]
+		if op.Kind != operation.KindDiscardBatch {
+			continue
+		}
+		summary.Scanned++
+		if err := reconcileDiscard(ctx, store, op, resolver); err != nil {
+			summary.NeedsReview++
+			if noteErr := noteDiscardReview(ctx, store, op, err); noteErr != nil && log != nil {
+				log.Error("Interrupted staged discard %s for server %s stays locked: %v", op.ID, op.ServerID, noteErr)
+			}
+			continue
+		}
+		detail := "staged discard reconciled; batch rows were replaced before the lock was released"
+		if err := advanceDiscardRecovery(ctx, store, op, detail); err != nil {
+			summary.NeedsReview++
+			if log != nil {
+				log.Error("Interrupted staged discard %s for server %s could not be released: %v", op.ID, op.ServerID, err)
+			}
+			continue
+		}
+		summary.Reconciled++
+		if log != nil {
+			log.Warn("Reconciled interrupted staged discard %s for server %s: %s", op.ID, op.ServerID, detail)
+		}
+	}
+	return summary, nil
+}
+
+func reconcileDiscard(ctx context.Context, store *storage.Store, op storage.ServerOperation, resolver *nodestorage.Resolver) error {
+	server, err := store.GetServer(ctx, op.ServerID)
+	if err != nil {
+		return err
+	}
+	scope, id, ok := operation.DiscardTarget(op)
+	if !ok {
+		// A row written before the target was recorded can only clean state
+		// that is already discarded. Never guess that a still-staged row was
+		// meant to be discarded.
+		return nil
+	}
+	switch scope {
+	case operation.DiscardTargetBatch:
+		if err := store.DiscardUpdateBatchState(ctx, id); err != nil {
+			return err
+		}
+		rows, err := store.ListDiscardedBatchContent(ctx, id)
+		if err != nil {
+			return err
+		}
+		return removeStagedRows(ctx, store, server, resolver, rows)
+	case operation.DiscardTargetItem:
+		row, contentErr := store.GetStagedContent(ctx, id)
+		if contentErr == nil {
+			if row.ServerID != server.ID {
+				return fmt.Errorf("staged content %s is not on server %s", id, server.ID)
+			}
+			discarded, err := store.DiscardStagedContent(ctx, id)
+			if err != nil {
+				return err
+			}
+			if err := removeStagedRows(ctx, store, server, resolver, []storage.StagedContentChange{*discarded}); err != nil {
+				return err
+			}
+			return closeDiscardedBatchIfEmpty(ctx, store, discarded.BatchID)
+		}
+		if !errors.Is(contentErr, gorm.ErrRecordNotFound) {
+			return contentErr
+		}
+		// A staged config change has no bytes; it is discarded in place.
+		configs, err := store.ListStagedConfigChanges(ctx, server.ID, "")
+		if err != nil {
+			return err
+		}
+		for _, cfg := range configs {
+			if cfg.ID != id {
+				continue
+			}
+			if cfg.Status == storage.StagedStatusDiscarded {
+				return closeDiscardedBatchIfEmpty(ctx, store, cfg.BatchID)
+			}
+			if cfg.Status != storage.StagedStatusStaged {
+				return fmt.Errorf("staged config %s is %s", id, cfg.Status)
+			}
+			if err := store.DiscardStagedConfigChange(ctx, id); err != nil {
+				return err
+			}
+			return closeDiscardedBatchIfEmpty(ctx, store, cfg.BatchID)
+		}
+		return fmt.Errorf("staged item %s is not in a batch for server %s: %w", id, server.ID, contentErr)
+	default:
+		return nil
+	}
+}
+
+func removeStagedRows(ctx context.Context, store *storage.Store, server *storage.Server, resolver *nodestorage.Resolver, rows []storage.StagedContentChange) error {
+	var acc nodestorage.Accessor
+	defer func() {
+		if acc != nil {
+			_ = acc.Close()
+		}
+	}()
+	for i := range rows {
+		if rows[i].StagePath == "" {
+			continue
+		}
+		if acc == nil {
+			var err error
+			acc, err = openAccessor(ctx, store, server, resolver)
+			if err != nil {
+				return err
+			}
+		}
+		if err := RemoveStagedBytes(acc, rows[i].StagePath); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func closeDiscardedBatchIfEmpty(ctx context.Context, store *storage.Store, batchID string) error {
+	if batchID == "" {
+		return nil
+	}
+	content, err := store.ListBatchContent(ctx, batchID)
+	if err != nil {
+		return err
+	}
+	configs, err := store.ListBatchConfig(ctx, batchID)
+	if err != nil {
+		return err
+	}
+	if len(content) > 0 || len(configs) > 0 {
+		return nil
+	}
+	return store.CloseUpdateBatch(ctx, batchID, storage.UpdateBatchDiscarded)
+}
+
+func noteDiscardReview(ctx context.Context, store *storage.Store, op storage.ServerOperation, cause error) error {
+	noteCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	detail := fmt.Sprintf("staged discard is not reconciled; confirm the batch on server %s before retrying: %v", op.ServerID, cause)
+	return store.NoteActiveServerOperation(noteCtx, op.ID, detail)
+}
+
+func advanceDiscardRecovery(ctx context.Context, store *storage.Store, op storage.ServerOperation, detail string) error {
+	recoveryCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	return store.AdvanceServerOperation(recoveryCtx, op.ID, op.Phase, storage.ServerOperationComplete, detail)
+}
+
+// StagedBytesDir returns the staged directory owned by one content row. A path
+// outside .carbon-panel/staged is refused so recovery never removes anything
+// the row does not own.
+func StagedBytesDir(stagePath string) (string, error) {
+	clean := path.Clean(strings.ReplaceAll(stagePath, "\\", "/"))
+	if !strings.HasPrefix(clean, stagedContentRoot+"/") {
+		return "", fmt.Errorf("staged bytes path %q is outside %s", stagePath, stagedContentRoot)
+	}
+	dir := path.Dir(clean)
+	if dir == stagedContentRoot || strings.Contains(strings.TrimPrefix(dir, stagedContentRoot+"/"), "/") {
+		return "", fmt.Errorf("staged bytes path %q is not a staged row directory", stagePath)
+	}
+	return dir, nil
+}
+
+// RemoveStagedBytes removes the staged directory a content row owns. A missing
+// directory is not an error, so discard and its startup reconciliation can
+// repeat it.
+func RemoveStagedBytes(acc nodestorage.Accessor, stagePath string) error {
+	dir, err := StagedBytesDir(stagePath)
+	if err != nil {
+		return err
+	}
+	if err := acc.RemoveAll(dir); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return nil
+}

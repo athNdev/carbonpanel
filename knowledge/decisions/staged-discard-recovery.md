@@ -1,0 +1,40 @@
+---
+type: Decision
+title: Staged discard journal target and row-first ordering
+description: A staged discard records its batch or item target and replaces rows before deleting bytes; startup finishes that target before releasing the lock.
+status: stable
+owners: [oss-runtime]
+code_refs:
+  - internal/operation/discard.go
+  - internal/staging/discard.go
+  - internal/db/staged_content.go
+  - internal/rpc/services/update_batch.go
+sources:
+  - title: Staged server updates
+    resource: ../invariants/staged-updates.md
+  - title: Operation journal
+    resource: ../architecture/operation-journal.md
+---
+
+# Decision
+
+- A staged discard replaces the batch rows in one transaction (content and
+  config discarded, batch closed) before it deletes any staged byte. Deleting
+  bytes first let a crash leave a staged DELETE row that a later apply executed
+  against live data.
+- The discard runs under the per-server operation journal as
+  `discard-update-batch`. The target is recorded in the journal row's payload
+  hash as `batch:<id>` or `item:<id>` instead of adding a column: the journal
+  already persists one payload identity per row, and recovery only needs the
+  target to repeat an idempotent discard.
+- Generic container recovery keeps this kind's lock. Startup reconciliation
+  reviews the batch, not the container, and advances the row only after the rows
+  are discarded and leftover staged bytes are removed.
+- A journal row written before the target existed is reconciled only if the
+  batch is already discarded; recovery never guesses that a still-staged row was
+  meant to vanish.
+
+# Read next
+
+- [Staged server updates](../invariants/staged-updates.md)
+- [Operation journal](../architecture/operation-journal.md)
