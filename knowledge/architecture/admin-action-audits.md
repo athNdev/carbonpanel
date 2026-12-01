@@ -42,15 +42,19 @@ Properties record identity and change shape only: names, ids, counts, booleans
 and changed field names. Passwords, API-token plaintext, invite codes/PINs,
 email addresses, TLS material and endpoint credentials never enter properties.
 
-Read-only/list RPCs, auth bootstrap, node-enrollment bootstrap, upload transport
-and per-user preferences do not get per-call rows. Deferred classes (config,
-backups, tasks, modules, proxy, content catalog, world lifecycle, file writes and
-node credential revocation) are explicit gaps; no event schema is guessed until
-their property and secret policy is reviewed.
+Read-only/list RPCs, bootstrap, upload transport and per-user preferences get no
+per-call rows. Deferred classes (config, backups, tasks, modules, proxy, catalog,
+world lifecycle, files, node credentials) are explicit gaps pending policy review.
 
-`internal/docscheck` checks the inventory: every cited entry point and audit
-location must resolve to a declared symbol, every event literal must be declared
-by a constant in its event source, and a covering test must assert a stored
-activity row (naming a query, discarding its result, or asserting an unrelated
-row is not coverage). An **Added** row must name a declared event, a write site
-that references it, and a test that asserts the activity row.
+`internal/docscheck` checks the inventory: cited entry points and write sites
+resolve to declared symbols, event literals are declared by constants
+(including implicit const values), and a covering test asserts a stored row.
+Naming a query, discarding it, asserting an unrelated row or only an error, or
+guarding a skip is not coverage; the assertion must read rows from an
+`if`/`switch`/type-switch condition or a range-loop body, and a guard body that
+only asserts an unrelated value (`if rows == nil { assert.NoError(t, err) }`)
+is not evidence. A range-loop body also needs the rows proven non-empty or
+non-nil by a nil check, `len(rows)` against zero or one, or
+`NotEmpty`/`NotNil`; that bound must fail the test. Exact counts such as
+`len(rows) != 1` remain content assertions, and an **Added** row must name a
+declared event, a write site referencing it, and a test asserting the row.

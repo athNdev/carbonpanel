@@ -646,7 +646,10 @@ func goFunctionDecl(root, path, name string) (*ast.FuncDecl, *token.FileSet, []b
 
 // goFunctionAssertsAuditRow reports whether the function reads an activity row
 // and uses the result in an assertion. Recognised assertion helpers assert on
-// their own; every other query must feed an `if` condition or a test assertion.
+// their own; every other query must feed an assertion that reads the rows, such
+// as an `if`/`switch` condition, a range loop over the rows, or a test assertion
+// argument. Merely running a query inside an assertion's argument is not enough:
+// `assert.NoError(t, query.Find(&rows).Error)` only checks the error.
 func goFunctionAssertsAuditRow(fn *ast.FuncDecl) bool {
 	if fn == nil || fn.Body == nil {
 		return false
@@ -654,6 +657,9 @@ func goFunctionAssertsAuditRow(fn *ast.FuncDecl) bool {
 
 	activityVars := map[string]bool{}
 	assertVars := map[string]bool{}
+	nonEmptyVars := map[string]bool{}
+	nonEmptyCalls := map[ast.Node]bool{}
+	nonEmptyQueryNames := map[string]bool{}
 	var assertionRanges [][2]token.Pos
 
 	ast.Inspect(fn.Body, func(n ast.Node) bool {
@@ -668,13 +674,64 @@ func goFunctionAssertsAuditRow(fn *ast.FuncDecl) bool {
 				}
 			}
 		case *ast.IfStmt:
+			if isNonEmptyCondition(node.Cond) {
+				// `if rows == nil` or `if len(rows) == 0` proves only that the
+				// result is non-empty/non-nil, not that a row was read. Treat
+				// it as a bound, and only when its body actually fails the
+				// test; a skip-only body bounds nothing.
+				if guardBodyAsserts(node.Body.List, node.Cond, activityVars) {
+					collectAssertionNodeIdentifiers(node.Cond, activityVars, nonEmptyVars)
+					collectNonEmptyQueryCalls(node.Cond, activityVars, nonEmptyCalls, nonEmptyQueryNames)
+				}
+				break
+			}
+			// A body that only asserts an unrelated value is not evidence:
+			// `if rows == nil { assert.NoError(t, err) }` says nothing about
+			// the rows. A skip-only body is likewise not evidence.
+			if !guardBodyAsserts(node.Body.List, node.Cond, activityVars) {
+				break
+			}
 			assertionRanges = append(assertionRanges, [2]token.Pos{node.Cond.Pos(), node.Cond.End()})
-			collectIdentifiers(node.Cond, assertVars)
+			collectAssertionIdentifiers(node.Cond, activityVars, assertVars)
+		case *ast.SwitchStmt:
+			if !switchCasesAssert(node.Body) {
+				break
+			}
+			if node.Tag != nil {
+				assertionRanges = append(assertionRanges, [2]token.Pos{node.Tag.Pos(), node.Tag.End()})
+				collectAssertionIdentifiers(node.Tag, activityVars, assertVars)
+				break
+			}
+			// A tagless switch's case expressions are conditions.
+			for _, item := range node.Body.List {
+				clause, ok := item.(*ast.CaseClause)
+				if !ok || !statementsAssert(clause.Body) {
+					continue
+				}
+				for _, expr := range clause.List {
+					assertionRanges = append(assertionRanges, [2]token.Pos{expr.Pos(), expr.End()})
+					collectAssertionIdentifiers(expr, activityVars, assertVars)
+				}
+			}
+		case *ast.TypeSwitchStmt:
+			if !switchCasesAssert(node.Body) {
+				break
+			}
+			collectAssertionNodeIdentifiers(node.Assign, activityVars, assertVars)
 		case *ast.CallExpr:
+			if isNonEmptyAssertionCall(node) {
+				// NotEmpty/NotNil prove presence, not row content. They can
+				// bound a range loop but are not assertion evidence alone.
+				for _, arg := range node.Args {
+					collectAssertionNodeIdentifiers(arg, activityVars, nonEmptyVars)
+				}
+				collectNonEmptyQueryCalls(node, activityVars, nonEmptyCalls, nonEmptyQueryNames)
+				break
+			}
 			if isTestAssertionCall(node) {
 				assertionRanges = append(assertionRanges, [2]token.Pos{node.Pos(), node.End()})
 				for _, arg := range node.Args {
-					collectIdentifiers(arg, assertVars)
+					collectAssertionIdentifiers(arg, activityVars, assertVars)
 				}
 			}
 		}
@@ -682,8 +739,16 @@ func goFunctionAssertsAuditRow(fn *ast.FuncDecl) bool {
 	})
 
 	// Map the value expression of each assignment to the names it is bound to,
-	// so a query result can be traced to the variable an assertion reads.
+	// so a query result can be traced to the variable an assertion reads. A
+	// range loop over a query binds its value variable to the row.
 	assigned := map[ast.Node][]string{}
+	direct := map[ast.Node]map[string]bool{}
+	markDirect := func(node ast.Node, name string) {
+		if direct[node] == nil {
+			direct[node] = map[string]bool{}
+		}
+		direct[node][name] = true
+	}
 	bare := map[ast.Node]bool{}
 	ast.Inspect(fn.Body, func(n ast.Node) bool {
 		switch node := n.(type) {
@@ -692,6 +757,7 @@ func goFunctionAssertsAuditRow(fn *ast.FuncDecl) bool {
 				for _, lhs := range node.Lhs {
 					if ident, ok := lhs.(*ast.Ident); ok {
 						assigned[node.Rhs[0]] = append(assigned[node.Rhs[0]], ident.Name)
+						markDirect(node.Rhs[0], ident.Name)
 					}
 				}
 			}
@@ -699,7 +765,16 @@ func goFunctionAssertsAuditRow(fn *ast.FuncDecl) bool {
 			if len(node.Values) == 1 {
 				for _, name := range node.Names {
 					assigned[node.Values[0]] = append(assigned[node.Values[0]], name.Name)
+					markDirect(node.Values[0], name.Name)
 				}
+			}
+		case *ast.RangeStmt:
+			call, ok := node.X.(*ast.CallExpr)
+			if !ok || !isAuditQueryCall(call, activityVars) {
+				break
+			}
+			if ident, ok := node.Value.(*ast.Ident); ok {
+				assigned[call] = append(assigned[call], ident.Name)
 			}
 		case *ast.ExprStmt:
 			if call, ok := node.X.(*ast.CallExpr); ok {
@@ -709,14 +784,105 @@ func goFunctionAssertsAuditRow(fn *ast.FuncDecl) bool {
 		return true
 	})
 
-	found, asserted := false, false
-	mark := func(node ast.Node, dests []string) {
-		if withinAssertion(node, assertionRanges) {
-			asserted = true
+	// A range over a variable bound to an audit query also binds the loop value
+	// to the row, so `rows := adminAuditRows(t); for _, r := range rows { ... }`
+	// can assert through r.
+	for changed := true; changed; {
+		changed = false
+		ast.Inspect(fn.Body, func(n ast.Node) bool {
+			rng, ok := n.(*ast.RangeStmt)
+			if !ok {
+				return true
+			}
+			columns, ok := rng.X.(*ast.Ident)
+			if !ok {
+				return true
+			}
+			value, ok := rng.Value.(*ast.Ident)
+			if !ok {
+				return true
+			}
+			for node, dests := range assigned {
+				call, ok := node.(*ast.CallExpr)
+				if !ok || !isAuditQueryCall(call, activityVars) {
+					continue
+				}
+				if containsName(dests, columns.Name) && !containsName(dests, value.Name) {
+					assigned[node] = append(dests, value.Name)
+					changed = true
+				}
+			}
+			return true
+		})
+	}
+
+	// A range loop that asserts the loop value proves something about the rows
+	// only when it cannot pass on an empty result. Record which loop variables
+	// come from audit rows and whether the same function asserts that those
+	// rows are non-empty/non-nil.
+	queryNames := map[string]bool{}
+	for node, dests := range assigned {
+		call, ok := node.(*ast.CallExpr)
+		if !ok || !isAuditQueryCall(call, activityVars) {
+			continue
 		}
 		for _, name := range dests {
-			if name != "" && name != "_" && name != "err" && assertVars[name] {
-				asserted = true
+			queryNames[name] = true
+		}
+	}
+	rangeNames := map[string]bool{}
+	rangeBounded := map[string]bool{}
+	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		rng, ok := n.(*ast.RangeStmt)
+		if !ok {
+			return true
+		}
+		value, ok := rng.Value.(*ast.Ident)
+		if !ok || value.Name == "_" {
+			return true
+		}
+		bounded := false
+		switch x := rng.X.(type) {
+		case *ast.Ident:
+			if !queryNames[x.Name] {
+				return true
+			}
+			bounded = nonEmptyVars[x.Name]
+		case *ast.CallExpr:
+			if !isAuditQueryCall(x, activityVars) {
+				return true
+			}
+			bounded = nonEmptyCalls[x] || nonEmptyQueryNames[auditQueryCallName(x)]
+			for _, dest := range assigned[x] {
+				if nonEmptyVars[dest] {
+					bounded = true
+				}
+			}
+		default:
+			return true
+		}
+		rangeNames[value.Name] = true
+		if bounded {
+			rangeBounded[value.Name] = true
+		}
+		return true
+	})
+
+	found, content, rangeOK := false, false, false
+	assertedName := func(name string) bool {
+		return name != "" && name != "_" && name != "err" && assertVars[name]
+	}
+	mark := func(node ast.Node, names []string, directNames map[string]bool) {
+		for _, name := range names {
+			if !assertedName(name) {
+				continue
+			}
+			if directNames[name] || direct[node][name] || !rangeNames[name] {
+				content = true
+				continue
+			}
+			if rangeBounded[name] {
+				rangeOK = true
 			}
 		}
 	}
@@ -729,23 +895,303 @@ func goFunctionAssertsAuditRow(fn *ast.FuncDecl) bool {
 		case isAuditAssertionHelper(call):
 			found = true
 			if bare[call] {
-				asserted = true
+				content = true
 			}
-			mark(call, assigned[call])
+			for _, name := range assigned[call] {
+				if assertedName(name) {
+					content = true
+				}
+			}
 		case isAuditQueryHelper(call):
 			found = true
-			mark(call, assigned[call])
+			// A query helper returns rows or a count, so passing it directly
+			// to an assertion is evidence.
+			if withinAssertion(call, assertionRanges) {
+				content = true
+			}
+			mark(call, assigned[call], nil)
 		default:
 			dests, activity := inlineAuditQuery(call, activityVars)
 			if !activity {
 				return true
 			}
 			found = true
-			mark(call, dests)
+			// An inline GORM query returns a DB handle and fills its
+			// destination. Only an assertion that reads that destination is
+			// evidence; being an argument of assert.NoError is not.
+			directNames := map[string]bool{}
+			for _, name := range dests {
+				directNames[name] = true
+				if assertedName(name) {
+					content = true
+				}
+			}
+			mark(call, assigned[call], directNames)
 		}
 		return true
 	})
-	return found && asserted
+	return found && (content || rangeOK)
+}
+
+// isAuditQueryCall reports whether a call reads activity rows, either through a
+// recognised helper or an inline GORM-style chain.
+func isAuditQueryCall(call *ast.CallExpr, activityVars map[string]bool) bool {
+	if isAuditQueryHelper(call) {
+		return true
+	}
+	_, activity := inlineAuditQuery(call, activityVars)
+	return activity
+}
+
+// statementsAssert reports whether any statement can fail the test. A body
+// containing only skips (or no statements) is not assertion evidence.
+func statementsAssert(stmts []ast.Stmt) bool {
+	found := false
+	for _, stmt := range stmts {
+		ast.Inspect(stmt, func(n ast.Node) bool {
+			if found {
+				return false
+			}
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			if isTestAssertionCall(call) || isAuditAssertionHelper(call) {
+				found = true
+				return false
+			}
+			return true
+		})
+	}
+	return found
+}
+
+// switchCasesAssert reports whether any case body can fail the test.
+func switchCasesAssert(body *ast.BlockStmt) bool {
+	if body == nil {
+		return false
+	}
+	for _, item := range body.List {
+		clause, ok := item.(*ast.CaseClause)
+		if ok && statementsAssert(clause.Body) {
+			return true
+		}
+	}
+	return false
+}
+
+// isNonEmptyCondition reports whether expr is a presence check on a collected
+// value: a nil comparison, or a comparison of len(x) with a zero or one bound.
+// These conditions prove that a result is non-empty, not that a row was read.
+func isNonEmptyCondition(expr ast.Expr) bool {
+	bin, ok := expr.(*ast.BinaryExpr)
+	if !ok {
+		return false
+	}
+	if bin.Op == token.EQL || bin.Op == token.NEQ {
+		if (isNilExpr(bin.X) && isNamedIdent(bin.Y)) || (isNilExpr(bin.Y) && isNamedIdent(bin.X)) {
+			return true
+		}
+	}
+	if _, ok := lenArgument(bin.X); ok {
+		return isNonEmptyCount(bin.Op, bin.Y)
+	}
+	if _, ok := lenArgument(bin.Y); ok {
+		return isNonEmptyCount(flipComparison(bin.Op), bin.X)
+	}
+	return false
+}
+
+// isNilExpr reports whether expr is the nil identifier.
+func isNilExpr(expr ast.Expr) bool {
+	ident, ok := expr.(*ast.Ident)
+	return ok && ident.Name == "nil"
+}
+
+// isNamedIdent reports whether expr is a plain identifier other than nil.
+func isNamedIdent(expr ast.Expr) bool {
+	ident, ok := expr.(*ast.Ident)
+	return ok && ident.Name != "" && ident.Name != "_" && ident.Name != "nil"
+}
+
+// lenArgument returns the argument of a len(x) call.
+func lenArgument(expr ast.Expr) (ast.Expr, bool) {
+	call, ok := expr.(*ast.CallExpr)
+	if !ok || len(call.Args) != 1 {
+		return nil, false
+	}
+	fn, ok := call.Fun.(*ast.Ident)
+	if !ok || fn.Name != "len" {
+		return nil, false
+	}
+	return call.Args[0], true
+}
+
+// isNonEmptyCount reports whether comparing a length to expr rules out an empty
+// result. Exact counts such as len(rows) == 2 stay content assertions; only a
+// zero/one bound is a presence guard.
+func isNonEmptyCount(op token.Token, expr ast.Expr) bool {
+	lit, ok := expr.(*ast.BasicLit)
+	if !ok || lit.Kind != token.INT {
+		return false
+	}
+	value, err := strconv.Atoi(lit.Value)
+	if err != nil {
+		return false
+	}
+	switch op {
+	case token.EQL, token.NEQ, token.GTR:
+		return value == 0
+	case token.GEQ, token.LSS:
+		return value == 1
+	case token.LEQ:
+		return value == 0
+	}
+	return false
+}
+
+// flipComparison swaps the sides of a comparison.
+func flipComparison(op token.Token) token.Token {
+	switch op {
+	case token.LSS:
+		return token.GTR
+	case token.GTR:
+		return token.LSS
+	case token.LEQ:
+		return token.GEQ
+	case token.GEQ:
+		return token.LEQ
+	}
+	return op
+}
+
+// guardBodyAsserts reports whether an `if` body fails the test for a reason tied
+// to the condition. An unconditional failure (t.Fatal and friends) counts; a
+// require/assert helper must read one of the condition's identifiers. A body
+// that only asserts an unrelated value, such as
+// `if rows == nil { assert.NoError(t, err) }`, is not evidence.
+func guardBodyAsserts(stmts []ast.Stmt, cond ast.Expr, activityVars map[string]bool) bool {
+	condIdents := map[string]bool{}
+	collectAssertionNodeIdentifiers(cond, activityVars, condIdents)
+	found := false
+	for _, stmt := range stmts {
+		ast.Inspect(stmt, func(n ast.Node) bool {
+			if found {
+				return false
+			}
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			if isUnconditionalFailureCall(call) || isAuditAssertionHelper(call) {
+				found = true
+				return false
+			}
+			if isTestAssertionCall(call) && callArgumentsMention(call, condIdents) {
+				found = true
+				return false
+			}
+			return true
+		})
+	}
+	return found
+}
+
+// isUnconditionalFailureCall reports a call that fails the test regardless of
+// its arguments.
+func isUnconditionalFailureCall(call *ast.CallExpr) bool {
+	name := ""
+	switch fn := call.Fun.(type) {
+	case *ast.Ident:
+		name = fn.Name
+	case *ast.SelectorExpr:
+		if fn.Sel != nil {
+			name = fn.Sel.Name
+		}
+	}
+	switch name {
+	case "Fatal", "Fatalf", "Error", "Errorf", "Fail", "FailNow":
+		return true
+	}
+	return false
+}
+
+// callArgumentsMention reports whether a call argument reads one of names.
+func callArgumentsMention(call *ast.CallExpr, names map[string]bool) bool {
+	for _, arg := range call.Args {
+		found := false
+		ast.Inspect(arg, func(n ast.Node) bool {
+			if found {
+				return false
+			}
+			if ident, ok := n.(*ast.Ident); ok && names[ident.Name] {
+				found = true
+				return false
+			}
+			return true
+		})
+		if found {
+			return true
+		}
+	}
+	return false
+}
+
+// isNonEmptyAssertionCall reports a NotEmpty/NotNil assertion, which proves
+// presence rather than row content.
+func isNonEmptyAssertionCall(call *ast.CallExpr) bool {
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok || sel.Sel == nil {
+		return false
+	}
+	id, ok := sel.X.(*ast.Ident)
+	if !ok || (id.Name != "require" && id.Name != "assert") {
+		return false
+	}
+	switch sel.Sel.Name {
+	case "NotEmpty", "NotNil":
+		return true
+	}
+	return false
+}
+
+// collectNonEmptyQueryCalls records audit query calls used in a presence check,
+// so a direct range over the same helper can be bounded.
+func collectNonEmptyQueryCalls(expr ast.Expr, activityVars map[string]bool, calls map[ast.Node]bool, names map[string]bool) {
+	ast.Inspect(expr, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok || !isAuditQueryCall(call, activityVars) {
+			return true
+		}
+		calls[call] = true
+		if name := auditQueryCallName(call); name != "" {
+			names[name] = true
+		}
+		return true
+	})
+}
+
+// auditQueryCallName names the callee of an audit query call.
+func auditQueryCallName(call *ast.CallExpr) string {
+	switch fn := call.Fun.(type) {
+	case *ast.Ident:
+		return fn.Name
+	case *ast.SelectorExpr:
+		if fn.Sel != nil {
+			return fn.Sel.Name
+		}
+	}
+	return ""
+}
+
+// containsName reports whether names includes want.
+func containsName(names []string, want string) bool {
+	for _, name := range names {
+		if name == want {
+			return true
+		}
+	}
+	return false
 }
 
 // isAuditAssertionHelper reports a helper whose call asserts an activity row by
@@ -858,9 +1304,24 @@ func isAssertionName(name string) bool {
 	return strings.HasPrefix(name, "require") || strings.HasPrefix(name, "assert")
 }
 
-// collectIdentifiers records every identifier used by expr.
-func collectIdentifiers(expr ast.Expr, into map[string]bool) {
-	ast.Inspect(expr, func(n ast.Node) bool {
+// collectAssertionIdentifiers records every identifier the assertion reads from
+// expr. Identifiers inside an audit query call are excluded: the destination
+// passed to Find(&rows) is query input, not proof that an assertion read rows.
+func collectAssertionIdentifiers(expr ast.Expr, activityVars, into map[string]bool) {
+	if expr == nil {
+		return
+	}
+	collectAssertionNodeIdentifiers(expr, activityVars, into)
+}
+
+func collectAssertionNodeIdentifiers(node ast.Node, activityVars, into map[string]bool) {
+	if node == nil {
+		return
+	}
+	ast.Inspect(node, func(n ast.Node) bool {
+		if call, ok := n.(*ast.CallExpr); ok && isAuditQueryCall(call, activityVars) {
+			return false
+		}
 		if ident, ok := n.(*ast.Ident); ok {
 			into[ident.Name] = true
 		}
@@ -915,16 +1376,29 @@ func constStringDeclarations(filename string, src []byte) []eventDeclaration {
 		if !ok || gen.Tok != token.CONST {
 			continue
 		}
+		var inherited []ast.Expr
 		for _, spec := range gen.Specs {
 			value, ok := spec.(*ast.ValueSpec)
 			if !ok {
 				continue
 			}
-			for i, name := range value.Names {
-				if i >= len(value.Values) {
+			values := value.Values
+			if len(values) == 0 {
+				// An empty const spec repeats the previous non-empty
+				// expression list. Only inherit when the arity matches so
+				// malformed or ambiguous declarations are skipped.
+				if len(inherited) != len(value.Names) {
 					continue
 				}
-				lit, ok := value.Values[i].(*ast.BasicLit)
+				values = inherited
+			} else {
+				inherited = values
+			}
+			for i, name := range value.Names {
+				if i >= len(values) {
+					continue
+				}
+				lit, ok := values[i].(*ast.BasicLit)
 				if !ok || lit.Kind != token.STRING {
 					continue
 				}
