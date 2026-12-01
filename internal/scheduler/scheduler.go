@@ -213,6 +213,31 @@ func (s *Scheduler) dockerForNode(nodeID string) (*docker.Client, error) {
 	return docker.NewLocator(pool, defaultCli, store).For(context.Background(), nodeID)
 }
 
+// newNodePublicationObserver resolves each server's assigned node through the
+// same client pool and locator the publisher uses. Startup recovery must
+// observe that daemon: the controller's local client reports a remote node's
+// server as absent and would keep the batch locked forever.
+func newNodePublicationObserver(store *storage.Store, pool *docker.ClientPool, local *docker.Client) operation.Observer {
+	locator := docker.NewLocator(pool, local, store)
+	return operation.NewNodeDockerObserver(func(ctx context.Context, serverID string) (*docker.Client, error) {
+		server, err := store.GetServer(ctx, serverID)
+		if err != nil {
+			return nil, err
+		}
+		if server == nil {
+			return nil, fmt.Errorf("server %s is not configured", serverID)
+		}
+		return locator.For(ctx, server.NodeID)
+	})
+}
+
+func (s *Scheduler) publicationObserver() operation.Observer {
+	s.mu.RLock()
+	store, pool, local := s.store, s.clientPool, s.docker
+	s.mu.RUnlock()
+	return newNodePublicationObserver(store, pool, local)
+}
+
 // Start begins the scheduler loop
 func (s *Scheduler) Start() error {
 	s.mu.Lock()
@@ -234,8 +259,8 @@ func (s *Scheduler) Start() error {
 		// publisher may have been accepted even though its caller saw an error.
 		// Observe the canonical container identity before the first sweep can
 		// complete the batch or compensate it for a safe retry.
-		if s.docker != nil {
-			summary, err := staging.RecoverInterruptedPublications(ctx, s.store, operation.NewDockerObserver(s.docker), s.log, s.storageResolver)
+		if s.docker != nil || s.clientPool != nil {
+			summary, err := staging.RecoverInterruptedPublications(ctx, s.store, newNodePublicationObserver(s.store, s.clientPool, s.docker), s.log, s.storageResolver)
 			if err != nil {
 				s.log.Error("Failed to recover interrupted staged publications: %v", err)
 			} else if summary.Scanned > 0 {
