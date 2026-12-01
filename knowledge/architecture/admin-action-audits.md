@@ -50,7 +50,10 @@ their property and secret policy is reviewed.
 
 `internal/docscheck` checks the inventory: every cited entry point and audit
 location must resolve to a declared symbol, every event literal must be declared
-by a constant in its event source, and a covering test must assert a stored
-activity row (naming a query, discarding its result, or asserting an unrelated
-row is not coverage). An **Added** row must name a declared event, a write site
-that references it, and a test that asserts the activity row.
+by a constant in its event source (including an implicit value repeated in a
+const block), and a covering test must assert a stored activity row (naming a
+query, discarding its result, or asserting an unrelated row is not coverage).
+Running a query only to assert its error, or guarding a skip, is not coverage;
+the assertion must read the rows, including from an `if`/`switch` condition or a
+range-loop body. An **Added** row must name a declared event, a write site that
+references it, and a test that asserts the activity row.

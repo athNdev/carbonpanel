@@ -354,6 +354,53 @@ const EventBeta = "beta.two"
 	}
 }
 
+// TestConstStringDeclarationsHandlesImplicitValues covers const blocks where an
+// omitted expression list repeats the previous declaration.
+func TestConstStringDeclarationsHandlesImplicitValues(t *testing.T) {
+	src := []byte(`package activity
+
+const (
+	EventAlpha = "alpha.one"
+	EventBeta
+	EventGamma = "gamma.three"
+	EventDelta
+)
+`)
+	got := map[string]string{}
+	for _, decl := range constStringDeclarations("activity.go", src) {
+		got[decl.Name] = decl.Value
+	}
+	want := map[string]string{
+		"EventAlpha": "alpha.one",
+		"EventBeta":  "alpha.one",
+		"EventGamma": "gamma.three",
+		"EventDelta": "gamma.three",
+	}
+	for name, value := range want {
+		if got[name] != value {
+			t.Errorf("%s = %q, want %q (declarations: %v)", name, got[name], value, got)
+		}
+	}
+}
+
+// TestConstStringDeclarationsSkipsAmbiguousImplicitValues stays fail-closed: an
+// implicit const that cannot be tied to a string literal is not evidence.
+func TestConstStringDeclarationsSkipsAmbiguousImplicitValues(t *testing.T) {
+	src := []byte(`package activity
+
+const (
+	EventAlpha = "alpha.one"
+	EventBeta  = eventName()
+	EventGamma
+	EventDelta, EventEpsilon
+)
+`)
+	decls := constStringDeclarations("activity.go", src)
+	if len(decls) != 1 || decls[0].Name != "EventAlpha" || decls[0].Value != "alpha.one" {
+		t.Fatalf("declarations = %v, want only EventAlpha = alpha.one", decls)
+	}
+}
+
 // TestAdminAuditInventoryRejectsDiscardedActivityQuery rejects a test that runs
 // an activity query but throws the rows away instead of asserting them.
 func TestAdminAuditInventoryRejectsDiscardedActivityQuery(t *testing.T) {
@@ -426,6 +473,129 @@ func TestInlineAuditQuery(t *testing.T) {
 	)
 	if problems := auditProblems(t, root, row); len(problems) != 0 {
 		t.Fatalf("inline activity-query problems = %v, want none", problems)
+	}
+}
+
+// TestAdminAuditInventoryRejectsInlineQueryOnlyAsserted rejects the false
+// evidence where a query runs inside assert.NoError's argument list but only its
+// error is asserted; the row contents are never read.
+func TestAdminAuditInventoryRejectsInlineQueryOnlyAsserted(t *testing.T) {
+	root := newAuditInventoryFixture(t)
+	writeAuditFixtureFile(t, root, "internal/rpc/services/inline_assert_test.go", `package services
+
+func TestInlineQueryOnlyAsserted(t *testing.T) {
+	var rows []ActivityLog
+	assert.NoError(t, store.DB().Where("event = ?", "alpha.one").Find(&rows).Error)
+}
+`)
+	row := auditInventoryRowFor(
+		"`internal/rpc/services/admin.go:DoBoth`",
+		"`alpha.one`",
+		"none",
+		"`internal/rpc/services/inline_assert_test.go:TestInlineQueryOnlyAsserted`",
+		"Covered",
+	)
+	requireAuditProblem(t, auditProblems(t, root, row), `test "TestInlineQueryOnlyAsserted" does not assert an activity row`)
+}
+
+// TestAdminAuditInventoryRejectsSkipAsAssertion rejects the false evidence where
+// an `if` only guards a skip; a skip says nothing about the stored row.
+func TestAdminAuditInventoryRejectsSkipAsAssertion(t *testing.T) {
+	root := newAuditInventoryFixture(t)
+	writeAuditFixtureFile(t, root, "internal/rpc/services/skip_assert_test.go", `package services
+
+func TestSkipIsNotAnAssertion(t *testing.T) {
+	rows := adminAuditRows(t)
+	if rows == nil {
+		t.Skip()
+	}
+}
+`)
+	row := auditInventoryRowFor(
+		"`internal/rpc/services/admin.go:DoBoth`",
+		"`alpha.one`",
+		"none",
+		"`internal/rpc/services/skip_assert_test.go:TestSkipIsNotAnAssertion`",
+		"Covered",
+	)
+	requireAuditProblem(t, auditProblems(t, root, row), `test "TestSkipIsNotAnAssertion" does not assert an activity row`)
+}
+
+// TestAdminAuditInventoryAcceptsRangeLoopAssertion is the positive control for
+// asserting a row inside a range loop over the query result.
+func TestAdminAuditInventoryAcceptsRangeLoopAssertion(t *testing.T) {
+	root := newAuditInventoryFixture(t)
+	writeAuditFixtureFile(t, root, "internal/rpc/services/range_loop_test.go", `package services
+
+func TestRangeLoopAuditQuery(t *testing.T) {
+	for _, r := range adminAuditRows(t) {
+		if r.Event != "alpha.one" {
+			t.Fatalf("event = %q, want alpha.one", r.Event)
+		}
+	}
+}
+`)
+	row := auditInventoryRow(
+		"`alpha.one`",
+		"`internal/rpc/services/admin.go:DoBoth`",
+		"`internal/rpc/services/range_loop_test.go:TestRangeLoopAuditQuery`",
+		"Added",
+	)
+	if problems := auditProblems(t, root, row); len(problems) != 0 {
+		t.Fatalf("range-loop assertion problems = %v, want none", problems)
+	}
+}
+
+// TestAdminAuditInventoryAcceptsRangeVariableAssertion is the positive control
+// for ranging over a variable bound to the query result.
+func TestAdminAuditInventoryAcceptsRangeVariableAssertion(t *testing.T) {
+	root := newAuditInventoryFixture(t)
+	writeAuditFixtureFile(t, root, "internal/rpc/services/range_var_test.go", `package services
+
+func TestRangeVariableAuditQuery(t *testing.T) {
+	rows := adminAuditRows(t)
+	for _, r := range rows {
+		if r.Event != "alpha.one" {
+			t.Fatalf("event = %q, want alpha.one", r.Event)
+		}
+	}
+}
+`)
+	row := auditInventoryRow(
+		"`alpha.one`",
+		"`internal/rpc/services/admin.go:DoBoth`",
+		"`internal/rpc/services/range_var_test.go:TestRangeVariableAuditQuery`",
+		"Added",
+	)
+	if problems := auditProblems(t, root, row); len(problems) != 0 {
+		t.Fatalf("range-variable assertion problems = %v, want none", problems)
+	}
+}
+
+// TestAdminAuditInventoryAcceptsRangeSwitchAssertion is the positive control for
+// a switch over the row variable inside a range loop.
+func TestAdminAuditInventoryAcceptsRangeSwitchAssertion(t *testing.T) {
+	root := newAuditInventoryFixture(t)
+	writeAuditFixtureFile(t, root, "internal/rpc/services/range_switch_test.go", `package services
+
+func TestRangeSwitchAuditQuery(t *testing.T) {
+	for _, r := range adminAuditRows(t) {
+		switch r.Event {
+		case "alpha.one":
+		default:
+			t.Fatalf("unexpected event %q", r.Event)
+		}
+	}
+}
+`)
+	row := auditInventoryRow(
+		"`alpha.one`",
+		"`internal/rpc/services/admin.go:DoBoth`",
+		"`internal/rpc/services/range_switch_test.go:TestRangeSwitchAuditQuery`",
+		"Added",
+	)
+	if problems := auditProblems(t, root, row); len(problems) != 0 {
+		t.Fatalf("range-switch assertion problems = %v, want none", problems)
 	}
 }
 
