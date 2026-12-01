@@ -27,11 +27,21 @@ zero-swap, and never enables `Privileged` or mounts the Docker socket.
 `servers/manage_docker_privileged`; missing identity, missing enforcer, denied
 decision or enforcer error all fail closed. The same gate guards CreateModule,
 StartModule and RestartModule (including a stale stored container ID the
-manager clears and recreates), RecreateModule, UpdateModule (direct and staged
-changes) and the staged-module recreate performed by
-StartServer/RestartServer. Background
-dependency/reconcile provisioning still lacks a caller check and remains a
-separate follow-up.
+manager clears and recreates), RecreateModule, UpdateModule and the
+staged-module recreate performed by StartServer/RestartServer.
+
+UpdateModule gates every host-extension edit, not only the ones that recreate
+the container. Non-recreate fields such as `AutoStart`,
+`FollowServerLifecycle`, `Detached` and `InitCommand` feed the still-ungated
+background restore/auto-start paths, so a lower-privilege edit that set them
+would reopen provisioning; the breadth is fail-closed on purpose.
+
+StartServer/RestartServer decide the staged recreate before
+`CommitNextRestartFiles` writes live files or module rows: `staging.
+PreflightStagedModules` reads the next-restart payloads and runs the same check
+for every module with `NeedsRecreate`, so a denial never depends on the
+post-mutation undo. Background dependency/reconcile provisioning still lacks a
+caller check and remains a separate follow-up (OSS-369).
 
 # Alternatives
 

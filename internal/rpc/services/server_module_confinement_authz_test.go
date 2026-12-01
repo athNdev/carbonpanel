@@ -15,10 +15,12 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/athNdev/carbon-panel/internal/auth"
+	"github.com/athNdev/carbon-panel/internal/config"
 	storage "github.com/athNdev/carbon-panel/internal/db"
 	"github.com/athNdev/carbon-panel/internal/docker"
 	"github.com/athNdev/carbon-panel/internal/module"
 	"github.com/athNdev/carbon-panel/internal/staging"
+	"github.com/athNdev/carbon-panel/pkg/logger"
 	v1 "github.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1"
 )
 
@@ -92,6 +94,94 @@ func newStagedModuleConfinementFixture(t *testing.T, hostExtension bool) *staged
 
 	svc.moduleManager = module.NewManager(store, client, nil, svc.config, nil, svc.log)
 	return &stagedModuleConfinementFixture{svc: svc, store: store, server: server, mod: mod, containerCalls: calls}
+}
+
+// NewServerService is the production constructor for the staged-recreate gate.
+// A missing enforcer must leave the seam genuinely nil so the gate fails closed,
+// and a supplied enforcer must be the object that decides.
+func TestNewServerServiceWiresModuleAuthorizerFailClosed(t *testing.T) {
+	ctx := context.Background()
+	user := auth.WithUser(ctx, &auth.AuthenticatedUser{
+		ID: "u-1", Username: "user", Roles: []string{"operator"},
+	})
+
+	t.Run("nil enforcer stays nil", func(t *testing.T) {
+		store := setupTestStore(t)
+		svc := NewServerService(store, nil, nil, &config.Config{}, nil, nil, nil, nil, nil, logger.New(), nil, nil, nil)
+		if svc.moduleAuthorizer != nil {
+			t.Fatalf("nil enforcer was wired as %T", svc.moduleAuthorizer)
+		}
+		seedHostExtensionModule(t, ctx, store, "wiring-nil")
+		err := svc.checkStagedModuleConfinement(user, "wiring-nil")
+		if got := connect.CodeOf(err); got != connect.CodePermissionDenied {
+			t.Fatalf("missing enforcer code = %v, want permission_denied (%v)", got, err)
+		}
+	})
+
+	t.Run("real enforcer decides", func(t *testing.T) {
+		svc, _ := newDockerPrivilegeTestService(t)
+		if svc.moduleAuthorizer == nil {
+			t.Fatal("NewServerService did not wire the supplied enforcer")
+		}
+		seedHostExtensionModule(t, ctx, svc.store, "wiring-real")
+		if err := svc.checkStagedModuleConfinement(ctxWithRole("operator"), "wiring-real"); connect.CodeOf(err) != connect.CodePermissionDenied {
+			t.Fatalf("operator code = %v, want permission_denied (%v)", connect.CodeOf(err), err)
+		}
+		if err := svc.checkStagedModuleConfinement(ctxWithRole("docker-admin"), "wiring-real"); err != nil {
+			t.Fatalf("docker-admin was refused: %v", err)
+		}
+	})
+}
+
+func seedHostExtensionModule(t *testing.T, ctx context.Context, store *storage.Store, moduleID string) {
+	t.Helper()
+	if err := store.CreateModuleTemplate(ctx, &storage.ModuleTemplate{
+		ID: moduleID + "-template", Name: "Host extension", DockerImage: "alpine:latest",
+		Metadata: hostExtensionMetadata(),
+	}); err != nil {
+		t.Fatalf("CreateModuleTemplate: %v", err)
+	}
+	if err := store.CreateModule(ctx, &storage.Module{
+		ID: moduleID, Name: "extension", ServerID: "staged-module-server",
+		TemplateID: moduleID + "-template", NodeID: "test-node", Status: storage.ModuleStatusRunning,
+	}); err != nil {
+		t.Fatalf("CreateModule: %v", err)
+	}
+}
+
+// The preflight is wired into both user-initiated entrypoints before the commit
+// path runs. A staged recreate for a module that no longer exists is refused as
+// not_found by the preflight; without it the commit path would fail later as an
+// internal error, after writing live rows.
+func TestServerStagedModulePreflightRunsBeforeCommit(t *testing.T) {
+	for _, operation := range []string{"start", "restart"} {
+		t.Run(operation, func(t *testing.T) {
+			fixture := newStagedModuleConfinementFixture(t, true)
+			fixture.svc.moduleAuthorizer = profileAuthorizer{allow: true}
+			if err := fixture.store.DB().Delete(&storage.Module{}, "id = ?", fixture.mod.ID).Error; err != nil {
+				t.Fatalf("delete module: %v", err)
+			}
+			var err error
+			if operation == "start" {
+				_, err = fixture.svc.StartServer(context.Background(), connect.NewRequest(&v1.StartServerRequest{Id: fixture.server.ID}))
+			} else {
+				_, err = fixture.svc.RestartServer(context.Background(), connect.NewRequest(&v1.RestartServerRequest{Id: fixture.server.ID}))
+			}
+			if got := connect.CodeOf(err); got != connect.CodeNotFound {
+				t.Fatalf("%s code = %v, want the preflight's not_found (%v)", operation, got, err)
+			}
+			if got := fixture.containerCalls.Load(); got != 0 {
+				t.Fatalf("preflight refusal performed %d container API calls", got)
+			}
+			rows, listErr := fixture.store.ListStagedContent(context.Background(), fixture.server.ID)
+			if listErr != nil {
+				t.Fatalf("ListStagedContent: %v", listErr)
+			}
+			if len(rows) != 1 {
+				t.Fatalf("preflight refusal left %d staged rows, want the original 1", len(rows))
+			}
+		})
+	}
 }
 
 // StartServer and RestartServer publish a staged module change through the

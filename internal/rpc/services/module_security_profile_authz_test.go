@@ -7,6 +7,7 @@ package services
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -23,6 +24,7 @@ import (
 	"github.com/athNdev/carbon-panel/internal/rbac"
 	"github.com/athNdev/carbon-panel/pkg/logger"
 	v1 "github.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1"
+	"github.com/stretchr/testify/require"
 )
 
 type profileAuthorizer struct {
@@ -404,6 +406,107 @@ func TestRestartModuleHardenedProfileNeedsNoElevation(t *testing.T) {
 	if persisted.ContainerID != "" {
 		t.Fatalf("hardened restart did not clear the stale container ID: %q", persisted.ContainerID)
 	}
+}
+
+// The update gate covers every host-extension edit, not just the ones that
+// recreate the container. Fields that leave the container alone (name, config,
+// AutoStart, FollowServerLifecycle, Detached) still feed the background
+// restore/auto-start paths, so a lower-privilege caller must not be able to set
+// them on a host-extension module. This is deliberately broader than
+// needsRecreate and fails closed.
+func TestUpdateModuleNonRecreateHostExtensionRequiresElevatedPermission(t *testing.T) {
+	user := auth.WithUser(context.Background(), &auth.AuthenticatedUser{
+		ID: "u-1", Username: "user", Roles: []string{"operator"},
+	})
+	cases := []struct {
+		name   string
+		apply  func(*v1.UpdateModuleRequest)
+		verify func(*testing.T, *storage.Store, *storage.Module)
+	}{
+		{
+			name:  "name",
+			apply: func(req *v1.UpdateModuleRequest) { req.Name = strPtr("renamed") },
+			verify: func(t *testing.T, store *storage.Store, mod *storage.Module) {
+				live, err := store.GetModule(context.Background(), mod.ID)
+				require.NoError(t, err)
+				require.Equal(t, "renamed", live.Name)
+			},
+		},
+		{
+			name:  "auto start",
+			apply: func(req *v1.UpdateModuleRequest) { req.AutoStart = boolPtr(true) },
+			verify: func(t *testing.T, store *storage.Store, mod *storage.Module) {
+				live, err := store.GetModule(context.Background(), mod.ID)
+				require.NoError(t, err)
+				require.True(t, live.AutoStart)
+			},
+		},
+		{
+			name:  "staged config",
+			apply: func(req *v1.UpdateModuleRequest) { req.Config = strPtr("staged"); req.Stage = true },
+			verify: func(t *testing.T, store *storage.Store, mod *storage.Module) {
+				rows, err := store.ListStagedContent(context.Background(), mod.ServerID)
+				require.NoError(t, err)
+				require.Len(t, rows, 1)
+				live, err := store.GetModule(context.Background(), mod.ID)
+				require.NoError(t, err)
+				require.NotEqual(t, "staged", live.Config)
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name+"/denied", func(t *testing.T) {
+			ctx := context.Background()
+			store, manager, serverID, templateID := profileFixture(t, ctx, hostExtensionMetadata())
+			mod := &storage.Module{
+				ID: "non-recreate-module", Name: "extension", ServerID: serverID, TemplateID: templateID,
+				NodeID: "node", Status: storage.ModuleStatusRunning, Config: "old",
+			}
+			require.NoError(t, store.CreateModule(ctx, mod))
+			before, getErr := store.GetModule(ctx, mod.ID)
+			require.NoError(t, getErr)
+			svc := &ModuleService{store: store, moduleManager: manager, enforcer: profileAuthorizer{allow: false}, log: logger.New()}
+			req := &v1.UpdateModuleRequest{Id: mod.ID}
+			tc.apply(req)
+
+			_, err := svc.UpdateModule(user, connect.NewRequest(req))
+			require.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err), "UpdateModule must gate non-recreate edits (%v)", err)
+			live, getErr := store.GetModule(ctx, mod.ID)
+			require.NoError(t, getErr)
+			require.Equal(t, moduleSnapshot(before), moduleSnapshot(live), "denied update mutated the live module")
+			batch, batchErr := store.OpenUpdateBatch(ctx, serverID)
+			require.NoError(t, batchErr)
+			require.Nil(t, batch, "denied update staged a batch")
+		})
+
+		t.Run(tc.name+"/granted", func(t *testing.T) {
+			ctx := context.Background()
+			store, manager, serverID, templateID := profileFixture(t, ctx, hostExtensionMetadata())
+			mod := &storage.Module{
+				ID: "non-recreate-module", Name: "extension", ServerID: serverID, TemplateID: templateID,
+				NodeID: "node", Status: storage.ModuleStatusRunning, Config: "old",
+			}
+			require.NoError(t, store.CreateModule(ctx, mod))
+			svc := &ModuleService{store: store, moduleManager: manager, enforcer: profileAuthorizer{allow: true}, log: logger.New()}
+			req := &v1.UpdateModuleRequest{Id: mod.ID}
+			tc.apply(req)
+
+			_, err := svc.UpdateModule(user, connect.NewRequest(req))
+			require.NoError(t, err)
+			tc.verify(t, store, mod)
+		})
+	}
+}
+
+// moduleSnapshot renders the mutable module fields a denied update must leave
+// alone.
+func moduleSnapshot(mod *storage.Module) string {
+	return strings.Join([]string{
+		mod.Name, mod.Config, mod.EnvOverrides, mod.VolumeOverrides,
+		string(mod.Status), mod.ContainerID,
+		fmt.Sprint(mod.Memory, mod.AutoStart, mod.FollowServerLifecycle, mod.Detached),
+	}, "|")
 }
 
 func profileUpdateCases(ctx context.Context) []struct {

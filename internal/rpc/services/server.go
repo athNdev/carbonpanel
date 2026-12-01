@@ -149,10 +149,19 @@ func (s *ServerService) recreateStagedModule(ctx context.Context, moduleID strin
 	}
 	// A staged change is applied from the same request that starts or restarts
 	// the server, so the named-profile decision must match the module service.
-	if err := requireStoredModuleConfinement(ctx, s.store, s.moduleAuthorizer, moduleID); err != nil {
+	if err := s.checkStagedModuleConfinement(ctx, moduleID); err != nil {
 		return err
 	}
 	return s.moduleManager.RecreateModule(ctx, moduleID)
+}
+
+// checkStagedModuleConfinement is the preflight form of recreateStagedModule:
+// it resolves the stored module and template and demands the named-profile
+// grant without touching a container. StartServer and RestartServer run it
+// across the batch before CommitNextRestartFiles mutates any live row or file,
+// so a denial never depends on an undo running after that mutation.
+func (s *ServerService) checkStagedModuleConfinement(ctx context.Context, moduleID string) error {
+	return requireStoredModuleConfinement(ctx, s.store, s.moduleAuthorizer, moduleID)
 }
 
 // stagedContentError preserves an authorization refusal raised by the staged
@@ -2512,7 +2521,13 @@ func (s *ServerService) StartServer(ctx context.Context, req *connect.Request[v1
 	}
 
 	// Apply staged configs on restart/start (STAGED-CONFIG). Content waiting
-	// for a clock time or an idle window stays staged.
+	// for a clock time or an idle window stays staged. Re-authorize every
+	// staged container recreate before the commit writes live files or module
+	// rows: the commit path can only undo after mutating.
+	if err := staging.PreflightStagedModules(ctx, s.store, server, s.checkStagedModuleConfinement, s.storageResolver); err != nil {
+		s.log.Error("Refused staged content on start for server %s: %v", server.ID, err)
+		return nil, stagedContentError(err)
+	}
 	undoFiles, fileErr := staging.CommitNextRestartFiles(ctx, s.store, server, s.recreateStagedModule, s.storageResolver)
 	if fileErr != nil {
 		s.log.Error("Failed to apply staged content on start for server %s: %v", server.ID, fileErr)
@@ -2949,7 +2964,13 @@ func (s *ServerService) RestartServer(ctx context.Context, req *connect.Request[
 	}
 
 	// Apply any staged config changes marked for restart. A future time or idle
-	// window is not published by this restart.
+	// window is not published by this restart. Re-authorize every staged
+	// container recreate before the commit writes live files or module rows;
+	// the commit path can only undo after mutating.
+	if err := staging.PreflightStagedModules(ctx, s.store, server, s.checkStagedModuleConfinement, s.storageResolver); err != nil {
+		s.log.Error("Refused staged content on restart for server %s: %v", server.ID, err)
+		return nil, stagedContentError(err)
+	}
 	undoFiles, fileErr := staging.CommitNextRestartFiles(ctx, s.store, server, s.recreateStagedModule, s.storageResolver)
 	if fileErr != nil {
 		s.log.Error("Failed to apply staged content on restart for server %s: %v", server.ID, fileErr)
