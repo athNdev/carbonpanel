@@ -10,6 +10,7 @@ package db
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
@@ -1627,17 +1628,37 @@ func matchingTaskSchedule(tx *gorm.DB, task *ScheduledTask) *gorm.DB {
 		Where("COALESCE(interval_secs, 0) = ? AND run_at IS ?", task.IntervalSecs, task.RunAt)
 }
 
+// matchingTaskDefinition fences every mutable policy-definition column written
+// by UpdateModUpdatePolicy, so the definition cannot be restored from a stale
+// snapshot when a concurrent edit changed any of them. Event triggers are JSON
+// text; a legacy NULL matches the serialized nil slice.
+func matchingTaskDefinition(tx *gorm.DB, task *ScheduledTask) *gorm.DB {
+	eventTriggers := "null"
+	if encoded, err := json.Marshal(task.EventTriggers); err == nil {
+		eventTriggers = string(encoded)
+	}
+	return tx.
+		Where("server_id = ? AND name = ?", task.ServerID, task.Name).
+		Where("COALESCE(description, '') = ?", task.Description).
+		Where("COALESCE(event_triggers, 'null') = ?", eventTriggers).
+		Where("COALESCE(timeout, 0) = ? AND COALESCE(retry_count, 0) = ? AND COALESCE(retry_delay, 0) = ?", task.Timeout, task.RetryCount, task.RetryDelay).
+		Where("COALESCE(require_online, 0) = ? AND COALESCE(failure_notify, 0) = ?", task.RequireOnline, task.FailureNotify).
+		Where("parent_task_id IS ?", task.ParentTaskID).
+		Where("COALESCE(step_order, 0) = ? AND COALESCE(time_offset_secs, 0) = ? AND COALESCE(continue_on_failure, 0) = ?", task.StepOrder, task.TimeOffsetSecs, task.ContinueOnFailure)
+}
+
 // UpdateModUpdatePolicy saves a task definition only while the observed
-// schedule, status and policy config hold. The config fence keeps a
-// policy-only edit submitted from a stale snapshot from overwriting a newer
-// definition. Policy-only changes preserve scheduler deadlines.
+// schedule, status and full policy definition hold. The definition fence keeps
+// a policy edit submitted from a stale snapshot from overwriting a newer one,
+// including non-config fields such as retry_delay. Policy-only changes preserve
+// scheduler deadlines.
 func (s *Store) UpdateModUpdatePolicy(ctx context.Context, previous, task *ScheduledTask, scheduleChanged bool) (bool, error) {
 	omit := []string{"ID", "Status", "CreatedAt", "LastRun"}
 	if !scheduleChanged {
 		omit = append(omit, "NextRun")
 	}
-	result := matchingTaskSchedule(s.db.WithContext(ctx).Model(task), previous).
-		Where("COALESCE(config, '') = ?", previous.Config).
+	result := matchingTaskDefinition(matchingTaskSchedule(s.db.WithContext(ctx).Model(task), previous).
+		Where("COALESCE(config, '') = ?", previous.Config), previous).
 		Select("*").Omit(omit...).Updates(task)
 	return result.RowsAffected != 0, result.Error
 }

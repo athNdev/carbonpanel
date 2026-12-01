@@ -33,8 +33,9 @@ already owns the server journal is retryable `Aborted`, not an internal error.
 - A provider lookup failure is `unavailable` with `Provider lookup failed: Try
   again later.`; diagnostics stay server-side and the prefix keeps apply/policy transient.
 - Mod-update dispatch requires the observed deadline, schedule, status and
-  policy revision. A definition write also fences the observed policy config,
-  so a policy-only edit from a stale snapshot cannot overwrite a newer one;
+  policy revision. A definition write fences the observed policy definition,
+  including config and non-config columns such as `retry_delay`, so a
+  policy-only edit from a stale snapshot cannot overwrite a newer one;
   scheduler-owned `NextRun`/`LastRun`/status stay out of that write. A due
   one-shot, cron or interval claim records its execution in the same guarded
   write as the slot; startup recovery closes an interrupted claim and an insert
