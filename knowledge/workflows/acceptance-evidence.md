@@ -21,7 +21,10 @@ sources:
 
 1. The native team-managed workflow in OSS is the blocking boundary. Do not
    bypass the Done condition group (most recent status In Review, Administrator
-   role) or the Completion Evidence validator. Reopening and non-Done
+   role) or the Completion Evidence validator. The description must end with the
+   durable http(s) URL directly after a `Completion Evidence:` marker, on the same
+   line or a following line; any text after the URL is refused, and earlier
+   bulleted URLs are not sufficient on their own. Reopening and non-Done
    transitions stay unrestricted.
 2. Before proposing a Done candidate, add it to the acceptance-evidence contract
    with PR, exact merge SHA, CI run id and public/live evidence as its surface
@@ -45,8 +48,9 @@ sources:
 - OSS has one human actor, so the native role condition does not prove
   author/reviewer independence. Do not claim separation until a distinct reviewer
   actor exists.
-- The evidence validator checks that a `Completion Evidence:` URL was supplied,
-  not that it is truthful or fresh. The repository verifier and drift audit cover
+- The evidence validator checks only that the description ends with a durable
+  http(s) URL directly after a `Completion Evidence:` marker; it does not check
+  that the URL is truthful or fresh. The repository verifier and drift audit cover
   SHA, CI, deploy and live linkage.
 - Public documentation delivery (OSS-409 deploy run 44522728666) is already
   independently verified; do not re-litigate it or gate it again.

@@ -31,12 +31,18 @@ The native condition group uses `operation: ALL` with:
   (`10009`) may move an item to Done.
 
 The validator is `system:validate-field-value` with
-`ruleType=fieldMatchesRegularExpression` on `description`, requiring a
-`Completion Evidence:` section containing a durable http(s) URL. A dedicated
-custom field was attempted but the field API rejected creation, so the structured
-Description section is the interim evidence reference. Reopening and every
-non-Done transition are unchanged. Updates are version-checked and validated
-before publication; only the project-scoped workflow is modified.
+`ruleType=fieldMatchesRegularExpression` on `description`. The description must
+end with a durable http(s) URL that immediately follows a `Completion Evidence:`
+marker, on the same line or a following line (blank lines are allowed); only
+trailing whitespace may follow the URL. Text after the URL is refused, and a
+`## Completion Evidence` heading followed only by bulleted URLs is refused, so
+earlier URL bullets are not sufficient by themselves. For example,
+`Completion Evidence: https://example.com/evidence` is accepted, while
+`Completion Evidence: https://example.com/evidence — see notes` is refused. A
+dedicated custom field was attempted but the field API rejected creation, so the
+structured Description section is the interim evidence reference. Reopening and
+every non-Done transition are unchanged. Updates are version-checked and
+validated before publication; only the project-scoped workflow is modified.
 
 `docs/acceptance/oss-acceptance-evidence.json` is the machine-readable contract.
 Each Done candidate names a PR and merge SHA, exact CI run id and, for public or
