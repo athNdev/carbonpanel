@@ -5,7 +5,7 @@ License, v. 2.0. If a copy of the MPL was not distributed with this
 file, You can obtain one at https://mozilla.org/MPL/2.0/.
 -->
 
-# ADR 0058 - Batch-bound publication record for staged next-restart updates
+# ADR 0059 - Batch-bound publication record for staged next-restart updates
 
 Status: Accepted (2026-11-27). Governs the next-restart staged-publication
 recovery seam. Timed/idle `ApplyBatch` remains on the separate path described in

@@ -9,7 +9,7 @@ sources:
   - title: Parent concept
     resource: staged-updates.md
   - title: Publication phase record decision
-    resource: ../../docs/adr/0058-staged-publication-phase-record.md
+    resource: ../../docs/adr/0059-staged-publication-phase-record.md
 verified: { by: agent:opencode, at: 2026-11-28 }
 ---
 # Rule

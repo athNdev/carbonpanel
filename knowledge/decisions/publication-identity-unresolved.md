@@ -14,7 +14,7 @@ sources:
   - title: Publication invariant
     resource: ../invariants/staged-updates-publication.md
   - title: Publication phase record ADR
-    resource: ../../docs/adr/0058-staged-publication-phase-record.md
+    resource: ../../docs/adr/0059-staged-publication-phase-record.md
 ---
 
 # Choice
