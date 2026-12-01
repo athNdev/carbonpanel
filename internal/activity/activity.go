@@ -63,6 +63,13 @@ const (
 	// event per operation.
 	EventWorldBind   = "world.bind"
 	EventWorldUnbind = "world.unbind"
+
+	// EventModuleHostExtensionProvisionDenied records a refused background
+	// provision/recreate of a module with the named host-extension profile.
+	// Properties carry module, template, server and a stable reason; the
+	// actor is intentionally empty because system paths never impersonate a
+	// user.
+	EventModuleHostExtensionProvisionDenied = "module.host_extension.provision_denied"
 )
 
 // Entry is a single audit record.

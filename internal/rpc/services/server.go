@@ -152,6 +152,11 @@ func (s *ServerService) recreateStagedModule(ctx context.Context, moduleID strin
 	if err := s.checkStagedModuleConfinement(ctx, moduleID); err != nil {
 		return err
 	}
+	// This callback only runs from a user StartServer/RestartServer request
+	// after the preflight grant above. The manager may therefore provision the
+	// module even if its persisted marker is stale; background restart paths
+	// never set this context grant and must present a valid marker.
+	ctx = module.WithHostExtensionProvisioningGrant(ctx)
 	return s.moduleManager.RecreateModule(ctx, moduleID)
 }
 
