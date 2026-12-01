@@ -687,6 +687,200 @@ func TestNotEmptyBoundRange(t *testing.T) {
 	}
 }
 
+// TestAdminAuditInventoryRejectsNotEmptyAsEvidence keeps a standalone
+// NotEmpty/NotNil assertion non-evidence: it proves presence, not that a row
+// was read. Removing isNonEmptyAssertionCall handling would make it fall back
+// to content evidence, so this fixture isolates that path.
+func TestAdminAuditInventoryRejectsNotEmptyAsEvidence(t *testing.T) {
+	root := newAuditInventoryFixture(t)
+	writeAuditFixtureFile(t, root, "internal/rpc/services/notempty_alone_test.go", `package services
+
+func TestNotEmptyAlone(t *testing.T) {
+	rows := adminAuditRows(t)
+	require.NotEmpty(t, rows)
+}
+`)
+	row := auditInventoryRow(
+		"`alpha.one`",
+		"none",
+		"`internal/rpc/services/notempty_alone_test.go:TestNotEmptyAlone`",
+		"Covered",
+	)
+	requireAuditProblem(t, auditProblems(t, root, row), `test "TestNotEmptyAlone" does not assert an activity row`)
+}
+
+// TestAdminAuditInventoryRejectsInvertedPresenceBound rejects guards that run
+// their body when the rows are present. `if len(rows) > 0 { t.Fatal }` and
+// `if rows != nil { t.Fatal }` fail on non-empty input, so they say nothing
+// about the empty case and cannot bound the range that follows.
+func TestAdminAuditInventoryRejectsInvertedPresenceBound(t *testing.T) {
+	cases := []struct {
+		name string
+		cond string
+	}{
+		{"len_greater_than_zero", "len(rows) > 0"},
+		{"len_not_equal_zero", "len(rows) != 0"},
+		{"len_at_least_one", "len(rows) >= 1"},
+		{"rows_not_nil", "rows != nil"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			root := newAuditInventoryFixture(t)
+			path := "internal/rpc/services/inverted_" + tc.name + "_test.go"
+			writeAuditFixtureFile(t, root, path, `package services
+
+func TestInvertedPresenceBound(t *testing.T) {
+	rows := adminAuditRows(t)
+	if `+tc.cond+` {
+		t.Fatal("rows must be absent")
+	}
+	for _, r := range rows {
+		if r.Event != "alpha.one" {
+			t.Fatalf("event = %q, want alpha.one", r.Event)
+		}
+	}
+}
+`)
+			row := auditInventoryRow(
+				"`alpha.one`",
+				"none",
+				"`"+path+":TestInvertedPresenceBound`",
+				"Covered",
+			)
+			requireAuditProblem(t, auditProblems(t, root, row), `test "TestInvertedPresenceBound" does not assert an activity row`)
+		})
+	}
+}
+
+// TestAdminAuditInventoryRejectsCompoundPresenceGuard keeps compound presence
+// conditions fail-closed: `rows == nil || len(rows) == 0` and
+// `rows != nil && len(rows) > 0` check presence only, so they neither bound the
+// range nor read a row.
+func TestAdminAuditInventoryRejectsCompoundPresenceGuard(t *testing.T) {
+	cases := []struct {
+		name string
+		cond string
+	}{
+		{"empty_or", "rows == nil || len(rows) == 0"},
+		{"present_and", "rows != nil && len(rows) > 0"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			root := newAuditInventoryFixture(t)
+			path := "internal/rpc/services/compound_" + tc.name + "_test.go"
+			writeAuditFixtureFile(t, root, path, `package services
+
+func TestCompoundPresenceGuard(t *testing.T) {
+	rows := adminAuditRows(t)
+	if `+tc.cond+` {
+		t.Fatal("expected activity rows")
+	}
+	for _, r := range rows {
+		if r.Event != "alpha.one" {
+			t.Fatalf("event = %q, want alpha.one", r.Event)
+		}
+	}
+}
+`)
+			row := auditInventoryRow(
+				"`alpha.one`",
+				"none",
+				"`"+path+":TestCompoundPresenceGuard`",
+				"Covered",
+			)
+			requireAuditProblem(t, auditProblems(t, root, row), `test "TestCompoundPresenceGuard" does not assert an activity row`)
+		})
+	}
+}
+
+// TestAdminAuditInventoryRejectsHelperPresenceGuard keeps a helper-form
+// presence check fail-closed: `isEmpty(rows)` passes the slice to a helper, so
+// it is a presence check, not row-content evidence and not a bound.
+func TestAdminAuditInventoryRejectsHelperPresenceGuard(t *testing.T) {
+	root := newAuditInventoryFixture(t)
+	writeAuditFixtureFile(t, root, "internal/rpc/services/helper_presence_test.go", `package services
+
+func TestHelperPresenceGuard(t *testing.T) {
+	rows := adminAuditRows(t)
+	if isEmpty(rows) {
+		t.Fatal("expected activity rows")
+	}
+	for _, r := range rows {
+		if r.Event != "alpha.one" {
+			t.Fatalf("event = %q, want alpha.one", r.Event)
+		}
+	}
+}
+`)
+	row := auditInventoryRow(
+		"`alpha.one`",
+		"none",
+		"`internal/rpc/services/helper_presence_test.go:TestHelperPresenceGuard`",
+		"Covered",
+	)
+	requireAuditProblem(t, auditProblems(t, root, row), `test "TestHelperPresenceGuard" does not assert an activity row`)
+}
+
+// TestAdminAuditInventoryRejectsNestedPresenceGuard keeps a guard nested in
+// another conditional fail-closed: the outer condition may be false, so the
+// inner non-empty guard need not run and cannot bound the range.
+func TestAdminAuditInventoryRejectsNestedPresenceGuard(t *testing.T) {
+	root := newAuditInventoryFixture(t)
+	writeAuditFixtureFile(t, root, "internal/rpc/services/nested_presence_test.go", `package services
+
+func TestNestedPresenceGuard(t *testing.T) {
+	rows := adminAuditRows(t)
+	if testing.Short() {
+		if len(rows) == 0 {
+			t.Fatal("expected activity rows")
+		}
+	}
+	for _, r := range rows {
+		if r.Event != "alpha.one" {
+			t.Fatalf("event = %q, want alpha.one", r.Event)
+		}
+	}
+}
+`)
+	row := auditInventoryRow(
+		"`alpha.one`",
+		"none",
+		"`internal/rpc/services/nested_presence_test.go:TestNestedPresenceGuard`",
+		"Covered",
+	)
+	requireAuditProblem(t, auditProblems(t, root, row), `test "TestNestedPresenceGuard" does not assert an activity row`)
+}
+
+// TestAdminAuditInventoryRejectsAssertionLibraryNilGuardBody rejects a nil
+// guard whose body only calls the assertion library: `assert.Error(t, err)`
+// can pass and never reads the guarded rows, so it is not condition-tied
+// evidence and cannot bound the range.
+func TestAdminAuditInventoryRejectsAssertionLibraryNilGuardBody(t *testing.T) {
+	root := newAuditInventoryFixture(t)
+	writeAuditFixtureFile(t, root, "internal/rpc/services/guard_assert_error_test.go", `package services
+
+func TestAssertionLibraryNilGuardBody(t *testing.T) {
+	rows := adminAuditRows(t)
+	var err error
+	if rows == nil {
+		assert.Error(t, err)
+	}
+	for _, r := range rows {
+		if r.Event != "alpha.one" {
+			t.Fatalf("event = %q, want alpha.one", r.Event)
+		}
+	}
+}
+`)
+	row := auditInventoryRow(
+		"`alpha.one`",
+		"none",
+		"`internal/rpc/services/guard_assert_error_test.go:TestAssertionLibraryNilGuardBody`",
+		"Covered",
+	)
+	requireAuditProblem(t, auditProblems(t, root, row), `test "TestAssertionLibraryNilGuardBody" does not assert an activity row`)
+}
+
 // TestAdminAuditInventoryRejectsUnrelatedGuardBodyAssertion rejects a guard
 // whose body asserts an unrelated value; the condition would otherwise be
 // treated as reading the rows.

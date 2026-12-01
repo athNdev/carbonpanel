@@ -46,15 +46,15 @@ Read-only/list RPCs, bootstrap, upload transport and per-user preferences get no
 per-call rows. Deferred classes (config, backups, tasks, modules, proxy, catalog,
 world lifecycle, files, node credentials) are explicit gaps pending policy review.
 
-`internal/docscheck` checks the inventory: cited entry points and write sites
-resolve to declared symbols, event literals are declared by constants
-(including implicit const values), and a covering test asserts a stored row.
-Naming a query, discarding it, asserting an unrelated row or only an error, or
-guarding a skip is not coverage; the assertion must read rows from an
-`if`/`switch`/type-switch condition or a range-loop body, and a guard body that
-only asserts an unrelated value (`if rows == nil { assert.NoError(t, err) }`)
-is not evidence. A range-loop body also needs the rows proven non-empty or
-non-nil by a nil check, `len(rows)` against zero or one, or
-`NotEmpty`/`NotNil`; that bound must fail the test. Exact counts such as
-`len(rows) != 1` remain content assertions, and an **Added** row must name a
-declared event, a write site referencing it, and a test asserting the row.
+`internal/docscheck` checks the inventory: cited entry points and write sites resolve to
+declared symbols, event literals are declared by constants (including implicit const values),
+and a covering test asserts a stored row. Naming a query, discarding it, asserting an
+unrelated value or only an error, or guarding a skip is not coverage; assertions must read
+rows from an `if`/`switch`/type-switch condition or range body. A range body needs rows
+proven non-empty by an in-scope presence check resolving to the empty case (`rows == nil`,
+`len(rows) == 0`/`< 1`/`<= 0`, `NotEmpty`/`NotNil`) whose body fails via the test handle or
+`require` fail family. `NotEmpty`/`NotNil` are shape-matched, not placement-proven, so keep
+them around the range; emptiness-only bodies (`require.Nil`/`require.Empty`/`assert.Len(_, 0)`)
+are a known weak accept. Inverted checks, ordinary guards nested in another conditional or
+loop, compound/helper checks and `assert.Error`/`fmt.Errorf` bodies do not count; indexing a
+row or an exact count is evidence, and an **Added** row must name an event, its write site and test.
