@@ -7,11 +7,11 @@ owners: [oss-runtime]
 code_refs:
   - internal/docker/module.go
   - internal/rpc/services/module.go
+  - internal/module/host_extension_approval.go
 sources:
   - title: Contributor guide
     resource: ../../AGENTS.md
 ---
-
 # Choice
 
 `applyModuleConfinement` sets `Privileged=false`, `CapDrop ALL`,
@@ -27,34 +27,34 @@ enforcer or a denied decision. The same gate guards CreateModule, StartModule
 and RestartModule (including stale-container recreate), RecreateModule,
 UpdateModule and the staged StartServer/RestartServer recreate.
 
-UpdateModule gates every host-extension edit, not only recreate-triggering ones:
-non-recreate fields (`AutoStart`, `FollowServerLifecycle`, `Detached`,
-`InitCommand`) feed the still-ungated background auto-start paths, so a narrower
-gate would reopen provisioning.
+UpdateModule gates every host-extension edit, not only recreating ones: the
+non-recreate fields feed background auto-start, so a narrower gate would reopen
+provisioning. `UpdateModuleTemplate` requires the same grant when an edit
+introduces the profile, changes it either direction, or changes a digest-relevant
+field on a host-extension template; name/description and baseline-only edits need
+only `module_templates/update`, and refusal precedes the write.
 
-Template updates use the same seam: `UpdateModuleTemplate` resolves stored and
-proposed profiles and requires `servers/manage_docker_privileged` when the
-profile changes either direction or a digest-relevant field (template id,
-profile, `DockerImage`, `security_cap_add`, `security_writable_root`, policy
-version) changes on a host-extension template. Name/description and baseline-only
-edits need only `module_templates/update`; refusal precedes the write.
+StartServer/RestartServer preflight staged recreates before
+`CommitNextRestartFiles` writes live files or module rows via
+`staging.PreflightStagedModules`, so a denial never depends on the undo.
 
-StartServer/RestartServer decide the staged recreate before
-`CommitNextRestartFiles` writes live files or module rows:
-`staging.PreflightStagedModules` runs the same check for every module with
-`NeedsRecreate`, so a denial never depends on the post-mutation undo. Background
-dependency/reconcile provisioning still lacks a caller check (OSS-369).
+Background dependency/reconcile provisioning is closed by OSS-478: a
+host-extension module may be provisioned or recreated from a system path only
+when a persisted marker (scope `host_extension_provision`, template id, profile
+digest, approving actor, timestamp) matches the current template/profile.
+Missing, stale or malformed markers fail closed, write a
+`module.host_extension.provision_denied` activity row with module/template/
+server/reason, and create nothing; staged rows stay recoverable. A user grant
+never travels into a background path.
 
 # Alternatives
 
-Leaving sidecars at `Privileged=false` alone lets a template inherit a weaker
-isolation boundary than its game server. Silently auto-enabling privileged mode
-hides the exception; an arbitrary metadata-driven HostConfig merge would turn a
-UI/template edit into a host privilege grant without a permission check.
+Leaving sidecars at `Privileged=false` alone inherits a weaker boundary than the
+game server. A metadata-driven HostConfig merge would turn a template edit into a
+host privilege grant without a permission check.
 
 # Consequence
 
 Effective-config tests must assert the resolved HostConfig after defaults and
 overrides. New named profiles need an allowlist entry and the same RPC gate;
-unknown names fall back to hardened. This is an in-process permission decision,
-not a cross-process Docker daemon guarantee; the daemon still owns enforcement.
+unknown names fall back to hardened. This is in-process; the daemon enforces it.

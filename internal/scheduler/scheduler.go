@@ -31,6 +31,7 @@ import (
 	"github.com/athNdev/carbon-panel/internal/docker"
 	"github.com/athNdev/carbon-panel/internal/events"
 	"github.com/athNdev/carbon-panel/internal/metrics"
+	"github.com/athNdev/carbon-panel/internal/module"
 	"github.com/athNdev/carbon-panel/internal/nodestorage"
 	"github.com/athNdev/carbon-panel/internal/serverruntime"
 	"github.com/athNdev/carbon-panel/internal/snapshot"
@@ -1084,7 +1085,19 @@ func recreateForPendingStagedConfig(ctx context.Context, store stagedLifecycleSt
 	undoFiles := func() {}
 	contentReady := false
 	if concrete, ok := store.(*storage.Store); ok {
-		undo, fileErr := staging.CommitNextRestartFiles(ctx, concrete, server, recreateModule, resolver)
+		recreate := recreateModule
+		if recreate != nil {
+			recreate = func(ctx context.Context, moduleID string) error {
+				// Scheduled restart/deep-sleep has no user identity. A host-
+				// extension module may only be recreated when its persisted
+				// marker still matches the current template/profile.
+				if err := module.EnforceHostExtensionProvisioning(ctx, concrete, moduleID, log); err != nil {
+					return err
+				}
+				return recreateModule(ctx, moduleID)
+			}
+		}
+		undo, fileErr := staging.CommitNextRestartFiles(ctx, concrete, server, recreate, resolver)
 		if fileErr != nil {
 			return true, fmt.Errorf("failed to apply staged content: %w", fileErr)
 		}
