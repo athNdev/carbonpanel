@@ -80,7 +80,7 @@ func TestSetSubuserRecordsAuditRow(t *testing.T) {
 		t.Fatalf("SetSubuser: %v", err)
 	}
 
-	rows := f.rows(t, activity.EventSubuserSet)
+	rows := adminAuditRows(t, f.store, activity.EventSubuserSet)
 	if len(rows) != 1 {
 		t.Fatalf("subuser.set rows = %d, want 1", len(rows))
 	}
@@ -122,7 +122,7 @@ func TestRemoveSubuserRecordsAuditRow(t *testing.T) {
 		t.Fatalf("RemoveSubuser: %v", err)
 	}
 
-	rows := f.rows(t, activity.EventSubuserRemove)
+	rows := adminAuditRows(t, f.store, activity.EventSubuserRemove)
 	if len(rows) != 1 {
 		t.Fatalf("subuser.remove rows = %d, want 1", len(rows))
 	}
