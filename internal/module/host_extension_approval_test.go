@@ -202,6 +202,36 @@ func TestMigrateHostExtensionApprovalsLeavesExistingMarkerAndFailsClosedOnMissin
 	require.Empty(t, got.HostExtensionApproval, "unresolved profile must fail closed")
 }
 
+// The preflight form audits the same denial but leaves the module row alone,
+// so a staged batch can be refused before any live mutation. The enforcing
+// form keeps its existing "leave the module stopped" behavior.
+func TestCheckHostExtensionProvisioningIsReadOnlyAndAudits(t *testing.T) {
+	ctx := context.Background()
+	store := setupTestStore(t)
+	t.Cleanup(func() { _ = store.Close() })
+	require.NoError(t, store.CreateServer(ctx, &storage.Server{ID: "srv", Name: "server", NodeID: "local", Status: storage.StatusStopped}))
+	require.NoError(t, store.CreateModuleTemplate(ctx, hostExtensionTemplate("host-tmpl")))
+	require.NoError(t, store.CreateModule(ctx, &storage.Module{
+		ID: "host-preflight", Name: "extension", ServerID: "srv", TemplateID: "host-tmpl",
+		NodeID: "local", ContainerID: "live", Status: storage.ModuleStatusRunning,
+	}))
+
+	err := CheckHostExtensionProvisioning(ctx, store, "host-preflight", logger.New())
+	require.Error(t, err)
+	require.True(t, IsHostExtensionProvisioningDenied(err))
+	requireAuditDenial(t, store, "host-preflight", HostExtensionDenialApprovalMissing)
+
+	got, getErr := store.GetModule(ctx, "host-preflight")
+	require.NoError(t, getErr)
+	require.Equal(t, storage.ModuleStatusRunning, got.Status, "the read-only preflight must not write the module row")
+
+	err = EnforceHostExtensionProvisioning(ctx, store, "host-preflight", logger.New())
+	require.Error(t, err)
+	got, getErr = store.GetModule(ctx, "host-preflight")
+	require.NoError(t, getErr)
+	require.Equal(t, storage.ModuleStatusStopped, got.Status, "the enforcing gate keeps leaving a denial stopped")
+}
+
 func TestReconcileMissingHostExtensionContainerDeniedWithoutApproval(t *testing.T) {
 	daemon := newModuleDaemon()
 	daemon.setEmpty()

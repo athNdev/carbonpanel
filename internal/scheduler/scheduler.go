@@ -1085,6 +1085,13 @@ func recreateForPendingStagedConfig(ctx context.Context, store stagedLifecycleSt
 	undoFiles := func() {}
 	contentReady := false
 	if concrete, ok := store.(*storage.Store); ok {
+		// Scheduled restart/deep-sleep has no user identity. CommitNextRestartFiles
+		// runs this read-only check on the exact batch content it is about to
+		// commit, before live files or module rows change, so a denial never
+		// depends on the undo path.
+		preflight := func(ctx context.Context, moduleID string) error {
+			return module.CheckHostExtensionProvisioning(ctx, concrete, moduleID, log)
+		}
 		recreate := recreateModule
 		if recreate != nil {
 			recreate = func(ctx context.Context, moduleID string) error {
@@ -1097,7 +1104,7 @@ func recreateForPendingStagedConfig(ctx context.Context, store stagedLifecycleSt
 				return recreateModule(ctx, moduleID)
 			}
 		}
-		undo, fileErr := staging.CommitNextRestartFiles(ctx, concrete, server, recreate, resolver)
+		undo, fileErr := staging.CommitNextRestartFiles(ctx, concrete, server, recreate, preflight, resolver)
 		if fileErr != nil {
 			return true, fmt.Errorf("failed to apply staged content: %w", fileErr)
 		}

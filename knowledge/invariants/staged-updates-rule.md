@@ -5,7 +5,7 @@ description: "A server has one open update batch. Staging adds to that batch. It
 status: stable
 owners: [oss-runtime]
 code_refs: [internal/db/staged_config.go, internal/db/staged_content.go, internal/rpc/services/stage_content.go, internal/staging, internal/rpc/services/update_batch.go, internal/scheduler/scheduler.go, web/carbon-panel/src/lib/components/server-configuration.svelte, web/carbon-panel/src/lib/components/server-tasks.svelte]
-verified: { by: agent:opencode, at: 2026-12-01 }
+verified: { by: agent:opencode, at: 2026-12-02 }
 sources:
   - title: Parent concept
     resource: staged-updates.md
@@ -41,13 +41,14 @@ A running server is saved and restarted once. A frozen server gets a real stop
 and start and is left running. If that publish fails, the previous files and
 config are restored and the batch stays open. Failed publications keep rows
 staged and reconcile rolled-back batch configs; retries only finish bookkeeping.
-A live config field that moved after it was staged stops the publish before
-anything is written. StartServer/RestartServer authorize staged module recreates
-before writing live rows. A background publish or scheduled restart recreates a
-host-extension module only with a matching persisted approval; otherwise it
-refuses, audits the denial and keeps the staged row/batch. File and module-row
-rollback runs detached from the request; staged-row status bookkeeping still
-uses the request context.
+A live config field that moved after staging stops the publish before any write.
+The background publish and scheduled restart decide each staged module recreate
+on the content they commit, before writing live files, config or module rows. A
+host-extension module without a matching persisted approval is refused, audited
+and left staged with its batch open; the decision reads, it does not write.
+StartServer and RestartServer instead require the caller's named-profile grant
+and do not check a persisted marker. Undo runs detached; staged-row status
+bookkeeping uses the request context.
 
 A modpack task can join that batch. The fetched tree is copied into staging and
 the live pack stays as it is until the window, which commits the pack with any
