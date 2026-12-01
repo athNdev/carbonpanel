@@ -20,6 +20,7 @@ import (
 	"github.com/athNdev/carbon-panel/internal/staging"
 	"github.com/athNdev/carbon-panel/pkg/logger"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 func seedSchedulerModule(t *testing.T, store *storage.Store, serverID, moduleID, templateID string, hostExtension bool, marker string) {
@@ -281,6 +282,19 @@ func TestScheduledRestartStagedModuleDeniedWithoutApproval(t *testing.T) {
 	require.NoError(t, err)
 	stageSchedulerFile(t, store, server, "keep.txt", "new")
 
+	// A denial must be decided before the live-mutation step runs. End state
+	// cannot show that: the old write-then-undo ordering also restores the file,
+	// config and module row, so observe the live module-row writes themselves.
+	// CommitNextRestartFiles writes the staged module row before it asks about
+	// the recreate, so any update to the modules table during the call means the
+	// refusal came too late.
+	liveModuleWrites := 0
+	require.NoError(t, store.DB().Callback().Update().Before("gorm:update").Register("test:denial-before-live-module-write", func(tx *gorm.DB) {
+		if tx.Statement.Schema != nil && tx.Statement.Schema.Table == "modules" {
+			liveModuleWrites++
+		}
+	}))
+
 	calls := 0
 	handled, err := recreateForPendingStagedConfig(ctx, store, nil, logger.New(), server, true, true,
 		func(context.Context, string) error {
@@ -291,6 +305,7 @@ func TestScheduledRestartStagedModuleDeniedWithoutApproval(t *testing.T) {
 	require.Error(t, err)
 	require.True(t, module.IsHostExtensionProvisioningDenied(err))
 	require.Zero(t, calls, "scheduled restart must not reach the module recreate callback")
+	require.Zero(t, liveModuleWrites, "a denial must be decided before the staged content commit writes a live module row")
 
 	body, readErr := os.ReadFile(filepath.Join(server.DataPath, "keep.txt"))
 	require.NoError(t, readErr)
@@ -322,7 +337,10 @@ func requireAuditDenial(t *testing.T, store *storage.Store, moduleID string) {
 	t.Helper()
 	var rows []storage.ActivityLog
 	require.NoError(t, store.DB().Where("event = ? AND subject_id = ?", activity.EventModuleHostExtensionProvisionDenied, moduleID).Find(&rows).Error)
-	require.NotEmpty(t, rows, "denial must be written to the activity audit trail")
+	// A refused batch must audit the denial once. A second row would mean the
+	// gate was evaluated again for the same refusal, which a passing end state
+	// alone would not reveal.
+	require.Len(t, rows, 1, "denial must be written to the activity audit trail exactly once")
 	var props map[string]string
 	require.NoError(t, json.Unmarshal([]byte(rows[0].Properties), &props))
 	require.Equal(t, moduleID, props["module_id"])
