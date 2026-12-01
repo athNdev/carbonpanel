@@ -1085,6 +1085,14 @@ func recreateForPendingStagedConfig(ctx context.Context, store stagedLifecycleSt
 	undoFiles := func() {}
 	contentReady := false
 	if concrete, ok := store.(*storage.Store); ok {
+		// Scheduled restart/deep-sleep has no user identity. Decide every staged
+		// module recreate read-only before CommitNextRestartFiles writes live
+		// files or module rows, so a denial never depends on the undo path.
+		if err := staging.PreflightStagedModules(ctx, concrete, server, func(ctx context.Context, moduleID string) error {
+			return module.CheckHostExtensionProvisioning(ctx, concrete, moduleID, log)
+		}, resolver); err != nil {
+			return true, err
+		}
 		recreate := recreateModule
 		if recreate != nil {
 			recreate = func(ctx context.Context, moduleID string) error {
