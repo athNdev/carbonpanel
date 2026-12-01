@@ -56,6 +56,11 @@ func (s *ConfigService) DiscardUpdateBatch(ctx context.Context, req *connect.Req
 	// Mod-update staging holds the same per-server operation while it commits
 	// a window and staged rows. Sharing the ownership prevents a discard from
 	// closing the chosen batch halfway through a staging write.
+	//
+	// OSS-488: a crash after staged bytes are deleted but before the row is
+	// marked discarded can leave the open batch inconsistent, and startup
+	// recovery does not reconcile it. The discard state machine is left
+	// unchanged until that crash-window fixture lands; see OSS-488.
 	err = operation.RunJournaled(ctx, s.store, s.log, server, "discard-update-batch", "", func() error {
 		if req.Msg.GetItemId() == "" {
 			return s.discardWholeBatch(ctx, server)
