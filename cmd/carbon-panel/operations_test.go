@@ -67,6 +67,107 @@ func TestOperationsListAndResolveDoNotRequireDocker(t *testing.T) {
 	}
 }
 
+func TestOperationListProjectsCorrelationWithoutTheDaemonID(t *testing.T) {
+	ctx := context.Background()
+	store, err := storage.NewSQLiteStore(&config.Config{
+		Database: config.DatabaseConfig{
+			Path:        filepath.Join(t.TempDir(), "ops.db"),
+			AutoMigrate: true,
+		},
+		Docker: config.DockerConfig{Host: "unix:///var/run/docker.sock"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+
+	const rawDaemon = "raw-daemon-fingerprint-for-cli"
+	node := &storage.Node{
+		ID: "node-1", Name: "Node 1", Host: "tcp://127.0.0.1:2375",
+		Enabled: true, Status: storage.NodeStatusOnline, DaemonID: rawDaemon,
+	}
+	if err := store.CreateNode(ctx, node); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.BeginServerOperation(ctx, "srv-1", node.ID, "cont-1", "key-1", "start", "digest"); err != nil {
+		t.Fatal(err)
+	}
+
+	var listed bytes.Buffer
+	if err := runOperationsCommand(ctx, store, "list", "", "", "", &listed); err != nil {
+		t.Fatal(err)
+	}
+	out := listed.String()
+	for _, want := range []string{node.ID, "matched", "key-1"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("list = %q, want %q", out, want)
+		}
+	}
+	if strings.Contains(out, rawDaemon) {
+		t.Fatalf("list leaked the raw daemon id: %q", out)
+	}
+}
+
+func TestOperationListRedactsPersistedErrorCredentials(t *testing.T) {
+	ctx := context.Background()
+	store, err := storage.NewSQLiteStore(&config.Config{
+		Database: config.DatabaseConfig{
+			Path:        filepath.Join(t.TempDir(), "ops.db"),
+			AutoMigrate: true,
+		},
+		Docker: config.DockerConfig{Host: "unix:///var/run/docker.sock"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+
+	secretOp, _, err := store.BeginServerOperation(ctx, "srv-secret", "node-1", "cont-1", "key-secret", "start", "digest")
+	if err != nil {
+		t.Fatal(err)
+	}
+	recorded := "dial tcp://user:pass@10.0.0.9:2375?token=abc\n" +
+		"Authorization: Bearer secret-token-value /var/run/docker.sock: connection refused"
+	if err := store.NoteActiveServerOperation(ctx, secretOp.ID, recorded); err != nil {
+		t.Fatal(err)
+	}
+
+	cleanOp, _, err := store.BeginServerOperation(ctx, "srv-clean", "node-1", "cont-2", "key-clean", "stop", "digest")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const cleanDetail = "failed to remove server container abc123 on unix:///var/run/docker.sock: permission denied"
+	if err := store.NoteActiveServerOperation(ctx, cleanOp.ID, cleanDetail); err != nil {
+		t.Fatal(err)
+	}
+
+	var listed bytes.Buffer
+	if err := runOperationsCommand(ctx, store, "list", "", "", "", &listed); err != nil {
+		t.Fatal(err)
+	}
+	out := listed.String()
+
+	for _, secret := range []string{"user:pass", "token=abc", "secret-token-value"} {
+		if strings.Contains(out, secret) {
+			t.Fatalf("list leaked %q: %q", secret, out)
+		}
+	}
+	if !strings.Contains(out, "token=<redacted>") || !strings.Contains(out, "Bearer <redacted>") {
+		t.Fatalf("list did not show redacted credentials: %q", out)
+	}
+	for _, evidence := range []string{"10.0.0.9:2375", "/var/run/docker.sock", "connection refused"} {
+		if !strings.Contains(out, evidence) {
+			t.Fatalf("list dropped evidence %q: %q", evidence, out)
+		}
+	}
+	if !strings.Contains(out, cleanDetail) {
+		t.Fatalf("list changed a clean error: %q", out)
+	}
+	if rows := strings.Count(strings.TrimSuffix(out, "\n"), "\n"); rows != 2 {
+		t.Fatalf("list rows = %d, want header plus one row per operation: %q", rows, out)
+	}
+}
+
 func TestReleasePortKeepsALiveServerAndItsWorld(t *testing.T) {
 	ctx := context.Background()
 	store, err := storage.NewSQLiteStore(&config.Config{

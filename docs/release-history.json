@@ -790,8 +790,8 @@
       "domain": "go-module",
       "publishable": false,
       "release": null,
-      "consumers": "Go proxy v1.0.38 -> ea2f9731; Cloud plan/review docs pin v1.0.38; CHANGELOG link (legacy URL)",
-      "notes": "Remote object fed0ca10... is authoritative; the local checkout tag 68ce7f95... differs for UNKNOWN reasons and is retained, never overwritten. Carbon Cloud cloud-v0.2.0 pins the Go module at v1.0.38."
+      "consumers": "Go proxy v1.0.38 -> ea2f9731; CHANGELOG link (legacy URL)",
+      "notes": "Remote object fed0ca10... is authoritative; the local checkout tag 68ce7f95... differs for UNKNOWN reasons and is retained, never overwritten."
     },
     {
       "name": "v1.0.39",
@@ -805,8 +805,8 @@
       "domain": "go-module",
       "publishable": false,
       "release": null,
-      "consumers": "Go proxy v1.0.39 -> 05844203; Carbon Cloud go.mod pins v1.0.39 with go.sum hashes",
-      "notes": "Annotated tag 0a94e78b... -> 05844203...; Go proxy v1.0.39. Carbon Cloud branch codex/adopt-panel-v1.0.39 pins this version (not current main)."
+      "consumers": "Go proxy v1.0.39 -> 05844203",
+      "notes": "Annotated tag 0a94e78b... -> 05844203...; Go proxy v1.0.39."
     },
     {
       "name": "v1.0.4",
@@ -1336,23 +1336,6 @@
       "linux/arm64"
     ]
   },
-  "downstream_pins": [
-    {
-      "repository": "athNdev/carboncloud",
-      "ref": "main",
-      "module": "v1.0.40"
-    },
-    {
-      "repository": "athNdev/carboncloud",
-      "ref": "codex/adopt-panel-v1.0.39",
-      "module": "v1.0.39"
-    },
-    {
-      "repository": "athNdev/carboncloud",
-      "ref": "cloud-v0.2.0",
-      "module": "v1.0.38"
-    }
-  ],
   "invented_registry_alias": false,
   "unknown_boundaries": [
     "Local refs/tags/v1.0.38 resolves to 68ce7f95... while remote is fed0ca10...; reason UNKNOWN; retain both.",

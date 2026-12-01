@@ -12,6 +12,7 @@ import (
 
 	storage "github.com/athNdev/carbon-panel/internal/db"
 	"github.com/athNdev/carbon-panel/internal/docker"
+	"github.com/athNdev/carbon-panel/internal/module"
 	"github.com/athNdev/carbon-panel/internal/serverruntime"
 	"github.com/athNdev/carbon-panel/internal/staging"
 )
@@ -69,6 +70,12 @@ func (s *Scheduler) publishStagedBatch(ctx context.Context, server *storage.Serv
 	for _, id := range plan.ModuleIDs {
 		if s.recreateModule == nil {
 			return errors.New("module recreate is not configured")
+		}
+		// The sweep has no user identity. A host-extension module may only be
+		// recreated with a persisted marker that matches the current
+		// template/profile; a denial stops this batch before the callback.
+		if err := module.EnforceHostExtensionProvisioning(ctx, s.store, id, s.log); err != nil {
+			return err
 		}
 		if err := s.recreateModule(ctx, id); err != nil {
 			return err
