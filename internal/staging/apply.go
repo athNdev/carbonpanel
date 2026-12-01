@@ -16,6 +16,7 @@ import (
 
 	"github.com/athNdev/carbon-panel/internal/datawrite"
 	storage "github.com/athNdev/carbon-panel/internal/db"
+	"github.com/athNdev/carbon-panel/internal/module"
 	"github.com/athNdev/carbon-panel/internal/nodestorage"
 	"github.com/athNdev/carbon-panel/internal/operation"
 	"github.com/athNdev/carbon-panel/pkg/logger"
@@ -93,7 +94,7 @@ func sweep(ctx context.Context, store *storage.Store, log *logger.Logger, now ti
 		err = applyBatch(ctx, store, log, server, batch, publish, preflight, resolver)
 		if lockHeld(err) {
 			if log != nil {
-				log.Warn("Staged batch %s for server %s waits because a lifecycle lock is held", batch.ID, server.ID)
+				log.Warn("Staged batch %s for server %s waits because a lifecycle or data-path lock is held", batch.ID, server.ID)
 			}
 			continue
 		}
@@ -115,6 +116,11 @@ func ApplyBatch(ctx context.Context, store *storage.Store, log *logger.Logger, s
 }
 
 func applyBatch(ctx context.Context, store *storage.Store, log *logger.Logger, server *storage.Server, batch storage.ServerUpdateBatch, publish Publisher, preflight ModulePreflight, resolver *nodestorage.Resolver) error {
+	publication, err := module.TryBeginServerStagedPublication(server.ID)
+	if err != nil {
+		return err
+	}
+	defer publication.Release()
 	return operation.RunJournaled(ctx, store, log, server, "apply-batch", "", func() error {
 		// Hold the data path from before the undo snapshot through publication
 		// and any rollback. Ordinary panel file mutations take the shared side
@@ -1226,7 +1232,10 @@ func lockHeld(err error) bool {
 	if err == nil {
 		return false
 	}
-	if errors.Is(err, operation.ErrInProgress) {
+	if errors.Is(err, operation.ErrInProgress) ||
+		errors.Is(err, module.ErrModuleArchiveExport) ||
+		errors.Is(err, module.ErrStagedPublication) ||
+		errors.Is(err, module.ErrServerDataWrite) {
 		return true
 	}
 	// A retained recovery lease keeps the exclusive data path owned until the

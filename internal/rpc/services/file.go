@@ -287,15 +287,21 @@ func (s *FileService) ListFiles(ctx context.Context, req *connect.Request[v1.Lis
 // owns it exclusively from before its undo snapshot through rollback, so a
 // write is refused instead of racing that snapshot. Reads do not take a lease.
 // It also keeps the module archive-export fence: while the fence is held a
-// stopped archive export cannot claim consistency.
+// stopped archive export cannot claim consistency, and a staged publication
+// refuses the write instead of racing its snapshot.
 func beginDataWrite(serverID string) (func(), error) {
 	exportWrite, err := module.TryBeginServerDataWrite(serverID)
 	if err != nil {
-		if errors.Is(err, module.ErrModuleArchiveExport) {
+		switch {
+		case errors.Is(err, module.ErrModuleArchiveExport):
 			return nil, connect.NewError(connect.CodeFailedPrecondition,
 				errors.New("a server archive export is in progress; retry after it finishes"))
+		case errors.Is(err, module.ErrStagedPublication):
+			return nil, connect.NewError(connect.CodeFailedPrecondition,
+				errors.New("a staged update is applying to this server; retry after it finishes"))
+		default:
+			return nil, connect.NewError(connect.CodeAborted, err)
 		}
-		return nil, connect.NewError(connect.CodeAborted, err)
 	}
 	write, err := datawrite.TryShared(serverID)
 	if err != nil {

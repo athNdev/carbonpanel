@@ -22,7 +22,10 @@ describe a server's desired configuration.
 - Every module container mutation goes through the manager's per-server gate.
   A stopped server archive export holds that gate exclusively for the read;
   module create, start, stop, update, recreate and delete paths, including
-  their asynchronous workers, fail closed while it is held. Create and update
+  their asynchronous workers, fail closed while it is held. The same gate also
+  admits a staged publication, which excludes archive export and direct panel
+  writes but not module mutations because publication may recreate a module.
+  Create and update
   reserve the gate before acknowledging an asynchronous worker. A delayed init
   command and its optional restart take the same gate. Cross-server dependency
   starts use non-waiting admission so crossed acyclic dependencies cannot
