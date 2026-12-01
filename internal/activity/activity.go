@@ -63,6 +63,12 @@ const (
 	// event per operation.
 	EventWorldBind   = "world.bind"
 	EventWorldUnbind = "world.unbind"
+
+	// Subuser grant changes (OSS-358). Subject type is "server" and subject
+	// and server id are the server whose grant changed. Properties carry the
+	// target user id and, for a set, the granted permissions.
+	EventSubuserSet    = "subuser.set"
+	EventSubuserRemove = "subuser.remove"
 )
 
 // Entry is a single audit record.

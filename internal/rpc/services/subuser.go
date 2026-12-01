@@ -3,15 +3,17 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-
 package services
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 
 	"connectrpc.com/connect"
 
+	"github.com/athNdev/carbon-panel/internal/activity"
+	"github.com/athNdev/carbon-panel/internal/auth"
 	storage "github.com/athNdev/carbon-panel/internal/db"
 	"github.com/athNdev/carbon-panel/pkg/logger"
 	v1 "github.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1"
@@ -57,6 +59,10 @@ func (s *SubuserService) SetSubuser(ctx context.Context, req *connect.Request[v1
 	if err := s.store.UpsertSubuser(ctx, msg.ServerId, msg.UserId, msg.Permissions); err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
 	}
+	s.auditSubuser(ctx, activity.EventSubuserSet, msg.ServerId, map[string]any{
+		"user_id":     msg.UserId,
+		"permissions": msg.Permissions,
+	})
 	return connect.NewResponse(&v1.SetSubuserResponse{Grant: &v1.SubuserGrant{
 		ServerId: msg.ServerId, UserId: msg.UserId, Permissions: msg.Permissions,
 	}}), nil
@@ -66,5 +72,50 @@ func (s *SubuserService) RemoveSubuser(ctx context.Context, req *connect.Request
 	if err := s.store.RemoveSubuser(ctx, req.Msg.ServerId, req.Msg.UserId); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to remove subuser"))
 	}
+	s.auditSubuser(ctx, activity.EventSubuserRemove, req.Msg.ServerId, map[string]any{
+		"user_id": req.Msg.UserId,
+	})
 	return connect.NewResponse(&v1.RemoveSubuserResponse{Success: true}), nil
+}
+
+// auditSubuser records a subuser grant change in the Activity tab. Auditing is
+// best-effort: a write failure is logged and never changes the RPC result.
+// Properties are limited to the target user id and, for a set, the granted
+// permissions, with string values capped like every other audit property.
+func (s *SubuserService) auditSubuser(ctx context.Context, event, serverID string, props map[string]any) {
+	actorID, actorName := "", ""
+	if u := auth.GetUserFromContext(ctx); u != nil {
+		actorID, actorName = u.ID, u.Username
+	}
+	bounded := make(map[string]any, len(props))
+	for key, value := range props {
+		switch typed := value.(type) {
+		case string:
+			bounded[key] = boundAuditString(typed)
+		case []string:
+			list := make([]string, len(typed))
+			for i, item := range typed {
+				list[i] = boundAuditString(item)
+			}
+			bounded[key] = list
+		default:
+			bounded[key] = value
+		}
+	}
+	encoded, err := json.Marshal(bounded)
+	if err != nil {
+		s.log.Error("Audit properties could not be encoded for %s: %v", event, err)
+		return
+	}
+	if err := activity.Log(s.store.DB(), activity.Entry{
+		ActorID:    actorID,
+		ActorName:  actorName,
+		Event:      event,
+		SubjectTyp: "server",
+		SubjectID:  serverID,
+		ServerID:   serverID,
+		Properties: string(encoded),
+	}); err != nil {
+		s.log.Error("Audit log failed for %s: %v", event, err)
+	}
 }
