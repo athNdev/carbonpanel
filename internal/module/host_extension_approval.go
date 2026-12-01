@@ -148,32 +148,58 @@ func hasHostExtensionProvisioningGrant(ctx context.Context) bool {
 	return granted
 }
 
+// CheckHostExtensionProvisioning is the read-only form of
+// EnforceHostExtensionProvisioning. It resolves the stored module and template,
+// validates the persisted marker and writes exactly one audited denial when the
+// module may not be provisioned, but never mutates a module row. A preflight
+// can therefore refuse a staged batch before any live file, config or module
+// row changes. Non-host-extension modules return nil unchanged.
+func CheckHostExtensionProvisioning(ctx context.Context, store *storage.Store, moduleID string, log *logger.Logger) error {
+	if store == nil {
+		return errors.New("module store is not configured")
+	}
+	_, err := evaluateHostExtensionProvisioning(ctx, store, moduleID, log)
+	return err
+}
+
 // EnforceHostExtensionProvisioning is the background fail-closed gate. A module
 // whose template resolves to host-extension may only be provisioned or
 // recreated when its persisted marker matches the current template/profile.
 // Non-host-extension modules return nil unchanged. A denial is written to the
-// activity trail with module, template, server and reason before returning.
+// activity trail with module, template, server and reason before returning, and
+// the module is left stopped so the same unapproved create is not retried.
 func EnforceHostExtensionProvisioning(ctx context.Context, store *storage.Store, moduleID string, log *logger.Logger) error {
 	if store == nil {
 		return errors.New("module store is not configured")
 	}
+	mod, err := evaluateHostExtensionProvisioning(ctx, store, moduleID, log)
+	if err != nil {
+		markHostExtensionProvisioningDenied(ctx, store, mod, log)
+		return err
+	}
+	return nil
+}
+
+// evaluateHostExtensionProvisioning loads the module and template, applies the
+// marker decision and audits a denial. It returns the loaded module so the
+// enforcing caller can stage its status without a second lookup; a nil module
+// means the row could not be loaded.
+func evaluateHostExtensionProvisioning(ctx context.Context, store *storage.Store, moduleID string, log *logger.Logger) (*storage.Module, error) {
 	mod, err := store.GetModule(ctx, moduleID)
 	if err != nil {
-		return fmt.Errorf("failed to get module: %w", err)
+		return nil, fmt.Errorf("failed to get module: %w", err)
 	}
 	template, err := store.GetModuleTemplate(ctx, mod.TemplateID)
 	if err != nil {
 		denial := newHostExtensionDenial(mod, nil, HostExtensionDenialTemplateUnresolved)
 		auditHostExtensionDenial(store, denial, log)
-		markHostExtensionProvisioningDenied(ctx, store, mod, log)
-		return denial
+		return mod, denial
 	}
 	if denial := checkHostExtensionProvisioning(mod, template, hasHostExtensionProvisioningGrant(ctx)); denial != nil {
 		auditHostExtensionDenial(store, denial, log)
-		markHostExtensionProvisioningDenied(ctx, store, mod, log)
-		return denial
+		return mod, denial
 	}
-	return nil
+	return mod, nil
 }
 
 func newHostExtensionDenial(mod *storage.Module, template *storage.ModuleTemplate, reason string) *HostExtensionProvisioningDeniedError {

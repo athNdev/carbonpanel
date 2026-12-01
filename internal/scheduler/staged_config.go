@@ -32,7 +32,12 @@ func (s *Scheduler) applyDueStagedConfigs(ctx context.Context) {
 		players = func(serverID string) (int, bool) { return count(serverID), true }
 	}
 	s.mu.RUnlock()
-	if err := staging.Sweep(ctx, s.store, s.log, time.Now(), players, s.publishStagedBatch, s.storageResolver); err != nil && s.log != nil {
+	if err := staging.SweepWithModulePreflight(ctx, s.store, s.log, time.Now(), players, s.publishStagedBatch, func(ctx context.Context, moduleID string) error {
+		// The sweep has no user identity. Decide the persisted approval before
+		// ApplyBatch writes live files, config rows or module rows, so a denial
+		// leaves the batch staged instead of relying on the undo path.
+		return module.CheckHostExtensionProvisioning(ctx, s.store, moduleID, s.log)
+	}, s.storageResolver); err != nil && s.log != nil {
 		s.log.Error("Failed to apply a staged update batch: %v", err)
 	}
 }

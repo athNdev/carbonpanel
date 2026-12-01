@@ -83,14 +83,19 @@ func StageModuleChange(ctx context.Context, store *storage.Store, server *storag
 	return row, nil
 }
 
+// ModulePreflight decides whether a staged module that will recreate its
+// container may proceed. It receives the module id and must resolve the module
+// and its template itself. A nil preflight skips the check. It must be
+// read-only: the batch runs it before writing any live file, config or module
+// row, so a refusal leaves the batch staged and recoverable.
+type ModulePreflight func(ctx context.Context, moduleID string) error
+
 // PreflightStagedModules runs check for every staged module change that will
-// recreate its container. It only reads the staged payloads, so a caller can
-// refuse the whole batch before CommitNextRestartFiles writes live files or
-// applies live module rows; that commit path can only undo after mutating.
-// check receives the module id and must resolve the module and its template
-// itself. A nil check skips the preflight, which the background scheduler keeps
-// for its deferred caller check.
-func PreflightStagedModules(ctx context.Context, store *storage.Store, server *storage.Server, check func(context.Context, string) error, resolvers ...*nodestorage.Resolver) error {
+// recreate its container in the open next-restart batch. It only reads the
+// staged payloads, so a caller can refuse the whole batch before
+// CommitNextRestartFiles writes live files or applies live module rows; that
+// commit path can only undo after mutating. A nil check skips the preflight.
+func PreflightStagedModules(ctx context.Context, store *storage.Store, server *storage.Server, check ModulePreflight, resolvers ...*nodestorage.Resolver) error {
 	if check == nil || store == nil || server == nil || server.ID == "" {
 		return nil
 	}
@@ -102,7 +107,17 @@ func PreflightStagedModules(ctx context.Context, store *storage.Store, server *s
 	if err != nil || len(content) == 0 {
 		return err
 	}
-	acc, err := openAccessor(ctx, store, server, firstResolver(resolvers))
+	return preflightStagedModules(ctx, store, server, content, check, firstResolver(resolvers))
+}
+
+// preflightStagedModules reads the staged payloads for one batch and runs check
+// for every module change that will recreate its container. It only reads, so
+// a caller can refuse before commitFiles or applyStagedModules mutate anything.
+func preflightStagedModules(ctx context.Context, store *storage.Store, server *storage.Server, content []storage.StagedContentChange, check ModulePreflight, resolver *nodestorage.Resolver) error {
+	if check == nil || store == nil || server == nil || server.ID == "" || len(content) == 0 {
+		return nil
+	}
+	acc, err := openAccessor(ctx, store, server, resolver)
 	if err != nil {
 		return err
 	}

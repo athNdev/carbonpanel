@@ -64,6 +64,28 @@ const (
 	EventWorldBind   = "world.bind"
 	EventWorldUnbind = "world.unbind"
 
+	// Administrative identity and node mutations (OSS-358). Each row records
+	// only stable identity and change-shape properties; passwords, API-token
+	// plaintext, invite codes/PINs, TLS material and endpoint credentials are
+	// never copied into properties.
+	EventNodeCreate            = "node.create"
+	EventNodeUpdate            = "node.update"
+	EventNodeDelete            = "node.delete"
+	EventNodeTLSClear          = "node.tls_credentials_clear"
+	EventUserCreate            = "user.create"
+	EventUserUpdate            = "user.update"
+	EventUserDelete            = "user.delete"
+	EventRoleCreate            = "role.create"
+	EventRoleUpdate            = "role.update"
+	EventRoleDelete            = "role.delete"
+	EventRolePermissionsUpdate = "role.permissions_update"
+	EventRoleAssign            = "role.assign"
+	EventRoleUnassign          = "role.unassign"
+	EventAuthSettingsUpdate    = "auth.settings_update"
+	EventInviteCreate          = "auth.invite.create"
+	EventInviteDelete          = "auth.invite.delete"
+	EventAPITokenCreate        = "auth.api_token.create"
+
 	// Subuser grant changes (OSS-358). Subject type is "server" and subject
 	// and server id are the server whose grant changed. Properties carry the
 	// target user id and, for a set, the granted permissions.

@@ -140,6 +140,24 @@ user grant from StartModule/RestartModule or the StartServer/RestartServer
 staged recreate travels only in that request context; background contexts never
 set it. Non-host-extension modules return from the gate unchanged.
 
+OSS-480 slice 2 moves the background denial ahead of the mutation.
+`module.CheckHostExtensionProvisioning` is the read-only form of the gate: it
+resolves the same module and template, applies the same marker decision and
+writes the same audited denial with module, template, server and reason, but it
+does not change a module row. The background staged publish
+(`staging.SweepWithModulePreflight`, whose check runs inside the journaled
+`ApplyBatch` before `commitFiles` or `applyStagedModules`) and the scheduled
+restart/deep-sleep path call it for every staged module recreate before any live
+file, config or module row is written. The scheduled path passes the check into
+`staging.CommitNextRestartFiles`, which runs it on the exact batch content it is
+about to commit, after that load and before `commitFiles`/`applyStagedModules`,
+so a module staged after an earlier batch read is decided as well. A denial
+therefore leaves the files, config, module rows, staged rows and batch
+untouched and recoverable without depending on the undo path. Approval leaves
+the existing publish/restart behavior unchanged. The enforcing gate and its
+stopped-status write remain in the manager and recreate callback as the last
+defense. Non-host-extension modules pass both forms without a marker.
+
 Startup calls `MigrateHostExtensionApprovals`. It writes exactly one
 system-attributed legacy marker for an already-provisioned host-extension
 module (a recorded container id) and provisions nothing. A module without
@@ -205,6 +223,18 @@ and its fail-closed template case, the manager cases
 `TestPublishStagedBatchBaselineNeedsNoApproval` and
 `TestScheduledRestartStagedModuleDeniedWithoutApproval`, and the service
 marker-write/denial tests in `module_host_extension_approval_test.go`.
+OSS-480 slice 2 adds `TestStagedPublishDeniesHostExtensionBeforeMutation`,
+`TestStagedPublishAllowsHostExtensionWithMatchingApproval`,
+`TestStagedPublishBaselineModuleNeedsNoApproval`,
+`TestScheduledRestartCommitNextRestartFilesUsesRealHostExtensionCheck` and the
+extended `TestScheduledRestartStagedModuleDeniedWithoutApproval` in
+`internal/scheduler/host_extension_approval_test.go`,
+`TestCommitNextRestartFilesPreflightsExactBatchContent` in `internal/staging`,
+plus `TestCheckHostExtensionProvisioningIsReadOnlyAndAudits` in
+`internal/module/host_extension_approval_test.go`. The denial cases assert live
+file bytes, the config row and the module row are unchanged, with staged rows
+still staged and the batch open; the approved case asserts the same publication
+is applied and reaches the publisher.
 OSS-480 adds the template-edit coverage in
 `internal/rpc/services/module_template_security_authz_test.go` against the real
 Casbin enforcer:

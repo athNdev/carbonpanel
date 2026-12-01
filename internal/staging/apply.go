@@ -43,7 +43,19 @@ func firstResolver(resolvers []*nodestorage.Resolver) *nodestorage.Resolver {
 }
 
 func Sweep(ctx context.Context, store *storage.Store, log *logger.Logger, now time.Time, players func(serverID string) (int, bool), publish Publisher, resolvers ...*nodestorage.Resolver) error {
-	resolver := firstResolver(resolvers)
+	return sweep(ctx, store, log, now, players, publish, nil, firstResolver(resolvers))
+}
+
+// SweepWithModulePreflight is Sweep with a read-only check for every staged
+// module that will recreate its container. The check runs inside the batch's
+// journal before commitFiles or applyStagedModules writes any live file, config
+// or module row, so a refusal leaves the batch staged and recoverable instead
+// of relying on the undo path.
+func SweepWithModulePreflight(ctx context.Context, store *storage.Store, log *logger.Logger, now time.Time, players func(serverID string) (int, bool), publish Publisher, preflight ModulePreflight, resolvers ...*nodestorage.Resolver) error {
+	return sweep(ctx, store, log, now, players, publish, preflight, firstResolver(resolvers))
+}
+
+func sweep(ctx context.Context, store *storage.Store, log *logger.Logger, now time.Time, players func(serverID string) (int, bool), publish Publisher, preflight ModulePreflight, resolver *nodestorage.Resolver) error {
 	if store == nil {
 		return nil
 	}
@@ -74,7 +86,7 @@ func Sweep(ctx context.Context, store *storage.Store, log *logger.Logger, now ti
 			failed = errors.Join(failed, err)
 			continue
 		}
-		err = ApplyBatch(ctx, store, log, server, batch, publish, resolver)
+		err = applyBatch(ctx, store, log, server, batch, publish, preflight, resolver)
 		if lockHeld(err) {
 			if log != nil {
 				log.Warn("Staged batch %s for server %s waits because a lifecycle lock is held", batch.ID, server.ID)
@@ -95,7 +107,10 @@ func Sweep(ctx context.Context, store *storage.Store, log *logger.Logger, now ti
 // container mutation fails, and the batch stays open. A live config field that
 // moved after staging stops the apply before anything is written.
 func ApplyBatch(ctx context.Context, store *storage.Store, log *logger.Logger, server *storage.Server, batch storage.ServerUpdateBatch, publish Publisher, resolvers ...*nodestorage.Resolver) error {
-	resolver := firstResolver(resolvers)
+	return applyBatch(ctx, store, log, server, batch, publish, nil, firstResolver(resolvers))
+}
+
+func applyBatch(ctx context.Context, store *storage.Store, log *logger.Logger, server *storage.Server, batch storage.ServerUpdateBatch, publish Publisher, preflight ModulePreflight, resolver *nodestorage.Resolver) error {
 	return operation.RunJournaled(ctx, store, log, server, "apply-batch", "", func() error {
 		if err := reconcileOpenBatchState(ctx, store, batch.ID); err != nil {
 			return err
@@ -112,6 +127,9 @@ func ApplyBatch(ctx context.Context, store *storage.Store, log *logger.Logger, s
 			return err
 		}
 		if err := stagedModuleConflict(ctx, store, server, content, resolver); err != nil {
+			return err
+		}
+		if err := preflightStagedModules(ctx, store, server, content, preflight, resolver); err != nil {
 			return err
 		}
 		var restore func() error
@@ -189,9 +207,12 @@ func reconcileOpenBatchState(ctx context.Context, store *storage.Store, batchID 
 // CommitNextRestartFiles copies content for a next-restart batch onto the live
 // tree. A batch waiting for a time or an idle window is left untouched, so an
 // incidental restart does not publish it. recreateModule runs for a staged
-// module whose container spec changed. The returned function puts the files
-// and module fields back and returns the rows to staged.
-func CommitNextRestartFiles(ctx context.Context, store *storage.Store, server *storage.Server, recreateModule func(context.Context, string) error, resolvers ...*nodestorage.Resolver) (func(), error) {
+// module whose container spec changed. preflight decides those staged recreates
+// read-only on the exact content this call commits, after the batch load below,
+// so a module staged since an earlier batch read cannot reach commitFiles
+// undecided; a nil preflight skips the check. The returned function puts the
+// files and module fields back and returns the rows to staged.
+func CommitNextRestartFiles(ctx context.Context, store *storage.Store, server *storage.Server, recreateModule func(context.Context, string) error, preflight ModulePreflight, resolvers ...*nodestorage.Resolver) (func(), error) {
 	resolver := firstResolver(resolvers)
 	batch, err := store.OpenUpdateBatch(ctx, server.ID)
 	if err != nil || batch == nil || batch.Window != string(storage.UpdateWindowNextRestart) {
@@ -202,6 +223,9 @@ func CommitNextRestartFiles(ctx context.Context, store *storage.Store, server *s
 		return nil, err
 	}
 	if err := stagedModuleConflict(ctx, store, server, content, resolver); err != nil {
+		return nil, err
+	}
+	if err := preflightStagedModules(ctx, store, server, content, preflight, resolver); err != nil {
 		return nil, err
 	}
 	acc, err := openAccessor(ctx, store, server, resolver)
