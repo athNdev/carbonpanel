@@ -12,6 +12,7 @@ import (
 
 	storage "github.com/athNdev/carbon-panel/internal/db"
 	"github.com/athNdev/carbon-panel/internal/docker"
+	"github.com/athNdev/carbon-panel/internal/module"
 	"github.com/athNdev/carbon-panel/internal/serverruntime"
 	"github.com/athNdev/carbon-panel/internal/staging"
 )
@@ -31,7 +32,12 @@ func (s *Scheduler) applyDueStagedConfigs(ctx context.Context) {
 		players = func(serverID string) (int, bool) { return count(serverID), true }
 	}
 	s.mu.RUnlock()
-	if err := staging.Sweep(ctx, s.store, s.log, time.Now(), players, s.publishStagedBatch, s.storageResolver); err != nil && s.log != nil {
+	if err := staging.SweepWithModulePreflight(ctx, s.store, s.log, time.Now(), players, s.publishStagedBatch, func(ctx context.Context, moduleID string) error {
+		// The sweep has no user identity. Decide the persisted approval before
+		// ApplyBatch writes live files, config rows or module rows, so a denial
+		// leaves the batch staged instead of relying on the undo path.
+		return module.CheckHostExtensionProvisioning(ctx, s.store, moduleID, s.log)
+	}, s.storageResolver); err != nil && s.log != nil {
 		s.log.Error("Failed to apply a staged update batch: %v", err)
 	}
 }
@@ -69,6 +75,12 @@ func (s *Scheduler) publishStagedBatch(ctx context.Context, server *storage.Serv
 	for _, id := range plan.ModuleIDs {
 		if s.recreateModule == nil {
 			return errors.New("module recreate is not configured")
+		}
+		// The sweep has no user identity. A host-extension module may only be
+		// recreated with a persisted marker that matches the current
+		// template/profile; a denial stops this batch before the callback.
+		if err := module.EnforceHostExtensionProvisioning(ctx, s.store, id, s.log); err != nil {
+			return err
 		}
 		if err := s.recreateModule(ctx, id); err != nil {
 			return err

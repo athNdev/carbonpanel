@@ -534,6 +534,12 @@ func main() {
 	if err := module.InitBuiltinTemplates(store); err != nil {
 		log.Error("Failed to initialize builtin module templates: %v", err)
 	}
+	// Grandfather modules that were already provisioned with the named
+	// host-extension profile before the persisted approval gate existed. This
+	// writes system-attributed markers only; it never creates a container.
+	if err := module.MigrateHostExtensionApprovals(context.Background(), store, log); err != nil {
+		log.Error("Failed to migrate host-extension module approvals: %v", err)
+	}
 
 	// Initialize builtin server blueprints (MINE-143)
 	if err := blueprint.InitBuiltinBlueprints(store); err != nil {

@@ -93,21 +93,78 @@ non-recreate fields such as `AutoStart`, `FollowServerLifecycle`, `Detached` and
 would reopen provisioning. `UpdateModule` maps to `modules/update`, not
 `module_templates/update`, so no template-update grant is involved.
 
+**Template edits.** `ModuleService.UpdateModuleTemplate`
+(`internal/rpc/services/module.go`) applies the same decision to the template
+itself, because a template edit is the indirect form of the provisioning
+permission: the next container built from the template resolves the profile and
+fields edited here. The handler resolves the stored and proposed template with
+`docker.ModuleSecurityProfile` and calls `requireModuleSecurityException` when
+the edit changes the resolved profile in either direction, or when a
+digest-relevant field changes while the template resolves to `host-extension`.
+The digest-relevant identity mirrors what the host-extension approval digest
+binds: template id, resolved profile, `DockerImage`,
+`metadata["security_cap_add"]`, `metadata["security_writable_root"]` and the
+policy version. A profile change in either direction is gated: introducing the
+exception widens the boundary and removing it narrows the boundary that existing
+modules rebuild against. Name/description edits and every baseline-only edit,
+including baseline `DockerImage` and metadata changes, remain available to a
+caller holding only `module_templates/update`. The decision runs before
+persistence, so a refusal leaves the stored template and its resolved profile
+unchanged. This does not change module create/recreate behavior and does not
+close the background provisioning gap below.
+
 The remaining gap is background/system provisioning. The asynchronous
 `UpdateModule` recreate runs under `context.Background()`, and scheduler apply,
 dependency starts, reconciler restore and the `MODULE_EVENT_ACTION_START` hook
 run without a request identity, so they cannot use the RPC permission check.
-Covering them needs a persisted module-scoped approval or consent model
-(OSS-478) rather than a request-time enforcer call. The
-`MODULE_EVENT_ACTION_START` hook in `internal/module/hooks.go` is a concrete
-background instance:
-`ensureModuleStarted` creates a container from the template
-when the stored container ID is empty, with no confinement gate, and for a
-non-empty ID it delegates to `Manager.StartModule` (`hooks.go:200-205`), which
-can itself recreate a stale container through the same `startModule` branch.
-Whether that path is reachable depends on who can configure or trigger the hook
-and on the module having no container; it is not claimed here as an independent
-escalation.
+OSS-478 closes that gap with a persisted module-scoped approval marker rather
+than a request-time enforcer call. A successful authorized user
+create/update/stage/recreate of a host-extension module writes
+`Module.HostExtensionApproval` (scope `host_extension_provision`, template id,
+profile digest, actor id/name, timestamp). The digest includes the template id,
+the resolved named profile and a policy version, so a template/profile change
+invalidates the marker. The client-reachable RPC does not expose the column; it
+is not stored in `metadata`, so a caller cannot forge it through module
+metadata.
+
+`module.EnforceHostExtensionProvisioning` is the background fail-closed gate.
+The manager applies it before every create/recreate it drives, which covers
+scheduler apply/publish, scheduled restart and deep-sleep apply, reconciler
+`restoreMissingModuleContainer`, dependency starts and event-hook auto-start.
+The scheduler also calls it before its module recreate callback. A missing,
+malformed, stale or mismatched marker refuses the operation, writes a
+`module.host_extension.provision_denied` activity row carrying module,
+template, server and reason, and leaves a missing-container module stopped
+without creating anything. The staged row and batch stay recoverable. A fresh
+user grant from StartModule/RestartModule or the StartServer/RestartServer
+staged recreate travels only in that request context; background contexts never
+set it. Non-host-extension modules return from the gate unchanged.
+
+OSS-480 slice 2 moves the background denial ahead of the mutation.
+`module.CheckHostExtensionProvisioning` is the read-only form of the gate: it
+resolves the same module and template, applies the same marker decision and
+writes the same audited denial with module, template, server and reason, but it
+does not change a module row. The background staged publish
+(`staging.SweepWithModulePreflight`, whose check runs inside the journaled
+`ApplyBatch` before `commitFiles` or `applyStagedModules`) and the scheduled
+restart/deep-sleep path call it for every staged module recreate before any live
+file, config or module row is written. The scheduled path passes the check into
+`staging.CommitNextRestartFiles`, which runs it on the exact batch content it is
+about to commit, after that load and before `commitFiles`/`applyStagedModules`,
+so a module staged after an earlier batch read is decided as well. A denial
+therefore leaves the files, config, module rows, staged rows and batch
+untouched and recoverable without depending on the undo path. Approval leaves
+the existing publish/restart behavior unchanged. The enforcing gate and its
+stopped-status write remain in the manager and recreate callback as the last
+defense. Non-host-extension modules pass both forms without a marker.
+
+Startup calls `MigrateHostExtensionApprovals`. It writes exactly one
+system-attributed legacy marker for an already-provisioned host-extension
+module (a recorded container id) and provisions nothing. A module without
+provisioning history needs a fresh explicit grant. An unresolved template is
+left without a marker (fail closed) and reported. The legacy actor is
+`system`/`legacy-migration`, and an existing marker is never overwritten.
+
 
 The capability set remains bounded — `SYS_ADMIN`, `NET_ADMIN` and the Docker
 socket stay outside the allowlist — but these are residual gaps tracked for an
@@ -152,6 +209,45 @@ control), `TestUpdateModuleDirectRecreateRequiresHostExtensionPermission`,
 `TestNewServerServiceWiresModuleAuthorizerFailClosed`, plus
 `TestPreflightStagedModulesChecksOnlyRecreatesBeforeMutation` and
 `TestApplyStagedModulesUndoSurvivesCanceledRequest` in `internal/staging`.
+OSS-478 adds `TestHostExtensionProvisioningRequiresMatchingMarker` and
+`TestHostExtensionProvisioningRejectsStaleMarkerFields` for the marker
+validation matrix, `TestMigrateHostExtensionApprovalsGrandfathersOnlyProvisionedModules`
+and its fail-closed template case, the manager cases
+`TestReconcileMissingHostExtensionContainerDeniedWithoutApproval`,
+`TestReconcileMissingHostExtensionContainerRecreatesWithMatchingApproval`,
+`TestRecreateHostExtensionDeniedWithoutApproval`,
+`TestEventHookStartHostExtensionDeniedWithoutApproval` and
+`TestReconcileMissingBaselineContainerNeedsNoApproval`, scheduler cases
+`TestPublishStagedBatchDeniesHostExtensionWithoutApproval`,
+`TestPublishStagedBatchAllowsHostExtensionWithMatchingApproval`,
+`TestPublishStagedBatchBaselineNeedsNoApproval` and
+`TestScheduledRestartStagedModuleDeniedWithoutApproval`, and the service
+marker-write/denial tests in `module_host_extension_approval_test.go`.
+OSS-480 slice 2 adds `TestStagedPublishDeniesHostExtensionBeforeMutation`,
+`TestStagedPublishAllowsHostExtensionWithMatchingApproval`,
+`TestStagedPublishBaselineModuleNeedsNoApproval`,
+`TestScheduledRestartCommitNextRestartFilesUsesRealHostExtensionCheck` and the
+extended `TestScheduledRestartStagedModuleDeniedWithoutApproval` in
+`internal/scheduler/host_extension_approval_test.go`,
+`TestCommitNextRestartFilesPreflightsExactBatchContent` in `internal/staging`,
+plus `TestCheckHostExtensionProvisioningIsReadOnlyAndAudits` in
+`internal/module/host_extension_approval_test.go`. The denial cases assert live
+file bytes, the config row and the module row are unchanged, with staged rows
+still staged and the batch open; the approved case asserts the same publication
+is applied and reaches the publisher.
+OSS-480 adds the template-edit coverage in
+`internal/rpc/services/module_template_security_authz_test.go` against the real
+Casbin enforcer:
+`TestUpdateModuleTemplateIntroducesHostExtensionRequiresElevatedPermission`,
+`TestUpdateModuleTemplateRemovesHostExtensionRequiresElevatedPermission`,
+`TestUpdateModuleTemplateHostExtensionDigestEditRequiresElevatedPermission`
+(image, capability set, writable root),
+`TestUpdateModuleTemplatePresentationEditNeedsNoElevation`,
+`TestUpdateModuleTemplateBaselineEditNeedsNoElevation`,
+`TestModuleTemplateSecurityIdentityTracksDigestFields` and
+`TestModuleTemplateSecurityIdentityFailsClosed`. The refusal cases assert the
+stored template is unchanged; the granted cases assert the edited field is
+persisted.
 Limits: there is no test at the
 `StartModule`/`RecreateModule` entry points for a module or template that fails
 to load, and the staged Start/Restart success case is covered at the staging

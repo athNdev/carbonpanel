@@ -159,6 +159,11 @@ func (s *ServerService) recreateStagedModule(ctx context.Context, moduleID strin
 	if err := s.checkStagedModuleConfinement(ctx, moduleID); err != nil {
 		return err
 	}
+	// This callback only runs from a user StartServer/RestartServer request
+	// after the preflight grant above. The manager may therefore provision the
+	// module even if its persisted marker is stale; background restart paths
+	// never set this context grant and must present a valid marker.
+	ctx = module.WithHostExtensionProvisioningGrant(ctx)
 	return s.moduleManager.RecreateModule(ctx, moduleID)
 }
 
@@ -2747,7 +2752,7 @@ func (s *ServerService) StartServer(ctx context.Context, req *connect.Request[v1
 		s.log.Error("Refused staged content on start for server %s: %v", server.ID, err)
 		return nil, stagedContentError(err)
 	}
-	undoFiles, fileErr := staging.CommitNextRestartFiles(ctx, s.store, server, s.recreateStagedModule, s.storageResolver)
+	undoFiles, fileErr := staging.CommitNextRestartFiles(ctx, s.store, server, s.recreateStagedModule, nil, s.storageResolver)
 	if fileErr != nil {
 		s.log.Error("Failed to apply staged content on start for server %s: %v", server.ID, fileErr)
 		return nil, stagedContentError(fileErr)
@@ -3297,7 +3302,7 @@ func (s *ServerService) RestartServer(ctx context.Context, req *connect.Request[
 		s.log.Error("Refused staged content on restart for server %s: %v", server.ID, err)
 		return nil, stagedContentError(err)
 	}
-	undoFiles, fileErr := staging.CommitNextRestartFiles(ctx, s.store, server, s.recreateStagedModule, s.storageResolver)
+	undoFiles, fileErr := staging.CommitNextRestartFiles(ctx, s.store, server, s.recreateStagedModule, nil, s.storageResolver)
 	if fileErr != nil {
 		s.log.Error("Failed to apply staged content on restart for server %s: %v", server.ID, fileErr)
 		return nil, stagedContentError(fileErr)
