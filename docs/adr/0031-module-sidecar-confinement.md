@@ -62,15 +62,26 @@ The gate requires `servers/manage_docker_privileged`
 with `permission_denied` on a missing identity, a missing enforcer, a denied
 decision or an enforcer error.
 
-At this head the gate covers only that one call site. `StartModule` creates a
-missing container through `CreateAndStartModule` when `ContainerID` is empty,
-and `RecreateModule` recreates from the template; neither path calls
-`requireModuleSecurityException`. A role holding `module_templates/update`
-plus `modules/restart` but not `servers/manage_docker_privileged` could
-therefore recreate a host-extension template and obtain the allowlisted
-capabilities. The capability set remains bounded — `SYS_ADMIN`, `NET_ADMIN`
-and the Docker socket stay outside the allowlist — but this is a residual gap
-tracked for an OSS-369 follow-up, not closed by this ADR.
+After PR #762 the gate covers `CreateModule` and the `StartModule` and
+`RecreateModule` RPC paths. `StartModule` provisions from the template when
+`ContainerID` is empty, and when the stored container ID is stale the manager
+clears it and recreates the container; both cases resolve the stored module's
+template and re-apply the same `requireModuleSecurityException` check before
+any manager mutation. `RecreateModule` re-applies the check before recreating
+from the template. A missing identity, a missing enforcer, a denied decision or
+an enforcer error, and a module or template that cannot be loaded, all fail
+closed before mutation.
+
+The gate is not yet universal. Recreation triggered by `UpdateModule` /
+staged-config and background dependency or reconcile provisioning still lack a
+caller check; those contexts carry no user identity, so covering them needs an
+explicit grant or consent model rather than the RPC permission check. A role
+holding `module_templates/update` plus `modules/restart` but not
+`servers/manage_docker_privileged` could therefore still reach those
+provisioning paths and obtain the allowlisted capabilities. The capability set
+remains bounded — `SYS_ADMIN`, `NET_ADMIN` and the Docker socket stay outside
+the allowlist — but this is a residual gap tracked for an OSS-369 follow-up,
+not closed by this ADR.
 
 **Evidence.** Effective-config coverage lives in
 `internal/docker/module_confinement_test.go`.
