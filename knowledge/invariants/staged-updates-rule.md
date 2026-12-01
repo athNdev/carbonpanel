@@ -57,4 +57,3 @@ module container when the spec changed and does not start a deep-sleeping server
 
 The server configuration screen reads that open batch. An admin chooses next
 restart (or a UTC/idle window), can discard one item or all, and Apply now restarts.
-
