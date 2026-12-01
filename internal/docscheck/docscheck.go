@@ -644,12 +644,6 @@ func goFunctionDecl(root, path, name string) (*ast.FuncDecl, *token.FileSet, []b
 	return nil, nil, nil, false
 }
 
-// goFunctionBody returns the exact source of the named function or method.
-func goFunctionBody(root, path, name string) (string, bool) {
-	body, _, ok := goFunction(root, path, name)
-	return body, ok
-}
-
 // goFunctionAssertsAuditRow reports whether the function reads an activity row
 // and uses the result in an assertion. Recognised assertion helpers assert on
 // their own; every other query must feed an `if` condition or a test assertion.
