@@ -46,15 +46,15 @@ Read-only/list RPCs, bootstrap, upload transport and per-user preferences get no
 per-call rows. Deferred classes (config, backups, tasks, modules, proxy, catalog,
 world lifecycle, files, node credentials) are explicit gaps pending policy review.
 
-`internal/docscheck` checks the inventory: cited entry points and write sites
-resolve to declared symbols, event literals are declared by constants
-(including implicit const values), and a covering test asserts a stored row.
-Naming a query, discarding it, asserting an unrelated row or only an error, or
-guarding a skip is not coverage; the assertion must read rows from an
-`if`/`switch`/type-switch condition or a range-loop body, and a guard body that
-only asserts an unrelated value (`if rows == nil { assert.NoError(t, err) }`)
-is not evidence. A range-loop body also needs the rows proven non-empty or
-non-nil by a nil check, `len(rows)` against zero or one, or
-`NotEmpty`/`NotNil`; that bound must fail the test. Exact counts such as
-`len(rows) != 1` remain content assertions, and an **Added** row must name a
-declared event, a write site referencing it, and a test asserting the row.
+`internal/docscheck` checks the inventory: cited entry points and write sites resolve to
+declared symbols, event literals are declared by constants (including implicit const values),
+and a covering test asserts a stored row. Naming a query, discarding it, asserting an
+unrelated value or only an error, or guarding a skip is not coverage; assertions must read
+rows from an `if`/`switch`/type-switch condition or range body. A range body needs rows
+proven non-empty by one unconditional presence check whose true branch is the empty case
+(`rows == nil`, `len(rows) == 0`/`< 1`/`<= 0`, standalone `NotEmpty`/`NotNil`) and whose body
+fails the test; inverted checks (`rows != nil`, `len(rows) > 0`/`!= 0`/`>= 1`), nested guards,
+compound or helper checks (`rows == nil || len(rows) == 0`, `isEmpty(rows)`) and
+`assert.Error(t, err)` do not count. Indexing a row or an exact count such as `len(rows) != 1`
+is content evidence; an **Added** row must name a declared event, a write site referencing
+it, and a test asserting it.
