@@ -82,13 +82,31 @@ func reconcileDiscard(ctx context.Context, store *storage.Store, op storage.Serv
 	}
 	scope, id, ok := operation.DiscardTarget(op)
 	if !ok {
-		// A row written before the target was recorded can only clean state
-		// that is already discarded. Never guess that a still-staged row was
-		// meant to be discarded.
+		// A row written before the target was recorded cannot name the batch it
+		// owned, so recovery must not guess. Release the lock only when no
+		// staged content or config row remains; otherwise keep the operation
+		// locked for review instead of completing over still-staged work.
+		staged, err := serverHasStagedWork(ctx, store, server.ID)
+		if err != nil {
+			return err
+		}
+		if staged {
+			return fmt.Errorf("discard journal %s has no recorded target and server %s still has staged work", op.ID, server.ID)
+		}
 		return nil
 	}
 	switch scope {
 	case operation.DiscardTargetBatch:
+		batch, err := store.GetUpdateBatch(ctx, id)
+		if err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return fmt.Errorf("update batch %s for server %s no longer exists", id, server.ID)
+			}
+			return err
+		}
+		if batch.ServerID != server.ID {
+			return fmt.Errorf("update batch %s is not on server %s", id, server.ID)
+		}
 		if err := store.DiscardUpdateBatchState(ctx, id); err != nil {
 			return err
 		}
@@ -139,6 +157,24 @@ func reconcileDiscard(ctx context.Context, store *storage.Store, op storage.Serv
 	default:
 		return nil
 	}
+}
+
+// serverHasStagedWork reports whether any content or config row for the server
+// is still waiting to be applied. Recovery that cannot name the batch it owns
+// may release the lock only when this is false.
+func serverHasStagedWork(ctx context.Context, store *storage.Store, serverID string) (bool, error) {
+	content, err := store.ListStagedContent(ctx, serverID)
+	if err != nil {
+		return false, err
+	}
+	if len(content) > 0 {
+		return true, nil
+	}
+	configs, err := store.ListStagedConfigChanges(ctx, serverID, storage.StagedStatusStaged)
+	if err != nil {
+		return false, err
+	}
+	return len(configs) > 0, nil
 }
 
 func removeStagedRows(ctx context.Context, store *storage.Store, server *storage.Server, resolver *nodestorage.Resolver, rows []storage.StagedContentChange) error {

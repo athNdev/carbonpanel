@@ -30,9 +30,13 @@ sources:
 - Generic container recovery keeps this kind's lock. Startup reconciliation
   reviews the batch, not the container, and advances the row only after the rows
   are discarded and leftover staged bytes are removed.
-- A journal row written before the target existed is reconciled only if the
-  batch is already discarded; recovery never guesses that a still-staged row was
-  meant to vanish.
+- A journal row written before the target existed is reconciled only when the
+  server has no staged content or config left; recovery never guesses that a
+  still-staged row was meant to vanish. The operation stays locked and goes to
+  review while any staged work remains.
+- A recorded batch target is checked against the operation's server before any
+  row or byte is discarded, so a corrupt payload cannot touch another server's
+  batch.
 
 # Read next
 

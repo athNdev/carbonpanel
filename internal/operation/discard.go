@@ -38,8 +38,8 @@ func DiscardItemPayload(itemID string) string {
 }
 
 // ParseDiscardPayload reads the target recorded by a discard journal row. A
-// row written before the target was recorded reports false; recovery then only
-// cleans state that is already discarded.
+// row written before the target was recorded reports false; recovery then
+// releases the lock only when the server has no staged content or config left.
 func ParseDiscardPayload(payload string) (scope, id string, ok bool) {
 	scope, id, found := strings.Cut(strings.TrimSpace(payload), ":")
 	if !found || id == "" {

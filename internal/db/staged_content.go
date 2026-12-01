@@ -138,6 +138,16 @@ func (s *Store) ListOpenUpdateBatches(ctx context.Context) ([]ServerUpdateBatch,
 	return rows, err
 }
 
+// GetUpdateBatch loads one batch record, including a closed one, so a caller can
+// verify which server owns an id before mutating it.
+func (s *Store) GetUpdateBatch(ctx context.Context, id string) (*ServerUpdateBatch, error) {
+	var batch ServerUpdateBatch
+	if err := s.db.WithContext(ctx).Where("id = ?", id).First(&batch).Error; err != nil {
+		return nil, err
+	}
+	return &batch, nil
+}
+
 // OpenUpdateBatch returns the server's open batch, or nil when there is none.
 func (s *Store) OpenUpdateBatch(ctx context.Context, serverID string) (*ServerUpdateBatch, error) {
 	var batch ServerUpdateBatch

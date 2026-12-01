@@ -77,3 +77,103 @@ func TestRecoverInterruptedDiscardFinishesAnItemBeforeReleasing(t *testing.T) {
 		t.Fatalf("discard recovery removed live data: %v", err)
 	}
 }
+
+func TestRecoverInterruptedDiscardWithoutTargetStaysLockedWhileWorkIsStaged(t *testing.T) {
+	ctx := context.Background()
+	store, data := newStageStore(t)
+	server := &storage.Server{ID: "discard-legacy-staged", Name: "discard-legacy-staged", DataPath: data, Status: storage.StatusStopped}
+	require.NoError(t, store.CreateServer(ctx, server))
+	row, err := store.AddStagedContent(ctx, &storage.StagedContentChange{
+		ServerID:   server.ID,
+		Kind:       storage.StagedKindFile,
+		Action:     storage.StagedActionDelete,
+		TargetPath: "live.txt",
+	})
+	require.NoError(t, err)
+	// A journal row from before the target was recorded cannot name its batch.
+	op, _, err := store.BeginServerOperation(ctx, server.ID, server.NodeID, server.ContainerID, "discard-legacy", operation.KindDiscardBatch, "unrecorded-target")
+	require.NoError(t, err)
+
+	summary, err := RecoverInterruptedDiscards(ctx, store, nil)
+	require.NoError(t, err)
+	require.Equal(t, 1, summary.Scanned)
+	require.Zero(t, summary.Reconciled)
+	require.Equal(t, 1, summary.NeedsReview)
+
+	active, err := store.GetServerOperation(ctx, op.ID)
+	require.NoError(t, err)
+	require.Equal(t, storage.ServerOperationPrepared, active.Phase)
+	require.NotNil(t, active.ActiveServer)
+	require.Contains(t, active.LastError, "still has staged work")
+	staged, err := store.GetStagedContent(ctx, row.ID)
+	require.NoError(t, err)
+	require.Equal(t, storage.StagedStatusStaged, staged.Status)
+}
+
+func TestRecoverInterruptedDiscardWithoutTargetCompletesWhenNothingIsStaged(t *testing.T) {
+	ctx := context.Background()
+	store, data := newStageStore(t)
+	server := &storage.Server{ID: "discard-legacy-empty", Name: "discard-legacy-empty", DataPath: data, Status: storage.StatusStopped}
+	require.NoError(t, store.CreateServer(ctx, server))
+	op, _, err := store.BeginServerOperation(ctx, server.ID, server.NodeID, server.ContainerID, "discard-legacy", operation.KindDiscardBatch, "unrecorded-target")
+	require.NoError(t, err)
+
+	summary, err := RecoverInterruptedDiscards(ctx, store, nil)
+	require.NoError(t, err)
+	require.Equal(t, 1, summary.Scanned)
+	require.Equal(t, 1, summary.Reconciled)
+	require.Zero(t, summary.NeedsReview)
+
+	finished, err := store.GetServerOperation(ctx, op.ID)
+	require.NoError(t, err)
+	require.Equal(t, storage.ServerOperationComplete, finished.Phase)
+	require.Nil(t, finished.ActiveServer)
+	active, err := store.ListActiveServerOperations(ctx)
+	require.NoError(t, err)
+	require.Empty(t, active)
+}
+
+func TestRecoverInterruptedDiscardRefusesForeignBatch(t *testing.T) {
+	ctx := context.Background()
+	store, _ := newStageStore(t)
+	owner := &storage.Server{ID: "discard-batch-owner", Name: "discard-batch-owner", DataPath: t.TempDir(), Status: storage.StatusStopped}
+	other := &storage.Server{ID: "discard-batch-other", Name: "discard-batch-other", DataPath: t.TempDir(), Status: storage.StatusStopped}
+	require.NoError(t, store.CreateServer(ctx, owner))
+	require.NoError(t, store.CreateServer(ctx, other))
+	stagePath := ".carbon-panel/staged/foreign-row/foreign.jar"
+	require.NoError(t, os.MkdirAll(filepath.Join(owner.DataPath, ".carbon-panel", "staged", "foreign-row"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(owner.DataPath, filepath.FromSlash(stagePath)), []byte("staged"), 0o644))
+	row, err := store.AddStagedContent(ctx, &storage.StagedContentChange{
+		ID:         "foreign-row",
+		ServerID:   owner.ID,
+		Kind:       storage.StagedKindFile,
+		Action:     storage.StagedActionInstall,
+		TargetPath: "mods/foreign.jar",
+		StagePath:  stagePath,
+		FileName:   "foreign.jar",
+	})
+	require.NoError(t, err)
+	// A corrupt or forged payload points another server's journal at this batch.
+	op, _, err := store.BeginServerOperation(ctx, other.ID, other.NodeID, other.ContainerID, "discard-foreign", operation.KindDiscardBatch, operation.DiscardBatchPayload(row.BatchID))
+	require.NoError(t, err)
+
+	summary, err := RecoverInterruptedDiscards(ctx, store, nil)
+	require.NoError(t, err)
+	require.Equal(t, 1, summary.Scanned)
+	require.Zero(t, summary.Reconciled)
+	require.Equal(t, 1, summary.NeedsReview)
+
+	active, err := store.GetServerOperation(ctx, op.ID)
+	require.NoError(t, err)
+	require.NotNil(t, active.ActiveServer)
+	require.Contains(t, active.LastError, "is not on server")
+	batch, err := store.GetUpdateBatch(ctx, row.BatchID)
+	require.NoError(t, err)
+	require.Equal(t, storage.UpdateBatchOpen, batch.Status)
+	unstaged, err := store.GetStagedContent(ctx, row.ID)
+	require.NoError(t, err)
+	require.Equal(t, storage.StagedStatusStaged, unstaged.Status)
+	if _, err := os.Stat(filepath.Join(owner.DataPath, filepath.FromSlash(stagePath))); err != nil {
+		t.Fatalf("foreign batch's staged bytes were removed: %v", err)
+	}
+}
