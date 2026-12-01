@@ -115,12 +115,10 @@ func (s *Scheduler) publishStagedBatch(ctx context.Context, server *storage.Serv
 		}
 	}
 	if plan.Recreate {
-		cfg, err := s.store.GetServerConfig(ctx, server.ID)
+		liveCfg, liveErr := s.store.GetServerConfig(ctx, server.ID)
+		cfg, err := stagedPublishConfig(recreated, liveCfg, liveErr)
 		if err != nil {
 			return err
-		}
-		if cfg == nil {
-			return errors.New("server configuration is empty")
 		}
 		serverruntime.PrepareConfig(ctx, s.store, server, cfg)
 		baseline := server.ContainerID
@@ -156,6 +154,28 @@ func (s *Scheduler) publishStagedBatch(ctx context.Context, server *storage.Serv
 		}
 	}
 	return nil
+}
+
+// stagedPublishConfig applies the post-recreate outcome rule to the live config
+// read that precedes a server recreation. Once a module container in this batch
+// has been recreated, an unreadable or missing config is uncertain: the
+// batch-wide undo would put the earlier module row back under the replacement
+// runtime. Without a recreate the failure stays definite and compensates.
+func stagedPublishConfig(recreated int, cfg *storage.ServerConfig, err error) (*storage.ServerConfig, error) {
+	if err != nil {
+		if recreated > 0 {
+			return nil, staging.UncertainPublishError(err)
+		}
+		return nil, err
+	}
+	if cfg == nil {
+		err := errors.New("server configuration is empty")
+		if recreated > 0 {
+			return nil, staging.UncertainPublishError(err)
+		}
+		return nil, err
+	}
+	return cfg, nil
 }
 
 // classifyRecreateFailure keeps a proven pre-acceptance failure on the existing
