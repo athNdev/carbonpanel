@@ -150,7 +150,7 @@ func (s *Scheduler) publishStagedBatch(ctx context.Context, server *storage.Serv
 func classifyRecreateFailure(baseline string, result *docker.RecreateContainerResult, err error) error {
 	if result != nil && result.NewContainerID == baseline {
 		var recreationErr *serverruntime.RecreationError
-		if !(errors.As(err, &recreationErr) && recreationErr.Persistence != nil) && !runtimeOutcomeUncertain(err) {
+		if (!errors.As(err, &recreationErr) || recreationErr.Persistence == nil) && !runtimeOutcomeUncertain(err) {
 			return staging.DefinitePublishError(err)
 		}
 	}
