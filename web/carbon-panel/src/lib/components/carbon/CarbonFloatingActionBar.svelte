@@ -22,11 +22,13 @@
 	import { dirtySectionEntries, dirtySectionShakeTick } from '../../stores/dirty-sections.svelte';
 
 	interface Props {
+		/** Identity of the server whose sections are registered; save-all is bound to it. */
+		serverId?: string;
 		/** Deep-link a dirty section chip to its server-view tab. */
 		onSelectSection?: (id: string) => void;
 	}
 
-	let { onSelectSection }: Props = $props();
+	let { serverId, onSelectSection }: Props = $props();
 
 	/** Two carbon-shake cycles at --motion-slow (300ms each). */
 	const shakeMs = 600;
@@ -79,12 +81,17 @@
 	async function saveAll() {
 		if (savingAll || dirtyCount === 0) return;
 		savingAll = true;
+		// Each entry's save closure reads the live section state, so a route
+		// change between entries would save server B's form with server A's
+		// values. Bind the run to the server it started on and stop on a change.
+		const batchServerId = serverId;
 		const saved: string[] = [];
 		let failure: { label: string; reason: string } | null = null;
 		try {
 			// Sequential by design: the first failure stops the run and reports.
 			for (const entry of dirtyList) {
 				if (failure) break;
+				if (batchServerId !== undefined && serverId !== batchServerId) break;
 				// dirtyList is the snapshot from when Save all started: a section
 				// that became clean mid-run (its own chip's save completed while
 				// this run goes) must be skipped — re-saving it would reject with

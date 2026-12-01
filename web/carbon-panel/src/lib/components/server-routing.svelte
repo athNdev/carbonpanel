@@ -157,12 +157,16 @@ one at https://mozilla.org/MPL/2.0/.
 		}
 
 		const sent = hostname;
+		const savedServerId = server.id;
 		saving = true;
 		try {
 			await rpcClient.proxy.updateServerRouting({
 				serverId: server.id,
 				proxyHostname: sent
 			});
+			// The operator may have moved to another server while the request
+			// ran: this hostname baseline belongs to the server that sent it.
+			if (server.id !== savedServerId) return;
 			toast.success('Routing configuration saved');
 			// Re-baseline to what was actually saved. If the user edited the
 			// hostname during the in-flight RPC, keep that edit dirty instead of

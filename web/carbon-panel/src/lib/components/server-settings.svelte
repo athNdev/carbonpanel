@@ -67,6 +67,8 @@ one at https://mozilla.org/MPL/2.0/.
 	let { server, onUpdate }: Props = $props();
 
 	let saving = $state(false);
+	/** Sequence guard so a stale completion cannot clear a newer in-flight save. */
+	let saveAttempt = 0;
 
 	/** The form baseline for a server; shared by init, server changes and undo. */
 	function serverFormValues(source: Server): UpdateServerRequest {
@@ -367,6 +369,8 @@ one at https://mozilla.org/MPL/2.0/.
 	 */
 	async function saveSettings(rethrow: boolean): Promise<void> {
 		if (!isDirty) return;
+		const savedServerId = server.id;
+		const attempt = ++saveAttempt;
 		saving = true;
 		try {
 			// Capture what this request sends before awaiting it: edits typed while
@@ -377,6 +381,9 @@ one at https://mozilla.org/MPL/2.0/.
 			const sent = snapshotForm(formData);
 			const request = create(UpdateServerRequestSchema, formData);
 			await rpcClient.server.updateServer(request);
+			// The operator may have moved to another server while the request
+			// ran: its baseline belongs to the server that sent it.
+			if (server.id !== savedServerId) return;
 			baseline = sent;
 			toast.success('Server settings updated. Restart the server to apply changes.');
 			onUpdate?.();
@@ -386,7 +393,7 @@ one at https://mozilla.org/MPL/2.0/.
 				throw error instanceof Error ? error : new Error('Failed to update server settings');
 			}
 		} finally {
-			saving = false;
+			if (attempt === saveAttempt) saving = false;
 		}
 	}
 

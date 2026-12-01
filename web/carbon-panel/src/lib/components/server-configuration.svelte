@@ -391,6 +391,7 @@ one at https://mozilla.org/MPL/2.0/.
 		if (onSave) {
 			await onSave(updates);
 		} else if (server) {
+			const savedServerId = server.id;
 			const sent = { ...updates };
 			const response = await rpcClient.config.updateServerConfig({
 				serverId: server.id,
@@ -403,6 +404,9 @@ one at https://mozilla.org/MPL/2.0/.
 						: 0n,
 				idleMinutes: stageUpdate && applyWindow === 'idle' ? idleMinutes : 0
 			});
+			// The operator may have moved to another server while the request
+			// ran: its response and baseline belong to the server that sent it.
+			if (server?.id !== savedServerId) return;
 			// Capture the form as the user sees it only after the request
 			// resolves: anything typed while it was in flight is still live
 			// here, and the response refresh must not drop it.

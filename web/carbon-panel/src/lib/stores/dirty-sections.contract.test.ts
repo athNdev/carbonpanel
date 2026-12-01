@@ -152,7 +152,10 @@ test('unvisited persistent tabs render placeholder panels so aria-controls resol
 });
 
 test('the page mounts the bar and deep-links chips through tab selection', () => {
-	assert.match(page, /<CarbonFloatingActionBar onSelectSection=\{selectServerTab\} \/>/);
+	assert.match(
+		page,
+		/<CarbonFloatingActionBar serverId=\{server\.id\} onSelectSection=\{selectServerTab\} \/>/
+	);
 });
 
 test('settings and configuration register and keep their existing save semantics', () => {

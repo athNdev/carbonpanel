@@ -450,7 +450,7 @@ test('save all stops when the server changes mid-batch', async () => {
 		findButton(barElement(), 'Save all')?.click();
 		await flush(150);
 
-		assert.equal(settings.saves, 1, "the first section saved against server A");
+		assert.equal(settings.saves, 1, 'the first section saved against server A');
 		assert.equal(
 			configuration.saves,
 			0,

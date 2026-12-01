@@ -454,10 +454,7 @@ test('a save that resolves after a server switch does not apply the previous ser
 			categories: config(request.serverId === server.id ? 'a-value' : 'b-value')
 		}),
 		getUpdateBatch: async () => closedBatch(),
-		updateServerConfig: (request: {
-			serverId: string;
-			updates: Record<string, string>;
-		}) => {
+		updateServerConfig: (request: { serverId: string; updates: Record<string, string> }) => {
 			updateRequests.push({ serverId: request.serverId, updates: request.updates });
 			return update.promise;
 		}

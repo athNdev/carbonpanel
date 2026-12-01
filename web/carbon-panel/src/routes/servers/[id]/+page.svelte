@@ -993,7 +993,7 @@ one at https://mozilla.org/MPL/2.0/.
 
 {#if server}
 	<!-- OSS-464: floating save/undo bar over the server view sections. -->
-	<CarbonFloatingActionBar onSelectSection={selectServerTab} />
+	<CarbonFloatingActionBar serverId={server.id} onSelectSection={selectServerTab} />
 	<CarbonConfirm
 		bind:open={confirmDeleteOpen}
 		title={deleteDisposition === 'export'
