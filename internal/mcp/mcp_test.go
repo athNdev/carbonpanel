@@ -561,6 +561,72 @@ func assertStructuredError(t *testing.T, out ToolOutput, tool, kind string) *Too
 	return out.Error
 }
 
+// TestToolErrorResultsCarryExplicitStructuredContent guards the denial
+// contract across go-sdk changes. v1.9.0 stopped deriving structuredContent
+// from the typed output of an IsError result (upstream #1397), so the failure
+// builders must attach the ToolOutput explicitly; otherwise clients only see
+// unstructured error text.
+func TestToolErrorResultsCarryExplicitStructuredContent(t *testing.T) {
+	spec := ToolSpec{Name: "get_server", Procedure: "/carbonpanel.v1.ServerService/GetServer"}
+	te := &ToolError{
+		Kind:      ErrKindPermissionDenied,
+		Code:      "permission_denied",
+		Message:   "the API token lacks permission for the requested server",
+		Tool:      spec.Name,
+		Procedure: spec.Procedure,
+	}
+	shared, sharedOut, err := failure(spec, te)
+	if err != nil {
+		t.Fatalf("failure: %v", err)
+	}
+	content, contentOut, err := contentFailure(spec, te)
+	if err != nil {
+		t.Fatalf("contentFailure: %v", err)
+	}
+	cases := []struct {
+		name   string
+		result *sdkmcp.CallToolResult
+		out    ToolOutput
+	}{
+		{"shared_failure", shared, sharedOut},
+		{"content_failure", content, contentOut},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if !tc.result.IsError {
+				t.Fatal("IsError = false, want true")
+			}
+			if tc.result.StructuredContent == nil {
+				t.Fatal("StructuredContent is nil; denial payload was not attached")
+			}
+			raw, err := json.Marshal(tc.result)
+			if err != nil {
+				t.Fatalf("marshal result: %v", err)
+			}
+			var wire struct {
+				StructuredContent json.RawMessage `json:"structuredContent"`
+				IsError           bool            `json:"isError"`
+			}
+			if err := json.Unmarshal(raw, &wire); err != nil {
+				t.Fatalf("unmarshal wire result: %v", err)
+			}
+			if !wire.IsError || len(wire.StructuredContent) == 0 {
+				t.Fatalf("wire result lost the error payload: %s", raw)
+			}
+			var got ToolOutput
+			if err := json.Unmarshal(wire.StructuredContent, &got); err != nil {
+				t.Fatalf("unmarshal structured content: %v", err)
+			}
+			if got.Status != tc.out.Status || got.Error == nil || tc.out.Error == nil {
+				t.Fatalf("structured content = %+v, want %+v", got, tc.out)
+			}
+			if got.Error.Kind != tc.out.Error.Kind || got.Error.Tool != tc.out.Error.Tool || got.Error.Procedure != tc.out.Error.Procedure {
+				t.Fatalf("structured content = %+v, want %+v", got, tc.out)
+			}
+		})
+	}
+}
+
 type familyCase struct {
 	family string
 	tool   string
