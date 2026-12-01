@@ -63,13 +63,18 @@ func UncertainPublishError(err error) error {
 
 // PublishOutcomeOf reports the typed outcome of a publisher error. A plain
 // error is definite: callers that never adopted the typed result keep the old
-// compensation behavior.
+// compensation behavior. A typed error with an outcome this package does not
+// recognise cannot prove the daemon rejected the mutation, so it is reported
+// as uncertain and never compensates under a possible replacement.
 func PublishOutcomeOf(err error) (PublishOutcome, bool) {
 	var publishErr *PublishError
 	if errors.As(err, &publishErr) && publishErr != nil {
 		switch publishErr.Outcome {
-		case PublishDefinite, PublishUncertain:
-			return publishErr.Outcome, true
+		case PublishDefinite:
+			return PublishDefinite, true
+		default:
+			// PublishUncertain and any unrecognised outcome.
+			return PublishUncertain, true
 		}
 	}
 	return PublishDefinite, false

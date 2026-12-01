@@ -129,12 +129,14 @@ func TestApplyBatchAcceptedThenTimeoutRetainsRecovery(t *testing.T) {
 	require.Contains(t, active[0].LastError, operation.UncertainOutcomeMarker)
 
 	// A second attempt must not mutate while the uncertain journal lock exists.
+	// The active-operation sentinel is an intentional hold, so the sweep leaves
+	// the batch for recovery instead of reporting an apply failure.
 	publishes := 0
 	retryErr := Sweep(ctx, store, nil, time.Now(), nil, func(context.Context, *storage.Server, Plan) error {
 		publishes++
 		return nil
 	})
-	require.Error(t, retryErr)
+	require.NoError(t, retryErr)
 	require.Zero(t, publishes, "the retained journal lock prevents a blind retry")
 }
 

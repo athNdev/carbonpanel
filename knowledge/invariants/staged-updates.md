@@ -45,3 +45,12 @@ leaves the batch retryable, and an unobservable, changed or absent identity
 runtime) keeps the lock for review. Startup container reconciliation leaves the
 recorded identity of a server with an active staged publication unadopted so
 recovery makes that comparison first.
+
+A due sweep that meets a batch retained by its own active server-operation lock
+treats it as an intentional hold: no apply error, no republish and no second
+compensation. Recovery still owns the decision.
+
+A typed publish error whose outcome is not the definite one is reported as
+uncertain, so an unrecognised outcome never compensates under a possible
+replacement; a plain untyped publisher error keeps the legacy definite
+behavior.
