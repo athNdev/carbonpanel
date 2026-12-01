@@ -97,6 +97,10 @@ what you did.
 
 - **Project-wide or architectural** — add `docs/adr/NNNN-<slug>.md` and a row in
   [decisions/adrs.md](decisions/adrs.md). The ADR is authoritative for rationale.
+  Filenames use a unique four-digit numeric prefix; `knowledge-lint` rejects a
+  new ADR that repeats an existing number under any slug. The historical 0004
+  and 0005 collisions predate that guard and are allowlisted by exact filename
+  in `cmd/knowledge-lint/adr.go`.
 - **Local to a subsystem** — add a `Decision` concept under `decisions/`, or
   extend the one that already governs the area. Do not open an ADR for a
   reversible implementation call.
