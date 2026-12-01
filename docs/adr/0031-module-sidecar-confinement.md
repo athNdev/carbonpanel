@@ -76,8 +76,11 @@ The gate is not yet universal. `RestartModule` in
 `internal/rpc/services/module.go` is a residual path of its own: the RPC calls
 `Manager.RestartModule` without `requireModuleConfinementException`, and the
 manager (`internal/module/manager.go`) stops the module and then calls
-`startModule`, which clears a missing or stale stored container ID and
-provisions a new container from the template. `RecreateModule` and
+`startModule`, which clears a stale non-empty stored container ID whose container
+no longer exists and provisions a new container from the template. An empty
+stored container ID does not reach that branch through `RestartModule`:
+`stopModule` rejects it (`manager.go:747-748`), so the RPC returns before
+`startModule`. `RecreateModule` and
 `RestartModule` both map to `modules/restart`
 (`internal/rbac/mapping.go`), so a role holding that action but not
 `servers/manage_docker_privileged` can still reach a recreate through
@@ -98,15 +101,18 @@ identity but still do not re-check the profile. The
 `MODULE_EVENT_ACTION_START` hook in `internal/module/hooks.go` is another
 background provisioning path not covered by the lists above:
 `ensureModuleStarted` creates a container from the template
-when the stored container ID is empty, with no confinement gate. Whether that
-path is reachable depends on who can configure or trigger the hook and on the
-module having no container; it is not claimed here as an independent
+when the stored container ID is empty, with no confinement gate, and for a
+non-empty ID it delegates to `Manager.StartModule` (`hooks.go:200-205`), which
+can itself recreate a stale container through the same `startModule` branch.
+Whether that path is reachable depends on who can configure or trigger the hook
+and on the module having no container; it is not claimed here as an independent
 escalation.
 
 The capability set remains bounded — `SYS_ADMIN`, `NET_ADMIN` and the Docker
 socket stay outside the allowlist — but these are residual gaps tracked for an
 OSS-369 follow-up, not closed by this ADR. The OSS-369 epic is not complete
-while they remain, and the B-14 item remains external to this ADR.
+while they remain, and backup-encryption key custody remains a separate
+externally blocked item.
 
 **Evidence.** Effective-config coverage lives in
 `internal/docker/module_confinement_test.go`.
