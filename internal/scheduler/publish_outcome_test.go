@@ -128,10 +128,12 @@ func TestApplyBatchConfigReadFailureAfterModuleRecreateRetainsEarlierModule(t *t
 		Status: storage.StatusStopped, ContainerID: "original", DataPath: t.TempDir(),
 	}
 	require.NoError(t, store.CreateServer(ctx, server))
-	stageSchedulerFile(t, store, server, "keep.txt", "new")
+	// Open the reviewed batch with its timed window first: admission refuses a
+	// conflicting window once the batch holds reviewed content.
 	when := time.Now().Add(-time.Minute).UTC()
 	_, err := store.StageServerConfigUpdate(ctx, server.ID, map[string]any{"motd": "staged"}, storage.UpdateWindowAtTime, &when, 0)
 	require.NoError(t, err)
+	stageSchedulerFile(t, store, server, "keep.txt", "new")
 	for _, moduleID := range []string{"mod-a", "mod-b"} {
 		seedSchedulerModule(t, store, server.ID, moduleID, "tmpl-"+moduleID, false, "")
 		live, getErr := store.GetModule(ctx, moduleID)
@@ -306,10 +308,12 @@ func TestApplyBatchDefiniteServerRecreateFailureAfterModuleRecreateIsUncertain(t
 		Status: storage.StatusStopped, ContainerID: "original", DataPath: t.TempDir(),
 	}
 	require.NoError(t, store.CreateServer(ctx, server))
-	stageSchedulerFile(t, store, server, "keep.txt", "new")
+	// Open the reviewed batch with its timed window first: admission refuses a
+	// conflicting window once the batch holds reviewed content.
 	when := time.Now().Add(-time.Minute).UTC()
 	_, err := store.StageServerConfigUpdate(ctx, server.ID, map[string]any{"motd": "staged"}, storage.UpdateWindowAtTime, &when, 0)
 	require.NoError(t, err)
+	stageSchedulerFile(t, store, server, "keep.txt", "new")
 	seedPublishModuleWithMemory(t, ctx, store, server.ID, "mod-a", "tmpl-mod-a", 512, false)
 	stagePublishModuleMemory(t, ctx, store, server, "mod-a", 512, 1024)
 	batch, err := store.OpenUpdateBatch(ctx, server.ID)
