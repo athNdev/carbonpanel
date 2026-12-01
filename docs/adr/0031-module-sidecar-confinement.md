@@ -72,34 +72,35 @@ from the template. A missing identity, a missing enforcer, a denied decision or
 an enforcer error, and a module or template that cannot be loaded, all fail
 closed before mutation.
 
-The gate is not yet universal. `RestartModule` in
-`internal/rpc/services/module.go` is a residual path of its own: the RPC calls
-`Manager.RestartModule` without `requireModuleConfinementException`, and the
-manager (`internal/module/manager.go`) stops the module and then calls
-`startModule`, which clears a stale non-empty stored container ID whose container
-no longer exists and provisions a new container from the template. An empty
-stored container ID does not reach that branch through `RestartModule`:
-`stopModule` rejects it (`manager.go:747-748`), so the RPC returns before
-`startModule`. `RecreateModule` and
-`RestartModule` both map to `modules/restart`
-(`internal/rbac/mapping.go`), so a role holding that action but not
-`servers/manage_docker_privileged` can still reach a recreate through
-`RestartModule` even though `RecreateModule` is now gated. The recreate
-`UpdateModule` performs after a direct, non-staged edit, and the staged-module
-recreate applied from `StartServer`/`RestartServer`, are also still ungated.
-`UpdateModule` maps to `modules/update`, not `module_templates/update`, so no
-template-update grant is involved.
+The gate covers the user-initiated paths, but it is not yet universal. #762
+gated `CreateModule`/`RecreateModule` and the `StartModule` stale/no-container
+branches. OSS-477 extends the same `requireModuleSecurityGrant` /
+`requireStoredModuleConfinement` checks to `UpdateModule`, to `RestartModule`,
+and to the staged-module recreate applied from `StartServer`/`RestartServer`.
+`RestartModule` stops the module and then calls `startModule`, which clears a
+stale non-empty stored container ID whose container no longer exists and
+provisions a new container from the template; an empty stored container ID does
+not reach that branch (`stopModule` rejects it, `manager.go:747-748`). Because
+`RecreateModule` and `RestartModule` both map to `modules/restart`
+(`internal/rbac/mapping.go`), both entry points now require
+`servers/manage_docker_privileged`. The staged path is preflighted read-only
+across the open next-restart batch before `CommitNextRestartFiles` mutates live
+files or module rows, and the post-mutation callback keeps its check as defense
+in depth. The broad `UpdateModule` gate is deliberate and fail-closed: every
+host-extension edit is gated, not only recreate-triggering ones, because
+non-recreate fields such as `AutoStart`, `FollowServerLifecycle`, `Detached` and
+`InitCommand` feed the still-ungated background auto-start, so a narrower gate
+would reopen provisioning. `UpdateModule` maps to `modules/update`, not
+`module_templates/update`, so no template-update grant is involved.
 
-The missing caller check does not have a single identity story. The
-asynchronous `UpdateModule` recreate runs under `context.Background()`, and
-scheduler, dependency and reconcile paths that run in the background also lack
-a request identity; covering those needs an explicit grant or consent model
-rather than the RPC permission check. By contrast, the staged-module recreate
-reached from `StartServer`/`RestartServer` through `recreateStagedModule`, and
-caller-triggered dependency starts under the request context, do carry an
-identity but still do not re-check the profile. The
-`MODULE_EVENT_ACTION_START` hook in `internal/module/hooks.go` is another
-background provisioning path not covered by the lists above:
+The remaining gap is background/system provisioning. The asynchronous
+`UpdateModule` recreate runs under `context.Background()`, and scheduler apply,
+dependency starts, reconciler restore and the `MODULE_EVENT_ACTION_START` hook
+run without a request identity, so they cannot use the RPC permission check.
+Covering them needs a persisted module-scoped approval or consent model
+(OSS-478) rather than a request-time enforcer call. The
+`MODULE_EVENT_ACTION_START` hook in `internal/module/hooks.go` is a concrete
+background instance:
 `ensureModuleStarted` creates a container from the template
 when the stored container ID is empty, with no confinement gate, and for a
 non-empty ID it delegates to `Manager.StartModule` (`hooks.go:200-205`), which
@@ -141,11 +142,22 @@ stored ID is cleared, `TestRecreateModuleRequiresHostExtensionPermission`
 asserts the same before the existing container is removed, and
 `TestStartModuleStaleContainerHardenedProfileNeedsNoElevation` plus
 `TestStartModuleWithoutContainerHardenedProfileNeedsNoElevation` show a
-baseline module reaches the manager without the elevated grant. Limits: there
-is no `RestartModule` authorization test, and no test at the
+baseline module reaches the manager without the elevated grant. OSS-477 adds
+`TestRestartModuleRequiresHostExtensionPermission` (with the hardened-profile
+control), `TestUpdateModuleDirectRecreateRequiresHostExtensionPermission`,
+`TestUpdateModuleStageRequiresHostExtensionPermission`,
+`TestUpdateModuleNonRecreateHostExtensionRequiresElevatedPermission`,
+`TestServerStagedModulePreflightRunsBeforeCommit`,
+`TestServerStagedModuleRecreateRequiresHostExtensionPermission` and
+`TestNewServerServiceWiresModuleAuthorizerFailClosed`, plus
+`TestPreflightStagedModulesChecksOnlyRecreatesBeforeMutation` and
+`TestApplyStagedModulesUndoSurvivesCanceledRequest` in `internal/staging`.
+Limits: there is no test at the
 `StartModule`/`RecreateModule` entry points for a module or template that fails
-to load. The helper test covers the enforcer-error and granted cases; the
-entry-point tests cover no identity, no enforcer and denied.
+to load, and the staged Start/Restart success case is covered at the staging
+layer rather than through a successful container recreation. The helper test
+covers the enforcer-error and granted cases; the entry-point tests cover no
+identity, no enforcer and denied.
 
 Scope note: this remains an in-process, effective-config contract. The Docker
 daemon still owns enforcement, and no live two-node or daemon-level
