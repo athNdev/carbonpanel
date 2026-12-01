@@ -129,9 +129,10 @@ func TestApplyBatchAcceptedThenTimeoutRetainsRecovery(t *testing.T) {
 	require.Contains(t, active[0].LastError, operation.UncertainOutcomeMarker)
 
 	// A second attempt must not mutate while the uncertain journal lock exists.
-	// The sweep treats a held lifecycle lock as a wait for the next tick (see
-	// lockHeld), so it reports no error; the retained lock still prevents a
-	// blind retry.
+	// The retained active-operation sentinel is an intentional hold: the sweep
+	// treats a held lifecycle lock as a wait for the next tick (see lockHeld),
+	// so it reports no error and leaves the batch for recovery; the retained
+	// lock still prevents a blind retry.
 	publishes := 0
 	retryErr := Sweep(ctx, store, nil, time.Now(), nil, func(context.Context, *storage.Server, Plan) error {
 		publishes++

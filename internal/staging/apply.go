@@ -1248,6 +1248,7 @@ func lockHeld(err error) bool {
 		return false
 	}
 	if errors.Is(err, operation.ErrInProgress) ||
+		errors.Is(err, storage.ErrActiveOperation) ||
 		errors.Is(err, module.ErrModuleArchiveExport) ||
 		errors.Is(err, module.ErrStagedPublication) ||
 		errors.Is(err, module.ErrServerDataWrite) {
