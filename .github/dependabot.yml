@@ -54,6 +54,11 @@ updates:
       security-bun:
         applies-to: "security-updates"
         patterns: ["*"]
+    # TypeScript 7 is not supported by SvelteKit/svelte-check yet (OSS-482).
+    # Exit condition: docs/dependency-security-review.md.
+    ignore:
+      - dependency-name: "typescript"
+        versions: [">=7.0.0"]
 
   - package-ecosystem: "npm"
     directory: "/docs/carbon-panel"

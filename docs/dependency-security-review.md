@@ -59,10 +59,13 @@ peer is `^6.0.0`. Both cases need maintainer review before attempting an update.
   current plugin order to preserve class sorting. Qualify formatter changes
   with frontend lint and the generated-output check.
 - Keep `typescript` on the 6.0.x line while the ESLint parser requires
-  `<6.1.0`. Kit 3.4.0 and svelte-check 4.7.8 accept 6.0.x. The 7.0.2 bump in
-  bot PR #581 failed with `typescript_compiler_api_missing` when loading the
-  Vite configuration. Qualify a new compiler line with diagnostics, lint and
-  the production and browser builds.
+  `<6.1.0`. Kit 3.4.0 and svelte-check 4.7.8 accept 6.0.x. TypeScript 7.0.2
+  fails at config load with `typescript_compiler_api_missing` (bot PRs #581,
+  #756 and #763), so the `/web/carbon-panel` bun entry in
+  `.github/dependabot.yml` ignores `typescript` `>=7.0.0`. Revisit when
+  SvelteKit and svelte-check support TypeScript 7, or when the documented
+  `@typescript/native` + `--tsgo` setup is adopted and verified. Qualify a new
+  compiler line with diagnostics, lint and the production and browser builds.
 - `playwright` — the review driver stays at 1.61.0. The 1.65.1 bump in bot PR
   #581 passes the inventory harness but breaks the editor-dialog regression:
   its Chromium does not retain a failed bootstrap import in the document module
