@@ -30,3 +30,12 @@ mutation, the original journal baseline compensates the retained snapshot and
 leaves the batch retryable, and an unobservable, changed or absent identity
 (including a replacement that was never recorded, and an unverified module
 runtime) keeps the lock for review.
+
+A due sweep that meets a batch retained by its own active server-operation lock
+treats it as an intentional hold: no apply error, no republish and no second
+compensation. Recovery still owns the decision.
+
+A typed publish error whose outcome is not the definite one is reported as
+uncertain, so an unrecognised outcome never compensates under a possible
+replacement; a plain untyped publisher error keeps the legacy definite
+behavior.
