@@ -32,7 +32,7 @@ mock.module('svelte-sonner', () => ({
 }));
 
 const { Code, ConnectError } = await import('@connectrpc/connect');
-const { rpcClient } = await import('$lib/api/rpc-client');
+const { rpcClient, silentCallOptions } = await import('$lib/api/rpc-client');
 const {
 	addModToPack,
 	addUrlMod,
@@ -77,8 +77,8 @@ interface BrowseRequest {
 }
 
 interface BrowseClient {
-	searchMods: (request: BrowseRequest) => Promise<{ results: unknown[] }>;
-	getModVersions: (request: BrowseRequest) => Promise<{ versions: unknown[] }>;
+	searchMods: (request: BrowseRequest, options?: unknown) => Promise<{ results: unknown[] }>;
+	getModVersions: (request: BrowseRequest, options?: unknown) => Promise<{ versions: unknown[] }>;
 }
 
 const originalBrowseClient = rpcClient.modBrowse;
@@ -202,9 +202,11 @@ describe('studio mod management', () => {
 
 	test('searches with trimmed query, lowercased loader and the none server', async () => {
 		const requests: BrowseRequest[] = [];
+		let searchOptions: unknown;
 		stubBrowse({
-			searchMods: async (request) => {
+			searchMods: async (request, options) => {
 				requests.push(request);
+				searchOptions = options;
 				return { results: [browseResult()] };
 			}
 		});
@@ -232,6 +234,8 @@ describe('studio mod management', () => {
 				mcVersion: '1.20.1'
 			}
 		]);
+		// Silent: the route renders search failures inline instead of a toast.
+		assert.equal(searchOptions, silentCallOptions);
 	});
 
 	test('returns the Connect error message instead of throwing', async () => {
@@ -262,9 +266,11 @@ describe('studio mod management', () => {
 
 	test('looks up CurseForge versions by id, other platforms by slug', async () => {
 		const requests: BrowseRequest[] = [];
+		const optionsSeen: unknown[] = [];
 		stubBrowse({
-			getModVersions: async (request) => {
+			getModVersions: async (request, options) => {
 				requests.push(request);
+				optionsSeen.push(options);
 				return { versions: [version()] };
 			}
 		});
@@ -288,6 +294,8 @@ describe('studio mod management', () => {
 				mcVersion: '1.20.1'
 			}
 		]);
+		// Silent: version failures become the route's own toast/inline message.
+		assert.deepEqual(optionsSeen, [silentCallOptions, silentCallOptions]);
 	});
 
 	test('maps versions and int64 fields to JSON-safe Studio values', async () => {

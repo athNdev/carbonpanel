@@ -37,7 +37,7 @@ mock.module('svelte-sonner', () => ({
 	toast: { error: () => {}, success: () => {}, info: () => {} }
 }));
 
-const { rpcClient } = await import('$lib/api/rpc-client');
+const { rpcClient, silentCallOptions } = await import('$lib/api/rpc-client');
 const { installRequiredDependencies } = await import('./dependencies');
 
 interface RecordedRequest {
@@ -54,7 +54,7 @@ interface BrowseRequest {
 }
 
 interface BrowseClient {
-	getModVersions: (request: BrowseRequest) => Promise<{ versions: unknown[] }>;
+	getModVersions: (request: BrowseRequest, options?: unknown) => Promise<{ versions: unknown[] }>;
 }
 
 const originalBrowseClient = rpcClient.modBrowse;
@@ -63,14 +63,16 @@ function stubVersions(
 	handler: (request: BrowseRequest) => { versions: unknown[] } | Promise<{ versions: unknown[] }>
 ) {
 	const requests: BrowseRequest[] = [];
+	const optionsSeen: unknown[] = [];
 	const stub: BrowseClient = {
-		getModVersions: async (request) => {
+		getModVersions: async (request, options) => {
 			requests.push(request);
+			optionsSeen.push(options);
 			return handler(request);
 		}
 	};
 	(rpcClient as unknown as { modBrowse: BrowseClient }).modBrowse = stub;
-	return { requests };
+	return { requests, optionsSeen };
 }
 
 afterEach(() => {
@@ -132,13 +134,15 @@ describe('studio dependency reconciliation', () => {
 			{ project_id: 'cloth-config', dependency_type: 'optional' },
 			{ dependency_type: 'required' }
 		];
-		const { requests } = stubVersions(() => ({ versions: [singleVersion()] }));
+		const { requests, optionsSeen } = stubVersions(() => ({ versions: [singleVersion()] }));
 		const { apiFetch, requests: installs } = transport(() => new Response('{}', { status: 200 }));
 
 		const added = await installRequiredDependencies(fixture({ deps }), apiFetch);
 
 		assert.equal(added, 1);
 		assert.deepEqual(requests, [EXPECTED_VERSION_REQUEST]);
+		// Silent: the dependency walk skips failed lookups without a global toast.
+		assert.deepEqual(optionsSeen, [silentCallOptions]);
 		assert.equal(installs.length, 1);
 		assert.equal(installs[0].url, '/api/v1/packwiz/packs/pack-1/mods');
 		assert.equal(installs[0].init?.method, 'POST');
@@ -288,7 +292,7 @@ describe('studio dependency reconciliation', () => {
 			{ project_id: 'broken', dependency_type: 'required' },
 			{ project_id: 'jei', dependency_type: 'required' }
 		];
-		const { requests } = stubVersions((request) => {
+		const { requests, optionsSeen } = stubVersions((request) => {
 			if (request.project === 'broken') throw new Error('not found');
 			return { versions: [singleVersion()] };
 		});
@@ -301,6 +305,8 @@ describe('studio dependency reconciliation', () => {
 			requests.map((request) => request.project),
 			['broken', 'jei']
 		);
+		// Best-effort skips stay silent even when the lookup fails.
+		assert.deepEqual(optionsSeen, [silentCallOptions, silentCallOptions]);
 		assert.equal(installs.length, 1);
 		assert.match(installs[0].init?.body as string, /"slug":"jei"/);
 	});

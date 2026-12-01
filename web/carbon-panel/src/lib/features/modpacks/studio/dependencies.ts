@@ -13,7 +13,7 @@
  * ModBrowse RPC; adding a resolved dependency still uses the Packwiz adapter.
  */
 
-import { rpcClient } from '$lib/api/rpc-client';
+import { rpcClient, silentCallOptions } from '$lib/api/rpc-client';
 import { mapModVersion } from './mod-actions';
 
 /** One dependency entry of a mod version payload (Modrinth/CurseForge shape). */
@@ -104,13 +104,18 @@ async function resolveAndAddDependencies(
 		try {
 			let versionResponse;
 			try {
-				versionResponse = await rpcClient.modBrowse.getModVersions({
-					serverId: 'none',
-					project: depId,
-					platform: input.platform,
-					loader: input.modLoader.toLowerCase(),
-					mcVersion: input.mcVersion
-				});
+				// Best-effort walk: a failed lookup is skipped silently, so keep it
+				// out of the global RPC toast/loader like the other browse calls.
+				versionResponse = await rpcClient.modBrowse.getModVersions(
+					{
+						serverId: 'none',
+						project: depId,
+						platform: input.platform,
+						loader: input.modLoader.toLowerCase(),
+						mcVersion: input.mcVersion
+					},
+					silentCallOptions
+				);
 			} catch {
 				// A missing/unsupported version lookup is best-effort, as before.
 				continue;

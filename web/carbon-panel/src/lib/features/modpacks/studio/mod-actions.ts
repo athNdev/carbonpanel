@@ -13,7 +13,7 @@
  */
 
 import { ConnectError } from '@connectrpc/connect';
-import { rpcClient } from '$lib/api/rpc-client';
+import { rpcClient, silentCallOptions } from '$lib/api/rpc-client';
 import type {
 	BrowseModResult,
 	ModDependency,
@@ -185,7 +185,7 @@ export function mapModVersion(version: ModVersion): ModVersionChoice {
 		file_name: version.fileName,
 		download_url: version.downloadUrl,
 		file_size: protoInt64ToNumber(version.fileSize),
-		dependencies: version.dependencies.map(mapModDependency)
+		dependencies: version.dependencies?.map(mapModDependency) ?? []
 	};
 }
 
@@ -210,13 +210,18 @@ export async function searchOnlineMods(
 	mcVersion: string
 ): Promise<ModSearchResult> {
 	try {
-		const response = await rpcClient.modBrowse.searchMods({
-			serverId: 'none',
-			query: query.trim(),
-			platform,
-			loader: loader.toLowerCase(),
-			mcVersion
-		});
+		// Silent so the route's inline `searchError` stays the single visible
+		// error path instead of also triggering the global RPC toast/loader.
+		const response = await rpcClient.modBrowse.searchMods(
+			{
+				serverId: 'none',
+				query: query.trim(),
+				platform,
+				loader: loader.toLowerCase(),
+				mcVersion
+			},
+			silentCallOptions
+		);
 		return { results: response.results.map(mapBrowseModResult), error: '' };
 	} catch (err) {
 		return { results: [], error: searchErrorMessage(err) };
@@ -235,13 +240,18 @@ export async function findModVersions(
 ): Promise<ModVersionChoice[]> {
 	const modTarget = item.platform === 'curseforge' && item.id ? item.id : item.slug || item.id;
 	try {
-		const response = await rpcClient.modBrowse.getModVersions({
-			serverId: 'none',
-			project: modTarget,
-			platform: item.platform,
-			loader: loader.toLowerCase(),
-			mcVersion
-		});
+		// Silent so a failed lookup only surfaces through the route's own
+		// "No compatible versions found" handling, not a duplicate global toast.
+		const response = await rpcClient.modBrowse.getModVersions(
+			{
+				serverId: 'none',
+				project: modTarget,
+				platform: item.platform,
+				loader: loader.toLowerCase(),
+				mcVersion
+			},
+			silentCallOptions
+		);
 		return response.versions.map(mapModVersion);
 	} catch (err) {
 		throw new Error('No compatible versions found', { cause: err });
