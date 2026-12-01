@@ -51,10 +51,10 @@ declared symbols, event literals are declared by constants (including implicit c
 and a covering test asserts a stored row. Naming a query, discarding it, asserting an
 unrelated value or only an error, or guarding a skip is not coverage; assertions must read
 rows from an `if`/`switch`/type-switch condition or range body. A range body needs rows
-proven non-empty by one unconditional presence check whose true branch is the empty case
-(`rows == nil`, `len(rows) == 0`/`< 1`/`<= 0`, standalone `NotEmpty`/`NotNil`) and whose body
-fails the test; inverted checks (`rows != nil`, `len(rows) > 0`/`!= 0`/`>= 1`), nested guards,
-compound or helper checks (`rows == nil || len(rows) == 0`, `isEmpty(rows)`) and
-`assert.Error(t, err)` do not count. Indexing a row or an exact count such as `len(rows) != 1`
-is content evidence; an **Added** row must name a declared event, a write site referencing
-it, and a test asserting it.
+proven non-empty by an in-scope presence check resolving to the empty case (`rows == nil`,
+`len(rows) == 0`/`< 1`/`<= 0`, `NotEmpty`/`NotNil`) whose body fails via the test handle or
+`require` fail family. `NotEmpty`/`NotNil` are shape-matched, not placement-proven, so keep
+them around the range; emptiness-only bodies (`require.Nil`/`require.Empty`/`assert.Len(_, 0)`)
+are a known weak accept. Inverted checks, ordinary guards nested in another conditional or
+loop, compound/helper checks and `assert.Error`/`fmt.Errorf` bodies do not count; indexing a
+row or an exact count is evidence, and an **Added** row must name an event, its write site and test.
