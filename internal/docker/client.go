@@ -227,6 +227,35 @@ func relativeBindSource(serverDataPath, source string) (string, bool) {
 	return rel, serverDataPath != "" && source != "" && err == nil && filepath.IsLocal(rel)
 }
 
+// worldQuotaRoot returns the controller-visible directory whose measured bytes
+// are compared with storage.world_quota_mb. The daemon bind source is not
+// necessarily visible to this process (a containerised panel sees the volume
+// mount, not the host path; a remote node sees its own storage root), so
+// measuring the bind source returns zero and silently disables admission.
+// Local, legacy and identical-path clients measure the server data path as
+// this process sees it; only a node with its own storage layout (a non-empty
+// StorageRoot, as in bindSource) is mapped through the controller's mount. A
+// root that is not visible is reported as unknown so the quota fails closed
+// instead of admitting a world it did not measure.
+func (c *Client) worldQuotaRoot(server *models.Server) (string, bool) {
+	if c == nil || server == nil || strings.TrimSpace(server.DataPath) == "" {
+		return "", false
+	}
+	root := server.DataPath
+	if node := c.nodeStorage; node.Name != "" && !node.IsLocal && node.StorageRoot != "" {
+		mapped, err := nodestorage.MapDataPath(node, server.DataPath)
+		if err != nil {
+			return "", false
+		}
+		root = mapped
+	}
+	info, err := os.Stat(root)
+	if err != nil || !info.IsDir() {
+		return "", false
+	}
+	return root, true
+}
+
 // Fetches the docker images manifest from itzg
 func fetchDockerImages() ([]DockerImageTag, error) {
 	// Check cache first
@@ -1144,8 +1173,9 @@ func (c *Client) CreateContainer(ctx context.Context, server *models.Server, ser
 	spec.WritableLayerMB = c.config.ContainerWritableMB
 	spec.WorldQuotaMB = c.config.WorldQuotaMB
 	if spec.WorldQuotaMB > 0 {
-		n, worldErr := files.WorldBytes(dataPath)
-		if worldErr != nil {
+		if root, ok := c.worldQuotaRoot(server); !ok {
+			c.log.Warn("World quota measurement failed for server %s: world data is not visible to the controller", server.ID)
+		} else if n, worldErr := files.WorldBytes(root); worldErr != nil {
 			c.log.Warn("World quota measurement failed for server %s: %v", server.ID, worldErr)
 		} else {
 			spec.WorldBytes = n
