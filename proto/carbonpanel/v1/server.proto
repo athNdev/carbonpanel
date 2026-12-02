@@ -42,6 +42,10 @@ service ServerService {
   rpc StartServer(StartServerRequest) returns (StartServerResponse);
   // Stop server container
   rpc StopServer(StopServerRequest) returns (StopServerResponse);
+  // Pause server container with cgroup freezer
+  rpc PauseServer(PauseServerRequest) returns (PauseServerResponse);
+  // Stop server container into deep sleep
+  rpc DeepSleepServer(DeepSleepServerRequest) returns (DeepSleepServerResponse);
   // Stop and start container
   rpc RestartServer(RestartServerRequest) returns (RestartServerResponse);
   // Destroy and recreate container from scratch
@@ -227,6 +231,30 @@ message StopServerResponse {
   string status = 1;
 }
 
+// Server to pause
+message PauseServerRequest {
+  string id = 1;
+  // Idempotency key for this pause. Repeating it does not pause twice.
+  string request_id = 2;
+}
+
+// Pause operation status
+message PauseServerResponse {
+  string status = 1;
+}
+
+// Server to deep sleep
+message DeepSleepServerRequest {
+  string id = 1;
+  // Idempotency key for this deep sleep. Repeating it does not sleep twice.
+  string request_id = 2;
+}
+
+// Deep sleep operation status
+message DeepSleepServerResponse {
+  string status = 1;
+}
+
 // Server to restart
 message RestartServerRequest {
   string id = 1;
@@ -361,6 +389,15 @@ message ServerArchiveFinding {
   string message = 3;
 }
 
+// ServerArchiveDestination is the minimal identity of an enabled node that can
+// receive an archive. It deliberately omits addresses, credentials, capacity
+// statistics and other node inventory so a servers/create caller does not need
+// nodes/read merely to choose a destination.
+message ServerArchiveDestination {
+  string id = 1;
+  string name = 2;
+}
+
 // PreviewServerArchiveResponse reports verified metadata, runtime defaults, capacity and findings.
 message PreviewServerArchiveResponse {
   ServerArchiveFormat format = 1;
@@ -376,4 +413,9 @@ message PreviewServerArchiveResponse {
   int64 required_bytes = 11;
   optional int64 available_bytes = 12;
   repeated ServerArchiveFinding findings = 13;
+  // Enabled destinations for this archive. Populated from the same preflight
+  // used by preview so a create-only caller can pick a concrete node without
+  // node inventory permission. Selecting one and previewing again runs the
+  // exact-node capacity check; this list does not qualify create by itself.
+  repeated ServerArchiveDestination destinations = 14;
 }

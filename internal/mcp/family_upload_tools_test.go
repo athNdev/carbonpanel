@@ -398,41 +398,77 @@ func TestUploadFamilyComposedLeaseAndAmbiguous(t *testing.T) {
 		handle := uploadOpenAndDrain(t, session, "worlds/lease.bin", len(payload))
 
 		type res struct {
-			out ToolOutput
-			err error
+			name string
+			out  ToolOutput
+			err  error
 		}
 		results := make(chan res, 2)
-		for i := 0; i < 2; i++ {
+		start := func(name string) {
 			go func() {
 				out, err := callToolRaw(context.Background(), session, UploadToolStreamCommit, map[string]any{
 					"session_handle": handle, "destination": "worlds",
 					"filename": "lease-copy.bin", "confirm": true,
 				})
-				results <- res{out: out, err: err}
+				results <- res{name: name, out: out, err: err}
 			}()
 		}
+
+		// A is held inside InitUpload, so it already owns the commit lease.
+		start("a")
 		select {
 		case <-entered:
 		case <-time.After(5 * time.Second):
 			t.Fatal("first composed commit never reached InitUpload")
 		}
-		close(release)
+
+		// B must be refused as busy while A still holds the lease. Observing B
+		// before closing the gate proves it attempted ClaimCommit rather than
+		// racing A's terminal FinishCommit, which would remove the session and
+		// yield ErrStreamNotFound instead of the busy refusal.
+		start("b")
+		var b res
+		select {
+		case b = <-results:
+		case <-time.After(5 * time.Second):
+			t.Fatal("second composed commit never attempted ClaimCommit")
+		}
+		if b.name != "b" {
+			t.Fatalf("unexpected commit completed while the lease gate was held: %q", b.name)
+		}
+		if b.err != nil {
+			t.Fatalf("busy composed commit transport error: %v", b.err)
+		}
+
 		var ok, busy int
-		for i := 0; i < 2; i++ {
-			r := <-results
-			if r.err != nil {
-				t.Errorf("lease commit transport error: %v", r.err)
-				continue
-			}
+		classify := func(r res, when string) {
 			switch {
 			case r.out.Status == "ok":
 				ok++
 			case r.out.Error != nil && strings.Contains(r.out.Error.Message, "in-flight commit"):
 				busy++
 			default:
-				t.Errorf("unexpected parallel lease result: %+v", r.out)
+				t.Fatalf("unexpected composed lease result %s: %+v", when, r.out)
 			}
 		}
+		classify(b, "before the gate released")
+		if ok != 0 || busy != 1 {
+			t.Fatalf("second composed commit was not refused as busy: ok=%d busy=%d", ok, busy)
+		}
+
+		close(release)
+		var a res
+		select {
+		case a = <-results:
+		case <-time.After(10 * time.Second):
+			t.Fatal("lease-winning composed commit did not finish after gate release")
+		}
+		if a.name != "a" {
+			t.Fatalf("unexpected commit won the lease: %q", a.name)
+		}
+		if a.err != nil {
+			t.Fatalf("lease-winning composed commit transport error: %v", a.err)
+		}
+		classify(a, "after the gate released")
 		if ok != 1 || busy != 1 {
 			t.Fatalf("parallel composed commit outcomes: ok=%d busy=%d, want 1/1", ok, busy)
 		}

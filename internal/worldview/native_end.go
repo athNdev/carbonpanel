@@ -61,7 +61,7 @@ type endSource struct {
 }
 
 func openNativeEnd(ctx context.Context, scope nativeScope) (*endSource, error) {
-	if !scope.node.IsLocal || scope.loader != storage.ModLoaderVanilla {
+	if !scope.node.IsLocal {
 		return nil, worldterrain.ErrTerrainUnsupported
 	}
 	if err := ctx.Err(); err != nil {
@@ -82,6 +82,16 @@ func openNativeEnd(ctx context.Context, scope nativeScope) (*endSource, error) {
 		return nil, err
 	}
 	defer func() { _ = level.Close() }()
+
+	// A world with no End directory has no End terrain to qualify. Report a
+	// missing dimension before the loader and version gates so the shared map
+	// contract stays "missing tile" for a dimension that was never saved.
+	if _, err := level.Lstat("DIM1"); errors.Is(err, fs.ErrNotExist) {
+		return nil, &nativeEndUnavailable{levelID: levelID, cause: fs.ErrNotExist}
+	}
+	if scope.loader != storage.ModLoaderVanilla {
+		return nil, worldterrain.ErrTerrainUnsupported
+	}
 
 	metadata, _, err := openNativeFile(level, "level.dat")
 	if err != nil {
@@ -229,7 +239,7 @@ func (m *NativeMap) recheckNativeRenderer(ctx context.Context, scope nativeScope
 	return checkNativeRenderer(ctx, resolver, current)
 }
 
-func (m *NativeMap) endDimensions(ctx context.Context, server *storage.Server, scope nativeScope, resolver *Resolver) ([]nativeDimension, error) {
+func (m *NativeMap) endDimensions(ctx context.Context, server *storage.Server, scope nativeScope, resolver *Resolver) ([]string, error) {
 	if err := checkNativeRenderer(ctx, resolver, server); err != nil {
 		return nil, err
 	}
@@ -247,13 +257,10 @@ func (m *NativeMap) endDimensions(ctx context.Context, server *storage.Server, s
 	if err != nil {
 		return nil, err
 	}
-	return []nativeDimension{nativeOverworld, nativeEnd}, nil
+	return []string{worldterrain.Overworld.ID, worldterrain.End.ID}, nil
 }
 
 func (m *NativeMap) renderEndTile(ctx context.Context, server *storage.Server, scope nativeScope, resolver *Resolver, asset nativeTileAsset) (worldterrain.Tile, error) {
-	if scope.loader != storage.ModLoaderVanilla {
-		return worldterrain.Tile{}, worldterrain.ErrTerrainUnsupported
-	}
 	if err := checkNativeRenderer(ctx, resolver, server); err != nil {
 		return worldterrain.Tile{}, err
 	}

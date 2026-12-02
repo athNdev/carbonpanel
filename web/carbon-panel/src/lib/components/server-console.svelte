@@ -10,7 +10,7 @@ one at https://mozilla.org/MPL/2.0/.
 
 <script lang="ts">
 	import { onDestroy, tick, untrack } from 'svelte';
-	import { rpcClient } from '$lib/api/rpc-client';
+	import { rpcClient, wasRpcErrorToasted } from '$lib/api/rpc-client';
 	import { create } from '@bufbuild/protobuf';
 	import type { Server } from '$lib/proto/carbonpanel/v1/common_pb';
 	import { ServerStatus } from '$lib/proto/carbonpanel/v1/common_pb';
@@ -117,8 +117,12 @@ one at https://mozilla.org/MPL/2.0/.
 	// role=alert node. The log stream itself is role=log (polite) so
 	// per-line output stays quiet for screen readers.
 	let alertMessage = $state('');
-	function reportError(message: string) {
-		toast.error(message);
+	function reportError(message: string, error?: unknown) {
+		// The RPC interceptor already toasted non-silent RPC failures; keep the
+		// assertive announcement exactly once without a second error toast.
+		if (!wasRpcErrorToasted(error)) {
+			toast.error(message);
+		}
 		alertMessage = message;
 	}
 	let scrollAreaRef = $state<HTMLDivElement | null>(null);
@@ -336,7 +340,8 @@ one at https://mozilla.org/MPL/2.0/.
 		} catch (error) {
 			if (!ownsLogBuffer(owner) || !logListingSeq.isCurrent(listingSeq)) return;
 			reportError(
-				'Failed to fetch logs: ' + (error instanceof Error ? error.message : 'Unknown error')
+				'Failed to fetch logs: ' + (error instanceof Error ? error.message : 'Unknown error'),
+				error
 			);
 		} finally {
 			if (ownsLogBuffer(owner)) loading = false;
@@ -356,7 +361,8 @@ one at https://mozilla.org/MPL/2.0/.
 		} catch (error) {
 			if (!ownsLogBuffer(owner)) return;
 			reportError(
-				'Failed to clear logs: ' + (error instanceof Error ? error.message : 'Unknown error')
+				'Failed to clear logs: ' + (error instanceof Error ? error.message : 'Unknown error'),
+				error
 			);
 		} finally {
 			if (ownsLogBuffer(owner)) clearing = false;
@@ -400,7 +406,8 @@ one at https://mozilla.org/MPL/2.0/.
 			}
 		} catch (error) {
 			reportError(
-				'Failed to execute command: ' + (error instanceof Error ? error.message : 'Unknown error')
+				'Failed to execute command: ' + (error instanceof Error ? error.message : 'Unknown error'),
+				error
 			);
 		} finally {
 			loading = false;
@@ -424,7 +431,9 @@ one at https://mozilla.org/MPL/2.0/.
 			}
 		} catch (error) {
 			reportError(
-				'Failed to upload to mclo.gs: ' + (error instanceof Error ? error.message : 'Unknown error')
+				'Failed to upload to mclo.gs: ' +
+					(error instanceof Error ? error.message : 'Unknown error'),
+				error
 			);
 		} finally {
 			uploading = false;
@@ -475,7 +484,7 @@ one at https://mozilla.org/MPL/2.0/.
 				{#if searchQuery.trim() !== '' && logEntries.length > 0}
 					No lines match this filter.
 				{:else if server.status === ServerStatus.CREATING}
-					Server container is being initialized and configured...
+					Server container is being initialized and configured…
 				{:else if [ServerStatus.RUNNING, ServerStatus.STARTING, ServerStatus.UNHEALTHY].includes(server.status)}
 					No logs available. Try refreshing or waiting for container output.
 				{:else}
@@ -613,7 +622,7 @@ one at https://mozilla.org/MPL/2.0/.
 		{#snippet toolbar()}
 			<div class="flex items-center gap-2 px-4 py-2">
 				<div class="flex-1">
-					<CarbonSearch bind:value={searchQuery} placeholder="Filter logs..." size="sm" />
+					<CarbonSearch bind:value={searchQuery} placeholder="Filter logs…" size="sm" />
 				</div>
 				{#if searchQuery.trim() !== ''}
 					<span class="font-mono text-xs whitespace-nowrap text-muted-foreground">
@@ -652,11 +661,11 @@ one at https://mozilla.org/MPL/2.0/.
 					<input
 						type="text"
 						placeholder={server.status === ServerStatus.CREATING
-							? 'Server is creating...'
+							? 'Server is creating…'
 							: server.status === ServerStatus.STARTING
-								? 'Server is starting...'
+								? 'Server is starting…'
 								: server.status === ServerStatus.RUNNING || server.status === ServerStatus.UNHEALTHY
-									? 'Enter Minecraft server command (↑↓ recalls history)...'
+									? 'Enter Minecraft server command (↑↓ recalls history)…'
 									: 'Server must be active to execute commands'}
 						bind:value={command}
 						disabled={server.status !== ServerStatus.RUNNING &&

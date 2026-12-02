@@ -25,6 +25,8 @@ const (
 	EventServerStart               = "server.start"
 	EventServerStop                = "server.stop"
 	EventServerRestart             = "server.restart"
+	EventServerPause               = "server.pause"
+	EventServerDeepSleep           = "server.deep_sleep"
 	EventServerCreate              = "server.create"
 	EventServerUpdate              = "server.update"
 	EventServerImage               = "server.image"
@@ -35,6 +37,12 @@ const (
 	EventModInstall                = "mod.install"
 	EventModUpdate                 = "mod.update"
 	EventModRemove                 = "mod.remove"
+
+	// EventServerCommand records one attempted console command, including a
+	// failed send. Properties carry only the command verb (bounded to 64
+	// bytes), the original command's byte length, the silent flag and the
+	// send outcome; arguments are never stored.
+	EventServerCommand = "server.command"
 
 	// Player management actions (OSS-345). Each typed moderation action, its
 	// undo and each bulk job carries a request id linking it to the player
@@ -57,6 +65,41 @@ const (
 	// event per operation.
 	EventWorldBind   = "world.bind"
 	EventWorldUnbind = "world.unbind"
+
+	// Administrative identity and node mutations (OSS-358). Each row records
+	// only stable identity and change-shape properties; passwords, API-token
+	// plaintext, invite codes/PINs, TLS material and endpoint credentials are
+	// never copied into properties.
+	EventNodeCreate            = "node.create"
+	EventNodeUpdate            = "node.update"
+	EventNodeDelete            = "node.delete"
+	EventNodeTLSClear          = "node.tls_credentials_clear"
+	EventUserCreate            = "user.create"
+	EventUserUpdate            = "user.update"
+	EventUserDelete            = "user.delete"
+	EventRoleCreate            = "role.create"
+	EventRoleUpdate            = "role.update"
+	EventRoleDelete            = "role.delete"
+	EventRolePermissionsUpdate = "role.permissions_update"
+	EventRoleAssign            = "role.assign"
+	EventRoleUnassign          = "role.unassign"
+	EventAuthSettingsUpdate    = "auth.settings_update"
+	EventInviteCreate          = "auth.invite.create"
+	EventInviteDelete          = "auth.invite.delete"
+	EventAPITokenCreate        = "auth.api_token.create"
+
+	// Subuser grant changes (OSS-358). Subject type is "server" and subject
+	// and server id are the server whose grant changed. Properties carry the
+	// target user id and, for a set, the granted permissions.
+	EventSubuserSet    = "subuser.set"
+	EventSubuserRemove = "subuser.remove"
+
+	// EventModuleHostExtensionProvisionDenied records a refused background
+	// provision/recreate of a module with the named host-extension profile.
+	// Properties carry module, template, server and a stable reason; the
+	// actor is intentionally empty because system paths never impersonate a
+	// user.
+	EventModuleHostExtensionProvisionDenied = "module.host_extension.provision_denied"
 )
 
 // Entry is a single audit record.

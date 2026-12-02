@@ -12,7 +12,7 @@ The OSS panel manages real Minecraft servers reliably when Docker disconnects, r
 
 This Epic contains 21 new work packages (MINE-250–270), reuses MINE-224 for integration/fault coverage, and relates existing UI work MINE-225/226/229. It complements the completed MINE-102 orchestrator and MINE-179 hardening Epics; it does not reopen those or pretend their implemented protections are missing. MINE-192 disk quotas and MINE-194 encrypted backups require scoped follow-up because helper existence did not establish runtime wiring in this snapshot.
 
-Scope is OSS single-controller SQLite, local/remote Docker and qualified deployment modes. This is not a proposal to replace Docker, add Kubernetes, migrate OSS to a SaaS database, or import Cloud internal packages. Any new reusable public seam follows independent release compatibility.
+Scope is OSS single-controller SQLite, local/remote Docker and qualified deployment modes. This is not a proposal to replace Docker, add Kubernetes, or migrate OSS to a SaaS database. Any new reusable public seam follows independent release compatibility.
 
 ## 2. Method, confidence and limits
 

@@ -34,11 +34,12 @@ type savedChunk struct {
 }
 
 func chunkData(x, z, version int32, status string) []byte {
-	return chunkDataWithSurface(x, z, version, -4, status, func(i int) uint64 {
-		return uint64(1 + (i%16)*7 + (i/16)*13)
-	})
+	return chunkDataInSpan(x, z, version, status, worldlib.JavaOverworldSpan)
 }
 
+// chunkDataWithSurface builds one chunk NBT with an explicit section floor
+// and nine-bit heightmap values, matching both the 384-block Overworld and
+// 256-block End storage spans.
 func chunkDataWithSurface(x, z, version, minSection int32, status string, height func(int) uint64) []byte {
 	var b bytes.Buffer
 	write := func(v any) { _ = binary.Write(&b, binary.BigEndian, v) }
@@ -74,6 +75,14 @@ func chunkDataWithSurface(x, z, version, minSection int32, status string, height
 	return b.Bytes()
 }
 
+// chunkDataInSpan builds one chunk NBT for the given dimension span. Heights
+// use distinct horizontal and vertical gradients that fit every vanilla span.
+func chunkDataInSpan(x, z, version int32, status string, span worldlib.JavaDimensionSpan) []byte {
+	return chunkDataWithSurface(x, z, version, int32(span.MinY/16), status, func(i int) uint64 {
+		return uint64(1 + (i%16)*3 + (i/16)*5)
+	})
+}
+
 func regionData(t *testing.T, chunks ...savedChunk) []byte {
 	t.Helper()
 	result := make([]byte, regionHeaderBytes)
@@ -85,6 +94,8 @@ func regionData(t *testing.T, chunks ...savedChunk) []byte {
 			writer = gzip.NewWriter(&packed)
 		case 2:
 			writer = zlib.NewWriter(&packed)
+		case 4:
+			_, _ = packed.Write(lz4JavaEncode(t, chunk.raw))
 		default:
 			_, _ = packed.Write(chunk.raw)
 		}
@@ -341,7 +352,7 @@ func TestRenderOverworldTileUsesSavedSurfaceMaterials(t *testing.T) {
 		{4, 0, color.NRGBA{R: 51, G: 137, B: 170, A: 255}},
 		{5, 0, color.NRGBA{R: 30, G: 95, B: 142, A: 255}},
 		{8, 0, color.NRGBA{R: 69, G: 111, B: 52, A: 255}},
-		{12, 0, terrainColor(63, 0)},
+		{12, 0, terrainColor(63, 0, overworldElevation[:])},
 		{16, 0, color.NRGBA{}},
 	} {
 		if got := color.NRGBAModel.Convert(img.At(tc.x, tc.z)); got != tc.want {
@@ -357,8 +368,9 @@ func TestRenderOverworldTileRefusals(t *testing.T) {
 		want error
 	}{
 		{"no-saved-chunks", regionData(t), ErrTerrainMissing},
-		{"unsupported-version", regionData(t, savedChunk{0, 0, chunkData(0, 0, 4555, "full"), 3, 0}), ErrTerrainUnsupported},
-		{"unsupported-compression", regionData(t, savedChunk{0, 0, []byte{1}, 4, 0}), ErrTerrainUnsupported},
+		{"unsupported-version", regionData(t, savedChunk{0, 0, chunkData(0, 0, worldlib.LastSupportedJavaDataVersion+1, "full"), 3, 0}), ErrTerrainUnsupported},
+		{"unsupported-compression", regionData(t, savedChunk{0, 0, []byte{1}, 5, 0}), ErrTerrainUnsupported},
+		{"corrupt-lz4", regionData(t, savedChunk{0, 0, []byte{1}, 4, 0}), ErrTerrainUnreadable},
 		{"external-chunk", regionData(t, savedChunk{0, 0, nil, 0x82, 0}), ErrTerrainUnsupported},
 		{"malformed-NBT", regionData(t, savedChunk{0, 0, []byte{10, 0}, 3, 0}), ErrTerrainUnreadable},
 		{"truncated-header", []byte{0}, ErrTerrainUnreadable},

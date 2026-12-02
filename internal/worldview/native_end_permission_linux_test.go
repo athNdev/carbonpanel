@@ -16,6 +16,7 @@ import (
 
 	storage "github.com/athNdev/carbon-panel/internal/db"
 	"github.com/athNdev/carbon-panel/internal/nodestorage"
+	"github.com/athNdev/carbon-panel/internal/worldterrain"
 )
 
 func TestNativeManifestSurvivesUnreadableEndStorage(t *testing.T) {
@@ -64,7 +65,7 @@ func TestNativeManifestSurvivesUnreadableEndStorage(t *testing.T) {
 	}
 
 	healthy := manifest()
-	if !slices.Equal(healthy.Dimensions, []nativeDimension{nativeOverworld, nativeEnd}) {
+	if !slices.Equal(healthy.Dimensions, []string{worldterrain.Overworld.ID, worldterrain.End.ID}) {
 		t.Fatalf("healthy fixture did not qualify both dimensions: %+v", healthy)
 	}
 	pinned, err := openNativeEnd(ctx, scope)
@@ -81,7 +82,10 @@ func TestNativeManifestSurvivesUnreadableEndStorage(t *testing.T) {
 	}
 
 	degraded := manifest()
-	if degraded.Dimension != healthy.Dimension || degraded.TileBlocks != healthy.TileBlocks || degraded.Spawn != nil || degraded.Dimensions != nil {
+	// The default manifest stays: the shared listing keeps the Overworld,
+	// while the unreadable optional End is withheld.
+	if degraded.Dimension != healthy.Dimension || degraded.TileBlocks != healthy.TileBlocks || degraded.Spawn != nil ||
+		!slices.Equal(degraded.Dimensions, []string{worldterrain.Overworld.ID}) {
 		t.Fatalf("unreadable End storage must retain the default manifest: %+v", degraded)
 	}
 	if err := m.recheckEnd(ctx, scope, resolver, pinned); !errors.Is(err, fs.ErrPermission) {

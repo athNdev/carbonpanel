@@ -15,5 +15,5 @@ publishes the compiled islands alongside the homepage and pinned docs.
 
 The build scopes canonical token root selectors to `:host` in a content-hashed
 stylesheet. This supplies the same font, control-size and motion roles inside
-shadow roots without changing the shared source or Cloud's snapshot. Do not
-assume a `:root` declaration inside a shadow stylesheet reaches its host.
+shadow roots without changing the shared source. Do not assume a `:root`
+declaration inside a shadow stylesheet reaches its host.

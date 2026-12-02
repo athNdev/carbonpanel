@@ -24,6 +24,7 @@ func baseBundle(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()
 	writeFile(t, root, "src/main.go", "package main\n")
+	writeFile(t, root, "docs/adr/0001-example.md", "# ADR 0001\n")
 	writeFile(t, root, "knowledge/sections.yaml", "architecture: System structure and seams.\n")
 	writeFile(t, root, "knowledge/overview.md", `---
 type: Overview

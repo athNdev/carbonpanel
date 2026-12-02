@@ -125,7 +125,8 @@ func TestNativeWorldViewEndThroughScopedProxy(t *testing.T) {
 		Spawn      *struct{ X, Z int }
 	}
 	if err := json.Unmarshal(manifest, &decoded); err != nil || decoded.TileBlocks != 128 ||
-		decoded.Dimension != "overworld" || decoded.Spawn == nil || !slices.Equal(decoded.Dimensions, []string{"overworld", "end"}) {
+		decoded.Dimension != "overworld" || decoded.Spawn == nil ||
+		!slices.Contains(decoded.Dimensions, "overworld") || !slices.Contains(decoded.Dimensions, "end") {
 		t.Fatalf("qualified End manifest = %s (%v)", manifest, err)
 	}
 	body, header := asset(owner, endTile, http.StatusOK)
@@ -159,7 +160,7 @@ func TestNativeWorldViewEndThroughScopedProxy(t *testing.T) {
 	asset(owner, endTile, http.StatusConflict)
 	session = issue()
 	manifest, _ = asset(owner, "native/manifest.json", http.StatusOK)
-	if bytes.Contains(manifest, []byte(`"dimensions"`)) {
+	if bytes.Contains(manifest, []byte(`"end"`)) {
 		t.Fatalf("unqualified loader advertised End: %s", manifest)
 	}
 	asset(owner, endTile, http.StatusUnprocessableEntity)

@@ -21,13 +21,15 @@ export interface MapSize {
 	height: number;
 }
 
-export type NativeDimension = 'overworld' | 'end';
+/** A tile-path dimension segment: a plain identifier validated server-side too. */
+export type NativeDimension = string;
 
 export interface NativeManifest {
 	tileBlocks: typeof TILE_BLOCKS;
 	dimension: 'overworld';
-	dimensions: NativeDimension[];
 	spawn: MapPoint | null;
+	/** Saved vanilla dimensions this world offers tiles for, overworld first. */
+	dimensions: NativeDimension[];
 }
 
 export type NativeMapFailure = 'busy' | 'changed' | 'unsupported' | 'unavailable' | 'access';
@@ -40,8 +42,20 @@ export type TileResult =
 			chunks: number | null;
 			provisionalChunks: number;
 			savedAt: string | null;
+			/**
+			 * Opaque region freshness validator (region size + mtime). Live
+			 * revalidation echoes it back in If-None-Match; a 304 keeps the
+			 * cached image without re-rendering.
+			 */
+			regionModified: string | null;
 	  }
-	| { status: 'empty' | NativeMapFailure };
+	| { status: 'empty' | 'unchanged' | NativeMapFailure };
+
+/** The dimension whose terrain a tile fetch addresses. */
+export interface NativeTileRequest {
+	dimension?: string;
+	ifNoneMatch?: string | null;
+}
 
 export const NATIVE_FAILURE_MESSAGE: Record<NativeMapFailure, string> = {
 	busy: 'Map rendering is busy. Retry in a moment.',
@@ -52,12 +66,13 @@ export const NATIVE_FAILURE_MESSAGE: Record<NativeMapFailure, string> = {
 };
 
 /** Human labels for the vanilla dimensions the native map can serve. */
-const NATIVE_DIMENSION_LABELS: Record<NativeDimension, string> = {
+const NATIVE_DIMENSION_LABELS: Record<string, string> = {
 	overworld: 'Overworld',
+	nether: 'The Nether',
 	end: 'The End'
 };
 
-export function nativeDimensionLabel(dimension: NativeDimension): string {
+export function nativeDimensionLabel(dimension: string): string {
 	return NATIVE_DIMENSION_LABELS[dimension] ?? dimension;
 }
 
@@ -70,7 +85,34 @@ export function resolveNativeDimension(
 	requested: string | null | undefined,
 	dimensions: readonly string[]
 ): NativeDimension {
-	return requested === 'end' && dimensions.includes('end') ? 'end' : 'overworld';
+	return typeof requested === 'string' && dimensions.includes(requested) ? requested : 'overworld';
+}
+
+/**
+ * A tile-path dimension segment must stay a plain identifier: it is
+ * interpolated into the proxy URL and validated again server-side.
+ */
+function isDimensionId(value: unknown): value is string {
+	return typeof value === 'string' && /^[a-z0-9_-]{1,32}$/.test(value);
+}
+
+/**
+ * Relative age of the newest chunk save in a view, refreshed by the caller
+ * as its clock ticks. Unknown timestamps report null rather than a
+ * plausible-looking zero.
+ */
+export function savedAgeLabel(savedAt: string | null, nowMs: number = Date.now()): string | null {
+	if (!savedAt) return null;
+	const saved = Date.parse(savedAt);
+	if (!Number.isFinite(saved)) return null;
+	const seconds = Math.max(0, Math.floor((nowMs - saved) / 1000));
+	if (seconds < 60) return 'just now';
+	const minutes = Math.floor(seconds / 60);
+	if (minutes < 60) return `${minutes} minute${minutes === 1 ? '' : 's'} ago`;
+	const hours = Math.floor(minutes / 60);
+	if (hours < 24) return `${hours} hour${hours === 1 ? '' : 's'} ago`;
+	const days = Math.floor(hours / 24);
+	return `${days} day${days === 1 ? '' : 's'} ago`;
 }
 
 export function nativeSessionRoot(path: string): string | null {
@@ -143,13 +185,14 @@ function failure(response: Response): NativeMapFailure {
 	}
 }
 
-function request(path: string, signal: AbortSignal): Promise<Response> {
+function request(path: string, signal: AbortSignal, headers?: HeadersInit): Promise<Response> {
 	return fetch(path, {
 		signal,
 		mode: 'same-origin',
 		credentials: 'same-origin',
 		redirect: 'error',
-		cache: 'no-store'
+		cache: 'no-store',
+		...(headers ? { headers } : {})
 	});
 }
 
@@ -186,14 +229,19 @@ export async function loadNativeManifest(
 		(manifest.spawn !== null && !isPoint(manifest.spawn))
 	)
 		return { status: 'unavailable' };
-	const options = manifest.dimensions;
-	const dimensions: NativeDimension[] = ['overworld'];
-	if (Array.isArray(options) && options.includes('overworld') && options.includes('end')) {
-		dimensions.push('end');
+	// The dimension list is additive and optional for older panels. A world
+	// always offers the overworld (kept first); every listed dimension stays
+	// a plain identifier that the proxy validates again per tile request.
+	const listed = Array.isArray(manifest.dimensions) ? manifest.dimensions : ['overworld'];
+	const dimensions: string[] = ['overworld'];
+	for (const dimension of listed) {
+		if (dimension === 'overworld') continue;
+		if (!isDimensionId(dimension) || dimensions.includes(dimension)) continue;
+		dimensions.push(dimension);
 	}
 	return {
 		status: 'ready',
-		manifest: { tileBlocks: TILE_BLOCKS, dimension: 'overworld', dimensions, spawn: manifest.spawn }
+		manifest: { tileBlocks: TILE_BLOCKS, dimension: 'overworld', spawn: manifest.spawn, dimensions }
 	};
 }
 
@@ -211,12 +259,13 @@ export async function loadNativeTile(
 	path: string,
 	tile: MapPoint,
 	signal: AbortSignal,
-	dimension: NativeDimension = 'overworld'
+	tileRequest: NativeTileRequest = {}
 ): Promise<TileResult> {
 	const root = nativeSessionRoot(path);
+	const dimension = tileRequest.dimension ?? 'overworld';
 	if (
 		!root ||
-		(dimension !== 'overworld' && dimension !== 'end') ||
+		!isDimensionId(dimension) ||
 		![tile.x, tile.z].every(
 			(index) => Number.isInteger(index) && index >= MIN_TILE && index <= MAX_TILE
 		)
@@ -224,8 +273,24 @@ export async function loadNativeTile(
 		return { status: 'unavailable' };
 	}
 	const url = root + 'native/' + dimension + '/' + tile.x + '/' + tile.z + '.png';
-	let response = await request(url, signal);
-	if ((response.status === 503 || response.status === 429) && failure(response) === 'busy') {
+	const conditional = tileRequest.ifNoneMatch || null;
+	const fetchTile = async (): Promise<Response | TileResult> => {
+		const response = await request(
+			url,
+			signal,
+			conditional ? { 'If-None-Match': conditional } : undefined
+		);
+		// A live client revalidates a fully rendered tile by echoing the
+		// region freshness validator; 304 keeps the cached image.
+		if (conditional && response.status === 304) return { status: 'unchanged' };
+		return response;
+	};
+	let response = await fetchTile();
+	if (
+		response instanceof Response &&
+		(response.status === 503 || response.status === 429) &&
+		failure(response) === 'busy'
+	) {
 		// Minecraft may rewrite the region header during a read. Give that save
 		// one second to finish without changing the session or losing the camera.
 		signal.throwIfAborted();
@@ -240,8 +305,9 @@ export async function loadNativeTile(
 			}
 			signal.addEventListener('abort', abort, { once: true });
 		});
-		response = await request(url, signal);
+		response = await fetchTile();
 	}
+	if (!(response instanceof Response)) return response;
 	if (response.status === 404) return { status: 'empty' };
 	if (!response.ok) return { status: failure(response) };
 	if (mediaType(response) !== 'image/png') return { status: 'unavailable' };
@@ -260,7 +326,15 @@ export async function loadNativeTile(
 		timestamp && /^\d{4}-\d{2}-\d{2}T/.test(timestamp) && Number.isFinite(Date.parse(timestamp))
 			? timestamp
 			: null;
+	const regionModified = response.headers.get('X-CarbonPanel-Region-Modified');
 	const image = await response.blob();
 	if (!image.size || image.size > 256 * 1024) return { status: 'unavailable' };
-	return { status: 'saved', src: await toImageSource(image), chunks, provisionalChunks, savedAt };
+	return {
+		status: 'saved',
+		src: await toImageSource(image),
+		chunks,
+		provisionalChunks,
+		savedAt,
+		regionModified: regionModified !== null && regionModified !== '' ? regionModified : null
+	};
 }

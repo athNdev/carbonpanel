@@ -1,5 +1,6 @@
 <!-- SPDX-License-Identifier: MPL-2.0 -->
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import {
 		Crosshair,
 		Copy,
@@ -24,12 +25,12 @@
 		CHUNKS_PER_TILE,
 		clampBlock,
 		loadNativeManifest,
-		loadNativeTile,
 		MAP_SPANS,
 		NATIVE_FAILURE_MESSAGE,
 		nativeDimensionLabel,
 		parseNativeCoordinate,
 		resolveNativeDimension,
+		savedAgeLabel,
 		TILE_BLOCKS,
 		tileKey,
 		visibleNativeTiles,
@@ -125,6 +126,11 @@
 	// A deep link is consumed once per dimension and coordinate pair. Clearing
 	// the link releases it so the same URL positions the map again later.
 	let appliedLinkKey: string | null = null;
+	// Live keeps complete tiles revalidating against the region file mtime;
+	// off is the classic behavior (manual refresh only). Live is the default:
+	// the map reads the server's live world directory.
+	let live = $state(true);
+	let now = $state(Date.now());
 	let positionedPath: string | undefined;
 	let positionedDimension: NativeDimension | undefined;
 	let drag: { pointer: number; x: number; y: number; center: MapPoint } | undefined;
@@ -279,23 +285,41 @@
 	});
 
 	// The tile loader is keyed on the session path and the active dimension;
-	// switching dimensions keeps the camera and reloads terrain.
+	// switching dimensions keeps the camera and reloads terrain. Seeding
+	// liveness is untracked so this effect never depends on `live`: toggling
+	// the checkbox must only change the cadence through the dedicated effect
+	// below, never dispose the loader or invalidate its tile cache.
 	$effect(() => {
 		if (!manifest) return;
 		const path = proxyPath;
 		const dimension = activeDimension;
 		const generation = revision;
-		const tileLoader = createNativeTileLoader(
-			path,
-			(results) => (tileState = { path, revision: generation, dimension, results }),
-			(root, tile, signal) => loadNativeTile(root, tile, signal, dimension)
-		);
+		const tileLoader = createNativeTileLoader(path, dimension, (results) => {
+			tileState = { path, revision: generation, dimension, results };
+		});
 		loader = tileLoader;
-		return () => tileLoader.dispose();
+		untrack(() => tileLoader.setLive(live));
+		return () => {
+			if (loader === tileLoader) loader = undefined;
+			tileLoader.dispose();
+		};
 	});
 
 	$effect(() => {
 		loader?.setVisible(visible);
+	});
+
+	$effect(() => {
+		loader?.setLive(live);
+	});
+
+	// The staleness age only needs minute granularity; tick while live so the
+	// indicator keeps up with revalidations without its own timer pressure
+	// when the map is closed or frozen.
+	$effect(() => {
+		if (!live) return;
+		const timer = setInterval(() => (now = Date.now()), 30_000);
+		return () => clearInterval(timer);
 	});
 
 	// A small spawn save stays legible. Open up one step when the first
@@ -371,7 +395,6 @@
 
 	function chooseDimension(event: Event) {
 		const next = (event.currentTarget as HTMLSelectElement).value;
-		if (next !== 'overworld' && next !== 'end') return;
 		if (next === localDimension || !dimensions.includes(next)) return;
 		localDimension = next;
 		onDimensionChange?.(next);
@@ -728,16 +751,29 @@
 						<p class="mt-1">
 							Latest chunk save in this view <time datetime={summary.savedAt}
 								>{formatTime.format(new Date(summary.savedAt))}</time
-							>
+							>{#if savedAgeLabel(summary.savedAt, now)}
+								· saved {savedAgeLabel(summary.savedAt, now)}
+							{/if}
 						</p>
 					{/if}
 				</div>
-				{#if summary.failure !== 'access' && summary.failure !== 'unsupported' && !summary.loading}
-					<CarbonButton kind="tertiary" size="sm" class="gap-2" onclick={retryMap}>
-						<RefreshCw class="h-3.5 w-3.5" aria-hidden="true" />
-						<span>{summary.failure ? 'Retry terrain' : 'Refresh terrain'}</span>
-					</CarbonButton>
-				{/if}
+				<div class="flex flex-wrap items-center gap-3">
+					<label class="flex cursor-pointer items-center gap-2 text-xs text-foreground">
+						<input
+							type="checkbox"
+							bind:checked={live}
+							class="focus-ring size-4 cursor-pointer"
+							data-testid="native-map-live"
+						/>
+						Live updates
+					</label>
+					{#if summary.failure !== 'access' && summary.failure !== 'unsupported' && !summary.loading}
+						<CarbonButton kind="tertiary" size="sm" class="gap-2" onclick={retryMap}>
+							<RefreshCw class="h-3.5 w-3.5" aria-hidden="true" />
+							<span>{summary.failure ? 'Retry terrain' : 'Refresh terrain'}</span>
+						</CarbonButton>
+					{/if}
+				</div>
 			</div>
 
 			<p id={id + '-controls'} class="text-xs text-muted-foreground">

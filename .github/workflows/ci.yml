@@ -160,11 +160,38 @@ jobs:
 
       # Gate changed lines while publishing the complete compatible-toolchain
       # report below. Historical debt is visible without blocking unrelated work.
-      - name: golangci-lint (new/changed code only)
+      #
+      # Do not use the action's only-new-issues for pull requests: it fetches
+      # the PR diff through the GitHub API, which rejects diffs over 20,000
+      # lines before lint runs. Compare against the exact PR base commit
+      # instead; the checkout above has full history (fetch-depth: 0).
+      - name: golangci-lint (changed lines vs pull request base)
+        if: github.event_name == 'pull_request'
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9
         with:
           version: v2.13.2
-          only-new-issues: true
+          only-new-issues: 'false'
+          args: --new-from-rev=${{ github.event.pull_request.base.sha }}
+
+      # A push has no pull_request base. github.event.before is the previous
+      # tip of main, so gate only commits introduced by this push.
+      - name: golangci-lint (changed lines since previous main commit)
+        if: github.event_name == 'push' && github.event.before != '' && github.event.before != '0000000000000000000000000000000000000000'
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9
+        with:
+          version: v2.13.2
+          only-new-issues: 'false'
+          args: --new-from-rev=${{ github.event.before }}
+
+      # New branches, tags and non-push/non-PR events have no usable base
+      # commit. Preserve the current behavior instead of passing an empty or
+      # all-zero revision to --new-from-rev.
+      - name: golangci-lint (changed lines only, no usable base)
+        if: github.event_name != 'pull_request' && (github.event.before == '' || github.event.before == '0000000000000000000000000000000000000000')
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9
+        with:
+          version: v2.13.2
+          only-new-issues: 'true'
 
       - name: Record full lint debt
         if: always()
@@ -229,10 +256,10 @@ jobs:
   test-race:
     name: Go Race Detector
     runs-on: ubuntu-latest
-    # internal/rpc/services takes ~513s under -race, close to Go's 10m default
-    # per-binary timeout. Keep every package and test, raise only the package
-    # timeout, and bound the overall job.
-    timeout-minutes: 30
+    # internal/rpc/services takes 738-947s under -race on green runs and hit a
+    # 1200s timeout on slower runners. Keep every package and test; the 25m
+    # per-binary timeout leaves bounded headroom inside this job limit.
+    timeout-minutes: 40
 
     steps:
       - name: Checkout Repository
@@ -252,7 +279,7 @@ jobs:
         run: python3 scripts/go_mod_download.py
 
       - name: Run race detector
-        run: go test -race -timeout 20m -count=1 ./internal/rpc/... ./internal/auth/ ./internal/reconciler/ ./internal/scheduler/ ./internal/docker/ ./internal/activity/ ./internal/metrics/ ./internal/proxy/ ./internal/db/ ./internal/ws/ ./internal/s3/ ./internal/snapshot/ ./internal/module/
+        run: go test -race -timeout 25m -count=1 ./internal/rpc/... ./internal/auth/ ./internal/reconciler/ ./internal/scheduler/ ./internal/docker/ ./internal/activity/ ./internal/metrics/ ./internal/proxy/ ./internal/db/ ./internal/ws/ ./internal/s3/ ./internal/snapshot/ ./internal/module/
 
   lint-proto:
     name: Proto Lint

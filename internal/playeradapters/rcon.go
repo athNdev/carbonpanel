@@ -14,6 +14,11 @@ import (
 	"github.com/athNdev/carbon-panel/internal/rcon"
 )
 
+// rconCallTimeout bounds one typed action over a direct RCON connection.
+// Negotiate selects RCON statically from configuration and does not fall back
+// to exec after a failed call, so a black-holed endpoint would otherwise block
+// the caller for the whole budget. Keep it short enough to fail promptly; a
+// caller that genuinely needs longer can supply its own context deadline.
 const rconCallTimeout = 2 * time.Second
 
 // sendFunc is seam for the real RCON client and for fixtures.

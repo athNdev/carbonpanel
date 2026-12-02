@@ -269,7 +269,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		const url = new URL(path, page.url.origin);
 		url.searchParams.set('x', String(point.x));
 		url.searchParams.set('z', String(point.z));
-		if (dimension === 'end') url.searchParams.set('dimension', 'end');
+		if (dimension !== 'overworld') url.searchParams.set('dimension', dimension);
 		return url.href;
 	}
 

@@ -8,6 +8,9 @@ package docker
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	db "github.com/athNdev/carbon-panel/internal/db"
@@ -181,6 +184,94 @@ func (m *mockReconcileStore) ListModules(ctx context.Context) ([]*db.Module, err
 func (m *mockReconcileStore) UpdateModule(ctx context.Context, module *db.Module) error {
 	m.updateModuleCalls++
 	return nil
+}
+
+// stagedPublicationReconcileStore also exposes the active journal rows that
+// *db.Store provides, so reconciliation can leave a retained publication's
+// recorded identity alone.
+type stagedPublicationReconcileStore struct {
+	mockReconcileStore
+	active []db.ServerOperation
+}
+
+func (m *stagedPublicationReconcileStore) ListActiveServerOperations(context.Context) ([]db.ServerOperation, error) {
+	return m.active, nil
+}
+
+// A retained staged publication records the replacement identity so recovery can
+// compare it with the daemon. A labelled out-of-band container must not be
+// adopted into that row first; without an active publication the same container
+// is still adopted as before.
+func TestReconcileAndCleanupContainersLeavesStagedPublicationIdentityForRecovery(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		active      []db.ServerOperation
+		wantServer  string
+		wantModule  string
+		wantUpdates int
+	}{
+		{
+			name:        "active staged publication does not adopt out-of-band identity",
+			active:      []db.ServerOperation{{ID: "op", ServerID: "srv-1", Kind: "apply-batch", Phase: db.ServerOperationExecuting}},
+			wantServer:  "replacement",
+			wantModule:  "module-replacement",
+			wantUpdates: 0,
+		},
+		{
+			name:        "no staged publication adopts the observed identity",
+			wantServer:  "out-of-band",
+			wantModule:  "out-of-band-module",
+			wantUpdates: 2,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := &db.Server{ID: "srv-1", Name: "server", ContainerID: "replacement"}
+			module := &db.Module{ID: "mod-1", Name: "module", ServerID: "srv-1", ContainerID: "module-replacement"}
+			store := &stagedPublicationReconcileStore{
+				mockReconcileStore: mockReconcileStore{
+					servers: []*db.Server{server},
+					modules: []*db.Module{module},
+				},
+				active: tc.active,
+			}
+
+			api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.URL.Path == "/_ping":
+					w.Header().Set("Api-Version", "1.45")
+					w.Header().Set("Ostype", "linux")
+				case strings.HasSuffix(r.URL.Path, "/containers/json"):
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = w.Write([]byte(`[
+						{"Id":"out-of-band","Names":["/srv-1"],"State":"running","Labels":{"carbon-panel.managed":"true","carbon-panel.server.id":"srv-1"}},
+						{"Id":"out-of-band-module","Names":["/mod-1"],"State":"running","Labels":{"carbon-panel.managed":"true","carbon-panel.module.id":"mod-1"}}
+					]`))
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer api.Close()
+
+			client, err := NewClient(fakeDockerHost(t, api), logger.New())
+			if err != nil {
+				t.Fatalf("NewClient: %v", err)
+			}
+			defer func() { _ = client.Close() }()
+
+			if err := ReconcileAndCleanupContainers(context.Background(), store, client, logger.New(), ReconcileOptions{}); err != nil {
+				t.Fatalf("ReconcileAndCleanupContainers: %v", err)
+			}
+			if server.ContainerID != tc.wantServer {
+				t.Errorf("server ContainerID = %q, want %q", server.ContainerID, tc.wantServer)
+			}
+			if module.ContainerID != tc.wantModule {
+				t.Errorf("module ContainerID = %q, want %q", module.ContainerID, tc.wantModule)
+			}
+			if updates := store.updateServerCalls + store.updateModuleCalls; updates != tc.wantUpdates {
+				t.Errorf("adoption writes = %d, want %d", updates, tc.wantUpdates)
+			}
+		})
+	}
 }
 
 // TestReconcileAndCleanupContainers_AbortsOnListServersError verifies the fail-safe boot guard:
