@@ -1,0 +1,42 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+:root {
+  color-scheme: light dark;
+  --surface: #f6f7f8;
+  --ink: #20242a;
+  --muted: #4d5966;
+  --rule: #cbd2da;
+  --link: #17449b;
+  font-family: system-ui, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --surface: #111317;
+    --ink: #edf0f3;
+    --muted: #acb7c3;
+    --rule: #404a56;
+    --link: #9ebdff;
+  }
+}
+body {
+  max-inline-size: 70ch;
+  margin: 0 auto;
+  padding-inline: clamp(1rem, 4vw, 2.5rem);
+  background: var(--surface);
+  color: var(--ink);
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+header, footer {
+  padding-block: 1.2rem;
+  color: var(--muted);
+}
+header { border-block-end: 1px solid var(--rule); }
+footer { border-block-start: 1px solid var(--rule); }
+main { padding-block: clamp(1.25rem, 4vw, 2.5rem); }
+h1, h2 { line-height: 1.2; }
+h1 { font-size: clamp(1.85rem, 5vw, 2.75rem); margin-block-start: 0; }
+h2 { font-size: 1.25rem; margin-block-start: 2rem; }
+a { color: var(--link); text-underline-offset: .18em; }
+a:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+nav { display: flex; flex-wrap: wrap; gap: .5rem 1.25rem; }
+nav a[aria-current="page"] { font-weight: 700; }
