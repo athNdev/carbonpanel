@@ -99,8 +99,13 @@ type FamilyServerToolDescriptor struct {
 // compact declaration so the exported list stays mechanically consistent.
 func famDesc(service, name, method, scope string, class Class, mutation, confirm bool, description string, args ...FamilyServerArg) FamilyServerToolDescriptor {
 	build := PanelBuildStableV140
-	if service == "ServerService" && (method == "ExportServerArchive" || method == "PreviewServerArchive") {
-		build = PanelBuildServerPortability
+	if service == "ServerService" {
+		switch method {
+		case "ExportServerArchive", "PreviewServerArchive":
+			build = PanelBuildServerPortability
+		case "PauseServer", "DeepSleepServer":
+			build = PanelBuildPostStable
+		}
 	}
 	return FamilyServerToolDescriptor{
 		Name: name, Procedure: "/carbonpanel.v1." + service + "/" + method,

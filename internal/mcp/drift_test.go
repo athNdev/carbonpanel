@@ -238,3 +238,43 @@ func TestNewServiceFamiliesRequirePostStableBuild(t *testing.T) {
 		}
 	}
 }
+
+func TestPauseAndDeepSleepServerDeclarePostStableBuild(t *testing.T) {
+	byMethod := make(map[string]CatalogEntry, len(rawCatalogEntries))
+	for _, e := range rawCatalogEntries {
+		if e.Service == "carbonpanel.v1.ServerService" {
+			byMethod[e.Method] = e
+		}
+	}
+
+	for _, method := range []string{"PauseServer", "DeepSleepServer"} {
+		e, ok := byMethod[method]
+		if !ok {
+			t.Fatalf("missing ServerService catalog entry for %s", method)
+		}
+		if e.Build == PanelBuildStableV140 {
+			t.Errorf("%s build %q should not declare stable v1.0.40", method, e.Build)
+		}
+		if e.Build != PanelBuildPostStable {
+			t.Errorf("%s build %q, want %q", method, e.Build, PanelBuildPostStable)
+		}
+	}
+
+	// Older ServerService tools keep their existing markers.
+	stableMethods := []string{"StartServer", "StopServer", "RestartServer", "GetServer", "ListServers"}
+	for _, method := range stableMethods {
+		e, ok := byMethod[method]
+		if !ok {
+			t.Fatalf("missing ServerService catalog entry for %s", method)
+		}
+		if e.Build != PanelBuildStableV140 {
+			t.Errorf("%s build %q, want %q", method, e.Build, PanelBuildStableV140)
+		}
+	}
+	if e := byMethod["ExportServerArchive"]; e.Build != PanelBuildServerPortability {
+		t.Errorf("ExportServerArchive build %q, want %q", e.Build, PanelBuildServerPortability)
+	}
+	if e := byMethod["PreviewServerArchive"]; e.Build != PanelBuildServerPortability {
+		t.Errorf("PreviewServerArchive build %q, want %q", e.Build, PanelBuildServerPortability)
+	}
+}
