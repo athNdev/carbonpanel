@@ -94,6 +94,9 @@ one at https://mozilla.org/MPL/2.0/.
 	// check can never overwrite a newer result on the strip.
 	let statusNumber = 0;
 	let updateStatus = $state('');
+	// A check runs against an already-listed set. Keeping it separate from
+	// `loading` leaves the rows on screen while the provider is queried.
+	let checking = $state(false);
 	let previousServerId = $state(server.id);
 
 	// E3: per-row pending state so double-clicks cannot double-apply.
@@ -399,6 +402,11 @@ one at https://mozilla.org/MPL/2.0/.
 		return result;
 	});
 
+	function startUpdateCheck() {
+		if (checking || loading || uploading || !mods.length) return;
+		void loadMods(true);
+	}
+
 	async function loadMods(checkUpdates = false) {
 		const serverId = server.id;
 		const request = ++requestNumber;
@@ -406,6 +414,12 @@ one at https://mozilla.org/MPL/2.0/.
 		// Only a check writes the status strip; plain refreshes never do.
 		const statusToken = checkUpdates ? ++statusNumber : 0;
 		const ownsStatus = () => statusToken !== 0 && statusToken === statusNumber;
+		// The check trigger keeps focus while a check runs: it is only
+		// aria-disabled, never natively disabled, so Enter/Space do not send a
+		// keyboard user back to the top of the page. Restore focus defensively
+		// if an unrelated path did drop it to the document.
+		const focused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+		checking = checkUpdates;
 		if (checkUpdates) {
 			updateStatus = 'Checking installed files for compatible releases…';
 		}
@@ -416,10 +430,13 @@ one at https://mozilla.org/MPL/2.0/.
 			mods = [];
 			previewsSupplied = false;
 			loading = false;
+			checking = false;
 			return;
 		}
 		try {
-			loading = true;
+			// A check keeps the current rows visible; only the first load (or a
+			// mutation-triggered refresh) replaces them with the loading state.
+			if (!checkUpdates) loading = true;
 			// checkUpdates hashes every installed jar server-side, so it only
 			// rides along when the operator explicitly asks for a check.
 			const response = await rpcClient.mod.listMods({ serverId, checkUpdates });
@@ -452,6 +469,9 @@ one at https://mozilla.org/MPL/2.0/.
 		} finally {
 			if (isCurrent()) {
 				loading = false;
+				checking = false;
+				if (focused && !document.activeElement?.isConnected) focused.focus();
+				else if (focused && document.activeElement === document.body) focused.focus();
 			}
 		}
 	}
@@ -708,13 +728,23 @@ one at https://mozilla.org/MPL/2.0/.
 	{/snippet}
 	{#snippet actions()}
 		{#if canHaveMods()}
+			<!--
+				Icon-only below sm. The full label otherwise wraps onto a third
+				action row at 390 px and takes the height the mod list needs. One
+				element only, so the tab order and accessible name stay stable.
+			-->
 			<CarbonButton
 				kind="secondary"
 				size="sm"
+				class="max-sm:px-2! {checking ? 'opacity-50' : ''}"
 				disabled={loading || uploading || !mods.length}
-				onclick={() => loadMods(true)}
+				aria-disabled={checking ? 'true' : undefined}
+				aria-label="Check for updates"
+				title="Check for updates"
+				onclick={startUpdateCheck}
 			>
-				Check for updates
+				<RefreshCw class="h-4 w-4 sm:hidden {checking ? 'animate-spin' : ''}" />
+				<span class="hidden sm:inline">Check for updates</span>
 			</CarbonButton>
 			<CarbonButton kind="primary" size="sm" onclick={() => (browserDialogOpen = true)}>
 				<Boxes class="h-4 w-4" />
@@ -902,7 +932,7 @@ one at https://mozilla.org/MPL/2.0/.
 		progress lives inline here instead of in its own floating bar. -->
 	<div class="border-y border-border bg-card px-3 py-2" role="status">
 		<div class="flex items-center gap-2 text-sm text-muted-foreground">
-			{#if updateStatus.startsWith('Checking')}
+			{#if checking}
 				<CarbonSpinner size="sm" label="Checking installed mods for updates" />
 			{/if}
 			<span class="min-w-0 flex-1">{updateStatus}</span>
@@ -939,7 +969,7 @@ one at https://mozilla.org/MPL/2.0/.
 		{/if}
 	</div>
 
-	<div class="min-h-0 flex-1 overflow-auto bg-background">
+	<div class="min-h-0 flex-1 overflow-auto bg-background" aria-busy={checking ? 'true' : undefined}>
 		{#if !canHaveMods()}
 			<div class="p-6">
 				<CarbonEmptyState
