@@ -150,7 +150,7 @@ func TestNextRestartCommitDoesNotInterleaveWithDirectDataWrite(t *testing.T) {
 	body, err = os.ReadFile(filepath.Join(data, "keep.txt"))
 	require.NoError(t, err)
 	require.Equal(t, "new", string(body))
-	undo()
+	require.NoError(t, undo.Undo())
 	body, err = os.ReadFile(filepath.Join(data, "keep.txt"))
 	require.NoError(t, err)
 	require.Equal(t, "old", string(body))
@@ -192,7 +192,7 @@ func TestNextRestartCommitOwnsDataPathUntilItReturns(t *testing.T) {
 	write, err := module.TryBeginServerDataWrite(server.ID)
 	require.NoError(t, err, "the commit must release its claim on the success path")
 	write.Release()
-	undo()
+	require.NoError(t, undo.Undo())
 }
 
 // A failure after CommitNextRestartFiles has taken the data-path claim must

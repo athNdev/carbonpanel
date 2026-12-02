@@ -30,25 +30,25 @@ successful rollback or finalized publication cleans that directory; staging and
 direct commit also refuse targets inside it, including case and separator
 aliases. See [storage recovery](../../docs/storage-streaming.md).
 
-Publishing a due batch is journaled and first takes the server's exclusive
-data-path publication claim. A next-restart commit from start, restart or
-scheduled restart/deep-sleep holds that claim for its whole commit, so an export
-or direct write already owning the path refuses it and the batch stays staged.
-Module mutations stay admitted because publication may recreate a module. Future
-timestamps and unfinished idle stretches stay staged over an incidental restart;
-idle needs the freeze/deep-sleep provider, stores its start time on the batch and
-a joining player clears it. Deep sleep commits onto the stopped server without a
-JVM start; running is saved and restarted once, frozen stops and starts for real.
-A failed publish restores previous files and config, leaves the batch open with
-rows staged; retries reconcile rolled-back configs. A live config field that
-moved after staging stops the publish before any write. The background publish
-and scheduled restart decide each staged module recreate on the content they
-commit, before writing live files, config or module rows; the decision reads, it
-does not write. A host-extension module without a matching persisted approval is
-refused, audited and left staged with its batch open; StartServer and
-RestartServer instead require the caller's named-profile grant, not a persisted
-marker. File and module-row rollback run detached; config revert and staged-row
-bookkeeping use the request context.
+Publishing a due batch is journaled and first takes the server's exclusive data-path
+publication claim. A next-restart commit from start, restart or scheduled
+restart/deep-sleep holds that claim for its whole commit, so an export or direct write
+already owning the path refuses it and the batch stays staged. A caller failure after
+the commit has the undo re-acquire that claim; a refusal reports the writer, rewrites
+no live byte and stays recoverable for retry. Module mutations stay admitted because
+publication may recreate a module. Future timestamps and unfinished idle stretches stay
+staged over an incidental restart; idle needs the freeze/deep-sleep provider, stores its
+start time on the batch and a joining player clears it. Deep sleep commits onto the
+stopped server without a JVM start; running is saved and restarted once, frozen stops
+and starts for real. A failed publish restores previous files and config, leaves the
+batch open with rows staged; retries reconcile rolled-back configs. A live config field
+that moved after staging stops the publish before any write. The background publish
+and scheduled restart decide each staged module recreate on the content they commit,
+before writing live files, config or module rows; the decision reads, it does not write.
+A host-extension module without a matching persisted approval is refused, audited and
+left staged with its batch open; StartServer and RestartServer instead require the
+caller's named-profile grant, not a persisted marker. File and module-row rollback run
+detached; config revert and staged-row bookkeeping use the request context.
 
 A modpack task can join that batch. The fetched tree is copied into staging and
 the live pack stays as it is until the window, which commits the pack with any
