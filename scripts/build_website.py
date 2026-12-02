@@ -470,6 +470,16 @@ def build(root, base, site, promotion=None):
         if output.exists():
             shutil.rmtree(output)
         shutil.copytree(staged, output)
+
+    # Pages publishers explicitly include hidden paths. Keep that scope limited
+    # to the public verification file rather than shipping arbitrary dotfiles.
+    proof = Path(".well-known/microsoft-identity-association.json")
+    allowed_hidden = {proof.parent, proof}
+    for entry in output.rglob(".*"):
+        if entry.relative_to(output) not in allowed_hidden:
+            raise ValueError("Unexpected hidden path in the Pages build output.")
+    if (output / proof).read_bytes() != (root / "landing" / proof).read_bytes():
+        raise ValueError("The Desktop publisher verification file changed during the build.")
     # Index and marker are shared by the switcher, banner, direct URL validation,
     # public candidate verification and metadata. The marker is only written to
     # the generated artifact; promotion inputs never touch a tracked main file.

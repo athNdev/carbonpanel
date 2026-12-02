@@ -8,6 +8,13 @@ automatic docs-only deploys, channel promotions and recovery all use the
 non-cancelling `pages-deploy` queue. Each publisher qualifies the live source
 under the shared lock before replacing the canonical site.
 
+The same artifact serves Carbon Desktop's [terms](/desktop/terms/) and
+[privacy statement](/desktop/privacy/) from reviewed Desktop sources. The Entra
+publisher-domain proof lives at `/.well-known/microsoft-identity-association.json`.
+Keep existing application associations when updating the proof. Pages uploads
+include the verification directory, and the website build rejects other hidden
+paths in the generated artifact.
+
 ## Source contract
 
 `docs/website-source.json` is the SINGLE machine-readable build contract.

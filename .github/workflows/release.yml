@@ -775,6 +775,7 @@ jobs:
           name: github-pages-prior-stable
           retention-days: 30
           path: .website-build/prior-site
+          include-hidden-files: true
       - name: Render both channels from the release and the verified live Nightly
         id: contract
         env:
@@ -831,6 +832,7 @@ jobs:
         with:
           retention-days: 30
           path: .website-build/site
+          include-hidden-files: true
       - name: Provision Chromium and pin expectations for stable live browser QA
         id: stable_chromium
         # Privileged Stable uses the SAME immutable trusted checkout as the
@@ -935,6 +937,7 @@ jobs:
         with:
           name: github-pages-stable-probe
           path: .website-build/probe-site
+          include-hidden-files: true
       - name: Deploy the off-path Stable candidate probe
         id: deploy_probe
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
