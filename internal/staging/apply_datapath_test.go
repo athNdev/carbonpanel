@@ -7,6 +7,7 @@ package staging
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -192,6 +193,66 @@ func TestNextRestartCommitOwnsDataPathUntilItReturns(t *testing.T) {
 	require.NoError(t, err, "the commit must release its claim on the success path")
 	write.Release()
 	undo()
+}
+
+// A failure after CommitNextRestartFiles has taken the data-path claim must
+// still release it. A staged module denied by the preflight refuses the commit
+// after acquisition, so the deferred release has to run before returning;
+// otherwise every later direct write and archive export stays blocked on a
+// batch that was never published.
+func TestNextRestartCommitReleasesDataPathOnPreflightDenial(t *testing.T) {
+	ctx := context.Background()
+	store, data := newStageStore(t)
+	server := &storage.Server{
+		ID: "next-restart-preflight-error", Name: "next-restart-preflight-error", DataPath: data,
+		Status: storage.StatusRunning, ContainerID: "container-1",
+	}
+	require.NoError(t, store.CreateServer(ctx, server))
+	require.NoError(t, os.WriteFile(filepath.Join(data, "keep.txt"), []byte("old"), 0o644))
+	require.NoError(t, store.DB().Create(&storage.Module{
+		ID: "mod-denied", Name: "extension", ServerID: server.ID, TemplateID: "tpl",
+		NodeID: "local", Status: storage.ModuleStatusRunning, Memory: 512,
+	}).Error)
+	batchID := openBatch(t, store, server.ID, storage.UpdateWindowNextRestart, nil, 0)
+	stageFile(t, store, data, batchID, server.ID, "keep.txt", "new")
+	_, err := StageModuleChange(ctx, store, server, "mod-denied", "restart", true,
+		map[string]ModuleField{"memory": {Base: 512, Value: 1024}})
+	require.NoError(t, err)
+
+	denial := errors.New("host-extension approval is missing")
+	var held error
+	undo, err := CommitNextRestartFiles(ctx, store, server, func(context.Context, string) error {
+		t.Fatal("a preflight denial must stop before the recreate callback")
+		return nil
+	}, func(_ context.Context, moduleID string) error {
+		require.Equal(t, "mod-denied", moduleID)
+		_, held = module.TryBeginServerDataWrite(server.ID)
+		return denial
+	})
+	require.Nil(t, undo)
+	require.ErrorIs(t, err, denial)
+	require.ErrorIs(t, held, module.ErrStagedPublication, "the preflight runs while the commit holds the claim")
+
+	body, err := os.ReadFile(filepath.Join(data, "keep.txt"))
+	require.NoError(t, err)
+	require.Equal(t, "old", string(body), "the denial happens before the first live file write")
+	live, err := store.GetModule(ctx, "mod-denied")
+	require.NoError(t, err)
+	require.Equal(t, 512, live.Memory, "the denial leaves the live module row untouched")
+	open, err := store.OpenUpdateBatch(ctx, server.ID)
+	require.NoError(t, err)
+	require.NotNil(t, open, "the refused batch stays staged")
+	require.Equal(t, string(storage.UpdateWindowNextRestart), open.Window)
+	rows, err := store.ListStagedContent(ctx, server.ID)
+	require.NoError(t, err)
+	require.Len(t, rows, 2, "file and module rows stay staged")
+	for _, row := range rows {
+		require.Equal(t, storage.StagedStatusStaged, row.Status)
+	}
+
+	write, err := module.TryBeginServerDataWrite(server.ID)
+	require.NoError(t, err, "the failed commit must release its claim")
+	write.Release()
 }
 
 // A direct panel write owns the data path just like an export, so a due batch
