@@ -81,9 +81,10 @@ func main() {
 	printRecoveryKey := flag.Bool("print-recovery-key", false,
 		"Print the recovery key to stderr on startup (off by default: the key bypasses authentication)")
 	operationsCommand := flag.String("operations", "",
-		"Maintenance command, then exit: list, resolve, ports, or release-port. resolve releases a lifecycle lock and does not change containers. release-port frees host ports left by a detached server and does not stop containers or delete files")
+		"Maintenance command, then exit: list, resolve, ports, or release-port. resolve releases a lifecycle lock and does not change containers; an active staged discard is refused unless -force is given. release-port frees host ports left by a detached server and does not stop containers or delete files")
 	operationID := flag.String("operation-id", "", "Operation id for -operations resolve")
 	operationNote := flag.String("operation-note", "", "Note stored when -operations resolve releases a lock")
+	operationsForce := flag.Bool("force", false, "With -operations resolve, release an active staged discard without reconciling its batch; startup reconciliation will then not run for it")
 	serverID := flag.String("server-id", "", "Server id for -operations release-port")
 	flag.Parse()
 	if *showVersion {
@@ -225,7 +226,7 @@ func main() {
 	}
 
 	if maintenance {
-		if err := runOperationsCommand(ctx, store, *operationsCommand, *operationID, *operationNote, *serverID, os.Stdout); err != nil {
+		if err := runOperationsCommand(ctx, store, *operationsCommand, *operationID, *operationNote, *serverID, *operationsForce, os.Stdout); err != nil {
 			log.Fatal("%v", err)
 		}
 		return
@@ -400,6 +401,13 @@ func main() {
 		log.Error("Failed to reconcile interrupted staged discards: %v", recErr)
 	} else if summary.Scanned > 0 {
 		log.Warn("Interrupted staged discards: %d scanned, %d reconciled, %d still locked", summary.Scanned, summary.Reconciled, summary.NeedsReview)
+	}
+
+	// A byte removal that failed after the batch rows were replaced leaves a
+	// discarded row with its stage_path and no journal row to retry it. The row
+	// is the durable marker, so sweep what it recorded now.
+	if _, sweepErr := staging.SweepDiscardedStageBytes(ctx, store, log, storageResolver); sweepErr != nil {
+		log.Error("Failed to sweep discarded staged bytes: %v", sweepErr)
 	}
 
 	// Initialize command sender
