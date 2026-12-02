@@ -469,10 +469,23 @@ def build(root, base, site, promotion=None):
         publish_design_system(root, staged)
         if output.exists():
             shutil.rmtree(output)
-        shutil.copytree(staged, output)
-    # Index and marker are shared by the switcher, banner, direct URL validation,
-    # public candidate verification and metadata. The marker is only written to
-    # the generated artifact; promotion inputs never touch a tracked main file.
+        # The Pages uploader now includes hidden paths. Preserve the public
+        # proof while retaining its previous exclusion of all other dotfiles.
+        proof = Path(".well-known/microsoft-identity-association.json")
+
+        def ignore_hidden(directory, names):
+            relative = Path(directory).relative_to(staged)
+            return {
+                name for name in names
+                if (name.startswith(".") and relative / name != proof.parent)
+                or (relative == proof.parent and name != proof.name)
+            }
+
+        shutil.copytree(staged, output, ignore=ignore_hidden)
+
+    if (output / proof).read_bytes() != (root / "landing" / proof).read_bytes():
+        raise ValueError("The Desktop publisher verification file changed during the build.")
+
     # One source of bytes publishes both public URLs; a missing/drifted docs
     # copy fails the published-route liveness gate.
     publish_shared_index(output, index)

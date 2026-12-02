@@ -150,7 +150,10 @@ function rowPaths(target: HTMLElement): string[] {
 }
 
 function spinnerCount(target: HTMLElement): number {
-	return target.querySelectorAll('.animate-spin').length;
+	// The loading state renders CarbonSpinner, whose arc animates via its own
+	// `.carbon-spinner-sweep` keyframes rather than the Tailwind
+	// `animate-spin` utility the old inline Loader2 used.
+	return target.querySelectorAll('.carbon-spinner').length;
 }
 
 test('a late listing for the previous server cannot replace the current tree', async () => {

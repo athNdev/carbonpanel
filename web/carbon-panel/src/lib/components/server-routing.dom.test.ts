@@ -1,0 +1,444 @@
+// SPDX-License-Identifier: MPL-2.0
+// Real-DOM coverage for the routing form: the Carbon field and actions keep
+// the section's validation, save, copy and focus behavior, including the
+// baseline rule that a save finishing for one server after the panel moved to
+// another must not re-baseline the new server's hostname.
+import test, { afterEach } from 'node:test';
+import assert from 'node:assert/strict';
+// @ts-expect-error -- Bun supplies this test-only module; the app tsconfig omits Bun types.
+import { mock } from 'bun:test';
+import { get } from 'svelte/store';
+import '../../../test/dom-setup.mjs';
+
+const toasts: string[] = [];
+const successToasts: string[] = [];
+mock.module('$app/navigation', () => ({
+	goto: () => Promise.resolve(),
+	invalidateAll: () => Promise.resolve(),
+	onNavigate: () => {},
+	beforeNavigate: () => {},
+	afterNavigate: () => {}
+}));
+mock.module('$app/paths', () => ({
+	resolve: (path: string) => path,
+	asset: (path: string) => path
+}));
+mock.module('$app/env', () => ({ browser: true }));
+mock.module('$app/state', () => ({
+	page: { url: new URL('http://localhost/'), params: {}, data: {} }
+}));
+mock.module('svelte-sonner', () => ({
+	toast: {
+		error: (message: unknown) => toasts.push(String(message)),
+		success: (message: unknown) => successToasts.push(String(message)),
+		info: () => {}
+	}
+}));
+
+const { createClassComponent } = await import('svelte/legacy');
+const { create } = await import('@bufbuild/protobuf');
+const { rpcClient } = await import('$lib/api/rpc-client');
+const { ServerSchema, ServerStatus } = await import('$lib/proto/carbonpanel/v1/common_pb');
+const { dirtySectionEntries } = await import('$lib/stores/dirty-sections.svelte');
+const { default: ServerRouting } = await import('./server-routing.svelte');
+
+const originalProxyClient = rpcClient.proxy;
+afterEach(() => {
+	(rpcClient as unknown as { proxy: typeof originalProxyClient }).proxy = originalProxyClient;
+	toasts.length = 0;
+	successToasts.length = 0;
+});
+
+type Deferred<T> = {
+	promise: Promise<T>;
+	resolve: (value: T) => void;
+	reject: (error: unknown) => void;
+};
+function deferred<T>(): Deferred<T> {
+	let resolve!: (value: T) => void;
+	let reject!: (error: unknown) => void;
+	const promise = new Promise<T>((yes, no) => {
+		resolve = yes;
+		reject = no;
+	});
+	return { promise, resolve, reject };
+}
+
+const flush = async (ms = 60) => {
+	await new Promise((resolve) => setTimeout(resolve, ms));
+};
+
+const server = create(ServerSchema, {
+	id: 'srv-1',
+	name: 'alpha',
+	status: ServerStatus.STOPPED
+});
+
+const otherServer = create(ServerSchema, {
+	id: 'srv-2',
+	name: 'bravo',
+	status: ServerStatus.STOPPED
+});
+
+function routingInfo(hostname: string) {
+	return {
+		proxyEnabled: true,
+		proxyHostname: hostname,
+		suggestedHostname: hostname,
+		listenPort: 25565
+	};
+}
+
+type UpdateRequest = { serverId: string; proxyHostname: string };
+
+function installProxy(options: {
+	hostname?: string;
+	routes?: Array<{ hostname: string; serverId: string; active: boolean }>;
+	update?: () => Promise<void>;
+}) {
+	let current = options.hostname ?? '';
+	const requests: UpdateRequest[] = [];
+	(rpcClient as unknown as { proxy: Record<string, unknown> }).proxy = {
+		getServerRouting: async () => routingInfo(current),
+		getProxyRoutes: async () => ({ routes: options.routes ?? [] }),
+		updateServerRouting: async (request: UpdateRequest) => {
+			requests.push({ ...request });
+			await options.update?.();
+			current = request.proxyHostname;
+		}
+	};
+	return { requests };
+}
+
+function mountUi() {
+	const target = document.createElement('div');
+	document.body.appendChild(target);
+	const ui = createClassComponent({
+		component: ServerRouting as never,
+		target,
+		props: { server, active: true }
+	});
+	return {
+		target,
+		destroy() {
+			ui.$destroy();
+			target.remove();
+		}
+	};
+}
+
+function hostnameInput(target: HTMLElement): HTMLInputElement {
+	const input = target.querySelector<HTMLInputElement>('#hostname');
+	assert.ok(input, 'the routing form exposes its hostname field');
+	return input;
+}
+
+function typeInto(input: HTMLInputElement, value: string) {
+	input.value = value;
+	input.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true }));
+}
+
+function buttonsNamed(target: HTMLElement, label: string): HTMLButtonElement[] {
+	return Array.from(target.querySelectorAll('button')).filter(
+		(candidate) => candidate.textContent?.trim() === label
+	);
+}
+
+function saveButtons(target: HTMLElement): HTMLButtonElement[] {
+	const buttons = buttonsNamed(target, 'Save Changes');
+	assert.equal(buttons.length, 2, 'the section exposes its header and card save actions');
+	return buttons;
+}
+
+function saveButton(target: HTMLElement): HTMLButtonElement {
+	const button = saveButtons(target)[0];
+	assert.ok(button, 'the routing form exposes its Save action');
+	return button;
+}
+
+function copyAction(target: HTMLElement): HTMLButtonElement {
+	const button = target.querySelector<HTMLButtonElement>(
+		'button[aria-label="Copy connection address to clipboard"]'
+	);
+	assert.ok(button, 'the routing form exposes its copy action');
+	return button;
+}
+
+function enabledFocusOrder(target: HTMLElement): string[] {
+	return Array.from(target.querySelectorAll<HTMLElement>('button, input'))
+		.filter((element) => !(element as HTMLButtonElement).disabled && element.tabIndex >= 0)
+		.map((element) =>
+			element.id
+				? `#${element.id}`
+				: (element.getAttribute('aria-label') ?? element.textContent?.trim() ?? '')
+		);
+}
+
+test('a routing save that resolves after a server switch does not move the new server baseline', async () => {
+	const update = deferred<void>();
+	const updateRequests: Array<{ serverId: string }> = [];
+	const heldReads: Deferred<ReturnType<typeof routingInfo>>[] = [];
+	// Once the operator is on B, hold B's post-save refresh so the test can
+	// inspect the baseline before that read re-establishes it.
+	let holdBReads = false;
+	(rpcClient as unknown as { proxy: Record<string, unknown> }).proxy = {
+		getServerRouting: (request: { serverId: string }) => {
+			if (request.serverId === server.id) return Promise.resolve(routingInfo('a.example.com'));
+			if (!holdBReads) return Promise.resolve(routingInfo('b.example.com'));
+			const pending = deferred<ReturnType<typeof routingInfo>>();
+			heldReads.push(pending);
+			return pending.promise;
+		},
+		getProxyRoutes: async () => ({ routes: [] }),
+		updateServerRouting: (request: { serverId: string }) => {
+			updateRequests.push({ serverId: request.serverId });
+			return update.promise;
+		}
+	};
+
+	const target = document.createElement('div');
+	document.body.appendChild(target);
+	const ui = createClassComponent({
+		component: ServerRouting as never,
+		target,
+		props: { server, active: true }
+	});
+
+	try {
+		await flush();
+		const hostnameA = target.querySelector<HTMLInputElement>('#hostname');
+		assert.ok(hostnameA, 'server A renders its hostname field');
+		assert.equal(hostnameA.value, 'a.example.com');
+
+		hostnameA.value = 'a-edited.example.com';
+		hostnameA.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true }));
+		await flush(10);
+		saveButton(target).click();
+		await flush(10);
+		assert.equal(updateRequests.length, 1, 'server A sent its own save');
+
+		// The operator moves to server B while A's save is still in flight.
+		ui.$set({ server: otherServer });
+		await flush();
+		const hostnameB = target.querySelector<HTMLInputElement>('#hostname');
+		assert.ok(hostnameB, 'server B renders its hostname field');
+		assert.equal(hostnameB.value, 'b.example.com');
+
+		holdBReads = true;
+		update.resolve();
+		await flush();
+
+		assert.equal(
+			saveButton(target).disabled,
+			true,
+			"server A's stale baseline must not mark server B's routing dirty"
+		);
+	} finally {
+		holdBReads = false;
+		for (const pending of heldReads) pending.resolve(routingInfo('b.example.com'));
+		update.resolve();
+		await flush(0);
+		ui.$destroy();
+		target.remove();
+	}
+});
+
+test('the routing form renders a labelled Carbon field, copy action and clean baseline', async () => {
+	installProxy({ hostname: 'alpha.example.com' });
+	const view = mountUi();
+
+	try {
+		await flush();
+		const input = hostnameInput(view.target);
+		assert.equal(input.value, 'alpha.example.com');
+		assert.equal(input.getAttribute('aria-invalid'), null);
+
+		const label = view.target.querySelector('label[for="hostname"]');
+		assert.equal(label?.textContent?.trim(), 'Custom Hostname');
+		assert.match(
+			view.target.textContent ?? '',
+			/Players will connect using:/,
+			'the field explains the resulting connection address'
+		);
+
+		const copy = copyAction(view.target);
+		assert.equal(copy.disabled, false);
+		assert.equal(copy.getAttribute('type'), 'button');
+
+		for (const button of saveButtons(view.target)) {
+			assert.equal(button.disabled, true, 'a clean section disables save');
+		}
+		for (const button of buttonsNamed(view.target, 'Cancel')) {
+			assert.equal(button.disabled, true, 'a clean section disables cancel');
+		}
+	} finally {
+		view.destroy();
+	}
+});
+
+test('an invalid hostname errors on the field, blocks both save paths and sends no RPC', async () => {
+	const proxy = installProxy({ hostname: 'alpha.example.com' });
+	const view = mountUi();
+
+	try {
+		await flush();
+		const input = hostnameInput(view.target);
+		typeInto(input, 'bad host!');
+		await flush(10);
+
+		assert.equal(input.getAttribute('aria-invalid'), 'true');
+		const describedBy = input.getAttribute('aria-describedby');
+		assert.ok(describedBy, 'the error is associated with the field');
+		const error = view.target.querySelector(`#${describedBy}`);
+		assert.equal(error?.getAttribute('role'), 'alert');
+		assert.equal(error?.textContent?.trim(), 'Invalid hostname format');
+
+		const saves = saveButtons(view.target);
+		for (const button of saves) {
+			assert.equal(button.disabled, true, 'invalid input disables every save path');
+			button.click();
+		}
+		await flush();
+		assert.equal(proxy.requests.length, 0, 'invalid input never reaches the RPC');
+	} finally {
+		view.destroy();
+	}
+});
+
+test('the card save shares the section path, sends the hostname and re-baselines the field', async () => {
+	const update = deferred<void>();
+	const proxy = installProxy({ hostname: 'alpha.example.com', update: () => update.promise });
+	const view = mountUi();
+
+	try {
+		await flush();
+		const input = hostnameInput(view.target);
+		typeInto(input, 'renamed.example.com');
+		await flush(10);
+
+		const saves = saveButtons(view.target);
+		for (const button of saves) {
+			assert.equal(button.disabled, false, 'an edited section enables both saves');
+		}
+
+		// The card action is the second save in DOM order.
+		saves[1].click();
+		await flush(10);
+		assert.deepEqual(proxy.requests, [{ serverId: 'srv-1', proxyHostname: 'renamed.example.com' }]);
+		for (const button of saveButtons(view.target)) {
+			assert.equal(button.disabled, true, 'an in-flight save disables both paths');
+		}
+
+		update.resolve();
+		await flush();
+		assert.deepEqual(successToasts, ['Routing configuration saved']);
+		assert.equal(input.value, 'renamed.example.com');
+		for (const button of saveButtons(view.target)) {
+			assert.equal(button.disabled, true, 'the saved value becomes the clean baseline');
+		}
+	} finally {
+		update.resolve();
+		view.destroy();
+	}
+});
+
+test('the floating-bar save path rejects invalid edits and saves valid ones', async () => {
+	const proxy = installProxy({ hostname: 'alpha.example.com' });
+	const view = mountUi();
+
+	try {
+		await flush();
+		const routing = get(dirtySectionEntries).find((entry) => entry.id === 'routing');
+		assert.ok(routing, 'the section registers with the floating action bar');
+		assert.equal(routing.isDirty(), false);
+
+		const input = hostnameInput(view.target);
+		typeInto(input, 'bad host!');
+		await flush(10);
+		assert.equal(routing.isDirty(), true);
+		await assert.rejects(routing.save(), /Invalid hostname format/);
+		assert.equal(proxy.requests.length, 0);
+
+		typeInto(input, 'gamma.example.com');
+		await flush(10);
+		await routing.save();
+		assert.deepEqual(proxy.requests, [{ serverId: 'srv-1', proxyHostname: 'gamma.example.com' }]);
+		assert.equal(routing.isDirty(), false);
+	} finally {
+		view.destroy();
+	}
+});
+
+test('the copy action writes the connection address and keeps focus on the control', async () => {
+	installProxy({ hostname: 'alpha.example.com' });
+	const writes: string[] = [];
+	const originalClipboard = navigator.clipboard;
+	Object.defineProperty(navigator, 'clipboard', {
+		configurable: true,
+		value: {
+			writeText: async (text: string) => {
+				writes.push(text);
+			}
+		}
+	});
+	const view = mountUi();
+
+	try {
+		await flush();
+		const copy = copyAction(view.target);
+		copy.focus();
+		assert.equal(document.activeElement, copy);
+
+		copy.click();
+		await flush();
+		assert.deepEqual(writes, ['alpha.example.com']);
+		assert.equal(document.activeElement, copy, 'the copy control keeps focus');
+		assert.deepEqual(successToasts, ['Copied to clipboard']);
+	} finally {
+		view.destroy();
+		if (originalClipboard === undefined) {
+			delete (navigator as unknown as { clipboard?: unknown }).clipboard;
+		} else {
+			Object.defineProperty(navigator, 'clipboard', {
+				configurable: true,
+				value: originalClipboard
+			});
+		}
+	}
+});
+
+test('the hostname field is focusable, error-described and ordered before the actions', async () => {
+	installProxy({ hostname: 'alpha.example.com' });
+	const view = mountUi();
+
+	try {
+		await flush();
+		const input = hostnameInput(view.target);
+		input.focus();
+		assert.equal(document.activeElement, input);
+
+		typeInto(input, 'bad host!');
+		await flush(10);
+		assert.equal(document.activeElement, input, 'validation feedback keeps focus in the field');
+
+		const describedBy = input.getAttribute('aria-describedby');
+		assert.ok(describedBy);
+		const description = view.target.querySelector(`#${describedBy}`);
+		assert.equal(description?.getAttribute('role'), 'alert');
+		assert.equal(description?.textContent?.trim(), 'Invalid hostname format');
+
+		typeInto(input, 'beta.example.com');
+		await flush(10);
+		assert.equal(input.getAttribute('aria-invalid'), null);
+		assert.deepEqual(enabledFocusOrder(view.target), [
+			'Cancel',
+			'Save Changes',
+			'Copy connection address to clipboard',
+			'#hostname',
+			'Cancel',
+			'Save Changes'
+		]);
+	} finally {
+		view.destroy();
+	}
+});

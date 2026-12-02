@@ -231,7 +231,10 @@ func NewServer(
 		wsHub:            wsHub,
 		startedAt:        time.Now(),
 	}
-	s.modBrowseManager = handlers.NewModOnlineManager(s.store, s.log, s.authManager, s.enforcer, handlers.ModOnlineOptions{StorageResolver: s.storageResolver})
+	s.modBrowseManager = handlers.NewModOnlineManager(s.store, s.log, s.authManager, s.enforcer, handlers.ModOnlineOptions{
+		StorageResolver:        s.storageResolver,
+		ProviderEgressProxyURL: cfg.ProviderEgressProxyURL,
+	})
 	s.stagedConfigOps = handlers.NewStagedConfigOperations(s.store)
 	packwizDir := filepath.Join(cfg.Storage.DataDir, "packwiz")
 	s.packwizOps = handlers.NewPackwizOperations(packwiz.NewManager(packwizDir, log))
@@ -945,9 +948,21 @@ func (s *Server) MigrateServerLogSubscriptions(serverID, oldContainerID, newCont
 	}
 }
 
-// SetHibernationManager attaches the HibernationManager to expose hibernation metrics (SCH-6).
+// SetHibernationManager attaches the HibernationManager to expose hibernation metrics (SCH-6)
+// and to let an operator freeze a running server on demand.
 func (s *Server) SetHibernationManager(m *docker.HibernationManager) {
 	if s.metricsHandler != nil {
 		s.metricsHandler.SetHibernationManager(m)
+	}
+	if s.serverService != nil {
+		s.serverService.SetHibernationManager(m)
+	}
+}
+
+// SetDeepSleepManager attaches the DeepSleepManager so an operator can put a
+// running server into deep sleep on demand.
+func (s *Server) SetDeepSleepManager(m *docker.DeepSleepManager) {
+	if s.serverService != nil {
+		s.serverService.SetDeepSleepManager(m)
 	}
 }

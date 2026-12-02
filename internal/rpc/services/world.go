@@ -410,7 +410,19 @@ func (s *WorldService) ResolveWorldOperation(ctx context.Context, req *connect.R
 	if s.binder == nil {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("world binding is not configured"))
 	}
-	if err := s.binder.ResolveOperation(ctx, req.Msg.GetServerId(), req.Msg.GetOperationId(), req.Msg.GetNote()); err != nil {
+	serverID := strings.TrimSpace(req.Msg.GetServerId())
+	operationID := strings.TrimSpace(req.Msg.GetOperationId())
+	// Refuse an active staged discard before the binder releases its lock.
+	// This surface has no force switch: restart for startup reconciliation, or
+	// use the CLI override after checking the batch by hand. A missing or
+	// foreign operation falls through so the binder keeps its existing
+	// not-found and ownership behavior.
+	if op, err := s.store.GetServerOperation(ctx, operationID); err == nil && op.ServerID == serverID {
+		if refuseErr := operation.CheckResolvable(*op, false); refuseErr != nil {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, refuseErr)
+		}
+	}
+	if err := s.binder.ResolveOperation(ctx, serverID, operationID, req.Msg.GetNote()); err != nil {
 		return nil, worldError(err)
 	}
 	return connect.NewResponse(&v1.ResolveWorldOperationResponse{Outcome: "resolved"}), nil
@@ -723,7 +735,7 @@ func worldError(err error) error {
 		return connect.NewError(connect.CodeUnavailable, err)
 	case errors.Is(err, worldlib.ErrTwoWriters), errors.Is(err, worldlib.ErrStaleGeneration),
 		errors.Is(err, worldlib.ErrBindRequestConflict), errors.Is(err, worldlib.ErrBindLevelUnknown),
-		errors.Is(err, operation.ErrAlreadyFailed),
+		errors.Is(err, operation.ErrAlreadyFailed), errors.Is(err, operation.ErrActiveDiscardResolve),
 		errors.Is(err, worldlib.ErrUncertainOutcome), errors.Is(err, worldlib.ErrDiskBudget),
 		errors.Is(err, storage.ErrWorldRevisionBound), errors.Is(err, storage.ErrWorldBindingStale),
 		errors.Is(err, storage.ErrWorldRevisionImmutable):

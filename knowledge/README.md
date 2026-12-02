@@ -97,6 +97,16 @@ what you did.
 
 - **Project-wide or architectural** — add `docs/adr/NNNN-<slug>.md` and a row in
   [decisions/adrs.md](decisions/adrs.md). The ADR is authoritative for rationale.
+  The corpus is flat: `docs/adr/` must contain only ADR files, subdirectories are
+  rejected rather than scanned, and any file whose name is not
+  `NNNN-<slug>.md` with a four-digit numeric prefix fails the lint.
+  `knowledge-lint` rejects a new ADR that repeats an existing number under any
+  slug. The historical 0004 and 0005 collisions predate that guard and are
+  allowlisted by exact filename in `cmd/knowledge-lint/adr.go`. The allowlist
+  only exempts a duplicate group when every member is one of those exact files,
+  so a new ADR cannot reuse 0004 or 0005 while any historical file with that
+  number remains. It does not pin the historical files: if every file with a
+  number is deleted, a solitary new ADR with that number passes the ADR check.
 - **Local to a subsystem** — add a `Decision` concept under `decisions/`, or
   extend the one that already governs the area. Do not open an ADR for a
   reversible implementation call.

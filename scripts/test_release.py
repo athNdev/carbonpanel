@@ -1734,7 +1734,7 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(doc["registries"]["platform_children"], ["linux/amd64", "linux/arm64"])
         self.assertIn("sha-f88748be", doc["build_aliases"]["notes"])
         self.assertIn("sha-d8597d4e", doc["build_aliases"]["notes"])
-        self.assertEqual(len(doc["downstream_pins"]), 3)
+        self.assertNotIn("downstream_pins", doc)
         self.assertEqual(doc["invented_registry_alias"], False)
         self.assertGreaterEqual(len(doc["unknown_boundaries"]), 5)
 

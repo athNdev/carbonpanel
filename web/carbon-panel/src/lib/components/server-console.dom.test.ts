@@ -153,7 +153,12 @@ function alertText(target: HTMLElement): string {
 }
 
 function spinnerCount(target: HTMLElement): number {
-	return target.querySelectorAll('.animate-spin').length;
+	// PR 729 replaced CarbonButton's ad-hoc border spinner with the shared
+	// CarbonSpinner (whose rotation is owned by its own scoped keyframes). The
+	// OSS-185 cleanup contract still counts whichever loading indicator the
+	// merged design renders: Tailwind's animate-spin for Loader2 call sites and
+	// the design-system arc inside buttons.
+	return target.querySelectorAll('.animate-spin, .carbon-spinner').length;
 }
 
 function watchAlert(target: HTMLElement) {
@@ -497,6 +502,39 @@ test('an empty log listing renders the empty state without a loading spinner', a
 		assert.match(ui.target.querySelector('[role="log"]')?.textContent ?? '', /No logs available/);
 		assert.equal(refreshButton(ui.target).disabled, false);
 		assert.equal(spinnerCount(ui.target), 0, 'the settled empty state has no spinner');
+	} finally {
+		ui.unmount();
+	}
+});
+
+test('a superseded same-server listing cannot repaint the console with older lines', async () => {
+	jest.useFakeTimers();
+	const pending: ReturnType<typeof deferred<{ logs: unknown[] }>>[] = [];
+	stubServerClient({
+		getServerLogs: () => {
+			const request = deferred<{ logs: unknown[] }>();
+			pending.push(request);
+			return request.promise;
+		}
+	});
+	const ui = mountUi(true);
+	const logText = () => ui.target.querySelector('[role="log"]')?.textContent ?? '';
+	try {
+		await settle();
+		assert.equal(pending.length, 1, 'mount starts the first listing');
+
+		jest.advanceTimersByTime(5000);
+		await settle();
+		assert.equal(pending.length, 2, 'fallback polling starts a newer listing');
+
+		pending[1].resolve({ logs: [create(LogEntrySchema, { message: 'newer line' })] });
+		await settle();
+		assert.match(logText(), /newer line/);
+
+		pending[0].resolve({ logs: [create(LogEntrySchema, { message: 'older line' })] });
+		await settle();
+		assert.match(logText(), /newer line/);
+		assert.doesNotMatch(logText(), /older line/, 'a superseded listing must not paint again');
 	} finally {
 		ui.unmount();
 	}

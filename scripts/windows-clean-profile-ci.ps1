@@ -4,7 +4,6 @@
 [CmdletBinding()]
 param(
     [ValidateSet('Parent', 'Child')][string]$Mode = 'Parent',
-    [ValidateSet('oss', 'cloud')][string]$ProjectKind = 'oss',
     [string]$ConfigurationPath,
     [switch]$AllowDisposableRunnerSetup
 )
@@ -134,12 +133,10 @@ if ($Mode -eq 'Child') {
         Write-QualificationJson ($commands.ToArray()) (Join-Path $work 'commands.json')
         if ($result.ExitCode -ne 0) { exit $result.ExitCode }
     }
-    if ($configuration.ProjectKind -eq 'oss') {
-        $result = Invoke-ChildCommand $configuration.BunExecutable @('test', 'scripts/dev.test.ts') (Join-Path $work 'bun-dev-test.log') 'bun test scripts/dev.test.ts'
-        $commands.Add($result)
-        Write-QualificationJson ($commands.ToArray()) (Join-Path $work 'commands.json')
-        if ($result.ExitCode -ne 0) { exit $result.ExitCode }
-    }
+    $result = Invoke-ChildCommand $configuration.BunExecutable @('test', 'scripts/dev.test.ts') (Join-Path $work 'bun-dev-test.log') 'bun test scripts/dev.test.ts'
+    $commands.Add($result)
+    Write-QualificationJson ($commands.ToArray()) (Join-Path $work 'commands.json')
+    if ($result.ExitCode -ne 0) { exit $result.ExitCode }
     exit 0
 }
 
@@ -250,7 +247,7 @@ function Invoke-StandardPhase {
         WorkRoot = $work; Repository = $repository; RunId = $runId
         GoExecutable = $goExecutable; GitExecutable = $gitExecutable; BunExecutable = $bunExecutable; ControlExecutable = $controlExecutable
         RunnerProfilePath = $env:USERPROFILE
-        ExpectedUserSid = $standardUser.SID.Value; Phase = $Phase; ProjectKind = $ProjectKind
+        ExpectedUserSid = $standardUser.SID.Value; Phase = $Phase
     }
     $configPath = Join-Path $work ($Phase + '-configuration.json')
     Write-QualificationJson $config $configPath
@@ -280,27 +277,22 @@ try {
     $pwshExecutable = Join-Path $PSHOME 'pwsh.exe'
     $controlExecutable = Join-Path $work ('public-control-' + $runId + '.exe')
     $module = Get-Content -LiteralPath (Join-Path $repository 'go.mod') | Where-Object { $_ -match '^module\s+' } | Select-Object -First 1
-    $expectedModule = if ($ProjectKind -eq 'oss') { 'module github.com/athNdev/carbon-panel' } else { 'module github.com/athNdev/carbon-cloud' }
-    if ($module.Trim() -ne $expectedModule) { throw 'Project kind does not match the checked-out Go module.' }
-    if ($ProjectKind -eq 'oss') {
-        [void](New-Item -ItemType Directory -Path (Join-Path $work 'tools') -Force)
-        $bunExecutable = Join-Path $work 'tools\bun.exe'
-        Copy-Item -LiteralPath (Get-Command bun -CommandType Application | Select-Object -First 1).Source -Destination $bunExecutable
-    }
+    $expectedModule = 'module github.com/athNdev/carbon-panel'
+    if ($module.Trim() -ne $expectedModule) { throw 'The checkout is not the Carbon Panel Go module.' }
+    [void](New-Item -ItemType Directory -Path (Join-Path $work 'tools') -Force)
+    $bunExecutable = Join-Path $work 'tools\bun.exe'
+    Copy-Item -LiteralPath (Get-Command bun -CommandType Application | Select-Object -First 1).Source -Destination $bunExecutable
     Write-QualificationJson ([pscustomobject]@{
         SourceCommit = (& git -C $repository rev-parse HEAD)
         QualificationToolCommit = (& git -C (Split-Path $PSScriptRoot -Parent) rev-parse HEAD)
-        ProjectKind = $ProjectKind
         GoVersion = (& $goExecutable version)
         OperatingSystem = [Runtime.InteropServices.RuntimeInformation]::OSDescription
         Architecture = [Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture.ToString()
         RunnerImage = $env:ImageOS
         RunnerImageVersion = $env:ImageVersion
     }) (Join-Path $artifacts 'run.json')
-    if ($ProjectKind -eq 'oss') {
-        [void](New-Item -ItemType Directory -Path (Join-Path $repository 'web\carbon-panel\build') -Force)
-        [IO.File]::WriteAllText((Join-Path $repository 'web\carbon-panel\build\.gitkeep'), '')
-    }
+    [void](New-Item -ItemType Directory -Path (Join-Path $repository 'web\carbon-panel\build') -Force)
+    [IO.File]::WriteAllText((Join-Path $repository 'web\carbon-panel\build\.gitkeep'), '')
     & $goExecutable -C (Split-Path $PSScriptRoot -Parent) build -o $controlExecutable ./scripts/testdata/windows-firewall-control
     if ($LASTEXITCODE -ne 0) { throw 'Could not build the guarded positive control.' }
 
@@ -362,8 +354,7 @@ try {
     if ($testExit -ne 0 -and @($commands | Where-Object ExitCode -ne 0).Count -eq 0) {
         $observerErrors.Add('Standard-user test process failed before recording its command failure.')
     }
-    $expectedCommands = @('go build ./...', 'go vet ./...', 'go test ./... uncached run 1', 'go test ./... uncached run 2')
-    if ($ProjectKind -eq 'oss') { $expectedCommands += 'bun test scripts/dev.test.ts' }
+    $expectedCommands = @('go build ./...', 'go vet ./...', 'go test ./... uncached run 1', 'go test ./... uncached run 2', 'bun test scripts/dev.test.ts')
     if (($commands.Count -ne $expectedCommands.Count) -or (($commands | ForEach-Object Command) -join '|') -ne ($expectedCommands -join '|')) {
         $observerErrors.Add('Not every required build, vet and repeated uncached suite command was recorded in order.')
     }

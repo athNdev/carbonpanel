@@ -52,10 +52,20 @@ func addTool[In any](s *sdkmcp.Server, name string, clients *Clients, run func(c
 func failure(spec ToolSpec, err error) (*sdkmcp.CallToolResult, ToolOutput, error) {
 	te := toToolError(spec, err)
 	out := ToolOutput{Status: "error", Error: &te}
+	return toolErrorResult(te, out), out, nil
+}
+
+// toolErrorResult builds an MCP error result that keeps the structured
+// ToolOutput in StructuredContent. go-sdk v1.9.0 stopped deriving
+// StructuredContent from the typed handler output when IsError is true
+// (upstream #1397), so an error payload must be attached explicitly to
+// preserve the documented isError + structuredContent denial contract.
+func toolErrorResult(te ToolError, out ToolOutput) *sdkmcp.CallToolResult {
 	return &sdkmcp.CallToolResult{
-		IsError: true,
-		Content: []sdkmcp.Content{&sdkmcp.TextContent{Text: te.Message}},
-	}, out, nil
+		IsError:           true,
+		Content:           []sdkmcp.Content{&sdkmcp.TextContent{Text: te.Message}},
+		StructuredContent: out,
+	}
 }
 
 func invoke[Req, Res any](ctx context.Context,

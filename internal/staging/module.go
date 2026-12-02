@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	storage "github.com/athNdev/carbon-panel/internal/db"
 	"github.com/athNdev/carbon-panel/internal/nodestorage"
@@ -82,6 +83,63 @@ func StageModuleChange(ctx context.Context, store *storage.Store, server *storag
 	return row, nil
 }
 
+// ModulePreflight decides whether a staged module that will recreate its
+// container may proceed. It receives the module id and must resolve the module
+// and its template itself. A nil preflight skips the check. It must be
+// read-only: the batch runs it before writing any live file, config or module
+// row, so a refusal leaves the batch staged and recoverable.
+type ModulePreflight func(ctx context.Context, moduleID string) error
+
+// PreflightStagedModules runs check for every staged module change that will
+// recreate its container in the open next-restart batch. It only reads the
+// staged payloads, so a caller can refuse the whole batch before
+// CommitNextRestartFiles writes live files or applies live module rows; that
+// commit path can only undo after mutating. A nil check skips the preflight.
+func PreflightStagedModules(ctx context.Context, store *storage.Store, server *storage.Server, check ModulePreflight, resolvers ...*nodestorage.Resolver) error {
+	if check == nil || store == nil || server == nil || server.ID == "" {
+		return nil
+	}
+	batch, err := store.OpenUpdateBatch(ctx, server.ID)
+	if err != nil || batch == nil || batch.Window != string(storage.UpdateWindowNextRestart) {
+		return err
+	}
+	content, err := store.ListBatchContent(ctx, batch.ID)
+	if err != nil || len(content) == 0 {
+		return err
+	}
+	return preflightStagedModules(ctx, store, server, content, check, firstResolver(resolvers))
+}
+
+// preflightStagedModules reads the staged payloads for one batch and runs check
+// for every module change that will recreate its container. It only reads, so
+// a caller can refuse before commitFiles or applyStagedModules mutate anything.
+func preflightStagedModules(ctx context.Context, store *storage.Store, server *storage.Server, content []storage.StagedContentChange, check ModulePreflight, resolver *nodestorage.Resolver) error {
+	if check == nil || store == nil || server == nil || server.ID == "" || len(content) == 0 {
+		return nil
+	}
+	acc, err := openAccessor(ctx, store, server, resolver)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = acc.Close() }()
+	for _, row := range content {
+		if row.Kind != storage.StagedKindModule {
+			continue
+		}
+		payload, err := readModulePayload(acc, row.StagePath)
+		if err != nil {
+			return err
+		}
+		if !payload.NeedsRecreate {
+			continue
+		}
+		if err := check(ctx, payload.ModuleID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // applyStagedModules writes staged module fields onto the live rows. The
 // returned function puts those fields back. Module containers are not started
 // here; the caller recreates the returned ids.
@@ -107,9 +165,15 @@ func applyStagedModules(ctx context.Context, store *storage.Store, server *stora
 	applied := make([]prior, 0, len(moduleRows))
 	ids := make([]string, 0, len(moduleRows))
 	undo := func() error {
+		// A failed publish must not depend on the request still being live:
+		// otherwise a canceled or timed-out caller leaves the live row
+		// mutated and the stage row stuck. Use the same bounded detached
+		// context as the staged-file restore.
+		recoveryCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
+		defer cancel()
 		var failed error
 		for i := len(applied) - 1; i >= 0; i-- {
-			if err := store.UpdateModule(ctx, applied[i].module); err != nil {
+			if err := store.UpdateModule(recoveryCtx, applied[i].module); err != nil {
 				failed = errors.Join(failed, err)
 			}
 		}

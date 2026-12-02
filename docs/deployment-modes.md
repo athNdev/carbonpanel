@@ -80,7 +80,7 @@ changing the default does not silently rewrite a running Geyser configuration.
 | Mode | Status |
 | --- | --- |
 | Helm | **Not shipped.** There is no chart in this repository. Do not document or test a Helm upgrade path until a chart exists. |
-| Terraform / OpenTofu | **Not shipped.** There is no Terraform root module for OSS Carbon Panel. Managed Cloud provisioning belongs to the separate Cloud product; see the [documentation map](README.md#cloud-product-policy). |
+| Terraform / OpenTofu | **Not shipped.** There is no Terraform root module for Carbon Panel. |
 | Kubernetes manifests | **Not shipped.** |
 | Windows containers | **Not supported.** A Windows controller talking to Linux Docker (Desktop/WSL) is a different mode from running the panel image as a Windows container. |
 

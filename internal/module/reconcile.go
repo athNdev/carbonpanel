@@ -401,6 +401,22 @@ func (m *Manager) restoreMissingModuleContainer(ctx context.Context, moduleID st
 		}
 		return nil
 	}
+	// A missing container would be provisioned from the template. Reconcile is
+	// a background caller with no user identity, so the persisted marker is
+	// required. Decide before clearing the recorded id or mutating status so a
+	// denial leaves the evidence intact and cannot create a container.
+	template, err := m.store.GetModuleTemplate(ctx, mod.TemplateID)
+	if err != nil {
+		denial := newHostExtensionDenial(mod, nil, HostExtensionDenialTemplateUnresolved)
+		auditHostExtensionDenial(m.store, denial, m.logger)
+		m.recordHostExtensionProvisioningDenied(ctx, mod)
+		return denial
+	}
+	if denial := checkHostExtensionProvisioning(mod, template, hasHostExtensionProvisioningGrant(ctx)); denial != nil {
+		auditHostExtensionDenial(m.store, denial, m.logger)
+		m.recordHostExtensionProvisioningDenied(ctx, mod)
+		return denial
+	}
 	if mod.ContainerID != "" {
 		mod.ContainerID = ""
 		if err := m.store.UpdateModule(ctx, mod); err != nil {

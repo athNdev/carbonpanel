@@ -28,7 +28,6 @@ import (
 	"github.com/athNdev/carbon-panel/internal/docker"
 	"github.com/athNdev/carbon-panel/internal/minecraft"
 	"github.com/athNdev/carbon-panel/internal/nodestorage"
-	"github.com/athNdev/carbon-panel/pkg/files"
 	"github.com/athNdev/carbon-panel/pkg/logger"
 	v1 "github.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1"
 	"github.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1/carbonpanelv1connect"
@@ -321,102 +320,40 @@ func (s *ModService) ImportUploadedMod(ctx context.Context, req *connect.Request
 		s.auditMod(ctx, peerIP, activity.EventModInstall, msg.ServerId, map[string]any{"method": "upload", "error": "upload session not found or not completed"})
 		return nil, connect.NewError(connect.CodeNotFound, errors.New("upload session not found or not completed"))
 	}
+	// The upload temp and its session are owned by this request from here on.
+	fail := func(err error) (*connect.Response[v1.ImportUploadedModResponse], error) {
+		_ = os.Remove(tempPath)
+		_ = s.uploadManager.CleanupSessionFor(msg.UploadSessionId, ownerID)
+		return nil, err
+	}
 
 	// Validate file is appropriate for this mod loader
 	if !minecraft.IsValidModFile(originalFilename, server.ModLoader) {
 		s.auditMod(ctx, peerIP, activity.EventModInstall, msg.ServerId, map[string]any{"method": "upload", "file": originalFilename, "error": "invalid file type for this mod loader"})
-		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid file type for this mod loader"))
+		return fail(connect.NewError(connect.CodeInvalidArgument, errors.New("invalid file type for this mod loader")))
 	}
 
 	// Reject client-only mods before installing: they crash a dedicated server
 	// at class load. Only a confirmed client descriptor is rejected; unknown
 	// metadata (Forge/NeoForge) is left to the runtime.
 	if side, sideErr := minecraft.InspectModSide(tempPath); sideErr == nil && side == minecraft.SideClient {
-		_ = os.Remove(tempPath)
-		_ = s.uploadManager.CleanupSessionFor(msg.UploadSessionId, uploadOwnerID(ctx))
 		s.auditMod(ctx, peerIP, activity.EventModInstall, msg.ServerId, map[string]any{"method": "upload", "file": originalFilename, "error": "client-only mod rejected"})
-		return nil, connect.NewError(
+		return fail(connect.NewError(
 			connect.CodeInvalidArgument,
 			errors.New("this mod is client-only and cannot run on a dedicated server"),
-		)
+		))
 	}
 
-	if msg.GetStage() {
-		stageResp, stageErr := s.stageUploadedMod(ctx, msg, server, tempPath, originalFilename)
-		if stageErr != nil {
-			s.auditMod(ctx, peerIP, activity.EventModInstall, msg.ServerId, map[string]any{"method": "upload", "staged": true, "file": originalFilename, "error": stageErr.Error()})
-			return nil, stageErr
-		}
-		s.auditMod(ctx, peerIP, activity.EventModInstall, msg.ServerId, map[string]any{"method": "upload", "staged": true, "file": originalFilename})
-		return stageResp, nil
+	// Compatibility-sensitive mod uploads without declared loader/version
+	// context follow the documented safe path: stage the bytes instead of
+	// installing them live. This is fail-closed for unknown loaders.
+	stageResp, stageErr := s.stageUploadedMod(ctx, msg, server, tempPath, originalFilename)
+	if stageErr != nil {
+		s.auditMod(ctx, peerIP, activity.EventModInstall, msg.ServerId, map[string]any{"method": "upload", "staged": true, "file": originalFilename, "error": stageErr.Error()})
+		return fail(stageErr)
 	}
-
-	root, err := dataRootFor(ctx, s.store, server, true, s.storageResolver)
-	if err != nil {
-		return nil, storageError(err)
-	}
-
-	// Get the correct mods directory based on mod loader
-	modsDir := minecraft.GetModsPath(root, server.ModLoader)
-	if modsDir == "" {
-		s.auditMod(ctx, peerIP, activity.EventModInstall, msg.ServerId, map[string]any{"method": "upload", "file": originalFilename, "error": "server type does not support mods"})
-		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("this server type does not support mods"))
-	}
-
-	// Create mods directory if needed
-	if err := os.MkdirAll(modsDir, 0755); err != nil {
-		s.log.Error("Failed to create mods directory: %v", err)
-		s.auditMod(ctx, peerIP, activity.EventModInstall, msg.ServerId, map[string]any{"method": "upload", "file": originalFilename, "error": "failed to create mods directory"})
-		return nil, connect.NewError(connect.CodeInternal, errors.New("failed to create mods directory"))
-	}
-
-	// Move file from temp location to mods dir
-	modPath := filepath.Join(modsDir, originalFilename)
-	if err := os.Rename(tempPath, modPath); err != nil {
-		if err := files.CopyFile(tempPath, modPath); err != nil {
-			s.log.Error("Failed to move mod file: %v", err)
-			s.auditMod(ctx, peerIP, activity.EventModInstall, msg.ServerId, map[string]any{"method": "upload", "file": originalFilename, "error": "failed to save mod"})
-			return nil, connect.NewError(connect.CodeInternal, errors.New("failed to save mod"))
-		}
-		os.Remove(tempPath)
-	}
-
-	// Cleanup the upload session
-	_ = s.uploadManager.CleanupSessionFor(msg.UploadSessionId, ownerID)
-
-	// Get file info for the response
-	info, err := os.Stat(modPath)
-	if err != nil {
-		s.log.Error("Failed to stat mod file: %v", err)
-		return nil, connect.NewError(connect.CodeInternal, errors.New("failed to get mod info"))
-	}
-
-	// Use provided display name or derive from filename
-	displayName := msg.DisplayName
-	if displayName == "" {
-		displayName = originalFilename
-		if ext := filepath.Ext(displayName); ext != "" {
-			displayName = displayName[:len(displayName)-len(ext)]
-		}
-	}
-
-	// Create mod record
-	mod := &v1.Mod{
-		Id:          uuid.NewSHA1(uuid.NameSpaceURL, []byte(msg.ServerId+originalFilename)).String(),
-		ServerId:    msg.ServerId,
-		FileName:    originalFilename,
-		DisplayName: displayName,
-		Description: msg.Description,
-		Enabled:     true,
-		FileSize:    info.Size(),
-		UploadedAt:  timestamppb.New(info.ModTime()),
-	}
-
-	s.auditMod(ctx, peerIP, activity.EventModInstall, msg.ServerId, map[string]any{"method": "upload", "file": originalFilename, "display_name": displayName})
-	return connect.NewResponse(&v1.ImportUploadedModResponse{
-		Mod:     mod,
-		Message: "Mod uploaded successfully",
-	}), nil
+	s.auditMod(ctx, peerIP, activity.EventModInstall, msg.ServerId, map[string]any{"method": "upload", "staged": true, "file": originalFilename})
+	return stageResp, nil
 }
 
 // stageUploadedMod keeps a validated jar out of the live mods directory.
@@ -428,18 +365,21 @@ func (s *ModService) stageUploadedMod(ctx context.Context, msg *v1.ImportUploade
 	if _, err := modInstallPath(info.ModsDirectory, originalFilename); err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
 	}
-	data, err := os.ReadFile(tempPath)
+	source, err := os.Open(tempPath)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, errors.New("failed to read uploaded mod"))
+		return nil, connect.NewError(connect.CodeInternal, errors.New("failed to open uploaded mod"))
 	}
-	fileInfo, err := os.Stat(tempPath)
+	defer func() { _ = source.Close() }()
+	fileInfo, err := source.Stat()
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, errors.New("failed to get mod info"))
 	}
 	target := info.ModsDirectory + "/" + filepath.Base(originalFilename)
-	if _, err := stageContentBytes(ctx, s.store, server, s.storageResolver, storage.StagedKindMod, storage.StagedActionInstall, target, originalFilename, data); err != nil {
+	if _, err := stageContentReader(ctx, s.store, server, s.storageResolver, storage.StagedKindMod, storage.StagedActionInstall, target, originalFilename, source, maxStagedContentBytes); err != nil {
 		return nil, stageContentError(err)
 	}
+	// Release the reader before removing the source on Windows.
+	_ = source.Close()
 	_ = os.Remove(tempPath)
 	_ = s.uploadManager.CleanupSessionFor(msg.UploadSessionId, uploadOwnerID(ctx))
 
