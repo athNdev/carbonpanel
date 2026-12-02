@@ -1,14 +1,16 @@
 ---
 type: Decision
 title: Staged discard journal target and row-first ordering
-description: A staged discard records its batch or item target and replaces rows before deleting bytes; startup finishes that target before releasing the lock.
+description: A staged discard records its batch or item target and replaces rows before deleting bytes; startup finishes that target and sweeps a discarded row's recorded stage_path before releasing the lock.
 status: stable
 owners: [oss-runtime]
 code_refs:
   - internal/operation/discard.go
   - internal/staging/discard.go
+  - internal/staging/sweep_discarded.go
   - internal/db/staged_content.go
   - internal/rpc/services/update_batch.go
+  - cmd/carbon-panel/operations.go
 sources:
   - title: Staged server updates
     resource: ../invariants/staged-updates.md
@@ -37,6 +39,19 @@ sources:
 - A recorded batch target is checked against the operation's server before any
   row or byte is discarded, so a corrupt payload cannot touch another server's
   batch.
+- `-operations resolve` refuses an active `discard-update-batch` operation
+  unless `-force` is given. Resolve only clears the lock, so releasing a discard
+  without `-force` could leave staged rows or bytes that startup reconciliation
+  never finishes. The refusal names the operation and server and directs the
+  operator to restart the panel so startup reconciliation runs, or to pass
+  `-force` to release without reconciling.
+- A discarded content row that still has a non-empty `stage_path` is the durable
+  marker for a byte removal that failed after the row replacement. Startup
+  sweeps every such row across all batches and servers, bounded to one run, and
+  removes only `.carbon-panel/staged/<row>` through the row server's accessor. A
+  missing directory is success; a failure is logged and left for the next
+  startup. After a successful removal the row clears `stage_path` but keeps its
+  discarded status, so later startups do not rescan it.
 
 # Read next
 
