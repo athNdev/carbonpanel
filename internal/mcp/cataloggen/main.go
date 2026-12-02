@@ -70,7 +70,7 @@ func buildForMethod(service, method string) string {
 		case "ExportServerArchive", "PreviewServerArchive":
 			return "PanelBuildServerPortability"
 		case "PauseServer", "DeepSleepServer":
-			return "PanelBuildPostStable"
+			return "PanelBuildServerModes"
 		}
 	}
 	switch service {

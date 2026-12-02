@@ -104,7 +104,7 @@ func famDesc(service, name, method, scope string, class Class, mutation, confirm
 		case "ExportServerArchive", "PreviewServerArchive":
 			build = PanelBuildServerPortability
 		case "PauseServer", "DeepSleepServer":
-			build = PanelBuildPostStable
+			build = PanelBuildServerModes
 		}
 	}
 	return FamilyServerToolDescriptor{
