@@ -8,6 +8,7 @@ code_refs:
   - web/carbon-panel/src/lib/mods/mods-browser-store.svelte.ts
   - web/carbon-panel/src/lib/components/mod-browser-dialog.svelte
   - web/carbon-panel/src/lib/mods/mods-browser-store.test.ts
+  - internal/rpc/handlers/mod_search.go
   - scripts/review/wizard-datapack-upload-check.mjs
 sources:
   - title: Mods UI unification plan
@@ -17,12 +18,14 @@ sources:
 # Choice
 
 - The dialog's opening catalog request uses the target's loader, Minecraft
-  version and `side`. A create-server wizard target therefore sends
-  `side=server` on the first request even though its `serverId` is empty; the
-  backend only defaults the side when a saved server ID exists.
-- Plugin loaders (the Bukkit/Paper family served by Hangar) omit the side
-  filter and the default `side:` chip, because that provider has no
-  client/server sides. Other mod loaders keep the server-compatible default.
+  version and compatible-side context. For a saved server, `internal/rpc/handlers/mod_search.go`
+  defaults an empty `side` to `server`, so saved-server plugin browsing does
+  not omit the wire side filter; the backend defaults it to `server` and filters
+  unsupported results.
+- Empty-serverId wizard targets omit the wire `side` filter. Plugin loaders (the
+  Bukkit/Paper family served by Hangar) also omit the default `side:` chip
+  because that provider has no client/server sides; other mod loaders keep the
+  server-compatible default.
 - An explicit manual search always overrides the target default, including
   removing a filter.
 - The shared store owns this context; hosts pass it through `setTarget` rather

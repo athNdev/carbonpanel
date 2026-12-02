@@ -138,29 +138,21 @@ Important framing: the renderer **already reads the live world directory**.
    The ceiling is itself the fail-closed guard: unknown future formats stay
    rejected rather than misrendered.
 3. **LZ4 chunk compression** (1.20.5+ optional `region-file-compression=lz4`,
-   compression byte 4): currently rejected per-chunk ⇒ tiles with only LZ4
-   chunks report `unsupported`. Needs an lz4-java **block-stream** decoder
-   (LZ4BlockOutputStream framing with XXH32 checksums — not the LZ4 frame
-   format), matching the existing budget/cancel machinery. Note the panel's
-   own world config schema only offers `DEFLATE`/`NONE`
-   (`internal/worldlib/config.go` `region-file-compression`), so panel-managed
-   servers are safe today; imported/custom servers may have LZ4 on.
-4. **Dimensions** (Nether `DIM-1`, End `DIM1`, modded
-   `dimensions/<namespace>/<path>`):
-   - Requires parameterizing the fixed Overworld geometry
-     (`JavaOverworldMinY/MaxY`, `yPos == -4`, 9-bit 37-long WORLD_SURFACE)
-     into per-dimension spans: Nether 0–127, End 0–255 in modern versions;
-     **modded dimension types may declare any `min_y`/`height`** (multiples
-     of 16, up to 4064), so the parser must read the dimension type's height
-     from `level.dat`/dimension registries or refuse non-vanilla spans with
-     the existing `unsupported` taxonomy. Roof layers (Nether bedrock roof),
-     no-sky lighting and a second palette are new rendering concerns.
-   - Discovery is feasible today: `Accessor.ReadDir` + `level.dat` presence
-     identifies candidate level roots (sibling Bukkit worlds, `DIM-1`,
-     `DIM1`, `dimensions/*/*`). The manifest would grow a `dimensions` list
-     (id, kind, span, tile root); the frontend gets a dimension picker gated
-     on the `dimensions` capability (currently advertised unsupported — flip
-     per-map instead of per-renderer or keep it native-internal).
+   compression byte 4) is implemented. `internal/worldterrain/region.go`
+   decodes compression 4 via `unpackLZ4Chunk`, and
+   `internal/worldterrain/lz4java.go` implements the lz4-java block stream
+   framing (`decodeLZ4JavaBlockStream`) with the existing budget/cancel
+   machinery. The panel's own world config schema still exposes
+   `DEFLATE`/`NONE` (`internal/worldlib/config.go`), but imported/custom
+   servers using LZ4 are readable.
+4. **Dimensions** (Nether `DIM-1`, End `DIM1`, and modded
+   `dimensions/<namespace>/<path>`): Nether and End are implemented, not future.
+   `internal/worldterrain/dimension.go` defines `Nether`/`End`, and
+   `RenderDimensionTile` renders dimension tiles. `internal/worldview/native_map.go`
+   advertises available dimensions in the native manifest and serves
+   dimension-scoped tiles through the same scoped session. Modded dimension
+   types with non-vanilla spans still need explicit span/registry handling and
+   keep the existing unsupported taxonomy when they cannot be rendered safely.
 5. **Multi-world (Bukkit/Spigot/Paper/Folia)**: `level-name` resolves only the
    main world. Sibling worlds (`world_nether`, `world_the_end`, custom) are
    separate top-level folders; mapping them to dimensions is by Bukkit
@@ -175,9 +167,9 @@ Important framing: the renderer **already reads the live world directory**.
 | Constraint | Today's behavior | Breaks when |
 |---|---|---|
 | DataVersion window 2860–4554 | `readNativeLevel` fails the whole map with `ErrTerrainUnsupported` → status `UNSUPPORTED`, honest message | 1.13–1.17 worlds (below floor), 1.21.10+ / 26.x worlds (above ceiling) |
-| Overworld-only geometry (`yPos == -4`, 384-block span) | per-chunk `ErrJavaChunkUnsupported` | Nether/End/modded dimensions with other spans |
+| Dimension geometry spans | parameterized per supported dimension (`worldterrain.Dimension.Span`); Nether/End are supported | modded dimensions with unsupported/non-vanilla spans or unknown height metadata |
 | Chunk Status `full` or ≥ `surface` | rendered or faded-provisional | pre-`surface` stages (e.g. freshly started noise) count as missing; `empty` chunks transparent |
-| Compression 1/2/3 | decoded | LZ4 (byte 4, 1.20.5+ option) → chunk unsupported; `.mcc` external chunks (0x80 flag) unsupported |
+| Compression 1/2/3/4 | decoded; LZ4 uses the lz4-java block stream decoder | `.mcc` external chunks (0x80 flag) unsupported; corrupt/truncated LZ4 streams fail per chunk/tile with the existing unsupported/changed taxonomy |
 | WORLD_SURFACE 9-bit × 37-long packing | heightmap decode | none within 1.18+ (stable); pre-1.16 packing variants differ (below floor anyway) |
 | `minecraft:` block palette | colored; unknown → elevation fallback | modded blocks render, just palette-neutral (acceptable degradation, not a failure) |
 | Region header churn | `ErrRegionChanged` → 503 Retry-After, client retries | live saves during reads (expected, handled) |
@@ -218,14 +210,14 @@ minimal-change shape:
 
 ### A5. Compatibility matrix
 
-"Supported" = the native renderer can serve this world's Overworld today.
+"Supported" = the native renderer can serve this world's supported terrain (Overworld and, where implemented, Nether/End) today.
 "Conditional" = reachable with identified work. Reason column is the binding
 constraint, not the loader itself — the loader only matters through the save
 format and folder layout it produces.
 
 | Modloader family | 1.12− (DV < 1519) | 1.13–1.17 (1519–2730) | 1.18–1.20.4 (2860–3700) | 1.20.5–1.21.9 (3839–4554) | 1.21.10–1.21.11 + 26.1–26.3 (4555–5023) |
 |---|---|---|---|---|---|
-| Vanilla | Unsupported — pre-flattening chunk NBT | Unsupported — 256-height, legacy heightmap packing; needs legacy decoder | **Supported** | **Supported** (DEFLATE/NONE) · Conditional — LZ4 worlds need lz4 decode | Conditional — rejected by DV ceiling; format likely unchanged, verify with game-save fixtures then raise ceiling |
+| Vanilla | Unsupported — pre-flattening chunk NBT | Unsupported — 256-height, legacy heightmap packing; needs legacy decoder | **Supported** | **Supported** (DEFLATE/NONE/LZ4) | Conditional — rejected by DV ceiling; format likely unchanged, verify with game-save fixtures then raise ceiling |
 | Fabric / Quilt | same | same | **Supported** — vanilla Anvil | **Supported**; modded `dimensions/*/*` dirs appear (vanilla-height dims renderable once dimension support lands) | Conditional (ceiling) |
 | Forge / NeoForge | same | same | **Supported**; custom dims with non-vanilla spans stay unsupported per-tile | **Supported** + same dimension caveat | Conditional (ceiling) |
 | Modpacks (any loader) | same | same | **Supported** unless the pack changes `level-name` or adds dimension types (then: resolved level only; non-vanilla spans per-tile unsupported) | **Supported** | Conditional (ceiling) |
@@ -252,14 +244,15 @@ with BlueMap/static adapters remaining the alternative routes.
    TTL revalidation for complete tiles + Live toggle + saved-age indicator.
    Server behavior for legacy clients is unchanged (extra header only).
    *Fallback:* toggle off = today's behavior.
-3. **Stage 3 — LZ4 chunk decode.** lz4-java block framing decoder with the
-   existing budgets/cancellation; per-chunk feature detection means mixed
-   regions still render. *Fallback:* LZ4 chunks keep counting as
-   `unsupported` (tile renders if any zlib/gzip chunks exist).
-4. **Stage 4 — dimensions (Nether/End, then vanilla-height modded dims).**
-   Parameterize spans, add per-dimension manifest + tile path, dimension
-   picker, per-dimension palettes (roof/lava sea). *Fallback:* Overworld-only
-   map with the `dimensions` capability still reported unsupported.
+3. **Stage 3 — LZ4 chunk decode (implemented).** `internal/worldterrain/region.go`
+   decodes compression 4 and `internal/worldterrain/lz4java.go` provides the
+   lz4-java block stream decoder with existing budgets/cancellation; mixed
+   regions still render per-chunk.
+4. **Stage 4 — dimensions (Nether/End implemented).** `internal/worldterrain/dimension.go`
+   defines Nether/End spans, `RenderDimensionTile` renders dimension tiles, and
+   `internal/worldview/native_map.go` exposes available dimensions in the native
+   manifest and serves dimension-scoped tiles. Modded dimensions with
+   unsupported/non-vanilla spans remain outside the supported safe-render set.
 5. **Stage 5 — multi-world discovery (Bukkit siblings) and modded dimension
    spans**; requires the read-only confined accessor's `ReadDir`/`Stat` only.
    *Fallback:* single `level-name` world as today.
@@ -422,9 +415,10 @@ deferred.
 
 1. Live TTL default (60 s vs 120 s) and whether the Live toggle defaults on
    while a server is running — needs a UX pass against real save cadences.
-2. Should `dimensions` become a supported native capability in
-   `nativeCapabilities()` in Stage 4, or stay renderer-internal until
-   Nether/End ship?
+2. Nether/End terrain rendering is implemented in the native map; decide whether
+   `dimensions` should be advertised as a native capability in
+   `nativeCapabilities()` or remain renderer-internal metadata until the UI and
+   capability contract are fully aligned.
 3. Does the design-system contract allow adding `carbon-shake` to
    `tokens.css`, or should the keyframe live in `app.css` next to the other
    `carbon-*` keyframes?

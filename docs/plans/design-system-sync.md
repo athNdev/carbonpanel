@@ -78,10 +78,11 @@ its documentation in another.
 
 ### 2.2 Carbon components (`src/lib/components/carbon/index.ts`)
 
-**There are 20 exports**, not 19: CarbonButton, CarbonPageHeader, CarbonTile, CarbonTag,
+**There are 21 exports**: CarbonButton, CarbonPageHeader, CarbonTile, CarbonTag,
 CarbonDataTable, CarbonModal, CarbonConfirm, CarbonTextInput, CarbonSelect, CarbonTabs,
 CarbonInlineLoading, CarbonBreadcrumbs, CarbonShell, CarbonSearch, CarbonAccordion,
-CarbonAccordionItem, CarbonStructuredList, CarbonErrorState, CarbonEmptyState, **CarbonSpinner**.
+CarbonAccordionItem, CarbonStructuredList, CarbonErrorState, CarbonEmptyState, **CarbonSpinner**,
+**CarbonFloatingActionBar**.
 
 Props that matter for the incoming work:
 
@@ -110,7 +111,7 @@ Sections: hero → 01 Colour tokens (`#color`) → 02 Typography (`#type`) → 0
 rules (`#composition`: one gutter, scroll containers, horizontal strips, nested surfaces, overlays
 portal to body, widths; density/breakpoints/tab-order spec blocks) → 08 Interaction patterns
 (`#patterns`) → 09 Accessibility (`#accessibility`) → 10 Workflow (`#workflow`). The component nav
-quick-links list at the top of section 06 and the footer both say **"19 components"**. `site.js`
+quick-links list at the top of section 06 and the footer reflect the current component count. `site.js`
 implements the theme toggle and motion replay; `site.css` holds the illustrative demo styles.
 `README.md` is the prose contract (principles, component inventory table, interaction patterns,
 change/propagation workflow); `motion-and-elevation.md` is the motion/elevation reference.
@@ -146,18 +147,13 @@ rewrite replaces both `:where(:root)` and `:root`). `source.json` records the re
 and `fixtureVersion`. UpdateBatch is the closest existing analog to the review/action-bar idiom: a
 token-clean, a11y-tested review panel with apply-window semantics and CarbonButton actions.
 
-## 3. Pre-existing failure to fix first: CarbonSpinner is undocumented
+## 3. CarbonSpinner documentation status
 
-`index.ts` exports 20 components; `docs/design-system/index.html` documents 19. There is no
-`c-spinner` section and no nav link, and the page claims "All nineteen exports" (section 06 intro)
-and "19 components" (footer). Consequently `test_every_exported_component_has_a_documented_section`
-**fails right now** (`missing section for CarbonSpinner`), which makes the design-system page test
-red in CI independent of the quality pass. CarbonSpinner is one of the better-documented candidates:
-tokenized motion, `role="status"`, reduced-motion collapse, and it is the designated replacement for
-the 90+ ad-hoc spinners (see §5). Fix: add section `20 / FEEDBACK CarbonSpinner` (demo, props table
-for `size`/`label`/`description`/`children`, notes on currentColor inheritance, button usage and
-reduced motion), add the nav link, update both count claims to "20 components", and keep the test's
-`assertGreaterEqual(len(exports), 19)` as-is.
+At this head, `web/carbon-panel/src/lib/components/carbon/index.ts` exports 21 components, including
+`CarbonSpinner` and `CarbonFloatingActionBar`. `docs/design-system/index.html` documents
+`c-spinner` and `c-floating-action-bar`, and `python scripts/test_design_system_page.py` passes.
+The earlier "nineteen exports / missing `c-spinner`" gap described here is resolved; keep the export
+count and component sections in sync when the inventory changes.
 
 ## 4. Gap analysis by incoming idiom
 
@@ -182,8 +178,9 @@ What is missing:
 2. **Safe-area positioning pattern.** Reuse the sonner `max(var(--carbon-space-N),
    env(safe-area-inset-bottom))` approach; document it as part of the fixed-surface rule so the bar
    and `scroll-to-top` do not collide with mobile browser chrome.
-3. **A component or a codified pattern.** Four-plus surfaces will repeat this. Proposed component:
-   **`CarbonActionBar`** (export #21) — fixed bottom bar, `role` region with `aria-label`
+3. **A component or a codified pattern.** Four-plus surfaces repeat this. `CarbonFloatingActionBar`
+   (exported in `web/carbon-panel/src/lib/components/carbon/index.ts`; documented as `c-floating-action-bar`)
+   provides the fixed bottom bar, `role` region with `aria-label`
    ("Pending changes"), portaled to `body`, safe-area padding, `--carbon-shadow-overlay` + border.
    Draft props: `open`/`visible` (bindable), `changeCount?: number`, `summary?: string`
    (e.g. "3 unsaved changes"), `saving?: boolean`, `blocked?: string` (reason text; when set, Save
@@ -270,8 +267,11 @@ in favor of `updateStateTagType()`; (3) the docs page never states the semantic 
 Plan: add a "Status tags" spec block to the `#components` section (or under `#patterns`):
 green = available/healthy/staged, yellow = attention/refused-review, red = failed/error,
 gray = neutral/current/unknown, blue = informational, cyan/teal = count/selection accents, purple/
-magenta reserved for branding accents. Keep `mod-update-ui.ts` as the executable mapping for mods
-and reference it from the docs. Enable/Disabled chips move to CarbonTag gray/green with the state
+magenta reserved for branding accents. The executable `mod-update-ui.ts` mapping was removed by
+the PR #729 split; the retained read-only #680 preview reports state through
+`internal/rpc/services/mod_update_preview.go` and is summarized by
+`summarizeModUpdateCheck()` in `web/carbon-panel/src/lib/utils/mod-update-summary.ts`. Enable/Disabled
+chips move to CarbonTag gray/green with the state
 in the label ("Active"/"Disabled" already do this). *(The `mod-update-ui.ts` mapping was removed by
 the PR #729 split; use the retained `summarizeModUpdateCheck()` summary instead.)*
 
@@ -322,7 +322,7 @@ strings (e.g. server-mods "No mods installed" vs mod-browser "No matching mods f
 
 | # | Location | Drift | Fix |
 | --- | --- | --- | --- |
-| 1 | `docs/design-system/index.html` | CarbonSpinner undocumented; "nineteen exports"/"19 components" claims; nav link missing; CI test failing | Add section + nav; update counts (§3) |
+| 1 | `docs/design-system/index.html` | Resolved at this head: `c-spinner` and `c-floating-action-bar` are documented and `python scripts/test_design_system_page.py` passes | Keep sections/counts in sync with `index.ts` (§3) |
 | 2 | `src/lib/components/fragments/ServerLifecycleActions.svelte` | Hardcoded hexes: `bg-[#8a3ffc]`/`hover:bg-[#6929c4]` (purple accent), `hover:bg-[#ba1b23]` (danger hover), `bg-[#198038]`/`hover:bg-[#0e6027]` (success), `hover:bg-[#d2a106]` (warning hover); raw bespoke buttons instead of CarbonButton; `Loader2` spinners | Rebuild on CarbonButton kinds + tokens (add a purple "deepsleep" accent decision to the tag/attention palette or use `--chart-4` token); re-run `bun run build:homepage` |
 | 3 | `src/lib/components/server-mods.svelte` | Bespoke rows + chips; `p-3.5`/`gap-3.5` off-scale; icon-only actions without `aria-label`; hand-rolled empty/loading; dual idiom with `updateStateClass` | Adopt CarbonResultCard + CarbonTag mapping + CarbonEmptyState + token spacing (§4.3–4.5) |
 | 4 | `src/lib/components/mod-browser-dialog.svelte` | bits-UI Dialog/Input/Badge/Tabs/Card/Alert alongside CarbonButton/CarbonTag; dead `rounded-lg`; `Loader2` ×4; hand-rolled empty/error | Migrate shell to CarbonModal, badges to CarbonTag, states to Carbon* (§4.3); keep bits-UI only where Carbon has no equivalent until a dedicated migration item exists |
@@ -375,7 +375,7 @@ No new colors: the bar and shake reuse `--border`, `--card`, `--destructive-text
 
 ### 6.2 New components (each = one commit with tests + docs section + README row)
 
-**CarbonActionBar** (export #21, "REVIEW / OVERLAY"): props `open` (bindable), `summary`,
+**CarbonFloatingActionBar** (export #21, "REVIEW / OVERLAY"): props `open` (bindable), `summary`,
 `changeCount?`, `saving?`, `blocked?` (string reason), `saveLabel`, `discardLabel`, `onsave`,
 `ondiscard`, `children` (context snippet, e.g. apply window), `class`. Fixed bottom, portaled to
 `document.body`, safe-area bottom padding (`max(var(--carbon-space-4),
@@ -403,7 +403,7 @@ a11y-dom for the selected/interactive states.
 ### 6.4 Documentation changes (same commits as §6.1/§6.2)
 
 `docs/design-system/index.html`:
-- Add `c-spinner` section (20 / FEEDBACK) + nav link + fix the two "19/nineteen" claims (§3).
+- Keep `c-spinner`, `c-floating-action-bar` and component counts/nav in sync with `index.ts` (§3).
 - Add `c-action-bar` (21 / REVIEW) and `c-result-card` (22 / DATA) sections with demos, props
   tables and notes; update the component nav and footer count.
 - `#elevation`: add a "Layers" spec block documenting the `--carbon-z-*` scale, the portal rule,
@@ -420,7 +420,7 @@ a11y-dom for the selected/interactive states.
   `.shake-demo`), following the existing `.button.tertiary`-style hook naming.
 
 `docs/design-system/README.md`: component inventory table — Feedback row gains CarbonSpinner,
-a new "Review / action bar" row for CarbonActionBar, "Data" row gains CarbonResultCard; interaction
+a new "Review / action bar" row for CarbonFloatingActionBar, "Data" row gains CarbonResultCard; interaction
 patterns gain the blocked-change feedback paragraph (shake + reason + reduced-motion cue).
 `docs/design-system/motion-and-elevation.md`: shake row in the animation contracts table; z-scale
 note under Elevation.
@@ -438,8 +438,8 @@ note under Elevation.
   `[data-carbon-motion='reduced']` rule), with the non-motion replacement (border/reason color)
   asserted in the component test; assert no new hardcoded duration > `--motion-slow` outside the
   sanctioned pulse/shimmer/spinner exceptions.
-- `a11y-dom.test.ts`: CarbonActionBar and CarbonResultCard cases (§6.2).
-- Component tests: `CarbonActionBar.test.ts`, `CarbonResultCard.test.ts` following
+- `a11y-dom.test.ts`: CarbonFloatingActionBar and CarbonResultCard cases (§6.2).
+- Component tests: `CarbonFloatingActionBar.test.ts`, `CarbonResultCard.test.ts` following
   `CarbonTag.test.ts`/`CarbonButton.test.ts` patterns.
 
 ## 7. Order of operations
@@ -448,14 +448,15 @@ Each numbered step is a "land together" unit — the repo's every-export contrac
 change workflow (propose against the contract → update Panel source and this page in the same
 change → verify surfaces) make splitting them churn-prone. Sequencing keeps later steps unblocked:
 
-1. **Phase 0 — fix the standing CI red (independent, land first).** Add the CarbonSpinner docs
-   section + nav link + count fixes (§3). Run `python -m unittest scripts.test_design_system_page`.
-   No tokens, no components. Unblocks everything else by making the page test green.
+1. **Phase 0 — design-system page contract (resolved at this head).** `index.ts` exports 21
+   components and `docs/design-system/index.html` documents them, including `c-spinner` and
+   `c-floating-action-bar`; `python scripts/test_design_system_page.py` passes. Keep the export
+   count and component sections in sync when the inventory changes.
 2. **Phase 1 — foundations.** tokens.css (z-scale + shake token/keyframes) + `app.css` (`.motion-shake`
    utility) + tokens.test.ts/layout-motion-policy extensions + page `#elevation` Layers block and
    `#motion` shake row + `motion-and-elevation.md`. Nothing consumes the new tokens yet; the docs
    land with them per the workflow. Run `bun run test` + the Python page test.
-3. **Phase 2 — components.** CarbonActionBar + CarbonResultCard (+ component tests, a11y-dom cases)
+3. **Phase 2 — components.** CarbonFloatingActionBar + CarbonResultCard (+ component tests, a11y-dom cases)
    + page sections + README inventory rows + site.css demo hooks. The every-export test forces the
    docs into the same commit as the exports.
 4. **Phase 3 — surface adoption and drift fixes on touched files.** Unified mods UI (server-mods →
@@ -497,7 +498,7 @@ rather than reinvent.
 - **Demo `:host` rewrite:** new theme-independent tokens must live in the `:root` block so
   `demo/build.mjs`'s `:root → :host` rewrite keeps fragments inheriting correctly; theme-scoped
   tokens stay in the theme selectors as today.
-- **Do not silently widen the inventory:** only CarbonActionBar and CarbonResultCard are proposed.
+- **Do not silently widen the inventory:** only CarbonFloatingActionBar and CarbonResultCard are proposed.
   Every additional export costs a docs section, tests, and Cloud-facing contract surface — the
   README's "earn complexity" principle applies.
 - **Shake restraint:** shake is for refused/blocked saves only. Using it for validation errors or

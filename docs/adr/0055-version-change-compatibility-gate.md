@@ -34,7 +34,10 @@ log scanning, as a broken server.
    the node, an inaccessible controller storage root, or storage reachable
    only through the node's transport, whose node-side path the controller
    cannot walk), the change is refused with `FailedPrecondition` rather than
-   skipping the gate.
+   skipping the gate. Unknown mod loaders also fail closed:
+   `ScanContentCompatibility` probes conventional `mods` and `plugins` roots and
+   reports jars found there as incompatible because compatibility cannot be
+   verified.
 4. The gate is a pre-flight, not a wrapper: modpack-driven provisioning keeps
    its own path, and a failed recreation after a passed gate still uses the
    existing recovery flow.

@@ -35,7 +35,7 @@ There are **six** mods-management surfaces (two more than the epic named): the s
 - **Icons:** `Upload, Download, Trash2, Package, FileText, X, Boxes, Search, Check, Ban` (lucide).
 - **Header actions:** `Check for updates` (secondary sm, disabled while `loading || uploading || !mods.length`), `Browse Mods` (primary sm, opens dialog), `Upload .jar` (secondary sm, spinner while uploading; hidden `file` input `accept=".jar,.zip"`).
 - **Toolbar:** search (client-side over displayName/fileName/description, Escape clears) + three filter buttons with counts; upload progress row (filename, %, cancel X, byte counts via `formatBytes`).
-- **Status line:** `<p role="status">` with spinner + `updateStatus` text ("Checking installed files…", "Checked N installed files. Compatible updates available for M.", staging summary, or failure text).
+- **Status line:** `<p role="status">` with spinner + `updateStatus` text from the retained read-only preview, summarized by `summarizeModUpdateCheck()` in `web/carbon-panel/src/lib/utils/mod-update-summary.ts` (for example "Checking installed files…", checked/current/review-required counts, or failure text).
 - **Sections stacked below toolbar:**
   1. **Staged-update review panel** (historical; removed by the PR #729 split) (only when `availableUpdates.length > 0`): apply-window select (next restart / chosen time / idle), conditional datetime/idle inputs, `Stage N selected update(s)` primary button, per-outcome `<ul>` with `CarbonTag` tone per `updateOutcomeTagType()`.
   2. **Automatic update policy** (historical; removed by the PR #729 split) in a native `<details>`: opt-in checkbox, cron, timezone, excluded projects, max per run, window, idle minutes, skip-while-running, `Save policy`, retry-when-unloaded, and a 4-col `dl` of schedule/next run/last run/outcome.
@@ -117,10 +117,10 @@ Rows = aspect; columns: **A** server tab, **B** browser dialog, **C** wizard ste
 | Filters | 3 count `button`s (custom) | `key:value` chips + suggestion dropdown | — | 6 `CarbonButton` pills | `side:` vocab mod-centric | — |
 | Pagination | none (client filter) | none (single page) | — | none | inherits B | none (`limit:20,offset:0`) |
 | Result badges | `CarbonTag` only | `Badge` (shadcn) + `CarbonTag` mixed | — | `CarbonTag` only | inherits B | `Badge` |
-| Version choice | update preview (server-side) | full picker + dependency checkboxes | resolved by `resolveWizardMods` | **auto `versions[0]`** | inherits B | n/a |
-| Install action | stage via `updateMod` | `installMods` (direct) | queued → setup tasks | `POST /mods` (+ auto deps) | inherits B | injected `install()` |
-| Install feedback | staged-outcome list + `updateStatus` + toast | toast + session summary + row tag | setup-task list | toast chain (+dep count) | inherits B | toast + per-row spinner |
-| Duplicate protection | none on toggle/delete; `installing` in dialog | `installing` flag | solver dedupe + `mergeWizardModFiles` | **none** (double-click = double POST) | inherits B | per-row `installing` map |
+| Version choice | read-only installed-mod update preview (server-side, #680) summarized by `summarizeModUpdateCheck()`; no stage/apply controls | full picker + dependency checkboxes | resolved by `resolveWizardMods` | **auto `versions[0]`** | inherits B | n/a |
+| Install action | obsolete: PR #729 split removed stage/apply; retained surface shows read-only update preview only | `installMods` (direct) | queued → setup tasks | `POST /mods` (+ auto deps) | inherits B | injected `install()` |
+| Install feedback | `updateStatus` summary + toast; staged-outcome list removed by PR #729 split (retained read-only preview) | toast + session summary + row tag | setup-task list | toast chain (+dep count) | inherits B | toast + per-row spinner |
+| Duplicate protection | per-row pending/busy guards for toggle/delete; upload abort/target checks (E3/E4 implemented) | `installing` flag | solver dedupe + `mergeWizardModFiles` | **none** (double-click = double POST) | inherits B | per-row `installing` map |
 | Race guard | manual `requestNumber` + server-id capture | `createRequestSequence` ×2 | `{#key modTarget}` remount + target-diff effect | **none** | inherits B | **none** |
 | Error UI | toast only (empty state shown on load failure) | shadcn `Alert destructive` | step text / setup task failure | `border-l-4` box / toast | inherits A/B | inline destructive box |
 | Empty UI | ad-hoc Package panels | ad-hoc Package panel | explanatory text | `CarbonEmptyState` | inherits A/B | muted text lines |
@@ -156,9 +156,9 @@ Severity: 🔴 user-visible data/misleading state, 🟡 friction/confusing, 🟢
 | # | Surface | Case | Today | Sev |
 | --- | --- | --- | --- | --- |
 | E1 | A | **Load failure renders as success** — `loadMods` catch only toasts; `mods` stays `[]`, so the "No mods installed" empty state shows after an RPC failure. No retry affordance. | 🔴 |
-| E2 | A | **Double toast on RPC error** — interceptor toasts the formatted message and marks `__rpcToasted`; `loadMods`' catch ignores `wasRpcErrorToasted` (unlike `loadPolicy`/`stageSelectedUpdates`) and toasts a second message. | 🟡 |
-| E3 | A | **Toggle/delete have no per-row pending state** — `toggleMod` double-click issues two `updateMod` calls (second reverts the first); delete confirm button is not disabled during the await. | 🟡 |
-| E4 | A | **Server switch mid-upload imports into the wrong server** — the server-change reset block clears flags but never calls `uploadAbortController.abort()`; the in-flight chunked upload finishes and `importUploadedMod` runs with the *new* `server.id` and the *old* file. | 🔴 |
+| E2 | A | **Double toast on RPC error** — resolved. `loadMods()` and other mod-tab RPC catches check `wasRpcErrorToasted(...)` in `web/carbon-panel/src/lib/components/server-mods.svelte`, so interceptor-toasted errors are not re-toasted. | 🟢 (implemented) |
+| E3 | A | **Toggle/delete have no per-row pending state** — resolved. `server-mods.svelte` tracks per-row pending/busy state (`busyMods`, pending delete guard) so toggle/delete actions are guarded while in flight. | 🟢 (implemented) |
+| E4 | A | **Server switch mid-upload imports into the wrong server** — resolved. `server-mods.svelte` captures `targetServerId`, keeps an upload `AbortController`, aborts on server change (`cancelCurrentUpload()`), and re-checks the target server before import/discarding stale uploads. | 🟢 (implemented) |
 | E5 | A | **Check-updates vs staging not mutually exclusive** — a concurrent `listMods(checkUpdates)` completing after `updateMod` staging overwrites `mods` and clobbers the `updateStatus` staging summary (and vice versa). Guarded only by last-write-wins. | 🟡 |
 | E6 | A | `updateWindow === 'time'` past timestamps / timezone confusion unvalidated beyond `Number.isFinite`. (historical; apply-window UI removed by the PR #729 split) | 🟡 |
 | E7 | B | **Dialog closed mid-install** — install continues (correct), toast fires, parent refresh runs, session entry is pushed after the close-reset so it re-appears on reopen. Mostly benign; the `installing` flag is *not* reset on close, so a reopen during an in-flight install shows a disabled button with no visible reason. | 🟡 |
