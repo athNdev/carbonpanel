@@ -788,6 +788,7 @@ jobs:
         with:
           name: github-pages-nightly-probe
           path: .website-build/site
+          include-hidden-files: true
       - name: Deploy the off-path Nightly candidate probe
         id: deploy
         if: steps.markers.outcome == 'success'
@@ -933,6 +934,7 @@ jobs:
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: .website-build/site
+          include-hidden-files: true
       - name: Deploy the final canonical artifact
         id: final_deploy
         if: steps.final_upload.outcome == 'success'
@@ -995,6 +997,7 @@ jobs:
         with:
           name: github-pages-prior
           path: .website-build/prior-site
+          include-hidden-files: true
       - name: Deploy the exact prior docs bytes
         id: rollback_deploy
         if: always() && steps.rollback_docs.outcome == 'success'
