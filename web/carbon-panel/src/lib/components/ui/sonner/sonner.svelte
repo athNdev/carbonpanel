@@ -135,4 +135,15 @@
 			) !important;
 		}
 	}
+
+	/* The bar keeps its full-width mobile layout until Tailwind's sm breakpoint
+	   (640px), while Sonner leaves its mobile mode at 600px. Lift the desktop
+	   offset in the 601-639px band as well so the two breakpoints agree. */
+	@media (min-width: 601px) and (max-width: 639px) {
+		:global(html[data-carbon-floating-bar-visible] .carbon-toaster[data-sonner-toaster]) {
+			--offset-bottom: calc(
+				var(--carbon-floating-bar-clearance, 8rem) + var(--carbon-space-3)
+			) !important;
+		}
+	}
 </style>
