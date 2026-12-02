@@ -414,7 +414,10 @@ func NewSafeHTTPClientForEgress(timeout time.Duration, policy EgressPolicy) *htt
 // hostname that cannot be resolved is a construction error (fail closed) and
 // never echoes the raw proxy URL or its credentials. Resolution at construction
 // also creates a DNS TOCTOU window for the endpoint itself: an address the
-// hostname later resolves to is not in the exempt set, so that dial is refused.
+// hostname later resolves to is not exempt from the dial guard, so it is
+// re-checked by the normal IP policy like any other dial target. That policy
+// allows public addresses, and allows private addresses when private dials are
+// permitted, so operators must pin or otherwise trust the endpoint resolver.
 // The endpoint is trusted operator infrastructure, so re-pointing it is treated
 // as configuration, not as an escape from the destination policy.
 //

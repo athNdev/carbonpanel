@@ -216,7 +216,7 @@ func TestProxyEgressRefusesDeniedDestinationBeforeProxyConnection(t *testing.T) 
 
 			resp, err := client.Get(tc.raw)
 			if resp != nil {
-				resp.Body.Close()
+				_ = resp.Body.Close()
 				t.Fatal("denied destination returned a response")
 			}
 			if err == nil {
@@ -271,11 +271,11 @@ func TestProxyEgressTrustsLoopbackProxyEndpointSeparately(t *testing.T) {
 	if err != nil {
 		t.Fatalf("allowed destination through the loopback proxy failed: %v", err)
 	}
-	resp.Body.Close()
+	_ = resp.Body.Close()
 
 	// The proxy's own loopback origin is not an allowed request destination.
 	if resp, err := client.Get(proxy.URL + "/direct"); err == nil {
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		t.Fatal("loopback proxy endpoint was trusted as a destination")
 	}
 	if got := recorder.count(); got != 1 {
@@ -308,14 +308,14 @@ func TestExistingSSRFClientsIgnoreEnvironmentProxy(t *testing.T) {
 
 	plain := NewSafeHTTPClient(250*time.Millisecond, false)
 	if resp, err := plain.Get(target); err == nil {
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		t.Fatal("NewSafeHTTPClient used the environment proxy")
 	}
 
 	egress := NewSafeHTTPClientForEgress(250*time.Millisecond,
 		ProviderEgressPolicy(false, "192.0.2.1"))
 	if resp, err := egress.Get(target); err == nil {
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		t.Fatal("NewSafeHTTPClientForEgress used the environment proxy")
 	}
 
@@ -345,7 +345,7 @@ func TestProxyEgressRevalidatesRedirectToPrivateDestination(t *testing.T) {
 	if resp != nil {
 		// net/http returns the unfollowed redirect response alongside the
 		// CheckRedirect error, with its body already closed.
-		resp.Body.Close()
+		_ = resp.Body.Close()
 	}
 	if err == nil {
 		t.Fatal("redirect to a private destination was followed")

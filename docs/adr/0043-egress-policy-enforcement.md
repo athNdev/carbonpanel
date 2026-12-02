@@ -77,9 +77,11 @@ or loopback, and the dial guard exempts exactly the endpoint addresses resolved
 during construction, on the configured port. The configured endpoint hostname is
 resolved once because the dialer reports the resolved IP:port, not the hostname;
 an unresolvable endpoint is a construction error that never echoes the raw URL
-or its credentials. A hostname that later resolves elsewhere is not exempt, so
-that dial fails closed. The endpoint is not trusted as a destination, and the
-proxy is never the enforcement point.
+or its credentials. A hostname that later resolves elsewhere is not exempt: the
+new address is re-checked by the normal IP policy, which allows public addresses
+and allows private addresses when private dials are permitted, so operators must
+pin or otherwise trust the endpoint resolver. The endpoint is not trusted as a
+destination, and the proxy is never the enforcement point.
 Before the transport receives a proxy URL, the client resolves the destination
 and applies the complete `EgressPolicy`; a policy denial opens no proxy
 connection. Redirects keep the existing `CheckRedirect` and policy
