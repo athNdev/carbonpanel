@@ -27,7 +27,9 @@ function recheckAt(result: TileResult, live: boolean, liveRecheckDelayMs: number
 		return live ? Date.now() + liveRecheckDelayMs : Infinity;
 	}
 	if (result.status === 'saved' && incomplete) {
-		return live ? Date.now() + liveRecheckDelayMs : Infinity;
+		// Incomplete saved tiles can gain chunks while live is off; keep a
+		// finite recheck so they recover without a manual refresh.
+		return Date.now() + RECHECK_DELAY_MS;
 	}
 	return result.status === 'empty' ||
 		result.status === 'busy' ||
@@ -63,8 +65,9 @@ export function createNativeTileLoader(
 	let recheckTimer: ReturnType<typeof setTimeout> | undefined;
 	let disposed = false;
 	const liveRecheckDelayMs = options.liveRecheckDelayMs ?? LIVE_RECHECK_DELAY_MS;
-	// Live keeps fully rendered tiles revalidating on a cadence; off behaves
-	// exactly like the classic map (manual refresh only).
+	// Live keeps fully rendered tiles revalidating on a cadence. With live off,
+	// complete tiles wait for a manual refresh, but incomplete saved tiles still
+	// retry on RECHECK_DELAY_MS so they can pick up newly saved chunks.
 	let live = options.live ?? true;
 
 	function publish() {
@@ -171,8 +174,7 @@ export function createNativeTileLoader(
 	function setLive(enabled: boolean) {
 		if (live === enabled) return;
 		live = enabled;
-		for (const [key, entry] of cache) {
-			if (!visible.has(key)) continue;
+		for (const entry of cache.values()) {
 			entry.recheckAt = recheckAt(entry.result, live, liveRecheckDelayMs);
 		}
 		if (live) startNext();

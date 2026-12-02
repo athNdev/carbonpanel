@@ -304,12 +304,19 @@ func (s *DatapackService) InstallDatapack(ctx context.Context, req *connect.Requ
 	}
 
 	if msg.GetStage() {
-		data, readErr := os.ReadFile(destPath)
-		if readErr != nil {
-			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("read datapack: %w", readErr))
+		source, openErr := os.Open(destPath)
+		if openErr != nil {
+			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("open datapack: %w", openErr))
+		}
+		info, statErr := source.Stat()
+		if statErr != nil {
+			_ = source.Close()
+			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("stat datapack: %w", statErr))
 		}
 		target := minecraft.DefaultLevelName + "/datapacks/" + filename
-		if _, stageErr := stageContentBytes(ctx, s.store, server, s.storageResolver, storage.StagedKindDatapack, storage.StagedActionInstall, target, filename, data); stageErr != nil {
+		_, stageErr := stageContentReader(ctx, s.store, server, s.storageResolver, storage.StagedKindDatapack, storage.StagedActionInstall, target, filename, source, maxStagedContentBytes)
+		_ = source.Close()
+		if stageErr != nil {
 			_ = os.Remove(destPath)
 			return nil, stageContentError(stageErr)
 		}
@@ -384,18 +391,25 @@ func (s *DatapackService) UploadDatapack(ctx context.Context, req *connect.Reque
 	}
 
 	if msg.GetStage() {
-		data, readErr := os.ReadFile(tempPath)
-		if readErr != nil {
-			return fail(connect.NewError(connect.CodeInternal, fmt.Errorf("read uploaded datapack: %w", readErr)))
+		source, openErr := os.Open(tempPath)
+		if openErr != nil {
+			return fail(connect.NewError(connect.CodeInternal, fmt.Errorf("open uploaded datapack: %w", openErr)))
+		}
+		info, statErr := source.Stat()
+		if statErr != nil {
+			_ = source.Close()
+			return fail(connect.NewError(connect.CodeInternal, fmt.Errorf("stat uploaded datapack: %w", statErr)))
 		}
 		target := minecraft.DefaultLevelName + "/datapacks/" + filename
-		if _, stageErr := stageContentBytes(ctx, s.store, server, s.storageResolver, storage.StagedKindDatapack, storage.StagedActionInstall, target, filename, data); stageErr != nil {
+		_, stageErr := stageContentReader(ctx, s.store, server, s.storageResolver, storage.StagedKindDatapack, storage.StagedActionInstall, target, filename, source, maxStagedContentBytes)
+		_ = source.Close()
+		if stageErr != nil {
 			return fail(stageContentError(stageErr))
 		}
 		pack := withPackFormat(&v1.InstalledDatapack{
 			FileName:    filename,
 			DisplayName: displayNameFromFilename(filename),
-			Size:        int64(len(data)),
+			Size:        info.Size(),
 		}, tempPath, server.MCVersion)
 		_ = os.Remove(tempPath)
 		_ = s.uploadManager.CleanupSessionFor(msg.UploadSessionId, ownerID)
