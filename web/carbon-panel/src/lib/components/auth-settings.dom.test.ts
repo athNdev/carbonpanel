@@ -223,7 +223,7 @@ test('an out-of-range session timeout is rejected before the RPC', async () => {
 		);
 		assert.ok(save, 'the save button must stay rendered');
 
-		for (const value of ['-5', '0.01']) {
+		for (const value of ['-5', '0.01', '0.0832']) {
 			input.value = value;
 			input.dispatchEvent(new Event('input', { bubbles: true }));
 			await flush();
@@ -236,6 +236,15 @@ test('an out-of-range session timeout is rejected before the RPC', async () => {
 			);
 			assert.equal(input.getAttribute('aria-invalid'), 'true', 'the input must be marked invalid');
 			assert.equal(save.disabled, true, `${value} must keep saving disabled`);
+
+			if (value === '0.0832') {
+				// The displayed minimum and the native range check must agree.
+				assert.equal(
+					input.validity.rangeUnderflow,
+					true,
+					'a value below the displayed minimum must be rangeUnderflow'
+				);
+			}
 
 			save.click();
 			await flush();
@@ -284,6 +293,56 @@ test('the five-minute boundary value still saves', async () => {
 	}
 });
 
+test('the advertised minimum 0.0833 saves exactly 300 seconds', async () => {
+	errorToasts.length = 0;
+	updateRequests.length = 0;
+	const previousTimeout = authConfig.sessionTimeout;
+	authConfig.sessionTimeout = 86400;
+	const ui = mountUi();
+	try {
+		await flush();
+		const input = ui.target.querySelector<HTMLInputElement>('#session-timeout-hours');
+		assert.ok(input, 'the editable session timeout field must render for settings editors');
+		const save = Array.from(ui.target.querySelectorAll('button')).find((button) =>
+			button.textContent?.includes('Save Changes')
+		);
+		assert.ok(save, 'the save button must stay rendered');
+
+		input.value = '0.0833';
+		input.dispatchEvent(new Event('input', { bubbles: true }));
+		await flush();
+
+		assert.equal(
+			ui.target.querySelector('#session-timeout-hours-desc'),
+			null,
+			'the advertised minimum must be accepted'
+		);
+		assert.equal(
+			input.getAttribute('aria-invalid'),
+			null,
+			'the minimum must not be marked invalid'
+		);
+		if ('rangeUnderflow' in input.validity) {
+			assert.equal(
+				input.validity.rangeUnderflow,
+				false,
+				'the minimum must not underflow the range'
+			);
+		}
+		assert.equal(save.disabled, false, 'the advertised minimum must allow saving');
+
+		save.click();
+		await flush();
+		assert.equal(updateRequests.length, 1, 'the minimum value must send one update');
+		assert.equal(updateRequests[0].sessionTimeout, 300, '0.0833 hours must save as 300 seconds');
+		assert.equal(input.value, '0.0833', 'the returned 300-second config must render as 0.0833');
+		assert.equal(save.disabled, true, 'the saved minimum must not look like an unsaved change');
+	} finally {
+		authConfig.sessionTimeout = previousTimeout;
+		ui.unmount();
+	}
+});
+
 test('a 302-second timeout loads without a range error or phantom change', async () => {
 	const previousTimeout = authConfig.sessionTimeout;
 	authConfig.sessionTimeout = 302;
@@ -299,6 +358,13 @@ test('a 302-second timeout loads without a range error or phantom change', async
 			Number(input.value) >= Number(input.min),
 			'the loaded value must satisfy the field min'
 		);
+		if ('stepMismatch' in input.validity) {
+			assert.equal(
+				input.validity.stepMismatch,
+				false,
+				'the four-decimal 302-second value must not be a native step mismatch'
+			);
+		}
 		assert.equal(
 			ui.target.querySelector('#session-timeout-hours-desc'),
 			null,
@@ -331,6 +397,13 @@ test('the 300-second boundary loads without a range error or phantom change', as
 			Number(input.value) >= Number(input.min),
 			'the smallest accepted value must satisfy the field min'
 		);
+		if ('stepMismatch' in input.validity) {
+			assert.equal(
+				input.validity.stepMismatch,
+				false,
+				'the four-decimal 300-second value must not be a native step mismatch'
+			);
+		}
 		assert.equal(
 			ui.target.querySelector('#session-timeout-hours-desc'),
 			null,
@@ -380,6 +453,13 @@ test('saving 0.084 returns a 302-second config that round-trips cleanly', async 
 			Number(input.value) >= Number(input.min),
 			'the saved value must satisfy the field min'
 		);
+		if ('stepMismatch' in input.validity) {
+			assert.equal(
+				input.validity.stepMismatch,
+				false,
+				'the saved four-decimal value must not be a native step mismatch'
+			);
+		}
 		assert.equal(
 			ui.target.querySelector('#session-timeout-hours-desc'),
 			null,

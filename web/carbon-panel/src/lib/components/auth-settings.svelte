@@ -97,9 +97,10 @@ one at https://mozilla.org/MPL/2.0/.
 	});
 	let sessionTimeoutError = $derived.by(() => {
 		if (parsedSessionHours === null) return 'Enter the timeout in hours';
-		// Compare the seconds that would be saved, so a displayed or typed
-		// value that rounds to the 300-second minimum is not rejected.
-		if (Math.round(parsedSessionHours * 3600) < sessionTimeoutMinSeconds) {
+		// Compare the raw typed hours with the displayed minimum. Comparing only
+		// rounded seconds would accept values below the advertised min (0.0832
+		// rounds to 300s) while the native range check still rejects them.
+		if (parsedSessionHours < sessionTimeoutMinHours) {
 			return 'Session timeout must be at least 5 minutes';
 		}
 		return '';
@@ -374,12 +375,15 @@ one at https://mozilla.org/MPL/2.0/.
 					</div>
 					{#if canEdit}
 						<div class="flex items-center gap-2">
+							<!-- step="any" keeps every four-decimal value at or above the
+							     minimum step-valid; a fixed step marks 0.0839 (302s) as
+							     stepMismatch and paints a false invalid border. -->
 							<CarbonTextInput
 								id="session-timeout-hours"
 								type="number"
 								min={sessionTimeoutMinHours}
-								step={0.5}
-								class="[&_input]:h-8 [&_input]:w-24 [&_input]:bg-background"
+								step="any"
+								class="[&_input]:h-8 [&_input]:w-[7.5rem] [&_input]:bg-background"
 								bind:value={sessionTimeoutText}
 								error={sessionTimeoutError}
 								disabled={saving}
