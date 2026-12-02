@@ -304,7 +304,7 @@ test('the advertised minimum 0.0833 saves exactly 300 seconds', async () => {
 		const input = ui.target.querySelector<HTMLInputElement>('#session-timeout-hours');
 		assert.ok(input, 'the editable session timeout field must render for settings editors');
 		const save = Array.from(ui.target.querySelectorAll('button')).find((button) =>
-			button.textContent?.includes('Save Changes')
+			button.textContent?.includes('Save changes')
 		);
 		assert.ok(save, 'the save button must stay rendered');
 
@@ -372,7 +372,7 @@ test('a 302-second timeout loads without a range error or phantom change', async
 		);
 		assert.equal(input.getAttribute('aria-invalid'), null, 'the loaded field must not be invalid');
 		const save = Array.from(ui.target.querySelectorAll('button')).find((button) =>
-			button.textContent?.includes('Save Changes')
+			button.textContent?.includes('Save changes')
 		);
 		assert.ok(save, 'the save button must stay rendered');
 		assert.equal(save.disabled, true, 'an unchanged 302-second timeout must keep saving disabled');
@@ -411,7 +411,7 @@ test('the 300-second boundary loads without a range error or phantom change', as
 		);
 		assert.equal(input.getAttribute('aria-invalid'), null, 'the loaded field must not be invalid');
 		const save = Array.from(ui.target.querySelectorAll('button')).find((button) =>
-			button.textContent?.includes('Save Changes')
+			button.textContent?.includes('Save changes')
 		);
 		assert.ok(save, 'the save button must stay rendered');
 		assert.equal(save.disabled, true, 'an unchanged 300-second timeout must keep saving disabled');
@@ -432,7 +432,7 @@ test('saving 0.084 returns a 302-second config that round-trips cleanly', async 
 		const input = ui.target.querySelector<HTMLInputElement>('#session-timeout-hours');
 		assert.ok(input, 'the editable session timeout field must render for settings editors');
 		const save = Array.from(ui.target.querySelectorAll('button')).find((button) =>
-			button.textContent?.includes('Save Changes')
+			button.textContent?.includes('Save changes')
 		);
 		assert.ok(save, 'the save button must stay rendered');
 
