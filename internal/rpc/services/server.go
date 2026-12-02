@@ -833,6 +833,8 @@ func dbModLoaderToProto(loader storage.ModLoader) v1.ModLoader {
 		return v1.ModLoader_MOD_LOADER_BUKKIT
 	case storage.ModLoaderPurpur:
 		return v1.ModLoader_MOD_LOADER_PURPUR
+	case storage.ModLoaderPufferfish:
+		return v1.ModLoader_MOD_LOADER_PUFFERFISH
 	case storage.ModLoaderSpongeVanilla:
 		return v1.ModLoader_MOD_LOADER_SPONGE_VANILLA
 	case storage.ModLoaderMohist:
@@ -873,6 +875,8 @@ func protoModLoaderToDB(loader v1.ModLoader) storage.ModLoader {
 		return storage.ModLoaderBukkit
 	case v1.ModLoader_MOD_LOADER_PURPUR:
 		return storage.ModLoaderPurpur
+	case v1.ModLoader_MOD_LOADER_PUFFERFISH:
+		return storage.ModLoaderPufferfish
 	case v1.ModLoader_MOD_LOADER_SPONGE_VANILLA:
 		return storage.ModLoaderSpongeVanilla
 	case v1.ModLoader_MOD_LOADER_MOHIST:

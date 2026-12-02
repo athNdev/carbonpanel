@@ -358,6 +358,16 @@ func (s *ModService) stageUploadedMod(ctx context.Context, msg *v1.ImportUploade
 	if info.ModsDirectory == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("this server type does not support mods"))
 	}
+	// Paper-family servers stage into plugins/, so the upload must be a plugin
+	// this loader can read. Refuse before any bytes are staged and clean up the
+	// upload like the other pre-stage refusal paths.
+	if info.ModsDirectory == "plugins" {
+		if err := ValidatePluginJar(tempPath, server.ModLoader); err != nil {
+			_ = os.Remove(tempPath)
+			_ = s.uploadManager.CleanupSessionFor(msg.UploadSessionId, uploadOwnerID(ctx))
+			return nil, connect.NewError(connect.CodeInvalidArgument, err)
+		}
+	}
 	if _, err := modInstallPath(info.ModsDirectory, originalFilename); err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
 	}

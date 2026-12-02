@@ -310,6 +310,7 @@ one at https://mozilla.org/MPL/2.0/.
 			[ModLoader.ARCLIGHT]: 'mods',
 			[ModLoader.AUTO_CURSEFORGE]: 'mods',
 			[ModLoader.MODRINTH]: 'mods',
+			[ModLoader.PUFFERFISH]: 'plugins',
 			[ModLoader.FOLIA]: 'plugins'
 		};
 

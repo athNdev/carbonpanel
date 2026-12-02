@@ -8,6 +8,11 @@ code_refs:
   - internal/indexers/plugin.go
   - internal/indexers/hangar
   - internal/rpc/handlers/mod_search.go
+  - internal/minecraft/modside.go
+  - internal/rpc/services/mod_plugins.go
+  - internal/rpc/services/mod.go
+  - web/carbon-panel/src/lib/mods/loader-directories.ts
+  - proto/carbonpanel/v1/common.proto
 sources:
   - title: Provider adapters
     resource: provider-adapters.md
@@ -33,9 +38,17 @@ sources:
   client-side from `platformDependencies`, segment-aware (1.21 matches 1.21.1,
   not 1.21.10). A listed `LATEST` or an inclusive numeric range such as
   `1.8-1.21.10` covers the versions it names.
-- Plugin jars are classified by `plugin.yml` / `paper-plugin.yml`
-  (`minecraft.InspectModSide` → `SidePlugin`), checked before fabric/quilt
-  descriptors.
+- Plugin jars are classified by `plugin.yml` / `paper-plugin.yml`, checked
+  before fabric/quilt descriptors. Upload validation uses
+  `minecraft.InspectModSideForLoader`: `plugin.yml` is accepted by every
+  Bukkit/Paper-family loader, but `paper-plugin.yml` only by Paper, Purpur,
+  Pufferfish and Folia. `ValidatePluginJar` therefore refuses a paper-only jar
+  on Spigot/Bukkit. `ModService.ImportUploadedMod` runs that validation before
+  staging into `plugins/`, so a mod-only jar cannot be staged on a Paper-family
+  server.
+- The loader capability list is shared by the backend loader table, the proto
+  `ModLoader` enum and the frontend `PLUGIN_LOADERS` set; Pufferfish is a
+  Paper-family plugin loader in all three.
 
 # Read next
 

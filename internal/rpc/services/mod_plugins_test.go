@@ -64,6 +64,47 @@ func TestValidatePluginJar(t *testing.T) {
 	require.Error(t, ValidatePluginJar(mod, storage.ModLoaderPaper), "mod jar is not a plugin")
 }
 
+// TestValidatePluginJarLoaderAware locks the loader-specific plugin contract:
+// paper-plugin.yml is accepted only by Paper and its forks, plugin.yml works
+// on every Bukkit/Paper-family loader, and a mod jar or a plugin jar on a mod
+// loader is refused.
+func TestValidatePluginJarLoaderAware(t *testing.T) {
+	dir := t.TempDir()
+
+	plugin := filepath.Join(dir, "pluginyml.jar")
+	writePluginJar(t, plugin, map[string]string{"plugin.yml": "name: PluginYML\n"})
+
+	paperOnly := filepath.Join(dir, "paperonly.jar")
+	writePluginJar(t, paperOnly, map[string]string{"paper-plugin.yml": "name: PaperOnly\n"})
+
+	mod := filepath.Join(dir, "fabricmod.jar")
+	writePluginJar(t, mod, map[string]string{"fabric.mod.json": `{"environment": "*"}`})
+
+	cases := []struct {
+		name   string
+		jar    string
+		loader storage.ModLoader
+		wantOK bool
+	}{
+		{"paper-only on Paper", paperOnly, storage.ModLoaderPaper, true},
+		{"paper-only on Spigot", paperOnly, storage.ModLoaderSpigot, false},
+		{"plugin.yml on Spigot", plugin, storage.ModLoaderSpigot, true},
+		{"mod jar on Paper", mod, storage.ModLoaderPaper, false},
+		{"plugin jar on Fabric", plugin, storage.ModLoaderFabric, false},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := ValidatePluginJar(tc.jar, tc.loader)
+			if tc.wantOK {
+				require.NoError(t, err)
+			} else {
+				require.Error(t, err)
+			}
+		})
+	}
+}
+
 func TestPluginDirectoryFollowsLoaderTable(t *testing.T) {
 	store, err := storage.NewSQLiteStore(&config.Config{
 		Database: config.DatabaseConfig{Path: filepath.Join(t.TempDir(), "plugins.db")},
