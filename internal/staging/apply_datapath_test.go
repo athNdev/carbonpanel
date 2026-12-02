@@ -106,6 +106,94 @@ func TestStagedApplyOwnsDataPathThroughPublish(t *testing.T) {
 	require.Nil(t, open)
 }
 
+// A next-restart batch is committed directly by StartServer/RestartServer and
+// the scheduler, not only by the timed sweep. That commit must take the same
+// data-path publication claim, so a direct panel write that already owns the
+// tree makes it refuse with the lifecycle error and leaves the batch staged
+// instead of overlaying the writer's files.
+func TestNextRestartCommitDoesNotInterleaveWithDirectDataWrite(t *testing.T) {
+	ctx := context.Background()
+	store, data := newStageStore(t)
+	server := &storage.Server{
+		ID: "next-restart-write-race", Name: "next-restart-write-race", DataPath: data,
+		Status: storage.StatusRunning, ContainerID: "container-1",
+	}
+	require.NoError(t, store.CreateServer(ctx, server))
+	require.NoError(t, os.WriteFile(filepath.Join(data, "keep.txt"), []byte("old"), 0o644))
+	batchID := openBatch(t, store, server.ID, storage.UpdateWindowNextRestart, nil, 0)
+	stageFile(t, store, data, batchID, server.ID, "keep.txt", "new")
+
+	write, err := module.TryBeginServerDataWrite(server.ID)
+	require.NoError(t, err)
+
+	undo, err := CommitNextRestartFiles(ctx, store, server, nil, nil)
+	require.Nil(t, undo)
+	require.ErrorIs(t, err, module.ErrServerDataWrite)
+
+	body, err := os.ReadFile(filepath.Join(data, "keep.txt"))
+	require.NoError(t, err)
+	require.Equal(t, "old", string(body), "the direct write's tree must not change under it")
+	open, err := store.OpenUpdateBatch(ctx, server.ID)
+	require.NoError(t, err)
+	require.NotNil(t, open, "the refused next-restart batch stays staged")
+	rows, err := store.ListStagedContent(ctx, server.ID)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.Equal(t, storage.StagedStatusStaged, rows[0].Status)
+
+	// The same commit proceeds once the direct write has released the path.
+	write.Release()
+	undo, err = CommitNextRestartFiles(ctx, store, server, nil, nil)
+	require.NoError(t, err)
+	require.NotNil(t, undo)
+	body, err = os.ReadFile(filepath.Join(data, "keep.txt"))
+	require.NoError(t, err)
+	require.Equal(t, "new", string(body))
+	undo()
+	body, err = os.ReadFile(filepath.Join(data, "keep.txt"))
+	require.NoError(t, err)
+	require.Equal(t, "old", string(body))
+}
+
+// The claim has to cover the whole next-restart commit, including the staged
+// module preflight, so a direct panel write is refused while the commit runs.
+// It must also be released on the success path: a later direct write proceeds.
+func TestNextRestartCommitOwnsDataPathUntilItReturns(t *testing.T) {
+	ctx := context.Background()
+	store, data := newStageStore(t)
+	server := &storage.Server{
+		ID: "next-restart-owner", Name: "next-restart-owner", DataPath: data,
+		Status: storage.StatusRunning, ContainerID: "container-1",
+	}
+	require.NoError(t, store.CreateServer(ctx, server))
+	require.NoError(t, store.DB().Create(&storage.Module{
+		ID: "mod-next-restart", Name: "extension", ServerID: server.ID, TemplateID: "tpl",
+		NodeID: "local", Status: storage.ModuleStatusRunning, Memory: 512,
+	}).Error)
+	batchID := openBatch(t, store, server.ID, storage.UpdateWindowNextRestart, nil, 0)
+	stageFile(t, store, data, batchID, server.ID, "keep.txt", "new")
+	_, err := StageModuleChange(ctx, store, server, "mod-next-restart", "restart", true,
+		map[string]ModuleField{"memory": {Base: 512, Value: 1024}})
+	require.NoError(t, err)
+
+	var writeErr error
+	undo, err := CommitNextRestartFiles(ctx, store, server, func(context.Context, string) error {
+		return nil
+	}, func(_ context.Context, moduleID string) error {
+		require.Equal(t, "mod-next-restart", moduleID)
+		_, writeErr = module.TryBeginServerDataWrite(server.ID)
+		return nil
+	})
+	require.NoError(t, err)
+	require.NotNil(t, undo)
+	require.ErrorIs(t, writeErr, module.ErrStagedPublication)
+
+	write, err := module.TryBeginServerDataWrite(server.ID)
+	require.NoError(t, err, "the commit must release its claim on the success path")
+	write.Release()
+	undo()
+}
+
 // A direct panel write owns the data path just like an export, so a due batch
 // leaves its files staged instead of rewriting the tree under the writer.
 func TestStagedApplyDoesNotInterleaveWithDirectDataWrite(t *testing.T) {
