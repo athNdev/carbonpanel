@@ -37,6 +37,7 @@ import (
 	"github.com/athNdev/carbon-panel/internal/scheduler"
 	"github.com/athNdev/carbon-panel/internal/serverruntime"
 	"github.com/athNdev/carbon-panel/internal/snapshot"
+	"github.com/athNdev/carbon-panel/internal/staging"
 	"github.com/athNdev/carbon-panel/pkg/logger"
 )
 
@@ -390,6 +391,16 @@ func main() {
 	// consumer. No process-global transport means one instance cannot change
 	// another instance's storage selection.
 	storageResolver := nodestorage.NewResolver(storageTransport)
+
+	// A staged discard replaces its batch rows before it deletes staged bytes.
+	// Operation recovery above kept the lock because container observation
+	// cannot prove the batch state; finish the idempotent discard now so a
+	// discarded DELETE item is never left staged for a later apply.
+	if summary, recErr := staging.RecoverInterruptedDiscards(ctx, store, log, storageResolver); recErr != nil {
+		log.Error("Failed to reconcile interrupted staged discards: %v", recErr)
+	} else if summary.Scanned > 0 {
+		log.Warn("Interrupted staged discards: %d scanned, %d reconciled, %d still locked", summary.Scanned, summary.Reconciled, summary.NeedsReview)
+	}
 
 	// Initialize command sender
 	sender := command.NewSender(store, cfg, dockerClient, clientPool)

@@ -33,6 +33,7 @@ import (
 	"github.com/athNdev/carbon-panel/internal/metrics"
 	"github.com/athNdev/carbon-panel/internal/module"
 	"github.com/athNdev/carbon-panel/internal/nodestorage"
+	"github.com/athNdev/carbon-panel/internal/operation"
 	"github.com/athNdev/carbon-panel/internal/serverruntime"
 	"github.com/athNdev/carbon-panel/internal/snapshot"
 	"github.com/athNdev/carbon-panel/internal/staging"
@@ -49,6 +50,19 @@ var ErrTaskAlreadyRunning = errors.New("task is already running")
 // transient failure while persisting a valid schedule. Only the former may
 // disable a task.
 var errInvalidTaskSchedule = errors.New("invalid task schedule")
+
+// A startup recovery pass that cannot observe the daemon leaves the staged
+// publication locked. The tick then retries at most this many times at this
+// spacing, so an unreachable node is reconciled without a restart but a
+// permanently absent daemon never becomes a busy loop.
+const (
+	publicationRecoveryMaxRetries = 3
+	publicationRecoveryRetryDelay = 30 * time.Second
+)
+
+// publicationRecoveryFunc is the staged-publication recovery entry point. It is
+// a field so the retry schedule can be tested without a Docker daemon.
+type publicationRecoveryFunc func(context.Context, *storage.Store, operation.Observer, *logger.Logger, ...*nodestorage.Resolver) (staging.PublicationRecoverySummary, error)
 
 // Scheduler manages scheduled tasks for all servers
 type Scheduler struct {
@@ -106,6 +120,13 @@ type Scheduler struct {
 	// root so scheduled and RPC starts contend on the same node key. Nil fails
 	// closed at the acquire helper.
 	admission *serverruntime.AdmissionCoordinator
+
+	// recoverPublications is the staged-publication recovery entry point used by
+	// the bounded retry. The counters are driven only by Start and the single
+	// runLoop goroutine.
+	recoverPublications        publicationRecoveryFunc
+	publicationRecoveryRetries int
+	publicationRecoveryNext    time.Time
 }
 
 // Config holds scheduler configuration
@@ -152,20 +173,21 @@ func NewScheduler(store *storage.Store, docker *docker.Client, sender *command.S
 	}
 
 	return &Scheduler{
-		store:             store,
-		docker:            docker,
-		sender:            sender,
-		appConfig:         appCfg,
-		metrics:           metricsCollector,
-		log:               log,
-		checkInterval:     cfg.CheckInterval,
-		stopChan:          make(chan struct{}),
-		runningExecutions: make(map[string]context.CancelFunc),
-		runningTasks:      make(map[string]bool),
-		cronParser:        cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow),
-		snapshotEngine:    snapEngine,
-		admission:         admission,
-		storageResolver:   cfg.StorageResolver,
+		store:               store,
+		docker:              docker,
+		sender:              sender,
+		appConfig:           appCfg,
+		metrics:             metricsCollector,
+		log:                 log,
+		checkInterval:       cfg.CheckInterval,
+		stopChan:            make(chan struct{}),
+		runningExecutions:   make(map[string]context.CancelFunc),
+		runningTasks:        make(map[string]bool),
+		cronParser:          cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow),
+		snapshotEngine:      snapEngine,
+		admission:           admission,
+		storageResolver:     cfg.StorageResolver,
+		recoverPublications: staging.RecoverInterruptedPublications,
 	}
 }
 
@@ -217,6 +239,79 @@ func (s *Scheduler) dockerForNode(nodeID string) (*docker.Client, error) {
 	return docker.NewLocator(pool, defaultCli, store).For(context.Background(), nodeID)
 }
 
+// newNodePublicationObserver resolves each server's assigned node through the
+// same client pool and locator the publisher uses. Startup recovery must
+// observe that daemon: the controller's local client reports a remote node's
+// server as absent and would keep the batch locked forever.
+func newNodePublicationObserver(store *storage.Store, pool *docker.ClientPool, local *docker.Client) operation.Observer {
+	locator := docker.NewLocator(pool, local, store)
+	return operation.NewNodeDockerObserver(func(ctx context.Context, serverID string) (*docker.Client, error) {
+		server, err := store.GetServer(ctx, serverID)
+		if err != nil {
+			return nil, err
+		}
+		if server == nil {
+			return nil, fmt.Errorf("server %s is not configured", serverID)
+		}
+		return locator.For(ctx, server.NodeID)
+	})
+}
+
+func (s *Scheduler) publicationObserver() operation.Observer {
+	s.mu.RLock()
+	store, pool, local := s.store, s.clientPool, s.docker
+	s.mu.RUnlock()
+	return newNodePublicationObserver(store, pool, local)
+}
+
+// recoverStagedPublications runs one observation pass. It never publishes: the
+// staging recovery only completes an accepted replacement or compensates the
+// original container, and any unproven identity keeps the journal lock.
+func (s *Scheduler) recoverStagedPublications(ctx context.Context, observer operation.Observer) (staging.PublicationRecoverySummary, error) {
+	recover := s.recoverPublications
+	if recover == nil {
+		recover = staging.RecoverInterruptedPublications
+	}
+	return recover(ctx, s.store, observer, s.log, s.storageResolver)
+}
+
+// armPublicationRecoveryRetry schedules the bounded post-startup retry only when
+// the one-shot pass failed or left an operation for review.
+func (s *Scheduler) armPublicationRecoveryRetry(summary staging.PublicationRecoverySummary, err error) {
+	if err == nil && summary.NeedsReview == 0 {
+		s.publicationRecoveryRetries = 0
+		return
+	}
+	s.publicationRecoveryRetries = publicationRecoveryMaxRetries
+	s.publicationRecoveryNext = time.Now().Add(publicationRecoveryRetryDelay)
+}
+
+// retryStagedPublications performs at most one retry per delay and stops once
+// the armed attempts are spent or no operation needs review. It runs before the
+// sweep so a compensated batch becomes retryable in the same tick, and it can
+// only ever release a lock whose identity recovery proved.
+func (s *Scheduler) retryStagedPublications(ctx context.Context, now time.Time) {
+	if s.publicationRecoveryRetries <= 0 || now.Before(s.publicationRecoveryNext) {
+		return
+	}
+	s.publicationRecoveryRetries--
+	s.publicationRecoveryNext = now.Add(publicationRecoveryRetryDelay)
+	summary, err := s.recoverStagedPublications(ctx, s.publicationObserver())
+	if err != nil {
+		if s.log != nil {
+			s.log.Error("Failed to retry interrupted staged publications: %v", err)
+		}
+		return
+	}
+	if summary.Scanned > 0 && s.log != nil {
+		s.log.Warn("Retried interrupted staged publications: %d scanned, %d completed, %d compensated for retry, %d require review",
+			summary.Scanned, summary.Completed, summary.Retried, summary.NeedsReview)
+	}
+	if summary.NeedsReview == 0 {
+		s.publicationRecoveryRetries = 0
+	}
+}
+
 // Start begins the scheduler loop
 func (s *Scheduler) Start() error {
 	s.mu.Lock()
@@ -233,6 +328,20 @@ func (s *Scheduler) Start() error {
 			s.log.Error("Failed to recover orphaned task executions: %v", err)
 		} else if count > 0 {
 			s.log.Warn("Recovered %d orphaned task execution(s) from prior session", count)
+		}
+		// Startup recovery leaves an interrupted staged publication locked: a
+		// publisher may have been accepted even though its caller saw an error.
+		// Observe the canonical container identity before the first sweep can
+		// complete the batch or compensate it for a safe retry.
+		if s.docker != nil || s.clientPool != nil {
+			summary, err := staging.RecoverInterruptedPublications(ctx, s.store, newNodePublicationObserver(s.store, s.clientPool, s.docker), s.log, s.storageResolver)
+			if err != nil {
+				s.log.Error("Failed to recover interrupted staged publications: %v", err)
+			} else if summary.Scanned > 0 {
+				s.log.Warn("Interrupted staged publications: %d scanned, %d completed, %d compensated for retry, %d require review",
+					summary.Scanned, summary.Completed, summary.Retried, summary.NeedsReview)
+			}
+			s.armPublicationRecoveryRetry(summary, err)
 		}
 	}
 
@@ -344,6 +453,11 @@ func (s *Scheduler) checkAndRunDueTasks() {
 	s.mu.Unlock()
 
 	ctx := context.Background()
+
+	// A staged publication retained by the startup pass because its daemon was
+	// unreachable gets a bounded retry before this tick's sweep. Recovery only
+	// observes identity, so a still-unknown lock stays held.
+	s.retryStagedPublications(ctx, time.Now())
 
 	// Audit-trail retention (MINE-141): prune daily, keep 90 days / min 1000 rows.
 	if time.Since(s.lastActivityPrune) > 24*time.Hour {

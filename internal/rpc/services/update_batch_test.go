@@ -14,6 +14,7 @@ import (
 
 	"connectrpc.com/connect"
 	storage "github.com/athNdev/carbon-panel/internal/db"
+	"github.com/athNdev/carbon-panel/internal/operation"
 	v1 "github.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1"
 	"github.com/stretchr/testify/require"
 )
@@ -58,4 +59,22 @@ func TestUpdateBatchListsAndDiscardsWithoutTouchingLiveFiles(t *testing.T) {
 	after, err := svc.GetUpdateBatch(ctx, connect.NewRequest(&v1.GetUpdateBatchRequest{ServerId: server.ID}))
 	require.NoError(t, err)
 	require.False(t, after.Msg.GetOpen())
+
+	// Both discards release their lease and record completion only after the
+	// batch rows are replaced and the staged bytes are gone.
+	active, err := store.ListActiveServerOperations(ctx)
+	require.NoError(t, err)
+	require.Empty(t, active)
+	ops, err := store.ListServerOperations(ctx)
+	require.NoError(t, err)
+	discards := 0
+	for _, op := range ops {
+		if op.Kind != operation.KindDiscardBatch {
+			continue
+		}
+		discards++
+		require.Equal(t, storage.ServerOperationComplete, op.Phase)
+	}
+	require.Equal(t, 2, discards)
+	require.Empty(t, stagedFiles(t, data))
 }
