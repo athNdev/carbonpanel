@@ -94,6 +94,19 @@ the same hostname to the same address and must not rely on the proxy to enforce
 the IP policy. `NewSafeHTTPClient` and `NewSafeHTTPClientForEgress` keep
 `Proxy=nil`, so environment proxies are never honoured implicitly.
 
+Operators opt in with the single setting `provider_egress_proxy_url`
+(environment `CARBONPANEL_PROVIDER_EGRESS_PROXY_URL`). Empty keeps the existing
+direct provider client. When set, the Modrinth, Hangar and CurseForge browse
+clients and the plugin/mod install downloads built by
+`internal/rpc/handlers.ModOnlineManager` use the proxy constructor with the
+existing provider host allowlist, timeout and User-Agent policy. The endpoint is
+validated without resolving it at configuration load, so an invalid scheme or
+missing host fails startup with a credential-free error. If the endpoint cannot
+be resolved when the client is constructed, provider requests fail closed
+instead of falling back to direct egress. The configured value may contain proxy
+credentials and is never logged; diagnostics carry only the sentinel error.
+Generic `HTTP_PROXY` and `HTTPS_PROXY` remain unsupported for provider traffic.
+
 ## Alternatives
 
 Keeping a single boolean with three named constants was smaller but left the

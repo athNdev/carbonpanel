@@ -456,6 +456,16 @@ func NewSafeHTTPClientForEgressViaProxy(timeout time.Duration, policy EgressPoli
 	return client, nil
 }
 
+// ValidateProxyURL reports whether rawURL is an explicit egress proxy endpoint
+// the constructor accepts. It is exported so configuration loading can reject a
+// malformed opt-in at startup with the same credential-free diagnostic. It never
+// resolves the host; NewSafeHTTPClientForEgressViaProxy does that once at
+// construction and fails closed if resolution fails.
+func ValidateProxyURL(rawURL string) error {
+	_, err := parseProxyURL(rawURL)
+	return err
+}
+
 // parseProxyURL normalises an explicit proxy endpoint. It never reflects the
 // raw value in an error because the URL may contain proxy credentials.
 func parseProxyURL(rawURL string) (*url.URL, error) {

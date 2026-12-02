@@ -30,6 +30,7 @@ import (
 	"github.com/athNdev/carbon-panel/internal/rbac"
 	"github.com/athNdev/carbon-panel/internal/storageworker"
 	"github.com/athNdev/carbon-panel/pkg/logger"
+	"github.com/athNdev/carbon-panel/pkg/utils"
 )
 
 type SearchModResult struct {
@@ -164,6 +165,73 @@ type ModOnlineOptions struct {
 	HTTPClient                                        *http.Client
 	ModrinthBaseURL, CurseForgeBaseURL, HangarBaseURL string
 	StorageResolver                                   *nodestorage.Resolver
+	// ProviderEgressProxyURL is the explicit operator opt-in for routing
+	// provider traffic (Modrinth, Hangar, CurseForge and plugin downloads)
+	// through an HTTP(S) proxy. Empty preserves the historical direct client.
+	// An injected HTTPClient always wins over both the default and the proxy.
+	ProviderEgressProxyURL string
+}
+
+// providerHTTPTimeout is the browse and install timeout the manager has always
+// used for provider requests.
+const providerHTTPTimeout = 20 * time.Second
+
+// providerBaseClient is the direct provider client used when no proxy opt-in is
+// configured. It keeps the historical timeout and transport defaults but sets
+// Proxy to nil so generic HTTP_PROXY/HTTPS_PROXY environment variables are never
+// honored implicitly: a CONNECT tunnel would hide the destination from any
+// destination policy.
+func providerBaseClient(timeout time.Duration) *http.Client {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = nil
+	return &http.Client{Timeout: timeout, Transport: transport}
+}
+
+// providerEgressPolicyFor builds the fixed provider allowlist used by the
+// opt-in proxy client. Known public provider API/download hosts cover the
+// defaults, and every configured provider origin is appended so an alternate or
+// self-hosted endpoint keeps working. Private dials are permitted only when a
+// configured origin is itself private, mirroring minecraft.DownloadAllowsPrivate.
+func providerEgressPolicyFor(origins ...string) utils.EgressPolicy {
+	hosts := minecraft.ProviderDownloadHosts("")
+	seen := make(map[string]struct{}, len(hosts))
+	for _, host := range hosts {
+		seen[host] = struct{}{}
+	}
+	allowPrivate := false
+	for _, origin := range origins {
+		origin = strings.TrimSpace(origin)
+		if origin == "" {
+			continue
+		}
+		if minecraft.DownloadAllowsPrivate(origin) {
+			allowPrivate = true
+		}
+		for _, host := range minecraft.ProviderDownloadHosts(origin) {
+			if _, ok := seen[host]; ok {
+				continue
+			}
+			seen[host] = struct{}{}
+			hosts = append(hosts, host)
+		}
+	}
+	return utils.ProviderEgressPolicy(allowPrivate, hosts...)
+}
+
+// newProviderEgressClient builds the explicit-proxy variant of the provider
+// client. Every destination still passes the provider EgressPolicy before the
+// proxy endpoint is returned to the transport.
+func newProviderEgressClient(timeout time.Duration, proxyURL string, origins ...string) (*http.Client, error) {
+	return utils.NewSafeHTTPClientForEgressViaProxy(timeout, providerEgressPolicyFor(origins...), proxyURL)
+}
+
+// providerEgressErrorTransport fails every request with the construction error.
+// When an operator opted into a proxy that cannot be built, provider traffic
+// fails closed instead of silently reverting to direct egress.
+type providerEgressErrorTransport struct{ err error }
+
+func (t providerEgressErrorTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	return nil, t.err
 }
 
 func NewModOnlineManager(store *storage.Store, log *logger.Logger, authManager *auth.Manager, enforcer *rbac.Enforcer, options ...ModOnlineOptions) *ModOnlineManager {
@@ -173,7 +241,22 @@ func NewModOnlineManager(store *storage.Store, log *logger.Logger, authManager *
 	}
 	client := option.HTTPClient
 	if client == nil {
-		client = &http.Client{Timeout: 20 * time.Second}
+		client = providerBaseClient(providerHTTPTimeout)
+		if proxyURL := strings.TrimSpace(option.ProviderEgressProxyURL); proxyURL != "" {
+			proxyClient, err := newProviderEgressClient(providerHTTPTimeout, proxyURL,
+				option.ModrinthBaseURL, option.CurseForgeBaseURL, option.HangarBaseURL)
+			if err != nil {
+				// The error never contains the raw proxy URL, which may carry
+				// credentials. Refuse provider requests rather than bypass the
+				// operator's explicit proxy with direct egress.
+				if log != nil {
+					log.Error("provider egress proxy is unusable; provider requests fail closed: %v", err)
+				}
+				client = &http.Client{Timeout: providerHTTPTimeout, Transport: providerEgressErrorTransport{err: err}}
+			} else {
+				client = proxyClient
+			}
+		}
 	}
 	return &ModOnlineManager{
 		store:             store,
@@ -456,16 +539,12 @@ func (m *ModOnlineManager) searchHangar(ctx context.Context, ua, query, mcVersio
 	return results
 }
 
-// hangarIndexer builds the Hangar plugin indexer. An explicit base URL
-// (self-hosted proxies, tests) wins over the registry factory.
+// hangarIndexer builds the Hangar plugin indexer on the manager's provider
+// client so the opt-in egress proxy and redirect policy cover Hangar API and
+// plugin traffic. An explicit base URL (self-hosted proxies, tests) wins over
+// the package default.
 func (m *ModOnlineManager) hangarIndexer(ua string) indexers.PluginIndexer {
-	if m.hangarBaseURL != "" {
-		return hangar.NewClientWithOptions(nil, hangar.Options{BaseURL: m.hangarBaseURL, UserAgent: ua, HTTPClient: m.httpClient})
-	}
-	if idx, err := indexers.NewPluginIndexer("hangar", "", nil); err == nil {
-		return idx
-	}
-	return hangar.NewClient(nil)
+	return hangar.NewClientWithOptions(nil, hangar.Options{BaseURL: m.hangarBaseURL, UserAgent: ua, HTTPClient: m.httpClient})
 }
 
 // jarNameMatchesSlug reports whether any installed jar name contains the

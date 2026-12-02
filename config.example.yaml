@@ -154,6 +154,16 @@ upload:
 security:
   allow_private_archive_egress: false
 
+# Explicit opt-in HTTP(S) proxy for provider/indexer traffic (Modrinth, Hangar,
+# CurseForge and plugin downloads). Leave empty to keep the historical direct
+# provider clients. Generic HTTP_PROXY/HTTPS_PROXY are never honored implicitly.
+# The URL may contain proxy credentials and is never logged. Only this endpoint
+# is exempt from the dial guard; every destination still passes the provider
+# egress policy. The proxy resolves each destination again, so use a proxy and
+# resolver that return stable addresses for the same hostname.
+# Environment: CARBONPANEL_PROVIDER_EGRESS_PROXY_URL
+provider_egress_proxy_url: ""
+
 # Module configuration
 module:
   enabled: true

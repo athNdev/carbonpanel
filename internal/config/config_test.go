@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -411,5 +412,70 @@ func TestLoadLoginRateLimitZero(t *testing.T) {
 	}
 	if cfg.Proxy.LoginRateLimitMS != 0 {
 		t.Fatalf("login_ratelimit_ms = %d, want 0", cfg.Proxy.LoginRateLimitMS)
+	}
+}
+
+func TestProviderEgressProxyURLDefaultsEmpty(t *testing.T) {
+	t.Setenv("CARBONPANEL_PROVIDER_EGRESS_PROXY_URL", "")
+	cfg, err := Load(t.TempDir())
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.ProviderEgressProxyURL != "" {
+		t.Fatalf("provider_egress_proxy_url = %q, want empty", cfg.ProviderEgressProxyURL)
+	}
+}
+
+func TestProviderEgressProxyURLAcceptsHTTPAndHTTPS(t *testing.T) {
+	t.Setenv("CARBONPANEL_PROVIDER_EGRESS_PROXY_URL", "")
+	for _, raw := range []string{
+		"http://proxy.example:3128",
+		"https://proxy.example:8443",
+		"http://proxy.example",
+	} {
+		t.Run(raw, func(t *testing.T) {
+			dir := writeConfigYAML(t, "provider_egress_proxy_url: \""+raw+"\"\n")
+			cfg, err := Load(dir)
+			if err != nil {
+				t.Fatalf("valid proxy URL rejected: %v", err)
+			}
+			if cfg.ProviderEgressProxyURL != raw {
+				t.Fatalf("provider_egress_proxy_url = %q, want %q", cfg.ProviderEgressProxyURL, raw)
+			}
+		})
+	}
+}
+
+func TestProviderEgressProxyURLFromEnvironment(t *testing.T) {
+	t.Setenv("CARBONPANEL_PROVIDER_EGRESS_PROXY_URL", "http://env-proxy.example:3128")
+	cfg, err := Load(t.TempDir())
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.ProviderEgressProxyURL != "http://env-proxy.example:3128" {
+		t.Fatalf("environment proxy = %q", cfg.ProviderEgressProxyURL)
+	}
+}
+
+func TestProviderEgressProxyURLRejectsInvalidSchemeWithoutCredentials(t *testing.T) {
+	t.Setenv("CARBONPANEL_PROVIDER_EGRESS_PROXY_URL", "")
+	const credentials = "proxy-user:proxy-secret"
+	dir := writeConfigYAML(t, "provider_egress_proxy_url: \"socks5://"+credentials+"@proxy.example:1080\"\n")
+	_, err := Load(dir)
+	if err == nil {
+		t.Fatal("invalid proxy scheme was accepted")
+	}
+	for _, leaked := range []string{credentials, "proxy-secret", "proxy-user", "socks5://", "proxy.example"} {
+		if strings.Contains(err.Error(), leaked) {
+			t.Fatalf("config error reflected %q: %v", leaked, err)
+		}
+	}
+}
+
+func TestProviderEgressProxyURLRejectsMissingHost(t *testing.T) {
+	t.Setenv("CARBONPANEL_PROVIDER_EGRESS_PROXY_URL", "")
+	dir := writeConfigYAML(t, "provider_egress_proxy_url: \"http://\"\n")
+	if _, err := Load(dir); err == nil {
+		t.Fatal("proxy URL without a host was accepted")
 	}
 }

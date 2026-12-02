@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/athNdev/carbon-panel/pkg/utils"
 	"github.com/go-viper/mapstructure/v2"
 	"github.com/spf13/viper"
 )
@@ -34,6 +35,12 @@ type Config struct {
 	Auth      AuthConfig      `mapstructure:"auth" json:"auth"`
 	WorldView WorldViewConfig `mapstructure:"world_view" json:"world_view"`
 	Security  SecurityConfig  `mapstructure:"security" json:"security"`
+	// ProviderEgressProxyURL is the explicit opt-in HTTP(S) proxy for provider
+	// and indexer traffic (Modrinth, Hangar, CurseForge, plugin downloads).
+	// Empty keeps the historical direct provider clients. Generic HTTP_PROXY and
+	// HTTPS_PROXY are never honored implicitly. The value may contain proxy
+	// credentials and is never logged; it is validated without echoing it.
+	ProviderEgressProxyURL string `mapstructure:"provider_egress_proxy_url" json:"provider_egress_proxy_url"`
 }
 
 // SecurityConfig holds explicit operator opt-ins for outbound policy. Archive
@@ -439,6 +446,9 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("upload.default_chunk_size", 5*1024*1024) // 5MB
 	v.SetDefault("upload.max_chunk_size", 10*1024*1024)    // 10MB
 	v.SetDefault("upload.max_upload_size", 0)              // unlimited
+
+	// Provider egress proxy opt-in. Empty keeps direct provider clients.
+	v.SetDefault("provider_egress_proxy_url", "")
 }
 
 // Validate performs semantic and boundary validation of the configuration (CFG-1).
@@ -533,6 +543,16 @@ func validateConfig(cfg *Config) error {
 	if cfg.Storage.S3.Enabled {
 		if strings.TrimSpace(cfg.Storage.S3.Bucket) == "" {
 			return fmt.Errorf("s3 bucket cannot be empty when s3 storage is enabled")
+		}
+	}
+
+	// Validate the explicit provider egress proxy opt-in. An empty value keeps
+	// provider clients direct. A malformed endpoint fails startup rather than
+	// silently falling back to direct egress; the diagnostic never includes the
+	// value, which may carry proxy credentials.
+	if proxyURL := strings.TrimSpace(cfg.ProviderEgressProxyURL); proxyURL != "" {
+		if err := utils.ValidateProxyURL(proxyURL); err != nil {
+			return fmt.Errorf("provider_egress_proxy_url is invalid: %w", err)
 		}
 	}
 
