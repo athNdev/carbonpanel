@@ -549,7 +549,9 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		class="flex max-h-[90vh] !max-w-4xl flex-col overflow-x-hidden overflow-y-auto p-4 sm:overflow-hidden sm:p-6"
 	>
 		<DialogHeader>
-			<div class="flex items-center justify-between">
+			<!-- Reserve the absolutely positioned close button's corner on narrow
+			     dialogs so the right-hand tags/chip cannot slide underneath it. -->
+			<div class="flex items-center justify-between pr-8 sm:pr-0">
 				<div class="flex items-center gap-3">
 					{#if selectedMod}
 						<CarbonButton

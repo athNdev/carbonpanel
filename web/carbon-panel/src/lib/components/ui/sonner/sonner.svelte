@@ -125,5 +125,14 @@
 		:global(.carbon-toaster[data-sonner-toaster] [data-sonner-toast]) {
 			width: 100%;
 		}
+
+		/* The floating save/undo bar owns the bottom band while a section is
+		   dirty. Lift the toast viewport above it so Save/Undo stay hit-testable;
+		   the bar publishes its clearance from the viewport bottom. */
+		:global(html[data-carbon-floating-bar-visible] .carbon-toaster[data-sonner-toaster]) {
+			--mobile-offset-bottom: calc(
+				var(--carbon-floating-bar-clearance, 8rem) + var(--carbon-space-3)
+			) !important;
+		}
 	}
 </style>

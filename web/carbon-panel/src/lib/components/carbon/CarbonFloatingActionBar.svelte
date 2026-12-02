@@ -78,6 +78,32 @@
 		};
 	});
 
+	// OSS-460/OSS-464 follow-up: the bottom toast viewport must clear the bar on
+	// narrow widths. Publish the bar's occupied height from the viewport bottom
+	// (bar height + margins + safe area) so the toaster can sit above it only
+	// while the bar is mounted. Desktop styles ignore this marker.
+	$effect(() => {
+		const host = barHost;
+		if (!host) return;
+		const root = document.documentElement;
+		const syncClearance = () => {
+			const clearance = Math.ceil(window.innerHeight - host.getBoundingClientRect().top);
+			root.style.setProperty('--carbon-floating-bar-clearance', `${clearance}px`);
+		};
+		root.setAttribute('data-carbon-floating-bar-visible', 'true');
+		syncClearance();
+		const observer =
+			typeof ResizeObserver === 'function' ? new ResizeObserver(syncClearance) : null;
+		observer?.observe(host);
+		window.addEventListener('resize', syncClearance);
+		return () => {
+			observer?.disconnect();
+			window.removeEventListener('resize', syncClearance);
+			root.removeAttribute('data-carbon-floating-bar-visible');
+			root.style.removeProperty('--carbon-floating-bar-clearance');
+		};
+	});
+
 	async function saveAll() {
 		if (savingAll || dirtyCount === 0) return;
 		savingAll = true;

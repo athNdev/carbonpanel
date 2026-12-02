@@ -564,7 +564,7 @@ one at https://mozilla.org/MPL/2.0/.
 									{/if}
 								</div>
 							</td>
-							<td class="px-3 py-3 align-top">
+							<td class="mods-status-cell px-3 py-3 align-top">
 								<button
 									type="button"
 									onclick={() => toggleMod(mod)}
@@ -602,7 +602,7 @@ one at https://mozilla.org/MPL/2.0/.
 									—
 								{/if}
 							</td>
-							<td class="px-3 py-3 align-top">
+							<td class="mods-update-cell px-3 py-3 align-top">
 								{#if mod.updatePreview}
 									{#if mod.updatePreview.installedVersion}
 										<p class="mt-1 text-xs break-words text-muted-foreground">
@@ -618,7 +618,7 @@ one at https://mozilla.org/MPL/2.0/.
 									<span class="font-mono text-xs text-muted-foreground">—</span>
 								{/if}
 							</td>
-							<td class="px-3 py-3 text-right align-top">
+							<td class="mods-actions-cell px-3 py-3 text-right align-top">
 								<div class="inline-flex items-center border border-border bg-background">
 									<button
 										type="button"
@@ -688,7 +688,9 @@ one at https://mozilla.org/MPL/2.0/.
 		}
 		.installed-mods-table :global(tr) {
 			display: grid;
-			grid-template-columns: minmax(0, 1fr) auto;
+			/* The status badge keeps its intrinsic width; the update preview
+			   takes the remaining column and wraps instead of collapsing it. */
+			grid-template-columns: auto minmax(0, 1fr);
 			gap: 6px 10px;
 			padding: 12px;
 		}
@@ -699,15 +701,15 @@ one at https://mozilla.org/MPL/2.0/.
 		.installed-mods-table :global(td:first-child) {
 			grid-column: 1 / 3;
 		}
-		.installed-mods-table :global(td:nth-child(2)) {
+		.installed-mods-table :global(.mods-status-cell) {
 			grid-column: 1;
 			grid-row: 2;
 		}
-		.installed-mods-table :global(td:nth-child(6)) {
+		.installed-mods-table :global(.mods-update-cell) {
 			grid-column: 2;
 			grid-row: 2;
 		}
-		.installed-mods-table :global(td:nth-child(7)) {
+		.installed-mods-table :global(.mods-actions-cell) {
 			grid-column: 2;
 			grid-row: 3;
 		}

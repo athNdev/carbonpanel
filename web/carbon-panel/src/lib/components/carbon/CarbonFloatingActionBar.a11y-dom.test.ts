@@ -149,6 +149,36 @@ test('CarbonFloatingActionBar renders nothing while no section is dirty', async 
 	}
 });
 
+test('the bar publishes a clearance marker for narrow toast stacking', async () => {
+	const section = makeSection('overview', 'Server Settings');
+	const ui = mountUi(CarbonFloatingActionBar, { onSelectSection: () => {} });
+	try {
+		await flush(0);
+		assert.equal(
+			document.documentElement.getAttribute('data-carbon-floating-bar-visible'),
+			'true',
+			'the toaster can detect that the bar owns the bottom band'
+		);
+		assert.notEqual(
+			document.documentElement.style.getPropertyValue('--carbon-floating-bar-clearance'),
+			'',
+			'the bar exposes how far the toast viewport must rise'
+		);
+
+		section.flags.dirty = false;
+		publish(section);
+		await flush(0);
+		assert.equal(
+			document.documentElement.getAttribute('data-carbon-floating-bar-visible'),
+			null,
+			'a clean section releases the toast band'
+		);
+	} finally {
+		dirtySections.unregister('overview');
+		ui.unmount();
+	}
+});
+
 test('one dirty section renders a labeled chip and a Save/Undo pair', async () => {
 	const section = makeSection('overview', 'Server Settings');
 	const selected: string[] = [];
