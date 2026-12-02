@@ -165,10 +165,12 @@ type ModOnlineOptions struct {
 	HTTPClient                                        *http.Client
 	ModrinthBaseURL, CurseForgeBaseURL, HangarBaseURL string
 	StorageResolver                                   *nodestorage.Resolver
-	// ProviderEgressProxyURL is the explicit operator opt-in for routing
-	// provider traffic (Modrinth, Hangar, CurseForge and plugin downloads)
-	// through an HTTP(S) proxy. Empty preserves the historical direct client.
-	// An injected HTTPClient always wins over both the default and the proxy.
+	// ProviderEgressProxyURL is the explicit operator opt-in for routing this
+	// manager's provider traffic (Modrinth, Hangar, CurseForge browse and
+	// plugin/mod downloads) through an HTTP(S) proxy. Empty preserves the
+	// historical provider client exactly, including its HTTP_PROXY and
+	// HTTPS_PROXY environment behaviour. An injected HTTPClient always wins
+	// over both the default and the proxy.
 	ProviderEgressProxyURL string
 }
 
@@ -176,15 +178,14 @@ type ModOnlineOptions struct {
 // used for provider requests.
 const providerHTTPTimeout = 20 * time.Second
 
-// providerBaseClient is the direct provider client used when no proxy opt-in is
-// configured. It keeps the historical timeout and transport defaults but sets
-// Proxy to nil so generic HTTP_PROXY/HTTPS_PROXY environment variables are never
-// honored implicitly: a CONNECT tunnel would hide the destination from any
-// destination policy.
+// providerBaseClient is the historical direct provider client used when no
+// proxy opt-in is configured. It deliberately leaves Transport nil so it keeps
+// using http.DefaultTransport, and therefore the pre-existing timeout and
+// HTTP_PROXY/HTTPS_PROXY environment behaviour, for deployments that already
+// rely on an environment proxy. The explicit opt-in below is the only path that
+// routes provider traffic through the destination-validating proxy client.
 func providerBaseClient(timeout time.Duration) *http.Client {
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.Proxy = nil
-	return &http.Client{Timeout: timeout, Transport: transport}
+	return &http.Client{Timeout: timeout}
 }
 
 // providerEgressPolicyFor builds the fixed provider allowlist used by the

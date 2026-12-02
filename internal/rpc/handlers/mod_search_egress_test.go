@@ -7,16 +7,18 @@ package handlers
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/athNdev/carbon-panel/pkg/logger"
+	"github.com/athNdev/carbon-panel/pkg/utils"
 )
 
 // egressProxyRecorder captures what an httptest proxy actually received.
@@ -147,53 +149,145 @@ func TestProviderProxyRefusesLoopbackDestinationBeforeConnecting(t *testing.T) {
 	}
 }
 
-// TestProviderClientIgnoresEnvironmentProxyWithoutOptIn proves that an empty
-// provider_egress_proxy_url keeps provider egress direct even when the generic
-// HTTP_PROXY/HTTPS_PROXY variables are set.
-func TestProviderClientIgnoresEnvironmentProxyWithoutOptIn(t *testing.T) {
-	t.Setenv("DISCO_ALLOW_LOOPBACK_TEST", "")
-
-	var recorder egressProxyRecorder
-	fakeProxy, listener := modrinthProxyFixture(t, &recorder)
-	for _, key := range []string{"HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"} {
-		t.Setenv(key, fakeProxy.URL)
-	}
-	t.Setenv("NO_PROXY", "")
-	t.Setenv("no_proxy", "")
-
+// TestProviderClientWithoutOptInKeepsHistoricalTransport pins the compatibility
+// contract: with no provider_egress_proxy_url the manager keeps the historical
+// client, whose nil Transport is http.DefaultTransport and therefore still
+// honours HTTP_PROXY/HTTPS_PROXY exactly as it did before the opt-in existed.
+func TestProviderClientWithoutOptInKeepsHistoricalTransport(t *testing.T) {
 	manager := NewModOnlineManager(nil, logger.New(), nil, nil, ModOnlineOptions{
-		ModrinthBaseURL: "http://192.0.2.1/v2",
+		ModrinthBaseURL: "https://api.modrinth.com/v2",
 	})
-	transport, ok := manager.httpClient.Transport.(*http.Transport)
-	if !ok {
-		t.Fatalf("unexpected provider transport %T", manager.httpClient.Transport)
-	}
-	if transport.Proxy != nil {
-		t.Fatal("provider client without opt-in inherited an environment proxy")
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
-	defer cancel()
-	_ = manager.searchModrinthType(ctx, "", "CarbonTest/1.0", "mod", "sodium", "", "", nil)
-
-	if got := recorder.count(); got != 0 {
-		t.Fatalf("environment proxy received %d provider requests without opt-in", got)
-	}
-	if got := listener.accepted.Load(); got != 0 {
-		t.Fatalf("environment proxy accepted %d connections without opt-in", got)
+	if manager.httpClient.Transport != nil {
+		t.Fatalf("default provider transport = %T, want nil (http.DefaultTransport, preserving environment proxy behaviour)", manager.httpClient.Transport)
 	}
 }
 
 // TestInvalidProviderProxyFailsClosed proves a proxy endpoint rejected at
-// construction does not silently fall back to direct provider egress.
+// construction does not silently fall back to direct provider egress: the
+// request returns the sentinel error and neither the destination nor a proxy
+// receives a connection.
 func TestInvalidProviderProxyFailsClosed(t *testing.T) {
+	t.Setenv("DISCO_ALLOW_LOOPBACK_TEST", "")
+
+	var directHits atomic.Int32
+	destination := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		directHits.Add(1)
+		_, _ = io.WriteString(w, `{}`)
+	}))
+	t.Cleanup(destination.Close)
+
+	var recorder egressProxyRecorder
+	proxy, listener := modrinthProxyFixture(t, &recorder)
+	// A reachable local endpoint with an unsupported scheme: construction must
+	// reject it before any proxy connection is attempted.
+	invalidProxy := "socks5://" + strings.TrimPrefix(proxy.URL, "http://")
+
 	manager := NewModOnlineManager(nil, logger.New(), nil, nil, ModOnlineOptions{
-		ModrinthBaseURL:        "http://1.1.1.1/v2",
-		ProviderEgressProxyURL: "socks5://proxy.example:1080",
+		ModrinthBaseURL:        destination.URL + "/v2",
+		ProviderEgressProxyURL: invalidProxy,
 	})
+
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, destination.URL+"/v2/search", nil)
+	if err != nil {
+		t.Fatalf("build request: %v", err)
+	}
+	if _, err := manager.httpClient.Do(req); err == nil {
+		t.Fatal("invalid proxy did not fail the provider request")
+	} else if !errors.Is(err, utils.ErrInvalidProxyURL) {
+		t.Fatalf("provider request error = %v, want %v", err, utils.ErrInvalidProxyURL)
+	}
+	if got := directHits.Load(); got != 0 {
+		t.Fatalf("invalid proxy fell back to direct egress: %d destination hits", got)
+	}
+	if got := recorder.count(); got != 0 {
+		t.Fatalf("invalid proxy reached the proxy fixture: %d requests", got)
+	}
+	if got := listener.accepted.Load(); got != 0 {
+		t.Fatalf("invalid proxy opened %d proxy connections", got)
+	}
 
 	results := manager.searchModrinthType(context.Background(), "", "CarbonTest/1.0", "mod", "sodium", "", "", nil)
 	if len(results) != 0 {
 		t.Fatalf("invalid proxy produced provider results: %+v", results)
+	}
+}
+
+// TestProviderDownloadUsesConfiguredEgressProxy covers the install download
+// seam (m.httpClient.Do in Install): an allowed destination goes through the
+// explicit proxy, and an allowlist denial is refused before the proxy is
+// contacted. The full Install handler needs server storage, so this exercises
+// the same client the download path uses rather than the whole handler.
+func TestProviderDownloadUsesConfiguredEgressProxy(t *testing.T) {
+	// The download destination is a loopback httptest fixture, which is allowed
+	// only in this test binary with the explicit switch.
+	t.Setenv("DISCO_ALLOW_LOOPBACK_TEST", "1")
+
+	var recorder egressProxyRecorder
+	proxy, _ := newEgressProxyFixture(t, http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		recorder.record(req)
+		_, _ = io.WriteString(w, "jar-bytes")
+	}))
+
+	var directHits atomic.Int32
+	destination := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		directHits.Add(1)
+		_, _ = io.WriteString(w, "direct")
+	}))
+	t.Cleanup(destination.Close)
+	origin := "http://" + destination.Listener.Addr().String()
+
+	manager := NewModOnlineManager(nil, logger.New(), nil, nil, ModOnlineOptions{
+		ModrinthBaseURL:        origin + "/v2",
+		ProviderEgressProxyURL: proxy.URL,
+	})
+
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, origin+"/data/sodium/versions/1/sodium.jar", nil)
+	if err != nil {
+		t.Fatalf("build download request: %v", err)
+	}
+	res, err := manager.httpClient.Do(req)
+	if err != nil {
+		t.Fatalf("download through proxy: %v", err)
+	}
+	body, readErr := io.ReadAll(res.Body)
+	res.Body.Close()
+	if readErr != nil {
+		t.Fatalf("read download response: %v", readErr)
+	}
+	if string(body) != "jar-bytes" {
+		t.Fatalf("download body = %q, want the proxy response", body)
+	}
+	if got := recorder.count(); got != 1 {
+		t.Fatalf("proxy saw %d download requests, want exactly 1", got)
+	}
+	if got := directHits.Load(); got != 0 {
+		t.Fatalf("download bypassed the proxy: %d direct destination hits", got)
+	}
+
+	var deniedRecorder egressProxyRecorder
+	deniedProxy, deniedListener := newEgressProxyFixture(t, http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		deniedRecorder.record(req)
+		_, _ = io.WriteString(w, "should-not-happen")
+	}))
+	deniedManager := NewModOnlineManager(nil, logger.New(), nil, nil, ModOnlineOptions{
+		ModrinthBaseURL:        origin + "/v2",
+		ProviderEgressProxyURL: deniedProxy.URL,
+	})
+
+	// Loopback dials are allowed because the configured origin is loopback, but
+	// 127.0.0.2 is not in the fixed host allowlist, so the policy must refuse it
+	// before any proxy connection.
+	req, err = http.NewRequestWithContext(context.Background(), http.MethodGet, "http://127.0.0.2:9/evil.jar", nil)
+	if err != nil {
+		t.Fatalf("build denied download request: %v", err)
+	}
+	if _, err := deniedManager.httpClient.Do(req); err == nil {
+		t.Fatal("non-allowlisted download destination was not refused")
+	}
+	if got := deniedRecorder.count(); got != 0 {
+		t.Fatalf("denied destination reached the proxy: %d requests", got)
+	}
+	if got := deniedListener.accepted.Load(); got != 0 {
+		t.Fatalf("denied destination opened %d proxy connections", got)
 	}
 }

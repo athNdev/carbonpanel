@@ -35,11 +35,12 @@ type Config struct {
 	Auth      AuthConfig      `mapstructure:"auth" json:"auth"`
 	WorldView WorldViewConfig `mapstructure:"world_view" json:"world_view"`
 	Security  SecurityConfig  `mapstructure:"security" json:"security"`
-	// ProviderEgressProxyURL is the explicit opt-in HTTP(S) proxy for provider
-	// and indexer traffic (Modrinth, Hangar, CurseForge, plugin downloads).
-	// Empty keeps the historical direct provider clients. Generic HTTP_PROXY and
-	// HTTPS_PROXY are never honored implicitly. The value may contain proxy
-	// credentials and is never logged; it is validated without echoing it.
+	// ProviderEgressProxyURL is the explicit opt-in HTTP(S) proxy for the
+	// ModOnlineManager provider clients (Modrinth, Hangar, CurseForge browse and
+	// plugin/mod downloads). Empty keeps the historical provider client,
+	// including its HTTP_PROXY/HTTPS_PROXY behaviour. When set, those clients use
+	// only this endpoint. The value may contain proxy credentials and is never
+	// logged; it is validated without echoing it.
 	ProviderEgressProxyURL string `mapstructure:"provider_egress_proxy_url" json:"provider_egress_proxy_url"`
 }
 
@@ -447,7 +448,7 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("upload.max_chunk_size", 10*1024*1024)    // 10MB
 	v.SetDefault("upload.max_upload_size", 0)              // unlimited
 
-	// Provider egress proxy opt-in. Empty keeps direct provider clients.
+	// Provider egress proxy opt-in. Empty keeps the historical provider client.
 	v.SetDefault("provider_egress_proxy_url", "")
 }
 

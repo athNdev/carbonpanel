@@ -23,9 +23,8 @@ every class.
 
 `ValidateURLForEgress` and `NewSafeHTTPClientForEgress` apply the same policy
 to the initial request (via a policy `RoundTripper`), dial time and every
-redirect. Provider and webhook callers also validate before building a request.
-`RedactURL` strips credentials and sensitive query values before any log line or
-client-facing error; parsing and `url.Error` details never reflect a raw URL.
+redirect; provider and webhook callers also validate before building a request.
+`RedactURL` strips credentials and sensitive query values before diagnostics.
 
 Proxy-only deployments opt in with `NewSafeHTTPClientForEgressViaProxy`. Only
 the endpoint's construction-time addresses on its port are exempt from the dial
@@ -35,21 +34,21 @@ the proxy URL is returned; ADR 0043 documents the remaining DNS-rebinding
 (TOCTOU) window, and existing constructors keep `Proxy=nil`.
 
 The single opt-in is `provider_egress_proxy_url`
-(`CARBONPANEL_PROVIDER_EGRESS_PROXY_URL`); empty keeps direct provider clients.
-When set, `mod_search.go` builds Modrinth, Hangar and CurseForge browse and
-plugin install clients with the proxy constructor, reusing the provider
-allowlist, timeout and User-Agent policy. A malformed URL fails configuration
-validation; an unresolvable endpoint fails provider requests closed. The value
-may carry credentials and is never logged, and `HTTP_PROXY`/`HTTPS_PROXY` are
-never honored for provider traffic.
+(`CARBONPANEL_PROVIDER_EGRESS_PROXY_URL`). Empty keeps the historical provider
+client, including its `HTTP_PROXY`/`HTTPS_PROXY` behaviour. When set,
+`mod_search.go` builds Modrinth, Hangar and CurseForge browse and plugin install
+clients with the proxy constructor, reusing the provider allowlist, timeout and
+User-Agent policy; a malformed URL fails configuration validation and an
+unresolvable endpoint fails requests closed. The value may carry credentials and
+is never logged. Scope is `ModOnlineManager` only; the Fabric optimization
+lookup, packwiz downloads, loader metadata and datapack downloads remain a
+documented follow-up.
 
 The `DISCO_ALLOW_LOOPBACK_TEST` escape hatch is honoured only inside a Go test
-binary (`testing.Testing()`) with the variable explicitly set to `1`; production
-builds cannot enable loopback through the environment. Controller-local
-remote-archive saves use `pkg/files.AtomicWriter`: the staged file stays `0600`
-inside a private `0700` same-filesystem directory until the final rename; a new
-destination takes the umask-masked mode and an existing one keeps its mode and
-owner, so no restrictive file is broadened and a failed copy aborts staging.
+binary (`testing.Testing()`) with the variable set to `1`; production builds
+cannot enable loopback. Controller-local remote-archive saves stage the file
+`0600` inside a private `0700` directory and apply final mode and owner only at
+atomic publish, so a failed copy never truncates the previous target.
 
 # Alternatives
 

@@ -425,8 +425,8 @@ func NewSafeHTTPClientForEgress(timeout time.Duration, policy EgressPolicy) *htt
 // the destination again when it connects, so this path has a DNS-rebinding
 // (TOCTOU) window between the two resolutions: the proxy must resolve the same
 // hostname to the same address, and must not be relied on to enforce the IP
-// policy. Existing constructors keep Transport.Proxy nil, so HTTP_PROXY and
-// HTTPS_PROXY are never honoured implicitly.
+// policy. Existing safe constructors keep Transport.Proxy nil, so HTTP_PROXY
+// and HTTPS_PROXY are never honoured implicitly by those guarded clients.
 func NewSafeHTTPClientForEgressViaProxy(timeout time.Duration, policy EgressPolicy, proxyURL string) (*http.Client, error) {
 	proxyEndpoint, err := parseProxyURL(proxyURL)
 	if err != nil {
