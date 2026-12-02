@@ -80,6 +80,28 @@ func TestStagedPublicationBlocksArchiveFence(t *testing.T) {
 	}
 }
 
+// A module mutation and a staged publication can be held together, because a
+// publication admits mutations it may drive for a module recreate. The archive
+// fence must then name the data-path owner instead of the generic lifecycle
+// message, so an export caller knows which condition to wait on.
+func TestArchiveFenceReportsPublicationBesideMutation(t *testing.T) {
+	const serverID = "server-publication-mutation-fence"
+	publication, err := TryBeginServerStagedPublication(serverID)
+	if err != nil {
+		t.Fatalf("begin staged publication: %v", err)
+	}
+	defer publication.Release()
+	mutation, err := beginServerModuleMutation(context.Background(), serverID)
+	if err != nil {
+		t.Fatalf("begin module mutation: %v", err)
+	}
+	defer mutation.Release()
+
+	if _, err := TryBeginServerModuleArchive(serverID); !errors.Is(err, ErrStagedPublication) {
+		t.Fatalf("archive with mutation and publication held = %v, want ErrStagedPublication", err)
+	}
+}
+
 func TestArchiveFenceBlocksStagedPublication(t *testing.T) {
 	fence, err := TryBeginServerModuleArchive("server-publication-fence")
 	if err != nil {

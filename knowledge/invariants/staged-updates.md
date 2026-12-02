@@ -25,34 +25,31 @@ Kind `discard-update-batch` records the target; startup reconciliation finishes 
 
 # Publisher outcome
 
-A due batch publisher returns a typed definite or uncertain outcome. A rejected
-publish or a proven pre-acceptance failure compensates files, config, module rows
-and the undo snapshot exactly as before, keeps rows staged and leaves the batch
-open. Once any module container in the batch has been recreated, a later
-definite failure is treated as uncertain: the batch-wide undo would restore an
-earlier row under a runtime that already runs it, so the batch is retained. An
-uncertain outcome (for example a Docker timeout after the replacement may
-already have been accepted) keeps the open batch, undo snapshot and active
-journal lock, records the uncertainty marker, and runs no compensation or second
-publish. Recovery observes the canonical container identity before either path:
-the durably recorded replacement completes the batch without another container
-mutation, the original journal baseline compensates the retained snapshot and
-leaves the batch retryable, and an unobservable, changed or absent identity
-(including a replacement that was never recorded) keeps the lock for review. A
-module row whose staged change needs no container recreate is safe to restore
-with the other compensated state; only a staged module recreate can have
-replaced a runtime whose identity is not recorded on the server row, so that
-case still retains the batch for review. Startup recovery runs once, then a
-bounded scheduler retry (three attempts, thirty seconds apart, before the
-sweep) re-observes a batch retained because the daemon was unreachable. The
-retry never publishes: a still-unknown identity leaves the batch, snapshot and
-review lock exactly as they were. Startup container reconciliation leaves the
-recorded identity of a server with an active staged publication unadopted so
-recovery makes that comparison first.
+A due batch publisher returns a typed definite or uncertain outcome. A rejected publish or a proven
+pre-acceptance failure compensates files, config, module rows and the undo snapshot exactly as
+before, keeps rows staged and leaves the batch open. Once any module container in the batch has been
+recreated, a later definite failure is treated as uncertain: the batch-wide undo would restore an
+earlier row under a runtime that already runs it, so the batch is retained. An uncertain outcome
+(for example a Docker timeout after the replacement may already have been accepted) keeps the open
+batch, undo snapshot and active journal lock, records the uncertainty marker, and runs no
+compensation or second publish. Recovery observes the canonical container identity before either
+path: the durably recorded replacement completes the batch without another container mutation, the
+original journal baseline compensates the retained snapshot and leaves the batch retryable, and an
+unobservable, changed or absent identity (including a replacement that was never recorded) keeps the
+lock for review. A module row whose staged change needs no container recreate is safe to restore
+with the other compensated state; only a staged module recreate can have replaced a runtime whose
+identity is not recorded on the server row, so that case still retains the batch for review. A retry
+restores a field still at the staged value, skips one already at its recorded base, and refuses any
+other value. Startup recovery runs once, then a bounded scheduler retry (three attempts, thirty seconds
+apart, before the sweep) re-observes a batch retained because the daemon was unreachable. The retry
+never publishes: a still-unknown identity leaves the batch, snapshot and review lock exactly as they
+were. Startup container reconciliation leaves the recorded identity of a server with an active
+staged publication unadopted so recovery makes that comparison first.
 
 A due sweep that meets a batch retained by its own active server-operation lock
 treats it as an intentional hold: no apply error, no republish and no second
-compensation. Recovery still owns the decision.
+compensation. Recovery still owns the decision. A next-restart commit from start,
+restart or the scheduler takes that same claim too.
 
 A typed publish error whose outcome is not the definite one is reported as
 uncertain, so an unrecognised outcome never compensates under a possible

@@ -231,9 +231,11 @@ func compensateRecoveredPublication(ctx context.Context, store *storage.Store, s
 	return nil
 }
 
-// restoreStagedModuleRows puts a staged module row back to its recorded base
-// value. It refuses when the live row no longer holds the staged value, because
-// then an unrelated later change must not be overwritten.
+// restoreStagedModuleRows puts each staged module field back to its recorded
+// base value. A field that still holds the staged value is restored. A field
+// that already holds its base value was compensated by an earlier attempt and
+// is skipped, so a partial compensation can be finished by a bounded retry. Any
+// other live value is an unrelated later change and still refuses.
 func restoreStagedModuleRows(ctx context.Context, store *storage.Store, server *storage.Server, rows []storage.StagedContentChange, acc nodestorage.Accessor) error {
 	for _, row := range rows {
 		if row.Kind != storage.StagedKindModule {
@@ -250,6 +252,7 @@ func restoreStagedModuleRows(ctx context.Context, store *storage.Store, server *
 		if module.ServerID != server.ID {
 			return fmt.Errorf("staged module %s is not on this server", payload.ModuleID)
 		}
+		base := make(map[string]ModuleField, len(payload.Fields))
 		for name, field := range payload.Fields {
 			current, err := moduleFieldValue(name, currentModuleField(module, name))
 			if err != nil {
@@ -259,13 +262,21 @@ func restoreStagedModuleRows(ctx context.Context, store *storage.Store, server *
 			if err != nil {
 				return err
 			}
-			if current != stagedValue {
+			baseValue, err := moduleFieldValue(name, field.Base)
+			if err != nil {
+				return err
+			}
+			switch current {
+			case stagedValue:
+				base[name] = ModuleField{Base: field.Base, Value: field.Base}
+			case baseValue:
+				// Already compensated by an interrupted earlier attempt.
+			default:
 				return fmt.Errorf("staged module %s field %s changed after the uncertain publication; resolve the batch manually", payload.ModuleID, name)
 			}
 		}
-		base := make(map[string]ModuleField, len(payload.Fields))
-		for name, field := range payload.Fields {
-			base[name] = ModuleField{Base: field.Base, Value: field.Base}
+		if len(base) == 0 {
+			continue
 		}
 		if err := assignModuleFields(module, base); err != nil {
 			return err

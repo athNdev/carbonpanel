@@ -177,13 +177,15 @@ func TestDiscardUpdateBatchWaitsForNextRestartOutcome(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(commit.Finish)
 	_, err = svc.DiscardUpdateBatch(ctx, connect.NewRequest(&v1.DiscardUpdateBatchRequest{ServerId: server.ID, ItemId: content.ID}))
-	require.Equal(t, connect.CodeAborted, connect.CodeOf(err))
+	require.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err),
+		"the open next-restart commit owns the publication claim, so the discard is refused as a publication in progress")
 	// A whole-batch discard refuses the retained publication before it takes
 	// the journal, so the lifecycle retry must resolve it first.
 	_, err = svc.DiscardUpdateBatch(ctx, connect.NewRequest(&v1.DiscardUpdateBatchRequest{ServerId: server.ID}))
 	require.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
 	_, err = svc.UpdateServerConfig(ctx, connect.NewRequest(&v1.UpdateServerConfigRequest{ServerId: server.ID, Stage: true, Updates: map[string]string{"motd": "later"}}))
-	require.Equal(t, connect.CodeAborted, connect.CodeOf(err))
+	require.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err),
+		"staging takes the data path, which the open next-restart commit owns until it is resolved")
 	_, err = handlers.NewStagedConfigOperations(store).Stage(ctx, server.ID, map[string]any{"motd": "later"}, storage.StagedApplyOnRestart, "")
 	var conflict *handlers.StagedConfigError
 	require.ErrorAs(t, err, &conflict)

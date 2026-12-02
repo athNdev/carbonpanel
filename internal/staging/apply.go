@@ -577,7 +577,7 @@ func (c *NextRestartCommit) ConfigSnapshot() int {
 }
 
 // Undo restores published files, module fields and staged rows, then releases
-// the data-write gate. It is a no-op after Finish.
+// the publication claim and the data-write gate. It is a no-op after Finish.
 func (c *NextRestartCommit) Undo() error {
 	if c == nil {
 		return nil
@@ -598,10 +598,10 @@ func (c *NextRestartCommit) Undo() error {
 	return c.undoErr
 }
 
-// Finish keeps the published files and releases the data-write gate. It does
-// not undo; a caller that needs rollback must call Undo before Finish. Calling
-// Undo after Finish is deliberately a no-op so success cannot be reversed
-// without fresh ownership.
+// Finish keeps the published files and releases the publication claim and the
+// data-write gate. It does not undo; a caller that needs rollback must call Undo
+// before Finish. Calling Undo after Finish is deliberately a no-op so success
+// cannot be reversed without fresh ownership.
 func (c *NextRestartCommit) Finish() {
 	if c == nil {
 		return
@@ -625,15 +625,39 @@ func (c *NextRestartCommit) Finish() {
 // recreates read-only on the exact content this call commits, after the batch
 // load and before any live write, so a module staged since an earlier batch
 // read cannot reach commitFiles undecided; a nil preflight skips the check. The
-// returned handle owns the exclusive data-write gate, and holds the selection
-// of both content and config rows, until the caller calls Undo or Finish.
-// Config rows are applied through ApplyConfigs so a row staged after this
-// selection cannot enter the restart.
+// returned handle owns the server's exclusive data-path publication claim and
+// the exclusive data-write gate, and holds the selection of both content and
+// config rows, until the caller calls Undo or Finish. Config rows are applied
+// through ApplyConfigs so a row staged after this selection cannot enter the
+// restart.
+//
+// The publication claim is the same one a due batch takes, so a direct panel
+// write or an archive export that already owns the tree refuses this commit
+// instead of interleaving, and the batch stays staged for a later restart. It
+// covers the whole commit: file copying, module recreate, row marks, config
+// application through the handle, and the undo/restore. In-function
+// compensation runs before the claim is released.
 func CommitNextRestartFiles(ctx context.Context, store *storage.Store, server *storage.Server, recreateModule func(context.Context, string) error, preflight ModulePreflight, resolvers ...*nodestorage.Resolver) (*NextRestartCommit, error) {
 	resolver := firstResolver(resolvers)
 	write, err := acquireRecoveryLease(ctx, server.ID)
 	if err != nil {
 		return nil, err
+	}
+	// This commit writes the live tree from a restart, start or scheduled
+	// lifecycle operation, outside the sweep. Take the same exclusive data-path
+	// claim a due publication uses, before reading the snapshot or mutating the
+	// tree, so a direct panel write or archive export that already owns it
+	// refuses the commit instead of interleaving. Callers hold the server
+	// lifecycle transition, not this claim, which is the documented order for
+	// taking this gate. A claim failure leaves the batch staged.
+	publicationClaim, err := module.TryBeginServerStagedPublication(server.ID)
+	if err != nil {
+		write.Release()
+		return nil, err
+	}
+	releasePath := func() {
+		publicationClaim.Release()
+		write.Release()
 	}
 	owned := false
 	batchID := ""
@@ -644,12 +668,14 @@ func CommitNextRestartFiles(ctx context.Context, store *storage.Store, server *s
 		// An interrupted attempt whose durable phase is APPLYING may have
 		// written live files and owes a restore. Keep ordinary writes out until
 		// the retry owns the path again; releasing here would let a save land
-		// under the recorded snapshot and be erased by the restore.
+		// under the recorded snapshot and be erased by the restore. The retained
+		// lease still refuses direct panel writes after the claim is released.
 		if publicationRecoveryPending(ctx, store, batchID) {
 			retainRecoveryLease(server.ID, write)
-			return
+		} else {
+			write.Release()
 		}
-		write.Release()
+		publicationClaim.Release()
 	}()
 	batch, err := store.OpenUpdateBatch(ctx, server.ID)
 	if err != nil {
@@ -699,7 +725,7 @@ func CommitNextRestartFiles(ctx context.Context, store *storage.Store, server *s
 		}
 		// Legacy unbatched rows have no batch-bound publication record. They
 		// keep the pre-existing lifecycle behavior and are never auto-restored.
-		commit := &NextRestartCommit{release: write.Release, configs: configs}
+		commit := &NextRestartCommit{release: releasePath, configs: configs}
 		owned = true
 		return commit, nil
 	}
@@ -720,7 +746,7 @@ func CommitNextRestartFiles(ctx context.Context, store *storage.Store, server *s
 				return nil, err
 			}
 			commit := &NextRestartCommit{
-				store: store, release: write.Release, configs: appliedConfigsOnly(configs),
+				store: store, release: releasePath, configs: appliedConfigsOnly(configs),
 				published: publicationRecord.Phase != storage.PublicationDispatched,
 				batchID:   batchID, publication: newPublicationAttempt(store, publicationRecord),
 			}
@@ -748,7 +774,7 @@ func CommitNextRestartFiles(ctx context.Context, store *storage.Store, server *s
 		return nil, nil
 	}
 	commit := &NextRestartCommit{
-		store: store, release: write.Release, configs: configs, published: published,
+		store: store, release: releasePath, configs: configs, published: published,
 		batchID: batchID, publication: newPublicationAttempt(store, publicationRecord),
 	}
 	commit.pendingContent = appliedContent > 0

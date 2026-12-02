@@ -124,7 +124,8 @@ func TestModWritesAreRefusedDuringNextRestartCompensation(t *testing.T) {
 	_, err = svc.UpdateMod(ctx, connect.NewRequest(&v1.UpdateModRequest{
 		ServerId: server.ID, ModId: modID, Enabled: boolPtr(false),
 	}))
-	require.Equal(t, connect.CodeAborted, connect.CodeOf(err), "the next-restart commit owns the data path until compensation resolves")
+	require.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err),
+		"the next-restart commit owns the data-path publication claim until compensation resolves")
 	require.FileExists(t, live)
 
 	require.NoError(t, commit.Undo())

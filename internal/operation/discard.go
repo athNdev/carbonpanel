@@ -6,6 +6,8 @@
 package operation
 
 import (
+	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/athNdev/carbon-panel/internal/db"
@@ -26,6 +28,38 @@ const (
 	DiscardTargetBatch = "batch"
 	DiscardTargetItem  = "item"
 )
+
+// ErrActiveDiscardResolve marks a resolve surface refusing to release an active
+// staged discard. Its batch rows and staged bytes still need reconciliation.
+var ErrActiveDiscardResolve = errors.New("active staged discard may not be resolved without reconciliation")
+
+// DiscardResolveRefusal is returned by CheckResolvable for an active staged
+// discard. It carries the identifiers the operator needs to finish recovery.
+type DiscardResolveRefusal struct {
+	OperationID string
+	ServerID    string
+}
+
+func (e *DiscardResolveRefusal) Error() string {
+	return fmt.Sprintf(
+		"operation %s on server %s is an active staged discard that may not be reconciled by resolve: restart the panel so startup reconciliation runs, or use the CLI `-operations resolve -operation-id %s -force` to release it without reconciliation",
+		e.OperationID, e.ServerID, e.OperationID)
+}
+
+// Unwrap lets callers classify the refusal with errors.Is.
+func (e *DiscardResolveRefusal) Unwrap() error { return ErrActiveDiscardResolve }
+
+// CheckResolvable reports whether a resolve surface may release op. An active
+// staged discard is refused unless force is set: releasing its lock cannot
+// reconcile the batch or sweep the staged bytes, so the caller must restart for
+// startup reconciliation or use the CLI-only force override. A row that no
+// longer holds a lock is already released and needs no guard.
+func CheckResolvable(op db.ServerOperation, force bool) error {
+	if force || op.ActiveServer == nil || op.Kind != KindDiscardBatch {
+		return nil
+	}
+	return &DiscardResolveRefusal{OperationID: op.ID, ServerID: op.ServerID}
+}
 
 // DiscardBatchPayload records the batch a whole-batch discard owns.
 func DiscardBatchPayload(batchID string) string {

@@ -358,6 +358,34 @@ func (s *Store) ListDiscardedBatchContent(ctx context.Context, batchID string) (
 	return rows, err
 }
 
+// ListDiscardedContentWithStagePath returns every discarded content row that
+// still records staged bytes, across all batches and servers. A failed byte
+// removal leaves this row as the durable cleanup marker; startup sweeps it so
+// the removal does not depend on a journal row still existing. Ordering is
+// deterministic so a bounded sweep starts at the same place after a restart.
+func (s *Store) ListDiscardedContentWithStagePath(ctx context.Context) ([]StagedContentChange, error) {
+	var rows []StagedContentChange
+	err := s.db.WithContext(ctx).
+		Where("status = ? AND stage_path <> ''", StagedStatusDiscarded).
+		Order("server_id asc").
+		Order("created_at asc").
+		Order("id asc").
+		Find(&rows).Error
+	return rows, err
+}
+
+// ClearStagedContentStagePath forgets the staged bytes path of a discarded row
+// after they were removed, so later startups do not rescan it. It does not
+// change the row status.
+func (s *Store) ClearStagedContentStagePath(ctx context.Context, id string) error {
+	if id == "" {
+		return errors.New("staged content id is required")
+	}
+	return s.db.WithContext(ctx).Model(&StagedContentChange{}).
+		Where("id = ? AND status = ?", id, StagedStatusDiscarded).
+		Update("stage_path", "").Error
+}
+
 // ListOpenUpdateBatches returns every batch that can still receive or apply updates.
 func (s *Store) ListOpenUpdateBatches(ctx context.Context) ([]ServerUpdateBatch, error) {
 	var rows []ServerUpdateBatch
