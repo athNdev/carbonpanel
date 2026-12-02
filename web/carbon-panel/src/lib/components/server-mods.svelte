@@ -116,6 +116,10 @@ one at https://mozilla.org/MPL/2.0/.
 	let policyExcluded = $state('');
 	let policyMax = $state(DEFAULT_POLICY_STATE.maxPerRun);
 	let policySkipRunning = $state(true);
+	// Whether the operator (or a persisted config) has an explicit value. An
+	// omitted persisted setting stays omitted on save so the scheduler's zero
+	// value is not silently replaced.
+	let policySkipRunningExplicit = $state(true);
 	let policyWindow = $state<'next_restart' | 'idle'>('next_restart');
 	let policyIdleMinutes = $state(15);
 	let policyLastOutcome = $state('No runs yet');
@@ -199,7 +203,8 @@ one at https://mozilla.org/MPL/2.0/.
 			policyTimezone = state.timezone;
 			policyExcluded = state.excludedProjects;
 			policyMax = state.maxPerRun;
-			policySkipRunning = state.skipWhenRunning;
+			policySkipRunning = state.skipWhenRunning ?? false;
+			policySkipRunningExplicit = state.skipWhenRunning !== undefined || !task;
 			policyWindow = state.window;
 			policyIdleMinutes = state.idleMinutes;
 			if (task) {
@@ -242,7 +247,7 @@ one at https://mozilla.org/MPL/2.0/.
 			enabled,
 			excludedProjects: policyExcluded,
 			maxPerRun: policyMax,
-			skipWhenRunning: policySkipRunning,
+			skipWhenRunning: policySkipRunningExplicit ? policySkipRunning : undefined,
 			window: policyWindow,
 			idleMinutes: policyIdleMinutes
 		});
@@ -320,7 +325,8 @@ one at https://mozilla.org/MPL/2.0/.
 			policyTimezone = DEFAULT_POLICY_STATE.timezone;
 			policyExcluded = DEFAULT_POLICY_STATE.excludedProjects;
 			policyMax = DEFAULT_POLICY_STATE.maxPerRun;
-			policySkipRunning = DEFAULT_POLICY_STATE.skipWhenRunning;
+			policySkipRunning = DEFAULT_POLICY_STATE.skipWhenRunning ?? true;
+			policySkipRunningExplicit = true;
 			policyWindow = DEFAULT_POLICY_STATE.window;
 			policyIdleMinutes = DEFAULT_POLICY_STATE.idleMinutes;
 			policyLastOutcome = 'No runs yet';
@@ -1160,6 +1166,7 @@ one at https://mozilla.org/MPL/2.0/.
 				<input
 					type="checkbox"
 					bind:checked={policySkipRunning}
+					onchange={() => (policySkipRunningExplicit = true)}
 					class="h-3.5 w-3.5 accent-primary"
 				/>
 				Skip while running

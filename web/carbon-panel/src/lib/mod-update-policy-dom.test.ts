@@ -137,6 +137,13 @@ function renderPolicy(id: string) {
 			assert.ok(checkbox);
 			return checkbox;
 		},
+		skipWhileRunning() {
+			const checkbox = Array.from(
+				policyDialog().querySelectorAll<HTMLInputElement>('input[type="checkbox"]')
+			).find((input) => input.closest('label')?.textContent?.includes('Skip while running'));
+			assert.ok(checkbox, 'the skip-while-running checkbox is not in the policy dialog');
+			return checkbox;
+		},
 		async destroy() {
 			await unmount(instance);
 			target.remove();
@@ -277,6 +284,54 @@ test('a save finishes the captured schedule change without altering the new view
 		assert.deepEqual(toggles, [{ id: old.id, status: TaskStatus.ENABLED }]);
 		assert.equal(ui.save().disabled, false);
 		assert.match(ui.text(), /Schedule:\s*Not scheduled/);
+	} finally {
+		await ui.destroy();
+	}
+});
+
+test('an untouched omitted skip setting stays omitted and an operator choice is persisted', async () => {
+	const persisted = policy('existing', 'a', TaskStatus.ENABLED);
+	// The scheduler treats an absent skip_when_running as false: do not skip a
+	// server that is running. Opening and saving the dialog must preserve that.
+	const savedConfigs: Record<string, unknown>[] = [];
+	taskClient.listTasks = async () => ({ tasks: [persisted] });
+	taskClient.updateTask = async ({ config }) => {
+		savedConfigs.push(JSON.parse(config));
+		persisted.config = config;
+		return { task: persisted };
+	};
+	const ui = renderPolicy('a');
+	try {
+		await settle();
+		assert.equal(
+			ui.skipWhileRunning().checked,
+			false,
+			'an absent setting renders as the scheduler zero value'
+		);
+
+		ui.save().click();
+		await settle();
+		assert.equal(savedConfigs.length, 1);
+		assert.equal(
+			Object.hasOwn(savedConfigs[0], 'skip_when_running'),
+			false,
+			'saving an untouched absent setting must not make it explicit'
+		);
+		assert.equal(ui.skipWhileRunning().checked, false, 'the reload keeps the absent meaning');
+
+		ui.skipWhileRunning().click();
+		ui.save().click();
+		await settle();
+		assert.equal(savedConfigs.length, 2);
+		assert.equal(savedConfigs[1].skip_when_running, true, 'an explicit opt-in is persisted');
+		assert.equal(ui.skipWhileRunning().checked, true);
+
+		ui.skipWhileRunning().click();
+		ui.save().click();
+		await settle();
+		assert.equal(savedConfigs.length, 3);
+		assert.equal(savedConfigs[2].skip_when_running, false, 'an explicit opt-out is persisted');
+		assert.equal(ui.skipWhileRunning().checked, false);
 	} finally {
 		await ui.destroy();
 	}

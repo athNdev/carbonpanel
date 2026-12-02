@@ -18,7 +18,10 @@ sources:
 
 The policy editor mirrors `scheduler.DefaultModUpdatesPerRun` (10) for an
 absent or zero `max_updates_per_run`, so the displayed and re-saved budget is
-the one the scheduler applies. Malformed persisted JSON loads disabled even
+the one the scheduler applies. It likewise preserves an omitted
+`skip_when_running`: the absent field loads as the scheduler's effective false,
+an untouched save leaves the key out, and the editor only re-emits it after the
+operator makes an explicit choice. Malformed persisted JSON loads disabled even
 when the task status says enabled; an empty legacy config remains a valid unset
 policy.
 
