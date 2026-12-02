@@ -557,6 +557,63 @@ describe('mods browser store — install region', () => {
 		assert.equal(store.installing, false, 'the abandoned install must stay released');
 	});
 
+	test('BACK clears the visible install flag but keeps the newer install token current', () => {
+		const store = makeStore();
+		store.setTarget(serverTarget);
+
+		const staleToken = store.beginInstall();
+		const newerToken = store.beginInstall();
+		assert.equal(store.installing, true, 'the newer beginInstall owns the region');
+
+		store.closeDetail();
+		assert.equal(store.installing, false, 'BACK must release the visible install flag');
+
+		// BACK does not invalidate the install token, so a region re-entered
+		// after it still has an owner: only the token that began that region
+		// may release it. Both the stale token and the pre-BACK newer token
+		// are superseded, so neither may clear it.
+		const currentToken = store.beginInstall();
+		store.endInstall(staleToken);
+		assert.equal(store.installing, true, 'ending a stale token must not release the region');
+		store.endInstall(newerToken);
+		assert.equal(store.installing, true, 'ending a superseded token must not release the region');
+		store.endInstall(currentToken);
+		assert.equal(store.installing, false, 'the current token releases the region');
+	});
+
+	test('an install response that resolves after BACK still records its result', async () => {
+		const install = deferred<{
+			success: boolean;
+			installed: string[];
+			errors: string[];
+			message: string;
+		}>();
+		const store = makeStore({ install: () => install.promise });
+		store.setTarget(serverTarget);
+		await store.submitSearch();
+		await store.selectResult(store.results[0]);
+
+		const run = store.installServerItems({
+			items: [{ name: 'm', file_name: 'm.jar', download_url: 'u' }],
+			root: { platform: 'modrinth', id: 'm', title: 'm', version: '1', depCount: 0 },
+			rootFileName: 'm.jar'
+		});
+		store.closeDetail();
+		assert.equal(store.installing, false, 'BACK must release the visible install flag');
+
+		install.resolve({ success: true, installed: ['m.jar'], errors: [], message: 'ok' });
+		await run;
+
+		assert.deepEqual(
+			store.installOutcomes.map((row) => [row.label, row.tone]),
+			[['m', 'green']],
+			'a successful response that completes after BACK must still record its outcome'
+		);
+		assert.equal(store.sessionCount, 1, 'the install must still be counted in the session');
+		assert.equal(store.sessionInstalled[0].key, 'modrinth:m');
+		assert.equal(store.installing, false);
+	});
+
 	test('overlapping plans keep the newer selection and install ownership', async () => {
 		const firstLookup = deferred<{ versions: PlanVersion[] }>();
 		const secondLookup = deferred<{ versions: PlanVersion[] }>();

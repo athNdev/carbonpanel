@@ -20,10 +20,11 @@
 //   resolves after a close/reopen or once a newer install started is
 //   dropped wholesale, so it can never overwrite the newer install's
 //   outcomes, session entry or `installing` flag.
-// - Dependency plans carry their own sequence token too, and BEGIN/BACK
-//   abandon the install region: an abandoned plan cannot leave the result
-//   cards busy or overwrite a newer detail's dependency selection (idx 9,
-//   27, 49).
+// - Dependency plans carry their own sequence token too. BACK abandons the
+//   detail's plan and clears the visible `installing` flag, but leaves the
+//   install token current: an install already in flight still records its
+//   outcome/session entry, and a newer beginInstall() survives BACK. Only
+//   `closeDialog` and `setTarget` reset the install region (idx 9, 27, 49).
 //
 // Only `$state` runes are used inside the factory (no `$derived`/`$effect`)
 // so tests can mock the rune as an identity and drive the machine directly.
@@ -362,7 +363,15 @@ export function createModsBrowserStore(ports: ModsBrowserPorts) {
 			return runSearch();
 		},
 
-		/** BACK/CLOSE of the version detail; outcomes and session are kept. */
+		/**
+		 * BACK/CLOSE of the version detail; outcomes and session are kept.
+		 *
+		 * BACK abandons the detail's in-flight plan and releases the visible
+		 * `installing` flag, but it does not invalidate the install token: an
+		 * install that is already running (or a newer `beginInstall`) still
+		 * owns its result and must be able to record it. Only `closeDialog`
+		 * and `setTarget` reset the install region.
+		 */
 		closeDetail(): void {
 			selectedResult = null;
 			loadingVersions = false;
@@ -370,12 +379,9 @@ export function createModsBrowserStore(ports: ModsBrowserPorts) {
 			versionsError = '';
 			selectedVersion = null;
 			dependencySelection = {};
-			// BACK abandons the detail's in-flight plan/install: the region is
-			// released now, and its late continuation can no longer write.
 			installing = false;
 			versionsSequence.invalidate();
 			planSequence.invalidate();
-			installSequence.invalidate();
 		},
 
 		/**
