@@ -26,6 +26,9 @@ var (
 	// ErrInvalidURL is returned instead of chaining url.Parse's error, which
 	// embeds the entire raw URL (including userinfo credentials) in its text.
 	ErrInvalidURL = errors.New("invalid URL")
+	// ErrInvalidProxyURL is returned for a malformed opt-in proxy endpoint. It
+	// never includes the raw value, which may carry proxy credentials.
+	ErrInvalidProxyURL = errors.New("invalid proxy URL: must be an http or https URL with a host")
 )
 
 // parseURLForPolicy parses a URL for an SSRF decision without ever reflecting
@@ -391,11 +394,102 @@ func NewSafeHTTPClientForEgress(timeout time.Duration, policy EgressPolicy) *htt
 	return client
 }
 
+// NewSafeHTTPClientForEgressViaProxy is the explicit opt-in for deployments
+// that can only reach providers through an operator-configured HTTP(S) proxy.
+// The endpoint in proxyURL is trusted infrastructure, not a request
+// destination, so it may itself be private or loopback; the dial guard exempts
+// exactly that endpoint. Every destination still passes the complete
+// EgressPolicy (including local DNS resolution) before any request is written
+// to the proxy, and redirects are revalidated by CheckRedirect.
+//
+// The local destination check is the authoritative guard. The proxy resolves
+// the destination again when it connects, so this path has a DNS-rebinding
+// (TOCTOU) window between the two resolutions: the proxy must resolve the same
+// hostname to the same address, and must not be relied on to enforce the IP
+// policy. Existing constructors keep Transport.Proxy nil, so HTTP_PROXY and
+// HTTPS_PROXY are never honoured implicitly.
+func NewSafeHTTPClientForEgressViaProxy(timeout time.Duration, policy EgressPolicy, proxyURL string) (*http.Client, error) {
+	proxyEndpoint, err := parseProxyURL(proxyURL)
+	if err != nil {
+		return nil, err
+	}
+
+	proxyForRequest := func(req *http.Request) (*url.URL, error) {
+		// Resolve and validate the destination locally before handing the
+		// endpoint back to the transport. A policy denial here returns before
+		// any proxy connection or CONNECT tunnel is opened.
+		if _, err := ValidateURLForEgress(req.URL.String(), policy); err != nil {
+			return nil, err
+		}
+		endpoint := *proxyEndpoint
+		return &endpoint, nil
+	}
+
+	client := newSafeHTTPClientWithProxy(timeout, policy.dialAllowPrivate(), func(rawURL string) error {
+		_, err := ValidateURLForEgress(rawURL, policy)
+		return err
+	}, proxyForRequest, proxyEndpoint)
+	client.Transport = &egressPolicyTransport{base: client.Transport, policy: policy}
+	return client, nil
+}
+
+// parseProxyURL normalises an explicit proxy endpoint. It never reflects the
+// raw value in an error because the URL may contain proxy credentials.
+func parseProxyURL(rawURL string) (*url.URL, error) {
+	parsed, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || parsed.Hostname() == "" {
+		return nil, ErrInvalidProxyURL
+	}
+	scheme := strings.ToLower(parsed.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return nil, ErrInvalidProxyURL
+	}
+	if (parsed.Path != "" && parsed.Path != "/") || parsed.RawQuery != "" || parsed.Fragment != "" {
+		return nil, ErrInvalidProxyURL
+	}
+	parsed.Scheme = scheme
+	if parsed.Port() == "" {
+		port := "80"
+		if scheme == "https" {
+			port = "443"
+		}
+		parsed.Host = net.JoinHostPort(parsed.Hostname(), port)
+	}
+	return parsed, nil
+}
+
+// isProxyEndpoint reports whether a dial target is the trusted proxy itself.
+// Only that exact host and port are exempt from the IP guard; every direct or
+// destination dial keeps the original check.
+func isProxyEndpoint(address string, proxyEndpoint *url.URL) bool {
+	if proxyEndpoint == nil {
+		return false
+	}
+	host, port, err := net.SplitHostPort(address)
+	if err != nil {
+		return false
+	}
+	return port == proxyEndpoint.Port() && strings.EqualFold(host, proxyEndpoint.Hostname())
+}
+
 func newSafeHTTPClient(timeout time.Duration, allowPrivate bool, checkRedirectURL func(string) error) *http.Client {
+	return newSafeHTTPClientWithProxy(timeout, allowPrivate, checkRedirectURL, nil, nil)
+}
+
+func newSafeHTTPClientWithProxy(
+	timeout time.Duration,
+	allowPrivate bool,
+	checkRedirectURL func(string) error,
+	proxyForRequest func(*http.Request) (*url.URL, error),
+	proxyEndpoint *url.URL,
+) *http.Client {
 	dialer := &net.Dialer{
 		Timeout:   15 * time.Second,
 		KeepAlive: 30 * time.Second,
 		ControlContext: func(ctx context.Context, network, address string, c syscall.RawConn) error {
+			if isProxyEndpoint(address, proxyEndpoint) {
+				return nil
+			}
 			host, _, err := net.SplitHostPort(address)
 			if err != nil {
 				host = address
@@ -411,7 +505,8 @@ func newSafeHTTPClient(timeout time.Duration, allowPrivate bool, checkRedirectUR
 	transport := &http.Transport{
 		// SSRF-safe clients must not inherit env proxies: a CONNECT tunnel makes
 		// DialContext see the proxy address, bypassing the dial-time IP guard.
-		Proxy:                 nil,
+		// Only NewSafeHTTPClientForEgressViaProxy opts into an explicit proxy.
+		Proxy:                 proxyForRequest,
 		DialContext:           dialer.DialContext,
 		ForceAttemptHTTP2:     true,
 		MaxIdleConns:          100,

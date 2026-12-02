@@ -66,6 +66,27 @@ The UI and MCP tool never exposed that field; direct callers that used it to
 reach a LAN host must use a public URL or the upload path. Rejected URLs and
 import logs are redacted, so credentials embedded in a URL cannot be reflected.
 
+## Addendum — explicit proxy egress (OSS-493)
+
+Proxy-only deployments need provider downloads to traverse an operator-configured
+HTTP(S) proxy, but restoring `http.ProxyFromEnvironment` would let a CONNECT
+tunnel hide the destination from the dial-time IP guard. `pkg/utils` therefore
+adds one explicit opt-in, `NewSafeHTTPClientForEgressViaProxy`. It treats the
+configured proxy endpoint as trusted infrastructure: the endpoint may be private
+or loopback, and the dial guard exempts exactly that host and port. The endpoint
+is not trusted as a destination, and the proxy is never the enforcement point.
+Before the transport receives a proxy URL, the client resolves the destination
+and applies the complete `EgressPolicy`; a policy denial opens no proxy
+connection. Redirects keep the existing `CheckRedirect` and policy
+`RoundTripper` path.
+
+The local resolution is the authoritative IP guard. Because a forward proxy
+resolves the destination again, the design retains a DNS-rebinding (TOCTOU)
+window between the two resolutions; deployments must use a proxy that resolves
+the same hostname to the same address and must not rely on the proxy to enforce
+the IP policy. `NewSafeHTTPClient` and `NewSafeHTTPClientForEgress` keep
+`Proxy=nil`, so environment proxies are never honoured implicitly.
+
 ## Alternatives
 
 Keeping a single boolean with three named constants was smaller but left the

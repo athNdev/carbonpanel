@@ -30,6 +30,15 @@ causes are unwrapped before delivery diagnostics, so a raw indexer or receiver
 URL is never reflected. `url.Parse` errors are never chained into a diagnostic:
 the policy returns `ErrInvalidURL` with only the redacted form.
 
+Proxy-only deployments opt in with `NewSafeHTTPClientForEgressViaProxy`. The
+operator-configured proxy endpoint is trusted infrastructure (private or
+loopback allowed) and only that host and port are exempt from the dial guard. It
+is never a trusted destination: the full `EgressPolicy`, with local DNS
+resolution, runs before the proxy URL is returned, so a denial opens no proxy
+connection. Redirects still pass `CheckRedirect`. The local check is
+authoritative; the documented DNS-rebinding window requires the proxy to resolve
+the same hostname consistently. Existing constructors keep `Proxy=nil`.
+
 The `DISCO_ALLOW_LOOPBACK_TEST` escape hatch is honoured only inside a Go test
 binary (`testing.Testing()`) with the variable explicitly set to `1`. Production
 builds can never enable loopback through the environment. Controller-local
