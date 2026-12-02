@@ -281,6 +281,21 @@ func pluginLoader(loader string) bool {
 	return minecraft.GetModLoaderInfo(storage.ModLoader(loader)).ModsDirectory == "plugins"
 }
 
+// modrinthPluginLoader maps a normalized plugin-loader name to the Modrinth
+// loader facet used for plugin search. Modrinth lists plugin projects under
+// their Bukkit/Paper loader, so Paper-API-compatible server software such as
+// Pufferfish, Glowstone, Purpur, Spigot and Bukkit must ask for the same
+// "paper" facet as Paper; a server-software-specific facet (for example
+// "pufferfish") matches no projects and would hide plugins the hardcoded-paper
+// baseline returned. Folia is a first-class Modrinth loader, so it keeps its
+// own facet.
+func modrinthPluginLoader(loader string) string {
+	if strings.EqualFold(strings.TrimSpace(loader), "folia") {
+		return "folia"
+	}
+	return "paper"
+}
+
 func (m *ModOnlineManager) handleSearch(w http.ResponseWriter, r *http.Request, server *storage.Server) {
 	results, err := m.Search(r.Context(), server, ModSearchParams{
 		Query:     r.URL.Query().Get("query"),
@@ -360,7 +375,7 @@ func (m *ModOnlineManager) Search(ctx context.Context, server *storage.Server, p
 			return r.Slug
 		},
 			m.searchHangar(ctx, ua, p.Query, loader, mcVersion, installedMods),
-			m.searchModrinthType(ctx, token, ua, "plugin", p.Query, loader, mcVersion, installedMods),
+			m.searchModrinthType(ctx, token, ua, "plugin", p.Query, modrinthPluginLoader(loader), mcVersion, installedMods),
 		)
 	} else {
 		// Modrinth
@@ -396,9 +411,10 @@ func (m *ModOnlineManager) searchModrinth(ctx context.Context, token, ua, query,
 	return m.searchModrinthType(ctx, token, ua, "mod", query, loader, mcVersion, installed)
 }
 
-// searchModrinthType narrows Modrinth to a project type. The plugin path uses
-// "plugin" (with the paper facet) so Paper-family servers do not wade through
-// fabric/forge mods; the default mod path is unchanged.
+// searchModrinthType narrows Modrinth to a project type. The plugin path passes
+// project type "plugin" with a Paper-family loader facet normalized by
+// modrinthPluginLoader, so Paper-family servers do not wade through
+// fabric/forge mods; the default mod path passes the mod loader unchanged.
 func (m *ModOnlineManager) searchModrinthType(ctx context.Context, token, ua, projectType, query, loader, mcVersion string, installed map[string]bool) []SearchModResult {
 	if loader == "vanilla" {
 		loader = ""

@@ -563,6 +563,118 @@ func TestModOnlineManager_PaperServerSearchStillUsesPaperPlatform(t *testing.T) 
 	assert.Equal(t, "PaperPlugin", payload.Results[0].Slug)
 }
 
+func TestModOnlineManager_PluginSearchFacetForPaperCompatibleLoaders(t *testing.T) {
+	cases := []struct {
+		name   string
+		loader string
+	}{
+		{name: "Pufferfish", loader: "pufferfish"},
+		{name: "Glowstone", loader: "glowstone"},
+		{name: "Paper", loader: "paper"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			log := logger.New()
+			store, _ := newModSearchStoreWithLoader(t, db.ModLoader(tc.loader), "srv-"+tc.loader)
+
+			mockHangar := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = w.Write([]byte(`{"pagination":{"count":0,"limit":25,"offset":0},"result":[]}`))
+			}))
+			t.Cleanup(mockHangar.Close)
+
+			var modrinthFacets string
+			mockModrinth := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				modrinthFacets = r.URL.Query().Get("facets")
+				_, _ = w.Write([]byte(`{"hits":[],"offset":0,"limit":25,"total_hits":0}`))
+			}))
+			t.Cleanup(mockModrinth.Close)
+
+			authMgr, policyEnforcer := testNoAuthPolicy(t)
+			manager := NewModOnlineManager(store, log, authMgr, policyEnforcer, ModOnlineOptions{
+				HangarBaseURL:   mockHangar.URL,
+				ModrinthBaseURL: mockModrinth.URL,
+			})
+
+			req := httptest.NewRequest(http.MethodGet, "/api/v1/servers/srv-"+tc.loader+"/mods/search?query=test&loader="+tc.loader+"&mc_version=1.21.1", nil)
+			rec := httptest.NewRecorder()
+			manager.ServeHTTP(rec, req)
+			require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
+
+			// Pufferfish and Glowstone are server software, not Modrinth
+			// loader facets: asking for their name would return no plugins,
+			// so they must share the Paper-API-compatible paper facet.
+			require.NotEmpty(t, modrinthFacets, "Modrinth must have been queried")
+			assert.Contains(t, modrinthFacets, "project_type:plugin")
+			assert.Contains(t, modrinthFacets, "categories:paper",
+				"%s must use Modrinth's paper facet", tc.loader)
+			if tc.loader != "paper" {
+				assert.NotContains(t, modrinthFacets, "categories:"+tc.loader,
+					"%s is not a Modrinth loader facet", tc.loader)
+			}
+			assert.NotContains(t, modrinthFacets, "categories:folia")
+		})
+	}
+}
+
+func TestModOnlineManager_FoliaPluginVersionsUseFoliaPlatform(t *testing.T) {
+	log := logger.New()
+	store, _ := newModSearchStoreWithLoader(t, db.ModLoaderFolia, "srv-folia-versions")
+
+	mockHangar := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/projects/FoliaPlugin":
+			_, _ = w.Write([]byte(`{"id":31,"name":"FoliaPlugin","namespace":{"owner":"owner","slug":"FoliaPlugin"}}`))
+		case "/projects/owner/FoliaPlugin/versions":
+			// The PAPER build is not Folia-compatible; only the FOLIA build
+			// must satisfy the lookup.
+			_, _ = w.Write([]byte(`{
+			  "pagination": {"count": 2, "limit": 25, "offset": 0},
+			  "result": [
+			    {"id": 34580, "projectId": 31, "name": "2.0.0", "visibility": "public",
+			     "channel": {"name": "Release"},
+			     "downloads": {"PAPER": {"fileInfo": {"name": "FoliaPlugin-paper.jar", "sizeBytes": 10, "sha256Hash": "abc"}, "downloadUrl": "https://hangarcdn/FoliaPlugin-paper.jar"}},
+			     "platformDependencies": {"PAPER": ["1.21.1"]}},
+			    {"id": 34581, "projectId": 31, "name": "2.0.1", "visibility": "public",
+			     "channel": {"name": "Release"},
+			     "downloads": {"FOLIA": {"fileInfo": {"name": "FoliaPlugin-folia.jar", "sizeBytes": 11, "sha256Hash": "def"}, "downloadUrl": "https://hangarcdn/FoliaPlugin-folia.jar"}},
+			     "platformDependencies": {"FOLIA": ["1.21.1"]}}
+			  ]
+			}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(mockHangar.Close)
+
+	var modrinthCalls atomic.Int32
+	mockModrinth := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		modrinthCalls.Add(1)
+		_, _ = w.Write([]byte(`[]`))
+	}))
+	t.Cleanup(mockModrinth.Close)
+
+	authMgr, policyEnforcer := testNoAuthPolicy(t)
+	manager := NewModOnlineManager(store, log, authMgr, policyEnforcer, ModOnlineOptions{
+		HangarBaseURL:   mockHangar.URL,
+		ModrinthBaseURL: mockModrinth.URL,
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/servers/srv-folia-versions/mods/FoliaPlugin/versions?loader=folia&mc_version=1.21.1", nil)
+	rec := httptest.NewRecorder()
+	manager.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
+
+	var payload struct {
+		Versions []ModVersionItem `json:"versions"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &payload))
+
+	require.Len(t, payload.Versions, 1, "only the Folia build should be returned: %+v", payload.Versions)
+	assert.Equal(t, "FoliaPlugin-folia.jar", payload.Versions[0].FileName)
+	assert.Equal(t, "https://hangarcdn/FoliaPlugin-folia.jar", payload.Versions[0].DownloadURL)
+	assert.Zero(t, modrinthCalls.Load(), "a Hangar Folia build must satisfy the lookup without Modrinth fallback")
+}
+
 func TestModOnlineManager_HangarDefaultPathUsesConfiguredUAAndHTTPClient(t *testing.T) {
 	log := logger.New()
 	store, _ := newModSearchStoreWithLoader(t, db.ModLoaderPaper, "srv-hangar-default")
