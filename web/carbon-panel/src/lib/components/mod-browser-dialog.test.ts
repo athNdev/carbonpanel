@@ -222,6 +222,22 @@ test('closing the dialog mid-install cannot wedge the install button (E7)', () =
 	);
 });
 
+test('both install paths release only the install token they began with (idx 49)', () => {
+	// A wizard plan (or a server plan) that resolves after close/reopen or a
+	// newer install must not clear the newer region's installing flag.
+	const begins = [...content.matchAll(/const installToken = store\.beginInstall\(\)/g)];
+	assert.equal(begins.length, 2, 'the wizard and server paths must each capture their own token');
+	assert.equal(
+		[...content.matchAll(/store\.endInstall\(installToken\)/g)].length,
+		2,
+		'both finally blocks must pass the token they began with'
+	);
+	assert.ok(
+		!content.includes('store.endInstall()'),
+		'an unconditional endInstall can release a newer install after a stale plan'
+	);
+});
+
 test('unresolved dependencies surface in the install outcomes (E9)', () => {
 	const dependencyPlan = fs.readFileSync(path.join(modsDir, 'dependency-plan.ts'), 'utf-8');
 	assert.ok(

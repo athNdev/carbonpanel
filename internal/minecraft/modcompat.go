@@ -149,6 +149,13 @@ func ScanDatapackCompatibility(datapacksDir, targetVersion string) []ModCompatRe
 			continue
 		}
 		report.Constraint = pack.String()
+		if _, known := GamePackFormat(targetVersion); !known {
+			// The target release is unknown (snapshot/future), so the pack's
+			// compatibility cannot be judged. Keep the indeterminate status
+			// instead of letting the empty warning imply compatible.
+			reports = append(reports, report)
+			continue
+		}
 		if warning := PackFormatWarning(pack, targetVersion); warning != "" {
 			report.Status = ModCompatIncompatible
 			report.Reason = warning

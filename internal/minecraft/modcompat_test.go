@@ -283,6 +283,53 @@ func TestScanDatapackCompatibility(t *testing.T) {
 	}
 }
 
+func TestScanDatapackCompatibility_UnknownTargetIsUnknown(t *testing.T) {
+	datapacks := filepath.Join(t.TempDir(), "world", "datapacks")
+	if err := os.MkdirAll(datapacks, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// A pack built for a known modern format, and one built for an old format,
+	// are both indeterminate against a snapshot target whose pack format is
+	// not in the table. Neither may be reported compatible.
+	writeZipWithEntries(t, filepath.Join(datapacks, "modern.zip"), map[string]string{
+		"pack.mcmeta": `{"pack":{"pack_format":48}}`,
+	})
+	writeZipWithEntries(t, filepath.Join(datapacks, "legacy.zip"), map[string]string{
+		"pack.mcmeta": `{"pack":{"pack_format":15}}`,
+	})
+
+	reports := ScanDatapackCompatibility(datapacks, "24w40a")
+	if len(reports) != 2 {
+		t.Fatalf("reports = %+v, want two", reports)
+	}
+	for _, report := range reports {
+		if report.Status != ModCompatUnknown {
+			t.Fatalf("%s on 24w40a = %s, want unknown (not compatible)", report.File, report.Status)
+		}
+	}
+	// Known targets keep the existing compatible/incompatible verdicts.
+	byName := map[string]ModCompatReport{}
+	for _, report := range ScanDatapackCompatibility(datapacks, "1.21.4") {
+		byName[report.File] = report
+	}
+	if got := byName["modern.zip"]; got.Status != ModCompatCompatible {
+		t.Fatalf("modern.zip on 1.21.4 = %+v, want compatible", got)
+	}
+	if got := byName["legacy.zip"]; got.Status != ModCompatCompatible {
+		t.Fatalf("legacy.zip on 1.21.4 = %+v, want compatible", got)
+	}
+	byName = map[string]ModCompatReport{}
+	for _, report := range ScanDatapackCompatibility(datapacks, "1.20.1") {
+		byName[report.File] = report
+	}
+	if got := byName["modern.zip"]; got.Status != ModCompatIncompatible {
+		t.Fatalf("modern.zip on 1.20.1 = %+v, want incompatible", got)
+	}
+	if got := byName["legacy.zip"]; got.Status != ModCompatCompatible {
+		t.Fatalf("legacy.zip on 1.20.1 = %+v, want compatible", got)
+	}
+}
+
 func TestMinecraftConstraintMatch(t *testing.T) {
 	cases := []struct {
 		constraint string

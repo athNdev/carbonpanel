@@ -112,7 +112,7 @@ func TestHangarRequestsUseConfiguredEgressProxy(t *testing.T) {
 		ProviderEgressProxyURL: proxy.URL,
 	})
 
-	results := manager.searchHangar(context.Background(), "CarbonTest/1.0", "via", "1.21.1", nil)
+	results := manager.searchHangar(context.Background(), "CarbonTest/1.0", "via", "paper", "1.21.1", nil)
 	if len(results) != 1 || results[0].Slug != "ViaVersion" {
 		t.Fatalf("Hangar response was not returned through the proxy: %+v", results)
 	}

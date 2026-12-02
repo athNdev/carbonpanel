@@ -137,29 +137,68 @@ func matchFatalLine(text string) (string, bool) {
 
 // repeatedStackReason reports the same Java stack repeating within the
 // current boot window (a crash loop one boot attempt is retrying through).
-// Stacks are deduplicated by their first line — the exception header — and
-// only count when an actual stack frame follows, so alarming one-off prose
-// from mods is not evidence.
+// Stacks are deduplicated by a stable signature built from the normalized
+// exception header plus the following stack frames, and only count when an
+// actual stack frame follows, so alarming one-off prose from mods is not
+// evidence. Header-only keys would merge unrelated failures that share a
+// generic exception message.
 func repeatedStackReason(window []logEntry) (string, bool) {
-	counts := make(map[string]int)
+	type stackCount struct {
+		header string
+		count  int
+	}
+	counts := make(map[string]*stackCount)
 	for i, e := range window {
 		header, ok := exceptionHeader(e.text)
 		if !ok || !hasStackFrame(window, i) {
 			continue
 		}
-		counts[header]++
+		key := stackSignature(window, i, header)
+		entry := counts[key]
+		if entry == nil {
+			entry = &stackCount{header: header}
+			counts[key] = entry
+		}
+		entry.count++
 	}
-	best := ""
-	bestCount := 0
-	for header, count := range counts {
-		if count >= repeatedStackThreshold && (count > bestCount || (count == bestCount && header < best)) {
-			best, bestCount = header, count
+	bestKey := ""
+	var best *stackCount
+	for key, entry := range counts {
+		if entry.count < repeatedStackThreshold {
+			continue
+		}
+		if best == nil || entry.count > best.count || (entry.count == best.count && key < bestKey) {
+			bestKey, best = key, entry
 		}
 	}
-	if bestCount == 0 {
+	if best == nil {
 		return "", false
 	}
-	return truncateReason(fmt.Sprintf("repeated identical crash stack (%dx): %s", bestCount, best)), true
+	return truncateReason(fmt.Sprintf("repeated identical crash stack (%dx): %s", best.count, best.header)), true
+}
+
+// stackSignature builds the dedup key for a stack anchored at headerIndex:
+// the normalized header plus up to three contiguous stack frames. Whitespace
+// is collapsed so formatting differences do not split one real loop, while
+// different frames still distinguish unrelated stacks sharing a header.
+func stackSignature(window []logEntry, headerIndex int, header string) string {
+	var b strings.Builder
+	b.WriteString(normalizeStackText(header))
+	frames := 0
+	for i := headerIndex + 1; i < len(window) && frames < 3; i++ {
+		cleaned := cleanReason(window[i].text)
+		if !isStackFrame(cleaned) {
+			break
+		}
+		b.WriteString("\n")
+		b.WriteString(normalizeStackText(cleaned))
+		frames++
+	}
+	return b.String()
+}
+
+func normalizeStackText(text string) string {
+	return strings.Join(strings.Fields(text), " ")
 }
 
 // exceptionHeader reports whether a log line opens a Java stack trace and

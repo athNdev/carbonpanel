@@ -153,6 +153,42 @@ func TestDetectBootFailureRepeatedIdenticalStack(t *testing.T) {
 	}
 }
 
+func TestDetectBootFailureDoesNotMergeStacksSharingAGenericHeader(t *testing.T) {
+	// Three unrelated failures share one generic exception header. Keying the
+	// tally by header alone would report a false "repeated identical stack".
+	header := "[main/ERROR]: java.lang.RuntimeException: tick failed"
+	frames := []string{
+		"[main/ERROR]: \tat net.minecraft.server.MinecraftServer.runServer(MinecraftServer.java:1234)",
+		"[main/ERROR]: \tat net.minecraft.world.level.Level.tick(Level.java:456)",
+		"[main/ERROR]: \tat net.minecraft.server.level.ServerLevel.tickChunk(ServerLevel.java:789)",
+	}
+	lines := []string{ts(2, 51) + " [init] Starting the Minecraft server..."}
+	for i, frame := range frames {
+		lines = append(lines, ts(3, i)+" "+header, ts(3, i)+" "+frame)
+	}
+	if reason, ok := DetectBootFailure(lines, bootStart); ok {
+		t.Fatalf("three different stacks sharing a header are not a repeated identical stack: %q", reason)
+	}
+
+	// Two truly identical stacks stay below the threshold, then the third
+	// lifts the same signature to a report: identical stacks still dedup.
+	identical := []string{ts(2, 51) + " [init] Starting the Minecraft server..."}
+	for i := 0; i < 2; i++ {
+		identical = append(identical, ts(3, i)+" "+header, ts(3, i)+" "+frames[0])
+	}
+	if reason, ok := DetectBootFailure(identical, bootStart); ok {
+		t.Fatalf("two identical stacks are below the %dx threshold: %q", repeatedStackThreshold, reason)
+	}
+	identical = append(identical, ts(3, 2)+" "+header, ts(3, 2)+" "+frames[0])
+	reason, ok := DetectBootFailure(identical, bootStart)
+	if !ok {
+		t.Fatal("three identical stacks must still be reported")
+	}
+	if !strings.Contains(reason, "repeated identical crash stack (3x)") || !strings.Contains(reason, "RuntimeException") {
+		t.Fatalf("reason = %q, want the repeated identical stack and its header", reason)
+	}
+}
+
 func TestDetectBootFailureToleratesOneOffAndDistinctStacks(t *testing.T) {
 	header := "[main/ERROR]: java.lang.IllegalStateException: incompatible mod set"
 	frame := "[main/ERROR]: \tat net.minecraftforge.fml.ModLoader.gatherAndInitializeMods(ModLoader.java:56)"

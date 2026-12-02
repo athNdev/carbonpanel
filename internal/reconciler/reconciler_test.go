@@ -325,6 +325,23 @@ func TestClassifyExit(t *testing.T) {
 	}
 }
 
+func TestObsAliveTreatsRestartingContainerAsAlive(t *testing.T) {
+	for _, status := range []db.ServerStatus{
+		db.StatusRunning, db.StatusStarting, db.StatusUnhealthy, db.StatusPaused,
+	} {
+		if !obsAlive(observedState{Exists: true, Status: status}) {
+			t.Errorf("obsAlive(%s) = false, want true", status)
+		}
+	}
+	for _, status := range []db.ServerStatus{
+		db.StatusStopped, db.StatusError, db.StatusStopping,
+	} {
+		if obsAlive(observedState{Exists: true, Status: status}) {
+			t.Errorf("obsAlive(%s) = true, want false", status)
+		}
+	}
+}
+
 // --- debouncer tests -------------------------------------------------------
 //
 // NOTE: the debouncer's coalescing and per-key independence behaviour is
@@ -1366,6 +1383,43 @@ func TestDeferredStopAnnouncementIsDroppedWhenTheServerStartsAgain(t *testing.T)
 	}
 	if types := bus.types(); len(types) != 0 {
 		t.Fatalf("events = %v, want no stop announcement after a restart", types)
+	}
+}
+
+func TestPendingStopIsDroppedForRestartingContainer(t *testing.T) {
+	// The stored row still says stopped, but Docker is restarting the
+	// container (StatusStarting). That is a live container, so the deferred
+	// stop announcement is moot: clear it instead of emitting SERVER_STOP.
+	server := &db.Server{ID: "s1", Name: "S", NodeID: "default", ContainerID: "c1", Status: db.StatusStopped}
+	store := newFakeStore(server)
+	cli := &fakeClient{
+		summary: &container.Summary{ID: "c1"},
+		state:   &docker.ContainerState{ContainerID: "c1", Status: db.StatusStarting, Running: true},
+	}
+	bus := &fakeBus{}
+	r := New(store, fakeResolver{cli: cli}, &fakeProxy{}, bus, nil, nil, Config{
+		SweepInterval: 20 * time.Millisecond,
+	})
+	r.rememberPendingStop("s1", db.StatusStopped, "")
+	// Age the evidence past the one-sweep grace window so the pre-fix code
+	// would announce the stop on this pass.
+	r.mu.Lock()
+	pending := r.pendingStops["s1"]
+	pending.at = time.Now().Add(-time.Minute)
+	r.pendingStops["s1"] = pending
+	r.mu.Unlock()
+
+	if err := r.ReconcileServer(context.Background(), "s1"); err != nil {
+		t.Fatalf("ReconcileServer: %v", err)
+	}
+	if types := bus.types(); len(types) != 0 {
+		t.Fatalf("events = %v, want no SERVER_STOP for a restarting container", types)
+	}
+	r.mu.Lock()
+	_, stillPending := r.pendingStops["s1"]
+	r.mu.Unlock()
+	if stillPending {
+		t.Fatal("pending stop was not cleared for a restarting container")
 	}
 }
 
