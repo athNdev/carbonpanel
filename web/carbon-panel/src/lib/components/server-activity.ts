@@ -29,6 +29,8 @@ const actionLabels = new Map([
 	['player.bulk', 'Moderate players'],
 	['player.undo', 'Undo moderation action'],
 	['player.skin.refresh', 'Refresh player skin'],
+	['subuser.set', 'Grant server access'],
+	['subuser.remove', 'Revoke server access'],
 	['world.bind', 'Apply library world'],
 	['world.unbind', 'Unlink library world'],
 	['world_view.overlay.set', 'Update map overlays'],
@@ -74,7 +76,22 @@ function describeOutcome(
 export function activityCategory(event: string) {
 	const family = event.split('.')[0];
 	if (family === 'world_view') return 'world';
+	if (family === 'subuser') return 'server';
 	return ['server', 'player', 'mod', 'world'].includes(family) ? family : 'other';
+}
+
+const permissionsPreviewLimit = 8;
+
+function describePermissions(raw: unknown, truncated: unknown) {
+	if (!Array.isArray(raw)) return '';
+	const values = raw
+		.filter((value): value is string => typeof value === 'string' && value.trim() !== '')
+		.map((value) => value.trim());
+	if (values.length === 0) return '';
+	const shown = values.slice(0, permissionsPreviewLimit);
+	const extra = values.length - shown.length;
+	const preview = `${shown.join(', ')}${extra > 0 ? ` +${extra} more` : ''}`;
+	return truncated === true ? `${preview} (truncated)` : preview;
 }
 
 export function describeActivity(entry: ActivityLogEntry) {
@@ -83,6 +100,7 @@ export function describeActivity(entry: ActivityLogEntry) {
 	const addDetail = (label: string, value: unknown) => {
 		if (typeof value === 'string' && value.trim()) details.push([label, value]);
 	};
+	const isSubuserEvent = entry.event.startsWith('subuser.');
 	const { targets, failures } = props;
 	const counts =
 		entry.event === 'player.bulk' &&
@@ -104,6 +122,10 @@ export function describeActivity(entry: ActivityLogEntry) {
 	addDetail('Mod', props.display_name || props.file || props.stack);
 	addDetail('World', props.level_name);
 	if (entry.event === 'player.bulk') addDetail('Action', props.action);
+	if (isSubuserEvent) {
+		addDetail('User', props.user_id);
+		addDetail('Permissions', describePermissions(props.permissions, props.permissions_truncated));
+	}
 	if (counts)
 		details.push(['Targets', `${counts.targets - counts.failures} of ${counts.targets} applied`]);
 	addDetail('Request ID', entry.requestId);
