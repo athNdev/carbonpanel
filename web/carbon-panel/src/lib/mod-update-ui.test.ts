@@ -351,7 +351,11 @@ test('malformed persisted policy fails closed and legacy empty config stays unse
 		{ config: JSON.stringify({ enabled: true, skip_when_running: 'yes' }), status: 1 },
 		1
 	);
-	assert.equal(malformedSkip.skipWhenRunning, true, 'a malformed value keeps the previous behaviour');
+	assert.equal(
+		malformedSkip.skipWhenRunning,
+		true,
+		'a malformed value keeps the previous behaviour'
+	);
 	assert.equal(JSON.parse(buildPolicyConfig(malformedSkip)).skip_when_running, true);
 });
 
