@@ -93,7 +93,7 @@ func TestProxyEgressAllowedDestinationGoesThroughProxyOnce(t *testing.T) {
 	if err != nil {
 		t.Fatalf("allowed destination through proxy failed: %v", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
 		t.Fatalf("read proxied response: %v", err)
@@ -142,7 +142,7 @@ func TestProxyEgressTrustsHostnameResolvedProxyEndpoint(t *testing.T) {
 	if err != nil {
 		t.Fatalf("allowed destination through hostname proxy endpoint failed: %v", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
 		t.Fatalf("read proxied response: %v", err)
