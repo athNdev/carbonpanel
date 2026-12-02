@@ -791,12 +791,11 @@ one at https://mozilla.org/MPL/2.0/.
 			/>
 		{/if}
 	{/snippet}
-	<p role="status" class="px-3 text-sm text-muted-foreground">{updateStatus}</p>
 	<!--
 		Always mounted: a live region must already be in the accessibility tree
 		before its text changes, or a screen reader may not announce the update.
-		An empty region renders no line box, so it adds no gap between the check
-		summary above and the update bar below.
+		An empty region renders no line box, so it adds no gap before the update
+		bar below.
 	-->
 	<p role="status" class="px-3 text-sm text-warning-text">{selectionNotice}</p>
 	{#if availableUpdates.length > 0}

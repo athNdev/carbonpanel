@@ -143,6 +143,28 @@ test('the installed row exposes the status cell used by the narrow card grid', a
 	}
 });
 
+test('a completed update check announces its summary from one live region', async () => {
+	stubModClient();
+	const ui = mountUi();
+	try {
+		await flush();
+		const check = ui.target.querySelector(
+			'button[aria-label="Check for updates"]'
+		) as HTMLButtonElement | null;
+		assert.ok(check, 'the check trigger is present');
+		check.click();
+		await flush();
+		// The summarizer counts the single installed file with no preview state.
+		const summary = 'Checked 1 installed file.';
+		const announcing = [...ui.target.querySelectorAll('[role="status"]')].filter((node) =>
+			(node.textContent ?? '').includes(summary)
+		);
+		assert.equal(announcing.length, 1, 'the check summary is announced exactly once');
+	} finally {
+		ui.unmount();
+	}
+});
+
 test('a tagged mod-listing failure adds no component toast', async () => {
 	stubModClient({
 		listMods: async () => {

@@ -135,20 +135,37 @@ async function settle() {
 	await tick();
 }
 
-function statusRegions(target: HTMLElement): HTMLParagraphElement[] {
-	return Array.from(target.querySelectorAll<HTMLParagraphElement>('p[role="status"]'));
+function statusRegions(target: HTMLElement): HTMLElement[] {
+	return Array.from(target.querySelectorAll<HTMLElement>('[role="status"]'));
 }
 
-function checkSummary(target: HTMLElement): HTMLParagraphElement {
+function checkSummary(target: HTMLElement): HTMLElement {
 	const regions = statusRegions(target);
-	assert.equal(regions.length, 2, 'the pane has one check summary and one selection notice region');
-	return regions[0];
+	assert.equal(
+		regions.length,
+		2,
+		'the pane has one check summary strip and one selection notice region'
+	);
+	const strip = regions.find((region) => region.tagName === 'DIV');
+	assert.ok(strip, 'the check summary status strip is missing');
+	// The strip is the live region; this span is the single element that renders
+	// the summary text, so exact-text assertions read the summary itself rather
+	// than surrounding indentation.
+	const summary = strip.querySelector<HTMLElement>('span');
+	assert.ok(summary, 'the check summary text is missing');
+	return summary;
 }
 
 function noticeRegion(target: HTMLElement): HTMLParagraphElement {
 	const regions = statusRegions(target);
-	assert.equal(regions.length, 2, 'the pane has one check summary and one selection notice region');
-	return regions[1];
+	assert.equal(
+		regions.length,
+		2,
+		'the pane has one check summary strip and one selection notice region'
+	);
+	const notice = regions.find((region) => region.tagName === 'P');
+	assert.ok(notice, 'the selection notice region is missing');
+	return notice as HTMLParagraphElement;
 }
 
 function selectFirstUpdate(target: HTMLElement) {
