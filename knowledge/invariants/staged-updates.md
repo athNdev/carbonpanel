@@ -51,7 +51,8 @@ staged publication unadopted so recovery makes that comparison first.
 
 A due sweep that meets a batch retained by its own active server-operation lock
 treats it as an intentional hold: no apply error, no republish and no second
-compensation. Recovery still owns the decision.
+compensation. Recovery still owns the decision. A next-restart commit from start,
+restart or the scheduler takes that same claim too.
 
 A typed publish error whose outcome is not the definite one is reported as
 uncertain, so an unrecognised outcome never compensates under a possible

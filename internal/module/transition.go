@@ -143,11 +143,17 @@ func TryBeginServerModuleArchive(serverID string) (*ModuleTransition, error) {
 	gate := moduleGateFor(serverID)
 	gate.mu.Lock()
 	defer gate.mu.Unlock()
-	if gate.mutation || gate.export {
+	if gate.export {
 		return nil, ErrModuleLifecycleInFlight
 	}
+	// Report the data-path owner when a publication runs beside a module
+	// mutation: the publication reason is the one the caller must wait on, and
+	// the generic lifecycle message would hide it.
 	if gate.publication {
 		return nil, ErrStagedPublication
+	}
+	if gate.mutation {
+		return nil, ErrModuleLifecycleInFlight
 	}
 	if gate.dataWrites > 0 {
 		return nil, ErrServerDataWrite
