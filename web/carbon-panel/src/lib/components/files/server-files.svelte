@@ -217,11 +217,17 @@ one at https://mozilla.org/MPL/2.0/.
 		const isCurrent = () => request === requestNumber && server.id === serverId;
 		try {
 			loading = true;
-			const response = await rpcClient.file.listFiles({
-				serverId,
-				path: '',
-				tree: true
-			});
+			const response = await rpcClient.file.listFiles(
+				{
+					serverId,
+					path: '',
+					tree: true
+				},
+				// A listing for a server the operator already left must not reach
+				// the global interceptor toast or loading indicator. The catch
+				// below reports current failures once; stale ones stay silent.
+				silentCallOptions
+			);
 			if (!isCurrent()) return;
 			files = response.files;
 		} catch (error) {

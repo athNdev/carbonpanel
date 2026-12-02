@@ -45,21 +45,34 @@ const { FileInfoSchema } = await import('$lib/proto/carbonpanel/v1/file_pb');
 const { ServerSchema, ServerStatus } = await import('$lib/proto/carbonpanel/v1/common_pb');
 const { default: ServerFiles } = await import('./server-files.svelte');
 
+type CallOptions = { headers?: Headers };
 type FileClient = {
-	listFiles: (request: { serverId: string; path: string; tree: boolean }) => Promise<{
+	listFiles: (
+		request: { serverId: string; path: string; tree: boolean },
+		options?: CallOptions
+	) => Promise<{
 		files: unknown[];
 	}>;
 };
 type FileResponse = Awaited<ReturnType<FileClient['listFiles']>>;
 
 const originalFileClient = rpcClient.file;
+// The listing must opt into the silent RPC path so a discarded request cannot
+// toast through the global interceptor.
+const listCallOptions: (CallOptions | undefined)[] = [];
 afterEach(() => {
 	errorToasts.length = 0;
+	listCallOptions.length = 0;
 	(rpcClient as unknown as { file: FileClient }).file = originalFileClient as unknown as FileClient;
 });
 
 function stubFileClient(listFiles: FileClient['listFiles']) {
-	(rpcClient as unknown as { file: FileClient }).file = { listFiles };
+	(rpcClient as unknown as { file: FileClient }).file = {
+		listFiles: (request, options) => {
+			listCallOptions.push(options);
+			return listFiles(request, options);
+		}
+	};
 }
 
 function deferred<T>() {
@@ -160,6 +173,11 @@ test('a late listing for the previous server cannot replace the current tree', a
 		ui.setServer(server('server-b', 'Beta'));
 		await flush();
 		assert.deepEqual(calls, ['server-a', 'server-b'], 'switching servers lists the new one');
+		assert.deepEqual(
+			listCallOptions.map((options) => options?.headers?.get('X-Silent-Request')),
+			['true', 'true'],
+			'every listing is a silent RPC, so a stale failure cannot toast globally'
+		);
 
 		// B settles first with its own tree.
 		pending.get('server-b')?.resolve(listResponse('beta.txt'));
@@ -230,6 +248,11 @@ test('a current listing failure still toasts and terminates loading', async () =
 		await flush();
 		assert.deepEqual(errorToasts, ['Failed to load files']);
 		assert.equal(spinnerCount(ui.target), 0, 'a current failure must not leave a spinner');
+		assert.equal(
+			listCallOptions[0]?.headers?.get('X-Silent-Request'),
+			'true',
+			'the current failure is reported by the component, not the interceptor'
+		);
 	} finally {
 		ui.unmount();
 	}
