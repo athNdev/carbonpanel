@@ -3791,8 +3791,15 @@ func (s *ServerService) RestartServer(ctx context.Context, req *connect.Request[
 	restartWindow := s.interactiveStopWindow(ctx, server)
 	if err := s.runPublicationMutation(ctx, &publication, server, "restart", requestID, func() error {
 		publication.RuntimeAttempted = true
-		if _, stopErr := dockerCli.StopContainerWithin(ctx, server.ContainerID, restartWindow); stopErr != nil {
+		found, stopErr := dockerCli.StopContainerWithin(ctx, server.ContainerID, restartWindow)
+		if stopErr != nil {
 			return stopErr
+		}
+		if !found {
+			// Nothing was stopped and no start was attempted: Docker has no
+			// such container, so the caller can safely fall back to recreation
+			// without treating the restart as a possibly accepted mutation.
+			return fmt.Errorf("%w: container %s is absent before the restart", docker.ErrRecreatePreflight, server.ContainerID)
 		}
 		select {
 		case <-ctx.Done():
