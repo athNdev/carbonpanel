@@ -83,7 +83,9 @@ one at https://mozilla.org/MPL/2.0/.
 	// Match the backend contract (internal/auth ErrSessionTimeoutMin): the
 	// server rejects timeouts below 300 seconds with InvalidArgument.
 	const sessionTimeoutMinSeconds = 300;
-	const sessionTimeoutMinHours = sessionTimeoutMinSeconds / 3600;
+	// Hours are shown to four decimals, so derive the minimum at the same
+	// precision; the 300-second boundary must satisfy the field's own min.
+	const sessionTimeoutMinHours = Math.round((sessionTimeoutMinSeconds / 3600) * 10000) / 10000;
 
 	let parsedSessionHours = $derived.by(() => {
 		// The number input binds a number (or null/undefined when cleared), so
@@ -95,6 +97,9 @@ one at https://mozilla.org/MPL/2.0/.
 	});
 	let sessionTimeoutError = $derived.by(() => {
 		if (parsedSessionHours === null) return 'Enter the timeout in hours';
+		// Compare the raw typed hours with the displayed minimum. Comparing only
+		// rounded seconds would accept values below the advertised min (0.0832
+		// rounds to 300s) while the native range check still rejects them.
 		if (parsedSessionHours < sessionTimeoutMinHours) {
 			return 'Session timeout must be at least 5 minutes';
 		}
@@ -111,7 +116,9 @@ one at https://mozilla.org/MPL/2.0/.
 	);
 
 	function setSessionTimeoutFromSeconds(seconds: number) {
-		const hours = Math.round((seconds / 3600) * 100) / 100;
+		// Four decimals keep sub-hour server values round-tripping through the
+		// field (302s -> 0.0839h, 300s -> 0.0833h) while whole hours stay whole.
+		const hours = Math.round((seconds / 3600) * 10000) / 10000;
 		sessionTimeoutText = String(hours);
 	}
 
@@ -244,7 +251,7 @@ one at https://mozilla.org/MPL/2.0/.
 
 {#if loading}
 	<div class="flex items-center justify-center py-16">
-		<CarbonInlineLoading description="Loading authentication settings..." />
+		<CarbonInlineLoading description="Loading authentication settings…" />
 	</div>
 {:else if config}
 	<div class="grid gap-6 lg:grid-cols-2">
@@ -261,7 +268,7 @@ one at https://mozilla.org/MPL/2.0/.
 							Authentication Settings
 						</h2>
 						<p class="mt-0.5 font-sans text-xs text-muted-foreground">
-							Manage login methods and access controls
+							Manage sign-in methods and access controls
 						</p>
 					</div>
 				</div>
@@ -273,7 +280,7 @@ one at https://mozilla.org/MPL/2.0/.
 				>
 					<div class="space-y-0.5 pr-4">
 						<p class="font-sans text-sm text-foreground">Local Authentication</p>
-						<p class="text-xs text-muted-foreground">Username and password login</p>
+						<p class="text-xs text-muted-foreground">Username and password sign-in</p>
 					</div>
 					{#if canEdit}
 						<input
@@ -362,18 +369,21 @@ one at https://mozilla.org/MPL/2.0/.
 				>
 					<div class="space-y-0.5">
 						<label for="session-timeout-hours" class="font-sans text-sm text-foreground"
-							>Session Timeout</label
+							>Session timeout</label
 						>
 						<p class="text-xs text-muted-foreground">How long sessions remain valid</p>
 					</div>
 					{#if canEdit}
 						<div class="flex items-center gap-2">
+							<!-- step="any" keeps every four-decimal value at or above the
+							     minimum step-valid; a fixed step marks 0.0839 (302s) as
+							     stepMismatch and paints a false invalid border. -->
 							<CarbonTextInput
 								id="session-timeout-hours"
 								type="number"
-								min={0.084}
-								step={0.5}
-								class="[&_input]:h-8 [&_input]:w-24 [&_input]:bg-background"
+								min={sessionTimeoutMinHours}
+								step="any"
+								class="[&_input]:h-8 [&_input]:w-[7.5rem] [&_input]:bg-background"
 								bind:value={sessionTimeoutText}
 								error={sessionTimeoutError}
 								disabled={saving}
@@ -395,10 +405,10 @@ one at https://mozilla.org/MPL/2.0/.
 					>
 						{#if saving}
 							<Loader2 class="h-4 w-4 animate-spin" />
-							Saving...
+							Saving…
 						{:else}
 							<Save class="h-4 w-4" />
-							Save Changes
+							Save changes
 						{/if}
 					</CarbonButton>
 				{/if}

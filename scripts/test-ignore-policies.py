@@ -118,6 +118,7 @@ def check_docker_context(directory):
                      "cmd/carbon-panel/main.go", "proto/carbonpanel/v1/backup.proto",
                      "pkg/proto/carbonpanel/v1/backup.pb.go", "config.example.yaml",
                      "web/carbon-panel/package.json", "scripts/web-build.sh", ".env.example",
+                     "web/carbon-panel/src/routes/servers/+page.svelte",
                      "web/carbon-panel/src/routes/worlds/+page.svelte",
                      "web/carbon-panel/src/routes/worlds/[server]/[world]/+page.svelte"):
         if required not in outputs[0]:

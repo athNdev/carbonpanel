@@ -130,6 +130,19 @@ function clickToggle(target: HTMLElement): void {
 	button.click();
 }
 
+test('the installed row exposes the status cell used by the narrow card grid', async () => {
+	stubModClient();
+	const ui = mountUi();
+	try {
+		await flush();
+		const status = ui.target.querySelector('td.mods-status-cell');
+		assert.ok(status, 'the status cell carries the narrow-grid marker');
+		assert.match(status?.textContent ?? '', /Active/);
+	} finally {
+		ui.unmount();
+	}
+});
+
 test('a tagged mod-listing failure adds no component toast', async () => {
 	stubModClient({
 		listMods: async () => {

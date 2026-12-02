@@ -553,7 +553,9 @@ func (s *Scheduler) checkAndRunDueTasks() {
 
 		// Advance the schedule before dispatch. If it cannot be advanced the
 		// task must not run: a still-due row would otherwise be claimed again
-		// on every tick. Disable it with the reason in the log.
+		// on every tick. An invalid schedule definition may disable the task,
+		// but a transient persistence failure must leave it enabled and due for
+		// a later retry.
 		//
 		// Every due mod policy, including recurring cron and interval slots,
 		// records its execution in the same durable write as the slot claim. An
@@ -574,14 +576,7 @@ func (s *Scheduler) checkAndRunDueTasks() {
 				s.log.Debug("Task %s: schedule changed while claiming its due slot", task.Name)
 			case errors.Is(err, errInvalidTaskSchedule):
 				s.log.Error("Task %s: invalid schedule, refusing dispatch: %v", task.Name, err)
-				var dbErr error
-				if task.TaskType == storage.TaskTypeModUpdate {
-					dbErr = s.store.DisableInvalidModUpdateSchedule(ctx, task)
-				} else {
-					dbErr = s.store.DB().WithContext(ctx).Model(&storage.ScheduledTask{}).
-						Where("id = ?", task.ID).Update("status", storage.TaskStatusDisabled).Error
-				}
-				if dbErr != nil {
+				if dbErr := s.disableInvalidSchedule(ctx, task); dbErr != nil {
 					s.log.Error("Task %s: failed to disable task after schedule error: %v", task.Name, dbErr)
 				}
 			default:
@@ -1309,6 +1304,18 @@ func sameScheduledTaskTiming(a, b *storage.ScheduledTask) bool {
 	return a.RunAt.Equal(*b.RunAt)
 }
 
+// disableInvalidSchedule disables only the exact schedule state that failed
+// calculation. If an operator corrected the task in the meantime, the guarded
+// update matches no row and leaves the corrected schedule enabled.
+func (s *Scheduler) disableInvalidSchedule(ctx context.Context, task *storage.ScheduledTask) error {
+	return s.store.DB().WithContext(ctx).Model(&storage.ScheduledTask{}).
+		Where("id = ? AND task_type = ? AND status = ? AND schedule = ?", task.ID, task.TaskType, task.Status, task.Schedule).
+		Where("COALESCE(cron_expr, '') = ? AND COALESCE(timezone, '') = ?", task.CronExpr, task.Timezone).
+		Where("COALESCE(interval_secs, 0) = ? AND run_at IS ?", task.IntervalSecs, task.RunAt).
+		Where("next_run IS ?", task.NextRun).
+		Update("status", storage.TaskStatusDisabled).Error
+}
+
 // Task type executors
 
 // CommandTaskConfig represents configuration for command tasks
@@ -1888,7 +1895,7 @@ func (s *Scheduler) CalculateNextRun(task *storage.ScheduledTask) (*time.Time, e
 			if !strings.EqualFold(zone, "UTC") {
 				loaded, err := time.LoadLocation(zone)
 				if err != nil {
-					return nil, fmt.Errorf("invalid timezone %q: %w", task.Timezone, err)
+					return nil, fmt.Errorf("unknown timezone %q: %w; use an IANA zone name and ensure the runtime image includes tzdata", task.Timezone, err)
 				}
 				location = loaded
 			}

@@ -3,7 +3,6 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-
 package handlers
 
 import (
@@ -23,6 +22,10 @@ func TestNormalizeLoaderName(t *testing.T) {
 		{"CurseForge", "forge"},
 		{"quilt-loader", "quilt"},
 		{"Fabric", "fabric"},
+		{"fabric-quilt", "fabric"},
+		{"Fabric-Quilt", "fabric"},
+		{"FABRIC_QUILT", "fabric"},
+		{"quilt-fabric", "fabric"},
 		{"paper", "paper"},
 		{"vanilla", "vanilla"},
 		{"", ""},

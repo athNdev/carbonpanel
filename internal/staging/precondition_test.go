@@ -215,9 +215,21 @@ func TestStaleCronBaseCannotBlockDueModPublication(t *testing.T) {
 		map[string]any{"motd": "nightly"}, storage.StagedApplyScheduled, "0 3 * * *")
 	require.NoError(t, err)
 
-	rolledBackCron, err := store.StageConfigChange(ctx, server.ID,
-		map[string]any{"difficulty": "hard"}, storage.StagedApplyScheduled, "30 3 * * *")
-	require.NoError(t, err)
+	// Admission now keeps a cron row alone in its batch. Build the legacy
+	// multi-row batch directly; a due mod publication must still ignore the
+	// stale scheduled rows it does not own.
+	rolledBackCron := &storage.StagedConfigChange{
+		ID:          uuid.NewString(),
+		ServerID:    server.ID,
+		BatchID:     cron.BatchID,
+		Payload:     `{"difficulty":"hard"}`,
+		BasePayload: `{"difficulty":"easy"}`,
+		ApplyMode:   storage.StagedApplyScheduled,
+		CronExpr:    "30 3 * * *",
+		Status:      storage.StagedStatusStaged,
+		CreatedAt:   time.Now(),
+	}
+	require.NoError(t, store.DB().Create(rolledBackCron).Error)
 	_, err = store.ApplyStagedConfigChange(ctx, rolledBackCron.ID)
 	require.NoError(t, err)
 	rolledBackCron, err = store.RollbackStagedConfigChange(ctx, rolledBackCron.ID)
