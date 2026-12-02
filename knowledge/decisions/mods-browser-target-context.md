@@ -19,13 +19,17 @@ sources:
 
 - The dialog's opening catalog request uses the target's loader, Minecraft
   version and compatible-side context. For a saved server, `internal/rpc/handlers/mod_search.go`
-  defaults an empty `side` to `server`, so saved-server plugin browsing does
-  not omit the wire side filter; the backend defaults it to `server` and filters
-  unsupported results.
-- Empty-serverId wizard targets omit the wire `side` filter. Plugin loaders (the
-  Bukkit/Paper family served by Hangar) also omit the default `side:` chip
-  because that provider has no client/server sides; other mod loaders keep the
-  server-compatible default.
+  defaults an empty `side` to `server`, so plugin browsing still filters
+  unsupported results even though the plugin-loader dialog sends no side field.
+- Only plugin-loader targets omit the wire `side` filter and the default
+  `side:` chip. Plugin loaders (the Bukkit/Paper family served by Hangar) have
+  no client/server sides; every other loader keeps the server-compatible
+  default, including an empty-serverId wizard target. `defaultSide()` in
+  `mod-browser-dialog.svelte:193-195` keys the choice on
+  `isPluginLoader(gameLoader)`, and `:507-512` passes it through `setTarget`;
+  the store forwards `filters?.side ?? target.side` at
+  `mods-browser-store.svelte.ts:179`. `mods-browser-store.test.ts:567-588`
+  pins the wizard request to `side: 'server'` for a non-plugin loader.
 - An explicit manual search always overrides the target default, including
   removing a filter.
 - The shared store owns this context; hosts pass it through `setTarget` rather

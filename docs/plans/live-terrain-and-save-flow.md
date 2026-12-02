@@ -57,13 +57,17 @@ separate Java-renderer path (ADR 0015/0040/0048, `docs/world-viewing.md`,
      `Retry-After: 1`, retried by the client in place).
    - Budgets: 512 KiB compressed / 2 MiB decompressed per chunk; 8 MiB
      compressed / 24 MiB decompressed per tile; context-cancellable reads.
-   - `region.go` decodes gzip (1), zlib (2) and uncompressed (3) chunk records;
-     rejects compression byte ≥ 4 and the 0x80 external-payload flag (`.mcc`).
-5. `internal/worldlib/chunk_surface.go` `ParseJavaChunkSurface` — bounded NBT
-   decode of one chunk:
+   - `region.go` accepts compression bytes 1–4 and decodes gzip (1), zlib (2),
+     uncompressed (3) and LZ4 (4) chunk records; it rejects only values outside
+     1..4 and the 0x80 external-payload flag (`.mcc`).
+5. `internal/worldlib/chunk_surface.go` `ParseJavaChunkSurfaceInSpan` — bounded NBT
+   decode of one chunk against a dimension span. The Overworld wrapper
+   `ParseJavaChunkSurface` passes `JavaOverworldSpan`; the Nether/End path
+   (`worldterrain.RenderDimensionTile` with `Nether`/`End` from `dimension.go`)
+   passes `JavaNetherSpan`/`JavaEndSpan` and `SurfaceUnderRoof` for the Nether:
    - Requires `DataVersion` ∈ **[2860 (1.18), 4554 (1.21.9)]**
      (`SupportsJavaOverworldDataVersion`); outside ⇒ `ErrJavaChunkUnsupported`.
-   - Requires `yPos == -4` (standard vanilla-height Overworld layout).
+   - Requires `yPos` to match the span (Overworld `yPos == -4`).
    - `Status` must be `full` (rendered) or one of
      `surface|carvers|liquid_carvers|features|initialize_light|light|spawn|heightmaps`
      (rendered **provisional**, drawn faded). Earlier stages ⇒
@@ -169,7 +173,7 @@ Important framing: the renderer **already reads the live world directory**.
 | DataVersion window 2860–4554 | `readNativeLevel` fails the whole map with `ErrTerrainUnsupported` → status `UNSUPPORTED`, honest message | 1.13–1.17 worlds (below floor), 1.21.10+ / 26.x worlds (above ceiling) |
 | Dimension geometry spans | parameterized per supported dimension (`worldterrain.Dimension.Span`); Nether/End are supported | modded dimensions with unsupported/non-vanilla spans or unknown height metadata |
 | Chunk Status `full` or ≥ `surface` | rendered or faded-provisional | pre-`surface` stages (e.g. freshly started noise) count as missing; `empty` chunks transparent |
-| Compression 1/2/3/4 | decoded; LZ4 uses the lz4-java block stream decoder | `.mcc` external chunks (0x80 flag) unsupported; corrupt/truncated LZ4 streams fail per chunk/tile with the existing unsupported/changed taxonomy |
+| Compression 1/2/3/4 | decoded; LZ4 uses the lz4-java block stream decoder | `.mcc` external chunks (0x80 flag) unsupported; a corrupt/truncated LZ4 (or other malformed) chunk is counted in `UnreadableChunks` (`tile.go:170-171`), and a tile with no rendered chunks returns `ErrTerrainUnreadable` (`tile.go:198-205`) → default 503 "saved terrain is temporarily unavailable" (`native_map.go:302-313`); mixed tiles render and omit the bad chunk |
 | WORLD_SURFACE 9-bit × 37-long packing | heightmap decode | none within 1.18+ (stable); pre-1.16 packing variants differ (below floor anyway) |
 | `minecraft:` block palette | colored; unknown → elevation fallback | modded blocks render, just palette-neutral (acceptable degradation, not a failure) |
 | Region header churn | `ErrRegionChanged` → 503 Retry-After, client retries | live saves during reads (expected, handled) |

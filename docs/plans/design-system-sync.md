@@ -178,21 +178,22 @@ What is missing:
 2. **Safe-area positioning pattern.** Reuse the sonner `max(var(--carbon-space-N),
    env(safe-area-inset-bottom))` approach; document it as part of the fixed-surface rule so the bar
    and `scroll-to-top` do not collide with mobile browser chrome.
-3. **A component or a codified pattern.** Four-plus surfaces repeat this. `CarbonFloatingActionBar`
-   (exported in `web/carbon-panel/src/lib/components/carbon/index.ts`; documented as `c-floating-action-bar`)
-   provides the fixed bottom bar, `role` region with `aria-label`
-   ("Pending changes"), portaled to `body`, safe-area padding, `--carbon-shadow-overlay` + border.
-   Draft props: `open`/`visible` (bindable), `changeCount?: number`, `summary?: string`
-   (e.g. "3 unsaved changes"), `saving?: boolean`, `blocked?: string` (reason text; when set, Save
-   is refused), `onsave`, `ondiscard`, `saveLabel = 'Save changes'`, `discardLabel = 'Discard'`,
-   `children` snippet (extra context, e.g. apply-window), `onblocked?` hook that drives the shake.
-   Behavior contract: announced via a polite live region when it appears or its summary changes;
-   Save click while `blocked` triggers the shake (§4.2), announces the reason, and performs no
-   request; disabled while `saving`; keyboard: actions are standard buttons, Escape does not discard
-   (destructive) — discard is an explicit control.
+3. **Component coverage (already present).** `CarbonFloatingActionBar` (export #21 in
+   `web/carbon-panel/src/lib/components/carbon/index.ts`; documented as `c-floating-action-bar`)
+   already provides the fixed bottom bar. Its API is only `serverId?: string` and
+   `onSelectSection?: (id: string) => void`. It renders in place inside an `{#if dirtyCount > 0}`
+   block (no portal), uses `role="group"` with `aria-label="Unsaved changes"`,
+   `shadow-lg` + `border-border` on `--card`, safe-area bottom padding, and reads the
+   `dirtySectionEntries` registry directly to list dirty sections and drive Save all / Undo all.
+   It announces changes through a polite live region and re-fires the `carbon-shake` animation
+   (via the `data-shake` attribute) when `dirtySections.requestShake()` bumps the shake tick;
+   under reduced motion the duration snaps to zero. A blocked-section reason or per-section
+   save/discard labels would be a prop/behavior extension to this existing component, not a new
+   component.
 4. **A composition rule.** New rule under `#composition`: "Review and action bars" — when a section
-   has unsaved state, the bar is the single save/discard surface; it is fixed to the viewport,
-   portaled, sits at `--carbon-z-action-bar`, uses safe-area insets, and pages must not also render
+   has unsaved state, the bar is the single save/discard surface; it is fixed to the viewport
+   (today `z-50`; the proposed `--carbon-z-action-bar` token would formalize that layer), uses
+   safe-area insets, and pages must not also render
    their own inline save rows for the same state (the existing per-tile "Save Settings" button in
    studio collapses into the bar).
 
@@ -369,22 +370,22 @@ rest in the README's standing "audit and migrate each surface" caveat.
 }
 ```
 
-No new colors: the bar and shake reuse `--border`, `--card`, `--destructive-text`,
-`--carbon-shadow-overlay`. `tokens.test.ts` needs no new contrast pairs for that reason; add only a
+No new colors: the bar's existing `shadow-lg`/`--border`/`--card` treatment and the shake's
+`--destructive-text` cue reuse current utilities and tokens. `tokens.test.ts` needs no new contrast pairs for that reason; add only a
 "keyframes exist for every `--carbon-animation-*` shorthand" assertion (currently implicit).
 
-### 6.2 New components (each = one commit with tests + docs section + README row)
+### 6.2 Component work (each = one commit with tests + docs section + README row)
 
-**CarbonFloatingActionBar** (export #21, "REVIEW / OVERLAY"): props `open` (bindable), `summary`,
-`changeCount?`, `saving?`, `blocked?` (string reason), `saveLabel`, `discardLabel`, `onsave`,
-`ondiscard`, `children` (context snippet, e.g. apply window), `class`. Fixed bottom, portaled to
-`document.body`, safe-area bottom padding (`max(var(--carbon-space-4),
-env(safe-area-inset-bottom))`), `z-index: var(--carbon-z-action-bar)`, `--carbon-shadow-overlay`,
-top border. Save while `blocked` → applies `.motion-shake` to the bar, announces the reason via a
-polite live region, makes no request; `.motion-shake` is suppressed by both reduced-motion paths
-and replaced by a persistent `--destructive-text` border/reason treatment. Tests: component test +
-a11y-dom (announce on appear, blocked save shakes but does not call `onsave`, discard works,
-focus/keyboard sanity).
+**CarbonFloatingActionBar** already exists (export #21, "REVIEW / OVERLAY", documented as
+`c-floating-action-bar`); no new component is proposed here. Its current API is `serverId?: string`
+and `onSelectSection?: (id: string) => void`; it renders in place inside `{#if dirtyCount > 0}`,
+uses `role="group"` with `aria-label="Unsaved changes"`, `shadow-lg` + `border-border` on
+`--card`, safe-area bottom padding, and drives Save all / Undo all from the
+`dirtySectionEntries` registry. Its `carbon-shake` animation is gated by reduced motion. A
+blocked-save reason, per-section save/discard labels or a `--carbon-z-action-bar` layer would be
+extensions to this existing component; add them with component + a11y-dom coverage (announce on
+appear, blocked save shakes and makes no request, undo works, focus/keyboard sanity) rather than
+as a new export.
 
 **CarbonResultCard** (export #22, "DATA"): props `leading` snippet, `title` (string or snippet),
 `meta` snippet, `tags` snippet, `description` snippet, `actions` snippet, `selected?`,
@@ -404,8 +405,9 @@ a11y-dom for the selected/interactive states.
 
 `docs/design-system/index.html`:
 - Keep `c-spinner`, `c-floating-action-bar` and component counts/nav in sync with `index.ts` (§3).
-- Add `c-action-bar` (21 / REVIEW) and `c-result-card` (22 / DATA) sections with demos, props
-  tables and notes; update the component nav and footer count.
+- Add a `c-result-card` (22 / DATA) section with a demo, props table and notes; update the
+  component nav and footer count. `c-floating-action-bar` already exists and stays as-is unless
+  its props or behavior are extended.
 - `#elevation`: add a "Layers" spec block documenting the `--carbon-z-*` scale, the portal rule,
   and the rule that a fixed bar never sits above header/overlay/progress-rail.
 - `#motion`: add the shake row to the animation contracts and the reduced-motion replacement rule.
@@ -419,8 +421,8 @@ a11y-dom for the selected/interactive states.
 - `site.css`: demo hooks for the new sections (`.action-bar-demo`, `.result-card-demo`,
   `.shake-demo`), following the existing `.button.tertiary`-style hook naming.
 
-`docs/design-system/README.md`: component inventory table — Feedback row gains CarbonSpinner,
-a new "Review / action bar" row for CarbonFloatingActionBar, "Data" row gains CarbonResultCard; interaction
+`docs/design-system/README.md`: component inventory table — the existing "Pending changes" row
+already covers CarbonFloatingActionBar, and the "Data" row gains CarbonResultCard; interaction
 patterns gain the blocked-change feedback paragraph (shake + reason + reduced-motion cue).
 `docs/design-system/motion-and-elevation.md`: shake row in the animation contracts table; z-scale
 note under Elevation.
@@ -438,9 +440,10 @@ note under Elevation.
   `[data-carbon-motion='reduced']` rule), with the non-motion replacement (border/reason color)
   asserted in the component test; assert no new hardcoded duration > `--motion-slow` outside the
   sanctioned pulse/shimmer/spinner exceptions.
-- `a11y-dom.test.ts`: CarbonFloatingActionBar and CarbonResultCard cases (§6.2).
-- Component tests: `CarbonFloatingActionBar.test.ts`, `CarbonResultCard.test.ts` following
-  `CarbonTag.test.ts`/`CarbonButton.test.ts` patterns.
+- `a11y-dom.test.ts`: CarbonResultCard cases (§6.2); CarbonFloatingActionBar coverage already
+  lives in `CarbonFloatingActionBar.a11y-dom.test.ts`.
+- Component tests: `CarbonResultCard.test.ts` following `CarbonTag.test.ts`/`CarbonButton.test.ts`
+  patterns; extend `CarbonFloatingActionBar.a11y-dom.test.ts` only for added behavior.
 
 ## 7. Order of operations
 
@@ -456,9 +459,10 @@ change → verify surfaces) make splitting them churn-prone. Sequencing keeps la
    utility) + tokens.test.ts/layout-motion-policy extensions + page `#elevation` Layers block and
    `#motion` shake row + `motion-and-elevation.md`. Nothing consumes the new tokens yet; the docs
    land with them per the workflow. Run `bun run test` + the Python page test.
-3. **Phase 2 — components.** CarbonFloatingActionBar + CarbonResultCard (+ component tests, a11y-dom cases)
-   + page sections + README inventory rows + site.css demo hooks. The every-export test forces the
-   docs into the same commit as the exports.
+3. **Phase 2 — component.** CarbonResultCard (+ component test, a11y-dom cases) + page section +
+   README inventory row + site.css demo hook; CarbonFloatingActionBar already exists and is only
+   extended if its behavior changes. The every-export test forces the docs into the same commit as
+   any new export.
 4. **Phase 3 — surface adoption and drift fixes on touched files.** Unified mods UI (server-mods →
    ResultCard/ActionBar/tag mapping; mod-browser → CarbonModal/CarbonTag/states; studio + datapack
    browser follow), `updateStateClass` deletion (historical; removed by the PR #729 split), server
@@ -498,9 +502,9 @@ rather than reinvent.
 - **Demo `:host` rewrite:** new theme-independent tokens must live in the `:root` block so
   `demo/build.mjs`'s `:root → :host` rewrite keeps fragments inheriting correctly; theme-scoped
   tokens stay in the theme selectors as today.
-- **Do not silently widen the inventory:** only CarbonFloatingActionBar and CarbonResultCard are proposed.
-  Every additional export costs a docs section, tests, and Cloud-facing contract surface — the
-  README's "earn complexity" principle applies.
+- **Do not silently widen the inventory:** only CarbonResultCard is proposed (CarbonFloatingActionBar
+  already exists as export #21). Every additional export costs a docs section, tests, and
+  Cloud-facing contract surface — the README's "earn complexity" principle applies.
 - **Shake restraint:** shake is for refused/blocked saves only. Using it for validation errors or
   polling failures would make it noise; the docs notes say so explicitly.
 - **Landing demo purple:** `#8a3ffc` is `--chart-4` in both themes; if the deepsleep action keeps a
