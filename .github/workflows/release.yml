@@ -806,6 +806,18 @@ jobs:
           python3 .trusted-release/scripts/release.py validate-channel-contract \
             --path .website-build/site/version-index.json \
             --stable-commit "$RELEASE_COMMIT" --stable-digest "$IMAGE_DIGEST"
+      - name: Require current Desktop publisher routes in the Stable Pages artifact
+        run: |
+          for path in \
+            .well-known/microsoft-identity-association.json \
+            desktop/terms/index.html \
+            desktop/privacy/index.html \
+            desktop/legal.css; do
+            if ! cmp -s ".trusted-release/landing/$path" ".website-build/site/$path"; then
+              echo "::error::Stable Pages artifact is missing or has outdated publisher content at $path"
+              exit 1
+            fi
+          done
       - name: Qualify rendered Stable HTML, version stamp, pins and both index routes
         id: rendered
         env:

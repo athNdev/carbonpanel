@@ -19,3 +19,5 @@ sources:
 The combined artifact carries Carbon Desktop's legal pages and public Entra
 proof. Pages uploads retain the proof's dot-directory. The website build excludes
 other hidden paths from the generated artifact.
+Stable publication checks that these public files match the trusted dispatch
+revision so older release targets cannot remove or revert them.
