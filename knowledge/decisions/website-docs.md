@@ -17,5 +17,5 @@ sources:
 - [Website and documentation publication — Rationale + Verification](website-docs-rationale.md) — Independent Pages deployments overwrite one another. A single artifact preserves
 
 The combined artifact carries Carbon Desktop's legal pages and public Entra
-proof. Pages uploads retain the proof's dot-directory. The website build checks
-that it is the only hidden path family in the generated artifact.
+proof. Pages uploads retain the proof's dot-directory. The website build excludes
+other hidden paths from the generated artifact.
