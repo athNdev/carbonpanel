@@ -19,9 +19,11 @@ import (
 
 // runOperationsCommand inspects or releases lifecycle journal locks and exits.
 // Resolve records an operator note and clears the lock. It does not stop,
-// remove, or prune containers. release-port frees host ports left behind by
-// a detached server and does not stop a container or delete world files.
-func runOperationsCommand(ctx context.Context, store *storage.Store, command, id, note, serverID string, out io.Writer) error {
+// remove, or prune containers, and it refuses an active staged discard because
+// resolving it cannot reconcile the batch; force releases it anyway.
+// release-port frees host ports left behind by a detached server and does not
+// stop a container or delete world files.
+func runOperationsCommand(ctx context.Context, store *storage.Store, command, id, note, serverID string, force bool, out io.Writer) error {
 	switch strings.ToLower(strings.TrimSpace(command)) {
 	case "list":
 		return writeOperationList(ctx, store, out)
@@ -41,6 +43,9 @@ func runOperationsCommand(ctx context.Context, store *storage.Store, command, id
 		if op.ActiveServer == nil {
 			fmt.Fprintf(out, "operation %s is already released\n", op.ID)
 			return nil
+		}
+		if err := operation.CheckResolvable(*op, force); err != nil {
+			return err
 		}
 		if err := store.ResolveServerOperation(ctx, id, note); err != nil {
 			return err

@@ -234,7 +234,10 @@ func reconcileOpenBatchState(ctx context.Context, store *storage.Store, batchID 
 // read-only on the exact content this call commits, after the batch load below,
 // so a module staged since an earlier batch read cannot reach commitFiles
 // undecided; a nil preflight skips the check. The returned function puts the
-// files and module fields back and returns the rows to staged.
+// files and module fields back and returns the rows to staged. The commit holds
+// the server's exclusive data-path publication claim throughout, so a direct
+// panel write or an archive export already owning the tree refuses it and the
+// batch stays staged for a later restart.
 func CommitNextRestartFiles(ctx context.Context, store *storage.Store, server *storage.Server, recreateModule func(context.Context, string) error, preflight ModulePreflight, resolvers ...*nodestorage.Resolver) (func(), error) {
 	resolver := firstResolver(resolvers)
 	batch, err := store.OpenUpdateBatch(ctx, server.ID)
@@ -245,6 +248,18 @@ func CommitNextRestartFiles(ctx context.Context, store *storage.Store, server *s
 	if err != nil || len(content) == 0 {
 		return nil, err
 	}
+	// This commit writes the live tree from a restart, start or scheduled
+	// lifecycle operation, outside the sweep. Take the same exclusive data-path
+	// claim a due publication uses, so a direct panel write or archive export
+	// that already owns the tree refuses it instead of interleaving. Callers do
+	// not hold this claim: they hold the server lifecycle transition, which is
+	// the documented order for taking this gate. A claim failure leaves the
+	// batch staged for a later restart.
+	publication, err := module.TryBeginServerStagedPublication(server.ID)
+	if err != nil {
+		return nil, err
+	}
+	defer publication.Release()
 	if err := stagedModuleConflict(ctx, store, server, content, resolver); err != nil {
 		return nil, err
 	}

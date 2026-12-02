@@ -54,6 +54,20 @@ It never prints the Docker daemon id.
 container has been checked by hand. It records the note, marks the row
 recovered, and clears the lock. It does not stop, remove, or prune containers.
 
+An active staged discard (`discard-update-batch`) is the exception. Every
+resolve surface refuses it: the CLI, the operation RPC and UI, and the world
+RPC, UI and MCP tool. Clearing the lock cannot finish the discard or sweep the
+bytes it left staged, so restart the panel and let startup reconciliation
+finish the discard. If you have checked the batch by hand and accept releasing
+without reconciliation, use the CLI force override:
+
+```sh
+carbon-panel -config config.yaml -operations resolve \
+  -operation-id <id> -operation-note "checked the discarded batch by hand" -force
+```
+
+The RPC, UI and MCP paths have no force option.
+
 ## Release a port left by detach
 
 Detaching a server removes its panel row and leaves the container, the world,

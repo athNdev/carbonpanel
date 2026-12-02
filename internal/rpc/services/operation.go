@@ -114,6 +114,14 @@ func (s *OperationService) ResolveOperation(ctx context.Context, req *connect.Re
 		note = note[:maxResolveNote]
 	}
 
+	// Resolving a staged discard only clears the lock: it cannot finish the
+	// batch reconciliation, and startup would then never sweep what the discard
+	// left behind. Refuse it here with the same escape hatch as the CLI, which
+	// keeps the force override out of the RPC surface.
+	if err := operation.CheckResolvable(*op, false); err != nil {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, err)
+	}
+
 	if op.ActiveServer != nil {
 		if err := s.store.ResolveServerOperation(ctx, op.ID, note); err != nil {
 			s.log.Error("Failed to resolve server operation %s: %v", op.ID, err)
