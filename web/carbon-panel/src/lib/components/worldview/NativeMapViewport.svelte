@@ -249,30 +249,47 @@
 		previousDimension = dimension;
 	});
 
+	// Position the camera for a mount, session renewal or deep link. A manual
+	// dimension switch only swaps terrain: the current center stays, because
+	// the selector is not a coordinate link. A link naming an unavailable
+	// dimension still moves once to the served spawn, per distinct link.
 	$effect(() => {
 		if (!manifest) return;
-		const nextLocation =
-			requestedDimension === undefined || requestedDimension === activeDimension ? location : null;
+		const active = activeDimension;
+		const requested = requestedDimension;
+		const point = location;
+		const nextLocation = requested === undefined || requested === active ? point : null;
+		const unavailableLink = requested !== undefined && requested !== active && point !== null;
 		const path = proxyPath;
-		if (
-			!positionedPath ||
-			(!preservePositionOnRenewal && positionedPath !== path) ||
-			positionedDimension !== activeDimension
-		) {
+		const initial = !positionedPath || (!preservePositionOnRenewal && positionedPath !== path);
+		if (initial) {
 			// A deep link carries coordinates for the dimension it names. When
 			// the manifest falls back, those coordinates would point at the
 			// wrong terrain, so use the served dimension's spawn instead.
 			const position = nextLocation ?? spawn ?? { x: 0, z: 0 };
 			moveTo(position.x, position.z);
-			appliedLinkKey = nextLocation ? linkKey(activeDimension, nextLocation) : null;
+			appliedLinkKey = nextLocation
+				? linkKey(active, nextLocation)
+				: unavailableLink
+					? linkKey(requested, point)
+					: null;
 			zoom = initialZoom;
 			spanChoice = 'auto';
 			selectedMarkerId = '';
 			markerTrigger = undefined;
 		} else if (nextLocation) {
-			const key = linkKey(activeDimension, nextLocation);
+			const key = linkKey(active, nextLocation);
 			if (appliedLinkKey !== key) {
 				moveTo(nextLocation.x, nextLocation.z);
+				appliedLinkKey = key;
+			}
+		} else if (unavailableLink) {
+			// The requested dimension is not served. Move to the served spawn
+			// once per distinct link, then leave later manual panning alone.
+			const key = linkKey(requested, point);
+			if (appliedLinkKey !== key) {
+				const position = spawn ?? { x: 0, z: 0 };
+				moveTo(position.x, position.z);
 				appliedLinkKey = key;
 			}
 		} else {
@@ -281,7 +298,7 @@
 			appliedLinkKey = null;
 		}
 		positionedPath = path;
-		positionedDimension = activeDimension;
+		positionedDimension = active;
 	});
 
 	// The tile loader is keyed on the session path and the active dimension;

@@ -564,8 +564,8 @@ async function runPackagedWorldView(browser) {
     const endCopy = new URL(await page.evaluate(() => window.__copiedMapLink));
     assert.equal(endCopy.pathname, copy.pathname);
     assert.deepEqual(Object.fromEntries(endCopy.searchParams), {
-      x: "0",
-      z: "0",
+      x: "12",
+      z: "-34",
       dimension: "end",
     });
     await page.screenshot({
@@ -581,7 +581,7 @@ async function runPackagedWorldView(browser) {
     await dimensionSelect.selectOption("overworld");
     await page
       .getByTestId("native-map-coordinates")
-      .getByText("X: 12 · Z: -34")
+      .getByText("X: 140 · Z: -150")
       .waitFor();
     await gate.waitFor();
     assert.equal(await endPin.count(), 0);

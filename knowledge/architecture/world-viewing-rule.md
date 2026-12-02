@@ -32,9 +32,10 @@ denials and scope changes clear the current map session. Renderer changes
 acquire a matching session before mounting the replacement map.
 
 The native viewport reads saved terrain through a scoped session for the
-dimensions the manifest lists. The `/worlds` list and
-`/worlds/[server]/[world]` routes stay the page-level entry points; the server
-dialog complements them. Renderer readiness does not imply live players. The
+dimensions the manifest lists. A dimension change keeps the camera and swaps
+terrain; shared and copied links carry the selected dimension. The `/worlds`
+list and `/worlds/[server]/[world]` routes stay the page-level entry points;
+the server dialog complements them. Renderer readiness does not imply live players. The
 native map also offers managed BlueMap setup with the existing authorization
 and consent checks. Format checks and tiles share bounded workers. Deferred
 inventory checks keep world links visible. Active lifecycle operations

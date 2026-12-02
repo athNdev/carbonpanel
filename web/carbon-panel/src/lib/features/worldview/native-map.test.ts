@@ -8,8 +8,10 @@ import {
 	loadNativeManifest,
 	loadNativeTile,
 	nativeDimensionLabel,
+	nativeDimensionParam,
 	nativeSessionRoot,
 	parseNativeCoordinate,
+	parseNativeDimensionParam,
 	resolveNativeDimension,
 	savedAgeLabel,
 	tileKey,
@@ -110,6 +112,19 @@ test('a manifest-backed dimension request falls back to the overworld when unava
 	assert.equal(nativeDimensionLabel('end'), 'The End');
 });
 
+test('URL dimension parameters cover every served dimension and default to the overworld', () => {
+	// Deep links name the requested dimension; only served values are honoured.
+	assert.equal(parseNativeDimensionParam('nether'), 'nether');
+	assert.equal(parseNativeDimensionParam('end'), 'end');
+	assert.equal(parseNativeDimensionParam('overworld'), 'overworld');
+	assert.equal(parseNativeDimensionParam(null), 'overworld');
+	assert.equal(parseNativeDimensionParam('the_end'), 'overworld');
+	// The Overworld is the default route, so it carries no parameter.
+	assert.equal(nativeDimensionParam('nether'), 'nether');
+	assert.equal(nativeDimensionParam('end'), 'end');
+	assert.equal(nativeDimensionParam('overworld'), null);
+});
+
 test('invalid request paths and out-of-range tiles are rejected before fetch', async () => {
 	const signal = new AbortController().signal;
 	assert.deepEqual(await loadNativeManifest('/bad/', signal), { status: 'unavailable' });
@@ -200,7 +215,7 @@ function withFetch(body: unknown, run: () => Promise<void>): Promise<void> {
 	});
 }
 
-test('the manifest dimension list is sanitized and always offers the overworld', async () => {
+test('a served manifest list keeps valid identifiers and orders the overworld first', async () => {
 	await withFetch(
 		{
 			tileBlocks: 128,

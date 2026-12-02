@@ -89,6 +89,23 @@ export function resolveNativeDimension(
 }
 
 /**
+ * Read the URL `dimension` parameter as a native-map request. Nether and End
+ * are the served non-Overworld dimensions; an absent or unknown value asks for
+ * the default Overworld map.
+ */
+export function parseNativeDimensionParam(value: string | null | undefined): NativeDimension {
+	return value === 'nether' || value === 'end' ? value : 'overworld';
+}
+
+/**
+ * The URL value for a selected dimension. The Overworld is the default and
+ * needs no parameter, so switching back to it drops the stale dimension.
+ */
+export function nativeDimensionParam(dimension: NativeDimension): string | null {
+	return dimension === 'overworld' ? null : dimension;
+}
+
+/**
  * A tile-path dimension segment must stay a plain identifier: it is
  * interpolated into the proxy URL and validated again server-side.
  */

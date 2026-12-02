@@ -89,7 +89,9 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	import NativeMapViewport from '$lib/components/worldview/NativeMapViewport.svelte';
 	import WorldMapLoading from '$lib/components/worldview/WorldMapLoading.svelte';
 	import {
+		nativeDimensionParam,
 		parseNativeCoordinate,
+		parseNativeDimensionParam,
 		type MapPoint,
 		type NativeDimension
 	} from '$lib/features/worldview/native-map';
@@ -228,7 +230,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		page.url.searchParams.get('dimension') || statusTarget?.dimension || 'overworld'
 	);
 	let nativeRequestedDimension = $derived<NativeDimension>(
-		page.url.searchParams.get('dimension') === 'end' ? 'end' : 'overworld'
+		parseNativeDimensionParam(page.url.searchParams.get('dimension'))
 	);
 	let embed = $derived(
 		sessionExpired
@@ -269,7 +271,8 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		const url = new URL(path, page.url.origin);
 		url.searchParams.set('x', String(point.x));
 		url.searchParams.set('z', String(point.z));
-		if (dimension !== 'overworld') url.searchParams.set('dimension', dimension);
+		const dimensionParam = nativeDimensionParam(dimension);
+		if (dimensionParam) url.searchParams.set('dimension', dimensionParam);
 		return url.href;
 	}
 
@@ -294,8 +297,9 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	function chooseNativeDimension(next: NativeDimension) {
 		// A selector change is a new local choice, not the shared link that
 		// happened to be open. Drop its coordinates instead of attaching the
-		// old dimension's X/Z to the newly selected one.
-		writeQuery({ dimension: next === 'end' ? 'end' : null, x: null, z: null }, 'replace');
+		// old dimension's X/Z to the newly selected one, and keep the URL on
+		// the selected dimension so the viewport cannot flip back.
+		writeQuery({ dimension: nativeDimensionParam(next), x: null, z: null }, 'replace');
 	}
 
 	function isPermissionDenied(error: unknown): boolean {

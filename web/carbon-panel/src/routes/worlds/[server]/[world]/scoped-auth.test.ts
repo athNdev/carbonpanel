@@ -117,6 +117,28 @@ test('map admin actions stay separated, confirmed, and user-scoped', () => {
 	);
 });
 
+test('native dimension links are URL-backed for every served dimension', () => {
+	assert.match(
+		source,
+		/let nativeRequestedDimension = \$derived<NativeDimension>\(\s*parseNativeDimensionParam\(page\.url\.searchParams\.get\('dimension'\)\)\s*\);/,
+		'a Nether or End deep link must reach the viewport as that dimension'
+	);
+	const choose = blockFor('function chooseNativeDimension');
+	assert.ok(
+		choose.includes('nativeDimensionParam(next)'),
+		'the selector keeps the selected dimension in the URL instead of dropping it'
+	);
+	assert.ok(!choose.includes("next === 'end'"), 'every served dimension is written, not only End');
+	assert.ok(
+		source.includes("url.searchParams.set('dimension', dimensionParam)"),
+		'a copied Nether map link carries dimension=nether'
+	);
+	assert.ok(
+		source.includes('const dimensionParam = nativeDimensionParam(dimension);'),
+		'map links and selector writes share one dimension parameter mapping'
+	);
+});
+
 test('map actions preserve world and position scope', () => {
 	const request = blockFor('function requestAdmin');
 	assert.match(request, /x === null \|\| z === null \? null : \{ x, z \}/);

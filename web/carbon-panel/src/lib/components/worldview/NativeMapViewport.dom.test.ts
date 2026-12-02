@@ -1,0 +1,232 @@
+// SPDX-License-Identifier: MPL-2.0
+// Real-DOM coverage for native-map dimension integration. These mount the
+// actual viewport (see test/dom-setup.mjs) and drive the public selector, deep
+// link and coordinate seams. A manual dimension switch must keep the camera,
+// Nether links must select the Nether, and an unavailable End link moves to the
+// served Overworld spawn once per distinct link.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import '../../../../test/dom-setup.mjs';
+
+const session = '/api/v1/worldview/map/session_test/';
+const originalFetch = globalThis.fetch;
+
+function serveManifest(
+	dimensions: string[],
+	spawn: { x: number; z: number } | null = { x: 12, z: -34 }
+) {
+	globalThis.fetch = (async (input: RequestInfo | URL) => {
+		if (String(input) === session + 'native/manifest.json')
+			return new Response(
+				JSON.stringify({ tileBlocks: 128, dimension: 'overworld', spawn, dimensions }),
+				{ headers: { 'content-type': 'application/json' } }
+			);
+		return new Response(null, { status: 404 });
+	}) as typeof fetch;
+}
+
+// copyMapLink writes through the clipboard; the link value is captured before
+// the write, so a resolving stub is enough.
+Object.defineProperty(navigator, 'clipboard', {
+	configurable: true,
+	value: { writeText: async () => {} }
+});
+
+const { mount, unmount } = await import('svelte');
+const { default: Host } = await import('../../../../test/fixtures/native-map-viewport-host.svelte');
+
+const flush = async (ms = 80) => {
+	await new Promise((resolve) => setTimeout(resolve, ms));
+};
+
+interface MapPoint {
+	x: number;
+	z: number;
+}
+
+interface HostApi {
+	setRequest(dimension: string, point: MapPoint | null): void;
+	changes(): string[];
+	links(): Array<{ point: MapPoint; dimension: string }>;
+}
+
+async function open(
+	dimensions: string[],
+	initial: { initialDimension?: string; initialLocation?: MapPoint | null } = {}
+) {
+	serveManifest(dimensions);
+	const target = document.createElement('div');
+	document.body.appendChild(target);
+	const instance = mount(Host as never, { target, props: initial });
+	const host = instance as unknown as HostApi;
+	await flush(120);
+	return {
+		target,
+		host,
+		close() {
+			unmount(instance);
+			target.remove();
+		}
+	};
+}
+
+function coordinates(target: HTMLElement): string {
+	const code = target.querySelector('[data-testid="native-map-coordinates"]');
+	assert.ok(code, 'the map coordinates render');
+	return code.textContent?.trim() ?? '';
+}
+
+function dimensionSelect(target: HTMLElement): HTMLSelectElement {
+	const select = [...target.querySelectorAll('select')].find((element) =>
+		[...element.options].some((option) => option.value === 'nether')
+	);
+	assert.ok(select, 'the map dimension selector renders');
+	return select;
+}
+
+async function chooseDimension(target: HTMLElement, value: string) {
+	const select = dimensionSelect(target);
+	select.value = value;
+	select.dispatchEvent(new Event('change', { bubbles: true }));
+	await flush(30);
+}
+
+async function pan(target: HTMLElement, x: number, z: number) {
+	for (const [label, value] of [
+		['X coordinate', x],
+		['Z coordinate', z]
+	] as const) {
+		const field = [...target.querySelectorAll('label')].find(
+			(element) => element.textContent?.trim() === label
+		);
+		assert.ok(field, `${label} renders`);
+		const input = target.querySelector<HTMLInputElement>('#' + field.htmlFor);
+		assert.ok(input, `${label} input renders`);
+		input.value = String(value);
+		input.dispatchEvent(new Event('input', { bubbles: true }));
+	}
+	const form = target.querySelector<HTMLFormElement>('form[aria-label="Jump to coordinates"]');
+	assert.ok(form, 'the coordinate form renders');
+	form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+	await flush(30);
+}
+
+test('a manual Nether switch keeps the camera and shows Nether terrain', async () => {
+	const ui = await open(['overworld', 'nether']);
+	try {
+		ui.host.setRequest('overworld', { x: -128, z: 92 });
+		await flush(60);
+		assert.equal(coordinates(ui.target), 'X: -128 · Z: 92');
+
+		await chooseDimension(ui.target, 'nether');
+		assert.equal(
+			coordinates(ui.target),
+			'X: -128 · Z: 92',
+			'the dimension switch preserves the camera'
+		);
+		assert.equal(dimensionSelect(ui.target).value, 'nether');
+		assert.match(ui.target.textContent ?? '', /The Nether/);
+		assert.deepEqual(ui.host.changes(), ['nether']);
+	} finally {
+		ui.close();
+		globalThis.fetch = originalFetch;
+	}
+});
+
+test('a dimension=nether deep link selects the Nether at the linked coordinates', async () => {
+	const ui = await open(['overworld', 'nether', 'end']);
+	try {
+		ui.host.setRequest('nether', { x: -300, z: 450 });
+		await flush(80);
+		assert.equal(dimensionSelect(ui.target).value, 'nether');
+		assert.equal(coordinates(ui.target), 'X: -300 · Z: 450');
+
+		const copy = [...ui.target.querySelectorAll('button')].find((button) =>
+			button.textContent?.includes('Copy map link')
+		);
+		assert.ok(copy, 'the copy map link control renders');
+		copy.click();
+		await flush(30);
+		assert.deepEqual(ui.host.links().at(-1), {
+			point: { x: -300, z: 450 },
+			dimension: 'nether'
+		});
+	} finally {
+		ui.close();
+		globalThis.fetch = originalFetch;
+	}
+});
+
+test('selecting Nether from End keeps Nether selected and the camera', async () => {
+	const ui = await open(['overworld', 'nether', 'end']);
+	try {
+		ui.host.setRequest('end', { x: 140, z: -150 });
+		await flush(80);
+		assert.equal(dimensionSelect(ui.target).value, 'end');
+
+		await chooseDimension(ui.target, 'nether');
+		assert.equal(dimensionSelect(ui.target).value, 'nether');
+		assert.equal(coordinates(ui.target), 'X: 140 · Z: -150');
+		assert.deepEqual(ui.host.changes(), ['nether']);
+	} finally {
+		ui.close();
+		globalThis.fetch = originalFetch;
+	}
+});
+
+test('an in-route unavailable End link moves once to the Overworld spawn', async () => {
+	const ui = await open(['overworld', 'nether']);
+	try {
+		ui.host.setRequest('overworld', { x: -128, z: 92 });
+		await flush(60);
+		await pan(ui.target, 40, 20);
+		assert.equal(coordinates(ui.target), 'X: 40 · Z: 20');
+
+		ui.host.setRequest('end', { x: 245, z: -560 });
+		await flush(60);
+		assert.equal(dimensionSelect(ui.target).value, 'overworld');
+		assert.equal(coordinates(ui.target), 'X: 12 · Z: -34');
+		assert.match(
+			ui.target.textContent ?? '',
+			/The End is unavailable for this save\. Showing the Overworld\./
+		);
+
+		await pan(ui.target, 500, 500);
+		assert.equal(coordinates(ui.target), 'X: 500 · Z: 500');
+		ui.host.setRequest('end', { x: 245, z: -560 });
+		await flush(60);
+		assert.equal(
+			coordinates(ui.target),
+			'X: 500 · Z: 500',
+			'the same unavailable link does not re-move after panning'
+		);
+
+		ui.host.setRequest('end', { x: 300, z: 400 });
+		await flush(60);
+		assert.equal(
+			coordinates(ui.target),
+			'X: 12 · Z: -34',
+			'a distinct unavailable link moves once to the spawn'
+		);
+	} finally {
+		ui.close();
+		globalThis.fetch = originalFetch;
+	}
+});
+
+test('an initial unavailable End link falls back to the Overworld spawn', async () => {
+	const ui = await open(['overworld'], {
+		initialDimension: 'end',
+		initialLocation: { x: 245, z: -560 }
+	});
+	try {
+		assert.equal(coordinates(ui.target), 'X: 12 · Z: -34');
+		assert.match(
+			ui.target.textContent ?? '',
+			/The End is unavailable for this save\. Showing the Overworld\./
+		);
+	} finally {
+		ui.close();
+		globalThis.fetch = originalFetch;
+	}
+});
