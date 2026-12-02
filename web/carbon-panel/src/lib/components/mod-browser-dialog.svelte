@@ -357,7 +357,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		if (!mod || !selectedVersion) return;
 
 		if (onQueue) {
-			store.beginInstall();
+			const installToken = store.beginInstall();
 			try {
 				const version = rawVersionsById[selectedVersion.id];
 				if (!version) return;
@@ -382,21 +382,20 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 					error instanceof Error ? error.message : 'Failed to plan this mod for the new server'
 				);
 			} finally {
-				store.endInstall();
+				store.endInstall(installToken);
 			}
 			return;
 		}
 
-		store.beginInstall();
+		const installToken = store.beginInstall();
 		// Identity captured before any await: a close/reopen or a re-selection
 		// while the RPC is in flight makes this continuation stale. It must
-		// then not toast, flip installed flags, close the version view or
-		// release the installing flag of a newer install (E7 — the same
-		// re-check the wizard path keeps).
+		// then not toast, flip installed flags or close the version view; the
+		// token also keeps it from releasing a newer install's flag (E7 —
+		// the same ownership the wizard path keeps).
 		const versionId = selectedVersion.id;
 		const staleAfter = (): boolean =>
 			!open || store.selectedResult !== mod || store.selectedVersion?.id !== versionId;
-		let currentInstall = true;
 		try {
 			const { loader: loaderVal, mcVersion: versionVal } = browseTarget();
 			const installContext = installContextFor(loaderVal, versionVal);
@@ -425,7 +424,6 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 				visited
 			);
 			if (staleAfter()) {
-				currentInstall = false;
 				return;
 			}
 			const currentTarget = browseTarget();
@@ -453,7 +451,6 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 				unresolvedCount: unresolved.length
 			});
 			if (staleAfter()) {
-				currentInstall = false;
 				return;
 			}
 			// Unresolved dependencies become outcome rows, never a silent skip (E9).
@@ -474,7 +471,6 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			}
 		} catch (err) {
 			if (staleAfter()) {
-				currentInstall = false;
 				return;
 			}
 			console.error('Failed to install mod:', err);
@@ -482,9 +478,10 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 				(err instanceof Error ? err.message : undefined) || 'Installation request failed'
 			);
 		} finally {
-			// Only the live invocation may release the region: a stale one must
-			// not clear installing while a newer install is still in flight.
-			if (currentInstall) store.endInstall();
+			// Only the invocation that began this region may release it: a
+			// stale one must not clear installing while a newer install is in
+			// flight.
+			store.endInstall(installToken);
 		}
 	}
 

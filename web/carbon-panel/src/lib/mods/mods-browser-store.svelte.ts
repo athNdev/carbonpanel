@@ -20,6 +20,11 @@
 //   resolves after a close/reopen or once a newer install started is
 //   dropped wholesale, so it can never overwrite the newer install's
 //   outcomes, session entry or `installing` flag.
+// - Dependency plans carry their own sequence token too. BACK abandons the
+//   detail's plan and clears the visible `installing` flag, but leaves the
+//   install token current: an install already in flight still records its
+//   outcome/session entry, and a newer beginInstall() survives BACK. Only
+//   `closeDialog` and `setTarget` reset the install region (idx 9, 27, 49).
 //
 // Only `$state` runes are used inside the factory (no `$derived`/`$effect`)
 // so tests can mock the rune as an identity and drive the machine directly.
@@ -155,6 +160,7 @@ export function createModsBrowserStore(ports: ModsBrowserPorts) {
 
 	const searchSequence = createSequenceGuard();
 	const versionsSequence = createSequenceGuard();
+	const planSequence = createSequenceGuard();
 	const installSequence = createSequenceGuard();
 
 	const sessionKeyFor = (result: { platform: string; id: string }): string =>
@@ -193,6 +199,7 @@ export function createModsBrowserStore(ports: ModsBrowserPorts) {
 
 	async function loadVersions(result: ModsCatalogResult): Promise<void> {
 		const seq = versionsSequence.next();
+		planSequence.invalidate();
 		selectedResult = result;
 		loadingVersions = true;
 		versions = [];
@@ -225,6 +232,7 @@ export function createModsBrowserStore(ports: ModsBrowserPorts) {
 
 	function selectVersion(version: ModsCatalogVersion): void {
 		selectedVersion = version;
+		planSequence.invalidate();
 		dependencySelection = {};
 		for (const dep of version.dependencies || []) {
 			if (!dep.project_id) continue;
@@ -316,6 +324,7 @@ export function createModsBrowserStore(ports: ModsBrowserPorts) {
 			sessionSummaryOpen = true;
 			searchSequence.invalidate();
 			versionsSequence.invalidate();
+			planSequence.invalidate();
 			installSequence.invalidate();
 		},
 
@@ -339,6 +348,7 @@ export function createModsBrowserStore(ports: ModsBrowserPorts) {
 			installOutcomes = [];
 			sessionSummaryOpen = true;
 			versionsSequence.invalidate();
+			planSequence.invalidate();
 			installSequence.invalidate();
 		},
 
@@ -353,7 +363,15 @@ export function createModsBrowserStore(ports: ModsBrowserPorts) {
 			return runSearch();
 		},
 
-		/** BACK/CLOSE of the version detail; outcomes and session are kept. */
+		/**
+		 * BACK/CLOSE of the version detail; outcomes and session are kept.
+		 *
+		 * BACK abandons the detail's in-flight plan and releases the visible
+		 * `installing` flag, but it does not invalidate the install token: an
+		 * install that is already running (or a newer `beginInstall`) still
+		 * owns its result and must be able to record it. Only `closeDialog`
+		 * and `setTarget` reset the install region.
+		 */
 		closeDetail(): void {
 			selectedResult = null;
 			loadingVersions = false;
@@ -361,16 +379,27 @@ export function createModsBrowserStore(ports: ModsBrowserPorts) {
 			versionsError = '';
 			selectedVersion = null;
 			dependencySelection = {};
-			versionsSequence.invalidate();
-		},
-
-		/** Wizard-mode installs drive the same installing flag around their plan. */
-		beginInstall(): void {
-			installing = true;
-		},
-
-		endInstall(): void {
 			installing = false;
+			versionsSequence.invalidate();
+			planSequence.invalidate();
+		},
+
+		/**
+		 * Start a new install region and return its ownership token.
+		 * Only the caller that began the region may end it.
+		 */
+		beginInstall(): number {
+			installing = true;
+			return installSequence.next();
+		},
+
+		/**
+		 * Release the install region. Passing the token returned by
+		 * `beginInstall` makes a stale continuation a no-op instead of
+		 * clearing a newer install's busy state (idx 49).
+		 */
+		endInstall(token?: number): void {
+			if (token === undefined || installSequence.isCurrent(token)) installing = false;
 		},
 
 		/** SELECT_RESULT (guard: refused while installing so selection survives). */
@@ -400,6 +429,7 @@ export function createModsBrowserStore(ports: ModsBrowserPorts) {
 			isKnownProject?: (projectId: string) => boolean;
 			maxDepth?: number;
 		}): Promise<DependencyPlanResult> {
+			const planSeq = planSequence.next();
 			const plan = await buildDependencyPlan({
 				deps: (options.version.dependencies || []) as PlanDependency[],
 				platform: options.platform,
@@ -410,6 +440,12 @@ export function createModsBrowserStore(ports: ModsBrowserPorts) {
 				getVersions: (request) => ports.versions({ serverId: target.id, ...request }),
 				maxDepth: options.maxDepth ?? MAX_DEPENDENCY_DEPTH
 			});
+			if (!planSequence.isCurrent(planSeq)) {
+				// The detail, version or target changed while planning. The plan
+				// is returned so the caller can finish its own bookkeeping, but
+				// its selection no longer describes the current detail.
+				return plan;
+			}
 			dependencySelection = plan.selection;
 			return plan;
 		},

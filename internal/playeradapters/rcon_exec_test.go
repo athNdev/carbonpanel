@@ -139,6 +139,52 @@ func TestRCONAdapterRedactionAndCancellation(t *testing.T) {
 	}
 }
 
+func TestRCONCallBudgetIsTwoSeconds(t *testing.T) {
+	if rconCallTimeout != 2*time.Second {
+		t.Fatalf("rconCallTimeout = %s, want 2s for a direct RCON call with no exec fallback", rconCallTimeout)
+	}
+	// Negotiate statically selects RCON here, so the adapter must carry the
+	// same bound rather than a larger sequence budget.
+	adapter, caps, err := Negotiate(context.Background(), javaInfo(), nil)
+	if err != nil || caps.ChosenSource != SourceRCON {
+		t.Fatalf("Negotiate = %+v / %v, want RCON", caps, err)
+	}
+	typed, ok := adapter.(*rconAdapter)
+	if !ok {
+		t.Fatalf("adapter = %T, want *rconAdapter", adapter)
+	}
+	if typed.timeout != 2*time.Second {
+		t.Fatalf("selected RCON budget = %s, want 2s", typed.timeout)
+	}
+}
+
+func TestRCONAdapterTimeoutReturnsPromptlyFromBlackHole(t *testing.T) {
+	info := javaInfo()
+	// Black-holed endpoint: the sender never produces a reply and only
+	// returns once the context is done, like a TCP connect to an unroutable
+	// address. A parent deadline shorter than the runner budget keeps the
+	// test fast while proving the adapter surfaces the timeout promptly.
+	adapter := &rconAdapter{
+		info:    info,
+		timeout: rconCallTimeout,
+		send: func(ctx context.Context, _ ServerInfo, _ string) (string, error) {
+			<-ctx.Done()
+			return "", ctx.Err()
+		},
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	started := time.Now()
+	_, err := adapter.List(ctx)
+	elapsed := time.Since(started)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("List err = %v, want context.DeadlineExceeded", err)
+	}
+	if elapsed > time.Second {
+		t.Fatalf("List blocked for %s, want a prompt timeout well under the %s budget", elapsed, rconCallTimeout)
+	}
+}
+
 func TestExecAdapterCommandsAndRedaction(t *testing.T) {
 	info := javaInfo()
 	commands := []string{}

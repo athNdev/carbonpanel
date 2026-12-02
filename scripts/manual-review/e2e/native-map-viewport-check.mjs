@@ -175,6 +175,9 @@ async function runPackagedWorldView(browser) {
       }
       const match = route.request().url().match(/\/native\/([a-z0-9_-]+)\/(-?\d+)\/(-?\d+)\.png$/);
       assert.ok(match, "packaged map requests one scoped tile");
+      const tileX = Number(match[2]);
+      const tileZ = Number(match[3]);
+      assert.ok(Number.isFinite(tileX) && Number.isFinite(tileZ), "tile coordinates must be finite");
       tileRequests += 1;
       if (!savingTile) {
         savingTile = match[0];
@@ -183,7 +186,7 @@ async function runPackagedWorldView(browser) {
       }
       if (match[0] === savingTile) savingTileRetried = true;
       await route.fulfill({
-        body: fixtureTile(Number(match[1]), Number(match[2])),
+        body: fixtureTile(tileX, tileZ),
         contentType: "image/png",
         headers: { "X-CarbonPanel-Rendered-Chunks": "64", "X-CarbonPanel-Tile-Saved-At": "2026-11-12T12:32:00Z" },
       });
@@ -264,12 +267,13 @@ async function runPackagedWorldView(browser) {
       const row = link.locator("xpath=ancestor::*[self::tr or self::li][1]");
       const bounds = await row.boundingBox();
       assert.ok(bounds);
+      const expectedWorldPath = "/worlds/" + native.serverId + "/" + key;
       await page.mouse.click(bounds.x + bounds.width - 8, bounds.y + bounds.height / 2);
-      await page.waitForURL(url => url.pathname.startsWith("/worlds/" + native.serverId + "/"));
+      await page.waitForURL(url => url.pathname === expectedWorldPath);
       await page.goBack();
       await link.focus();
       await link.press("Enter");
-      await page.waitForURL(url => url.pathname.startsWith("/worlds/" + native.serverId + "/"));
+      await page.waitForURL(url => url.pathname === expectedWorldPath);
     }
     results.push("both desktop rows and mobile cards open through their far edge and keyboard link");
     libraryReader = true;

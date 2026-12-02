@@ -88,6 +88,12 @@ const (
 	EventInviteDelete          = "auth.invite.delete"
 	EventAPITokenCreate        = "auth.api_token.create"
 
+	// Subuser grant changes (OSS-358). Subject type is "server" and subject
+	// and server id are the server whose grant changed. Properties carry the
+	// target user id and, for a set, the granted permissions.
+	EventSubuserSet    = "subuser.set"
+	EventSubuserRemove = "subuser.remove"
+
 	// EventModuleHostExtensionProvisionDenied records a refused background
 	// provision/recreate of a module with the named host-extension profile.
 	// Properties carry module, template, server and a stable reason; the

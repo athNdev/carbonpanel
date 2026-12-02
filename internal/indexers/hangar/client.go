@@ -290,17 +290,35 @@ func (c *Client) ProjectVersions(ctx context.Context, author, slug string, offse
 // Name implements indexers.PluginIndexer.
 func (c *Client) Name() string { return "hangar" }
 
+// hangarPlatform maps a normalized plugin-loader name to the Hangar platform
+// key. Hangar exposes Paper and Folia as first-class platforms; Bukkit,
+// Spigot, Purpur and other Paper-API-compatible loaders are served through the
+// Paper platform rather than being mislabeled as Folia.
+func hangarPlatform(platform string) string {
+	switch strings.ToLower(strings.TrimSpace(platform)) {
+	case "folia":
+		return PlatformFolia
+	case "paper", "purpur", "spigot", "bukkit", "pufferfish", "":
+		return PlatformPaper
+	default:
+		// Unknown plugin loaders in the Paper family default to the Paper
+		// platform, which is Hangar's broadest Paper-API-compatible target.
+		return PlatformPaper
+	}
+}
+
 // SearchPlugins implements indexers.PluginIndexer: Hangar projects narrowed to
-// the Paper platform and, when a game version is supplied, to projects whose
-// supportedPlatforms admit it.
-func (c *Client) SearchPlugins(ctx context.Context, query, mcVersion string, limit int) ([]indexers.PluginResult, error) {
+// the requested plugin platform and, when a game version is supplied, to
+// projects whose supportedPlatforms admit it.
+func (c *Client) SearchPlugins(ctx context.Context, query, mcVersion, platform string, limit int) ([]indexers.PluginResult, error) {
+	hp := hangarPlatform(platform)
 	resp, err := c.SearchProjects(ctx, query, 0, limit)
 	if err != nil {
 		return nil, err
 	}
 	results := make([]indexers.PluginResult, 0, len(resp.Result))
 	for _, p := range resp.Result {
-		if !indexers.SupportsGameVersion(p.SupportedPlatforms, PlatformPaper, mcVersion) {
+		if !indexers.SupportsGameVersion(p.SupportedPlatforms, hp, mcVersion) {
 			continue
 		}
 		results = append(results, indexers.PluginResult{
@@ -313,7 +331,7 @@ func (c *Client) SearchPlugins(ctx context.Context, query, mcVersion string, lim
 			IconURL:       p.AvatarURL,
 			DownloadCount: p.Stats.Downloads,
 			Platforms:     platformNames(p.SupportedPlatforms),
-			GameVersions:  p.SupportedPlatforms[PlatformPaper],
+			GameVersions:  p.SupportedPlatforms[hp],
 		})
 	}
 	return results, nil
@@ -321,9 +339,11 @@ func (c *Client) SearchPlugins(ctx context.Context, query, mcVersion string, lim
 
 // PluginVersions implements indexers.PluginIndexer. An empty author is
 // resolved through the project page first. Versions are filtered to ones with
-// a Paper artifact and — when a game version is supplied — Paper game-version
-// compatibility; paging continues (bounded) until a compatible build is found.
-func (c *Client) PluginVersions(ctx context.Context, author, slug, mcVersion string) ([]indexers.PluginVersion, error) {
+// an artifact for the requested platform and — when a game version is supplied
+// — that platform's game-version compatibility; paging continues (bounded)
+// until a compatible build is found.
+func (c *Client) PluginVersions(ctx context.Context, author, slug, mcVersion, platform string) ([]indexers.PluginVersion, error) {
+	hp := hangarPlatform(platform)
 	if strings.TrimSpace(author) == "" {
 		page, err := c.Project(ctx, slug)
 		if err != nil {
@@ -346,14 +366,14 @@ func (c *Client) PluginVersions(ctx context.Context, author, slug, mcVersion str
 			if v.Visibility != "" && v.Visibility != "public" {
 				continue
 			}
-			spec, ok := v.DownloadFor(PlatformPaper)
+			spec, ok := v.DownloadFor(hp)
 			if !ok {
 				continue
 			}
-			if !indexers.SupportsGameVersion(v.PlatformDependencies, PlatformPaper, mcVersion) {
+			if !indexers.SupportsGameVersion(v.PlatformDependencies, hp, mcVersion) {
 				continue
 			}
-			versions = append(versions, versionToPluginVersion(v, spec))
+			versions = append(versions, versionToPluginVersion(v, spec, hp))
 		}
 		if len(versions) > 0 || len(resp.Result) < versionPageSize || offset+len(resp.Result) >= resp.Pagination.Count {
 			break
@@ -366,12 +386,12 @@ func (c *Client) PluginVersions(ctx context.Context, author, slug, mcVersion str
 // versionToPluginVersion maps one Hangar version onto the shared plugin
 // version shape. The artifact name falls back to the version name so callers
 // always have a filename to write.
-func versionToPluginVersion(v Version, spec DownloadSpec) indexers.PluginVersion {
+func versionToPluginVersion(v Version, spec DownloadSpec, platform string) indexers.PluginVersion {
 	fileName := spec.FileInfo.Name
 	if fileName == "" {
 		fileName = v.Name + ".jar"
 	}
-	deps := v.PluginDependencies[PlatformPaper]
+	deps := v.PluginDependencies[platform]
 	dependencies := make([]indexers.PluginDependencyItem, 0, len(deps))
 	for _, dep := range deps {
 		dependencyType := "optional"
@@ -393,7 +413,7 @@ func versionToPluginVersion(v Version, spec DownloadSpec) indexers.PluginVersion
 		Size:          spec.FileInfo.SizeBytes,
 		SHA256:        spec.FileInfo.SHA256Hash,
 		Platforms:     v.Platforms(),
-		GameVersions:  v.PlatformDependencies[PlatformPaper],
+		GameVersions:  v.PlatformDependencies[platform],
 		Dependencies:  dependencies,
 	}
 }

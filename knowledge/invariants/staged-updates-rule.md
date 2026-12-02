@@ -4,7 +4,7 @@ title: "Staged server updates — Rule"
 description: "A server has one open update batch. Staging adds to that batch. It must not"
 status: stable
 owners: [oss-runtime]
-code_refs: [internal/db/staged_config.go, internal/db/staged_content.go, internal/rpc/services/stage_content.go, internal/staging, internal/rpc/services/update_batch.go, internal/scheduler/scheduler.go, web/carbon-panel/src/lib/components/server-configuration.svelte, web/carbon-panel/src/lib/components/server-tasks.svelte]
+code_refs: [internal/db/staged_config.go, internal/db/staged_content.go, internal/rpc/services/stage_content.go, internal/rpc/services/mod.go, internal/rpc/services/datapack.go, internal/staging, internal/rpc/services/update_batch.go, internal/scheduler/scheduler.go, web/carbon-panel/src/lib/components/server-configuration.svelte, web/carbon-panel/src/lib/components/server-tasks.svelte]
 verified: { by: agent:opencode, at: 2026-12-03 }
 sources:
   - title: Parent concept
@@ -23,6 +23,10 @@ two recorded entries during recovery.
 
 File bytes for a staged install or replace go through node storage under `.carbon-panel/staged/<id>/` in the server data root.
 A delete removes nothing; discard deletes those bytes. A remote node with unreachable storage refuses the stage and gets no copy.
+Uploaded mod, plugin and datapack bytes stream from the completed session into the staged writer; an over-limit, failed or
+canceled stage removes the partial and the session, except a completed upload session for a staged datapack refused with
+`Aborted` or `FailedPrecondition` stays retryable. Client-only mod jars and archives that are not datapacks are rejected
+before any staged byte is kept.
 
 Binary staging and publication use bounded streams. Before any live file mutation, old contents and a versioned
 SHA-256 manifest are committed under `.carbon-panel/undo/<batch-id>/` on the owning node, and rollback verifies
@@ -31,11 +35,6 @@ publication overwrite its own manifest; only a successful rollback or finalized 
 directory, and staging and direct commit refuse targets inside it, including case and separator aliases. See [storage recovery](../../docs/storage-streaming.md).
 
 Modpack expansion skips and refuses controller state: the clone cache and its staged and snapshot
-siblings, the legacy pending marker inside the cache, and the live pending marker beside it, so a
-pack cannot publish over the scheduler's pending-update state.
-
-Client-only mod jars and archives that are not datapacks are rejected before any staged byte is kept; a completed
-upload session for a staged datapack refused with `Aborted` or `FailedPrecondition` stays retryable; other failures clean it up.
 
 Publishing a due batch is journaled and first takes the server's exclusive data-path publication
 claim. A next-restart commit from start, restart or scheduled restart/deep-sleep holds that claim for
