@@ -180,7 +180,7 @@ test('a successful update returns focus to the refreshed node edit control', asy
 		trigger.click();
 		await flush();
 
-		buttonByText(document.body, 'Save Changes').click();
+		buttonByText(document.body, 'Save changes').click();
 		await flush(250);
 
 		const refreshed = ui.target.querySelector<HTMLButtonElement>('[data-node-edit="node-1"]');
