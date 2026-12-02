@@ -7,6 +7,7 @@ package scheduler
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -76,6 +77,49 @@ func TestPublicationRecoveryRetryStopsWhenNothingNeedsReview(t *testing.T) {
 	s.retryStagedPublications(context.Background(), next)
 	if calls != 1 {
 		t.Fatalf("attempts = %d after the review cleared, want 1", calls)
+	}
+}
+
+// A retry that returns an error spends exactly one armed attempt: the remaining
+// bounded retries stay armed, the next slot advances by a full delay, and the
+// arm is not cleared as if the pass had succeeded.
+func TestPublicationRecoveryRetryConsumesOneAttemptOnError(t *testing.T) {
+	store := setupTestStore(t)
+	t.Cleanup(func() { _ = store.Close() })
+	s := NewScheduler(store, nil, nil, nil, nil, logger.New())
+
+	calls := 0
+	s.recoverPublications = func(context.Context, *storage.Store, operation.Observer, *logger.Logger, ...*nodestorage.Resolver) (staging.PublicationRecoverySummary, error) {
+		calls++
+		return staging.PublicationRecoverySummary{Scanned: 1, NeedsReview: 1}, errors.New("daemon unreachable")
+	}
+	start := time.Now()
+	s.publicationRecoveryRetries = publicationRecoveryMaxRetries
+	s.publicationRecoveryNext = start
+
+	s.retryStagedPublications(context.Background(), start)
+	if calls != 1 {
+		t.Fatalf("attempts = %d, want 1", calls)
+	}
+	if s.publicationRecoveryRetries != publicationRecoveryMaxRetries-1 {
+		t.Fatalf("remaining retries = %d, want %d", s.publicationRecoveryRetries, publicationRecoveryMaxRetries-1)
+	}
+	wantNext := start.Add(publicationRecoveryRetryDelay)
+	if !s.publicationRecoveryNext.Equal(wantNext) {
+		t.Fatalf("next retry = %v, want %v", s.publicationRecoveryNext, wantNext)
+	}
+
+	// The next slot is still armed and spaced by a full delay.
+	s.retryStagedPublications(context.Background(), start.Add(time.Millisecond))
+	if calls != 1 {
+		t.Fatalf("attempts = %d before the next delay, want 1", calls)
+	}
+	s.retryStagedPublications(context.Background(), wantNext)
+	if calls != 2 {
+		t.Fatalf("attempts = %d after the next delay, want 2", calls)
+	}
+	if s.publicationRecoveryRetries != publicationRecoveryMaxRetries-2 {
+		t.Fatalf("remaining retries = %d, want %d", s.publicationRecoveryRetries, publicationRecoveryMaxRetries-2)
 	}
 }
 
