@@ -32,12 +32,13 @@ the policy returns `ErrInvalidURL` with only the redacted form.
 
 Proxy-only deployments opt in with `NewSafeHTTPClientForEgressViaProxy`. The
 operator-configured proxy endpoint is trusted infrastructure (private or
-loopback allowed) and only that host and port are exempt from the dial guard. It
-is never a trusted destination: the full `EgressPolicy`, with local DNS
-resolution, runs before the proxy URL is returned, so a denial opens no proxy
-connection. Redirects still pass `CheckRedirect`. The local check is
-authoritative; the documented DNS-rebinding window requires the proxy to resolve
-the same hostname consistently. Existing constructors keep `Proxy=nil`.
+loopback allowed); only the addresses it resolves to at construction, on its
+port, are exempt from the dial guard, since `ControlContext` sees the resolved
+IP:port. An unresolvable endpoint fails construction without echoing the raw
+URL, and a later-resolved address is not exempt. The endpoint is never a
+trusted destination: the full `EgressPolicy`, with local DNS resolution, runs
+before the proxy URL is returned, and the documented DNS-rebinding window
+requires consistent proxy resolution. Existing constructors keep `Proxy=nil`.
 
 The `DISCO_ALLOW_LOOPBACK_TEST` escape hatch is honoured only inside a Go test
 binary (`testing.Testing()`) with the variable explicitly set to `1`. Production

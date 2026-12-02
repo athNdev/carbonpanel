@@ -6,10 +6,12 @@
 package utils
 
 import (
+	"errors"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -107,6 +109,79 @@ func TestProxyEgressAllowedDestinationGoesThroughProxyOnce(t *testing.T) {
 	if targets[0] != "http://1.1.1.1/a.jar" || hosts[0] != "1.1.1.1" {
 		t.Fatalf("proxy saw target %q host %q, want http://1.1.1.1/a.jar and 1.1.1.1",
 			targets[0], hosts[0])
+	}
+}
+
+// TestProxyEgressTrustsHostnameResolvedProxyEndpoint proves the exemption is
+// keyed on the endpoint addresses resolved at construction, not on the
+// configured hostname string. ControlContext receives the resolved IP:port, so a
+// literal hostname comparison would reject a loopback-resolved endpoint.
+func TestProxyEgressTrustsHostnameResolvedProxyEndpoint(t *testing.T) {
+	t.Setenv("DISCO_ALLOW_LOOPBACK_TEST", "")
+
+	var recorder proxyRequestRecorder
+	proxy, _ := newProxyFixture(t, http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		recorder.record(req)
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, "proxied")
+	}))
+
+	endpoint, err := url.Parse(proxy.URL)
+	if err != nil {
+		t.Fatalf("parse fixture proxy URL: %v", err)
+	}
+	hostnameProxyURL := "http://localhost:" + endpoint.Port()
+
+	client, err := NewSafeHTTPClientForEgressViaProxy(time.Second,
+		ProviderEgressPolicy(false, "1.1.1.1"), hostnameProxyURL)
+	if err != nil {
+		t.Fatalf("hostname proxy endpoint resolving to loopback was refused: %v", err)
+	}
+
+	resp, err := client.Get("http://1.1.1.1/a.jar")
+	if err != nil {
+		t.Fatalf("allowed destination through hostname proxy endpoint failed: %v", err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read proxied response: %v", err)
+	}
+	if resp.StatusCode != http.StatusOK || string(body) != "proxied" {
+		t.Fatalf("unexpected proxy response: status=%d body=%q", resp.StatusCode, body)
+	}
+	if got := recorder.count(); got != 1 {
+		t.Fatalf("hostname proxy endpoint saw %d requests, want exactly 1", got)
+	}
+}
+
+// TestProxyEgressRefusesUnresolvableProxyEndpoint proves an endpoint hostname
+// that cannot be resolved fails closed at construction and the error never
+// echoes the raw URL or its proxy credentials.
+func TestProxyEgressRefusesUnresolvableProxyEndpoint(t *testing.T) {
+	t.Setenv("DISCO_ALLOW_LOOPBACK_TEST", "")
+
+	const (
+		credentials = "proxy-user:proxy-secret"
+		host        = "proxy-endpoint.invalid"
+		raw         = "http://" + credentials + "@" + host + ":3128"
+	)
+
+	client, err := NewSafeHTTPClientForEgressViaProxy(time.Second,
+		ProviderEgressPolicy(false, "1.1.1.1"), raw)
+	if client != nil {
+		t.Fatal("unresolvable proxy endpoint produced a client")
+	}
+	if err == nil {
+		t.Fatal("unresolvable proxy endpoint was accepted")
+	}
+	if !errors.Is(err, ErrUnresolvableProxyEndpoint) {
+		t.Fatalf("unexpected construction error: %v", err)
+	}
+	for _, leaked := range []string{credentials, "proxy-secret", "proxy-user", raw, host, "http://"} {
+		if strings.Contains(err.Error(), leaked) {
+			t.Fatalf("construction error reflected %q: %v", leaked, err)
+		}
 	}
 }
 

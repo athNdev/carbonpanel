@@ -73,8 +73,13 @@ HTTP(S) proxy, but restoring `http.ProxyFromEnvironment` would let a CONNECT
 tunnel hide the destination from the dial-time IP guard. `pkg/utils` therefore
 adds one explicit opt-in, `NewSafeHTTPClientForEgressViaProxy`. It treats the
 configured proxy endpoint as trusted infrastructure: the endpoint may be private
-or loopback, and the dial guard exempts exactly that host and port. The endpoint
-is not trusted as a destination, and the proxy is never the enforcement point.
+or loopback, and the dial guard exempts exactly the endpoint addresses resolved
+during construction, on the configured port. The configured endpoint hostname is
+resolved once because the dialer reports the resolved IP:port, not the hostname;
+an unresolvable endpoint is a construction error that never echoes the raw URL
+or its credentials. A hostname that later resolves elsewhere is not exempt, so
+that dial fails closed. The endpoint is not trusted as a destination, and the
+proxy is never the enforcement point.
 Before the transport receives a proxy URL, the client resolves the destination
 and applies the complete `EgressPolicy`; a policy denial opens no proxy
 connection. Redirects keep the existing `CheckRedirect` and policy

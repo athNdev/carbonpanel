@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"strings"
@@ -29,6 +30,10 @@ var (
 	// ErrInvalidProxyURL is returned for a malformed opt-in proxy endpoint. It
 	// never includes the raw value, which may carry proxy credentials.
 	ErrInvalidProxyURL = errors.New("invalid proxy URL: must be an http or https URL with a host")
+	// ErrUnresolvableProxyEndpoint is returned when the configured proxy
+	// endpoint hostname cannot be resolved at construction. It never includes
+	// the raw value, which may carry proxy credentials.
+	ErrUnresolvableProxyEndpoint = errors.New("proxy endpoint host could not be resolved")
 )
 
 // parseURLForPolicy parses a URL for an SSRF decision without ever reflecting
@@ -402,6 +407,17 @@ func NewSafeHTTPClientForEgress(timeout time.Duration, policy EgressPolicy) *htt
 // EgressPolicy (including local DNS resolution) before any request is written
 // to the proxy, and redirects are revalidated by CheckRedirect.
 //
+// The endpoint hostname is resolved once, during construction, and the dial
+// guard exempts only the resulting addresses on the configured port: the
+// net.Dialer sees the resolved IP:port, not the configured hostname, so matching
+// a literal hostname would reject a private or loopback endpoint. An endpoint
+// hostname that cannot be resolved is a construction error (fail closed) and
+// never echoes the raw proxy URL or its credentials. Resolution at construction
+// also creates a DNS TOCTOU window for the endpoint itself: an address the
+// hostname later resolves to is not in the exempt set, so that dial is refused.
+// The endpoint is trusted operator infrastructure, so re-pointing it is treated
+// as configuration, not as an escape from the destination policy.
+//
 // The local destination check is the authoritative guard. The proxy resolves
 // the destination again when it connects, so this path has a DNS-rebinding
 // (TOCTOU) window between the two resolutions: the proxy must resolve the same
@@ -410,6 +426,10 @@ func NewSafeHTTPClientForEgress(timeout time.Duration, policy EgressPolicy) *htt
 // HTTPS_PROXY are never honoured implicitly.
 func NewSafeHTTPClientForEgressViaProxy(timeout time.Duration, policy EgressPolicy, proxyURL string) (*http.Client, error) {
 	proxyEndpoint, err := parseProxyURL(proxyURL)
+	if err != nil {
+		return nil, err
+	}
+	trustedEndpoint, err := resolveProxyEndpoint(proxyEndpoint)
 	if err != nil {
 		return nil, err
 	}
@@ -428,7 +448,7 @@ func NewSafeHTTPClientForEgressViaProxy(timeout time.Duration, policy EgressPoli
 	client := newSafeHTTPClientWithProxy(timeout, policy.dialAllowPrivate(), func(rawURL string) error {
 		_, err := ValidateURLForEgress(rawURL, policy)
 		return err
-	}, proxyForRequest, proxyEndpoint)
+	}, proxyForRequest, trustedEndpoint)
 	client.Transport = &egressPolicyTransport{base: client.Transport, policy: policy}
 	return client, nil
 }
@@ -458,18 +478,63 @@ func parseProxyURL(rawURL string) (*url.URL, error) {
 	return parsed, nil
 }
 
-// isProxyEndpoint reports whether a dial target is the trusted proxy itself.
-// Only that exact host and port are exempt from the IP guard; every direct or
-// destination dial keeps the original check.
-func isProxyEndpoint(address string, proxyEndpoint *url.URL) bool {
+// trustedProxyEndpoint is the proxy exemption as the dialer sees it: the
+// endpoint addresses resolved once at construction, plus the configured port.
+// net.Dialer.ControlContext receives the resolved IP:port, so a configured
+// hostname cannot be compared directly.
+type trustedProxyEndpoint struct {
+	port string
+	ips  map[netip.Addr]struct{}
+}
+
+// resolveProxyEndpoint resolves the trusted proxy host once at construction.
+// Literal IPs are used as-is; hostnames are resolved to the address set that
+// the dial guard will exempt. Resolution failure fails closed without echoing
+// the raw URL, which may carry proxy credentials.
+func resolveProxyEndpoint(proxyEndpoint *url.URL) (*trustedProxyEndpoint, error) {
+	host := proxyEndpoint.Hostname()
+	ips := make(map[netip.Addr]struct{}, 1)
+
+	if addr, err := netip.ParseAddr(host); err == nil {
+		ips[addr.Unmap().WithZone("")] = struct{}{}
+	} else {
+		resolved, err := net.LookupIP(host)
+		if err != nil || len(resolved) == 0 {
+			return nil, ErrUnresolvableProxyEndpoint
+		}
+		for _, ip := range resolved {
+			addr, ok := netip.AddrFromSlice(ip)
+			if !ok {
+				continue
+			}
+			ips[addr.Unmap().WithZone("")] = struct{}{}
+		}
+		if len(ips) == 0 {
+			return nil, ErrUnresolvableProxyEndpoint
+		}
+	}
+
+	return &trustedProxyEndpoint{port: proxyEndpoint.Port(), ips: ips}, nil
+}
+
+// isProxyEndpoint reports whether a resolved dial target is the trusted proxy
+// itself. Only an address resolved at construction, on the configured port, is
+// exempt from the IP guard; every direct or destination dial keeps the original
+// check.
+func isProxyEndpoint(address string, proxyEndpoint *trustedProxyEndpoint) bool {
 	if proxyEndpoint == nil {
 		return false
 	}
 	host, port, err := net.SplitHostPort(address)
+	if err != nil || port != proxyEndpoint.port {
+		return false
+	}
+	addr, err := netip.ParseAddr(host)
 	if err != nil {
 		return false
 	}
-	return port == proxyEndpoint.Port() && strings.EqualFold(host, proxyEndpoint.Hostname())
+	_, trusted := proxyEndpoint.ips[addr.Unmap().WithZone("")]
+	return trusted
 }
 
 func newSafeHTTPClient(timeout time.Duration, allowPrivate bool, checkRedirectURL func(string) error) *http.Client {
@@ -481,7 +546,7 @@ func newSafeHTTPClientWithProxy(
 	allowPrivate bool,
 	checkRedirectURL func(string) error,
 	proxyForRequest func(*http.Request) (*url.URL, error),
-	proxyEndpoint *url.URL,
+	proxyEndpoint *trustedProxyEndpoint,
 ) *http.Client {
 	dialer := &net.Dialer{
 		Timeout:   15 * time.Second,
