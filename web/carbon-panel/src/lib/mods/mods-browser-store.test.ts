@@ -524,6 +524,138 @@ describe('mods browser store — install region', () => {
 		assert.equal(store.sessionInstalled[0].version, '2');
 	});
 
+	test('abandoning a dependency plan clears installing and drops its stale selection', async () => {
+		const lookup = deferred<{ versions: PlanVersion[] }>();
+		const store = makeStore({ versions: () => lookup.promise });
+		store.setTarget(serverTarget);
+		const selected = version('a', [{ project_id: 'dep-a', dependency_type: 'required' }]);
+		store.selectVersion(selected);
+		const installToken = store.beginInstall();
+		const planning = store.planDependencies({
+			version: selected,
+			platform: 'modrinth',
+			loader: 'fabric',
+			mcVersion: '1.21.1'
+		});
+		assert.equal(store.installing, true);
+
+		store.closeDetail();
+		assert.equal(store.installing, false, 'BACK must abandon the install region immediately');
+		assert.deepEqual(store.dependencySelection, {});
+
+		lookup.resolve({
+			versions: [version('dep-a-1', [{ project_id: 'transitive-a', dependency_type: 'required' }])]
+		});
+		await planning;
+
+		assert.deepEqual(
+			store.dependencySelection,
+			{},
+			'a plan for the abandoned detail must not write its selection'
+		);
+		store.endInstall(installToken);
+		assert.equal(store.installing, false, 'the abandoned install must stay released');
+	});
+
+	test('overlapping plans keep the newer selection and install ownership', async () => {
+		const firstLookup = deferred<{ versions: PlanVersion[] }>();
+		const secondLookup = deferred<{ versions: PlanVersion[] }>();
+		const queue = [firstLookup.promise, secondLookup.promise];
+		const store = makeStore({
+			versions: () => queue.shift() as Promise<{ versions: PlanVersion[] }>
+		});
+		store.setTarget(serverTarget);
+
+		const versionA = version('a', [{ project_id: 'dep-a', dependency_type: 'required' }]);
+		store.selectVersion(versionA);
+		const tokenA = store.beginInstall();
+		const planA = store.planDependencies({
+			version: versionA,
+			platform: 'modrinth',
+			loader: 'fabric',
+			mcVersion: '1.21.1'
+		});
+
+		const versionB = version('b', [{ project_id: 'dep-b', dependency_type: 'required' }]);
+		store.selectVersion(versionB);
+		const tokenB = store.beginInstall();
+		const planB = store.planDependencies({
+			version: versionB,
+			platform: 'modrinth',
+			loader: 'fabric',
+			mcVersion: '1.21.1'
+		});
+
+		secondLookup.resolve({
+			versions: [version('dep-b-1', [{ project_id: 'transitive-b', dependency_type: 'required' }])]
+		});
+		await planB;
+		const selectionB = { ...store.dependencySelection };
+		assert.deepEqual(selectionB, { 'dep-b': true, 'transitive-b': true });
+
+		firstLookup.resolve({
+			versions: [version('dep-a-1', [{ project_id: 'transitive-a', dependency_type: 'required' }])]
+		});
+		await planA;
+
+		assert.deepEqual(
+			store.dependencySelection,
+			selectionB,
+			'the older plan must not overwrite the newer target selection'
+		);
+		store.endInstall(tokenA);
+		assert.equal(
+			store.installing,
+			true,
+			"the older plan's completion must not release the newer install"
+		);
+		store.endInstall(tokenB);
+		assert.equal(store.installing, false, 'the current install owns the release');
+	});
+
+	test('a superseded wizard install completion cannot clear a newer installing flag', async () => {
+		const store = makeStore();
+		store.setTarget({ kind: 'wizard', id: '', loader: 'fabric', mcVersion: '1.21.1' });
+
+		const firstCompletion = deferred<void>();
+		const firstInstall = (async () => {
+			const token = store.beginInstall();
+			await firstCompletion.promise;
+			store.endInstall(token);
+		})();
+		assert.equal(store.installing, true);
+
+		store.closeDialog();
+		const secondToken = store.beginInstall();
+		firstCompletion.resolve();
+		await firstInstall;
+		assert.equal(
+			store.installing,
+			true,
+			'the closeDialog-superseded completion must not release the new install'
+		);
+
+		const secondCompletion = deferred<void>();
+		const secondInstall = (async () => {
+			const token = store.beginInstall();
+			await secondCompletion.promise;
+			store.endInstall(token);
+		})();
+		store.setTarget({ kind: 'wizard', id: 'other', loader: 'forge', mcVersion: '1.20.1' });
+		const currentToken = store.beginInstall();
+		secondCompletion.resolve();
+		await secondInstall;
+		assert.equal(
+			store.installing,
+			true,
+			'the target-superseded completion must not release the new install'
+		);
+
+		store.endInstall(secondToken);
+		store.endInstall(currentToken);
+		assert.equal(store.installing, false, 'the current install can still release the region');
+	});
+
 	test('multi-item failures attribute each error to its own item (E10)', async () => {
 		const store = makeStore({
 			install: async () => ({
