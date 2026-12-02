@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"path"
 	"strings"
 
@@ -17,12 +18,17 @@ import (
 	storage "github.com/athNdev/carbon-panel/internal/db"
 	"github.com/athNdev/carbon-panel/internal/nodestorage"
 	"github.com/athNdev/carbon-panel/internal/staging"
+	"github.com/athNdev/carbon-panel/internal/storageworker"
 	"github.com/google/uuid"
 )
 
 // stagedContentRoot is outside mods, datapacks, and the world. Apply (a later
 // change) is what copies these bytes onto the live tree.
 const stagedContentRoot = ".carbon-panel/staged"
+
+// maxStagedContentBytes bounds one staged content stream. It is a variable so
+// tests can inject a small cap; production keeps the accessor stream ceiling.
+var maxStagedContentBytes int64 = storageworker.MaxStreamBytes
 
 var errStagedPath = errors.New("invalid staged path")
 
@@ -67,7 +73,17 @@ func serverAccessor(ctx context.Context, store *storage.Store, server *storage.S
 // Install and replace bytes are written through nodestorage under
 // .carbon-panel/staged. A delete records the live path and writes nothing.
 // The server's mods directory, datapacks directory, and world are not modified.
+// Callers that already hold a stream should use stageContentReader so the
+// payload is never buffered in controller memory.
 func stageContentBytes(ctx context.Context, store *storage.Store, server *storage.Server, resolver *nodestorage.Resolver, kind, action, targetRel, fileName string, data []byte) (*storage.StagedContentChange, error) {
+	return stageContentReader(ctx, store, server, resolver, kind, action, targetRel, fileName, bytes.NewReader(data), maxStagedContentBytes)
+}
+
+// stageContentReader writes an install or replace payload to the staged area
+// directly from src, enforcing limit while streaming. A payload that exceeds
+// the limit, fails mid-read or is canceled leaves no partial staged file and
+// no staged row.
+func stageContentReader(ctx context.Context, store *storage.Store, server *storage.Server, resolver *nodestorage.Resolver, kind, action, targetRel, fileName string, src io.Reader, limit int64) (*storage.StagedContentChange, error) {
 	target, err := safeStageTarget(targetRel)
 	if err != nil {
 		return nil, err
@@ -86,7 +102,8 @@ func stageContentBytes(ctx context.Context, store *storage.Store, server *storag
 	stagePath := ""
 	if action != storage.StagedActionDelete {
 		stagePath = stagedContentRoot + "/" + id + "/" + base
-		if _, err := nodestorage.WriteFrom(ctx, acc, stagePath, bytes.NewReader(data), 64<<30); err != nil {
+		if _, err := nodestorage.WriteFrom(ctx, acc, stagePath, src, limit); err != nil {
+			_ = acc.RemoveAll(stagedContentRoot + "/" + id)
 			return nil, err
 		}
 	}

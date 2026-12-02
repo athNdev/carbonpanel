@@ -4,7 +4,7 @@ title: "Staged server updates — Rule"
 description: "A server has one open update batch. Staging adds to that batch. It must not"
 status: stable
 owners: [oss-runtime]
-code_refs: [internal/db/staged_config.go, internal/db/staged_content.go, internal/rpc/services/stage_content.go, internal/staging, internal/rpc/services/update_batch.go, internal/scheduler/scheduler.go, web/carbon-panel/src/lib/components/server-configuration.svelte, web/carbon-panel/src/lib/components/server-tasks.svelte]
+code_refs: [internal/db/staged_config.go, internal/db/staged_content.go, internal/rpc/services/stage_content.go, internal/rpc/services/mod.go, internal/rpc/services/datapack.go, internal/staging, internal/rpc/services/update_batch.go, internal/scheduler/scheduler.go, web/carbon-panel/src/lib/components/server-configuration.svelte, web/carbon-panel/src/lib/components/server-tasks.svelte]
 verified: { by: agent:opencode, at: 2026-12-02 }
 sources:
   - title: Parent concept
@@ -21,7 +21,9 @@ nothing; discard deletes those staged bytes. A remote node whose storage is
 unreachable refuses the stage and gets no controller-local copy. Client-only mod
 jars and archives that are not datapacks are rejected before any staged byte is kept.
 
-Binary staging and publication use bounded streams. Before any live file
+Binary staging and publication use bounded streams. Uploaded mod, plugin and
+datapack bytes stream from the completed session into the staged writer; an
+over-limit, failed or canceled stage removes the partial, temp and session. Before any live file
 mutation, old contents and a versioned SHA-256 manifest are committed under
 `.carbon-panel/undo/<batch-id>/` on the owning node. Rollback verifies those
 copies before promoting them; a failed rollback or interruption retains recovery,
