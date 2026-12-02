@@ -420,8 +420,14 @@ func (s *ModService) stageUploadedMod(ctx context.Context, msg *v1.ImportUploade
 		return nil, connect.NewError(connect.CodeInternal, errors.New("failed to get mod info"))
 	}
 	target := info.ModsDirectory + "/" + filepath.Base(originalFilename)
-	if _, err := stageContentReader(ctx, s.store, server, s.storageResolver, storage.StagedKindMod, storage.StagedActionInstall, target, originalFilename, source, maxStagedContentBytes); err != nil {
-		return nil, stageContentError(err)
+	releaseWrite, gateErr := beginDataWrite(server.ID)
+	if gateErr != nil {
+		return nil, gateErr
+	}
+	_, stageErr := stageContentReader(ctx, s.store, server, s.storageResolver, storage.StagedKindMod, storage.StagedActionInstall, target, originalFilename, source, maxStagedContentBytes)
+	releaseWrite()
+	if stageErr != nil {
+		return nil, stageContentError(stageErr)
 	}
 	// Release the reader before removing the source on Windows.
 	_ = source.Close()

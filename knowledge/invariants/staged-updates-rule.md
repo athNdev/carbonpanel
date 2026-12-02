@@ -34,7 +34,8 @@ them before promoting. A failed rollback or interruption retains recovery, block
 publication overwrite its own manifest; only a successful rollback or finalized publication cleans the undo
 directory, and staging and direct commit refuse targets inside it, including case and separator aliases. See [storage recovery](../../docs/storage-streaming.md).
 
-Modpack expansion skips and refuses controller state: the clone cache and its staged and snapshot
+Modpack expansion skips and refuses controller state: the clone cache and its staged and snapshot siblings, the legacy
+pending marker inside the cache, and the live pending marker beside it, so a pack cannot publish over the scheduler's pending-update state.
 
 Publishing a due batch is journaled and first takes the server's exclusive data-path publication
 claim. A next-restart commit from start, restart or scheduled restart/deep-sleep holds that claim for

@@ -320,7 +320,17 @@ func (s *DatapackService) InstallDatapack(ctx context.Context, req *connect.Requ
 			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("stat datapack: %w", statErr))
 		}
 		target := minecraft.DefaultLevelName + "/datapacks/" + filename
+		// The download stays ungated, but the stage is a data write: an
+		// archive export or exclusive publication must refuse it before any
+		// staged byte or row is written.
+		releaseWrite, gateErr := beginDataWrite(server.ID)
+		if gateErr != nil {
+			_ = source.Close()
+			_ = os.Remove(destPath)
+			return nil, gateErr
+		}
 		_, stageErr := stageContentReader(ctx, s.store, server, s.storageResolver, storage.StagedKindDatapack, storage.StagedActionInstall, target, filename, source, maxStagedContentBytes)
+		releaseWrite()
 		_ = source.Close()
 		if stageErr != nil {
 			_ = os.Remove(destPath)
@@ -414,7 +424,16 @@ func (s *DatapackService) UploadDatapack(ctx context.Context, req *connect.Reque
 			return fail(connect.NewError(connect.CodeInternal, fmt.Errorf("stat uploaded datapack: %w", statErr)))
 		}
 		target := minecraft.DefaultLevelName + "/datapacks/" + filename
+		// The stage is a data write: an archive export or exclusive
+		// publication must refuse it before any staged byte or row is
+		// written. The completed upload session stays available for retry.
+		releaseWrite, gateErr := beginDataWrite(server.ID)
+		if gateErr != nil {
+			_ = source.Close()
+			return nil, gateErr
+		}
 		_, stageErr := stageContentReader(ctx, s.store, server, s.storageResolver, storage.StagedKindDatapack, storage.StagedActionInstall, target, filename, source, maxStagedContentBytes)
+		releaseWrite()
 		_ = source.Close()
 		if stageErr != nil {
 			mapped := stageContentError(stageErr)
