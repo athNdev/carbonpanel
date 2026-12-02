@@ -775,6 +775,7 @@ jobs:
           name: github-pages-prior-stable
           retention-days: 30
           path: .website-build/prior-site
+          include-hidden-files: true
       - name: Render both channels from the release and the verified live Nightly
         id: contract
         env:
@@ -805,6 +806,18 @@ jobs:
           python3 .trusted-release/scripts/release.py validate-channel-contract \
             --path .website-build/site/version-index.json \
             --stable-commit "$RELEASE_COMMIT" --stable-digest "$IMAGE_DIGEST"
+      - name: Require current Desktop publisher routes in the Stable Pages artifact
+        run: |
+          for path in \
+            .well-known/microsoft-identity-association.json \
+            desktop/terms/index.html \
+            desktop/privacy/index.html \
+            desktop/legal.css; do
+            if ! cmp -s ".trusted-release/landing/$path" ".website-build/site/$path"; then
+              echo "::error::Stable Pages artifact is missing or has outdated publisher content at $path"
+              exit 1
+            fi
+          done
       - name: Qualify rendered Stable HTML, version stamp, pins and both index routes
         id: rendered
         env:
@@ -831,6 +844,7 @@ jobs:
         with:
           retention-days: 30
           path: .website-build/site
+          include-hidden-files: true
       - name: Provision Chromium and pin expectations for stable live browser QA
         id: stable_chromium
         # Privileged Stable uses the SAME immutable trusted checkout as the
@@ -935,6 +949,7 @@ jobs:
         with:
           name: github-pages-stable-probe
           path: .website-build/probe-site
+          include-hidden-files: true
       - name: Deploy the off-path Stable candidate probe
         id: deploy_probe
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

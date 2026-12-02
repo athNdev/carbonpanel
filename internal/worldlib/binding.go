@@ -1009,6 +1009,9 @@ func (b *Binder) ResolveOperation(ctx context.Context, serverID, operationID, no
 	if op.ServerID != serverID {
 		return errors.New("operation does not belong to this server")
 	}
+	if err := operation.CheckResolvable(*op, false); err != nil {
+		return err
+	}
 	return b.store.ResolveServerOperation(ctx, operationID, note)
 }
 

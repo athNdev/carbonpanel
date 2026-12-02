@@ -26,11 +26,12 @@ get new audit rows in this slice.
   not receive a per-call admin audit row.
 
 Every code span below is checked by `internal/docscheck`: entry-point and
-audit-write paths/symbols must exist, every event literal in an event cell must
-be declared, and every named test must exist in the cited `_test.go` file and
-assert a stored activity row. An **Added** row must also cite an audit-write
-function that references its event. A missing inventory file fails the check
-instead of skipping it.
+audit-write paths/symbols must resolve to declarations, every event literal in
+an event cell must be declared by a constant in its event source, and every
+named test must exist in the cited `_test.go` file and assert a stored activity
+row (a discarded or unrelated query is not coverage). An **Added** row must also
+cite an audit-write function that references its event. A missing inventory file
+fails the check instead of skipping it.
 
 ## Admin-mutating RPCs and actions
 

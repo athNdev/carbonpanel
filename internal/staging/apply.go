@@ -13,6 +13,7 @@ import (
 	"time"
 
 	storage "github.com/athNdev/carbon-panel/internal/db"
+	"github.com/athNdev/carbon-panel/internal/module"
 	"github.com/athNdev/carbon-panel/internal/nodestorage"
 	"github.com/athNdev/carbon-panel/internal/operation"
 	"github.com/athNdev/carbon-panel/pkg/logger"
@@ -89,7 +90,7 @@ func sweep(ctx context.Context, store *storage.Store, log *logger.Logger, now ti
 		err = applyBatch(ctx, store, log, server, batch, publish, preflight, resolver)
 		if lockHeld(err) {
 			if log != nil {
-				log.Warn("Staged batch %s for server %s waits because a lifecycle lock is held", batch.ID, server.ID)
+				log.Warn("Staged batch %s for server %s waits because a lifecycle or data-path lock is held", batch.ID, server.ID)
 			}
 			continue
 		}
@@ -111,32 +112,43 @@ func ApplyBatch(ctx context.Context, store *storage.Store, log *logger.Logger, s
 }
 
 func applyBatch(ctx context.Context, store *storage.Store, log *logger.Logger, server *storage.Server, batch storage.ServerUpdateBatch, publish Publisher, preflight ModulePreflight, resolver *nodestorage.Resolver) error {
-	return operation.RunJournaled(ctx, store, log, server, "apply-batch", "", func() error {
+	publication, err := module.TryBeginServerStagedPublication(server.ID)
+	if err != nil {
+		return err
+	}
+	defer publication.Release()
+	// The publish outcome may be uncertain: Docker can accept a replacement and
+	// then time out before the caller learns it. RunJournaledOutcome keeps the
+	// active server lock and records an explicit uncertainty note in that case,
+	// so a retry or startup recovery must reconcile the observed container
+	// identity before compensating or publishing again.
+	_, err = operation.RunJournaledOutcome(ctx, store, log, server, "apply-batch", "", "", func(runCtx context.Context) (bool, error) {
+		ctx := runCtx
 		if err := reconcileOpenBatchState(ctx, store, batch.ID); err != nil {
-			return err
+			return false, err
 		}
 		if err := store.StagedConfigConflict(ctx, server.ID, batch.ID); err != nil {
-			return err
+			return false, err
 		}
 		configs, err := store.ListBatchConfig(ctx, batch.ID)
 		if err != nil {
-			return err
+			return false, err
 		}
 		content, err := store.ListBatchContent(ctx, batch.ID)
 		if err != nil {
-			return err
+			return false, err
 		}
 		if err := stagedModuleConflict(ctx, store, server, content, resolver); err != nil {
-			return err
+			return false, err
 		}
 		if err := preflightStagedModules(ctx, store, server, content, preflight, resolver); err != nil {
-			return err
+			return false, err
 		}
 		var restore func() error
 		if len(content) > 0 {
 			acc, accErr := openAccessor(ctx, store, server, resolver)
 			if accErr != nil {
-				return accErr
+				return false, accErr
 			}
 			snaps, commitErr := commitFiles(ctx, acc, content)
 			_ = acc.Close()
@@ -152,22 +164,22 @@ func applyBatch(ctx context.Context, store *storage.Store, log *logger.Logger, s
 			}
 			if commitErr != nil {
 				if restore != nil {
-					return errors.Join(commitErr, restore())
+					return false, errors.Join(commitErr, restore())
 				}
-				return commitErr
+				return false, commitErr
 			}
 		}
 		applied := make([]*storage.StagedConfigChange, 0, len(configs))
 		for _, cfg := range configs {
 			rec, applyErr := store.ApplyStagedConfigChange(ctx, cfg.ID)
 			if applyErr != nil {
-				return errors.Join(applyErr, undoApply(ctx, store, restore, applied, nil))
+				return false, errors.Join(applyErr, undoApply(ctx, store, restore, applied, nil))
 			}
 			applied = append(applied, rec)
 		}
 		moduleIDs, undoModules, modErr := applyStagedModules(ctx, store, server, content, resolver)
 		if modErr != nil {
-			return errors.Join(modErr, undoApply(ctx, store, restore, applied, nil))
+			return false, errors.Join(modErr, undoApply(ctx, store, restore, applied, nil))
 		}
 		plan := PlanFor(server.Status, len(applied) > 0)
 		plan.ModuleIDs = moduleIDs
@@ -179,22 +191,33 @@ func applyBatch(ctx context.Context, store *storage.Store, log *logger.Logger, s
 		pendingWork := len(applied) > 0 || len(content) > 0 || len(moduleIDs) > 0
 		if pendingWork && plan.NeedsPublish() {
 			if publish == nil {
-				return errors.Join(errors.New("staged batch needs a container publish"), undoApply(ctx, store, moduleRestore(undoModules, restore), applied, nil))
+				return false, errors.Join(errors.New("staged batch needs a container publish"), undoApply(ctx, store, moduleRestore(undoModules, restore), applied, nil))
 			}
 			if pubErr := publish(ctx, server, plan); pubErr != nil {
-				return errors.Join(pubErr, undoApply(ctx, store, moduleRestore(undoModules, restore), applied, nil))
+				if IsUncertainPublish(pubErr) {
+					// Docker may already run the replacement with this batch's
+					// files and config. Never restore them underneath it. Keep the
+					// staged rows, undo snapshot, batch and active journal lock so
+					// recovery can observe the container identity first.
+					if log != nil {
+						log.Warn("Staged publication for batch %s is uncertain; retaining the batch, recovery snapshot and lifecycle lock: %v", batch.ID, pubErr)
+					}
+					return true, pubErr
+				}
+				return false, errors.Join(pubErr, undoApply(ctx, store, moduleRestore(undoModules, restore), applied, nil))
 			}
 		}
 		for i := range content {
 			if err := store.MarkStagedContentApplied(ctx, content[i].ID); err != nil {
-				return err
+				return false, err
 			}
 		}
 		if err := store.CloseUpdateBatch(ctx, batch.ID, storage.UpdateBatchApplied); err != nil {
-			return err
+			return false, err
 		}
-		return cleanupBatchRecovery(ctx, store, server, batch.ID, resolver)
+		return false, cleanupBatchRecovery(ctx, store, server, batch.ID, resolver)
 	})
+	return err
 }
 
 func reconcileOpenBatchState(ctx context.Context, store *storage.Store, batchID string) error {
@@ -211,7 +234,10 @@ func reconcileOpenBatchState(ctx context.Context, store *storage.Store, batchID 
 // read-only on the exact content this call commits, after the batch load below,
 // so a module staged since an earlier batch read cannot reach commitFiles
 // undecided; a nil preflight skips the check. The returned function puts the
-// files and module fields back and returns the rows to staged.
+// files and module fields back and returns the rows to staged. The commit holds
+// the server's exclusive data-path publication claim throughout, so a direct
+// panel write or an archive export already owning the tree refuses it and the
+// batch stays staged for a later restart.
 func CommitNextRestartFiles(ctx context.Context, store *storage.Store, server *storage.Server, recreateModule func(context.Context, string) error, preflight ModulePreflight, resolvers ...*nodestorage.Resolver) (func(), error) {
 	resolver := firstResolver(resolvers)
 	batch, err := store.OpenUpdateBatch(ctx, server.ID)
@@ -222,6 +248,18 @@ func CommitNextRestartFiles(ctx context.Context, store *storage.Store, server *s
 	if err != nil || len(content) == 0 {
 		return nil, err
 	}
+	// This commit writes the live tree from a restart, start or scheduled
+	// lifecycle operation, outside the sweep. Take the same exclusive data-path
+	// claim a due publication uses, so a direct panel write or archive export
+	// that already owns the tree refuses it instead of interleaving. Callers do
+	// not hold this claim: they hold the server lifecycle transition, which is
+	// the documented order for taking this gate. A claim failure leaves the
+	// batch staged for a later restart.
+	publication, err := module.TryBeginServerStagedPublication(server.ID)
+	if err != nil {
+		return nil, err
+	}
+	defer publication.Release()
 	if err := stagedModuleConflict(ctx, store, server, content, resolver); err != nil {
 		return nil, err
 	}
@@ -384,7 +422,11 @@ func lockHeld(err error) bool {
 	if err == nil {
 		return false
 	}
-	if errors.Is(err, operation.ErrInProgress) {
+	if errors.Is(err, operation.ErrInProgress) ||
+		errors.Is(err, storage.ErrActiveOperation) ||
+		errors.Is(err, module.ErrModuleArchiveExport) ||
+		errors.Is(err, module.ErrStagedPublication) ||
+		errors.Is(err, module.ErrServerDataWrite) {
 		return true
 	}
 	return strings.Contains(strings.ToUpper(err.Error()), "UNIQUE")
