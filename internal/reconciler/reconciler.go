@@ -1570,10 +1570,12 @@ func (d *debouncer) stop() {
 	}
 }
 
-// obsAlive reports whether the observed container is up (booting, serving,
-// or frozen while up).
+// obsAlive reports whether the observed container is up (booting/restarting,
+// serving, or frozen while up). Docker's "restarting" state maps to
+// StatusStarting and is still a live container process, not a dead one.
 func obsAlive(obs observedState) bool {
-	return obs.Status == db.StatusRunning || obs.Status == db.StatusUnhealthy || obs.Status == db.StatusPaused
+	return obs.Status == db.StatusRunning || obs.Status == db.StatusStarting ||
+		obs.Status == db.StatusUnhealthy || obs.Status == db.StatusPaused
 }
 
 // isAbnormalExit reports whether a stopped container's exit was a crash
