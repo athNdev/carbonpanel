@@ -11,11 +11,9 @@ one at https://mozilla.org/MPL/2.0/.
 <script lang="ts">
 	import { onDestroy } from 'svelte';
 	import {
-		Loader2,
 		Upload,
 		Download,
 		Trash2,
-		Package,
 		FileText,
 		X,
 		Boxes,
