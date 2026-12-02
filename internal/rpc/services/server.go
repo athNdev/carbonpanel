@@ -3188,6 +3188,7 @@ func (s *ServerService) RestartServer(ctx context.Context, req *connect.Request[
 						s.log.Error("Failed to update proxy route on restart: %v", err)
 					}
 				}
+				undoFiles.Finish()
 				return connect.NewResponse(&v1.RestartServerResponse{
 					Status: "starting",
 				}), nil
