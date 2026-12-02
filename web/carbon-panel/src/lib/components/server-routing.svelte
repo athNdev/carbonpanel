@@ -12,9 +12,6 @@ one at https://mozilla.org/MPL/2.0/.
 	import { onMount } from 'svelte';
 	import { rpcClient } from '$lib/api/rpc-client';
 	import { toast } from 'svelte-sonner';
-	import { Input } from '$lib/components/ui/input';
-	import { Button } from '$lib/components/ui/button';
-	import { Label } from '$lib/components/ui/label';
 	import { Alert, AlertDescription } from '$lib/components/ui/alert';
 	import {
 		Card,
@@ -30,7 +27,7 @@ one at https://mozilla.org/MPL/2.0/.
 	import type { Server } from '$lib/proto/carbonpanel/v1/common_pb';
 	import { ServerStatus } from '$lib/proto/carbonpanel/v1/common_pb';
 	import type { GetServerRoutingResponse, ProxyRoute } from '$lib/proto/carbonpanel/v1/proxy_pb';
-	import { CarbonButton, CarbonSpinner } from '$lib/components/carbon';
+	import { CarbonButton, CarbonSpinner, CarbonTextInput } from '$lib/components/carbon';
 	import ServerTabPanel from '$lib/components/server-ui/ServerTabPanel.svelte';
 
 	let {
@@ -251,6 +248,7 @@ one at https://mozilla.org/MPL/2.0/.
 			<CarbonButton
 				kind="primary"
 				size="sm"
+				class="gap-2"
 				onclick={() => saveRouting(false)}
 				disabled={!hasChanges || saving || !!hostnameError}
 			>
@@ -321,19 +319,21 @@ one at https://mozilla.org/MPL/2.0/.
 						{/if}
 
 						<div class="rounded-lg bg-muted p-4">
-							<div class="flex items-center justify-between">
-								<div>
+							<div class="flex items-center justify-between gap-3">
+								<div class="min-w-0">
 									<p class="mb-1 text-sm font-medium">Connection Address</p>
-									<p class="font-mono text-lg">{getConnectionString()}</p>
+									<p class="font-mono text-lg break-all">{getConnectionString()}</p>
 								</div>
-								<Button
-									variant="outline"
-									size="icon"
+								<CarbonButton
+									kind="ghost"
+									size="md"
+									iconOnly
+									class="shrink-0"
 									aria-label="Copy connection address to clipboard"
 									onclick={() => copyToClipboard(getConnectionString())}
 								>
 									<Copy class="h-4 w-4" />
-								</Button>
+								</CarbonButton>
 							</div>
 						</div>
 					</CardContent>
@@ -349,25 +349,27 @@ one at https://mozilla.org/MPL/2.0/.
 					</CardHeader>
 					<CardContent class="space-y-4">
 						<div class="space-y-2">
-							<Label for="hostname">Custom Hostname</Label>
-							<Input
+							<CarbonTextInput
 								id="hostname"
+								label="Custom Hostname"
 								type="text"
 								bind:value={hostname}
 								placeholder={routingInfo.suggestedHostname || 'minecraft.example.com'}
 								oninput={(e) => validateHostname(e.currentTarget.value)}
-								class={hostnameError ? 'border-destructive' : ''}
+								error={hostnameError}
 							/>
-							{#if hostnameError}
-								<p class="text-sm text-destructive">{hostnameError}</p>
-							{:else if hostname}
-								<p class="text-sm text-muted-foreground">
-									Players will connect using: <span class="font-mono">{getConnectionString()}</span>
-								</p>
-							{:else}
-								<p class="text-sm text-muted-foreground">
-									Leave empty to use the default hostname based on your server name
-								</p>
+							{#if !hostnameError}
+								{#if hostname}
+									<p class="text-sm text-muted-foreground">
+										Players will connect using: <span class="font-mono"
+											>{getConnectionString()}</span
+										>
+									</p>
+								{:else}
+									<p class="text-sm text-muted-foreground">
+										Leave empty to use the default hostname based on your server name
+									</p>
+								{/if}
 							{/if}
 						</div>
 
@@ -384,9 +386,10 @@ one at https://mozilla.org/MPL/2.0/.
 							</Alert>
 						{/if}
 
-						<div class="flex justify-end gap-2">
-							<Button
-								variant="outline"
+						<div class="flex flex-wrap justify-end gap-2">
+							<CarbonButton
+								kind="secondary"
+								size="md"
 								onclick={() => {
 									hostname = originalHostname;
 									hostnameError = '';
@@ -394,18 +397,21 @@ one at https://mozilla.org/MPL/2.0/.
 								disabled={!hasChanges || saving}
 							>
 								Cancel
-							</Button>
-							<Button
+							</CarbonButton>
+							<CarbonButton
+								kind="primary"
+								size="md"
+								class="gap-2"
 								onclick={() => saveRouting(false)}
 								disabled={!hasChanges || saving || !!hostnameError}
 							>
 								{#if saving}
-									<Loader2 class="mr-2 h-4 w-4 animate-spin" />
+									<Loader2 class="h-4 w-4 animate-spin" />
 								{:else}
-									<Save class="mr-2 h-4 w-4" />
+									<Save class="h-4 w-4" />
 								{/if}
 								Save Changes
-							</Button>
+							</CarbonButton>
 						</div>
 					</CardContent>
 				</Card>
