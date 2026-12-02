@@ -44,8 +44,8 @@ func runOperationsCommand(ctx context.Context, store *storage.Store, command, id
 			fmt.Fprintf(out, "operation %s is already released\n", op.ID)
 			return nil
 		}
-		if op.Kind == operation.KindDiscardBatch && !force {
-			return fmt.Errorf("operation %s on server %s is an active staged discard that may not be reconciled by resolve: restart the panel so startup reconciliation runs, or pass -force to release it without reconciling", op.ID, op.ServerID)
+		if err := operation.CheckResolvable(*op, force); err != nil {
+			return err
 		}
 		if err := store.ResolveServerOperation(ctx, id, note); err != nil {
 			return err

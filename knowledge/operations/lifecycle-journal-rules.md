@@ -38,9 +38,9 @@ sources:
 - A client `request_id` plus the action kind is idempotent for one server.
   Completing a key does not run the mutation again. A failure needs a new key.
 - Do not release a lock when the container state cannot be read; retry when the daemon returns.
-- `-operations resolve` clears the lock and writes a note; it must not stop,
-  remove, or prune containers. It refuses an active `discard-update-batch` (RPC
-  and UI too): restart for startup reconciliation, or CLI `-force` to release without it.
+- `-operations resolve` clears the lock and writes a note; it must not stop, remove, or prune containers.
+  Every resolve surface (CLI, operation RPC/UI, world RPC/UI/MCP) refuses an active `discard-update-batch`:
+  restart for startup reconciliation, or CLI `-force` to release without it; RPC and UI expose no force option.
 - `-operations release-port` frees host ports whose server row is already
   gone. It must refuse a server that still exists, and it must not stop a
   container or delete world files.

@@ -118,10 +118,8 @@ func (s *OperationService) ResolveOperation(ctx context.Context, req *connect.Re
 	// batch reconciliation, and startup would then never sweep what the discard
 	// left behind. Refuse it here with the same escape hatch as the CLI, which
 	// keeps the force override out of the RPC surface.
-	if op.ActiveServer != nil && op.Kind == operation.KindDiscardBatch {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf(
-			"operation %s on server %s is an active staged discard: restart the panel so startup reconciliation runs, or use the CLI `-operations resolve -operation-id %s -force` to release it without reconciliation",
-			op.ID, op.ServerID, op.ID))
+	if err := operation.CheckResolvable(*op, false); err != nil {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, err)
 	}
 
 	if op.ActiveServer != nil {
