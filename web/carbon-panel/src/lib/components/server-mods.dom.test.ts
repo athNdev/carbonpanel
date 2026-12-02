@@ -43,11 +43,28 @@ const { create } = await import('@bufbuild/protobuf');
 // toggle and delete call sites.
 mock.module('$lib/components/mod-browser-dialog.svelte', () => ({ default: () => null }));
 
+// Upload batches are driven file by file so a test can let two overlap.
+type UploadOptions = {
+	onProgress?: (progress: unknown) => void;
+	signal?: AbortSignal;
+};
+type UploadResult = { sessionId: string };
+let uploadFileImpl: (file: File, options: UploadOptions) => Promise<UploadResult> = async (
+	file
+) => ({
+	sessionId: `session-${file.name}`
+});
+mock.module('$lib/utils/chunked-upload', () => ({
+	uploadFile: (file: File, options: UploadOptions) => uploadFileImpl(file, options),
+	cancelUpload: async () => {}
+}));
+
 const { rpcClient } = await import('$lib/api/rpc-client');
 const originalModClient = rpcClient.mod;
 afterEach(() => {
 	errorToasts.length = 0;
 	(rpcClient as unknown as { mod: typeof originalModClient }).mod = originalModClient;
+	uploadFileImpl = async (file) => ({ sessionId: `session-${file.name}` });
 });
 const { ModSchema } = await import('$lib/proto/carbonpanel/v1/mod_pb');
 const { ModLoader, ServerSchema, ServerStatus } =
@@ -62,6 +79,31 @@ function taggedError(message: string): Error {
 	return Object.assign(new Error(message), { __rpcToasted: true });
 }
 
+type Deferred<T> = {
+	promise: Promise<T>;
+	resolve: (value: T) => void;
+	reject: (error: unknown) => void;
+};
+
+function deferred<T>(): Deferred<T> {
+	let resolve!: (value: T) => void;
+	let reject!: (error: unknown) => void;
+	const promise = new Promise<T>((yes, no) => {
+		resolve = yes;
+		reject = no;
+	});
+	return { promise, resolve, reject };
+}
+
+/** Drive the hidden file input the way the Upload button does. */
+function selectFiles(target: HTMLElement, names: string[]): void {
+	const input = target.querySelector<HTMLInputElement>('input[type="file"]');
+	assert.ok(input, 'the upload control renders a file input');
+	const files = names.map((name) => new File(['jar'], name, { type: 'application/java-archive' }));
+	Object.defineProperty(input, 'files', { value: files, configurable: true });
+	input.dispatchEvent(new Event('change', { bubbles: true }));
+}
+
 const installedMod = create(ModSchema, {
 	id: 'mod-1',
 	serverId: 'srv-1',
@@ -74,10 +116,17 @@ const installedMod = create(ModSchema, {
 });
 
 type ModClient = {
-	listMods: () => Promise<{ mods: unknown[] }>;
+	listMods: (request?: {
+		serverId?: string;
+		checkUpdates?: boolean;
+	}) => Promise<{ mods: unknown[] }>;
 	updateMod: () => Promise<unknown>;
 	deleteMod: () => Promise<unknown>;
-	importUploadedMod: () => Promise<unknown>;
+	importUploadedMod: (request?: {
+		serverId?: string;
+		uploadSessionId?: string;
+		displayName?: string;
+	}) => Promise<unknown>;
 };
 
 function stubModClient(overrides: Partial<ModClient> = {}): ModClient {
@@ -193,6 +242,92 @@ test('an unmarked mod-toggle failure produces exactly one component toast', asyn
 		clickToggle(ui.target);
 		await flush();
 		assert.deepEqual(errorToasts, ['Failed to toggle mod']);
+	} finally {
+		ui.unmount();
+	}
+});
+
+test('finishing an older upload batch leaves the newer batch intact (idx 34)', async () => {
+	const imports: string[] = [];
+	const uploads = new Map<string, Deferred<UploadResult>>();
+	uploadFileImpl = (file) => {
+		const pending = deferred<UploadResult>();
+		uploads.set(file.name, pending);
+		return pending.promise;
+	};
+	stubModClient({
+		importUploadedMod: async (request) => {
+			imports.push(request?.displayName ?? '');
+			return {};
+		}
+	});
+
+	const ui = mountUi();
+	try {
+		await flush();
+
+		// Batch A starts and stays in flight on its first file.
+		selectFiles(ui.target, ['a.jar']);
+		await flush(0);
+		// Batch B starts before A settles (same server, newer controller).
+		selectFiles(ui.target, ['b1.jar', 'b2.jar']);
+		await flush(0);
+
+		// A finishes after B claimed the shared controller: it must stop and
+		// leave B's controller/loop alone.
+		uploads.get('a.jar')?.resolve({ sessionId: 'session-a' });
+		await flush();
+
+		uploads.get('b1.jar')?.resolve({ sessionId: 'session-b1' });
+		await flush();
+		uploads.get('b2.jar')?.resolve({ sessionId: 'session-b2' });
+		await flush();
+
+		assert.deepEqual(
+			imports,
+			['b1.jar', 'b2.jar'],
+			'the stale batch imports nothing and the newer batch imports every file'
+		);
+	} finally {
+		ui.unmount();
+	}
+});
+
+test('a failed update check keeps the installed rows and reports on the strip (idx 44)', async () => {
+	stubModClient({
+		listMods: async (request) => {
+			if (request?.checkUpdates) throw new Error('provider unavailable');
+			return { mods: [installedMod] };
+		}
+	});
+
+	const ui = mountUi();
+	try {
+		await flush();
+		const check = Array.from(ui.target.querySelectorAll('button')).find(
+			(candidate) => candidate.textContent?.trim() === 'Check for updates'
+		);
+		assert.ok(check, 'the update check action is available');
+		check.click();
+		await flush();
+
+		assert.ok(
+			ui.target.querySelector('td.mods-status-cell'),
+			'the installed list survives a failed update check'
+		);
+		assert.match(ui.target.textContent ?? '', /Example/, 'the installed row still renders');
+		assert.doesNotMatch(
+			ui.target.textContent ?? '',
+			/Couldn't load installed mods/,
+			'a check failure must not replace the list with the load-error state'
+		);
+		const status = ui.target.querySelector('[role="status"]');
+		assert.ok(status, 'the status strip renders');
+		assert.match(
+			status.textContent ?? '',
+			/Update check failed/,
+			'the strip reports the failed check'
+		);
 	} finally {
 		ui.unmount();
 	}

@@ -138,12 +138,17 @@ one at https://mozilla.org/MPL/2.0/.
 			}
 		} catch (error) {
 			if (isCurrent()) {
-				// E1: record the failure so the error state renders instead of the
-				// empty state, with a retry affordance.
-				loadError = checkUpdates
-					? 'The update check failed. The installed list was not refreshed.'
-					: 'Failed to read the installed mods from the server.';
-				if (checkUpdates && ownsStatus()) updateStatus = 'Update check failed. Try again.';
+				if (checkUpdates) {
+					// A failed check does not invalidate the rows already on
+					// screen: keep the list and report the failure on the status
+					// strip instead of replacing it with the load-error state
+					// (idx 44).
+					if (ownsStatus()) updateStatus = 'Update check failed. Try again.';
+				} else {
+					// E1: record the failure so the error state renders instead of
+					// the empty state, with a retry affordance.
+					loadError = 'Failed to read the installed mods from the server.';
+				}
 				// E2: the interceptor already toasted the formatted RPC error.
 				if (!wasRpcErrorToasted(error))
 					toast.error(checkUpdates ? 'Failed to check for updates' : 'Failed to load mods');
@@ -184,7 +189,11 @@ one at https://mozilla.org/MPL/2.0/.
 					signal: batchController.signal
 				});
 
-				if (server.id !== targetServerId || uploadAbortController === null) {
+				// Ownership is by controller identity: a newer batch on the same
+				// server replaced the shared controller, so this stale loop must
+				// stop instead of importing into the new batch's session.
+				if (uploadAbortController !== batchController) break;
+				if (server.id !== targetServerId) {
 					toast.info(`Server changed — upload of ${file.name} was discarded`);
 					continue;
 				}
@@ -196,7 +205,11 @@ one at https://mozilla.org/MPL/2.0/.
 				});
 				if (server.id !== targetServerId || batchController.signal.aborted) break;
 			}
-			if (server.id === targetServerId && !batchController.signal.aborted) {
+			if (
+				server.id === targetServerId &&
+				!batchController.signal.aborted &&
+				uploadAbortController === batchController
+			) {
 				toast.success(`Staged ${fileList.length} mod(s) for the next apply window`);
 				await loadMods();
 			}
@@ -207,10 +220,15 @@ one at https://mozilla.org/MPL/2.0/.
 				toast.error('Failed to upload mod');
 			}
 		} finally {
-			uploading = false;
-			uploadProgress = null;
-			currentUploadFilename = '';
-			uploadAbortController = null;
+			// Only the batch that still owns the shared controller may normalize
+			// the upload UI: a stale batch finishing after a newer one started
+			// must not null the newer controller or hide its progress (idx 34).
+			if (uploadAbortController === batchController) {
+				uploading = false;
+				uploadProgress = null;
+				currentUploadFilename = '';
+				uploadAbortController = null;
+			}
 			input.value = '';
 		}
 	}

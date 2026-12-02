@@ -32,6 +32,10 @@ sources:
   pins the wizard request to `side: 'server'` for a non-plugin loader.
 - An explicit manual search always overrides the target default, including
   removing a filter.
+- Reopening the dialog, and a target sync that keeps it open, run that same
+  filter-aware search instead of re-running the target defaults, so a custom
+  `loader:`/`version:`/`side:` chip survives close/reopen. A target identity
+  change still rebuilds the default chips before searching.
 - The shared store owns this context; hosts pass it through `setTarget` rather
   than duplicating wizard-specific search code.
 
@@ -45,6 +49,8 @@ or filtered searches keep their own request context.
 # Verification
 
 `mods-browser-store.test.ts` covers the first wizard request, a side-less
-provider and an explicit manual override. The checked-in Create Server browser
-harness asserts the opening `searchMods` payload and the queued release/version
-state without weakening its selectors.
+provider and an explicit manual override. `mod-browser-dialog.dom.test.ts`
+mounts the dialog, adds a custom loader chip, closes and reopens it, and
+asserts the search port received that loader. The checked-in Create Server
+browser harness asserts the opening `searchMods` payload and the queued
+release/version state without weakening its selectors.
