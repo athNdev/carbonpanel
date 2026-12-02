@@ -15,10 +15,11 @@ import (
 )
 
 // rconCallTimeout bounds one typed action over a direct RCON connection.
-// Dialing an unreachable RCON endpoint can cost the dial timeout by itself,
-// and the caller falls back to docker exec afterwards, so this budget covers
-// connect + authenticate + command rather than a single hop.
-const rconCallTimeout = 10 * time.Second
+// Negotiate selects RCON statically from configuration and does not fall back
+// to exec after a failed call, so a black-holed endpoint would otherwise block
+// the caller for the whole budget. Keep it short enough to fail promptly; a
+// caller that genuinely needs longer can supply its own context deadline.
+const rconCallTimeout = 2 * time.Second
 
 // sendFunc is seam for the real RCON client and for fixtures.
 type sendFunc func(ctx context.Context, info ServerInfo, command string) (string, error)
