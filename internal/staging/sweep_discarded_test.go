@@ -79,6 +79,120 @@ func TestSweepDiscardedStageBytesClearsOnlyStagedPaths(t *testing.T) {
 	require.Empty(t, mustListDiscardedWithBytes(t, store, ctx))
 }
 
+func TestSweepDiscardedStageBytesSkipsStillStagedRows(t *testing.T) {
+	ctx := context.Background()
+	store, data := newStageStore(t)
+	server := &storage.Server{ID: "sweep-live", Name: "sweep-live", DataPath: data, Status: storage.StatusStopped}
+	require.NoError(t, store.CreateServer(ctx, server))
+
+	// A still-staged row is live work, not a discard leftover. Give it a real
+	// staged directory and keep it in its own batch so discarding the other row
+	// cannot mark it discarded.
+	liveStage := ".carbon-panel/staged/live-row/item.jar"
+	require.NoError(t, os.MkdirAll(filepath.Join(data, ".carbon-panel", "staged", "live-row"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(data, filepath.FromSlash(liveStage)), []byte("still staged"), 0o644))
+	live, err := store.AddStagedContent(ctx, &storage.StagedContentChange{
+		ID:         "live-row",
+		ServerID:   server.ID,
+		Kind:       storage.StagedKindFile,
+		Action:     storage.StagedActionInstall,
+		TargetPath: "mods/live.jar",
+		StagePath:  liveStage,
+		FileName:   "item.jar",
+	})
+	require.NoError(t, err)
+	require.NoError(t, store.CloseUpdateBatch(ctx, live.BatchID, storage.UpdateBatchApplied))
+
+	goneStage := ".carbon-panel/staged/gone-row/item.jar"
+	require.NoError(t, os.MkdirAll(filepath.Join(data, ".carbon-panel", "staged", "gone-row"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(data, filepath.FromSlash(goneStage)), []byte("discarded"), 0o644))
+	gone, err := store.AddStagedContent(ctx, &storage.StagedContentChange{
+		ID:         "gone-row",
+		ServerID:   server.ID,
+		Kind:       storage.StagedKindFile,
+		Action:     storage.StagedActionInstall,
+		TargetPath: "mods/gone.jar",
+		StagePath:  goneStage,
+		FileName:   "item.jar",
+	})
+	require.NoError(t, err)
+	require.NoError(t, store.DiscardUpdateBatchState(ctx, gone.BatchID))
+
+	summary, err := SweepDiscardedStageBytes(ctx, store, nil)
+	require.NoError(t, err)
+	require.Equal(t, 1, summary.Scanned, "only the discarded row is a sweep candidate")
+	require.Equal(t, 1, summary.Swept)
+	require.Zero(t, summary.Failed)
+
+	if _, err := os.Stat(filepath.Join(data, ".carbon-panel", "staged", "live-row", "item.jar")); err != nil {
+		t.Fatalf("sweep removed a still-staged row's bytes: %v", err)
+	}
+	kept, err := store.GetStagedContent(ctx, live.ID)
+	require.NoError(t, err)
+	require.Equal(t, storage.StagedStatusStaged, kept.Status)
+	require.Equal(t, liveStage, kept.StagePath, "a still-staged row must keep its stage path")
+	swept, err := store.GetStagedContent(ctx, gone.ID)
+	require.NoError(t, err)
+	require.Empty(t, swept.StagePath)
+	if _, err := os.Stat(filepath.Join(data, ".carbon-panel", "staged", "gone-row")); !os.IsNotExist(err) {
+		t.Fatalf("discarded row directory survived the sweep: %v", err)
+	}
+}
+
+func TestSweepDiscardedStageBytesIsolatesAMissingServer(t *testing.T) {
+	ctx := context.Background()
+	store, data := newStageStore(t)
+	server := &storage.Server{ID: "valid-server", Name: "valid-server", DataPath: data, Status: storage.StatusStopped}
+	require.NoError(t, store.CreateServer(ctx, server))
+
+	validStage := ".carbon-panel/staged/valid-row/item.jar"
+	require.NoError(t, os.MkdirAll(filepath.Join(data, ".carbon-panel", "staged", "valid-row"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(data, filepath.FromSlash(validStage)), []byte("discarded"), 0o644))
+	valid, err := store.AddStagedContent(ctx, &storage.StagedContentChange{
+		ID:         "valid-row",
+		ServerID:   server.ID,
+		Kind:       storage.StagedKindFile,
+		Action:     storage.StagedActionInstall,
+		TargetPath: "mods/valid.jar",
+		StagePath:  validStage,
+		FileName:   "item.jar",
+	})
+	require.NoError(t, err)
+	require.NoError(t, store.DiscardUpdateBatchState(ctx, valid.BatchID))
+
+	// A row whose server row is gone must fail alone; the valid row still sweeps.
+	missingStage := ".carbon-panel/staged/missing-row/item.jar"
+	missing, err := store.AddStagedContent(ctx, &storage.StagedContentChange{
+		ID:         "missing-row",
+		ServerID:   "missing-server",
+		Kind:       storage.StagedKindFile,
+		Action:     storage.StagedActionInstall,
+		TargetPath: "mods/missing.jar",
+		StagePath:  missingStage,
+		FileName:   "item.jar",
+	})
+	require.NoError(t, err)
+	require.NoError(t, store.DiscardUpdateBatchState(ctx, missing.BatchID))
+
+	summary, err := SweepDiscardedStageBytes(ctx, store, nil)
+	require.NoError(t, err)
+	require.Equal(t, 2, summary.Scanned)
+	require.Equal(t, 1, summary.Swept)
+	require.Equal(t, 1, summary.Failed)
+	require.Error(t, summary.LastFailure)
+
+	if _, err := os.Stat(filepath.Join(data, ".carbon-panel", "staged", "valid-row")); !os.IsNotExist(err) {
+		t.Fatalf("a missing server blocked the valid row's sweep: %v", err)
+	}
+	swept, err := store.GetStagedContent(ctx, valid.ID)
+	require.NoError(t, err)
+	require.Empty(t, swept.StagePath)
+	kept, err := store.GetStagedContent(ctx, missing.ID)
+	require.NoError(t, err)
+	require.Equal(t, missingStage, kept.StagePath, "a failed row must keep its durable marker")
+	require.Equal(t, storage.StagedStatusDiscarded, kept.Status)
+}
+
 func TestSweepDiscardedStageBytesKeepsFailedRowForRetry(t *testing.T) {
 	ctx := context.Background()
 	store, data := newStageStore(t)

@@ -37,10 +37,10 @@ sources:
   server still stays asleep across a panel restart.
 - A client `request_id` plus the action kind is idempotent for one server.
   Completing a key does not run the mutation again. A failure needs a new key.
-- Do not release a lock when the container state cannot be read. Retry the
-  read when the daemon returns.
-- `-operations resolve` clears the lock and writes a note. It must not stop,
-  remove, or prune containers.
+- Do not release a lock when the container state cannot be read; retry when the daemon returns.
+- `-operations resolve` clears the lock and writes a note; it must not stop,
+  remove, or prune containers. It refuses an active `discard-update-batch` (RPC
+  and UI too): restart for startup reconciliation, or CLI `-force` to release without it.
 - `-operations release-port` frees host ports whose server row is already
   gone. It must refuse a server that still exists, and it must not stop a
   container or delete world files.

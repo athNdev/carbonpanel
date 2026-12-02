@@ -1,7 +1,7 @@
 ---
 type: Decision
 title: Staged discard journal target and row-first ordering
-description: A staged discard records its batch or item target and replaces rows before deleting bytes; startup finishes that target and sweeps a discarded row's recorded stage_path before releasing the lock.
+description: A staged discard records its batch or item target and replaces rows before deleting bytes; startup finishes that target and sweeps a discarded row's recorded stage_path after discard reconciliation, holding no server lock.
 status: stable
 owners: [oss-runtime]
 code_refs:

@@ -114,6 +114,16 @@ func (s *OperationService) ResolveOperation(ctx context.Context, req *connect.Re
 		note = note[:maxResolveNote]
 	}
 
+	// Resolving a staged discard only clears the lock: it cannot finish the
+	// batch reconciliation, and startup would then never sweep what the discard
+	// left behind. Refuse it here with the same escape hatch as the CLI, which
+	// keeps the force override out of the RPC surface.
+	if op.ActiveServer != nil && op.Kind == operation.KindDiscardBatch {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf(
+			"operation %s on server %s is an active staged discard: restart the panel so startup reconciliation runs, or use the CLI `-operations resolve -operation-id %s -force` to release it without reconciliation",
+			op.ID, op.ServerID, op.ID))
+	}
+
 	if op.ActiveServer != nil {
 		if err := s.store.ResolveServerOperation(ctx, op.ID, note); err != nil {
 			s.log.Error("Failed to resolve server operation %s: %v", op.ID, err)
