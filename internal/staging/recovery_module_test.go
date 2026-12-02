@@ -167,6 +167,54 @@ func TestRecoverInterruptedPublicationFinishesPartialModuleCompensation(t *testi
 	require.Empty(t, active, "the finished compensation releases the review lock")
 }
 
+// A live module field that matches neither the staged value nor the recorded
+// base is an unrelated later change. Compensation must keep refusing instead of
+// overwriting it, and the review lock must stay held.
+func TestRecoverInterruptedPublicationRefusesUnknownModuleField(t *testing.T) {
+	ctx := context.Background()
+	store, data := newStageStore(t)
+	server, batch, batchID := seededPublicBatch(t, ctx, store, data, "unknown-module", "old")
+	moduleID := "unknown-module-row"
+	require.NoError(t, store.DB().Create(&storage.Module{
+		ID: moduleID, Name: "module", ServerID: server.ID, TemplateID: "tpl",
+		NodeID: "local", Status: storage.ModuleStatusRunning, Config: "old", Memory: 512,
+	}).Error)
+	_, err := StageModuleChange(ctx, store, server, moduleID, "config", false,
+		map[string]ModuleField{"config": {Base: "old", Value: "new"}})
+	require.NoError(t, err)
+	require.Error(t, ApplyBatch(ctx, store, nil, server, *batch, func(context.Context, *storage.Server, Plan) error {
+		return UncertainPublishError(errors.New("docker request timed out after the replacement may have been accepted"))
+	}))
+
+	// An operator changed the live row after the uncertain publication.
+	changed, err := store.GetModule(ctx, moduleID)
+	require.NoError(t, err)
+	changed.Config = "manual"
+	require.NoError(t, store.UpdateModule(ctx, changed))
+
+	summary, err := RecoverInterruptedPublications(ctx, store, fixedObserve{observed: operation.Observed{
+		Exists: true, Running: true, ContainerID: "old",
+	}}, nil)
+	require.NoError(t, err)
+	require.Equal(t, 1, summary.NeedsReview)
+	require.Zero(t, summary.Retried)
+	live, err := store.GetModule(ctx, moduleID)
+	require.NoError(t, err)
+	require.Equal(t, "manual", live.Config, "an unrelated later change must not be overwritten")
+	open, err := store.OpenUpdateBatch(ctx, server.ID)
+	require.NoError(t, err)
+	require.NotNil(t, open, "the batch stays retained for review")
+	rows, err := store.ListBatchContent(ctx, batchID)
+	require.NoError(t, err)
+	require.Len(t, rows, 2)
+	for _, row := range rows {
+		require.Equal(t, storage.StagedStatusStaged, row.Status)
+	}
+	active, err := store.ListActiveServerOperations(ctx)
+	require.NoError(t, err)
+	require.Len(t, active, 1, "the review lock stays held")
+}
+
 // A staged module payload that cannot be read or parsed came from the same
 // uncertain publication. Compensation must fail closed: no live state is
 // restored and the journal lock is neither released nor advanced.
