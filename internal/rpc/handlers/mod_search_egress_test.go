@@ -250,7 +250,7 @@ func TestProviderDownloadUsesConfiguredEgressProxy(t *testing.T) {
 		t.Fatalf("download through proxy: %v", err)
 	}
 	body, readErr := io.ReadAll(res.Body)
-	res.Body.Close()
+	_ = res.Body.Close()
 	if readErr != nil {
 		t.Fatalf("read download response: %v", readErr)
 	}
