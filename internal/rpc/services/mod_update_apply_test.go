@@ -582,9 +582,9 @@ func TestConfigServiceRequiresReviewedBatchWindow(t *testing.T) {
 	require.Equal(t, storage.StagedApplyAtTime, configs[0].ApplyMode)
 	require.True(t, configs[0].ApplyAt.Equal(*before.ApplyAt))
 
-	// A legacy batch shaped by an independent cron row also refuses a
-	// timed window. It still accepts the historical next-restart config
-	// while keeping the independent cron row byte-for-byte.
+	// A legacy batch shaped by an independent cron row refuses both a timed
+	// window and the historical next-restart config while keeping the
+	// independent cron row byte-for-byte.
 	cronServer := &storage.Server{ID: "config-service-cron", Name: "config-service-cron", DataPath: t.TempDir(), Status: storage.StatusStopped}
 	require.NoError(t, store.CreateServer(ctx, cronServer))
 	require.NoError(t, store.SaveServerConfig(ctx, store.CreateDefaultServerConfig(cronServer.ID)))
@@ -602,7 +602,7 @@ func TestConfigServiceRequiresReviewedBatchWindow(t *testing.T) {
 	configs, err = store.ListBatchConfig(ctx, cron.BatchID)
 	require.NoError(t, err)
 	require.Equal(t, []*storage.StagedConfigChange{cron}, configs)
-	require.NoError(t, stage(cronServer.ID, nextRestart, 0))
+	require.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(stage(cronServer.ID, nextRestart, 0)))
 	still, err := store.GetStagedConfigChange(ctx, cron.ID)
 	require.NoError(t, err)
 	require.Equal(t, cron, still)
