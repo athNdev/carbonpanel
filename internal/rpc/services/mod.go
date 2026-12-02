@@ -320,24 +320,28 @@ func (s *ModService) ImportUploadedMod(ctx context.Context, req *connect.Request
 		s.auditMod(ctx, peerIP, activity.EventModInstall, msg.ServerId, map[string]any{"method": "upload", "error": "upload session not found or not completed"})
 		return nil, connect.NewError(connect.CodeNotFound, errors.New("upload session not found or not completed"))
 	}
+	// The upload temp and its session are owned by this request from here on.
+	fail := func(err error) (*connect.Response[v1.ImportUploadedModResponse], error) {
+		_ = os.Remove(tempPath)
+		_ = s.uploadManager.CleanupSessionFor(msg.UploadSessionId, ownerID)
+		return nil, err
+	}
 
 	// Validate file is appropriate for this mod loader
 	if !minecraft.IsValidModFile(originalFilename, server.ModLoader) {
 		s.auditMod(ctx, peerIP, activity.EventModInstall, msg.ServerId, map[string]any{"method": "upload", "file": originalFilename, "error": "invalid file type for this mod loader"})
-		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid file type for this mod loader"))
+		return fail(connect.NewError(connect.CodeInvalidArgument, errors.New("invalid file type for this mod loader")))
 	}
 
 	// Reject client-only mods before installing: they crash a dedicated server
 	// at class load. Only a confirmed client descriptor is rejected; unknown
 	// metadata (Forge/NeoForge) is left to the runtime.
 	if side, sideErr := minecraft.InspectModSide(tempPath); sideErr == nil && side == minecraft.SideClient {
-		_ = os.Remove(tempPath)
-		_ = s.uploadManager.CleanupSessionFor(msg.UploadSessionId, uploadOwnerID(ctx))
 		s.auditMod(ctx, peerIP, activity.EventModInstall, msg.ServerId, map[string]any{"method": "upload", "file": originalFilename, "error": "client-only mod rejected"})
-		return nil, connect.NewError(
+		return fail(connect.NewError(
 			connect.CodeInvalidArgument,
 			errors.New("this mod is client-only and cannot run on a dedicated server"),
-		)
+		))
 	}
 
 	// Compatibility-sensitive mod uploads without declared loader/version
@@ -346,7 +350,7 @@ func (s *ModService) ImportUploadedMod(ctx context.Context, req *connect.Request
 	stageResp, stageErr := s.stageUploadedMod(ctx, msg, server, tempPath, originalFilename)
 	if stageErr != nil {
 		s.auditMod(ctx, peerIP, activity.EventModInstall, msg.ServerId, map[string]any{"method": "upload", "staged": true, "file": originalFilename, "error": stageErr.Error()})
-		return nil, stageErr
+		return fail(stageErr)
 	}
 	s.auditMod(ctx, peerIP, activity.EventModInstall, msg.ServerId, map[string]any{"method": "upload", "staged": true, "file": originalFilename})
 	return stageResp, nil
@@ -361,18 +365,21 @@ func (s *ModService) stageUploadedMod(ctx context.Context, msg *v1.ImportUploade
 	if _, err := modInstallPath(info.ModsDirectory, originalFilename); err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
 	}
-	data, err := os.ReadFile(tempPath)
+	source, err := os.Open(tempPath)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, errors.New("failed to read uploaded mod"))
+		return nil, connect.NewError(connect.CodeInternal, errors.New("failed to open uploaded mod"))
 	}
-	fileInfo, err := os.Stat(tempPath)
+	defer func() { _ = source.Close() }()
+	fileInfo, err := source.Stat()
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, errors.New("failed to get mod info"))
 	}
 	target := info.ModsDirectory + "/" + filepath.Base(originalFilename)
-	if _, err := stageContentBytes(ctx, s.store, server, s.storageResolver, storage.StagedKindMod, storage.StagedActionInstall, target, originalFilename, data); err != nil {
+	if _, err := stageContentReader(ctx, s.store, server, s.storageResolver, storage.StagedKindMod, storage.StagedActionInstall, target, originalFilename, source, maxStagedContentBytes); err != nil {
 		return nil, stageContentError(err)
 	}
+	// Release the reader before removing the source on Windows.
+	_ = source.Close()
 	_ = os.Remove(tempPath)
 	_ = s.uploadManager.CleanupSessionFor(msg.UploadSessionId, uploadOwnerID(ctx))
 
