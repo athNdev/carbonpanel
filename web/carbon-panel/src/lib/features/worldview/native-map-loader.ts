@@ -65,8 +65,9 @@ export function createNativeTileLoader(
 	let recheckTimer: ReturnType<typeof setTimeout> | undefined;
 	let disposed = false;
 	const liveRecheckDelayMs = options.liveRecheckDelayMs ?? LIVE_RECHECK_DELAY_MS;
-	// Live keeps fully rendered tiles revalidating on a cadence; off behaves
-	// exactly like the classic map (manual refresh only).
+	// Live keeps fully rendered tiles revalidating on a cadence. With live off,
+	// complete tiles wait for a manual refresh, but incomplete saved tiles still
+	// retry on RECHECK_DELAY_MS so they can pick up newly saved chunks.
 	let live = options.live ?? true;
 
 	function publish() {
