@@ -227,7 +227,7 @@ func TestSearchPluginsFiltersByPaperGameVersion(t *testing.T) {
 		t.Fatalf("name=%q", idx.Name())
 	}
 
-	results, err := idx.SearchPlugins(context.Background(), "via", "1.21.1", 25)
+	results, err := idx.SearchPlugins(context.Background(), "via", "1.21.1", "paper", 25)
 	if err != nil {
 		t.Fatalf("SearchPlugins: %v", err)
 	}
@@ -240,7 +240,7 @@ func TestSearchPluginsFiltersByPaperGameVersion(t *testing.T) {
 	}
 
 	// A game version the project does not list must filter it out.
-	empty, err := idx.SearchPlugins(context.Background(), "via", "1.8", 25)
+	empty, err := idx.SearchPlugins(context.Background(), "via", "1.8", "paper", 25)
 	if err != nil {
 		t.Fatalf("SearchPlugins(1.8): %v", err)
 	}
@@ -249,7 +249,7 @@ func TestSearchPluginsFiltersByPaperGameVersion(t *testing.T) {
 	}
 
 	// No game version: no filtering.
-	all, err := idx.SearchPlugins(context.Background(), "via", "", 25)
+	all, err := idx.SearchPlugins(context.Background(), "via", "", "paper", 25)
 	if err != nil || len(all) != 2 {
 		t.Fatalf("unfiltered results=%+v err=%v", all, err)
 	}
@@ -259,7 +259,7 @@ func TestPluginVersionsFiltersToPaperAndGameVersion(t *testing.T) {
 	testServer(t, fixtureMux())
 
 	// Empty author: the client resolves the namespace via the project page.
-	versions, err := NewClient(testCfg()).PluginVersions(context.Background(), "", "ViaVersion", "1.21.1")
+	versions, err := NewClient(testCfg()).PluginVersions(context.Background(), "", "ViaVersion", "1.21.1", "paper")
 	if err != nil {
 		t.Fatalf("PluginVersions: %v", err)
 	}
@@ -290,7 +290,7 @@ func TestPluginVersionsFiltersToPaperAndGameVersion(t *testing.T) {
 
 	// Older server: only the 5.0.0 build claims 1.16.5, but its Paper entry
 	// has no usable URL, so nothing matches.
-	old, err := NewClient(testCfg()).PluginVersions(context.Background(), "ViaVersion", "ViaVersion", "1.16.5")
+	old, err := NewClient(testCfg()).PluginVersions(context.Background(), "ViaVersion", "ViaVersion", "1.16.5", "paper")
 	if err != nil {
 		t.Fatalf("PluginVersions(1.16.5): %v", err)
 	}
@@ -299,7 +299,7 @@ func TestPluginVersionsFiltersToPaperAndGameVersion(t *testing.T) {
 	}
 
 	// No game version filter: every version with a Paper artifact passes.
-	all, err := NewClient(testCfg()).PluginVersions(context.Background(), "ViaVersion", "ViaVersion", "")
+	all, err := NewClient(testCfg()).PluginVersions(context.Background(), "ViaVersion", "ViaVersion", "", "paper")
 	if err != nil || len(all) != 1 {
 		t.Fatalf("unfiltered versions=%+v err=%v", all, err)
 	}
@@ -324,7 +324,7 @@ func TestPluginVersionsExternalDownloadUsed(t *testing.T) {
 	})
 	testServer(t, mux)
 
-	versions, err := NewClient(testCfg()).PluginVersions(context.Background(), "", "ViaVersion", "1.21.1")
+	versions, err := NewClient(testCfg()).PluginVersions(context.Background(), "", "ViaVersion", "1.21.1", "paper")
 	if err != nil {
 		t.Fatalf("PluginVersions: %v", err)
 	}
@@ -350,7 +350,7 @@ func TestPluginVersionsRespectsVersionVisibility(t *testing.T) {
 	})
 	testServer(t, mux)
 
-	versions, err := NewClient(testCfg()).PluginVersions(context.Background(), "ViaVersion", "ViaVersion", "1.21.1")
+	versions, err := NewClient(testCfg()).PluginVersions(context.Background(), "ViaVersion", "ViaVersion", "1.21.1", "paper")
 	if err != nil {
 		t.Fatalf("PluginVersions: %v", err)
 	}
@@ -383,7 +383,7 @@ func TestPluginVersionsNotFound(t *testing.T) {
 	})
 	testServer(t, mux)
 
-	if _, err := NewClient(testCfg()).PluginVersions(context.Background(), "", "missing", ""); err == nil {
+	if _, err := NewClient(testCfg()).PluginVersions(context.Background(), "", "missing", "", "paper"); err == nil {
 		t.Fatal("want error for unknown project")
 	}
 }

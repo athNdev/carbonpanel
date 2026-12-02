@@ -359,8 +359,8 @@ func (m *ModOnlineManager) Search(ctx context.Context, server *storage.Server, p
 			}
 			return r.Slug
 		},
-			m.searchHangar(ctx, ua, p.Query, mcVersion, installedMods),
-			m.searchModrinthType(ctx, token, ua, "plugin", p.Query, "paper", mcVersion, installedMods),
+			m.searchHangar(ctx, ua, p.Query, loader, mcVersion, installedMods),
+			m.searchModrinthType(ctx, token, ua, "plugin", p.Query, loader, mcVersion, installedMods),
 		)
 	} else {
 		// Modrinth
@@ -429,11 +429,11 @@ func (m *ModOnlineManager) searchModrinthType(ctx context.Context, token, ua, pr
 	return results
 }
 
-// searchHangar queries the plugin indexers for the Paper-family loader.
-// Failures degrade to an empty page so one provider error never blanks the
-// whole search, matching the Modrinth/CurseForge behavior.
-func (m *ModOnlineManager) searchHangar(ctx context.Context, ua, query, mcVersion string, installed map[string]bool) []SearchModResult {
-	pluginResults, err := m.hangarIndexer(ua).SearchPlugins(ctx, query, mcVersion, 25)
+// searchHangar queries the Hangar plugin indexer for the requested plugin
+// platform. Failures degrade to an empty page so one provider error never
+// blanks the whole search, matching the Modrinth/CurseForge behavior.
+func (m *ModOnlineManager) searchHangar(ctx context.Context, ua, query, platform, mcVersion string, installed map[string]bool) []SearchModResult {
+	pluginResults, err := m.hangarIndexer(ua).SearchPlugins(ctx, query, mcVersion, platform, 25)
 	if err != nil {
 		m.log.Warn("hangar plugin search failed: %v", err)
 		return []SearchModResult{}
@@ -456,16 +456,12 @@ func (m *ModOnlineManager) searchHangar(ctx context.Context, ua, query, mcVersio
 	return results
 }
 
-// hangarIndexer builds the Hangar plugin indexer. An explicit base URL
-// (self-hosted proxies, tests) wins over the registry factory.
+// hangarIndexer builds the Hangar plugin indexer. The configured User-Agent
+// and HTTP client are applied on both the default and custom-base paths so
+// Hangar requests use the same transport and identifying UA as other provider
+// calls.
 func (m *ModOnlineManager) hangarIndexer(ua string) indexers.PluginIndexer {
-	if m.hangarBaseURL != "" {
-		return hangar.NewClientWithOptions(nil, hangar.Options{BaseURL: m.hangarBaseURL, UserAgent: ua, HTTPClient: m.httpClient})
-	}
-	if idx, err := indexers.NewPluginIndexer("hangar", "", nil); err == nil {
-		return idx
-	}
-	return hangar.NewClient(nil)
+	return hangar.NewClientWithOptions(nil, hangar.Options{BaseURL: m.hangarBaseURL, UserAgent: ua, HTTPClient: m.httpClient})
 }
 
 // jarNameMatchesSlug reports whether any installed jar name contains the
@@ -589,13 +585,13 @@ func (m *ModOnlineManager) Versions(ctx context.Context, server *storage.Server,
 	if explicitProvider {
 		switch platform {
 		case "hangar":
-			return m.hangarVersions(ctx, ua, slug, mcVersion)
+			return m.hangarVersions(ctx, ua, slug, loader, mcVersion)
 		case "modrinth":
 			return m.modrinthVersions(ctx, token, ua, slug, loader, mcVersion)
 		}
 	}
 	if pluginLoader(loader) {
-		versions, browseErr := m.hangarVersions(ctx, ua, slug, mcVersion)
+		versions, browseErr := m.hangarVersions(ctx, ua, slug, loader, mcVersion)
 		if browseErr == nil && len(versions) > 0 {
 			return versions, nil
 		}
@@ -680,8 +676,8 @@ func (m *ModOnlineManager) modrinthVersions(ctx context.Context, token, ua, slug
 // hangarVersions resolves a plugin's versions through the Hangar plugin index
 // and maps them onto the browse version items. An empty author is fine: the
 // client resolves the project namespace from the slug.
-func (m *ModOnlineManager) hangarVersions(ctx context.Context, ua, slug, mcVersion string) ([]ModVersionItem, *ModBrowseError) {
-	pluginVersions, err := m.hangarIndexer(ua).PluginVersions(ctx, "", slug, mcVersion)
+func (m *ModOnlineManager) hangarVersions(ctx context.Context, ua, slug, platform, mcVersion string) ([]ModVersionItem, *ModBrowseError) {
+	pluginVersions, err := m.hangarIndexer(ua).PluginVersions(ctx, "", slug, mcVersion, platform)
 	if err != nil {
 		var providerErr *indexers.IndexerError
 		if errors.As(err, &providerErr) && providerErr.StatusCode != 0 {

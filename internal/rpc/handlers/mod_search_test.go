@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -258,7 +259,7 @@ func TestModOnlineManager_PaperServerSearchMergesPluginSources(t *testing.T) {
 	}
 
 	// A merged duplicate keeps the plugin-native (hangar) entry only.
-	hangarOnly := manager.searchHangar(req.Context(), "", "via", "1.21.1", map[string]bool{})
+	hangarOnly := manager.searchHangar(req.Context(), "", "via", "paper", "1.21.1", map[string]bool{})
 	modrinthOnly := []SearchModResult{{Slug: "ViaVersion", Title: "ViaVersion", Platform: "modrinth"}}
 	merged := indexers.MergeLabeledResults(func(r SearchModResult) string {
 		if r.Title != "" {
@@ -442,4 +443,150 @@ func TestModOnlineManager_InstallWritesToPluginsDirectory(t *testing.T) {
 
 	_, err = os.Stat(filepath.Join(dataRoot, "escape.jar"))
 	assert.True(t, os.IsNotExist(err), "confined write must not escape the plugins directory")
+}
+
+func newModSearchStoreWithLoader(t *testing.T, modLoader db.ModLoader, id string) (*db.Store, *db.Server) {
+	t.Helper()
+	store, err := db.NewSQLiteStore(&config.Config{
+		Database: config.DatabaseConfig{Path: filepath.Join(t.TempDir(), "modsearch.db"), MaxConnections: 5},
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+	require.NoError(t, store.Migrate())
+
+	dataRoot := t.TempDir()
+	server := &db.Server{
+		ID: id, Name: id, ModLoader: modLoader, MCVersion: "1.21.1",
+		NodeID: "local", DataPath: dataRoot, Status: db.StatusStopped,
+	}
+	require.NoError(t, store.CreateServer(context.Background(), server))
+	return store, server
+}
+
+func TestModOnlineManager_FoliaServerSearchUsesFoliaPlatform(t *testing.T) {
+	log := logger.New()
+	store, _ := newModSearchStoreWithLoader(t, db.ModLoaderFolia, "srv-folia")
+
+	mockHangar := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/projects" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write([]byte(`{
+		  "pagination": {"count": 2, "limit": 25, "offset": 0},
+		  "result": [
+		    {"id": 31, "name": "FoliaPlugin", "namespace": {"owner": "owner", "slug": "FoliaPlugin"},
+		     "stats": {"downloads": 100}, "description": "Folia compatible",
+		     "supportedPlatforms": {"FOLIA": ["1.21.1"]}, "avatarUrl": ""},
+		    {"id": 32, "name": "PaperOnly", "namespace": {"owner": "owner", "slug": "PaperOnly"},
+		     "stats": {"downloads": 10}, "description": "Paper only",
+		     "supportedPlatforms": {"PAPER": ["1.21.1"]}, "avatarUrl": ""}
+		  ]
+		}`))
+	}))
+	t.Cleanup(mockHangar.Close)
+
+	var modrinthFacets string
+	mockModrinth := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		modrinthFacets = r.URL.Query().Get("facets")
+		_, _ = w.Write([]byte(`{"hits":[],"offset":0,"limit":25,"total_hits":0}`))
+	}))
+	t.Cleanup(mockModrinth.Close)
+
+	authMgr, policyEnforcer := testNoAuthPolicy(t)
+	manager := NewModOnlineManager(store, log, authMgr, policyEnforcer, ModOnlineOptions{
+		HangarBaseURL:   mockHangar.URL,
+		ModrinthBaseURL: mockModrinth.URL,
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/servers/srv-folia/mods/search?query=test&loader=folia&mc_version=1.21.1", nil)
+	rec := httptest.NewRecorder()
+	manager.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
+
+	var payload struct {
+		Results []SearchModResult `json:"results"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &payload))
+
+	assert.Contains(t, modrinthFacets, "project_type:plugin")
+	assert.Contains(t, modrinthFacets, "categories:folia")
+	assert.NotContains(t, modrinthFacets, "categories:paper")
+
+	require.Len(t, payload.Results, 1, "only the Folia-compatible Hangar result should be returned: %+v", payload.Results)
+	assert.Equal(t, "FoliaPlugin", payload.Results[0].Slug)
+	assert.Equal(t, "hangar", payload.Results[0].Platform)
+}
+
+func TestModOnlineManager_PaperServerSearchStillUsesPaperPlatform(t *testing.T) {
+	log := logger.New()
+	store, _ := newModSearchStoreWithLoader(t, db.ModLoaderPaper, "srv-paper2")
+
+	mockHangar := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{
+		  "pagination": {"count": 1, "limit": 25, "offset": 0},
+		  "result": [
+		    {"id": 31, "name": "PaperPlugin", "namespace": {"owner": "owner", "slug": "PaperPlugin"},
+		     "stats": {"downloads": 100}, "description": "Paper compatible",
+		     "supportedPlatforms": {"PAPER": ["1.21.1"]}, "avatarUrl": ""}
+		  ]
+		}`))
+	}))
+	t.Cleanup(mockHangar.Close)
+
+	var modrinthFacets string
+	mockModrinth := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		modrinthFacets = r.URL.Query().Get("facets")
+		_, _ = w.Write([]byte(`{"hits":[],"offset":0,"limit":25,"total_hits":0}`))
+	}))
+	t.Cleanup(mockModrinth.Close)
+
+	authMgr, policyEnforcer := testNoAuthPolicy(t)
+	manager := NewModOnlineManager(store, log, authMgr, policyEnforcer, ModOnlineOptions{
+		HangarBaseURL:   mockHangar.URL,
+		ModrinthBaseURL: mockModrinth.URL,
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/servers/srv-paper2/mods/search?query=test&loader=paper&mc_version=1.21.1", nil)
+	rec := httptest.NewRecorder()
+	manager.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
+
+	var payload struct {
+		Results []SearchModResult `json:"results"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &payload))
+
+	assert.Contains(t, modrinthFacets, "categories:paper")
+	assert.NotContains(t, modrinthFacets, "categories:folia")
+	require.Len(t, payload.Results, 1)
+	assert.Equal(t, "PaperPlugin", payload.Results[0].Slug)
+}
+
+func TestModOnlineManager_HangarDefaultPathUsesConfiguredUAAndHTTPClient(t *testing.T) {
+	log := logger.New()
+	store, _ := newModSearchStoreWithLoader(t, db.ModLoaderPaper, "srv-hangar-default")
+
+	var gotUA, gotHost string
+	rt := modSearchFixtureTransport(func(r *http.Request) (*http.Response, error) {
+		gotUA = r.Header.Get("User-Agent")
+		gotHost = r.URL.Host
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Body:       io.NopCloser(strings.NewReader(`{"pagination":{"count":0,"limit":25,"offset":0},"result":[]}`)),
+			Header:     make(http.Header),
+			Request:    r,
+		}, nil
+	})
+
+	authMgr, policyEnforcer := testNoAuthPolicy(t)
+	manager := NewModOnlineManager(store, log, authMgr, policyEnforcer, ModOnlineOptions{
+		HTTPClient: &http.Client{Transport: rt},
+	})
+
+	results, err := manager.hangarIndexer("CarbonPanel/test-ua").SearchPlugins(context.Background(), "test", "1.21.1", "paper", 25)
+	require.NoError(t, err)
+	assert.Empty(t, results)
+	assert.Equal(t, "CarbonPanel/test-ua", gotUA)
+	assert.Equal(t, "hangar.papermc.io", gotHost, "default path should target Hangar's default host")
 }

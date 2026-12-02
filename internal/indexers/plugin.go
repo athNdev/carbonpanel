@@ -22,14 +22,18 @@ import (
 // indexer seam instead of being forced through the modpack/mod interfaces.
 type PluginIndexer interface {
 	// SearchPlugins searches for plugins matching the query, optionally
-	// narrowed to a Minecraft version. Results carry the indexer's own label
-	// so callers can render and route per source.
-	SearchPlugins(ctx context.Context, query, mcVersion string, limit int) ([]PluginResult, error)
+	// narrowed to a Minecraft version and server platform. platform is the
+	// normalized plugin-loader name (for example "paper" or "folia"); an empty
+	// value keeps the provider's default platform. Results carry the indexer's
+	// own label so callers can render and route per source.
+	SearchPlugins(ctx context.Context, query, mcVersion, platform string, limit int) ([]PluginResult, error)
 
 	// PluginVersions lists versions of a plugin. author may be empty for
-	// indexers that can resolve it from the slug; mcVersion optionally
-	// filters to compatible builds.
-	PluginVersions(ctx context.Context, author, slug, mcVersion string) ([]PluginVersion, error)
+	// indexers that can resolve it from the slug; mcVersion and platform
+	// optionally filter to compatible builds. platform is the normalized
+	// plugin-loader name (for example "paper" or "folia"); an empty value keeps
+	// the provider's default platform.
+	PluginVersions(ctx context.Context, author, slug, mcVersion, platform string) ([]PluginVersion, error)
 
 	// Name returns the name of this indexer (e.g. "hangar").
 	Name() string
