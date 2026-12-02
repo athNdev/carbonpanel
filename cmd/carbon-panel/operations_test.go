@@ -15,6 +15,7 @@ import (
 
 	"github.com/athNdev/carbon-panel/internal/config"
 	storage "github.com/athNdev/carbon-panel/internal/db"
+	"github.com/athNdev/carbon-panel/internal/operation"
 )
 
 func TestOperationsListAndResolveDoNotRequireDocker(t *testing.T) {
@@ -37,7 +38,7 @@ func TestOperationsListAndResolveDoNotRequireDocker(t *testing.T) {
 	}
 
 	var listed bytes.Buffer
-	if err := runOperationsCommand(ctx, store, "list", "", "", "", &listed); err != nil {
+	if err := runOperationsCommand(ctx, store, "list", "", "", "", false, &listed); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(listed.String(), op.ID) || !strings.Contains(listed.String(), "\tyes\t") {
@@ -45,7 +46,7 @@ func TestOperationsListAndResolveDoNotRequireDocker(t *testing.T) {
 	}
 
 	var resolved bytes.Buffer
-	if err := runOperationsCommand(ctx, store, "resolve", op.ID, "checked the container by hand", "", &resolved); err != nil {
+	if err := runOperationsCommand(ctx, store, "resolve", op.ID, "checked the container by hand", "", false, &resolved); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(resolved.String(), "without changing containers") {
@@ -56,14 +57,83 @@ func TestOperationsListAndResolveDoNotRequireDocker(t *testing.T) {
 	}
 
 	var again bytes.Buffer
-	if err := runOperationsCommand(ctx, store, "resolve", op.ID, "", "", &again); err != nil {
+	if err := runOperationsCommand(ctx, store, "resolve", op.ID, "", "", false, &again); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(again.String(), "already released") {
 		t.Fatalf("second resolve = %q", again.String())
 	}
-	if err := runOperationsCommand(ctx, store, "resolve", "", "", "", &bytes.Buffer{}); err == nil {
+	if err := runOperationsCommand(ctx, store, "resolve", "", "", "", false, &bytes.Buffer{}); err == nil {
 		t.Fatal("expected resolve without an id to fail")
+	}
+}
+
+func TestOperationsResolveRefusesAnActiveStagedDiscardWithoutForce(t *testing.T) {
+	ctx := context.Background()
+	store, err := storage.NewSQLiteStore(&config.Config{
+		Database: config.DatabaseConfig{
+			Path:        filepath.Join(t.TempDir(), "ops.db"),
+			AutoMigrate: true,
+		},
+		Docker: config.DockerConfig{Host: "unix:///var/run/docker.sock"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+
+	server := &storage.Server{
+		ID: "srv-discard", Name: "discard", ModLoader: storage.ModLoaderVanilla, MCVersion: "1.21",
+		NodeID: "node-1", Status: storage.StatusStopped, DataPath: t.TempDir(),
+	}
+	if err := store.CreateServer(ctx, server); err != nil {
+		t.Fatal(err)
+	}
+	row, err := store.AddStagedContent(ctx, &storage.StagedContentChange{
+		ServerID:   server.ID,
+		Kind:       storage.StagedKindFile,
+		Action:     storage.StagedActionInstall,
+		TargetPath: "mods/discard.jar",
+		StagePath:  ".carbon-panel/staged/discard-row/discard.jar",
+		FileName:   "discard.jar",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	op, _, err := store.BeginServerOperation(ctx, server.ID, server.NodeID, "cont-1", "key-discard", operation.KindDiscardBatch, operation.DiscardBatchPayload(row.BatchID))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	err = runOperationsCommand(ctx, store, "resolve", op.ID, "", "", false, &bytes.Buffer{})
+	if err == nil {
+		t.Fatal("resolve released an active staged discard without -force")
+	}
+	for _, want := range []string{op.ID, server.ID, "-force", "restart", "may not be reconciled"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("refusal = %q, want %q", err.Error(), want)
+		}
+	}
+	active, err := store.GetServerOperation(ctx, op.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if active.ActiveServer == nil {
+		t.Fatal("refusal released the per-server lock")
+	}
+	if active.Phase != storage.ServerOperationPrepared {
+		t.Fatalf("phase = %s, want %s", active.Phase, storage.ServerOperationPrepared)
+	}
+
+	var released bytes.Buffer
+	if err := runOperationsCommand(ctx, store, "resolve", op.ID, "operator released it", "", true, &released); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(released.String(), "without changing containers") {
+		t.Fatalf("forced resolve = %q", released.String())
+	}
+	if err := store.AssertNoServerOperation(ctx, server.ID); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -94,7 +164,7 @@ func TestOperationListProjectsCorrelationWithoutTheDaemonID(t *testing.T) {
 	}
 
 	var listed bytes.Buffer
-	if err := runOperationsCommand(ctx, store, "list", "", "", "", &listed); err != nil {
+	if err := runOperationsCommand(ctx, store, "list", "", "", "", false, &listed); err != nil {
 		t.Fatal(err)
 	}
 	out := listed.String()
@@ -142,7 +212,7 @@ func TestOperationListRedactsPersistedErrorCredentials(t *testing.T) {
 	}
 
 	var listed bytes.Buffer
-	if err := runOperationsCommand(ctx, store, "list", "", "", "", &listed); err != nil {
+	if err := runOperationsCommand(ctx, store, "list", "", "", "", false, &listed); err != nil {
 		t.Fatal(err)
 	}
 	out := listed.String()
@@ -202,14 +272,14 @@ func TestReleasePortKeepsALiveServerAndItsWorld(t *testing.T) {
 	}
 
 	var listed bytes.Buffer
-	if err := runOperationsCommand(ctx, store, "ports", "", "", "", &listed); err != nil {
+	if err := runOperationsCommand(ctx, store, "ports", "", "", "", false, &listed); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(listed.String(), "node-a\t25566\tlive\tyes") || !strings.Contains(listed.String(), "node-a\t25580\tgone\tno") {
 		t.Fatalf("ports = %q", listed.String())
 	}
 
-	if err := runOperationsCommand(ctx, store, "release-port", "", "", "live", &bytes.Buffer{}); err == nil {
+	if err := runOperationsCommand(ctx, store, "release-port", "", "", "live", false, &bytes.Buffer{}); err == nil {
 		t.Fatal("release-port removed ports for a server that still exists")
 	}
 	if _, err := os.Stat(marker); err != nil {
@@ -220,7 +290,7 @@ func TestReleasePortKeepsALiveServerAndItsWorld(t *testing.T) {
 	}
 
 	var released bytes.Buffer
-	if err := runOperationsCommand(ctx, store, "release-port", "", "", "gone", &released); err != nil {
+	if err := runOperationsCommand(ctx, store, "release-port", "", "", "gone", false, &released); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(released.String(), "node-a:25580") || !strings.Contains(released.String(), "without stopping a container or deleting files") {
@@ -236,7 +306,7 @@ func TestReleasePortKeepsALiveServerAndItsWorld(t *testing.T) {
 	if _, err := os.Stat(marker); err != nil {
 		t.Fatalf("world stat after release = %v", err)
 	}
-	if err := runOperationsCommand(ctx, store, "release-port", "", "", "", &bytes.Buffer{}); err == nil {
+	if err := runOperationsCommand(ctx, store, "release-port", "", "", "", false, &bytes.Buffer{}); err == nil {
 		t.Fatal("expected release-port without a server id to fail")
 	}
 }

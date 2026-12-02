@@ -932,6 +932,12 @@ type Module struct {
 	// Instance metadata (merged with/overrides template metadata)
 	Metadata map[string]string `json:"metadata" gorm:"column:metadata;serializer:json"`
 
+	// HostExtensionApproval is the persisted module-scoped marker for the named
+	// host-extension provisioning exception. It is JSON and deliberately not
+	// part of the module RPC surface, so a caller cannot forge it through
+	// Metadata. Empty means no grant.
+	HostExtensionApproval string `json:"-" gorm:"column:host_extension_approval;type:text"`
+
 	// Optional command override (overrides template's default_cmd)
 	CmdOverride string `json:"cmd_override" gorm:"column:cmd_override"`
 
