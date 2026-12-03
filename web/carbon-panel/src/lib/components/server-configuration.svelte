@@ -20,12 +20,9 @@ one at https://mozilla.org/MPL/2.0/.
 	import { toast } from 'svelte-sonner';
 	import { Save, RefreshCw, Loader2, Link, Send, ChevronRight, Wand2 } from '@lucide/svelte';
 	import { copyToClipboard } from '$lib/utils/clipboard';
-	import {
-		CarbonButton,
-		CarbonInlineLoading,
-		CarbonSearch,
-		CarbonSelect
-	} from '$lib/components/carbon';
+	import { dirtySections } from '$lib/stores/dirty-sections.svelte';
+	import { rebaselineConfigAfterSave } from '$lib/components/server-configuration-save';
+	import { CarbonButton, CarbonSearch, CarbonSelect, CarbonSpinner } from '$lib/components/carbon';
 	import ServerTabPanel from '$lib/components/server-ui/ServerTabPanel.svelte';
 	import type { Server } from '$lib/proto/carbonpanel/v1/common_pb';
 	import {
@@ -198,27 +195,36 @@ one at https://mozilla.org/MPL/2.0/.
 	});
 
 	// A save starts a fresh batch read. An older read that resolves later must
-	// not replace the window the operator just stored.
+	// not replace the window the operator just stored, and a read started for a
+	// previous server must not paint into the current server's panel.
+	function formatApplyAt(unix: bigint | number): string {
+		const when = new Date(Number(unix) * 1000);
+		const pad = (n: number) => String(n).padStart(2, '0');
+		return `${when.getFullYear()}-${pad(when.getMonth() + 1)}-${pad(when.getDate())}T${pad(when.getHours())}:${pad(when.getMinutes())}`;
+	}
+
 	let batchRead = 0;
 	async function loadBatch() {
 		if (!server) return;
+		const requestedId = server.id;
 		const generation = ++batchRead;
 		try {
-			const batch = await rpcClient.config.getUpdateBatch({ serverId: server.id });
-			if (generation !== batchRead) return;
+			const batch = await rpcClient.config.getUpdateBatch({ serverId: requestedId });
+			if (generation !== batchRead || server?.id !== requestedId) return;
 			batchOpen = batch.open;
 			batchItems = batch.items ?? [];
-			if (batch.window === ConfigApplyWindow.AT_TIME) applyWindow = 'time';
-			else if (batch.window === ConfigApplyWindow.IDLE) applyWindow = 'idle';
-			else if (batch.open) applyWindow = 'next';
-			if (batch.idleMinutes > 0) idleMinutes = batch.idleMinutes;
-			if (batch.applyAtUnix) {
-				const when = new Date(Number(batch.applyAtUnix) * 1000);
-				const pad = (n: number) => String(n).padStart(2, '0');
-				applyAtLocal = `${when.getFullYear()}-${pad(when.getMonth() + 1)}-${pad(when.getDate())}T${pad(when.getHours())}:${pad(when.getMinutes())}`;
-			}
+			// The newest read is authoritative: a closed or unspecified batch
+			// resets the window instead of leaving a previously applied one.
+			applyWindow =
+				batch.window === ConfigApplyWindow.AT_TIME
+					? 'time'
+					: batch.window === ConfigApplyWindow.IDLE
+						? 'idle'
+						: 'next';
+			idleMinutes = batch.idleMinutes > 0 ? batch.idleMinutes : 15;
+			applyAtLocal = batch.applyAtUnix ? formatApplyAt(batch.applyAtUnix) : '';
 		} catch (error) {
-			if (generation !== batchRead) return;
+			if (generation !== batchRead || server?.id !== requestedId) return;
 			console.error(error);
 		}
 	}
@@ -256,6 +262,14 @@ one at https://mozilla.org/MPL/2.0/.
 				search = '';
 				changesOnly = false;
 				activeCategory = 'all';
+				// The window belongs to the server that was read. Drop the
+				// previous server's applied window before this server's read
+				// settles so it cannot be shown or re-saved here.
+				applyWindow = 'next';
+				applyAtLocal = '';
+				idleMinutes = 15;
+				batchOpen = false;
+				batchItems = [];
 				loadServerConfig();
 				void loadBatch();
 			});
@@ -316,20 +330,46 @@ one at https://mozilla.org/MPL/2.0/.
 		void tick().then(checkUrlHash);
 	}
 
-	async function handleSave(stage = true) {
-		if (!hasChanges) {
-			toast.info('No changes to save');
-			return;
-		}
+	/** Error whose message is already user-facing; the callers toast it verbatim. */
+	class ConfigurationSaveError extends Error {}
 
+	/**
+	 * OSS-464: after a successful save, move the baseline to exactly what was
+	 * sent and restore any entry the user edited while the request was in
+	 * flight as a dirty edit against that baseline — nothing typed during a
+	 * save is silently dropped by the response refresh (same convention as
+	 * Server Settings).
+	 */
+	function rebaselineAfterSave(
+		sent: Record<string, string>,
+		inFlightValues: ReadonlyMap<string, string | null>,
+		inFlightEnabled: ReadonlySet<string>
+	): void {
+		const next = rebaselineConfigAfterSave(
+			{ originalValues, originalEnabled, currentValues, currentEnabled },
+			sent,
+			inFlightValues,
+			inFlightEnabled
+		);
+		originalValues = new SvelteMap(next.originalValues);
+		originalEnabled = new SvelteSet(next.originalEnabled);
+		currentValues = new SvelteMap(next.currentValues);
+		currentEnabled = new SvelteSet(next.currentEnabled);
+	}
+
+	/**
+	 * Shared save core: validates, persists and refreshes. Throws on failure —
+	 * the callers own the toasts so the section buttons and the floating bar
+	 * keep identical feedback.
+	 */
+	async function stageChanges(stage: boolean): Promise<boolean> {
+		if (!hasChanges) throw new ConfigurationSaveError('No changes to save');
 		const stageUpdate = !!server && stage;
 		if (stageUpdate && applyWindow === 'time' && !applyAtLocal) {
-			toast.error('Choose when the batch should apply');
-			return;
+			throw new ConfigurationSaveError('Choose when the batch should apply');
 		}
 		if (stageUpdate && applyWindow === 'idle' && idleMinutes < 1) {
-			toast.error('Idle minutes must be at least 1');
-			return;
+			throw new ConfigurationSaveError('Idle minutes must be at least 1');
 		}
 		const windowValue =
 			applyWindow === 'time'
@@ -337,37 +377,73 @@ one at https://mozilla.org/MPL/2.0/.
 				: applyWindow === 'idle'
 					? ConfigApplyWindow.IDLE
 					: ConfigApplyWindow.NEXT_RESTART;
+		const updates: Record<string, string> = {};
+
+		for (const key of modifiedFields) {
+			if (currentEnabled.has(key)) {
+				const value = currentValues.get(key);
+				updates[key] = value ?? '';
+			} else {
+				updates[key] = '';
+			}
+		}
+
+		if (onSave) {
+			await onSave(updates);
+			return true;
+		} else if (server) {
+			const savedServerId = server.id;
+			const sent = { ...updates };
+			const response = await rpcClient.config.updateServerConfig({
+				serverId: savedServerId,
+				updates,
+				stage: stageUpdate,
+				window: stageUpdate ? windowValue : ConfigApplyWindow.UNSPECIFIED,
+				applyAtUnix:
+					stageUpdate && applyWindow === 'time'
+						? BigInt(Math.floor(new Date(applyAtLocal).getTime() / 1000))
+						: 0n,
+				idleMinutes: stageUpdate && applyWindow === 'idle' ? idleMinutes : 0
+			});
+			// The operator may have moved to another server while the request
+			// ran: its response and baseline belong to the server that sent it.
+			if (server?.id !== savedServerId) return false;
+			// Capture the form as the user sees it only after the request
+			// resolves: anything typed while it was in flight is still live
+			// here, and the response refresh must not drop it.
+			const inFlightValues = new SvelteMap(currentValues);
+			const inFlightEnabled = new SvelteSet(currentEnabled);
+			processConfig(response.categories);
+			rebaselineAfterSave(sent, inFlightValues, inFlightEnabled);
+			await loadBatch();
+			return true;
+		}
+		return false;
+	}
+
+	function toastStageFailure(stage: boolean, error: unknown): string {
+		const stageUpdate = !!server && stage;
+		if (error instanceof ConfigurationSaveError) {
+			toast.error(error.message);
+		} else {
+			toast.error(stageUpdate ? 'Failed to stage configuration' : 'Failed to save configuration');
+			console.error(error);
+		}
+		return error instanceof Error ? error.message : 'Unknown error';
+	}
+
+	/**
+	 * One save path for the section buttons and the floating action bar
+	 * (OSS-464): identical toasts; `rethrow` lets the bar aggregate failures
+	 * while the buttons keep swallowing them. On failure the loaded snapshot is
+	 * untouched, so the section stays dirty.
+	 */
+	async function runStage(stage: boolean, rethrow: boolean): Promise<void> {
+		const stageUpdate = !!server && stage;
 		saving = true;
 		try {
-			const updates: Record<string, string> = {};
-
-			for (const key of modifiedFields) {
-				if (currentEnabled.has(key)) {
-					const value = currentValues.get(key);
-					updates[key] = value ?? '';
-				} else {
-					updates[key] = '';
-				}
-			}
-
-			if (onSave) {
-				await onSave(updates);
-			} else if (server) {
-				const response = await rpcClient.config.updateServerConfig({
-					serverId: server.id,
-					updates,
-					stage: stageUpdate,
-					window: stageUpdate ? windowValue : ConfigApplyWindow.UNSPECIFIED,
-					applyAtUnix:
-						stageUpdate && applyWindow === 'time'
-							? BigInt(Math.floor(new Date(applyAtLocal).getTime() / 1000))
-							: 0n,
-					idleMinutes: stageUpdate && applyWindow === 'idle' ? idleMinutes : 0
-				});
-				processConfig(response.categories);
-				await loadBatch();
-			}
-
+			const applied = await stageChanges(stage);
+			if (!applied) return;
 			toast.success(stageUpdate ? 'Configuration staged' : 'Configuration saved');
 			if (stageUpdate) {
 				const when =
@@ -379,11 +455,19 @@ one at https://mozilla.org/MPL/2.0/.
 				toast.info(`The server was not restarted. These changes apply ${when}.`);
 			}
 		} catch (error) {
-			toast.error(stageUpdate ? 'Failed to stage configuration' : 'Failed to save configuration');
-			console.error(error);
+			const reason = toastStageFailure(stage, error);
+			if (rethrow) throw error instanceof Error ? error : new Error(reason);
 		} finally {
 			saving = false;
 		}
+	}
+
+	async function handleSave(stage = true) {
+		if (!hasChanges) {
+			toast.info('No changes to save');
+			return;
+		}
+		await runStage(stage, false);
 	}
 
 	async function handleSyncToAllServers(opsAndWhitelistOnly: boolean) {
@@ -409,6 +493,25 @@ one at https://mozilla.org/MPL/2.0/.
 		currentValues = new SvelteMap(originalValues);
 		currentEnabled = new SvelteSet(originalEnabled);
 	}
+
+	// OSS-464: registered only for a server's configuration — the global
+	// defaults page passes no server and is not part of the server-view bar.
+	// Reset maps to the bar's undo affordance (revert to the loaded snapshot,
+	// client-side only), and the bar's save keeps the staged (Stage button)
+	// semantics. Closures keep the reactivity: the bar's $derived tracks
+	// hasChanges/isSaving through them.
+	onMount(() => {
+		if (!server) return;
+		dirtySections.register({
+			id: 'configuration',
+			label: 'Server Configuration',
+			isDirty: () => hasChanges,
+			save: () => runStage(true, true),
+			undo: handleReset,
+			saving: () => isSaving
+		});
+		return () => dirtySections.unregister('configuration');
+	});
 
 	function toggleFieldEnabled(key: string, enabled: boolean, prop: ConfigProperty) {
 		const newEnabled = new SvelteSet(currentEnabled);
@@ -553,7 +656,6 @@ one at https://mozilla.org/MPL/2.0/.
 			<CarbonButton
 				kind="secondary"
 				size="sm"
-				class="gap-1.5"
 				onclick={() => handleSyncToAllServers(true)}
 				disabled={loading || syncing || hasChanges}
 				title="Propagate configured default Ops and Whitelist to all existing servers"
@@ -569,7 +671,6 @@ one at https://mozilla.org/MPL/2.0/.
 		<CarbonButton
 			kind="secondary"
 			size="sm"
-			class="gap-1.5"
 			onclick={handleReset}
 			disabled={loading || !hasChanges}
 		>
@@ -590,7 +691,6 @@ one at https://mozilla.org/MPL/2.0/.
 		<CarbonButton
 			kind="primary"
 			size="sm"
-			class="gap-1.5"
 			onclick={() => handleSave(true)}
 			disabled={loading || isSaving || !hasChanges}
 		>
@@ -641,7 +741,9 @@ one at https://mozilla.org/MPL/2.0/.
 	{/snippet}
 	<div class="config-list">
 		{#if loading}
-			<div class="p-4"><CarbonInlineLoading description="Loading server configuration…" /></div>
+			<div class="flex items-center justify-center py-8">
+				<CarbonSpinner size="md" label="Loading" description="Loading configuration..." />
+			</div>
 		{:else if !filteredCategories.length}
 			<p class="p-4 text-sm text-muted-foreground">No configuration is available.</p>
 		{:else}
@@ -764,7 +866,6 @@ one at https://mozilla.org/MPL/2.0/.
 									<CarbonButton
 										kind="tertiary"
 										size="sm"
-										class="gap-1.5"
 										onclick={() => copyLinkToClipboard(prop.key)}
 									>
 										<Link size={14} /> Copy link

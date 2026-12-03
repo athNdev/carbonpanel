@@ -68,6 +68,12 @@ PAGES_ROLLBACK_DEPLOY_STEPS = frozenset(
     name for name, artifact in PAGES_DEPLOY_STEPS.items()
     if artifact in PAGES_ROLLBACK_ARTIFACT_NAMES)
 PAGES_ENVIRONMENT = "github-pages"
+PAGES_DEPLOYMENT_PAGE_SIZE = 20
+# A deployment record can be a failed or skipped-only job that never deployed
+# Pages. Scan a bounded, deterministic number of pages for the newest real
+# deploy instead of trusting one fixed recent page.
+PAGES_DEPLOYMENT_MAX_PAGES = 5
+PAGES_DEPLOYMENT_EXHAUSTED = "no actual successful github-pages deploy step was observed"
 LIVE_INDEX_URL = "https://carbonpanel.dev/version-index.json"
 DEPLOYMENT_STATES = frozenset({
     "success", "in_progress", "queued", "waiting", "pending",
@@ -580,7 +586,11 @@ def pages_deployment_identity(deployments, statuses_by_id, get_job,
             if artifact_name:
                 steps.append((step, artifact_name))
         if not steps:
-            return None, f"deployment {deployment.get('id')} has no recognized Pages deploy steps"
+            # The job completed without ever running a recognized Pages deploy
+            # step (for example it failed before reaching the deploy lane).
+            # Such a record served no Pages bytes: treat it as a no-op and
+            # keep looking for an older deployment that really deployed.
+            continue
         attempted = [entry for entry in steps if entry[0].get("conclusion") != "skipped"]
         if not attempted:
             continue
@@ -591,7 +601,7 @@ def pages_deployment_identity(deployments, statuses_by_id, get_job,
                 "sha": str(deployment.get("sha") or ""),
                 "job_id": job_id, "deploy_step": step["name"], "artifact_name": artifact_name,
                 "environment": environment, "state": "success"}, ""
-    return None, "no actual successful github-pages deploy step was observed"
+    return None, PAGES_DEPLOYMENT_EXHAUSTED
 
 
 def pages_baseline_artifact(identity, artifacts):
@@ -761,17 +771,38 @@ def github_api(repository):
 
 
 def pages_baseline(repository):
+    """Resolve the newest deploy within a bounded, deterministic page scan."""
     api, root = github_api(repository)
-    deployments = json.loads(api(
-        f"{root}/deployments?environment={PAGES_ENVIRONMENT}&per_page=20"))
+    deployments = []
     statuses_by_id = {}
-    for deployment in deployments[:20]:
-        identifier = str(deployment.get("id"))
-        statuses_by_id[identifier] = json.loads(
-            api(f"{root}/deployments/{identifier}/statuses?per_page=10"))
-    identity, reason = pages_deployment_identity(
-        deployments, statuses_by_id,
-        lambda job_id: json.loads(api(f"{root}/actions/jobs/{job_id}")))
+    job_cache = {}
+
+    def get_job(job_id):
+        if job_id not in job_cache:
+            job_cache[job_id] = json.loads(api(f"{root}/actions/jobs/{job_id}"))
+        return job_cache[job_id]
+
+    identity, reason = None, "no github-pages deployment was observed"
+    for page in range(1, PAGES_DEPLOYMENT_MAX_PAGES + 1):
+        batch = json.loads(api(
+            f"{root}/deployments?environment={PAGES_ENVIRONMENT}"
+            f"&per_page={PAGES_DEPLOYMENT_PAGE_SIZE}&page={page}"))
+        batch = [item for item in (batch or []) if isinstance(item, dict)]
+        if not batch:
+            break
+        for deployment in batch:
+            identifier = str(deployment.get("id"))
+            statuses_by_id[identifier] = json.loads(
+                api(f"{root}/deployments/{identifier}/statuses?per_page=10"))
+        deployments.extend(batch)
+        identity, reason = pages_deployment_identity(
+            deployments, statuses_by_id, get_job)
+        if identity:
+            break
+        # Only benign exhaustion (every observed record was a non-deploying
+        # no-op) may advance to older pages; any fatal identity stops here.
+        if reason != PAGES_DEPLOYMENT_EXHAUSTED:
+            return None, reason
     if not identity:
         return None, reason
     listing = json.loads(api(f"{root}/actions/runs/{identity['run_id']}/artifacts?per_page=100"))

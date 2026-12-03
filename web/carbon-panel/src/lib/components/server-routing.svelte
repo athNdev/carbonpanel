@@ -12,9 +12,6 @@ one at https://mozilla.org/MPL/2.0/.
 	import { onMount } from 'svelte';
 	import { rpcClient } from '$lib/api/rpc-client';
 	import { toast } from 'svelte-sonner';
-	import { Input } from '$lib/components/ui/input';
-	import { Button } from '$lib/components/ui/button';
-	import { Label } from '$lib/components/ui/label';
 	import { Alert, AlertDescription } from '$lib/components/ui/alert';
 	import {
 		Card,
@@ -26,10 +23,11 @@ one at https://mozilla.org/MPL/2.0/.
 	import { Badge } from '$lib/components/ui/badge';
 	import { Loader2, Globe, Save, Copy, AlertCircle, CheckCircle2, XCircle } from '@lucide/svelte';
 	import { copyToClipboard as copyText } from '$lib/utils/clipboard';
+	import { dirtySections } from '$lib/stores/dirty-sections.svelte';
 	import type { Server } from '$lib/proto/carbonpanel/v1/common_pb';
 	import { ServerStatus } from '$lib/proto/carbonpanel/v1/common_pb';
 	import type { GetServerRoutingResponse, ProxyRoute } from '$lib/proto/carbonpanel/v1/proxy_pb';
-	import { CarbonButton } from '$lib/components/carbon';
+	import { CarbonButton, CarbonSpinner, CarbonTextInput } from '$lib/components/carbon';
 	import ServerTabPanel from '$lib/components/server-ui/ServerTabPanel.svelte';
 
 	let {
@@ -47,6 +45,11 @@ one at https://mozilla.org/MPL/2.0/.
 	let hostnameError = $state('');
 	let initialized = $state(false);
 	let previousServerId = $state(server.id);
+	// Read and save ownership: a completion for the previous server must not
+	// repaint or clear the state of the server the panel now shows.
+	let routingRead = 0;
+	let routesRead = 0;
+	let saveAttempt = 0;
 
 	onMount(() => {
 		if (server && !initialized) {
@@ -81,23 +84,36 @@ one at https://mozilla.org/MPL/2.0/.
 		}
 	});
 
-	async function loadRoutingInfo() {
+	async function loadRoutingInfo(preserveDirty = false) {
+		const requestedId = server.id;
+		const generation = ++routingRead;
 		try {
 			loading = true;
-			const response = await rpcClient.proxy.getServerRouting({ serverId: server.id });
+			const response = await rpcClient.proxy.getServerRouting({ serverId: requestedId });
+			if (server.id !== requestedId || generation !== routingRead) return;
 			routingInfo = response;
-			hostname = response.proxyHostname || '';
-			originalHostname = hostname;
+			const next = response.proxyHostname || '';
+			if (preserveDirty && hostname !== originalHostname) {
+				// Keep the user's in-flight edit; only move the baseline when the
+				// section is clean so a concurrent edit stays dirty (OSS-464).
+				originalHostname = next;
+			} else {
+				hostname = next;
+				originalHostname = next;
+			}
 		} catch (_e) {
+			if (server.id !== requestedId || generation !== routingRead) return;
 			toast.error('Failed to load routing information');
 		} finally {
-			loading = false;
+			if (server.id === requestedId && generation === routingRead) loading = false;
 		}
 	}
 
 	async function loadAllRoutes() {
+		const generation = ++routesRead;
 		try {
 			const response = await rpcClient.proxy.getProxyRoutes({});
+			if (generation !== routesRead) return;
 			allRoutes = response.routes;
 		} catch (_e) {
 			// Not critical
@@ -132,28 +148,57 @@ one at https://mozilla.org/MPL/2.0/.
 		return true;
 	}
 
-	async function saveRouting() {
-		if (!validateHostname(hostname)) return;
+	/**
+	 * Shared save path for the section button and the floating action bar
+	 * (OSS-464). Keeps this section's own semantics: inline hostname
+	 * validation, the conflict surfaced on the field, other failures toasted,
+	 * and a reload of the authoritative routing state after success (the
+	 * reload re-baselines `originalHostname`, so the section is clean the
+	 * moment the save resolves). `rethrow` lets the bar aggregate failures —
+	 * including a failed validation — while the buttons keep swallowing them.
+	 * On any failure `originalHostname` never moves, so the section stays dirty.
+	 */
+	async function saveRouting(rethrow = false): Promise<void> {
+		if (!validateHostname(hostname)) {
+			if (rethrow) throw new Error(hostnameError || 'Invalid hostname');
+			return;
+		}
 
+		const sent = hostname;
+		const savedServerId = server.id;
+		const attempt = ++saveAttempt;
 		saving = true;
 		try {
 			await rpcClient.proxy.updateServerRouting({
-				serverId: server.id,
-				proxyHostname: hostname
+				serverId: savedServerId,
+				proxyHostname: sent
 			});
+			// The operator may have moved to another server while the request
+			// ran: this hostname baseline belongs to the server that sent it.
+			if (server.id !== savedServerId) return;
 			toast.success('Routing configuration saved');
-			originalHostname = hostname;
-			// Reload routing info to get updated server state
-			await loadRoutingInfo();
+			// Re-baseline to what was actually saved. If the user edited the
+			// hostname during the in-flight RPC, keep that edit dirty instead of
+			// silently discarding it.
+			originalHostname = sent;
+			// Refresh routing metadata; preserve a concurrent edit.
+			await loadRoutingInfo(hostname !== sent);
 			await loadAllRoutes();
 		} catch (error: unknown) {
+			// A stale failure belongs to the previous server: it must not write
+			// this server's field error or toast against it.
+			if (server.id !== savedServerId) return;
 			if (error instanceof Error && error.message.includes('Conflict')) {
 				hostnameError = 'Hostname already in use by another server';
 			} else {
 				toast.error('Failed to save routing configuration');
 			}
+			if (rethrow) {
+				throw error instanceof Error ? error : new Error('Failed to save routing configuration');
+			}
 		} finally {
-			saving = false;
+			// A stale completion must not clear a newer save's in-flight state.
+			if (attempt === saveAttempt) saving = false;
 		}
 	}
 
@@ -177,6 +222,25 @@ one at https://mozilla.org/MPL/2.0/.
 		const port = routingInfo?.listenPort || 25565;
 		return port === 25565 ? host : `${host}:${port}`;
 	}
+
+	// OSS-464: the floating bar and the lifecycle gate read this section's
+	// dirty state through the registry. Undo maps to the existing Cancel
+	// behavior (revert to the loaded hostname, client-side only), and the
+	// bar's save keeps this section's own semantics — see saveRouting.
+	onMount(() => {
+		dirtySections.register({
+			id: 'routing',
+			label: 'Routing',
+			isDirty: () => hasChanges,
+			save: () => saveRouting(true),
+			undo: () => {
+				hostname = originalHostname;
+				hostnameError = '';
+			},
+			saving: () => saving
+		});
+		return () => dirtySections.unregister('routing');
+	});
 </script>
 
 <ServerTabPanel
@@ -200,7 +264,7 @@ one at https://mozilla.org/MPL/2.0/.
 			<CarbonButton
 				kind="primary"
 				size="sm"
-				onclick={saveRouting}
+				onclick={() => saveRouting(false)}
 				disabled={!hasChanges || saving || !!hostnameError}
 			>
 				{#if saving}
@@ -215,7 +279,7 @@ one at https://mozilla.org/MPL/2.0/.
 	<div class="p-4 sm:p-6">
 		{#if loading}
 			<div class="flex items-center justify-center py-8">
-				<Loader2 class="h-8 w-8 animate-spin text-muted-foreground" />
+				<CarbonSpinner size="md" label="Loading" description="Loading routing…" />
 			</div>
 		{:else if !routingInfo?.proxyEnabled}
 			<Alert>
@@ -270,19 +334,21 @@ one at https://mozilla.org/MPL/2.0/.
 						{/if}
 
 						<div class="rounded-lg bg-muted p-4">
-							<div class="flex items-center justify-between">
-								<div>
+							<div class="flex items-center justify-between gap-3">
+								<div class="min-w-0">
 									<p class="mb-1 text-sm font-medium">Connection Address</p>
-									<p class="font-mono text-lg">{getConnectionString()}</p>
+									<p class="font-mono text-lg break-all">{getConnectionString()}</p>
 								</div>
-								<Button
-									variant="outline"
-									size="icon"
+								<CarbonButton
+									kind="ghost"
+									size="md"
+									iconOnly
+									class="shrink-0"
 									aria-label="Copy connection address to clipboard"
 									onclick={() => copyToClipboard(getConnectionString())}
 								>
 									<Copy class="h-4 w-4" />
-								</Button>
+								</CarbonButton>
 							</div>
 						</div>
 					</CardContent>
@@ -298,25 +364,27 @@ one at https://mozilla.org/MPL/2.0/.
 					</CardHeader>
 					<CardContent class="space-y-4">
 						<div class="space-y-2">
-							<Label for="hostname">Custom Hostname</Label>
-							<Input
+							<CarbonTextInput
 								id="hostname"
+								label="Custom Hostname"
 								type="text"
 								bind:value={hostname}
 								placeholder={routingInfo.suggestedHostname || 'minecraft.example.com'}
 								oninput={(e) => validateHostname(e.currentTarget.value)}
-								class={hostnameError ? 'border-destructive' : ''}
+								error={hostnameError}
 							/>
-							{#if hostnameError}
-								<p class="text-sm text-destructive">{hostnameError}</p>
-							{:else if hostname}
-								<p class="text-sm text-muted-foreground">
-									Players will connect using: <span class="font-mono">{getConnectionString()}</span>
-								</p>
-							{:else}
-								<p class="text-sm text-muted-foreground">
-									Leave empty to use the default hostname based on your server name
-								</p>
+							{#if !hostnameError}
+								{#if hostname}
+									<p class="text-sm text-muted-foreground">
+										Players will connect using: <span class="font-mono"
+											>{getConnectionString()}</span
+										>
+									</p>
+								{:else}
+									<p class="text-sm text-muted-foreground">
+										Leave empty to use the default hostname based on your server name
+									</p>
+								{/if}
 							{/if}
 						</div>
 
@@ -333,9 +401,10 @@ one at https://mozilla.org/MPL/2.0/.
 							</Alert>
 						{/if}
 
-						<div class="flex justify-end gap-2">
-							<Button
-								variant="outline"
+						<div class="flex flex-wrap justify-end gap-2">
+							<CarbonButton
+								kind="secondary"
+								size="md"
 								onclick={() => {
 									hostname = originalHostname;
 									hostnameError = '';
@@ -343,15 +412,20 @@ one at https://mozilla.org/MPL/2.0/.
 								disabled={!hasChanges || saving}
 							>
 								Cancel
-							</Button>
-							<Button onclick={saveRouting} disabled={!hasChanges || saving || !!hostnameError}>
+							</CarbonButton>
+							<CarbonButton
+								kind="primary"
+								size="md"
+								onclick={() => saveRouting(false)}
+								disabled={!hasChanges || saving || !!hostnameError}
+							>
 								{#if saving}
-									<Loader2 class="mr-2 h-4 w-4 animate-spin" />
+									<Loader2 class="h-4 w-4 animate-spin" />
 								{:else}
-									<Save class="mr-2 h-4 w-4" />
+									<Save class="h-4 w-4" />
 								{/if}
 								Save Changes
-							</Button>
+							</CarbonButton>
 						</div>
 					</CardContent>
 				</Card>
@@ -374,7 +448,7 @@ one at https://mozilla.org/MPL/2.0/.
 											<p class="text-xs text-muted-foreground">
 												{route.serverId === server.id
 													? '(This server)'
-													: `Server: ${route.serverId.slice(0, 8)}...`}
+													: `Server: ${route.serverId.slice(0, 8)}…`}
 											</p>
 										</div>
 										{#if route.active}

@@ -66,6 +66,65 @@ The UI and MCP tool never exposed that field; direct callers that used it to
 reach a LAN host must use a public URL or the upload path. Rejected URLs and
 import logs are redacted, so credentials embedded in a URL cannot be reflected.
 
+## Addendum — explicit proxy egress (OSS-493)
+
+Proxy-only deployments need provider downloads to traverse an operator-configured
+HTTP(S) proxy, but restoring `http.ProxyFromEnvironment` would let a CONNECT
+tunnel hide the destination from the dial-time IP guard. `pkg/utils` therefore
+adds one explicit opt-in, `NewSafeHTTPClientForEgressViaProxy`. It treats the
+configured proxy endpoint as trusted infrastructure: the endpoint may be private
+or loopback, and the dial guard exempts exactly the endpoint addresses resolved
+during construction, on the configured port. The configured endpoint hostname is
+resolved once because the dialer reports the resolved IP:port, not the hostname;
+an unresolvable endpoint is a construction error that never echoes the raw URL
+or its credentials. A hostname that later resolves elsewhere is not exempt: the
+new address is re-checked by the normal IP policy, which allows public addresses
+and allows private addresses when private dials are permitted, so operators must
+pin or otherwise trust the endpoint resolver. The endpoint is not trusted as a
+destination, and the proxy is never the enforcement point.
+Before the transport receives a proxy URL, the client resolves the destination
+and applies the complete `EgressPolicy`; a policy denial opens no proxy
+connection. Redirects keep the existing `CheckRedirect` and policy
+`RoundTripper` path.
+
+The local resolution is the authoritative IP guard. Because a forward proxy
+resolves the destination again, the design retains a DNS-rebinding (TOCTOU)
+window between the two resolutions; deployments must use a proxy that resolves
+the same hostname to the same address and must not rely on the proxy to enforce
+the IP policy. `NewSafeHTTPClient` and `NewSafeHTTPClientForEgress` keep
+`Proxy=nil`, so those guarded clients never honour environment proxies.
+
+Operators opt in with the single setting `provider_egress_proxy_url`
+(environment `CARBONPANEL_PROVIDER_EGRESS_PROXY_URL`). Empty keeps the historical
+provider client exactly, including its existing `HTTP_PROXY`/`HTTPS_PROXY`
+behaviour, so deployments that already rely on an environment proxy see no
+networking change. That environment fallback is retained compatibility, not a
+new policy decision. When the key is set, the Modrinth, Hangar and CurseForge
+browse clients and the plugin/mod install downloads built by
+`internal/rpc/handlers.ModOnlineManager` use the proxy constructor with the
+existing provider host allowlist, timeout and User-Agent policy. Those clients
+then use only the configured endpoint and do not consult the environment proxy
+variables. The endpoint is validated without resolving it at configuration load,
+so an invalid scheme or missing host fails startup with a credential-free error.
+If the endpoint cannot be resolved when the client is constructed, provider
+requests fail closed instead of falling back to direct egress. The configured
+value may contain proxy credentials and is never logged; diagnostics carry only
+the sentinel error. An injected HTTP client still takes precedence, which no
+production caller uses today.
+
+Scope and follow-up: this opt-in covers only `ModOnlineManager` clients. Several
+provider-adjacent paths still construct their own clients and therefore remain
+direct or environment-proxy traffic: the Fabric optimization-stack Modrinth
+lookup in `internal/rpc/services/mod.go`, packwiz/provider downloads, loader
+version metadata in `internal/rpc/handlers/loader_versions.go`, and datapack
+downloads in `internal/minecraft/datapack.go`. Routing those through this policy
+is a follow-up. In proxy mode a Hangar version that only exposes an arbitrary
+external download URL is refused by the fixed allowlist, so those plugins may
+not install through the proxy. The shared provider/download host list still
+contains `mediafile.forgecdn.net`; the public CurseForge spelling
+`mediafilez.forgecdn.net` could not be confirmed from in-repo evidence, so it is
+left unchanged pending verification.
+
 ## Alternatives
 
 Keeping a single boolean with three named constants was smaller but left the

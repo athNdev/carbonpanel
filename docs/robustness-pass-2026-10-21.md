@@ -1,14 +1,13 @@
 <!-- SPDX-License-Identifier: MPL-2.0 -->
 # Robustness Pass — 2026-10-21
 
-Scope: carbon-panel (OSS) + carbon-cloud web UIs after mobile-responsive pass.
+Scope: carbon-panel web UI after mobile-responsive pass.
 Method: go vet/test, bun check/test, Vite production build, targeted source scans, prior QOL-REPORT.md.
 
 ## Completed in this pass
 
-- Responsive/mobile UI: committed and pushed to main for both repos.
+- Responsive/mobile UI: committed and pushed to main.
   - carbon-panel: `6474f86b`
-  - carbon-cloud: `e830bf1a`
 - Validation:
   - `go vet ./...` clean (after removing stray `CUsersDaybreak8458` directory).
   - `go test ./...` green except Windows-only upload temp-file lock + disk-space test environment failures.

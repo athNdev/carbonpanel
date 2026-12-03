@@ -68,6 +68,111 @@ func TestArchiveFenceBlocksDirectDataWrite(t *testing.T) {
 	}
 }
 
+func TestStagedPublicationBlocksArchiveFence(t *testing.T) {
+	publication, err := TryBeginServerStagedPublication("server-publication")
+	if err != nil {
+		t.Fatalf("begin staged publication: %v", err)
+	}
+	defer publication.Release()
+
+	if _, err := TryBeginServerModuleArchive("server-publication"); !errors.Is(err, ErrStagedPublication) {
+		t.Fatalf("archive during staged publication = %v, want ErrStagedPublication", err)
+	}
+}
+
+// A module mutation and a staged publication can be held together, because a
+// publication admits mutations it may drive for a module recreate. The archive
+// fence must then name the data-path owner instead of the generic lifecycle
+// message, so an export caller knows which condition to wait on.
+func TestArchiveFenceReportsPublicationBesideMutation(t *testing.T) {
+	const serverID = "server-publication-mutation-fence"
+	publication, err := TryBeginServerStagedPublication(serverID)
+	if err != nil {
+		t.Fatalf("begin staged publication: %v", err)
+	}
+	defer publication.Release()
+	mutation, err := beginServerModuleMutation(context.Background(), serverID)
+	if err != nil {
+		t.Fatalf("begin module mutation: %v", err)
+	}
+	defer mutation.Release()
+
+	if _, err := TryBeginServerModuleArchive(serverID); !errors.Is(err, ErrStagedPublication) {
+		t.Fatalf("archive with mutation and publication held = %v, want ErrStagedPublication", err)
+	}
+}
+
+func TestArchiveFenceBlocksStagedPublication(t *testing.T) {
+	fence, err := TryBeginServerModuleArchive("server-publication-fence")
+	if err != nil {
+		t.Fatalf("begin archive: %v", err)
+	}
+	defer fence.Release()
+
+	if _, err := TryBeginServerStagedPublication("server-publication-fence"); !errors.Is(err, ErrModuleArchiveExport) {
+		t.Fatalf("staged publication during archive = %v, want ErrModuleArchiveExport", err)
+	}
+}
+
+func TestStagedPublicationBlocksDirectDataWrite(t *testing.T) {
+	publication, err := TryBeginServerStagedPublication("server-publication-write")
+	if err != nil {
+		t.Fatalf("begin staged publication: %v", err)
+	}
+	defer publication.Release()
+
+	if _, err := TryBeginServerDataWrite("server-publication-write"); !errors.Is(err, ErrStagedPublication) {
+		t.Fatalf("data write during staged publication = %v, want ErrStagedPublication", err)
+	}
+}
+
+func TestDirectDataWriteBlocksStagedPublication(t *testing.T) {
+	write, err := TryBeginServerDataWrite("server-write-publication")
+	if err != nil {
+		t.Fatalf("begin data write: %v", err)
+	}
+	defer write.Release()
+
+	if _, err := TryBeginServerStagedPublication("server-write-publication"); !errors.Is(err, ErrServerDataWrite) {
+		t.Fatalf("staged publication during data write = %v, want ErrServerDataWrite", err)
+	}
+}
+
+func TestStagedPublicationsSerialize(t *testing.T) {
+	first, err := TryBeginServerStagedPublication("server-publication-serial")
+	if err != nil {
+		t.Fatalf("first staged publication: %v", err)
+	}
+	defer first.Release()
+
+	if _, err := TryBeginServerStagedPublication("server-publication-serial"); !errors.Is(err, ErrStagedPublication) {
+		t.Fatalf("second staged publication = %v, want ErrStagedPublication", err)
+	}
+	first.Release()
+	second, err := TryBeginServerStagedPublication("server-publication-serial")
+	if err != nil {
+		t.Fatalf("staged publication after release: %v", err)
+	}
+	second.Release()
+}
+
+// A staged publication may recreate a module, so module mutations must remain
+// admitted while it owns the data path. Archive export already refuses on the
+// publication or the mutation.
+func TestStagedPublicationAllowsModuleMutation(t *testing.T) {
+	publication, err := TryBeginServerStagedPublication("server-publication-mutation")
+	if err != nil {
+		t.Fatalf("begin staged publication: %v", err)
+	}
+	defer publication.Release()
+
+	mutation, err := beginServerModuleMutation(context.Background(), "server-publication-mutation")
+	if err != nil {
+		t.Fatalf("module mutation during staged publication: %v", err)
+	}
+	mutation.Release()
+}
+
 func TestModuleMutationsSerialize(t *testing.T) {
 	ctx := context.Background()
 	first, err := beginServerModuleMutation(ctx, "server-serial")

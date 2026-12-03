@@ -85,6 +85,20 @@ func TestPreviewIsReadOnlyAndClassifies(t *testing.T) {
 	}
 }
 
+func TestPreviewRefusesNonJavaCreationDraft(t *testing.T) {
+	schema := BuildSchema("bedrock", "1.21.4", "VANILLA", "3953")
+	preview, err := Preview(schema, map[string]string{"level-name": "world"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(preview.ValidationErrors) == 0 {
+		t.Fatal("non-Java creation draft must report a validation error")
+	}
+	if !strings.Contains(strings.ToLower(strings.Join(preview.ValidationErrors, "; ")), "java") {
+		t.Fatalf("validation errors = %v, want an explicit Java-only reason", preview.ValidationErrors)
+	}
+}
+
 func TestPresetConflictIsReported(t *testing.T) {
 	schema := BuildSchema("java", "1.21.4", "VANILLA", "")
 	preview, err := Preview(schema, map[string]string{

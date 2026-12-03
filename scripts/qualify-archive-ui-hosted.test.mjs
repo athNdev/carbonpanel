@@ -8,6 +8,8 @@ import { test } from "node:test";
 import path from "node:path";
 
 import {
+  DETAIL_SELECTORS,
+  LOGIN_SELECTORS,
   PLAN_SCHEMA,
   RECORD_SCHEMA,
   artifactPath,
@@ -225,6 +227,99 @@ test("preview facts require the rendered archive panel and a clean finding list"
 test("the driver record schema is stable for the Python verifier", () => {
   assert.equal(RECORD_SCHEMA, "archive-ui-acceptance-run-v1");
   assert.equal(PLAN_SCHEMA, "archive-ui-acceptance-plan-v1");
+});
+
+// Regression: the copy audit rewrote the login placeholders, which used to be
+// the driver's selectors, and the refusal phase timed out before signing in.
+// Keep the driver on the stable attributes the login form actually renders.
+test("login selectors are stable test ids the login page exposes", async () => {
+  const loginPage = await fs.readFile(
+    new URL("../web/carbon-panel/src/routes/login/+page.svelte", import.meta.url),
+    "utf8",
+  );
+  const seen = [];
+  for (const selector of [LOGIN_SELECTORS.username, LOGIN_SELECTORS.password]) {
+    const match = /^input\[data-testid="([a-z0-9-]+)"\]$/.exec(selector);
+    assert.ok(match, `login selector ${selector} must select an input by data-testid`);
+    const testId = match[1];
+    assert.match(
+      loginPage,
+      new RegExp(`data-testid="${testId}"`),
+      `login page must expose ${testId}`,
+    );
+    seen.push(testId);
+  }
+  assert.deepEqual(seen, ["auth-login-username", "auth-login-password"]);
+  assert.doesNotMatch(
+    `${LOGIN_SELECTORS.username} ${LOGIN_SELECTORS.password}`,
+    /placeholder/,
+    "login selectors must not depend on placeholder copy",
+  );
+});
+
+test("the hosted driver opens export from the server action menu", async () => {
+  // Regression: the old standalone header trigger is no longer rendered on
+  // /servers/[id]; the export item only exists inside the overflow menu. The
+  // driver must open the menu, wait for its menuitem, then select it.
+  const driver = await fs.readFile(
+    new URL("./qualify-archive-ui-hosted.mjs", import.meta.url),
+    "utf8",
+  );
+  const route = await fs.readFile(
+    new URL("../web/carbon-panel/src/routes/servers/[id]/+page.svelte", import.meta.url),
+    "utf8",
+  );
+  assert.equal(DETAIL_SELECTORS.actionsMenu, "server-actions-menu");
+  assert.equal(DETAIL_SELECTORS.exportAction, "server-export-archive");
+  assert.match(
+    route,
+    /data-testid="server-actions-menu"/,
+    "the detail route must render the server actions menu trigger",
+  );
+  assert.match(
+    route,
+    /data-testid="server-export-archive"/,
+    "the detail route must render the export item inside that menu",
+  );
+
+  const detailStart = driver.indexOf("async function openDetail");
+  const modalStart = driver.indexOf("async function openExportModal");
+  const refusalStart = driver.indexOf("async function refusalPhase");
+  assert.ok(
+    detailStart >= 0 && modalStart > detailStart && refusalStart > modalStart,
+    "the driver must keep its openDetail and openExportModal phases",
+  );
+  const detail = driver.slice(detailStart, modalStart);
+  const modal = driver.slice(modalStart, refusalStart);
+
+  assert.match(
+    detail,
+    /getByTestId\(DETAIL_SELECTORS\.actionsMenu\)/,
+    "openDetail must wait for the server actions menu",
+  );
+  assert.doesNotMatch(
+    detail,
+    /getByTestId\(DETAIL_SELECTORS\.exportAction\)/,
+    "openDetail must not wait for the menu-only export item before opening the menu",
+  );
+
+  const menuIndex = modal.indexOf("getByTestId(DETAIL_SELECTORS.actionsMenu)");
+  const itemIndex = modal.indexOf("getByTestId(DETAIL_SELECTORS.exportAction)");
+  assert.ok(menuIndex >= 0, "openExportModal must focus the server actions menu");
+  assert.ok(
+    itemIndex > menuIndex,
+    "openExportModal must wait for the export item only after opening the menu",
+  );
+  assert.match(
+    modal,
+    /getAttribute\("role"\)[\s\S]*menuitem/,
+    "openExportModal must require the export item to be a role=menuitem",
+  );
+  assert.match(
+    modal,
+    /await item\.focus\(\);[\s\S]*keyboard\.press\("Enter"\)/,
+    "openExportModal must focus and activate the export menuitem",
+  );
 });
 
 test("readHead reports the exact checkout", () => {

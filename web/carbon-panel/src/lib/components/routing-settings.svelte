@@ -60,6 +60,7 @@ one at https://mozilla.org/MPL/2.0/.
 	// Kept as text so the port field is not rewritten while the operator is typing.
 	let newListenerPort = $state('25565');
 	let portError = $state('');
+	let editListenerNameError = $state('');
 	let activeRoutes = $state<ProxyRoute[]>([]);
 
 	onMount(() => {
@@ -205,6 +206,20 @@ one at https://mozilla.org/MPL/2.0/.
 		}
 	}
 
+	function saveEditedListener() {
+		if (!editingListener) return;
+		// Validate only the edit form. Row actions such as "Set as default" use
+		// updateListener directly and must keep persisting the stored name.
+		const name = editingListener.name.trim();
+		if (!name) {
+			editListenerNameError = 'Listener name is required';
+			return;
+		}
+		editListenerNameError = '';
+		editingListener.name = name;
+		void updateListener(editingListener);
+	}
+
 	let pendingDelete = $state<ProxyListenerWithCount | null>(null);
 	let confirmOpen = $state(false);
 
@@ -298,13 +313,13 @@ one at https://mozilla.org/MPL/2.0/.
 				checked={proxyEnabled}
 				onchange={(e) => (proxyEnabled = e.currentTarget.checked)}
 				disabled={loading || saving}
-				aria-label="Enable proxy system"
+				aria-label="Enable proxy"
 			/>
 		</div>
 		<div class="space-y-4">
 			<CarbonTextInput
 				id="base-url"
-				label="Base Domain"
+				label="Base domain"
 				bind:value={baseURL}
 				placeholder="minecraft.example.com"
 				disabled={saving || !proxyEnabled}
@@ -316,16 +331,16 @@ one at https://mozilla.org/MPL/2.0/.
 				<CarbonButton
 					kind="primary"
 					size="md"
-					class="gap-2 px-6"
+					class="px-6"
 					onclick={saveProxyConfig}
 					disabled={saving}
 				>
 					{#if saving}
 						<Loader2 class="h-4 w-4 animate-spin" />
-						<span>Saving...</span>
+						<span>Saving…</span>
 					{:else}
 						<Save class="h-4 w-4" />
-						<span>Save Configuration</span>
+						<span>Save configuration</span>
 					{/if}
 				</CarbonButton>
 			</div>
@@ -334,7 +349,7 @@ one at https://mozilla.org/MPL/2.0/.
 
 	{#if loading}
 		<div class="flex items-center justify-center rounded-none border border-border bg-card p-12">
-			<CarbonInlineLoading description="Loading proxy configuration..." />
+			<CarbonInlineLoading description="Loading proxy configuration…" />
 		</div>
 	{:else if !proxyEnabled}
 		<div
@@ -343,7 +358,7 @@ one at https://mozilla.org/MPL/2.0/.
 		>
 			<Info class="mt-0.5 h-4 w-4 shrink-0 text-accent-text" />
 			<p class="text-xs text-muted-foreground">
-				Enable the proxy system to allow servers to use custom hostnames instead of direct port
+				Enable the proxy to allow servers to use custom hostnames instead of direct port
 				connections.
 			</p>
 		</div>
@@ -380,6 +395,8 @@ one at https://mozilla.org/MPL/2.0/.
 												<CarbonTextInput
 													label="Name"
 													bind:value={editingListener.name}
+													oninput={() => (editListenerNameError = '')}
+													error={editListenerNameError}
 													placeholder="Listener name"
 													class="[&_input]:bg-background"
 												/>
@@ -428,17 +445,14 @@ one at https://mozilla.org/MPL/2.0/.
 													<CarbonButton
 														kind="secondary"
 														size="sm"
-														onclick={() => (editingListener = null)}
+														onclick={() => {
+															editingListener = null;
+															editListenerNameError = '';
+														}}
 													>
 														Cancel
 													</CarbonButton>
-													<CarbonButton
-														kind="primary"
-														size="sm"
-														onclick={() => {
-															if (editingListener) updateListener(editingListener);
-														}}
-													>
+													<CarbonButton kind="primary" size="sm" onclick={saveEditedListener}>
 														Save
 													</CarbonButton>
 												</div>
@@ -502,7 +516,10 @@ one at https://mozilla.org/MPL/2.0/.
 												<button
 													type="button"
 													class="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-none text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
-													onclick={() => (editingListener = { ...listener })}
+													onclick={() => {
+														editingListener = { ...listener };
+														editListenerNameError = '';
+													}}
 													aria-label="Edit listener"
 												>
 													<Edit class="h-4 w-4" />
@@ -590,7 +607,6 @@ one at https://mozilla.org/MPL/2.0/.
 							<CarbonButton
 								kind="primary"
 								size="md"
-								class="gap-2"
 								onclick={createListener}
 								disabled={!newListener.name || !!portError}
 							>
@@ -622,7 +638,7 @@ one at https://mozilla.org/MPL/2.0/.
 								<div>
 									<p class="font-mono text-xs text-foreground">{route.hostname}</p>
 									<p class="text-xs text-muted-foreground">
-										Server: {route.serverId.slice(0, 8)}...
+										Server: {route.serverId.slice(0, 8)}…
 									</p>
 								</div>
 							</div>

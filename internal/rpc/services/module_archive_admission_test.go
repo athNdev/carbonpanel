@@ -66,6 +66,11 @@ func TestUpdateModuleDuringArchiveExportIsRefusedBeforeWrite(t *testing.T) {
 	if err := store.CreateServer(ctx, server); err != nil {
 		t.Fatalf("CreateServer: %v", err)
 	}
+	if err := store.CreateModuleTemplate(ctx, &storage.ModuleTemplate{
+		ID: "custom", Name: "Baseline", DockerImage: "alpine:latest",
+	}); err != nil {
+		t.Fatalf("CreateModuleTemplate: %v", err)
+	}
 	mod := &storage.Module{
 		ID: "module-update", Name: "web", ServerID: server.ID, TemplateID: "custom",
 		NodeID: server.NodeID, Status: storage.ModuleStatusStopped, ContainerID: "container",

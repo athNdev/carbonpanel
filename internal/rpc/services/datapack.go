@@ -113,8 +113,9 @@ func (s *DatapackService) SearchDatapacks(ctx context.Context, req *connect.Requ
 		}
 		result, err := idx.SearchDatapacks(ctx, msg.Query, msg.GameVersion, offset, limit)
 		if err != nil {
-			s.log.Error("Datapack search failed: %v", err)
-			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("datapack search failed: %w", err))
+			summary := indexers.ProviderFailureSummary(msg.Indexer, err)
+			s.log.Error("Datapack search failed: %s", summary)
+			return nil, datapackProvidersUnavailable([]string{summary})
 		}
 		datapacks := make([]*v1.Datapack, len(result.Datapacks))
 		for i, d := range result.Datapacks {
@@ -145,6 +146,8 @@ func (s *DatapackService) SearchDatapacks(ctx context.Context, req *connect.Requ
 		return nil, connect.NewError(connect.CodeInternal, errors.New("no datapack providers available"))
 	}
 
+	warnings := make([]string, 0, len(idxs))
+
 	type indexResult struct {
 		datapacks []indexers.Datapack
 		total     int
@@ -172,7 +175,9 @@ func (s *DatapackService) SearchDatapacks(ctx context.Context, req *connect.Requ
 	okCount := 0
 	for i, res := range results {
 		if res.err != nil {
-			s.log.Error("Datapack search on %q failed: %v", idxs[i].GetIndexerName(), res.err)
+			summary := indexers.ProviderFailureSummary(idxs[i].GetIndexerName(), res.err)
+			s.log.Error("Datapack search failed: %s", summary)
+			warnings = append(warnings, summary)
 			continue
 		}
 		okCount++
@@ -180,7 +185,7 @@ func (s *DatapackService) SearchDatapacks(ctx context.Context, req *connect.Requ
 		total += res.total
 	}
 	if okCount == 0 {
-		return nil, connect.NewError(connect.CodeInternal, errors.New("datapack search failed on all providers"))
+		return nil, datapackProvidersUnavailable(warnings)
 	}
 
 	// Interleave providers by popularity so one large index cannot crowd out
@@ -201,7 +206,18 @@ func (s *DatapackService) SearchDatapacks(ctx context.Context, req *connect.Requ
 		TotalCount: int32(total),
 		PageSize:   int32(limit),
 		Offset:     int32(offset),
+		Warnings:   warnings,
 	}), nil
+}
+
+// datapackProvidersUnavailable reports a total outage as a typed unavailable
+// error whose message is limited to provider names and classified failure
+// kinds. A total outage must never look like a successful empty catalog.
+func datapackProvidersUnavailable(warnings []string) error {
+	return connect.NewError(
+		connect.CodeUnavailable,
+		fmt.Errorf("%s no datapack provider responded (%s)", indexers.ProviderSearchUnavailablePrefix, strings.Join(warnings, "; ")),
+	)
 }
 
 // InstallDatapack downloads a datapack from an index into the server's world.
@@ -304,12 +320,19 @@ func (s *DatapackService) InstallDatapack(ctx context.Context, req *connect.Requ
 	}
 
 	if msg.GetStage() {
-		data, readErr := os.ReadFile(destPath)
-		if readErr != nil {
-			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("read datapack: %w", readErr))
+		source, openErr := os.Open(destPath)
+		if openErr != nil {
+			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("open datapack: %w", openErr))
+		}
+		info, statErr := source.Stat()
+		if statErr != nil {
+			_ = source.Close()
+			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("stat datapack: %w", statErr))
 		}
 		target := minecraft.DefaultLevelName + "/datapacks/" + filename
-		if _, stageErr := stageContentBytes(ctx, s.store, server, s.storageResolver, storage.StagedKindDatapack, storage.StagedActionInstall, target, filename, data); stageErr != nil {
+		_, stageErr := stageContentReader(ctx, s.store, server, s.storageResolver, storage.StagedKindDatapack, storage.StagedActionInstall, target, filename, source, maxStagedContentBytes)
+		_ = source.Close()
+		if stageErr != nil {
 			_ = os.Remove(destPath)
 			return nil, stageContentError(stageErr)
 		}
@@ -384,18 +407,25 @@ func (s *DatapackService) UploadDatapack(ctx context.Context, req *connect.Reque
 	}
 
 	if msg.GetStage() {
-		data, readErr := os.ReadFile(tempPath)
-		if readErr != nil {
-			return fail(connect.NewError(connect.CodeInternal, fmt.Errorf("read uploaded datapack: %w", readErr)))
+		source, openErr := os.Open(tempPath)
+		if openErr != nil {
+			return fail(connect.NewError(connect.CodeInternal, fmt.Errorf("open uploaded datapack: %w", openErr)))
+		}
+		info, statErr := source.Stat()
+		if statErr != nil {
+			_ = source.Close()
+			return fail(connect.NewError(connect.CodeInternal, fmt.Errorf("stat uploaded datapack: %w", statErr)))
 		}
 		target := minecraft.DefaultLevelName + "/datapacks/" + filename
-		if _, stageErr := stageContentBytes(ctx, s.store, server, s.storageResolver, storage.StagedKindDatapack, storage.StagedActionInstall, target, filename, data); stageErr != nil {
+		_, stageErr := stageContentReader(ctx, s.store, server, s.storageResolver, storage.StagedKindDatapack, storage.StagedActionInstall, target, filename, source, maxStagedContentBytes)
+		_ = source.Close()
+		if stageErr != nil {
 			return fail(stageContentError(stageErr))
 		}
 		pack := withPackFormat(&v1.InstalledDatapack{
 			FileName:    filename,
 			DisplayName: displayNameFromFilename(filename),
-			Size:        int64(len(data)),
+			Size:        info.Size(),
 		}, tempPath, server.MCVersion)
 		_ = os.Remove(tempPath)
 		_ = s.uploadManager.CleanupSessionFor(msg.UploadSessionId, ownerID)

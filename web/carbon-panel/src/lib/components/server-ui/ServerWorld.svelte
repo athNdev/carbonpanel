@@ -543,7 +543,7 @@ SPDX-License-Identifier: MPL-2.0
 				kind="primary"
 				size="sm"
 				onclick={() => onopenmap(activeMapKey)}
-				class="justify-center gap-2"
+				class="justify-center"
 			>
 				<MapIcon class="h-3.5 w-3.5" aria-hidden="true" />
 				Open map
@@ -554,7 +554,7 @@ SPDX-License-Identifier: MPL-2.0
 				kind={canView ? 'secondary' : 'primary'}
 				size="sm"
 				onclick={() => void openPicker()}
-				class="justify-center gap-2"
+				class="justify-center"
 			>
 				<Link2 class="h-3.5 w-3.5" />
 				{description.binding ? 'Swap library world' : 'Pick library world'}
@@ -566,7 +566,7 @@ SPDX-License-Identifier: MPL-2.0
 				size="sm"
 				onclick={() => void load()}
 				disabled={loading}
-				class="justify-center gap-2"
+				class="justify-center"
 			>
 				<RefreshCw class="h-3.5 w-3.5" aria-hidden="true" />
 				Refresh
@@ -782,7 +782,7 @@ SPDX-License-Identifier: MPL-2.0
 
 			<!-- Deep links -->
 			<div class="flex flex-wrap gap-2">
-				<CarbonButton kind="tertiary" size="sm" href={libraryHref()} class="justify-center gap-2">
+				<CarbonButton kind="tertiary" size="sm" href={libraryHref()} class="justify-center">
 					<BookOpen class="h-3.5 w-3.5" />
 					Open World Library
 					<ExternalLink class="h-3 w-3" />

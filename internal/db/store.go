@@ -477,6 +477,13 @@ func (s *Store) SyncServerConfigWithServer(ctx context.Context, server *Server) 
 }
 
 func (s *Store) CreateDefaultServerConfig(serverID string) *ServerConfig {
+	return createDefaultServerConfig(s.db, serverID)
+}
+
+// createDefaultServerConfig builds the default config through db so callers
+// already holding a transaction read global settings on that transaction
+// instead of waiting for a second pool connection.
+func createDefaultServerConfig(db *gorm.DB, serverID string) *ServerConfig {
 	boolPtr := func(b bool) *bool { return &b }
 	stringPtr := func(s string) *string { return &s }
 	intPtr := func(i int) *int { return &i }
@@ -518,7 +525,7 @@ func (s *Store) CreateDefaultServerConfig(serverID string) *ServerConfig {
 
 	// Get global settings and copy non-nil values
 	var globalSettings ServerConfig
-	err := s.db.Where("id = ?", GlobalSettingsID).First(&globalSettings).Error
+	err := db.Where("id = ?", GlobalSettingsID).First(&globalSettings).Error
 	if err == nil {
 		// Use reflection to copy non-nil values from global settings
 		globalValue := reflect.ValueOf(&globalSettings).Elem()
@@ -1078,7 +1085,14 @@ func (s *Store) DeleteUser(ctx context.Context, id string) error {
 		if err := tx.Where("user_id = ?", id).Delete(&UserRole{}).Error; err != nil {
 			return err
 		}
-		return tx.Delete(&User{}, "id = ?", id).Error
+		result := tx.Delete(&User{}, "id = ?", id)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			return gorm.ErrRecordNotFound
+		}
+		return nil
 	})
 }
 
@@ -1504,7 +1518,14 @@ func (s *Store) IncrementInviteUseCount(ctx context.Context, id string) error {
 }
 
 func (s *Store) DeleteRegistrationInvite(ctx context.Context, id string) error {
-	return s.db.WithContext(ctx).Delete(&RegistrationInvite{}, "id = ?", id).Error
+	result := s.db.WithContext(ctx).Delete(&RegistrationInvite{}, "id = ?", id)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return gorm.ErrRecordNotFound
+	}
+	return nil
 }
 
 // SystemSetting operations
@@ -2013,6 +2034,10 @@ func (s *Store) UpdateModule(ctx context.Context, module *Module) error {
 
 // UpdateModuleContainerID updates only the container_id column for a module,
 // avoiding the full-row clobber that UpdateModule's Save performs.
+func (s *Store) UpdateModuleContainerID(ctx context.Context, id string, containerID string) error {
+	return s.db.WithContext(ctx).Model(&Module{}).Where("id = ?", id).Update("container_id", containerID).Error
+}
+
 // UpdateModuleStatus is a targeted column update. Reconciliation must never
 // write a whole module row: another subsystem may be writing ContainerID at
 // the same time.
@@ -2020,8 +2045,12 @@ func (s *Store) UpdateModuleStatus(ctx context.Context, id string, status Module
 	return s.db.WithContext(ctx).Model(&Module{}).Where("id = ?", id).Update("status", status).Error
 }
 
-func (s *Store) UpdateModuleContainerID(ctx context.Context, id string, containerID string) error {
-	return s.db.WithContext(ctx).Model(&Module{}).Where("id = ?", id).Update("container_id", containerID).Error
+// UpdateModuleHostExtensionApproval writes only the persisted host-extension
+// approval marker. It never touches live module fields or staged rows, so a
+// user grant can be refreshed without accidentally applying a staged change.
+func (s *Store) UpdateModuleHostExtensionApproval(ctx context.Context, id, approval string) error {
+	return s.db.WithContext(ctx).Model(&Module{}).Where("id = ?", id).
+		Update("host_extension_approval", approval).Error
 }
 
 // RecordCreatedModuleContainer recovers the result of Docker create after a

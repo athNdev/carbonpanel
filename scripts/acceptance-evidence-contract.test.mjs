@@ -82,3 +82,16 @@ test('documentation states the true native and scheduled-audit limits', () => {
   assert.match(doc, /proposed.*fresh|freshness applies/i);
   assert.match(doc, /weekly cron therefore does not turn red/);
 });
+
+test('surface profiles refuse premature docs, browser, package and live closure', () => {
+  const doc = read('docs/acceptance/README.md');
+  for (const kind of ['Documentation deploy', 'Browser UI', 'Package release', 'Live acceptance']) {
+    assert.ok(doc.includes(kind), `missing surface profile: ${kind}`);
+  }
+  assert.match(doc, /never\s+lower an item to `internal` or `build`/i);
+  assert.match(doc, /`build` is build-only and never a published package/);
+  assert.match(doc, /not just a successful build/);
+  assert.match(doc, /exact surface under acceptance/);
+  assert.match(doc, /non-positive run\/PR identifiers/);
+  assert.match(doc, /not a regular file/);
+});

@@ -72,7 +72,7 @@ init_owner() {
 }
 
 # free_port picks the first port from base upward that nothing is listening on,
-# so a review stack does not fight the cloud stack for a fixed number.
+# so a review stack does not fight another local stack for a fixed number.
 free_port() {
 	local base="$1" candidate bucket
 	for bucket in $(seq 0 20); do

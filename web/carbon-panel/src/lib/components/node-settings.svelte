@@ -6,7 +6,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 -->
 
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import { rpcClient, silentCallOptions } from '$lib/api/rpc-client';
 	import { NodeStatus, type Node } from '$lib/proto/carbonpanel/v1/node_pb';
 	import { parseCapacity } from '$lib/utils/node-capacity';
@@ -58,11 +58,19 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	let showDetectedDialog = $state(false);
 	let detectedDaemons = $state<DetectedDaemon[]>([]);
 	let addingDaemonHost = $state<string | null>(null);
+	// The Auto-detect trigger disables itself while scanning, which moves focus to
+	// the document body before the dialog opens. Keep the clicked control so the
+	// dialog can return focus to it on close.
+	let detectedDialogTrigger = $state<HTMLElement | null>(null);
 
 	// Dialog state
 	let showAddDialog = $state(false);
 	let showEditDialog = $state(false);
 	let isSaving = $state(false);
+	// The refreshed node list replaces the edit trigger. Keep the edited node's
+	// id so a successful save can move focus to the equivalent new control.
+	let editTriggerNodeId = $state<string | null>(null);
+	let settingsRoot = $state<HTMLDivElement | null>(null);
 
 	let newNode = $state({
 		name: '',
@@ -153,7 +161,10 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		return host.trim().toLowerCase().replace(/\/+$/, '');
 	}
 
-	async function handleAutoDetect() {
+	async function handleAutoDetect(event?: MouseEvent) {
+		if (event?.currentTarget instanceof HTMLElement) {
+			detectedDialogTrigger = event.currentTarget;
+		}
 		scanning = true;
 		try {
 			const data = await rpcClient.node.scanNodes({}, silentCallOptions);
@@ -314,7 +325,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 				enabled: newNode.enabled
 			});
 
-			toast.success(`Node "${newNode.name}" added successfully`);
+			toast.success(`Node "${newNode.name}" added`);
 			showAddDialog = false;
 			// Reset form
 			newNode = {
@@ -342,7 +353,21 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		}
 	}
 
+	function focusEditedNodeTrigger(nodeId: string) {
+		const editButtons = settingsRoot?.querySelectorAll<HTMLElement>('[data-node-edit]') ?? [];
+		for (const button of editButtons) {
+			if (button.dataset.nodeEdit === nodeId) {
+				button.focus();
+				return;
+			}
+		}
+		// The node may have been renamed out of the list or otherwise removed.
+		// Fall back to a stable action rather than leaving focus on <body>.
+		settingsRoot?.querySelector<HTMLElement>('[data-node-add]')?.focus();
+	}
+
 	function openEditNode(node: Node) {
+		editTriggerNodeId = node.id;
 		// TLS secrets are redacted on read. Never copy whatever the response
 		// carries into editable state: an empty value means "unchanged", and a
 		// non-empty placeholder is not real credential material either.
@@ -396,10 +421,11 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			return;
 		}
 
+		const updatedNodeId = editTriggerNodeId ?? editingNode.id;
 		isSaving = true;
 		try {
 			await rpcClient.node.updateNode({
-				id: editingNode.id,
+				id: updatedNodeId,
 				name: editingNode.name.trim(),
 				host: editingNode.host.trim(),
 				advertisedIp: editingNode.advertisedIp.trim(),
@@ -409,10 +435,14 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 				enabled: editingNode.enabled
 			});
 
-			toast.success(`Node "${editingNode.name}" updated successfully`);
+			toast.success(`Node "${editingNode.name}" updated`);
 			showEditDialog = false;
 			editingNode = null;
 			await loadNodes();
+			// The list was rebuilt, so the trigger that existed at open is gone.
+			// Wait for the refreshed tiles, then return focus to the same node.
+			await tick();
+			focusEditedNodeTrigger(updatedNodeId);
 		} catch (error: unknown) {
 			toast.error(
 				`Failed to update node: ${error instanceof Error ? error.message : 'Unknown error'}`
@@ -523,7 +553,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	});
 </script>
 
-<div class="space-y-4">
+<div bind:this={settingsRoot} class="space-y-4">
 	<!-- Header panel: section title, node actions, and cluster summary -->
 	<CarbonTile class="overflow-hidden rounded-none !border-border !bg-card !p-0">
 		<div class="flex flex-col gap-4 p-5 sm:flex-row sm:items-start sm:justify-between">
@@ -543,18 +573,18 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 				<CarbonButton
 					kind="secondary"
 					size="md"
-					class="justify-center gap-2"
+					class="justify-center"
 					onclick={handleAutoDetect}
 					disabled={loading || scanning}
 					title="Scan local network interfaces for active Docker daemons"
 				>
 					<Radio class="h-4 w-4 {scanning ? 'animate-pulse' : ''}" />
-					<span>{scanning ? 'Scanning...' : 'Auto-detect'}</span>
+					<span>{scanning ? 'Scanning…' : 'Auto-detect'}</span>
 				</CarbonButton>
 				<CarbonButton
 					kind="secondary"
 					size="md"
-					class="justify-center gap-2"
+					class="justify-center"
 					onclick={loadNodes}
 					disabled={loading}
 				>
@@ -564,11 +594,12 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 				<CarbonButton
 					kind="primary"
 					size="md"
-					class="justify-center gap-2"
+					class="justify-center"
+					data-node-add
 					onclick={() => (showAddDialog = true)}
 				>
 					<Plus class="h-4 w-4" />
-					<span>Add Docker Node</span>
+					<span>Add Docker node</span>
 				</CarbonButton>
 			</div>
 		</div>
@@ -618,7 +649,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	{#if loading}
 		<CarbonTile class="rounded-none !border-border !bg-card !p-0">
 			<div class="flex items-center justify-center px-5 py-16">
-				<CarbonInlineLoading description="Loading Docker nodes..." />
+				<CarbonInlineLoading description="Loading Docker nodes…" />
 			</div>
 		</CarbonTile>
 	{:else if nodes.length === 0}
@@ -633,7 +664,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 					</p>
 					<h3 class="font-sans text-base font-semibold text-foreground">No Docker nodes found</h3>
 					<p class="mx-auto max-w-md font-sans text-xs text-muted-foreground">
-						Add a remote Docker host to scale server instances across multiple physical machines, or
+						Add a remote Docker host to scale servers across multiple physical machines, or
 						auto-detect daemons listening on your local network.
 					</p>
 				</div>
@@ -641,21 +672,21 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 					<CarbonButton
 						kind="tertiary"
 						size="md"
-						class="justify-center gap-2"
+						class="justify-center"
 						onclick={handleAutoDetect}
 						disabled={scanning}
 					>
 						<Radio class="h-4 w-4 {scanning ? 'animate-pulse' : ''}" />
-						<span>{scanning ? 'Scanning...' : 'Auto-detect Daemons'}</span>
+						<span>{scanning ? 'Scanning…' : 'Auto-detect daemons'}</span>
 					</CarbonButton>
 					<CarbonButton
 						kind="primary"
 						size="md"
-						class="justify-center gap-2"
+						class="justify-center"
 						onclick={() => (showAddDialog = true)}
 					>
 						<Plus class="h-4 w-4" />
-						<span>Add Docker Node</span>
+						<span>Add Docker node</span>
 					</CarbonButton>
 				</div>
 			</div>
@@ -835,14 +866,14 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 						<CarbonButton
 							kind="ghost"
 							size="md"
-							class="justify-center gap-2"
+							class="justify-center"
 							onclick={() => handlePingNode(node.id)}
 							disabled={pingingNodeId === node.id}
 							title="Ping {node.name}"
 						>
 							{#if pingingNodeId === node.id}
 								<Loader2 class="h-4 w-4 animate-spin" />
-								<span>Pinging...</span>
+								<span>Pinging…</span>
 							{:else}
 								<Activity class="h-4 w-4" />
 								<span>Ping</span>
@@ -853,6 +884,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 							<CarbonButton
 								kind="ghost"
 								iconOnly
+								data-node-edit={node.id}
 								onclick={() => openEditNode(node)}
 								title="Edit node"
 								aria-label="Edit {node.name}"
@@ -883,9 +915,10 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 <CarbonModal
 	bind:open={showDetectedDialog}
 	title="Docker daemons detected"
-	description="Auto-detect found reachable Docker daemons on this host's network. Register the ones you want the placement engine to use — you can adjust names, IPs, and limits later."
+	description="Reachable Docker daemons found on this host's network. Register the ones the placement engine should use; names, IPs, and limits can be changed later."
 	size="xl"
 	hasFooter={false}
+	restoreFocusTo={detectedDialogTrigger}
 >
 	<div class="max-h-[50vh] space-y-3 overflow-y-auto">
 		{#each detectedDaemons as d (d.host)}
@@ -897,9 +930,8 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 							<span class="truncate font-mono text-xs text-foreground" title={d.host}>{d.host}</span
 							>
 						</div>
-						<p class="mt-0.5 text-xs text-muted-foreground">
-							{#if d.latencyMs > 0}responded in {d.latencyMs}ms ·
-							{/if}{d.source}
+						<p class="mt-0.5 text-xs text-muted-foreground" data-detected-meta>
+							{#if d.latencyMs > 0}responded in {d.latencyMs} ms · {d.source}{:else}{d.source}{/if}
 						</p>
 					</div>
 					<CarbonButton
@@ -909,12 +941,12 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 						disabled={d.alreadyRegistered || addingDaemonHost !== null}
 					>
 						{#if addingDaemonHost === d.host}
-							<Loader2 class="mr-2 h-4 w-4 animate-spin" />
-							Adding...
+							<Loader2 class="h-4 w-4 animate-spin" />
+							Adding…
 						{:else if d.alreadyRegistered}
 							Added
 						{:else}
-							<Plus class="mr-2 h-4 w-4" />
+							<Plus class="h-4 w-4" />
 							Add
 						{/if}
 					</CarbonButton>
@@ -1127,10 +1159,10 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 				disabled={isSaving || newMemoryError !== '' || newServersError !== ''}
 			>
 				{#if isSaving}
-					<Loader2 class="mr-2 h-4 w-4 animate-spin" />
-					Adding...
+					<Loader2 class="h-4 w-4 animate-spin" />
+					Adding…
 				{:else}
-					Add Node
+					Add node
 				{/if}
 			</CarbonButton>
 		</div>
@@ -1396,10 +1428,10 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 					hasTlsReplacementErrors(tlsErrors)}
 			>
 				{#if isSaving}
-					<Loader2 class="mr-2 h-4 w-4 animate-spin" />
-					Saving...
+					<Loader2 class="h-4 w-4 animate-spin" />
+					Saving…
 				{:else}
-					Save Changes
+					Save changes
 				{/if}
 			</CarbonButton>
 		</div>
@@ -1409,7 +1441,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	bind:open={confirmOpen}
 	title="Delete Docker node?"
 	message="The node is removed from the panel. Containers on it are left untouched."
-	confirmLabel="Delete Node"
+	confirmLabel="Delete node"
 	danger
 	onconfirm={confirmDeleteNode}
 	onclose={() => (pendingDelete = null)}

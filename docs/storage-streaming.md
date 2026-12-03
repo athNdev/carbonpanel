@@ -24,7 +24,10 @@ Small-file helpers refuse larger content and direct callers to streams. UI
 operations still using those helpers inherit their limit; streaming backup and
 archive operations do not buffer a file to pass through a small-file helper.
 Chunked upload completion, file copy, prepared downloads, remote archive saving
-and manual server packs use streams. The editor reports its 8 MiB limit with
+and manual server packs use streams. Uploaded mod, plugin and datapack staging
+copies the completed upload session straight into the same bounded staged
+writer; an over-limit, failed or canceled stage removes the staged partial, the
+upload temporary and its session. The editor reports its 8 MiB limit with
 download/upload as the alternative. File listing uses filename and size for
 its edit affordance without sniffing file bodies. Diagnostic log uploads read
 at most the recent 8 MiB.

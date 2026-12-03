@@ -117,24 +117,17 @@ one at https://mozilla.org/MPL/2.0/.
 				<CarbonButton
 					kind="secondary"
 					size="sm"
-					class="gap-2"
 					onclick={() => loadLogs(true)}
 					disabled={refreshing}
 				>
 					<RefreshCw class="h-4 w-4 {refreshing ? 'animate-spin' : ''}" />
 					Refresh
 				</CarbonButton>
-				<CarbonButton
-					kind="secondary"
-					size="sm"
-					class="gap-2"
-					onclick={downloadLogs}
-					disabled={!logs}
-				>
+				<CarbonButton kind="secondary" size="sm" onclick={downloadLogs} disabled={!logs}>
 					<Download class="h-4 w-4" />
 					Download
 				</CarbonButton>
-				<CarbonButton kind="secondary" size="sm" class="gap-2" onclick={scrollToBottom}>
+				<CarbonButton kind="secondary" size="sm" onclick={scrollToBottom}>
 					<ArrowDown class="h-4 w-4" />
 					Scroll to Bottom
 				</CarbonButton>
@@ -153,7 +146,7 @@ one at https://mozilla.org/MPL/2.0/.
 		<div class="overflow-hidden rounded-none border border-border bg-background">
 			{#if loading}
 				<div class="flex h-96 items-center justify-center">
-					<CarbonInlineLoading description="Loading logs..." />
+					<CarbonInlineLoading description="Loading logs…" />
 				</div>
 			{:else if !logs}
 				<div class="flex h-96 flex-col items-center justify-center gap-2 text-center">

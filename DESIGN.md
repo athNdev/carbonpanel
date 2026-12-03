@@ -8,7 +8,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 # Carbon Panel System Architecture & Design Specification
 
-The shared UI design contract and token source for Panel and Cloud are in
+The UI design contract and token source for Carbon Panel are in
 [docs/design-system](docs/design-system/README.md). Existing pages are being
 migrated; this architecture overview does not imply complete adoption.
 

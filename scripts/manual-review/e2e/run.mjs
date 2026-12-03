@@ -205,16 +205,12 @@ async function run() {
   await shot(page, "E2-changelog");
   const cl = await page.evaluate(() => {
     const body = document.body.innerText;
-    const tabs = [...document.querySelectorAll("button")].filter((b) => /^(oss|cloud)$/i.test((b.textContent || "").trim()));
     const rendered = document.querySelectorAll(".changelog-md h1, .changelog-md h2, .changelog-md h3, .changelog-md li").length;
     return {
-      hasCloudTab: tabs.length > 0,
       renderedMarkdown: rendered > 3,
       rawMarkdown: /^\s*#+\s/m.test(body),
     };
   });
-  note("E2", "changelog", cl.hasCloudTab ? "MEDIUM" : "PASS",
-    cl.hasCloudTab ? "edition tabs present in OSS build" : "no edition tabs", "");
   note("E2", "changelog", cl.renderedMarkdown && !cl.rawMarkdown ? "PASS" : "MEDIUM",
     cl.renderedMarkdown && !cl.rawMarkdown ? "markdown rendered to HTML" : "markdown not rendered", JSON.stringify(cl));
 

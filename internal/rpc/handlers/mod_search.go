@@ -23,11 +23,14 @@ import (
 	storage "github.com/athNdev/carbon-panel/internal/db"
 	"github.com/athNdev/carbon-panel/internal/indexers"
 	"github.com/athNdev/carbon-panel/internal/indexers/fuego"
+	"github.com/athNdev/carbon-panel/internal/indexers/hangar"
 	"github.com/athNdev/carbon-panel/internal/indexers/modrinth"
+	"github.com/athNdev/carbon-panel/internal/minecraft"
 	"github.com/athNdev/carbon-panel/internal/nodestorage"
 	"github.com/athNdev/carbon-panel/internal/rbac"
 	"github.com/athNdev/carbon-panel/internal/storageworker"
 	"github.com/athNdev/carbon-panel/pkg/logger"
+	"github.com/athNdev/carbon-panel/pkg/utils"
 )
 
 type SearchModResult struct {
@@ -134,6 +137,15 @@ type ModSearchParams struct {
 	Query, Platform, Loader, MCVersion, Side string
 }
 
+// ModSearchOutcome is a browse page plus any provider failures that made it
+// partial. An empty Warnings slice is the normal result: every provider that
+// was asked answered. A non-empty slice means the page is incomplete coverage
+// and must not be presented as "no matching mods".
+type ModSearchOutcome struct {
+	Results  []SearchModResult
+	Warnings []string
+}
+
 // ModVersionParams are the raw version-lookup filters.
 type ModVersionParams struct {
 	Platform, Loader, MCVersion string
@@ -155,12 +167,82 @@ type ModOnlineManager struct {
 	httpClient        *http.Client
 	modrinthBaseURL   string
 	curseForgeBaseURL string
+	hangarBaseURL     string
 }
 
 type ModOnlineOptions struct {
-	HTTPClient                         *http.Client
-	ModrinthBaseURL, CurseForgeBaseURL string
-	StorageResolver                    *nodestorage.Resolver
+	HTTPClient                                        *http.Client
+	ModrinthBaseURL, CurseForgeBaseURL, HangarBaseURL string
+	StorageResolver                                   *nodestorage.Resolver
+	// ProviderEgressProxyURL is the explicit operator opt-in for routing this
+	// manager's provider traffic (Modrinth, Hangar, CurseForge browse and
+	// plugin/mod downloads) through an HTTP(S) proxy. Empty preserves the
+	// historical provider client exactly, including its HTTP_PROXY and
+	// HTTPS_PROXY environment behaviour. An injected HTTPClient always wins
+	// over both the default and the proxy.
+	ProviderEgressProxyURL string
+}
+
+// providerHTTPTimeout is the browse and install timeout the manager has always
+// used for provider requests.
+const providerHTTPTimeout = 20 * time.Second
+
+// providerBaseClient is the direct provider client used when no proxy opt-in
+// is configured. It keeps the historical request timeout and the
+// HTTP_PROXY/HTTPS_PROXY environment behaviour, but it resolves provider hosts
+// itself and tries every address (IPv4 first) so a resolved but unreachable
+// IPv6 address cannot prevent a working IPv4 connection. The explicit opt-in
+// below remains the only path that routes provider traffic through the
+// destination-validating proxy client.
+func providerBaseClient(timeout time.Duration) *http.Client {
+	return &http.Client{Timeout: timeout, Transport: utils.NewFamilyFallbackTransport()}
+}
+
+// providerEgressPolicyFor builds the fixed provider allowlist used by the
+// opt-in proxy client. Known public provider API/download hosts cover the
+// defaults, and every configured provider origin is appended so an alternate or
+// self-hosted endpoint keeps working. Private dials are permitted only when a
+// configured origin is itself private, mirroring minecraft.DownloadAllowsPrivate.
+func providerEgressPolicyFor(origins ...string) utils.EgressPolicy {
+	hosts := minecraft.ProviderDownloadHosts("")
+	seen := make(map[string]struct{}, len(hosts))
+	for _, host := range hosts {
+		seen[host] = struct{}{}
+	}
+	allowPrivate := false
+	for _, origin := range origins {
+		origin = strings.TrimSpace(origin)
+		if origin == "" {
+			continue
+		}
+		if minecraft.DownloadAllowsPrivate(origin) {
+			allowPrivate = true
+		}
+		for _, host := range minecraft.ProviderDownloadHosts(origin) {
+			if _, ok := seen[host]; ok {
+				continue
+			}
+			seen[host] = struct{}{}
+			hosts = append(hosts, host)
+		}
+	}
+	return utils.ProviderEgressPolicy(allowPrivate, hosts...)
+}
+
+// newProviderEgressClient builds the explicit-proxy variant of the provider
+// client. Every destination still passes the provider EgressPolicy before the
+// proxy endpoint is returned to the transport.
+func newProviderEgressClient(timeout time.Duration, proxyURL string, origins ...string) (*http.Client, error) {
+	return utils.NewSafeHTTPClientForEgressViaProxy(timeout, providerEgressPolicyFor(origins...), proxyURL)
+}
+
+// providerEgressErrorTransport fails every request with the construction error.
+// When an operator opted into a proxy that cannot be built, provider traffic
+// fails closed instead of silently reverting to direct egress.
+type providerEgressErrorTransport struct{ err error }
+
+func (t providerEgressErrorTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	return nil, t.err
 }
 
 func NewModOnlineManager(store *storage.Store, log *logger.Logger, authManager *auth.Manager, enforcer *rbac.Enforcer, options ...ModOnlineOptions) *ModOnlineManager {
@@ -170,7 +252,22 @@ func NewModOnlineManager(store *storage.Store, log *logger.Logger, authManager *
 	}
 	client := option.HTTPClient
 	if client == nil {
-		client = &http.Client{Timeout: 20 * time.Second}
+		client = providerBaseClient(providerHTTPTimeout)
+		if proxyURL := strings.TrimSpace(option.ProviderEgressProxyURL); proxyURL != "" {
+			proxyClient, err := newProviderEgressClient(providerHTTPTimeout, proxyURL,
+				option.ModrinthBaseURL, option.CurseForgeBaseURL, option.HangarBaseURL)
+			if err != nil {
+				// The error never contains the raw proxy URL, which may carry
+				// credentials. Refuse provider requests rather than bypass the
+				// operator's explicit proxy with direct egress.
+				if log != nil {
+					log.Error("provider egress proxy is unusable; provider requests fail closed: %v", err)
+				}
+				client = &http.Client{Timeout: providerHTTPTimeout, Transport: providerEgressErrorTransport{err: err}}
+			} else {
+				client = proxyClient
+			}
+		}
 	}
 	return &ModOnlineManager{
 		store:             store,
@@ -181,6 +278,7 @@ func NewModOnlineManager(store *storage.Store, log *logger.Logger, authManager *
 		httpClient:        indexers.ProtectCredentialsOnRedirect(client),
 		modrinthBaseURL:   option.ModrinthBaseURL,
 		curseForgeBaseURL: option.CurseForgeBaseURL,
+		hangarBaseURL:     option.HangarBaseURL,
 	}
 }
 
@@ -247,22 +345,53 @@ func (m *ModOnlineManager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func normalizeLoaderName(raw string) string {
 	s := strings.ToLower(strings.TrimSpace(raw))
 	s = strings.TrimPrefix(s, "mod_loader_")
+	s = strings.ReplaceAll(s, "_", "-")
+	s = strings.ReplaceAll(s, " ", "-")
+	s = strings.Trim(s, "-")
 	switch {
 	case strings.Contains(s, "neoforge"):
 		return "neoforge"
 	case strings.Contains(s, "forge") || strings.Contains(s, "curseforge"):
 		return "forge"
+	case s == "fabric-quilt" || s == "quilt-fabric":
+		return "fabric"
 	case strings.Contains(s, "quilt"):
 		return "quilt"
 	case strings.Contains(s, "fabric"):
 		return "fabric"
+	case strings.Contains(s, "papermc"):
+		return "paper"
 	default:
 		return s
 	}
 }
 
+// pluginLoader reports whether a normalized loader name belongs to the
+// Bukkit/Paper plugin family. It reuses the loader table in
+// minecraft.GetModLoaderInfo (a loader is plugin-capable exactly when its
+// content directory is "plugins") so classification cannot drift from the
+// install path's directory resolution or the proto supports_plugins flag.
+func pluginLoader(loader string) bool {
+	return minecraft.GetModLoaderInfo(storage.ModLoader(loader)).ModsDirectory == "plugins"
+}
+
+// modrinthPluginLoader maps a normalized plugin-loader name to the Modrinth
+// loader facet used for plugin search. Modrinth lists plugin projects under
+// their Bukkit/Paper loader, so Paper-API-compatible server software such as
+// Pufferfish, Glowstone, Purpur, Spigot and Bukkit must ask for the same
+// "paper" facet as Paper; a server-software-specific facet (for example
+// "pufferfish") matches no projects and would hide plugins the hardcoded-paper
+// baseline returned. Folia is a first-class Modrinth loader, so it keeps its
+// own facet.
+func modrinthPluginLoader(loader string) string {
+	if strings.EqualFold(strings.TrimSpace(loader), "folia") {
+		return "folia"
+	}
+	return "paper"
+}
+
 func (m *ModOnlineManager) handleSearch(w http.ResponseWriter, r *http.Request, server *storage.Server) {
-	results, err := m.Search(r.Context(), server, ModSearchParams{
+	outcome, err := m.Search(r.Context(), server, ModSearchParams{
 		Query:     r.URL.Query().Get("query"),
 		Platform:  r.URL.Query().Get("platform"),
 		Loader:    r.URL.Query().Get("loader"),
@@ -273,16 +402,24 @@ func (m *ModOnlineManager) handleSearch(w http.ResponseWriter, r *http.Request, 
 		writeModBrowseError(w, err)
 		return
 	}
+	warnings := outcome.Warnings
+	if warnings == nil {
+		warnings = []string{}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"results": results,
-		"count":   len(results),
+		"results":  outcome.Results,
+		"count":    len(outcome.Results),
+		"warnings": warnings,
 	})
 }
 
 // Search is the shared mod browse operation. Both the legacy JSON adapter and
 // the generated ModBrowseService call it; provider selection, credential
 // resolution and side filtering live here so the two transports cannot drift.
-func (m *ModOnlineManager) Search(ctx context.Context, server *storage.Server, p ModSearchParams) ([]SearchModResult, error) {
+// A provider outage is never collapsed into an empty successful page: partial
+// coverage returns results plus warnings, and a total outage returns a
+// redacted unavailable error.
+func (m *ModOnlineManager) Search(ctx context.Context, server *storage.Server, p ModSearchParams) (ModSearchOutcome, error) {
 	platform := strings.ToLower(p.Platform)
 	if platform == "" {
 		platform = "modrinth"
@@ -305,7 +442,7 @@ func (m *ModOnlineManager) Search(ctx context.Context, server *storage.Server, p
 
 	globalSettings, _, _ := m.store.GetGlobalSettings(ctx)
 
-	var results []SearchModResult
+	var outcome ModSearchOutcome
 
 	if platform == "curseforge" {
 		apiKey := ""
@@ -317,7 +454,48 @@ func (m *ModOnlineManager) Search(ctx context.Context, server *storage.Server, p
 		if apiKey == "" && globalSettings != nil && globalSettings.CFAPIKey != nil {
 			apiKey = *globalSettings.CFAPIKey
 		}
-		results = m.searchCurseForge(ctx, apiKey, p.Query, loader, mcVersion, installedMods)
+		results, err := m.searchCurseForge(ctx, apiKey, p.Query, loader, mcVersion, installedMods)
+		if err != nil {
+			return ModSearchOutcome{}, modProviderUnavailable([]string{
+				indexers.ProviderFailureSummary("curseforge", err),
+			})
+		}
+		outcome.Results = results
+	} else if pluginLoader(loader) {
+		// Plugin-capable loaders browse plugin sources: Hangar (the native
+		// Bukkit/Paper index) merged with Modrinth's plugin catalog. Both
+		// result sets keep their own platform label so versions and installs
+		// route back to the source they came from.
+		token := ""
+		ua := "CarbonPanel/1.0 (CarbonPanel-admin)"
+		if globalSettings != nil {
+			if globalSettings.ModrinthToken != nil && *globalSettings.ModrinthToken != "" {
+				token = *globalSettings.ModrinthToken
+			}
+			if globalSettings.ModrinthUserAgent != nil && *globalSettings.ModrinthUserAgent != "" {
+				ua = *globalSettings.ModrinthUserAgent
+			}
+		}
+		var pages [][]SearchModResult
+		if results, err := m.searchHangar(ctx, ua, p.Query, loader, mcVersion, installedMods); err != nil {
+			outcome.Warnings = append(outcome.Warnings, indexers.ProviderFailureSummary("hangar", err))
+		} else {
+			pages = append(pages, results)
+		}
+		if results, err := m.searchModrinthType(ctx, token, ua, "plugin", p.Query, modrinthPluginLoader(loader), mcVersion, installedMods); err != nil {
+			outcome.Warnings = append(outcome.Warnings, indexers.ProviderFailureSummary("modrinth", err))
+		} else {
+			pages = append(pages, results)
+		}
+		if len(pages) == 0 {
+			return ModSearchOutcome{}, modProviderUnavailable(outcome.Warnings)
+		}
+		outcome.Results = indexers.MergeLabeledResults(func(r SearchModResult) string {
+			if r.Title != "" {
+				return r.Title
+			}
+			return r.Slug
+		}, pages...)
 	} else {
 		// Modrinth
 		token := ""
@@ -330,44 +508,59 @@ func (m *ModOnlineManager) Search(ctx context.Context, server *storage.Server, p
 				ua = *globalSettings.ModrinthUserAgent
 			}
 		}
-		results = m.searchModrinth(ctx, token, ua, p.Query, loader, mcVersion, installedMods)
+		results, err := m.searchModrinth(ctx, token, ua, p.Query, loader, mcVersion, installedMods)
+		if err != nil {
+			return ModSearchOutcome{}, modProviderUnavailable([]string{
+				indexers.ProviderFailureSummary("modrinth", err),
+			})
+		}
+		outcome.Results = results
 	}
 
 	// Apply side filter if requested (e.g. side=server)
 	if side == "server" {
 		var serverResults []SearchModResult
-		for _, res := range results {
+		for _, res := range outcome.Results {
 			if res.ServerSide == "unsupported" {
 				continue
 			}
 			serverResults = append(serverResults, res)
 		}
-		results = serverResults
+		outcome.Results = serverResults
 	}
 
-	return results, nil
+	return outcome, nil
 }
 
-func (m *ModOnlineManager) searchModrinth(ctx context.Context, token, ua, query, loader, mcVersion string, installed map[string]bool) []SearchModResult {
+// modProviderUnavailable builds the redacted total-outage error. Provider
+// summaries contain only names, classified kinds and HTTP statuses; no search
+// term, URL, credential or response body reaches the response.
+func modProviderUnavailable(warnings []string) *ModBrowseError {
+	return &ModBrowseError{
+		Status:  http.StatusBadGateway,
+		Message: fmt.Sprintf("%s no mod provider responded (%s)", indexers.ProviderSearchUnavailablePrefix, strings.Join(warnings, "; ")),
+	}
+}
+
+func (m *ModOnlineManager) searchModrinth(ctx context.Context, token, ua, query, loader, mcVersion string, installed map[string]bool) ([]SearchModResult, error) {
+	return m.searchModrinthType(ctx, token, ua, "mod", query, loader, mcVersion, installed)
+}
+
+// searchModrinthType narrows Modrinth to a project type. The plugin path passes
+// project type "plugin" with a Paper-family loader facet normalized by
+// modrinthPluginLoader, so Paper-family servers do not wade through
+// fabric/forge mods; the default mod path passes the mod loader unchanged.
+func (m *ModOnlineManager) searchModrinthType(ctx context.Context, token, ua, projectType, query, loader, mcVersion string, installed map[string]bool) ([]SearchModResult, error) {
 	if loader == "vanilla" {
 		loader = ""
 	}
 	provider := m.modrinthClient(token, ua)
-	mrResp, err := provider.Search(ctx, modrinth.SearchOptions{ProjectType: "mod", Query: query, Loader: loader, GameVersion: mcVersion, Limit: 25})
+	mrResp, err := provider.Search(ctx, modrinth.SearchOptions{ProjectType: projectType, Query: query, Loader: loader, GameVersion: mcVersion, Limit: 25})
 	if err != nil {
-		return []SearchModResult{}
+		return nil, err
 	}
 	var results []SearchModResult
 	for _, hit := range mrResp.Hits {
-		isInstalled := false
-		lowerSlug := strings.ToLower(hit.Slug)
-		for k := range installed {
-			if strings.Contains(k, lowerSlug) {
-				isInstalled = true
-				break
-			}
-		}
-
 		results = append(results, SearchModResult{
 			ID:          hit.ProjectID,
 			Slug:        hit.Slug,
@@ -380,23 +573,88 @@ func (m *ModOnlineManager) searchModrinth(ctx context.Context, token, ua, query,
 			Platform:    "modrinth",
 			ClientSide:  hit.ClientSide,
 			ServerSide:  hit.ServerSide,
-			Installed:   isInstalled,
+			Installed:   jarNameMatchesSlug(installed, hit.Slug),
 		})
 	}
 
-	return results
+	return results, nil
 }
 
-func (m *ModOnlineManager) searchCurseForge(ctx context.Context, apiKey, query, loader, mcVersion string, installed map[string]bool) []SearchModResult {
+// searchHangar queries the Hangar plugin indexer for the requested plugin
+// platform. It returns the provider error instead of an empty page so callers
+// can distinguish "no plugins matched" from "Hangar is down".
+func (m *ModOnlineManager) searchHangar(ctx context.Context, ua, query, platform, mcVersion string, installed map[string]bool) ([]SearchModResult, error) {
+	pluginResults, err := m.hangarIndexer(ua).SearchPlugins(ctx, query, mcVersion, platform, 25)
+	if err != nil {
+		if m.log != nil {
+			m.log.Warn("%s", indexers.ProviderFailureSummary("hangar", err))
+		}
+		return nil, err
+	}
+	results := make([]SearchModResult, 0, len(pluginResults))
+	for _, p := range pluginResults {
+		results = append(results, SearchModResult{
+			ID:          p.ID,
+			Slug:        p.Slug,
+			Title:       p.Name,
+			Description: p.Summary,
+			IconURL:     p.IconURL,
+			Author:      p.Author,
+			Downloads:   p.DownloadCount,
+			Categories:  p.Platforms,
+			Platform:    p.Indexer,
+			Installed:   jarNameMatchesSlug(installed, p.Slug),
+		})
+	}
+	return results, nil
+}
+
+// hangarIndexer builds the Hangar plugin indexer on the manager's provider
+// client so the opt-in egress proxy, redirect policy, configured User-Agent
+// and transport cover both the default and custom-base Hangar paths. An
+// explicit base URL (self-hosted proxies, tests) still wins.
+func (m *ModOnlineManager) hangarIndexer(ua string) indexers.PluginIndexer {
+	return hangar.NewClientWithOptions(nil, hangar.Options{BaseURL: m.hangarBaseURL, UserAgent: ua, HTTPClient: m.httpClient})
+}
+
+// jarNameMatchesSlug reports whether any installed jar name contains the
+// project slug — the loose installed-state heuristic the browse UI has always
+// used (a slug rarely appears inside an unrelated jar name).
+func jarNameMatchesSlug(installed map[string]bool, slug string) bool {
+	lowerSlug := strings.ToLower(slug)
+	for k := range installed {
+		if strings.Contains(k, lowerSlug) {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *ModOnlineManager) searchCurseForge(ctx context.Context, apiKey, query, loader, mcVersion string, installed map[string]bool) ([]SearchModResult, error) {
 	provider := m.curseForgeClient(apiKey)
 	options := fuego.SearchOptions{ClassID: 6, Query: query, GameVersion: mcVersion, ModLoader: curseForgeLoader(loader), PageSize: 25}
 	response, err := provider.Search(ctx, options)
-	if (err != nil || len(response.Data) == 0) && mcVersion != "" && ctx.Err() == nil {
+	if err != nil {
+		if mcVersion == "" || ctx.Err() != nil {
+			return nil, err
+		}
+		// The required version-filtered request failed. The unfiltered retry
+		// is a fallback for that failure, so it must also fail before the
+		// browse reports a provider outage.
 		options.GameVersion = ""
 		response, err = provider.Search(ctx, options)
-	}
-	if err != nil {
-		return []SearchModResult{}
+		if err != nil {
+			return nil, err
+		}
+	} else if len(response.Data) == 0 && mcVersion != "" && ctx.Err() == nil {
+		// The filtered request succeeded with no matches. The unfiltered
+		// retry only widens the page; if it fails, keep the valid empty
+		// success instead of turning the optional retry into an outage.
+		options.GameVersion = ""
+		retryResponse, retryErr := provider.Search(ctx, options)
+		if retryErr == nil {
+			response = retryResponse
+		}
 	}
 
 	var results []SearchModResult
@@ -410,15 +668,6 @@ func (m *ModOnlineManager) searchCurseForge(ctx context.Context, apiKey, query, 
 			cats = append(cats, c.Name)
 		}
 
-		isInstalled := false
-		lowerSlug := strings.ToLower(mod.Slug)
-		for k := range installed {
-			if strings.Contains(k, lowerSlug) {
-				isInstalled = true
-				break
-			}
-		}
-
 		results = append(results, SearchModResult{
 			ID:          fmt.Sprintf("%d", mod.ID),
 			Slug:        mod.Slug,
@@ -429,11 +678,11 @@ func (m *ModOnlineManager) searchCurseForge(ctx context.Context, apiKey, query, 
 			Downloads:   int64(mod.DownloadCount),
 			Categories:  cats,
 			Platform:    "curseforge",
-			Installed:   isInstalled,
+			Installed:   jarNameMatchesSlug(installed, mod.Slug),
 		})
 	}
 
-	return results
+	return results, nil
 }
 
 func (m *ModOnlineManager) handleVersions(w http.ResponseWriter, r *http.Request, server *storage.Server, slug string) {
@@ -456,7 +705,8 @@ func (m *ModOnlineManager) handleVersions(w http.ResponseWriter, r *http.Request
 // resolution, file/dependency mapping and provider error mapping are identical
 // for the legacy JSON adapter and the generated ModBrowseService.
 func (m *ModOnlineManager) Versions(ctx context.Context, server *storage.Server, slug string, p ModVersionParams) ([]ModVersionItem, *ModBrowseError) {
-	platform := strings.ToLower(p.Platform)
+	platform := strings.ToLower(strings.TrimSpace(p.Platform))
+	explicitProvider := platform == "hangar" || platform == "modrinth" || platform == "curseforge"
 	if platform == "" {
 		platform = "modrinth"
 	}
@@ -493,6 +743,25 @@ func (m *ModOnlineManager) Versions(ctx context.Context, server *storage.Server,
 		}
 		if globalSettings.ModrinthUserAgent != nil && *globalSettings.ModrinthUserAgent != "" {
 			ua = *globalSettings.ModrinthUserAgent
+		}
+	}
+
+	// Plugin searches merge Hangar and Modrinth, so a slug may belong to
+	// either index. The plugin-native index is tried first only when the
+	// caller did not select a provider. An explicit provider pins the lookup
+	// and reports its own misses instead of falling back to the other index.
+	if explicitProvider {
+		switch platform {
+		case "hangar":
+			return m.hangarVersions(ctx, ua, slug, loader, mcVersion)
+		case "modrinth":
+			return m.modrinthVersions(ctx, token, ua, slug, loader, mcVersion)
+		}
+	}
+	if pluginLoader(loader) {
+		versions, browseErr := m.hangarVersions(ctx, ua, slug, loader, mcVersion)
+		if browseErr == nil && len(versions) > 0 {
+			return versions, nil
 		}
 	}
 	return m.modrinthVersions(ctx, token, ua, slug, loader, mcVersion)
@@ -569,6 +838,44 @@ func (m *ModOnlineManager) modrinthVersions(ctx context.Context, token, ua, slug
 
 	m.enrichModrinthDependencyTitles(ctx, token, ua, versions)
 
+	return versions, nil
+}
+
+// hangarVersions resolves a plugin's versions through the Hangar plugin index
+// and maps them onto the browse version items. An empty author is fine: the
+// client resolves the project namespace from the slug.
+func (m *ModOnlineManager) hangarVersions(ctx context.Context, ua, slug, platform, mcVersion string) ([]ModVersionItem, *ModBrowseError) {
+	pluginVersions, err := m.hangarIndexer(ua).PluginVersions(ctx, "", slug, mcVersion, platform)
+	if err != nil {
+		var providerErr *indexers.IndexerError
+		if errors.As(err, &providerErr) && providerErr.StatusCode != 0 {
+			return nil, &ModBrowseError{Status: providerErr.StatusCode, Message: fmt.Sprintf("hangar returned %d", providerErr.StatusCode)}
+		} else if errors.As(err, &providerErr) && providerErr.Kind == indexers.ErrDecode {
+			return nil, &ModBrowseError{Status: http.StatusInternalServerError, Message: "failed to parse versions"}
+		}
+		return nil, &ModBrowseError{Status: http.StatusBadGateway, Message: fmt.Sprintf("failed to fetch versions: %v", err)}
+	}
+	versions := make([]ModVersionItem, 0, len(pluginVersions))
+	for _, v := range pluginVersions {
+		deps := make([]ModDependencyItem, 0, len(v.Dependencies))
+		for _, d := range v.Dependencies {
+			deps = append(deps, ModDependencyItem{
+				ProjectID:      d.ProjectID,
+				DependencyType: d.DependencyType,
+				Title:          d.Name,
+			})
+		}
+		versions = append(versions, ModVersionItem{
+			ID:            v.ID,
+			VersionNumber: v.VersionNumber,
+			Name:          v.VersionNumber,
+			VersionType:   v.VersionType,
+			FileName:      v.FileName,
+			DownloadURL:   v.DownloadURL,
+			FileSize:      v.Size,
+			Dependencies:  deps,
+		})
+	}
 	return versions, nil
 }
 
@@ -817,6 +1124,10 @@ func (m *ModOnlineManager) Install(ctx context.Context, server *storage.Server, 
 	if modsDir == "" {
 		return InstallModsResponse{}, &ModBrowseError{Status: http.StatusBadRequest, Message: "server does not support mods"}
 	}
+	// modsDirectory resolves through minecraft.GetModsPath, so Paper-family
+	// loaders already land on <dataRoot>/plugins: the same handler serves
+	// mods and plugins by loader, and the filename/size checks below apply
+	// unchanged to plugin jars.
 
 	if err := os.MkdirAll(modsDir, 0755); err != nil {
 		return InstallModsResponse{}, &ModBrowseError{Status: http.StatusInternalServerError, Message: fmt.Sprintf("failed to create mods directory: %v", err)}

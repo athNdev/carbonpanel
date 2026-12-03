@@ -215,15 +215,16 @@ func DownloadAllowsPrivate(indexerURL string) bool {
 	return false
 }
 
-// providerDownloadHosts is the fixed set of known public provider download
-// hosts. It is returned as a fresh slice so no production code can mutate a
-// package-level allowlist at runtime. A trusted indexer origin is added by the
-// caller when it is self-hosted or otherwise not in this fixed set.
+// providerDownloadHosts is the fixed set of known public provider API and
+// download hosts. It is returned as a fresh slice so no production code can
+// mutate a package-level allowlist at runtime. A trusted indexer origin is added
+// by the caller when it is self-hosted or otherwise not in this fixed set.
 func ProviderDownloadHosts(indexerURL string) []string {
 	hosts := []string{
 		"api.modrinth.com", "cdn.modrinth.com", "modrinth.com",
-		"api.curseforge.com", "edge.forgecdn.net", "mediafile.forgecdn.net",
+		"api.curseforge.com", "api.curse.tools", "edge.forgecdn.net", "mediafile.forgecdn.net",
 		"www.curseforge.com", "curseforge.com",
+		"hangar.papermc.io", "hangarcdn.papermc.io",
 	}
 	if parsed, err := url.Parse(indexerURL); err == nil && parsed.Hostname() != "" {
 		host := strings.ToLower(strings.Trim(parsed.Hostname(), "."))

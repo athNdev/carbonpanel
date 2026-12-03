@@ -65,7 +65,7 @@ CARDS = {
     "og-design-system": {
         "eyebrow": "DESIGN SYSTEM",
         "title": ["Carbon", "Design System"],
-        "subtitle": ["Foundations, components and patterns shared", "by Carbon Panel and Carbon Cloud."],
+        "subtitle": ["Foundations, components and patterns for", "the self-hosted Carbon Panel."],
         "url": "carbonpanel.dev/design-system/",
     },
     "github-social-preview": {

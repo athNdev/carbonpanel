@@ -20,11 +20,11 @@ wrapper; see [Homepage UI fragments](../decisions/homepage-fragments.md).
 
 # Shared design system
 
-Use [the shared guide](../../docs/design-system/README.md) and canonical CSS
-tokens for new UI. Cloud carries a content-pinned snapshot; changes need review
-and verification in both products. The standalone design-system homepage lives
-in docs/design-system and is not a Panel application route. Literal colors in older views remain migration debt, so a token
-change alone does not establish application-wide propagation.
+Use [the design-system guide](../../docs/design-system/README.md) and canonical
+CSS tokens for new UI. The standalone design-system homepage lives in
+docs/design-system and is not a Panel application route. Literal colors in
+older views remain migration debt, so a token change alone does not establish
+application-wide propagation.
 - Panel defaults to System, resolving live OS changes to Light or Dark. The
   root layout hydrates the preference owner on every route. It synchronizes the
   dark class with the resolved `data-carbon-theme` for tokens, editors and toasts.
@@ -43,8 +43,7 @@ change alone does not establish application-wide propagation.
   new-debt ratchet in that test one surface at a time; a listed file must have
   zero six-digit hex. Purposeful status colors become semantic tokens
   (`--destructive-text`, `--success-text`, `--accent-text`), not raw hex. The
-  ratchet is not a whole-panel claim, and Cloud's content-pinned token snapshot
-  is not edited by a Panel token migration.
+  ratchet is not a whole-panel claim.
 
 Native text-entry controls and select triggers share the panel field rule in `app.css` and the theme's `--field-*` tokens. Invalid fields keep their error edge on focus. Read-only fields have a dashed edge.
 
@@ -52,5 +51,9 @@ Server Configuration and global Server Defaults share the category/search editor
 
 The root Sonner wrapper gives notifications one bottom-right stack with
 theme tokens, status icons, safe-area insets, and a keyboard-reachable dismiss control.
+
+A control whose label a breakpoint hides keeps `aria-label` and a matching
+`title`; a name CSS truncates keeps its full DOM text and exposes it through
+`title`.
 
 See [ADR 0009](../../docs/adr/0009-shared-design-system.md).

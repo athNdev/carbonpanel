@@ -29,6 +29,12 @@ const (
 	nativeLevelLimit           = 1 << 20
 	nativeInventoryProbeLimit  = 12
 	nativeInventoryProbeWindow = 250 * time.Millisecond
+	// regionModifiedHeader carries the region file's opaque freshness
+	// validator (size + modification time). The proxy strips standard
+	// validators from renderer responses but this custom header passes
+	// through the panel-owned native path, and live clients echo it back in
+	// If-None-Match to skip re-rendering unchanged tiles.
+	regionModifiedHeader = "X-CarbonPanel-Region-Modified"
 )
 
 var (
@@ -72,6 +78,10 @@ type nativeManifest struct {
 	TileBlocks int          `json:"tileBlocks"`
 	Dimension  string       `json:"dimension"`
 	Spawn      *nativeSpawn `json:"spawn"`
+	// Dimensions lists the saved vanilla dimensions this world offers tiles
+	// for. It is additive JSON: clients that predate dimension support read
+	// the overworld prefix exactly as before.
+	Dimensions []string `json:"dimensions,omitempty"`
 }
 
 func (m *NativeMap) tryWork() bool {
@@ -134,7 +144,11 @@ func readNativeLevel(ctx context.Context, acc nodestorage.Accessor, level string
 		return nil, errNativeSourceAbsent
 	}
 	defer func() { _ = f.Close() }()
-	raw, err := io.ReadAll(io.LimitReader(f, nativeLevelLimit+1))
+	return decodeNativeLevel(ctx, f)
+}
+
+func decodeNativeLevel(ctx context.Context, reader io.Reader) (map[string]any, error) {
+	raw, err := io.ReadAll(io.LimitReader(reader, nativeLevelLimit+1))
 	if err != nil || len(raw) > nativeLevelLimit {
 		return nil, errNativeSourceAbsent
 	}
@@ -169,7 +183,7 @@ func makeNativeManifest(facts map[string]any) nativeManifest {
 
 // serveAsset runs only after the existing map session and server ACL checks.
 // The server's current binding, node generation and restore ID must match the lease.
-func (m *NativeMap) serveAsset(w http.ResponseWriter, r *http.Request, server *storage.Server, issued nativeScope, asset string) {
+func (m *NativeMap) serveAsset(w http.ResponseWriter, r *http.Request, server *storage.Server, issued nativeScope, asset string, renderer *Resolver) {
 	tileAsset, isTile := parseNativeTileAsset(asset)
 	if !isTile && asset != nativeManifestPath {
 		http.NotFound(w, r)
@@ -190,6 +204,16 @@ func (m *NativeMap) serveAsset(w http.ResponseWriter, r *http.Request, server *s
 	}
 	defer func() { <-m.slots }()
 
+	if tileAsset.dimension == worldterrain.End {
+		tile, err := m.renderEndTile(ctx, server, scope, renderer, tileAsset)
+		if err != nil {
+			writeNativeAssetError(w, err)
+			return
+		}
+		writeNativeTile(w, r, tile)
+		return
+	}
+
 	acc, err := m.storage.ForNode(ctx, scope.node, scope.dataRoot)
 	if err != nil {
 		http.Error(w, "saved terrain is unavailable", http.StatusServiceUnavailable)
@@ -204,7 +228,20 @@ func (m *NativeMap) serveAsset(w http.ResponseWriter, r *http.Request, server *s
 
 	if asset == nativeManifestPath {
 		manifest := makeNativeManifest(facts)
-		if !m.currentScopeMatches(ctx, scope) {
+		// Start from the shared dimension listing, then layer the qualified
+		// End on top: the native End renderer is offered only for a Java
+		// 1.21.9 vanilla save whose End the confined source can pin. Any
+		// other End is withheld rather than offered by the generic listing.
+		manifest.Dimensions = withoutDimension(availableDimensions(acc, scope.level), worldterrain.End.ID)
+		if scope.loader == storage.ModLoaderVanilla && qualifiesNativeEnd(facts) {
+			dimensions, err := m.endDimensions(ctx, server, scope, renderer)
+			if err != nil {
+				writeNativeAssetError(w, err)
+				return
+			}
+			manifest.Dimensions = mergeDimensionIDs(manifest.Dimensions, dimensions)
+		}
+		if m.currentNativeServer(ctx, scope) == nil {
 			http.Error(w, "world changed; reopen the map", http.StatusConflict)
 			return
 		}
@@ -216,20 +253,42 @@ func (m *NativeMap) serveAsset(w http.ResponseWriter, r *http.Request, server *s
 		return
 	}
 
-	tile, err := worldterrain.RenderOverworldTile(ctx, acc, scope.level, worldterrain.TileCoord{X: tileAsset.x, Z: tileAsset.z})
+	// A live client revalidates a fully rendered tile by echoing the region
+	// file's freshness validator. When the region was not rewritten since the
+	// render, answer 304 before spending any render budget: the client keeps
+	// its current image and re-asks on the next TTL.
+	if validator := r.Header.Get("If-None-Match"); validator != "" {
+		if current := regionFreshness(acc, tileAsset.dimension.RegionPath(scope.level, worldterrain.TileCoord{X: tileAsset.x, Z: tileAsset.z})); current != "" && current == validator {
+			if m.currentNativeServer(ctx, scope) == nil {
+				http.Error(w, "world changed; reopen the map", http.StatusConflict)
+				return
+			}
+			w.Header().Set(regionModifiedHeader, current)
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+	}
+	tile, err := worldterrain.RenderDimensionTile(ctx, acc, scope.level, tileAsset.dimension, worldterrain.TileCoord{X: tileAsset.x, Z: tileAsset.z})
 	if err != nil {
 		writeNativeAssetError(w, err)
 		return
 	}
-	if !m.currentScopeMatches(ctx, scope) {
-		http.Error(w, "world changed; reopen the map", http.StatusConflict)
+	if m.currentNativeServer(ctx, scope) == nil {
+		writeNativeAssetError(w, errNativeWorldMismatch)
 		return
 	}
+	writeNativeTile(w, r, tile)
+}
+
+func writeNativeTile(w http.ResponseWriter, r *http.Request, tile worldterrain.Tile) {
 	w.Header().Set("Content-Type", "image/png")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Content-Length", strconv.Itoa(len(tile.PNG)))
 	w.Header().Set("X-CarbonPanel-Rendered-Chunks", strconv.Itoa(tile.RenderedChunks))
 	w.Header().Set("X-CarbonPanel-Provisional-Chunks", strconv.Itoa(tile.ProvisionalChunks))
+	if tile.RegionModified != "" {
+		w.Header().Set(regionModifiedHeader, tile.RegionModified)
+	}
 	if !tile.NewestSavedAt.IsZero() {
 		w.Header().Set("X-CarbonPanel-Tile-Saved-At", tile.NewestSavedAt.UTC().Format(time.RFC3339))
 	}
@@ -238,9 +297,68 @@ func (m *NativeMap) serveAsset(w http.ResponseWriter, r *http.Request, server *s
 	}
 }
 
+// regionFreshness returns the region file's freshness validator, or "" when
+// the storage cannot report one.
+func regionFreshness(acc nodestorage.Accessor, regionPath string) string {
+	info, err := acc.Stat(regionPath)
+	if err != nil {
+		return ""
+	}
+	return worldterrain.RegionFreshnessValidator(info)
+}
+
+// availableDimensions reports the vanilla dimension folders that hold a
+// region directory in the active level. The overworld is always listed
+// (readNativeLevel already validated it); the Nether and End appear only
+// when their saves exist. Bukkit-style sibling worlds and modded dimension
+// folders are not listed: their layout is loader-specific and out of scope.
+func availableDimensions(acc nodestorage.Accessor, level string) []string {
+	dimensions := make([]string, 0, 3)
+	for _, id := range worldterrain.Dimensions() {
+		dimension, ok := worldterrain.DimensionByID(id)
+		if !ok {
+			continue
+		}
+		if id != worldterrain.Overworld.ID {
+			if info, err := acc.Stat(path.Join(level, dimension.Folder)); err != nil || !info.IsDir() {
+				continue
+			}
+		}
+		dimensions = append(dimensions, id)
+	}
+	return dimensions
+}
+
+// withoutDimension returns ids without drop, preserving the listing order.
+func withoutDimension(ids []string, drop string) []string {
+	result := ids[:0]
+	for _, id := range ids {
+		if id != drop {
+			result = append(result, id)
+		}
+	}
+	return result
+}
+
+// mergeDimensionIDs appends extra ids that base does not already list. The
+// manifest keeps the shared listing order (overworld, nether, end).
+func mergeDimensionIDs(base, extra []string) []string {
+	seen := make(map[string]bool, len(base)+len(extra))
+	result := make([]string, 0, len(base)+len(extra))
+	for _, id := range append(append([]string{}, base...), extra...) {
+		if !seen[id] {
+			seen[id] = true
+			result = append(result, id)
+		}
+	}
+	return result
+}
+
 func writeNativeAssetError(w http.ResponseWriter, err error) {
 	status, message := http.StatusServiceUnavailable, "saved terrain is temporarily unavailable"
 	switch {
+	case errors.Is(err, errNativeWorldMismatch):
+		status, message = http.StatusConflict, "world changed or is temporarily unavailable; reopen the map"
 	case errors.Is(err, worldterrain.ErrTerrainMissing), errors.Is(err, worldterrain.ErrTileCoordinate):
 		status, message = http.StatusNotFound, "no saved terrain at these coordinates"
 	case errors.Is(err, worldterrain.ErrTerrainUnsupported):
@@ -252,11 +370,14 @@ func writeNativeAssetError(w http.ResponseWriter, err error) {
 	http.Error(w, message, status)
 }
 
-func (m *NativeMap) currentScopeMatches(ctx context.Context, scope nativeScope) bool {
+func (m *NativeMap) currentNativeServer(ctx context.Context, scope nativeScope) *storage.Server {
 	server, err := m.store.GetServer(ctx, scope.serverID)
 	if err != nil {
-		return false
+		return nil
 	}
 	current, err := resolveNativeScope(ctx, m.store, server, nil)
-	return err == nil && current == scope
+	if err != nil || current != scope || ctx.Err() != nil {
+		return nil
+	}
+	return server
 }

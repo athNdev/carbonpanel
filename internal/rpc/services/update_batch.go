@@ -14,6 +14,8 @@ import (
 
 	"connectrpc.com/connect"
 	storage "github.com/athNdev/carbon-panel/internal/db"
+	"github.com/athNdev/carbon-panel/internal/operation"
+	"github.com/athNdev/carbon-panel/internal/staging"
 	v1 "github.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1"
 	"gorm.io/gorm"
 )
@@ -47,24 +49,59 @@ func (s *ConfigService) GetUpdateBatch(ctx context.Context, req *connect.Request
 }
 
 // DiscardUpdateBatch drops one staged item, or the whole batch when no item is named.
+// The discard holds the per-server operation lease. Its journal row records the
+// target so a crash leaves a reconcilable batch: the rows are replaced before
+// any staged byte is deleted, and startup finishes the discard before releasing
+// the lock.
 func (s *ConfigService) DiscardUpdateBatch(ctx context.Context, req *connect.Request[v1.DiscardUpdateBatchRequest]) (*connect.Response[v1.DiscardUpdateBatchResponse], error) {
 	server, err := s.store.GetServer(ctx, req.Msg.GetServerId())
 	if err != nil {
 		return nil, connect.NewError(connect.CodeNotFound, errors.New("server not found"))
 	}
 	if req.Msg.GetItemId() == "" {
-		if err := s.discardWholeBatch(ctx, server); err != nil {
-			return nil, err
-		}
-		return connect.NewResponse(&v1.DiscardUpdateBatchResponse{}), nil
+		return s.discardOpenBatch(ctx, server)
 	}
-	if err := s.discardBatchItem(ctx, server, req.Msg.GetItemId()); err != nil {
+	if err := s.runDiscard(ctx, server, operation.DiscardItemPayload(req.Msg.GetItemId()), func() error {
+		if err := s.discardBatchItem(ctx, server, req.Msg.GetItemId()); err != nil {
+			return err
+		}
+		return s.closeBatchIfEmpty(ctx, server.ID)
+	}); err != nil {
 		return nil, err
 	}
-	if err := s.closeBatchIfEmpty(ctx, server.ID); err != nil {
+	return connect.NewResponse(&v1.DiscardUpdateBatchResponse{}), nil
+}
+
+func (s *ConfigService) discardOpenBatch(ctx context.Context, server *storage.Server) (*connect.Response[v1.DiscardUpdateBatchResponse], error) {
+	batch, err := s.store.OpenUpdateBatch(ctx, server.ID)
+	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
+	if batch == nil {
+		return connect.NewResponse(&v1.DiscardUpdateBatchResponse{}), nil
+	}
+	if err := s.runDiscard(ctx, server, operation.DiscardBatchPayload(batch.ID), func() error {
+		return s.discardWholeBatch(ctx, server, batch.ID)
+	}); err != nil {
+		return nil, err
+	}
 	return connect.NewResponse(&v1.DiscardUpdateBatchResponse{}), nil
+}
+
+// runDiscard journals one discard and maps its result to the RPC. The target is
+// recorded in the journal payload, not inferred later from the batch.
+func (s *ConfigService) runDiscard(ctx context.Context, server *storage.Server, payload string, discard func() error) error {
+	_, err := operation.RunJournaledOutcome(ctx, s.store, s.log, server, operation.KindDiscardBatch, "", payload, func(context.Context) (bool, error) {
+		return false, discard()
+	})
+	if err == nil {
+		return nil
+	}
+	var refusal *connect.Error
+	if errors.As(err, &refusal) {
+		return refusal
+	}
+	return connect.NewError(connect.CodeInternal, err)
 }
 
 func (s *ConfigService) batchItems(ctx context.Context, batchID string) ([]*v1.StagedUpdateItem, error) {
@@ -100,34 +137,33 @@ func (s *ConfigService) batchItems(ctx context.Context, batchID string) ([]*v1.S
 	return items, nil
 }
 
-func (s *ConfigService) discardWholeBatch(ctx context.Context, server *storage.Server) error {
-	batch, err := s.store.OpenUpdateBatch(ctx, server.ID)
-	if err != nil {
-		return connect.NewError(connect.CodeInternal, err)
+// discardWholeBatch replaces every staged row in the recorded batch and closes
+// it before removing any staged byte. A crash after the replacement leaves only
+// unreferenced bytes, which startup reconciliation removes.
+func (s *ConfigService) discardWholeBatch(ctx context.Context, server *storage.Server, batchID string) error {
+	if err := s.store.DiscardUpdateBatchState(ctx, batchID); err != nil {
+		return err
 	}
-	if batch == nil {
+	return s.removeDiscardedBatchBytes(ctx, server, batchID)
+}
+
+func (s *ConfigService) removeDiscardedBatchBytes(ctx context.Context, server *storage.Server, batchID string) error {
+	rows, err := s.store.ListDiscardedBatchContent(ctx, batchID)
+	if err != nil {
+		return err
+	}
+	if len(rows) == 0 {
 		return nil
 	}
-	content, err := s.store.ListBatchContent(ctx, batch.ID)
+	acc, err := serverAccessor(ctx, s.store, server, s.storageResolver)
 	if err != nil {
-		return connect.NewError(connect.CodeInternal, err)
+		return err
 	}
-	for i := range content {
-		if err := discardStagedContent(ctx, s.store, server, s.storageResolver, content[i].ID); err != nil {
-			return connect.NewError(connect.CodeInternal, err)
+	defer func() { _ = acc.Close() }()
+	for i := range rows {
+		if err := staging.RemoveStagedBytes(acc, rows[i].StagePath); err != nil {
+			return err
 		}
-	}
-	configs, err := s.store.ListBatchConfig(ctx, batch.ID)
-	if err != nil {
-		return connect.NewError(connect.CodeInternal, err)
-	}
-	for _, cfg := range configs {
-		if err := s.store.DiscardStagedConfigChange(ctx, cfg.ID); err != nil {
-			return connect.NewError(connect.CodeInternal, err)
-		}
-	}
-	if err := s.store.CloseUpdateBatch(ctx, batch.ID, storage.UpdateBatchDiscarded); err != nil {
-		return connect.NewError(connect.CodeInternal, err)
 	}
 	return nil
 }

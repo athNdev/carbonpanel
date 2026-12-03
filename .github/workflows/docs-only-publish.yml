@@ -377,6 +377,7 @@ jobs:
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: .website-build/site
+          include-hidden-files: true
           retention-days: 90
       - name: Upload the verified prior bytes for rollback
         id: upload_prior
@@ -385,6 +386,7 @@ jobs:
         with:
           name: github-pages-prior
           path: .website-build/prior-site
+          include-hidden-files: true
           retention-days: 90
 
   deploy:

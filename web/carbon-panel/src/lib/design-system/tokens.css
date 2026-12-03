@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0
- * Carbon design system source. Cloud consumes a content-pinned snapshot.
+ * Carbon design system source.
  * See docs/design-system/README.md before changing these contracts.
  */
 
@@ -178,6 +178,8 @@
 	--carbon-control-md: 2.5rem;
 	--carbon-control-lg: 3rem;
 	--carbon-control-xl: 4rem;
+	/* One logical gap between every direct button child: leading icon, spinner, label, trailing icon. */
+	--carbon-button-icon-gap: var(--carbon-space-2);
 	--carbon-font-sans:
 		'Inter Variable', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial,
 		sans-serif;

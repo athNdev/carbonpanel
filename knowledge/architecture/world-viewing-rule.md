@@ -4,7 +4,7 @@ title: "Map viewing — Rule"
 description: "WorldViewService observes worlds; it does not own them. A WorldRef"
 status: stable
 owners: [oss-runtime]
-code_refs: [proto/carbonpanel/v1/worldview.proto, internal/worldview, internal/bluemapdiscovery, internal/rpc/services/module_bluemap.go, web/carbon-panel/src/routes/worlds, web/carbon-panel/src/lib/components/worldview]
+code_refs: [proto/carbonpanel/v1/worldview.proto, internal/worldview, internal/bluemapdiscovery, internal/rpc/services/module_bluemap.go, web/carbon-panel/src/lib/components/worldview, web/carbon-panel/src/routes/worlds]
 sources:
   - title: Parent concept
     resource: world-viewing.md
@@ -31,30 +31,30 @@ maps and retries temporary failures while the scope remains authorized. Read
 denials and scope changes clear the current map session. Renderer changes
 acquire a matching session before mounting the replacement map.
 
-The native viewport reads saved Overworld terrain through a scoped session.
-Renderer readiness does not imply live players. The native map also offers
-managed BlueMap setup with the existing authorization and consent checks.
-Format checks and tiles share bounded workers. Deferred inventory checks keep
-world links visible. Active lifecycle operations temporarily refuse reads.
-The viewport bounds tile requests and aborts work outside the current view or
-session. It identifies empty and partial saves. Shared links carry coordinates
-and require the recipient’s scoped read permission. The readonly map shows
-non-sensitive markers, waypoints and points of interest from scoped
-ListMapOverlays results. The marker list centers offscreen points.
+The native viewport reads saved terrain through a scoped session for the
+dimensions the manifest lists. A dimension change keeps the camera and swaps
+terrain; shared and copied links carry the selected dimension. The `/worlds`
+list and `/worlds/[server]/[world]` routes stay the page-level entry points;
+the server dialog complements them. Renderer readiness does not imply live players. The
+native map also offers managed BlueMap setup with the existing authorization
+and consent checks. Format checks and tiles share bounded workers. Deferred
+inventory checks keep world links visible. Active lifecycle operations
+temporarily refuse reads. The viewport bounds tile requests and aborts work
+outside the current session, dimension or viewport. It identifies empty and
+partial saves. Shared links carry coordinates and require the recipient’s
+scoped read permission. The readonly map shows non-sensitive markers,
+waypoints and points of interest for the selected dimension from scoped
+ListMapOverlays results. The marker list centers offscreen points. A link
+whose dimension is not served falls back to the served spawn and is applied
+once when a refreshed manifest starts serving it; manual navigation keeps the
+camera. A spent link is never replayed: a manifest that stops and later
+resumes serving its dimension keeps the served-spawn fallback instead of
+moving back to the link, and only clearing the URL link releases it for a
+fresh visit. Administrative teleport runs in the selected dimension, so a
+shared End or Nether link never teleports in the player’s current dimension.
 
 Renderer traffic stays same-origin with short-lived keys and an AuthStore session
 cookie renewed before each map session. Each asset read rechecks the server’s
 map-read permission. Renderer endpoints stay private. Endpoint and renderer
 failures have distinct states. Authorized commands remain available on saved
 terrain or when the renderer is unavailable.
-
-Managed BlueMap install and private discovery share one node eligibility
-check. It accepts legacy controller aliases and enabled registered nodes
-marked local in persisted state. Discovery uses the controller Docker client,
-checks the server's current node assignment and opens only its confined storage.
-Managed startup holds the server transition through its bounded Docker call
-and terminal state write. Manual Start, Restart, Recreate and managed updates
-share that lease and recheck node eligibility. Async recreation keeps the lease.
-Only the guarded installer sets the persisted managed marker. Module metadata
-updates preserve that decision. A canceled post-create write records the known
-container ID and stopped state so a later Start can reuse it.

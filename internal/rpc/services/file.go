@@ -421,6 +421,9 @@ func (s *FileService) beginServerDataWrite(serverID string) (func(), error) {
 	case errors.Is(err, module.ErrModuleArchiveExport):
 		return nil, connect.NewError(connect.CodeFailedPrecondition,
 			errors.New("a server archive export is in progress; retry after it finishes"))
+	case errors.Is(err, module.ErrStagedPublication):
+		return nil, connect.NewError(connect.CodeFailedPrecondition,
+			errors.New("a staged update is applying to this server; retry after it finishes"))
 	default:
 		return nil, connect.NewError(connect.CodeAborted, err)
 	}
