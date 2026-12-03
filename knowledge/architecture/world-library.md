@@ -16,6 +16,10 @@ The library also displays running server worlds as read-only references. A
 server-scoped `ListBindings` supplies the configured level. Only a binding for
 that exact server and level identifies its revision. Listing creates no library
 entry and leaves the save and its bindings untouched.
+A running-world **View map** action opens the existing World View viewer in a
+modal on the library route, using a server-local reference for the exact server
+and level rather than treating the bound revision as the live map target.
+Closing the modal unmounts the viewer so its status polling stops.
 An explicit fleet read denial hides cached running worlds and stops their
 binding reads until a successful fleet response confirms access again.
 
