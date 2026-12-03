@@ -58,8 +58,17 @@ const {
 } = await import('$lib/proto/carbonpanel/v1/worldview_pb');
 const { rpcClient } = await import('$lib/api/rpc-client');
 const { authStore } = await import('$lib/stores/auth');
+const { get } = await import('svelte/store');
 const { encodeWorldKey } = await import('$lib/features/worldview/world-ref');
 const { default: Workspace } = await import('./WorldViewWorkspace.svelte');
+
+// Bun shares the module registry across test files, so the RPC clients and
+// stores this file replaces must be restored for whichever file runs next.
+// Capture them before any fixture mutates the shared singletons.
+const originalAuthClient = (rpcClient as unknown as Record<string, unknown>).auth;
+const originalWorldViewClient = (rpcClient as unknown as Record<string, unknown>).worldView;
+const originalAuthState = get(authStore);
+const originalPageUrl = pageState.url;
 
 const worldRef = create(WorldRefSchema, {
 	kind: WorldRef_Kind.SERVER_LOCAL,
@@ -132,7 +141,13 @@ const overlays = [
 		permissions: [{ resource: 'world_view', action: 'read', objectId: 'native-server' }]
 	})
 };
-await authStore.checkAuthStatus();
+try {
+	await authStore.checkAuthStatus();
+} finally {
+	// A later-discovered test captures `rpcClient.auth` at module evaluation and
+	// binds its methods, so the two-method stub must not outlive this module.
+	(rpcClient as unknown as Record<string, unknown>).auth = originalAuthClient;
+}
 
 const markerReads: string[] = [];
 (rpcClient as unknown as Record<string, unknown>).worldView = {
@@ -185,6 +200,9 @@ for (const [name, value] of [
 }
 
 after(() => {
+	(rpcClient as unknown as Record<string, unknown>).worldView = originalWorldViewClient;
+	authStore.restoreState(originalAuthState);
+	pageState.url = originalPageUrl;
 	globalThis.fetch = originalFetch;
 	for (const [name, descriptor] of layout) {
 		if (descriptor) Object.defineProperty(HTMLElement.prototype, name, descriptor);
