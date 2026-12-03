@@ -417,7 +417,10 @@
 <style>
 	:global(.schedule-focus-anchor) {
 		position: fixed;
-		top: 0.5rem;
+		/* Clear the 48px fixed app header. The focus outline is 2px wide with a
+		   2px offset, so the box starts 8px below the header to keep the whole
+		   ring visible at both viewport widths. */
+		top: 3.5rem;
 		left: 0.5rem;
 		z-index: 60;
 		width: 1px;

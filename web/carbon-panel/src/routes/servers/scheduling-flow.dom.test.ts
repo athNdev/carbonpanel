@@ -147,6 +147,10 @@ function assertVisibleFocus(anchor: 'bar' | 'overview') {
 	assert.notEqual(style.visibility, 'hidden', 'the focus target is not hidden');
 	assert.equal(style.position, 'fixed', 'the focused target stays out of flow and cannot reflow');
 	assert.equal(style.pointerEvents, 'none', 'the focus anchor cannot swallow a following click');
+	assert.ok(
+		parseFloat(style.top) >= 48,
+		`the focus target clears the fixed 48px header (top ${style.top})`
+	);
 	assert.notEqual(style.clipPath, 'inset(50%)', 'the focused target is not visually clipped');
 	assert.equal(style.outlineStyle, 'solid', 'the target draws a real focus ring');
 	assert.equal(style.outlineWidth, '2px', 'the focus ring is 2px');

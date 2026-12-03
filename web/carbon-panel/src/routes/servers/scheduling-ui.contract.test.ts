@@ -54,6 +54,41 @@ test('narrow layouts stack the dialog and Overview without horizontal overflow',
 	assert.match(overview, /overflow-wrap: anywhere/);
 });
 
+test('focus anchors sit below the fixed 48px header with a visible 2px ring', () => {
+	for (const [name, source] of [
+		['overview', overview],
+		['bar', bar]
+	] as const) {
+		const idle = /:global\(\.schedule-focus-anchor\)\s*\{([^}]*)\}/.exec(source)?.[1] ?? '';
+		const focused =
+			/:global\(\.schedule-focus-anchor:focus\),\s*:global\(\.schedule-focus-anchor:focus-visible\)\s*\{([^}]*)\}/.exec(
+				source
+			)?.[1] ?? '';
+		assert.match(idle, /position:\s*fixed/, `${name} anchor stays out of flow`);
+		assert.match(idle, /top:\s*3\.5rem/, `${name} anchor clears the 48px header`);
+		assert.match(idle, /pointer-events:\s*none/, `${name} anchor cannot intercept clicks`);
+		assert.match(focused, /clip-path:\s*none/, `${name} focused anchor is not clipped`);
+		assert.match(focused, /outline:\s*2px solid/, `${name} focused anchor draws a 2px ring`);
+	}
+});
+
+test('Overview reserves dynamic scroll room for the floating bar', () => {
+	assert.match(overview, /class="scheduled-bar-clearance"/);
+	assert.match(overview, /<\/CarbonTile>[\s\S]*?class="scheduled-bar-clearance"/);
+	const idle = /\.scheduled-bar-clearance\s*\{([^}]*)\}/.exec(overview)?.[1] ?? '';
+	const visible =
+		/:global\(html\[data-carbon-floating-bar-visible\] \.scheduled-bar-clearance\)\s*\{([^}]*)\}/.exec(
+			overview
+		)?.[1] ?? '';
+	assert.match(idle, /display:\s*none/, 'the spacer collapses while the bar is absent');
+	assert.match(visible, /display:\s*block/, 'the spacer appears while the bar is mounted');
+	assert.match(
+		visible,
+		/height:\s*calc\(var\(--carbon-floating-bar-clearance, 5rem\) \+ 1rem\)/,
+		'the spacer tracks the measured bar height plus a gap'
+	);
+});
+
 test('configuration has no inline staged batch or scheduling entry, and Overview owns review actions', () => {
 	assert.doesNotMatch(configuration, /<UpdateBatch/);
 	assert.doesNotMatch(configuration, /Apply window/);

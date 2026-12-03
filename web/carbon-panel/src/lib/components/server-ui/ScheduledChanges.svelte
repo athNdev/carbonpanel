@@ -318,6 +318,13 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		</div>
 	</CarbonTile>
 
+	<!-- Reserve scroll room for the fixed floating save/undo bar. Without it
+	     the bar's full-width mobile hit area covers the last action row, and a
+	     pointer click on "Add unsaved changes" hits the bar instead. The bar
+	     publishes its occupied height; the fallback only matters before the
+	     measurement lands. -->
+	<div class="scheduled-bar-clearance" aria-hidden="true"></div>
+
 	<CarbonConfirm
 		bind:open={deleteOpen}
 		title={deleteTarget ? 'Delete scheduled change?' : 'Delete the scheduled batch?'}
@@ -448,9 +455,19 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		font-size: 0.8125rem;
 		overflow-wrap: anywhere;
 	}
+	.scheduled-bar-clearance {
+		display: none;
+	}
+	:global(html[data-carbon-floating-bar-visible] .scheduled-bar-clearance) {
+		display: block;
+		height: calc(var(--carbon-floating-bar-clearance, 5rem) + 1rem);
+	}
 	:global(.schedule-focus-anchor) {
 		position: fixed;
-		top: 0.5rem;
+		/* Clear the 48px fixed app header. The focus outline is 2px wide with a
+		   2px offset, so the box starts 8px below the header to keep the whole
+		   ring visible at both viewport widths. */
+		top: 3.5rem;
 		left: 0.5rem;
 		z-index: 60;
 		width: 1px;
