@@ -101,6 +101,116 @@ function batch(window: number, applyAtUnix: bigint, idleMinutes = 0) {
 	return { open: true, window, applyAtUnix, idleMinutes, items: [] };
 }
 
+// A representative settings group: editable text/checkbox/number, a managed
+// (system) field, a password field and an override-able default field.
+function richConfig(values: { motd?: string; pvp?: string; maxPlayers?: string } = {}) {
+	return [
+		create(ConfigCategorySchema, {
+			name: 'Gameplay',
+			properties: [
+				create(ConfigPropertySchema, {
+					key: 'motd',
+					label: 'MOTD',
+					value: values.motd ?? 'hello',
+					type: 'text',
+					required: false,
+					system: false,
+					ephemeral: false,
+					envVar: 'MOTD',
+					options: [],
+					defaultValue: 'A Minecraft Server'
+				}),
+				create(ConfigPropertySchema, {
+					key: 'pvp',
+					label: 'PvP',
+					value: values.pvp ?? 'true',
+					type: 'checkbox',
+					required: false,
+					system: false,
+					ephemeral: false,
+					envVar: 'PVP',
+					options: []
+				}),
+				create(ConfigPropertySchema, {
+					key: 'maxPlayers',
+					label: 'Max players',
+					value: values.maxPlayers ?? '20',
+					type: 'number',
+					required: false,
+					system: false,
+					ephemeral: false,
+					envVar: 'MAX_PLAYERS',
+					options: []
+				}),
+				create(ConfigPropertySchema, {
+					key: 'seed',
+					label: 'World seed',
+					value: 'fixed',
+					type: 'text',
+					required: false,
+					system: true,
+					ephemeral: false,
+					envVar: 'SEED',
+					options: []
+				}),
+				create(ConfigPropertySchema, {
+					key: 'rconPassword',
+					label: 'RCON password',
+					value: 'hunter2',
+					type: 'password',
+					required: false,
+					system: false,
+					ephemeral: false,
+					envVar: 'RCON_PASSWORD',
+					options: [],
+					defaultValue: 'generate-one'
+				}),
+				create(ConfigPropertySchema, {
+					key: 'resourcePack',
+					label: 'Resource pack',
+					value: 'pack.zip',
+					type: 'text',
+					required: false,
+					system: false,
+					ephemeral: false,
+					envVar: 'RESOURCE_PACK',
+					options: [],
+					defaultValue: 'vanilla'
+				}),
+				create(ConfigPropertySchema, {
+					key: 'levelName',
+					label: 'Level name',
+					value: '',
+					type: 'text',
+					required: false,
+					system: false,
+					ephemeral: false,
+					envVar: 'LEVEL_NAME',
+					options: [],
+					defaultValue: 'world'
+				})
+			]
+		})
+	];
+}
+
+function control(target: HTMLElement, key: string): HTMLInputElement {
+	const input = target.querySelector(`input[id$="-${key}"]`) as HTMLInputElement | null;
+	assert.ok(input, `the ${key} control renders`);
+	return input;
+}
+
+function button(target: HTMLElement, text: string): HTMLButtonElement | undefined {
+	return Array.from(target.querySelectorAll('button')).find(
+		(button) => button.textContent?.trim() === text
+	) as HTMLButtonElement | undefined;
+}
+
+function type(input: HTMLInputElement, value: string) {
+	input.value = value;
+	input.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true }));
+}
+
 function closedBatch() {
 	return {
 		open: false,
@@ -592,6 +702,224 @@ test('a closed batch read clears the window an earlier read reported', async () 
 		for (const call of calls) call.resolve(closedBatch());
 		await flush(0);
 		ui.$destroy();
+		target.remove();
+	}
+});
+
+test('migrated Carbon controls keep row labels, names and native field semantics', async () => {
+	const configClient = {
+		getServerConfig: async () => ({ categories: richConfig() }),
+		getUpdateBatch: async () => closedBatch(),
+		updateServerConfig: async () => ({ categories: richConfig() })
+	};
+	(rpcClient as unknown as { config: typeof configClient }).config = configClient;
+
+	const target = document.createElement('div');
+	document.body.appendChild(target);
+	const instance = mount(ServerConfiguration, { target, props: { server } });
+
+	try {
+		await flush();
+
+		const motd = control(target, 'motd');
+		assert.equal(motd.type, 'text');
+		assert.equal(motd.value, 'hello');
+		assert.equal(motd.disabled, false);
+		const motdLabel = target.querySelector(`label[for="${motd.id}"]`);
+		assert.ok(motdLabel, 'the row label targets the Carbon text input');
+		assert.equal(motdLabel.textContent?.trim(), 'MOTD');
+
+		const pvp = control(target, 'pvp');
+		assert.equal(pvp.type, 'checkbox', 'the switch is a Carbon-native checkbox');
+		assert.equal(pvp.checked, true);
+		assert.equal(
+			target.querySelector(`[id="${pvp.getAttribute('aria-labelledby')}"]`)?.textContent?.trim(),
+			'PvP',
+			'the checkbox keeps the row label as its accessible name'
+		);
+
+		const maxPlayers = control(target, 'maxPlayers');
+		assert.equal(maxPlayers.type, 'number');
+		assert.equal(maxPlayers.value, '20');
+
+		const password = control(target, 'rconPassword');
+		assert.equal(password.type, 'password');
+		assert.equal(password.value, 'hunter2');
+		assert.equal(password.placeholder, '', 'password values never leak into a placeholder');
+
+		const seed = control(target, 'seed');
+		assert.equal(seed.disabled, true, 'managed fields stay read-only');
+		assert.equal(
+			target.querySelector('button[aria-label="Override World seed"]'),
+			null,
+			'managed fields cannot be overridden'
+		);
+
+		const levelName = control(target, 'levelName');
+		assert.equal(levelName.disabled, true, 'an unset optional field starts on its default');
+		assert.equal(levelName.value, 'world');
+		assert.equal(button(target, 'Apply now')?.disabled, true, 'an untouched form cannot be saved');
+	} finally {
+		unmount(instance);
+		target.remove();
+	}
+});
+
+test('edited values, checkbox toggles and numeric text reach the save payload', async () => {
+	const requests: Array<{ serverId: string; updates: Record<string, string> }> = [];
+	const configClient = {
+		getServerConfig: async () => ({ categories: richConfig() }),
+		getUpdateBatch: async () => closedBatch(),
+		updateServerConfig: async (request: { serverId: string; updates: Record<string, string> }) => {
+			requests.push(request);
+			return { categories: richConfig({ motd: 'edited', pvp: 'false', maxPlayers: '30' }) };
+		}
+	};
+	(rpcClient as unknown as { config: typeof configClient }).config = configClient;
+
+	const target = document.createElement('div');
+	document.body.appendChild(target);
+	const instance = mount(ServerConfiguration, { target, props: { server } });
+
+	try {
+		await flush();
+
+		type(control(target, 'motd'), 'edited');
+		const pvp = control(target, 'pvp');
+		pvp.checked = false;
+		pvp.dispatchEvent(new Event('change', { bubbles: true }));
+		type(control(target, 'maxPlayers'), '30');
+		await flush(10);
+
+		const applyNow = button(target, 'Apply now');
+		assert.ok(applyNow, 'the save action is available');
+		assert.equal(applyNow.disabled, false, 'an edited form can be saved');
+		applyNow.click();
+		await flush();
+
+		assert.equal(requests.length, 1);
+		assert.equal(requests[0].serverId, server.id);
+		assert.deepEqual(requests[0].updates, {
+			motd: 'edited',
+			pvp: 'false',
+			maxPlayers: '30'
+		});
+		assert.equal(
+			typeof requests[0].updates.maxPlayers,
+			'string',
+			'numeric fields stay raw text through the payload'
+		);
+		assert.equal(control(target, 'motd').value, 'edited');
+		assert.equal(
+			button(target, 'Reset')?.disabled,
+			true,
+			'the saved values become the new clean baseline'
+		);
+	} finally {
+		unmount(instance);
+		target.remove();
+	}
+});
+
+test('override and default toggles keep enable/disable save semantics', async () => {
+	const requests: Array<{ serverId: string; updates: Record<string, string> }> = [];
+	const configClient = {
+		getServerConfig: async () => ({ categories: richConfig() }),
+		getUpdateBatch: async () => closedBatch(),
+		updateServerConfig: async (request: { serverId: string; updates: Record<string, string> }) => {
+			requests.push(request);
+			return { categories: richConfig() };
+		}
+	};
+	(rpcClient as unknown as { config: typeof configClient }).config = configClient;
+
+	const target = document.createElement('div');
+	document.body.appendChild(target);
+	const instance = mount(ServerConfiguration, { target, props: { server } });
+
+	try {
+		await flush();
+
+		// Enabling a field that showed its default adopts that default as the value.
+		const levelName = control(target, 'levelName');
+		assert.equal(levelName.disabled, true);
+		const overrideLevelName = target.querySelector(
+			'button[aria-label="Override Level name"]'
+		) as HTMLButtonElement | null;
+		assert.ok(overrideLevelName);
+		overrideLevelName.click();
+		await flush(10);
+		assert.equal(levelName.disabled, false, 'Override enables the field');
+		assert.equal(levelName.value, 'world', 'Override adopts the shown default');
+		type(levelName, 'custom');
+
+		// Disabling a field clears it in the payload rather than saving its value.
+		const overrideResourcePack = target.querySelector(
+			'button[aria-label="Override Resource pack"]'
+		) as HTMLButtonElement | null;
+		assert.ok(overrideResourcePack);
+		overrideResourcePack.click();
+		await flush(10);
+		assert.equal(control(target, 'resourcePack').disabled, true);
+		assert.equal(overrideResourcePack.getAttribute('aria-pressed'), 'false');
+
+		button(target, 'Apply now')!.click();
+		await flush();
+
+		assert.equal(requests.length, 1);
+		assert.deepEqual(requests[0].updates, { resourcePack: '', levelName: 'custom' });
+	} finally {
+		unmount(instance);
+		target.remove();
+	}
+});
+
+test('a failed save keeps the edit and the dirty baseline', async () => {
+	const requests: Array<{ serverId: string; updates: Record<string, string> }> = [];
+	const configClient = {
+		getServerConfig: async () => ({ categories: richConfig() }),
+		getUpdateBatch: async () => closedBatch(),
+		updateServerConfig: async (request: { serverId: string; updates: Record<string, string> }) => {
+			requests.push(request);
+			throw new Error('backend unavailable');
+		}
+	};
+	(rpcClient as unknown as { config: typeof configClient }).config = configClient;
+
+	const target = document.createElement('div');
+	document.body.appendChild(target);
+	const instance = mount(ServerConfiguration, { target, props: { server } });
+
+	const originalConsoleError = console.error;
+	// The component deliberately logs the failure it reports through a toast.
+	console.error = () => {};
+
+	try {
+		await flush();
+		type(control(target, 'motd'), 'edited');
+		await flush(10);
+
+		button(target, 'Apply now')!.click();
+		await flush();
+
+		assert.equal(requests.length, 1);
+		assert.deepEqual(requests[0].updates, { motd: 'edited' });
+		assert.equal(control(target, 'motd').value, 'edited', 'the failed edit is not discarded');
+		const row = control(target, 'motd').closest('[data-field]');
+		assert.ok(row?.classList.contains('modified'), 'the row stays marked as modified');
+		assert.equal(
+			button(target, 'Reset')?.disabled,
+			false,
+			'the loaded baseline still differs from the edited form'
+		);
+		assert.equal(
+			button(target, 'Apply now')?.disabled,
+			false,
+			'a failed save leaves the form saveable'
+		);
+	} finally {
+		console.error = originalConsoleError;
+		unmount(instance);
 		target.remove();
 	}
 });

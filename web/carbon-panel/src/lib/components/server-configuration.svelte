@@ -13,16 +13,19 @@ one at https://mozilla.org/MPL/2.0/.
 	import { onMount, tick, untrack } from 'svelte';
 	import { SvelteMap, SvelteSet, SvelteURL } from 'svelte/reactivity';
 	import { rpcClient } from '$lib/api/rpc-client';
-	import { Input } from '$lib/components/ui/input';
-	import { Label } from '$lib/components/ui/label';
-	import { Switch } from '$lib/components/ui/switch';
 
 	import { toast } from 'svelte-sonner';
 	import { Save, RefreshCw, Loader2, Link, Send, ChevronRight, Wand2 } from '@lucide/svelte';
 	import { copyToClipboard } from '$lib/utils/clipboard';
 	import { dirtySections } from '$lib/stores/dirty-sections.svelte';
 	import { rebaselineConfigAfterSave } from '$lib/components/server-configuration-save';
-	import { CarbonButton, CarbonSearch, CarbonSelect, CarbonSpinner } from '$lib/components/carbon';
+	import {
+		CarbonButton,
+		CarbonSearch,
+		CarbonSelect,
+		CarbonSpinner,
+		CarbonTextInput
+	} from '$lib/components/carbon';
 	import ServerTabPanel from '$lib/components/server-ui/ServerTabPanel.svelte';
 	import type { Server } from '$lib/proto/carbonpanel/v1/common_pb';
 	import {
@@ -776,17 +779,26 @@ one at https://mozilla.org/MPL/2.0/.
 							class:highlighted={highlightedField === prop.key}
 						>
 							<div class="setting-name">
-								<Label id={`${controlId}-label`} for={controlId}>{prop.label || prop.key}</Label>
+								<label
+									id={`${controlId}-label`}
+									for={controlId}
+									class="font-sans text-sm font-medium text-foreground"
+								>
+									{prop.label || prop.key}
+								</label>
 								{#if prop.envVar}<code>{prop.envVar}</code>{/if}
 							</div>
 							<div class="min-w-0">
 								{#if prop.type === 'checkbox'}
 									<div class="flex items-center gap-2">
-										<Switch
+										<!-- Carbon has no switch primitive; migrated settings use the native checkbox. -->
+										<input
 											id={controlId}
+											type="checkbox"
+											class="focus-ring h-4 w-4 shrink-0 cursor-pointer accent-primary"
 											aria-labelledby={`${controlId}-label`}
 											checked={getBooleanValue(prop)}
-											onCheckedChange={(checked) => updateValue(prop.key, checked)}
+											onchange={(event) => updateValue(prop.key, event.currentTarget.checked)}
 											disabled={prop.system || !isEnabled}
 										/>
 										<span class="text-xs">{getBooleanValue(prop) ? 'On' : 'Off'}</span>
@@ -809,14 +821,13 @@ one at https://mozilla.org/MPL/2.0/.
 											>{/each}
 									</select>
 								{:else}
-									<Input
+									<CarbonTextInput
 										id={controlId}
 										type={prop.type === 'number' || prop.type === 'password' ? prop.type : 'text'}
 										value={getDisplayValue(prop)}
 										placeholder={prop.type === 'password' ? '' : (prop.defaultValue ?? '')}
 										oninput={(event) => updateValue(prop.key, event.currentTarget.value)}
 										disabled={prop.system || !isEnabled}
-										class="h-9"
 									/>
 								{/if}
 							</div>
