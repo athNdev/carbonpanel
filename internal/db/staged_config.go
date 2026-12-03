@@ -146,6 +146,11 @@ func (s *Store) StageConfigChange(ctx context.Context, serverID string, changes 
 // StageServerConfigUpdate records a config diff on the server's one open batch
 // and sets that batch's apply window. Other staged rows in the batch adopt
 // the same window. The live config and the container are left unchanged.
+//
+// This is the unfenced test seam: it retargets an existing batch without a
+// reviewed revision. Production callers must use
+// StageServerConfigUpdateExpectingRevision; TestUnfencedStageServerConfigUpdate
+// RemainsTestOnly fails if a non-test file calls this method.
 func (s *Store) StageServerConfigUpdate(ctx context.Context, serverID string, changes map[string]any, window UpdateWindow, applyAt *time.Time, idleMinutes int) (*StagedConfigChange, error) {
 	return s.stageServerConfigUpdate(ctx, serverID, changes, window, applyAt, idleMinutes, nil)
 }

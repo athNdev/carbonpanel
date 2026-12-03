@@ -40,7 +40,11 @@ A just-saved or just-scheduled batch survives a slower pre-save read. A read for
 one server cannot paint another server's state, and a closed read removes the
 stale window instead of offering it again. The fence covers server changes,
 retries, and concurrent schedule edits without changing what is staged or when
-the scheduler publishes. The first-edit, add-to-batch, edit-window, delete,
-pending-state, theme, and narrow-view regressions are covered by
-`scheduling-flow.dom.test.ts` and `scheduling-ui.contract.test.ts`; this is
-component-level coverage, not live acceptance.
+the scheduler publishes. First-edit, add-to-batch, edit-window, delete,
+pending-state, and theme behavior is covered by
+`scheduling-flow.dom.test.ts`, which mounts the real components against a fake
+RPC. `scheduling-ui.contract.test.ts` is static component-source inspection: it
+pins the modal and the CSS wrapping rules, so it does not prove rendered
+narrow-view layout or overflow. That 320px check belongs to the manual browser
+review harness (`scripts/review`) against a running panel; neither test replaces
+it. This is component-level coverage, not live acceptance.

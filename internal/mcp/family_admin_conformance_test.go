@@ -784,11 +784,13 @@ func TestConformanceEvidenceCounts(t *testing.T) {
 	for _, tc := range cases {
 		assertSuccess(t, callTool(t, f.sessions[tc.allow], tc.tool, tc.args), tc.tool)
 	}
+	// update_server_config reads GetUpdateBatch before it stages, so the 46
+	// tools reach 47 typed handlers: 45 one-call tools plus that read + stage.
 	recorded := len(f.recorder.all())
-	if recorded != 46 {
-		t.Fatalf("typed handler calls recorded=%d, want 46", recorded)
+	if recorded != 47 {
+		t.Fatalf("typed handler calls recorded=%d, want 47", recorded)
 	}
-	t.Logf("CONFORMANCE: LISTED=56 REACHABLE=46 VERIFIED_EXECUTABLY=46 typed_handler_calls=46 "+
+	t.Logf("CONFORMANCE: LISTED=56 REACHABLE=46 VERIFIED_EXECUTABLY=46 typed_handler_calls=47 "+
 		"permission_denied=%d unauthenticated=%d object_scope=2 confirm_gates=%d public_no_gate=%d "+
 		"redaction_results=8 velocity_leak_calls=0 logout_probe=1", deny, unauth, gated, public)
 }

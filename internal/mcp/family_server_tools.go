@@ -395,7 +395,11 @@ type famUpdateConfigArgs struct {
 	ServerID string            `json:"server_id" jsonschema:"exact server id"`
 	Updates  map[string]string `json:"updates" jsonschema:"at most 16 bounded key/value updates"`
 	Stage    bool              `json:"stage,omitempty" jsonschema:"record the diff without recreating the container"`
-	Confirm  bool              `json:"confirm,omitempty" jsonschema:"must be true to change config"`
+	// ExpectedBatchRevision pins the open batch revision the caller reviewed.
+	// Omit it to join the batch as read at call time; the store still refuses
+	// a batch that moves between that read and the stage.
+	ExpectedBatchRevision *int64 `json:"expected_batch_revision,omitempty" jsonschema:"reviewed open batch revision; omit to join the current batch"`
+	Confirm               bool   `json:"confirm,omitempty" jsonschema:"must be true to change config"`
 }
 
 func (a famUpdateConfigArgs) Confirmation() bool { return a.Confirm }
@@ -844,9 +848,25 @@ func RegisterFamilyServerTools(s *sdkmcp.Server, c *FamilyServerClients) {
 				return nil, err
 			}
 		}
-		res, err := cl.Config.UpdateServerConfig(ctx, connect.NewRequest(&v1.UpdateServerConfigRequest{
+		if in.ExpectedBatchRevision != nil && *in.ExpectedBatchRevision < 0 {
+			return nil, famErr("update_server_config", "expected_batch_revision", "must not be negative")
+		}
+		req := &v1.UpdateServerConfigRequest{
 			ServerId: in.ServerID, Updates: in.Updates, Stage: in.Stage,
-		}))
+		}
+		if in.Stage {
+			target, err := resolveStageBatch(ctx, cl.Config, in.ServerID,
+				stageBatchRequest{Window: v1.ConfigApplyWindow_CONFIG_APPLY_WINDOW_UNSPECIFIED},
+				in.ExpectedBatchRevision)
+			if err != nil {
+				return nil, err
+			}
+			req.Window = target.Window
+			req.ApplyAtUnix = target.ApplyAtUnix
+			req.IdleMinutes = target.IdleMinutes
+			req.ExpectedBatchRevision = target.ExpectedRevision
+		}
+		res, err := cl.Config.UpdateServerConfig(ctx, connect.NewRequest(req))
 		if err != nil {
 			return nil, err
 		}
