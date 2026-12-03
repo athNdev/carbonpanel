@@ -344,4 +344,9 @@ test('the operator export control is mounted on server detail', () => {
 		!container.includes('stopServer('),
 		'export must refuse a live server rather than stopping it'
 	);
+	assert.match(
+		container,
+		/<CarbonButton\s+kind="tertiary"\s+size="md"\s+class="gap-2"/,
+		'the icon-label export action must space its Archive mark from the label'
+	);
 });

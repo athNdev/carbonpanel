@@ -161,6 +161,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 <CarbonButton
 	kind="tertiary"
 	size="md"
+	class="gap-2"
 	{disabled}
 	onclick={show}
 	aria-label="Export server archive"
