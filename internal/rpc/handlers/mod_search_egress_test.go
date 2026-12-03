@@ -87,7 +87,10 @@ func TestProviderRequestsUseConfiguredEgressProxy(t *testing.T) {
 		ProviderEgressProxyURL: proxy.URL,
 	})
 
-	results := manager.searchModrinthType(context.Background(), "", "CarbonTest/1.0", "mod", "sodium", "", "", nil)
+	results, err := manager.searchModrinthType(context.Background(), "", "CarbonTest/1.0", "mod", "sodium", "", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(results) != 1 || results[0].Slug != "sodium" {
 		t.Fatalf("provider response was not returned through the proxy: %+v", results)
 	}
@@ -114,7 +117,10 @@ func TestHangarRequestsUseConfiguredEgressProxy(t *testing.T) {
 		ProviderEgressProxyURL: proxy.URL,
 	})
 
-	results := manager.searchHangar(context.Background(), "CarbonTest/1.0", "via", "paper", "1.21.1", nil)
+	results, err := manager.searchHangar(context.Background(), "CarbonTest/1.0", "via", "paper", "1.21.1", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(results) != 1 || results[0].Slug != "ViaVersion" {
 		t.Fatalf("Hangar response was not returned through the proxy: %+v", results)
 	}
@@ -137,7 +143,10 @@ func TestProviderProxyRefusesLoopbackDestinationBeforeConnecting(t *testing.T) {
 		ProviderEgressProxyURL: proxy.URL,
 	})
 
-	results := manager.searchModrinthType(context.Background(), "", "CarbonTest/1.0", "mod", "sodium", "", "", nil)
+	results, err := manager.searchModrinthType(context.Background(), "", "CarbonTest/1.0", "mod", "sodium", "", "", nil)
+	if err == nil {
+		t.Fatal("loopback destination was not rejected")
+	}
 	if len(results) != 0 {
 		t.Fatalf("loopback destination returned provider results: %+v", results)
 	}
@@ -206,7 +215,10 @@ func TestInvalidProviderProxyFailsClosed(t *testing.T) {
 		t.Fatalf("invalid proxy opened %d proxy connections", got)
 	}
 
-	results := manager.searchModrinthType(context.Background(), "", "CarbonTest/1.0", "mod", "sodium", "", "", nil)
+	results, err := manager.searchModrinthType(context.Background(), "", "CarbonTest/1.0", "mod", "sodium", "", "", nil)
+	if err == nil {
+		t.Fatal("invalid proxy did not fail closed")
+	}
 	if len(results) != 0 {
 		t.Fatalf("invalid proxy produced provider results: %+v", results)
 	}

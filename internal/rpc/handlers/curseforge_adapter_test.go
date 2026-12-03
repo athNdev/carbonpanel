@@ -34,7 +34,10 @@ func TestCurseForgeBrowseSharesFallbackAndCallerFilters(t *testing.T) {
 				}
 				return jsonResp(200, map[string]any{"data": []map[string]any{{"id": 12, "slug": "test-mod", "name": "Test", "downloadCount": 123, "authors": []map[string]string{{"name": "Author"}}}}}), nil
 			})}})
-			results := m.searchCurseForge(context.Background(), "fixture-key", "test & query", "fabric", "1.21.1", map[string]bool{"test-mod.jar": true})
+			results, err := m.searchCurseForge(context.Background(), "fixture-key", "test & query", "fabric", "1.21.1", map[string]bool{"test-mod.jar": true})
+			if err != nil {
+				t.Fatal(err)
+			}
 			if len(results) != 1 || results[0].ID != "12" || !results[0].Installed || results[0].Author != "Author" || results[0].Downloads != 123 || calls != 2 {
 				t.Fatalf("results=%+v calls=%d", results, calls)
 			}
@@ -68,13 +71,13 @@ func TestCurseForgeBrowseRelaxesOnlyVersionAndStopsOnCancellation(t *testing.T) 
 				}
 				return jsonResp(200, map[string]any{"data": []map[string]any{{"id": 12}}}), nil
 			})}})
-			results := m.searchCurseForge(ctx, "", "test", "forge", "1.21.1", nil)
+			results, err := m.searchCurseForge(ctx, "", "test", "forge", "1.21.1", nil)
 			if cancelled {
-				if calls != 1 || len(results) != 0 {
-					t.Fatalf("cancelled calls=%d results=%+v", calls, results)
+				if calls != 1 || len(results) != 0 || err == nil {
+					t.Fatalf("cancelled calls=%d results=%+v err=%v", calls, results, err)
 				}
-			} else if calls != 2 || len(results) != 1 {
-				t.Fatalf("calls=%d results=%+v", calls, results)
+			} else if err != nil || calls != 2 || len(results) != 1 {
+				t.Fatalf("calls=%d results=%+v err=%v", calls, results, err)
 			}
 		})
 	}
