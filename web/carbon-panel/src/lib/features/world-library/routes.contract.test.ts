@@ -75,7 +75,16 @@ test('library map is a same-route modal for the exact running server world', () 
 	assert.match(list, /<CarbonModal[\s\S]*open=\{mapRequested\}/);
 	assert.match(list, /restoreFocusTo=\{mapTrigger\}/);
 	assert.match(list, /\{#if mapRequested\}[\s\S]*<WorldViewWorkspace/);
-	assert.match(list, /url\.searchParams\.delete\('map'\)/);
+	assert.match(
+		list,
+		/for \(const key of \['map', 'dimension', 'x', 'z', 'layer'\]\) url\.searchParams\.delete\(key\)/
+	);
+	assert.equal(
+		(list.match(/eslint-disable-next-line svelte\/no-navigation-without-resolve/g) ?? []).length,
+		2,
+		'only the two query-string map navigations may opt out of resolve()'
+	);
+	assert.doesNotMatch(list, /eslint-disable svelte\/no-navigation-without-resolve/);
 	assert.doesNotMatch(
 		list,
 		/href=\{[^}]*map=/,
@@ -89,6 +98,13 @@ test('live worlds stay secondary to saved revisions and distinguish pending read
 	assert.ok(revisions >= 0 && live > revisions, 'saved revisions must lead the page hierarchy');
 	assert.match(list, /const observed = Object\.hasOwn\(references, server\.id\)/);
 	assert.match(list, /ref\?\.state === 'unavailable'/);
+	assert.match(list, /!observed[\s\S]*Loading map\.\.\./);
+	assert.match(list, /else if ref\?\.level[\s\S]*View map[\s\S]*Map unavailable/);
+});
+
+test('live world edition labels recognise the Bedrock image', () => {
+	assert.match(list, /itzg\/minecraft-bedrock-server/);
+	assert.match(list, /edition === 'bedrock'[\s\S]*'Bedrock'/);
 });
 
 test('detail route shows classified findings, gating, binding and explicit recovery', () => {

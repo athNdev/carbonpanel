@@ -253,6 +253,20 @@ async function runPackagedWorldView(browser) {
           proxyPath: selectedRenderer === native ? session : embedSession,
         },
         ListWorldViewTargets: { targets: [native] },
+        ListWorldEntries: {
+          entries: [
+            {
+              id: "wld-fixture",
+              name: "Fixture saved world",
+              edition: "java",
+              family: "overworld",
+              currentRevisionId: "rev-fixture-1",
+              revisionCount: 1,
+              createdAt: "2026-01-02T03:04:05Z",
+              updatedAt: "2026-01-02T03:04:05Z",
+            },
+          ],
+        },
         ListCapabilities: {
           rendererType: native.rendererType,
           capabilities: [{ name: "map.2d", supported: true }],
@@ -641,8 +655,13 @@ async function runPackagedWorldView(browser) {
       "both desktop rows and mobile cards open through their far edge and keyboard link",
     );
     libraryReader = true;
-    await page.goto(origin + "library");
-    const running = page.getByRole("region", { name: "Running server worlds" });
+    // Stale camera and layer parameters must not survive a closed world map.
+    await page.goto(
+      origin + "library?dimension=overworld&x=5&z=6&layer=poi",
+    );
+    const running = page.getByRole("complementary", {
+      name: "Running server worlds",
+    });
     await running.getByText("overworld", { exact: true }).waitFor();
     await running.getByText("Server-local", { exact: true }).waitFor();
     await running
@@ -650,29 +669,66 @@ async function runPackagedWorldView(browser) {
       .waitFor();
     assert.doesNotMatch(await running.innerText(), /Stopped fixture/);
     await page
-      .getByRole("heading", { name: "No saved library revisions yet" })
+      .getByRole("link", { name: "Fixture saved world", exact: true })
       .waitFor();
     assert.equal(
       await page.getByRole("link", { name: "Import world" }).count(),
       0,
     );
+    // The edition control narrows saved revisions only; the live list stays.
     await page
-      .getByRole("combobox", { name: "Edition" })
+      .getByRole("combobox", { name: "Filter revisions by edition" })
       .selectOption("bedrock");
-    await running.getByText("No running worlds match these filters.").waitFor();
-    await page.getByRole("button", { name: "Reset filters" }).click();
+    await page.getByText("No matching revisions").waitFor();
     await running.getByText("overworld", { exact: true }).waitFor();
+    await page
+      .getByRole("button", { name: "Clear revision filters", exact: true })
+      .click();
+    await page
+      .getByRole("link", { name: "Fixture saved world", exact: true })
+      .waitFor();
+    const mapTrigger = running.getByRole("button", {
+      name: "View map for Fixture native world, overworld",
+      exact: true,
+    });
+    await mapTrigger.press("Enter");
+    const mapDialog = page.getByRole("dialog", {
+      name: "World View",
+      exact: true,
+    });
+    await mapDialog.waitFor();
+    await page.waitForFunction(() =>
+      Boolean(document.activeElement?.closest('[role="dialog"]')),
+    );
+    await page.keyboard.press("Escape");
+    await mapDialog.waitFor({ state: "hidden" });
+    await page.waitForURL((url) => !url.searchParams.has("map"));
+    const closed = new URL(page.url());
+    for (const key of ["map", "dimension", "x", "z", "layer"]) {
+      assert.equal(
+        closed.searchParams.has(key),
+        false,
+        `${key} must not survive closing the library map (${closed.href})`,
+      );
+    }
+    assert.equal(
+      await mapTrigger.evaluate((button) => document.activeElement === button),
+      true,
+      "closing the library map must restore focus to its trigger",
+    );
     await page.screenshot({
       path: path.join(evidence, "packaged-library-running-world.png"),
     });
     results.push(
-      "running worlds appear alongside an empty revision library, honor filters and hide creation from readers",
+      "running worlds appear beside a populated revision library, edition filtering only narrows revisions, the map closes cleanly and readers cannot create",
     );
-    const refreshServers = running.getByRole("button", { name: "Refresh" });
+    const refreshServers = running.getByRole("button", {
+      name: "Refresh running server worlds",
+    });
     serverListFailure = "unavailable";
     await refreshServers.click();
     await running
-      .getByText("Could not refresh the running server list.")
+      .getByText("Could not refresh running server worlds.")
       .waitFor();
     await running.getByText("overworld", { exact: true }).waitFor();
     serverListFailure = "permission_denied";

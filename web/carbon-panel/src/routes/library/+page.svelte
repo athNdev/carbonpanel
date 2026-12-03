@@ -268,16 +268,28 @@ SPDX-License-Identifier: MPL-2.0
 		mapTrigger = trigger;
 		const url = new SvelteURL(pageUrl.href);
 		url.searchParams.set('map', key);
+		// The map lives in the current route's query string, which resolve()
+		// cannot express without dropping the other filters and camera state.
+		// eslint-disable-next-line svelte/no-navigation-without-resolve
 		void goto(url, { reset: false });
 	}
 
 	function closeWorldMap() {
 		const url = new SvelteURL(pageUrl.href);
-		url.searchParams.delete('map');
+		// Drop the whole camera request, not just the map id, so a later map
+		// cannot inherit a dimension, point or layer the closed one left behind.
+		for (const key of ['map', 'dimension', 'x', 'z', 'layer']) url.searchParams.delete(key);
+		// Closing only removes the map query keys from the current route.
+		// eslint-disable-next-line svelte/no-navigation-without-resolve
 		void goto(url, { replaceState: true, reset: false });
 	}
 
 	function editionOf(server: Server) {
+		const image = server.dockerImage
+			.trim()
+			.toLowerCase()
+			.replace(/^docker\.io\//, '');
+		if (image.startsWith('itzg/minecraft-bedrock-server')) return 'bedrock';
 		return server.modLoader !== ModLoader.UNSPECIFIED || server.javaVersion > 0 ? 'java' : '';
 	}
 </script>
@@ -639,6 +651,7 @@ SPDX-License-Identifier: MPL-2.0
 							{#each visibleRunningServers as server (server.id)}
 								{@const ref = references[server.id]}
 								{@const observed = Object.hasOwn(references, server.id)}
+								{@const edition = editionOf(server)}
 								{@const canViewMap = checkPermission(
 									auth.permissions,
 									'world_view',
@@ -657,7 +670,11 @@ SPDX-License-Identifier: MPL-2.0
 											{server.name || shortId(server.id)}
 										</a>
 										<span class="ml-1 text-xs text-muted-foreground"
-											>· {editionOf(server) === 'java' ? 'Java' : 'Edition unknown'}</span
+											>· {edition === 'java'
+												? 'Java'
+												: edition === 'bedrock'
+													? 'Bedrock'
+													: 'Edition unknown'}</span
 										>
 									</div>
 									<div class="flex flex-wrap items-center justify-between gap-2">
@@ -688,7 +705,15 @@ SPDX-License-Identifier: MPL-2.0
 												<code class="text-xs text-muted-foreground">{shortId(ref.revision)}</code>
 											{/if}
 										</div>
-										{#if canViewMap && ref?.level}
+										{#if !canViewMap}
+											<span class="text-xs text-muted-foreground">Map access required</span>
+										{:else if !observed}
+											<span
+												class="text-xs text-muted-foreground"
+												role="status"
+												data-testid="running-world-map-pending">Loading map...</span
+											>
+										{:else if ref?.level}
 											<CarbonButton
 												kind="tertiary"
 												size="sm"
@@ -701,8 +726,6 @@ SPDX-License-Identifier: MPL-2.0
 												<MapIcon class="h-3.5 w-3.5" aria-hidden="true" />
 												<span>View map</span>
 											</CarbonButton>
-										{:else if !canViewMap}
-											<span class="text-xs text-muted-foreground">Map access required</span>
 										{:else}
 											<span class="text-xs text-muted-foreground">Map unavailable</span>
 										{/if}

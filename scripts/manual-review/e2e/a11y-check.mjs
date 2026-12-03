@@ -595,6 +595,11 @@ async function seedPackagedRoutes(page, state, authMode) {
 			});
 		}
 		if (method === 'ListWorldEntries') return reply({ entries: WORLD_ENTRIES });
+		if (method === 'ListBindings')
+			return reply({
+				configuredLevelName: 'seed-world',
+				bindings: [{ serverId: 'srv-1', levelName: 'seed-world', revisionId: 'rev-1' }]
+			});
 		if (method === 'ListWorldViewTargets') return reply({ targets: WORLD_TARGETS });
 		if (method === 'GetWorldViewStatus') return reply({ target: WORLD_TARGETS[0] });
 		if (method === 'GetMinecraftVersions') return reply({ versions: ['1.21.1', '1.20.4'], latest: '1.21.1' });
@@ -833,10 +838,11 @@ const PACKAGED_ROUTES = [
 		h1: 'World Library',
 		controls: [
 			['heading', 'World Library'],
-			['textbox', 'Search world library'],
-			['combobox', 'Edition'],
-			['button', 'Reset filters'],
-			['link', 'Seeded Overworld']
+			['textbox', 'Search saved revisions'],
+			['combobox', 'Filter revisions by edition'],
+			['link', 'Seeded Overworld'],
+			['complementary', 'Running server worlds'],
+			['button', 'View map for Alpha Server, seed-world']
 		]
 	},
 	{
