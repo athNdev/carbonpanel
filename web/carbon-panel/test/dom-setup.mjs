@@ -106,5 +106,24 @@ Bun.plugin({
 			});
 			return { contents: js.code, loader: 'js' };
 		});
+		// TypeScript runes modules need their types removed before Svelte's
+		// module transform, which parses plain JavaScript.
+		build.onLoad({ filter: /\.svelte\.ts$/ }, async (args) => {
+			const source = readFileSync(args.path, 'utf8');
+			const ts = await import('typescript');
+			const transpiled = ts.default.transpileModule(source, {
+				compilerOptions: {
+					target: ts.default.ScriptTarget.ESNext,
+					module: ts.default.ModuleKind.ESNext
+				},
+				fileName: args.path
+			}).outputText;
+			const { js } = compileModule(transpiled, {
+				filename: args.path,
+				generate: 'client',
+				dev: true
+			});
+			return { contents: js.code, loader: 'js' };
+		});
 	}
 });
