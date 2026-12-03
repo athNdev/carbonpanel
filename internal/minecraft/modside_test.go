@@ -10,6 +10,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	models "github.com/athNdev/carbon-panel/internal/db"
 )
 
 func writeJarWithEntry(t *testing.T, path, entryName, content string) {
@@ -147,6 +149,86 @@ func TestInspectModSidePlugin(t *testing.T) {
 	writeJarWithEntry(t, jar, "sub/dir/plugin.yml", "name: TestPlugin\n")
 	if got, err := InspectModSide(jar); err != nil || got != SideUnknown {
 		t.Errorf("nested descriptor = %q, %v; want %q, nil", got, err, SideUnknown)
+	}
+}
+
+// TestInspectModSideForLoader pins the loader-aware plugin descriptor rules:
+// plugin.yml is valid on every Bukkit/Paper-family loader, while
+// paper-plugin.yml is valid only on Paper and its forks. A non-plugin loader
+// recognises neither, so a plugin jar aimed at it stays non-plugin.
+func TestInspectModSideForLoader(t *testing.T) {
+	pluginLoaders := []models.ModLoader{
+		models.ModLoaderBukkit,
+		models.ModLoaderSpigot,
+		models.ModLoaderPaper,
+		models.ModLoaderPurpur,
+		models.ModLoaderPufferfish,
+		models.ModLoaderFolia,
+	}
+	paperLoaders := []models.ModLoader{
+		models.ModLoaderPaper,
+		models.ModLoaderPurpur,
+		models.ModLoaderPufferfish,
+		models.ModLoaderFolia,
+	}
+
+	for _, loader := range pluginLoaders {
+		t.Run("plugin.yml/"+string(loader), func(t *testing.T) {
+			jar := filepath.Join(t.TempDir(), "plugin.jar")
+			writeJarWithEntry(t, jar, "plugin.yml", "name: TestPlugin\n")
+
+			got, err := InspectModSideForLoader(jar, loader)
+			if err != nil {
+				t.Fatalf("InspectModSideForLoader: %v", err)
+			}
+			if got != SidePlugin {
+				t.Errorf("plugin.yml on %s = %q, want %q", loader, got, SidePlugin)
+			}
+		})
+	}
+
+	for _, loader := range paperLoaders {
+		t.Run("paper-plugin.yml/"+string(loader), func(t *testing.T) {
+			jar := filepath.Join(t.TempDir(), "paper.jar")
+			writeJarWithEntry(t, jar, "paper-plugin.yml", "name: PaperPlugin\n")
+
+			got, err := InspectModSideForLoader(jar, loader)
+			if err != nil {
+				t.Fatalf("InspectModSideForLoader: %v", err)
+			}
+			if got != SidePlugin {
+				t.Errorf("paper-plugin.yml on %s = %q, want %q", loader, got, SidePlugin)
+			}
+		})
+	}
+
+	for _, loader := range []models.ModLoader{models.ModLoaderBukkit, models.ModLoaderSpigot} {
+		t.Run("paper-plugin.yml/"+string(loader)+"/refused", func(t *testing.T) {
+			jar := filepath.Join(t.TempDir(), "paper.jar")
+			writeJarWithEntry(t, jar, "paper-plugin.yml", "name: PaperPlugin\n")
+
+			got, err := InspectModSideForLoader(jar, loader)
+			if err != nil {
+				t.Fatalf("InspectModSideForLoader: %v", err)
+			}
+			if got == SidePlugin {
+				t.Errorf("paper-plugin.yml on %s = %q, want non-plugin", loader, got)
+			}
+		})
+	}
+
+	// Mod metadata keeps its existing classification, and a plugin descriptor
+	// alone does not make a jar a plugin for a mod loader.
+	modJar := filepath.Join(t.TempDir(), "mod.jar")
+	writeJarWithEntry(t, modJar, "fabric.mod.json", `{"environment": "*"}`)
+	if got, err := InspectModSideForLoader(modJar, models.ModLoaderPaper); err != nil || got != SideBoth {
+		t.Errorf("fabric mod on Paper = %q, %v; want %q, nil", got, err, SideBoth)
+	}
+
+	pluginJar := filepath.Join(t.TempDir(), "bukkit.jar")
+	writeJarWithEntry(t, pluginJar, "plugin.yml", "name: TestPlugin\n")
+	if got, err := InspectModSideForLoader(pluginJar, models.ModLoaderFabric); err != nil || got == SidePlugin {
+		t.Errorf("plugin.yml on Fabric = %q, %v; want non-plugin, nil", got, err)
 	}
 }
 

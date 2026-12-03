@@ -1,0 +1,219 @@
+{
+  "schema": "carbonpanel.historical-version-replacement/v1",
+  "status": "nightly-proposal",
+  "owner_approved": true,
+  "repository": "athNdev/carbonpanel",
+  "ancestry_base": {
+    "ref": "origin/main",
+    "commit": "388ca544c445cdb0dc9aedee3a893f7e3940255e",
+    "note": "origin/main tip recorded when this proposal was written. Ancestry is evaluated against this commit, never a transient HEAD."
+  },
+  "provenance_catalog": "docs/release-history.json",
+  "stable_contract": "docs/website-source.json",
+  "publication": {
+    "published": false,
+    "redirects": false,
+    "compatibility_aliases": false,
+    "announcement": false,
+    "ref_moves": false,
+    "asset_changes": false,
+    "registry_changes": false,
+    "release_entry_changes": false,
+    "live_site_changes": false
+  },
+  "public_timeline": [
+    {
+      "display": "1.0.0",
+      "source": {
+        "kind": "published-release",
+        "tag": "v1.0.40"
+      },
+      "artifact_identity": "v1.0.40",
+      "renumbered": true,
+      "note": "Display replacement only. The only published GitHub release, immutable tag, assets, release manifest and registry image remain v1.0.40."
+    },
+    {
+      "display": "2.0.0-preview.1",
+      "source": {
+        "kind": "verified-preview",
+        "tag": "v3.0.0-alpha.1"
+      },
+      "artifact_identity": "v3.0.0-alpha.1",
+      "renumbered": true,
+      "note": "Display replacement only. The verified GHCR-only preview remains 3.0.0-alpha.1, with no Docker Hub tag and no GitHub release."
+    },
+    {
+      "display": "2.0.0",
+      "source": {
+        "kind": "source-only",
+        "tag": "carbonpanel-v2.0.0"
+      },
+      "artifact_identity": "carbonpanel-v2.0.0",
+      "renumbered": false,
+      "note": "Existing source-only annotated tag. No release, archive or image is claimed."
+    },
+    {
+      "display": "2.0.1",
+      "source": {
+        "kind": "retained",
+        "tag": "carbonpanel-v2.0.1",
+        "commit": "46d2cbc7def0fbc0b4e45e4d8088cb8d6919755e"
+      },
+      "artifact_identity": "carbonpanel-v2.0.1",
+      "renumbered": false
+    },
+    {
+      "display": "2.1.0",
+      "source": {
+        "kind": "retained",
+        "tag": "carbonpanel-v2.1.0",
+        "commit": "7b17d06d6f31b4636529d3431eac90dbdbb3efd7"
+      },
+      "artifact_identity": "carbonpanel-v2.1.0",
+      "renumbered": false
+    },
+    {
+      "display": "2.2.0",
+      "source": {
+        "kind": "candidate",
+        "tag": null,
+        "marker": "Unreleased"
+      },
+      "artifact_identity": null,
+      "renumbered": false
+    }
+  ],
+  "removed_public_entries": [
+    {
+      "display": "1.0.38",
+      "tag": "v1.0.38",
+      "identity": {
+        "object": "fed0ca10b6ca2c78645f3003b6bbe75a313ffd2b",
+        "object_kind": "commit",
+        "peeled_commit": "fed0ca10b6ca2c78645f3003b6bbe75a313ffd2b",
+        "ancestor_of_base": true,
+        "classification": "carbonpanel-source-only",
+        "provenance": "origin-only",
+        "note": "Canonical remote tag identity recorded in docs/release-history.json. This is the source of truth for validation; a clean checkout resolves refs/tags/v1.0.38 to this lightweight object."
+      },
+      "local_anomaly": {
+        "object": "68ce7f95f264a60a2d50835b47e0f96e71dad131",
+        "object_kind": "tag",
+        "peeled_commit": "ea2f97313dd73352bec03df503030b1782abc20c",
+        "ancestor_of_base": false,
+        "note": "Worker-local annotated ref observed on 2026-12-03 for an UNKNOWN reason. Retained as evidence and never overwritten; it is not the canonical identity."
+      },
+      "reason": "The canonical remote v1.0.38 is a lightweight source-only tag at fed0ca10…, an ancestor of main, and is not a Carbon Panel release. A worker-local annotated ref peeled to ea2f9731…, which is not an ancestor; that anomaly is recorded separately and is never treated as the identity.",
+      "attribution": "Retained in docs/release-history.json as carbonpanel-source-only with origin-only provenance and the canonical-remote/local-anomaly discrepancy recorded."
+    },
+    {
+      "display": "3.0.0-beta.4",
+      "tag": "v3.0.0-beta.4",
+      "identity": {
+        "object": "e1fa3679b59b801c0a6c537d8fbe0ee49bad604f",
+        "object_kind": "tag",
+        "peeled_commit": "896ea7a1859c7e96e9f496d3964bcabe100a1049",
+        "ancestor_of_base": true,
+        "classification": "upstream-name-collision",
+        "provenance": "upstream-name-collision"
+      },
+      "reason": "Cross-repository name collision. The origin annotated tag and the upstream lightweight tag are different objects, and the origin has no release for this name.",
+      "attribution": "Retained in docs/release-history.json as upstream-name-collision; upstream discopanel assets stay attributed to discohaus/discopanel."
+    },
+    {
+      "display": "2.0.15",
+      "tag": "v2.0.15",
+      "identity": {
+        "object": "ba7eb27c9728bb34999f16d77838dfd17a53d191",
+        "object_kind": "commit",
+        "peeled_commit": "ba7eb27c9728bb34999f16d77838dfd17a53d191",
+        "ancestor_of_base": false,
+        "classification": "upstream-identical",
+        "provenance": "upstream-identical"
+      },
+      "reason": "Inherited upstream discopanel history. It is not a Carbon Panel release and its commit is not an ancestor of Carbon Panel main.",
+      "attribution": "Retained in docs/release-history.json as upstream-identical with the upstream repository named."
+    },
+    {
+      "display": "3.0.0-beta.3",
+      "tag": "v3.0.0-beta.3",
+      "identity": {
+        "object": "d212d11285248078c0d2120773b084cb05f10d89",
+        "object_kind": "commit",
+        "peeled_commit": "d212d11285248078c0d2120773b084cb05f10d89",
+        "ancestor_of_base": false,
+        "classification": "upstream-identical",
+        "provenance": "upstream-identical"
+      },
+      "reason": "Inherited upstream discopanel history. It is not a Carbon Panel release and its commit is not an ancestor of Carbon Panel main.",
+      "attribution": "Retained in docs/release-history.json as upstream-identical with the upstream repository named."
+    }
+  ],
+  "forbidden_public_identities": [
+    {
+      "kind": "tag",
+      "name": "v1.0.0",
+      "may_exist_as_history": true,
+      "expected_object": "c92a9d681f2021ae0e94eff666a8ce91739cf42c",
+      "expected_peeled_commit": "33b5bb5d98b94370400624425fd40af2499f8a74",
+      "ancestor_of_base": false,
+      "must_not_peel_to": "f88748be6a216b187e675bbb1f110df07e544148",
+      "reason": "The inherited 2025 v1.0.0 Go-module tag already exists as provenance. It must not be moved, retargeted or used as an alias for the proposed 1.0.0 display."
+    },
+    {
+      "kind": "tag",
+      "name": "carbonpanel-v1.0.0",
+      "reason": "No product tag may be created for the proposed 1.0.0 display."
+    },
+    {
+      "kind": "tag",
+      "name": "v2.0.0-preview.1",
+      "reason": "No tag may be created for the proposed preview display."
+    },
+    {
+      "kind": "tag",
+      "name": "carbonpanel-v2.0.0-preview.1",
+      "reason": "No product tag may be created for the proposed preview display."
+    },
+    {
+      "kind": "route",
+      "name": "/docs/versions/1.0.0/",
+      "reason": "No public redirect or immutable route may be created without a qualified 1.0.0 artifact set."
+    },
+    {
+      "kind": "route",
+      "name": "/docs/versions/2.0.0-preview.1/",
+      "reason": "No public redirect or immutable route may be created for the display-only preview label."
+    }
+  ],
+  "retained_unchanged": [
+    "2.0.1",
+    "2.1.0",
+    "2.2.0"
+  ],
+  "artifact_replacement": {
+    "status": "absent",
+    "claim": "No replacement artifacts exist. This proposal is not a released replacement and must never present the proposed displays as downloadable releases.",
+    "preflight": [
+      "Verify the replacement source commit is an ancestor of main and has a successful exact-commit main CI run.",
+      "Build the complete native archive set and both Linux architectures from that exact commit with the final version string.",
+      "Produce and verify checksums.txt, openapi.yaml and release-manifest.json; the manifest version, source commit, revision and image digest must match the candidate.",
+      "Publish one immutable multi-architecture image index to both Docker Hub and GHCR with identical digest and revision labels, then read both indexes back by digest.",
+      "Verify the release draft contains exactly the expected eight assets with matching SHA-256 digests before it becomes public.",
+      "Update the version contract, generated version index, changelog source and CT manifest together on one commit and run the version-surface checks.",
+      "Capture the private/local rollback manifest from the pre-change identity before moving any alias, route or public page.",
+      "Verify the public Stable docs marker, selector, changelog, registries and CT manifest agree on the same commit and digest."
+    ],
+    "rollout_order": [
+      "Freeze the pre-change identity: stable tag, commit, image digest, version index, CT manifest, public timeline files and rollback manifest.",
+      "Publish the immutable replacement image to both registries and verify both indexes by digest.",
+      "Create and verify the private release draft with the complete asset set; do not expose it yet.",
+      "Land the coordinated source change for contract, index, changelog and CT on one reviewed commit.",
+      "Build and validate the candidate docs artifact, including the Nightly proposal marker, redirects-disabled check and no-alias check.",
+      "Expose the release and move the documented display identity only after the artifact preflight passes.",
+      "Verify both registry aliases, the public docs marker, the changelog, the CT manifest and the downloadable assets agree.",
+      "Retain the private rollback manifest and prior receipt; do not delete or overwrite any old tag, release, asset or image."
+    ],
+    "rollback_manifest": "private-local-only"
+  }
+}

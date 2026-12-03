@@ -113,8 +113,9 @@ func (s *DatapackService) SearchDatapacks(ctx context.Context, req *connect.Requ
 		}
 		result, err := idx.SearchDatapacks(ctx, msg.Query, msg.GameVersion, offset, limit)
 		if err != nil {
-			s.log.Error("Datapack search failed: %v", err)
-			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("datapack search failed: %w", err))
+			summary := indexers.ProviderFailureSummary(msg.Indexer, err)
+			s.log.Error("Datapack search failed: %s", summary)
+			return nil, datapackProvidersUnavailable([]string{summary})
 		}
 		datapacks := make([]*v1.Datapack, len(result.Datapacks))
 		for i, d := range result.Datapacks {
@@ -145,6 +146,8 @@ func (s *DatapackService) SearchDatapacks(ctx context.Context, req *connect.Requ
 		return nil, connect.NewError(connect.CodeInternal, errors.New("no datapack providers available"))
 	}
 
+	warnings := make([]string, 0, len(idxs))
+
 	type indexResult struct {
 		datapacks []indexers.Datapack
 		total     int
@@ -172,7 +175,9 @@ func (s *DatapackService) SearchDatapacks(ctx context.Context, req *connect.Requ
 	okCount := 0
 	for i, res := range results {
 		if res.err != nil {
-			s.log.Error("Datapack search on %q failed: %v", idxs[i].GetIndexerName(), res.err)
+			summary := indexers.ProviderFailureSummary(idxs[i].GetIndexerName(), res.err)
+			s.log.Error("Datapack search failed: %s", summary)
+			warnings = append(warnings, summary)
 			continue
 		}
 		okCount++
@@ -180,7 +185,7 @@ func (s *DatapackService) SearchDatapacks(ctx context.Context, req *connect.Requ
 		total += res.total
 	}
 	if okCount == 0 {
-		return nil, connect.NewError(connect.CodeInternal, errors.New("datapack search failed on all providers"))
+		return nil, datapackProvidersUnavailable(warnings)
 	}
 
 	// Interleave providers by popularity so one large index cannot crowd out
@@ -201,7 +206,18 @@ func (s *DatapackService) SearchDatapacks(ctx context.Context, req *connect.Requ
 		TotalCount: int32(total),
 		PageSize:   int32(limit),
 		Offset:     int32(offset),
+		Warnings:   warnings,
 	}), nil
+}
+
+// datapackProvidersUnavailable reports a total outage as a typed unavailable
+// error whose message is limited to provider names and classified failure
+// kinds. A total outage must never look like a successful empty catalog.
+func datapackProvidersUnavailable(warnings []string) error {
+	return connect.NewError(
+		connect.CodeUnavailable,
+		fmt.Errorf("%s no datapack provider responded (%s)", indexers.ProviderSearchUnavailablePrefix, strings.Join(warnings, "; ")),
+	)
 }
 
 // InstallDatapack downloads a datapack from an index into the server's world.

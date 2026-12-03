@@ -317,7 +317,7 @@
 							onclick={() => {
 								receipt = undefined;
 								message = 'New batch';
-							}}>New batch<ArrowRight size={14} class="ml-3" aria-hidden="true" /></CarbonButton
+							}}>New batch<ArrowRight size={14} aria-hidden="true" /></CarbonButton
 						>
 					</div>
 				</section>
@@ -341,8 +341,8 @@
 									>{#if available}<Plus size={13} aria-hidden="true" />{:else}<Check
 											size={13}
 											aria-hidden="true"
-										/>{/if}<span class="ml-1.5">{source.label}</span>{#if count}<span
-											class="source-count">{count}</span
+										/>{/if}<span>{source.label}</span>{#if count}<span class="source-count"
+											>{count}</span
 										>{/if}</CarbonButton
 								>{/each}
 						</div>
@@ -367,7 +367,6 @@
 									>Stage {items.length || ''}
 									{items.length === 1 ? 'change' : 'changes'}<ArrowRight
 										size={14}
-										class="ml-3"
 										aria-hidden="true"
 									/></CarbonButton
 								>{/if}{/snippet}
@@ -394,11 +393,7 @@
 						</div>
 						{#if staged.window.mode === 'next'}<div class="demo-action-row">
 								<CarbonButton size="sm" onclick={() => trigger('restart')}
-									>Simulate restart<ArrowRight
-										size={14}
-										class="ml-3"
-										aria-hidden="true"
-									/></CarbonButton
+									>Simulate restart<ArrowRight size={14} aria-hidden="true" /></CarbonButton
 								>
 							</div>
 						{:else if staged.window.mode === 'idle'}<dl class="demo-metrics">
@@ -455,7 +450,6 @@
 								<CarbonButton size="sm" onclick={() => trigger('advance')}
 									>Advance to scheduled time<ArrowRight
 										size={14}
-										class="ml-3"
 										aria-hidden="true"
 									/></CarbonButton
 								>

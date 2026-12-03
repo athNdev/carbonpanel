@@ -22,6 +22,7 @@ one at https://mozilla.org/MPL/2.0/.
 		serverStatusTone as getStatusTagType
 	} from '$lib/features/servers/presentation';
 	import { formatRpcError } from '$lib/api/rpc-error';
+	import { reportServerActionFailure } from '$lib/features/servers/action-failure';
 	import { toast } from 'svelte-sonner';
 	import {
 		Plus,
@@ -54,11 +55,6 @@ one at https://mozilla.org/MPL/2.0/.
 	let viewMode = $state<'table' | 'tiles'>('table');
 	let loading = $state(false);
 	const inventoryState = serverInventory.state;
-	let loadError = $derived(
-		$inventoryState.error && servers.length === 0
-			? formatRpcError($inventoryState.error, 'Could not load servers. Try again.')
-			: null
-	);
 	let pendingDelete = $state<Server | null>(null);
 	let confirmOpen = $state(false);
 	let deleteDisposition = $state<'delete' | 'keep' | 'detach' | 'export'>('delete');
@@ -66,15 +62,27 @@ one at https://mozilla.org/MPL/2.0/.
 	// empty state until the first fetch settles so "no servers" never
 	// flashes for fleets that simply haven't loaded yet.
 	let hydrated = $derived($inventoryState.hydrated);
+	// A reset can leave the inventory settled without hydration (no servers,
+	// no error, not loading). Remember that this page has had its chance to
+	// request or observe the list so that state converges to the visible retry
+	// instead of four permanent skeletons.
+	let listAttempted = $state(false);
+	let settledWithoutHydration = $derived(!hydrated && listAttempted && !$inventoryState.loading);
+	let loadError = $derived(
+		($inventoryState.error && servers.length === 0) || settledWithoutHydration
+			? formatRpcError($inventoryState.error, 'Could not load servers. Try again.')
+			: null
+	);
 
 	onMount(async () => {
+		listAttempted = true;
 		if (hydrated) return;
 		await loadServers();
 	});
 
-	async function loadServers() {
+	async function loadServers(supersede = false) {
 		try {
-			await serversStore.fetchServers(false);
+			await serversStore.fetchServers(false, supersede);
 		} catch (err) {
 			console.error('Failed to fetch servers:', err);
 		}
@@ -128,9 +136,7 @@ one at https://mozilla.org/MPL/2.0/.
 				`${action === 'recreate' ? 'Recreating' : action === 'stop' ? 'Stopping' : action === 'restart' ? 'Restarting' : 'Starting'} ${server.name}…`
 			);
 		} catch (error) {
-			toast.error(
-				`Failed to ${action} server: ${error instanceof Error ? error.message : 'Unknown error'}`
-			);
+			reportServerActionFailure(action, error);
 		} finally {
 			loading = false;
 		}
@@ -165,9 +171,7 @@ one at https://mozilla.org/MPL/2.0/.
 						: `Deleted ${server.name}`
 			);
 		} catch (error) {
-			toast.error(
-				`Failed to ${disposition === 'export' ? 'export' : 'delete'} server: ${error instanceof Error ? error.message : 'Unknown error'}`
-			);
+			reportServerActionFailure(disposition === 'export' ? 'export' : 'delete', error);
 		} finally {
 			loading = false;
 			pendingDelete = null;
@@ -186,12 +190,7 @@ one at https://mozilla.org/MPL/2.0/.
 			<CarbonTag type="blue" size="sm">MANAGEMENT</CarbonTag>
 		{/snippet}
 		{#snippet actions()}
-			<CarbonButton
-				kind="primary"
-				size="md"
-				href={resolve('/servers/new')}
-				class="justify-center gap-2"
-			>
+			<CarbonButton kind="primary" size="md" href={resolve('/servers/new')} class="justify-center">
 				<Plus class="h-4 w-4" />
 				<span>Create server</span>
 			</CarbonButton>
@@ -307,8 +306,9 @@ one at https://mozilla.org/MPL/2.0/.
 		</div>
 	</div>
 
-	<!-- Loading skeleton (cold direct load, before first fetch settles) -->
-	{#if !hydrated}
+	<!-- Loading skeleton (cold direct load, before first fetch settles). Once a
+	     fetch settles without hydration, fall through to the retry state. -->
+	{#if !hydrated && !settledWithoutHydration}
 		<div
 			class="w-full overflow-hidden rounded-none border border-border bg-background"
 			role="status"
@@ -334,7 +334,12 @@ one at https://mozilla.org/MPL/2.0/.
 			<p class="mx-auto mb-6 max-w-md font-sans text-xs text-muted-foreground">
 				{loadError}
 			</p>
-			<CarbonButton kind="secondary" size="sm" onclick={loadServers} class="justify-center">
+			<CarbonButton
+				kind="secondary"
+				size="sm"
+				onclick={() => loadServers(true)}
+				class="justify-center"
+			>
 				<RefreshCcw class="h-4 w-4" />
 				<span>Retry</span>
 			</CarbonButton>
@@ -357,7 +362,7 @@ one at https://mozilla.org/MPL/2.0/.
 					kind="primary"
 					size="md"
 					href={resolve('/servers/new')}
-					class="inline-flex justify-center gap-2"
+					class="inline-flex justify-center"
 				>
 					<Plus class="h-4 w-4" />
 					<span>Create server</span>

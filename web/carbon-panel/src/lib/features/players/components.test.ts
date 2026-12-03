@@ -90,6 +90,96 @@ test('PlayerRoster derives server options without an effect write loop', () => {
 	);
 });
 
+test('PlayerRoster expands into a full-width structured detail row', () => {
+	const s = source('PlayerRoster.svelte');
+	assert.match(s, /<td colspan="7" class="p-0">/, 'details span the whole roster row');
+	assert.match(
+		s,
+		/id="player-row-detail-\{index\}"/,
+		'the expansion row has a stable relationship id'
+	);
+	assert.match(
+		s,
+		/aria-controls="player-row-detail-\{index\}"/,
+		'the disclosure names its detail row'
+	);
+	assert.match(
+		s,
+		/<span class="mono-label shrink-0">ID<\/span>/,
+		'the opaque identity is labelled apart from the name'
+	);
+	assert.match(
+		s,
+		/<h3 class="mono-label-strong">Presence observation<\/h3>/,
+		'presence has its own named section'
+	);
+	assert.match(
+		s,
+		/<h3 class="mono-label-strong">Observed aliases<\/h3>/,
+		'aliases have their own named section'
+	);
+	assert.match(s, /<h3 class="mono-label-strong">Access<\/h3>/, 'access has its own named section');
+	assert.match(
+		s,
+		/<h3 class="mono-label-strong">Handle player<\/h3>/,
+		'actions are grouped under one heading'
+	);
+	assert.match(
+		s,
+		/showPermissionNote=\{false\}/,
+		'the row explains denied actions once instead of four times'
+	);
+	assert.match(s, /permissionNoteFor\(player\)/, 'the row derives a single permission explanation');
+	assert.doesNotMatch(
+		s,
+		/max-w-md space-y-2 border-l/,
+		'no cramped detail block inside the name column'
+	);
+});
+
+test('PlayerRoster keeps the presence distinction and per-row action semantics', () => {
+	const s = source('PlayerRoster.svelte');
+	assert.match(s, /Non-authoritative/, 'the glanceable row still marks non-authoritative presence');
+	assert.match(s, /Never observed/, 'a missing last-seen is not rendered as a timestamp');
+	assert.match(
+		s,
+		/Select a server for this player first/,
+		'a missing server explains why actions are unavailable'
+	);
+	assert.match(s, /permissionActionFor\(action\)/, 'permission checks use the RPC RBAC action');
+	assert.doesNotMatch(
+		s,
+		/accessRank\(player\)/,
+		'the opaque numeric access rank is not shown as a user-facing fact'
+	);
+});
+
+test('PlayerRoster keeps presence, access and management glanceable at narrow widths', () => {
+	const s = source('PlayerRoster.svelte');
+	assert.match(
+		s,
+		/max-\[1199px\]:hidden/,
+		'wide table columns collapse instead of forcing page overflow'
+	);
+	assert.match(
+		s,
+		/<div class="mt-2 min-\[1200px\]:hidden">/,
+		'narrow rows keep an inline manage control'
+	);
+	assert.match(
+		s,
+		/<span class="mono-label shrink-0">ID<\/span>/,
+		'the narrow row still labels the opaque id'
+	);
+	assert.match(s, /<CarbonSelect\s+label="Sort by"/, 'narrow layouts keep a sort control');
+	assert.match(
+		s,
+		/Sort \{filter\.sortDescending \? 'descending ↓' : 'ascending ↑'\}/,
+		'sort direction stays reversible'
+	);
+	assert.match(s, /Never observed/, 'the narrow metadata line preserves the never-observed state');
+});
+
 test('PlayerRoster has accessible sortable headers, keyboard map and scoped states', () => {
 	const s = source('PlayerRoster.svelte');
 	assert.match(s, /aria-sort=/, 'sortable headers expose aria-sort');
@@ -159,6 +249,7 @@ test('skin reads are scoped to the player server for server-scoped moderators', 
 	assert.match(avatar, /getPlayerSkin/, 'skins come from the same-origin RPC');
 	assert.match(avatar, /serverId: scope/, 'the skin read carries the known server scope');
 	assert.match(avatar, /kind: 'face'/, 'the face asset is requested');
+	assert.match(avatar, /kind: 'skin'/, 'the full texture is requested from the same RPC');
 
 	const roster = source('PlayerRoster.svelte');
 	assert.match(
@@ -167,6 +258,57 @@ test('skin reads are scoped to the player server for server-scoped moderators', 
 		'each row passes its own server id, not the (possibly empty) roster scope'
 	);
 	assert.doesNotMatch(roster, /skinRef=\{player\.skinRef\}\s*\n\s*\{serverId\}/);
+});
+
+test('player detail renders a static full-body canvas while list rows stay face-only', () => {
+	const avatar = readFileSync(
+		new URL('../../components/player-avatar.svelte', import.meta.url),
+		'utf8'
+	);
+	assert.match(
+		avatar,
+		/renderSkinPortrait\(/,
+		'the full texture goes through the local portrait renderer'
+	);
+	assert.match(avatar, /<canvas/, 'the full preview is a canvas, not the raw texture image');
+	assert.match(avatar, /data-skin-preview="full"/, 'the preview has a stable regression hook');
+	assert.match(avatar, /data-skin-stage=/, 'the reserved portrait footprint has a hook');
+	assert.match(avatar, /role="img"/, 'the canvas exposes an image role');
+	assert.match(avatar, /aria-label="\{name\} full-body skin preview"/, 'the canvas is named');
+	assert.match(
+		avatar,
+		/aria-hidden=\{!fullRendered\}/,
+		'a canvas that has not drawn is withheld from assistive technology'
+	);
+	assert.match(
+		avatar,
+		/image\.onerror = \(\) => \{/,
+		'a corrupt texture takes the decode-error path instead of staying blank'
+	);
+	assert.match(
+		avatar,
+		/max-w-none/,
+		'the portrait keeps its intrinsic ratio instead of the global canvas width cap'
+	);
+	assert.doesNotMatch(
+		avatar,
+		/fullSizeClass|h-36 w-36/,
+		'the old bordered side-by-side full texture size is gone'
+	);
+	assert.doesNotMatch(
+		avatar,
+		/<img[\s\S]{0,200}src=\{fullUrl\}/,
+		'the raw full-skin texture is no longer rendered as an img'
+	);
+
+	const detail = readFileSync(
+		new URL('../../../routes/players/[key]/+page.svelte', import.meta.url),
+		'utf8'
+	);
+	assert.match(detail, /showFullSkin/, 'the player detail route opts into the full preview');
+
+	const roster = source('PlayerRoster.svelte');
+	assert.doesNotMatch(roster, /showFullSkin/, 'normal list avatars stay face-only');
 });
 
 test('PlayerLookup discloses every unresolved state and never invents an identity', () => {
@@ -191,6 +333,23 @@ test('PlayerLookup discloses every unresolved state and never invents an identit
 		s,
 		/#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?\b/,
 		'no page-local arbitrary hex colors'
+	);
+});
+
+test('player lookup keeps its compact flat portrait contract', () => {
+	// Lookup returns a server-rendered 16x32 portrait (`kind: portrait`), not the
+	// raw 64x64 skin atlas. Reusing the full-body renderer would require widening
+	// that RPC response, which is deliberately out of scope for this view.
+	const lookup = source('PlayerLookup.svelte');
+	assert.match(
+		lookup,
+		/portraitUrl\(response\?\.skin\)/,
+		'lookup keeps the bounded portrait bytes'
+	);
+	assert.doesNotMatch(
+		lookup,
+		/showFullSkin|renderSkinPortrait/,
+		'lookup does not gain the full-body preview'
 	);
 });
 
@@ -239,5 +398,90 @@ test('capability diagnostics show actionable text instead of fake controls', () 
 		s,
 		/#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?\b/,
 		'no page-local arbitrary hex colors'
+	);
+});
+
+test('player overview leads with presence, separates the timeline facts and aligns aliases', () => {
+	const s = readFileSync(
+		new URL('../../../routes/players/[key]/+page.svelte', import.meta.url),
+		'utf8'
+	);
+	assert.match(
+		s,
+		/presenceExplanation\(detail\.presence, \{ lastSeen: detail\.lastSeen \}\)/,
+		'the actual presence state and its observation context are primary'
+	);
+	assert.match(s, /<dt class="mono-label">First recorded<\/dt>/, 'first recorded is its own fact');
+	assert.match(s, /<dt class="mono-label">Last observed<\/dt>/, 'last observed is its own fact');
+	assert.match(s, /Never observed/, 'a missing last observation stays visible');
+	assert.match(
+		s,
+		/<caption class="sr-only">Aliases observed for this identity<\/caption>/,
+		'alias rows have an accessible table name'
+	);
+	assert.match(
+		s,
+		/<th scope="col" class="mono-label py-2 pr-4 text-left">Name<\/th>/,
+		'aliases align name, date and source under column headings'
+	);
+	assert.match(
+		s,
+		/dataSourceLabel\(alias\.source\)/,
+		'alias source is readable, not an enum number'
+	);
+	assert.doesNotMatch(
+		s,
+		/text-warning-text[^>]*>\s*\{nameHistoryNote/,
+		'historical scope is quiet explanatory text, not a warning'
+	);
+
+	const presenceAt = s.search(/>\s*Presence\s*<\/h2>/);
+	const timelineAt = s.search(/>\s*Timeline\s*<\/h2>/);
+	const identityAt = s.search(/>\s*Identity\s*<\/h2>/);
+	const aliasesAt = s.search(/>\s*Observed aliases\s*<\/h2>/);
+	assert.ok(
+		presenceAt >= 0 && presenceAt < timelineAt && timelineAt < identityAt && identityAt < aliasesAt,
+		'presence precedes timeline, identity and alias history in the reading order'
+	);
+});
+
+test('player detail presence tags share the prose observation', () => {
+	const s = readFileSync(
+		new URL('../../../routes/players/[key]/+page.svelte', import.meta.url),
+		'utf8'
+	);
+	assert.match(
+		s,
+		/import PresenceTag from '\$lib\/features\/players\/PresenceTag\.svelte'/,
+		'the page uses the shared presence tag component'
+	);
+	const tags =
+		s.match(/<PresenceTag presence=\{detail\.presence\} lastSeen=\{detail\.lastSeen\}/g) ?? [];
+	assert.ok(tags.length >= 2, 'the header and overview tags receive the last-seen context');
+	assert.doesNotMatch(
+		s,
+		/\{presenceLabel\(detail\.presence\)\}/,
+		'no tag falls back to the protocol label without observation context'
+	);
+});
+
+test('Presence tab integrates evidence with the session hierarchy', () => {
+	const s = readFileSync(
+		new URL('../../../routes/players/[key]/+page.svelte', import.meta.url),
+		'utf8'
+	);
+	assert.match(s, /id="player-presence-heading"/, 'presence has a readable section heading');
+	assert.match(s, /Supporting evidence/, 'the evidence block is part of the same section');
+	assert.match(s, /Observed sessions/, 'sessions sit under the same presence hierarchy');
+	assert.match(
+		s,
+		/<PlayerProvenance observation=\{detail\.presenceObservation\} \/>/,
+		'provenance is rendered in its full fact layout, not a run-on'
+	);
+	assert.match(s, /session\.estimate \? 'Estimated' : 'Not estimated'/, 'estimates stay explicit');
+	assert.doesNotMatch(
+		s,
+		/<CarbonStructuredList>\s*\{#snippet header\(\)\}\s*<p class="mono-label-strong">Presence provenance/,
+		'provenance is not a separate nested card below the sessions table'
 	);
 });

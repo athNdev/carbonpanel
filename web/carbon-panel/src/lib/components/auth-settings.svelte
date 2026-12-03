@@ -399,7 +399,7 @@ one at https://mozilla.org/MPL/2.0/.
 					<CarbonButton
 						kind="primary"
 						size="md"
-						class="w-full justify-center gap-2"
+						class="w-full justify-center"
 						onclick={saveSettings}
 						disabled={saving || !hasChanges || sessionTimeoutError !== ''}
 					>

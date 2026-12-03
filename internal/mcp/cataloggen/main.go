@@ -65,8 +65,13 @@ func fieldsKey(m protoreflect.MessageDescriptor) string {
 }
 
 func buildForMethod(service, method string) string {
-	if service == "ServerService" && (method == "ExportServerArchive" || method == "PreviewServerArchive") {
-		return "PanelBuildServerPortability"
+	if service == "ServerService" {
+		switch method {
+		case "ExportServerArchive", "PreviewServerArchive":
+			return "PanelBuildServerPortability"
+		case "PauseServer", "DeepSleepServer":
+			return "PanelBuildServerModes"
+		}
 	}
 	switch service {
 	case "PlayerService", "WorldService", "WorldViewService", "ModBrowseService":

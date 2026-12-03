@@ -594,7 +594,13 @@ async function seedPackagedRoutes(page, state, authMode) {
 				]
 			});
 		}
-		if (method === 'ListWorldEntries') return reply({ entries: WORLD_ENTRIES });
+		if (method === 'ListWorldEntries')
+			return reply({ entries: state.worldEntries === 'empty' ? [] : WORLD_ENTRIES });
+		if (method === 'ListBindings')
+			return reply({
+				configuredLevelName: 'seed-world',
+				bindings: [{ serverId: 'srv-1', levelName: 'seed-world', revisionId: 'rev-1' }]
+			});
 		if (method === 'ListWorldViewTargets') return reply({ targets: WORLD_TARGETS });
 		if (method === 'GetWorldViewStatus') return reply({ target: WORLD_TARGETS[0] });
 		if (method === 'GetMinecraftVersions') return reply({ versions: ['1.21.1', '1.20.4'], latest: '1.21.1' });
@@ -833,10 +839,11 @@ const PACKAGED_ROUTES = [
 		h1: 'World Library',
 		controls: [
 			['heading', 'World Library'],
-			['textbox', 'Search world library'],
-			['combobox', 'Edition'],
-			['button', 'Reset filters'],
-			['link', 'Seeded Overworld']
+			['textbox', 'Search saved revisions'],
+			['combobox', 'Filter revisions by edition'],
+			['link', 'Seeded Overworld'],
+			['complementary', 'Running server worlds'],
+			['button', 'View map for Alpha Server, seed-world']
 		]
 	},
 	{
@@ -1591,6 +1598,36 @@ async function runPackagedRouteJourney(browser, base, theme = 'light') {
 		}
 
 		await page.setViewportSize({ width: 1440, height: 900 });
+		await check(`route /library ${theme}: empty saved revisions state is exposed without a stale table`, async () => {
+			state.worldEntries = 'empty';
+			try {
+				await page.goto(root + '/library', { waitUntil: 'domcontentloaded' });
+				await page.getByRole('heading', { name: 'No saved library revisions yet' }).waitFor();
+				await page
+					.getByText('Import a world or create a revision from a configuration.', {
+						exact: true
+					})
+					.waitFor();
+				assert.equal(
+					await page.getByRole('table').count(),
+					0,
+					'the empty state must not leave a stale revisions table'
+				);
+				assert.equal(
+					await page.getByRole('link', { name: 'Seeded Overworld', exact: true }).count(),
+					0,
+					'the empty state must not render a stale revision row'
+				);
+				assert.equal(
+					await page.getByRole('textbox', { name: 'Search saved revisions' }).count(),
+					0,
+					'the empty state must not render stale revision filters'
+				);
+				return { empty: true };
+			} finally {
+				state.worldEntries = undefined;
+			}
+		});
 		await check(`route /servers ${theme}: empty state is exposed`, async () => {
 			state.servers = 'empty';
 			await page.goto(root + '/servers', { waitUntil: 'domcontentloaded' });

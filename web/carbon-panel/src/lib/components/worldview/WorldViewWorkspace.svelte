@@ -813,7 +813,6 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 						<CarbonButton
 							kind="secondary"
 							size="sm"
-							class="gap-2"
 							aria-label="Expand world map"
 							title="Expand world map"
 							onclick={onexpand}
@@ -889,13 +888,13 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			{/snippet}
 			{#snippet actions()}
 				{#if presentation === 'page'}
-					<CarbonButton kind="tertiary" size="sm" href={worldListHref} class="gap-2">
+					<CarbonButton kind="tertiary" size="sm" href={worldListHref}>
 						<ArrowLeft class="h-3.5 w-3.5" />
 						<span>{canBrowseAll ? 'All worlds' : 'Server maps'}</span>
 					</CarbonButton>
 				{/if}
 				{#if canRead && !denied && worldRef && !statusUnavailable && view !== 'unknown'}
-					<CarbonButton kind="secondary" size="sm" class="gap-2" onclick={retry}>
+					<CarbonButton kind="secondary" size="sm" onclick={retry}>
 						<RefreshCw class="h-3.5 w-3.5" aria-hidden="true" />
 						<span>Refresh</span>
 					</CarbonButton>
@@ -1125,14 +1124,14 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 									? 'last known'
 									: VIEW_STATE_LABEL[
 											view
-										].toLowerCase()}. Map navigation is provided by the renderer; tab into the map to use its controls."
+										].toLowerCase()}. Map navigation is provided by the renderer; the map frame stays out of the keyboard tab order."
 								tabindex="0"
 								onkeydown={handleMapKeydown}
 							>
 								<iframe
 									src={embed.src}
 									title="World map for {statusTarget?.name || worldRef?.levelName || 'this world'}"
-									tabindex="0"
+									tabindex="-1"
 									class="h-[36rem] w-full border-0 bg-background sm:h-[44rem]"
 									loading="lazy"
 									sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
