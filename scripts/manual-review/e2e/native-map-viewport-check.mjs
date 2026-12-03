@@ -172,6 +172,10 @@ async function runPackagedWorldView(browser) {
         id: "nether",
         kind: "poi",
         dimension: "nether",
+        // Inside the preserved camera (X -128 / Z 92) after a dimension
+        // switch, so the pin itself proves the marker handoff.
+        x: -120,
+        z: 80,
         label: "Nether location",
       },
       {
@@ -459,6 +463,15 @@ async function runPackagedWorldView(browser) {
         .getByRole("button", { name: "Waypoint: Village gate", exact: true })
         .count(),
       0,
+    );
+    assert.ok(
+      markerReads.some(
+        (request) =>
+          request.serverId === native.serverId &&
+          request.worldRef?.levelName === worldRef.levelName &&
+          request.dimension === "nether",
+      ),
+      "the overlay list refetches for the Nether dimension",
     );
     results.push(
       "the native dimension switch serves nether tiles in the same session, keeps the camera, and scopes markers to the visible dimension",
