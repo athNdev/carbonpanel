@@ -1,0 +1,702 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MPL-2.0
+"""Audit and validate the owner-approved historical version replacement.
+
+The replacement is a Nightly-only PROPOSAL. It maps public display labels onto
+existing, verified source identities:
+
+    1.0.40            -> proposed 1.0.0            (published artifacts unchanged)
+    3.0.0-alpha.1     -> proposed 2.0.0-preview.1  (GHCR preview unchanged)
+    carbonpanel-v2.0.0 -> proposed 2.0.0           (source-only tag unchanged)
+
+It removes four entries from the Carbon Panel public timeline without deleting
+their provenance. Nothing here moves a ref, publishes an asset, edits a registry,
+creates a redirect or changes the live site. The tool is read-only except for the
+explicit ``rollback-manifest`` command, which refuses tracked paths.
+"""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+from datetime import datetime, timezone
+
+_ROOT = Path(__file__).resolve().parent.parent
+if str(_ROOT) not in sys.path:
+    sys.path.insert(0, str(_ROOT))
+
+ROOT = _ROOT
+PROPOSAL_PATH = "docs/plans/historical-version-replacement.json"
+PLAN_PATH = "docs/plans/historical-version-replacement.md"
+CATALOG_PATH = "docs/release-history.json"
+CONTRACT_PATH = "docs/website-source.json"
+INDEX_PATH = "docs/version-index.json"
+CT_MANIFEST_PATH = "packaging/proxmox-controller-ct/manifest.json"
+CHANGELOG_PATH = "CHANGELOG.md"
+CHANGELOG_SOURCE_PATH = "docs/changelog-source.json"
+EXCLUDED = ("1.0.38", "3.0.0-beta.4", "2.0.15", "3.0.0-beta.3")
+EXPECTED_TIMELINE = ("1.0.0", "2.0.0-preview.1", "2.0.0", "2.0.1", "2.1.0", "2.2.0")
+EXPECTED_REMOVED = {
+    "v1.0.38": "carbonpanel-source-only",
+    "v3.0.0-beta.4": "upstream-name-collision",
+    "v2.0.15": "upstream-identical",
+    "v3.0.0-beta.3": "upstream-identical",
+}
+RETIRED_TAG_NAMES = frozenset({
+    "v1.0.38", "v3.0.0-beta.4", "v2.0.15", "v3.0.0-beta.3",
+})
+FORBIDDEN_TAGS = ("v1.0.0", "carbonpanel-v1.0.0",
+                  "v2.0.0-preview.1", "carbonpanel-v2.0.0-preview.1")
+FORBIDDEN_ROUTES = ("/docs/versions/1.0.0/", "/docs/versions/2.0.0-preview.1/")
+PUBLIC_TIMELINE_FILES = (
+    CHANGELOG_PATH,
+    "docs/carbon-panel/src/content/docs/changelog.md",
+    "web/carbon-panel/src/lib/changelog.md",
+    "landing/index.html",
+)
+ROLLBACK_REFERENCE_FILES = (
+    ".github/workflows/upgrade-rehearsal.yml",
+    ".github/workflows/qualify-panel-systemd.yml",
+    ".github/workflows/cd.yml",
+    "docs/releases.md",
+    CONTRACT_PATH,
+    INDEX_PATH,
+    CT_MANIFEST_PATH,
+    "scripts/release.py",
+    "scripts/docker_readable_aliases.py",
+    "scripts/upgrade_rehearsal_ci.py",
+)
+SHA = re.compile(r"^[0-9a-f]{40}$")
+DIGEST = re.compile(r"^sha256:[0-9a-f]{64}$")
+SEMVER = re.compile(r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
+                    r"(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$")
+
+
+def _read(root, relative):
+    return (Path(root) / relative).read_text(encoding="utf-8")
+
+
+def _git(root, *args, check=True):
+    return subprocess.run(
+        ["git", *args], cwd=str(root), text=True, capture_output=True,
+        encoding="utf-8", errors="replace", check=check)
+
+
+def _sha256(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def load(root=ROOT):
+    return json.loads(_read(root, PROPOSAL_PATH))
+
+
+_TAG_STATE_CACHE = {}
+
+
+def tag_state(root, name):
+    """Resolve an exact tag without ever creating or moving a ref.
+
+    The process-local cache keeps repeated proposal audits cheap. A CLI run is
+    short-lived; refs are immutable for the lifetime of an audit.
+    """
+    root = Path(root)
+    cache_key = (str(root.resolve()), name)
+    if cache_key in _TAG_STATE_CACHE:
+        return dict(_TAG_STATE_CACHE[cache_key])
+    state = _tag_state_uncached(root, name)
+    _TAG_STATE_CACHE[cache_key] = state
+    return dict(state)
+
+
+def _tag_state_uncached(root, name):
+    verify = _git(root, "rev-parse", "--verify", "--quiet", f"refs/tags/{name}",
+                  check=False)
+    if verify.returncode != 0 or not verify.stdout.strip():
+        return {"name": name, "exists": False}
+    obj = verify.stdout.strip()
+    kind = _git(root, "cat-file", "-t", obj).stdout.strip()
+    peeled = obj
+    if kind == "tag":
+        peeled = _git(root, "rev-parse", f"{name}^{{commit}}").stdout.strip()
+    ancestor = _git(root, "merge-base", "--is-ancestor", peeled, "HEAD",
+                    check=False).returncode == 0
+    date = _git(root, "show", "-s", "--format=%cI", peeled).stdout.strip()
+    return {
+        "name": name,
+        "exists": True,
+        "object": obj,
+        "kind": kind,
+        "peeled_commit": peeled,
+        "ancestor_of_head": ancestor,
+        "commit_date": date,
+    }
+
+
+def _catalog_by_name(catalog):
+    return {item["name"]: item for item in catalog.get("tags", [])}
+
+
+def _stable(contract):
+    return contract["channels"]["stable"]
+
+
+def _check(condition, message, errors):
+    if not condition:
+        errors.append(message)
+
+
+def _check_tag_source(entry, state, errors):
+    source = entry["source"]
+    tag = source.get("tag")
+    if not isinstance(tag, str):
+        errors.append(f"{entry['display']}: source tag must be a string")
+        return
+    if not state.get(tag, {}).get("exists"):
+        errors.append(f"{entry['display']}: source tag {tag} does not exist")
+    if entry.get("artifact_identity") != tag:
+        errors.append(
+            f"{entry['display']}: artifact identity must remain {tag!r}; "
+            "no replacement asset exists")
+
+
+def validate(proposal, root=ROOT, tags=None):
+    """Fail closed on any drift from the approved mapping or a false claim."""
+    errors = []
+    tags = tags if tags is not None else {name: tag_state(root, name) for name in (
+        "v1.0.40", "v3.0.0-alpha.1", "carbonpanel-v2.0.0",
+        "carbonpanel-v2.0.1", "carbonpanel-v2.1.0", *FORBIDDEN_TAGS)}
+    catalog = json.loads(_read(root, CATALOG_PATH))
+    contract = json.loads(_read(root, CONTRACT_PATH))
+    index = json.loads(_read(root, INDEX_PATH))
+    ct_manifest = json.loads(_read(root, CT_MANIFEST_PATH))
+    by_name = _catalog_by_name(catalog)
+    stable = _stable(contract)
+
+    _check(proposal.get("schema") == "carbonpanel.historical-version-replacement/v1",
+           "proposal schema is not carbonpanel.historical-version-replacement/v1", errors)
+    _check(proposal.get("status") == "nightly-proposal",
+           "proposal must stay a Nightly proposal until artifacts are qualified", errors)
+    _check(proposal.get("owner_approved") is True,
+           "proposal must record owner approval", errors)
+    _check(proposal.get("repository") == "athNdev/carbonpanel",
+           "proposal repository must be the first-party panel", errors)
+    publication = proposal.get("publication") or {}
+    for key, value in publication.items():
+        _check(value is False, f"publication.{key} must remain false in this worker", errors)
+    for key in ("published", "redirects", "compatibility_aliases", "announcement",
+                "ref_moves", "asset_changes", "registry_changes",
+                "release_entry_changes", "live_site_changes"):
+        _check(key in publication, f"publication.{key} must be declared false", errors)
+
+    timeline = proposal.get("public_timeline") or []
+    displays = tuple(item.get("display") for item in timeline)
+    _check(displays == EXPECTED_TIMELINE,
+           f"public timeline must be exactly {EXPECTED_TIMELINE}, got {displays}", errors)
+    if len(timeline) != len(EXPECTED_TIMELINE):
+        _check(False, "public timeline length is wrong", errors)
+
+    for entry in timeline:
+        display = entry.get("display")
+        if not isinstance(display, str) or not SEMVER.fullmatch(display):
+            errors.append(f"{display!r}: display is not SemVer")
+        source = entry.get("source") or {}
+        kind = source.get("kind")
+        tag = source.get("tag")
+        if kind in ("published-release", "verified-preview", "source-only", "retained"):
+            _check_tag_source(entry, tags, errors)
+        else:
+            _check(kind == "candidate", f"{display}: unknown source kind {kind!r}", errors)
+
+        if display == "1.0.0":
+            _check(kind == "published-release", "1.0.0 must map to the published release", errors)
+            _check(tag == "v1.0.40", "1.0.0 must map to v1.0.40", errors)
+            record = by_name.get(tag) or {}
+            canonical = catalog.get("canonical_stable") or {}
+            _check(record.get("classification") == "carbonpanel-published-stable",
+                   "1.0.0 source must be the published stable classification", errors)
+            _check(record.get("peeled_commit") == stable.get("commit"),
+                   "1.0.0 source peel must equal the stable contract commit", errors)
+            _check(tags.get(tag, {}).get("peeled_commit") == stable.get("commit"),
+                   "1.0.0 source tag must peel to the stable contract commit", errors)
+            _check(stable.get("tag") == "v1.0.40" and stable.get("version") == "1.0.40",
+                   "the tracked stable contract must remain v1.0.40/1.0.40", errors)
+            _check(canonical.get("git_tag") == "v1.0.40"
+                   and canonical.get("commit") == stable.get("commit")
+                   and canonical.get("image_digest") == stable.get("image", {}).get("digest"),
+                   "canonical stable metadata must remain the v1.0.40 release", errors)
+            _check(canonical.get("release_asset_count") == 8,
+                   "the v1.0.40 release must retain its eight verified assets", errors)
+            _check(canonical.get("manifest_asset") == "release-manifest.json",
+                   "the v1.0.40 release manifest must stay the identity anchor", errors)
+            _check(entry.get("renumbered") is True, "1.0.0 is a renumbered display", errors)
+
+        elif display == "2.0.0-preview.1":
+            _check(kind == "verified-preview",
+                   "2.0.0-preview.1 must map to the verified preview", errors)
+            _check(tag == "v3.0.0-alpha.1", "2.0.0-preview.1 must map to v3.0.0-alpha.1", errors)
+            record = by_name.get(tag) or {}
+            registries = catalog.get("registries") or {}
+            _check(record.get("classification") == "carbonpanel-legacy-preview",
+                   "preview source must be classified carbonpanel-legacy-preview", errors)
+            _check(record.get("peeled_commit") == registries.get("alpha_preview_revision"),
+                   "preview catalog revision must match the registry inventory", errors)
+            _check(tags.get(tag, {}).get("peeled_commit") ==
+                   registries.get("alpha_preview_revision"),
+                   "preview tag must peel to the recorded registry revision", errors)
+            _check(registries.get("alpha_preview_digest") ==
+                   "sha256:5c909828f7fc39bfeef5cb2302af67d1ce603c1182527094f0b621bd497b276c",
+                   "preview digest must remain the recorded GHCR-only digest", errors)
+            _check("3.0.0-alpha.1" in registries.get("ghcr_tags", []),
+                   "preview must remain recorded in GHCR tags", errors)
+            _check(entry.get("renumbered") is True, "preview display is renumbered", errors)
+
+        elif display == "2.0.0":
+            _check(kind == "source-only", "2.0.0 must use the source-only tag", errors)
+            _check(tag == "carbonpanel-v2.0.0", "2.0.0 must use carbonpanel-v2.0.0", errors)
+            occupied = (catalog.get("occupied_product_tags") or {}).get(tag)
+            _check(tags.get(tag, {}).get("kind") == "tag",
+                   "carbonpanel-v2.0.0 must stay an annotated tag", errors)
+            _check(occupied is not None
+                   and tags.get(tag, {}).get("peeled_commit") == occupied,
+                   "carbonpanel-v2.0.0 must peel to the occupied commit", errors)
+            canonical = catalog.get("canonical_stable") or {}
+            _check(canonical.get("git_tag") != tag,
+                   "the source-only tag must not be presented as a published release", errors)
+            _check(entry.get("renumbered") is False,
+                   "2.0.0 is retained, not renumbered", errors)
+
+        elif display in ("2.0.1", "2.1.0"):
+            _check(kind == "retained", f"{display} must stay retained", errors)
+            expected_tag = "carbonpanel-v" + display
+            _check(tag == expected_tag, f"{display} must use {expected_tag}", errors)
+            _check(source.get("commit") == tags.get(tag, {}).get("peeled_commit"),
+                   f"{display} source commit must equal the exact tag peel", errors)
+            _check(entry.get("renumbered") is False,
+                   f"{display} must not be renumbered", errors)
+
+        elif display == "2.2.0":
+            _check(kind == "candidate", "2.2.0 must stay an untagged candidate", errors)
+            _check(tag is None, "2.2.0 must not have a source tag yet", errors)
+            _check(source.get("marker") == "Unreleased",
+                   "2.2.0 must stay the Unreleased candidate", errors)
+            _check(entry.get("artifact_identity") is None,
+                   "2.2.0 must not claim a released artifact identity", errors)
+            _check(not tags.get("carbonpanel-v2.2.0", {}).get("exists"),
+                   "carbonpanel-v2.2.0 must not exist while the candidate is Unreleased", errors)
+            _check(not tag_state(root, "v2.2.0").get("exists"),
+                   "v2.2.0 must not exist while the candidate is Unreleased", errors)
+            changelog = _read(root, CHANGELOG_PATH)
+            _check("## [Unreleased]" in changelog,
+                   "CHANGELOG must still carry the Unreleased heading", errors)
+        else:
+            errors.append(f"unexpected timeline entry {display!r}")
+
+    removed = proposal.get("removed_public_entries") or []
+    removed_tags = [item.get("tag") for item in removed]
+    _check(sorted(removed_tags) == sorted(EXPECTED_REMOVED),
+           "removed entries must be exactly the four approved entries", errors)
+    for entry in removed:
+        tag = entry.get("tag")
+        record = by_name.get(tag)
+        _check(record is not None,
+               f"removed entry {tag} must stay in the provenance catalog", errors)
+        if record is not None:
+            _check(record.get("classification") == EXPECTED_REMOVED.get(tag),
+                   f"removed entry {tag} classification changed", errors)
+        _check(isinstance(entry.get("reason"), str) and entry["reason"].strip(),
+               f"removed entry {tag} needs a reason", errors)
+        _check(isinstance(entry.get("attribution"), str) and entry["attribution"].strip(),
+               f"removed entry {tag} needs retained attribution", errors)
+        _check(tag not in [item.get("source", {}).get("tag") for item in timeline],
+               f"removed entry {tag} must not appear in the public timeline", errors)
+        _check(entry.get("display") not in displays,
+               f"removed display {entry.get('display')} must not appear "
+               "in the public timeline", errors)
+
+    for identity in proposal.get("forbidden_public_identities") or []:
+        kind = identity.get("kind")
+        name = identity.get("name")
+        if kind == "tag":
+            state = tags.get(name, {})
+            if state.get("exists"):
+                if not identity.get("may_exist_as_history"):
+                    errors.append(f"forbidden public alias tag {name} exists")
+                else:
+                    must_not = identity.get("must_not_peel_to")
+                    _check(state.get("peeled_commit") != stable.get("commit"),
+                           f"historical tag {name} must not peel to the stable commit", errors)
+                    if must_not:
+                        _check(state.get("peeled_commit") != must_not,
+                               f"historical tag {name} must not point at {must_not}", errors)
+                    _check(stable.get("tag") != name,
+                           f"stable contract must not use historical tag {name}", errors)
+        elif kind == "route":
+            _check(name in FORBIDDEN_ROUTES, f"unexpected forbidden route {name!r}", errors)
+        _check(isinstance(identity.get("reason"), str) and identity["reason"].strip(),
+               f"forbidden identity {name} needs a reason", errors)
+
+    serialized_index = json.dumps(index)
+    for tag in FORBIDDEN_TAGS:
+        _check(tag not in serialized_index,
+               f"published version index references forbidden alias {tag}", errors)
+    for route in FORBIDDEN_ROUTES:
+        _check(route not in serialized_index,
+               f"published version index references forbidden route {route}", errors)
+    for tag in RETIRED_TAG_NAMES:
+        _check(tag not in serialized_index,
+               f"published version index references removed timeline tag {tag}", errors)
+
+    _check(proposal.get("retained_unchanged") == ["2.0.1", "2.1.0", "2.2.0"],
+           "retained unchanged list must be 2.0.1, 2.1.0 and 2.2.0", errors)
+
+    replacement = proposal.get("artifact_replacement") or {}
+    _check(replacement.get("status") == "absent",
+           "no replacement artifact set may be claimed until it is qualified", errors)
+    _check(replacement.get("rollback_manifest") == "private-local-only",
+           "replacement rollback manifest must stay private/local", errors)
+    _check(isinstance(replacement.get("preflight"), list) and replacement["preflight"],
+           "artifact replacement needs an explicit preflight", errors)
+    _check(isinstance(replacement.get("rollout_order"), list) and replacement["rollout_order"],
+           "artifact replacement needs an explicit rollout order", errors)
+
+    c = ct_manifest.get("controller") or {}
+    _check(c.get("source") == "docs/version-index.json",
+           "CT controller source must remain the generated version index", errors)
+    _check(c.get("version") == index.get("stable", {}).get("version"),
+           "CT controller version must remain the tracked stable version", errors)
+    _check(c.get("commit") == index.get("stable", {}).get("commit"),
+           "CT controller commit must remain the tracked stable commit", errors)
+    _check(DIGEST.fullmatch(str(c.get("ghcr_digest", ""))) is not None,
+           "CT controller GHCR digest must be a sha256 digest", errors)
+
+    return errors
+
+
+def audit(root=ROOT):
+    """Return read-only audit evidence for the orchestrator."""
+    root = Path(root)
+    proposal = load(root)
+    catalog = json.loads(_read(root, CATALOG_PATH))
+    contract = json.loads(_read(root, CONTRACT_PATH))
+    index = json.loads(_read(root, INDEX_PATH))
+    ct_manifest = json.loads(_read(root, CT_MANIFEST_PATH))
+    by_name = _catalog_by_name(catalog)
+    stable = _stable(contract)
+    tags = {}
+    for name in ("v1.0.40", "v3.0.0-alpha.1", "carbonpanel-v2.0.0",
+                 "carbonpanel-v2.0.1", "carbonpanel-v2.1.0",
+                 "v1.0.38", "v3.0.0-beta.4", "v2.0.15", "v3.0.0-beta.3",
+                 *FORBIDDEN_TAGS):
+        tags[name] = tag_state(root, name)
+
+    published_timeline = {}
+    for relative in PUBLIC_TIMELINE_FILES:
+        text = _read(root, relative)
+        for label in EXCLUDED:
+            matches = [line.strip() for line in text.splitlines() if label in line]
+            if matches:
+                published_timeline.setdefault(relative, {})[label] = matches
+        for label in ("1.0.0", "2.0.0-preview.1"):
+            if label in text:
+                published_timeline.setdefault(relative, {}).setdefault(
+                    "proposed:" + label, []).append("already referenced")
+
+    rollback_references = {}
+    for relative in ROLLBACK_REFERENCE_FILES:
+        text = _read(root, relative)
+        matches = [line.strip() for line in text.splitlines() if "1.0.40" in line]
+        if matches:
+            rollback_references[relative] = matches
+
+    changelog_source = json.loads(_read(root, CHANGELOG_SOURCE_PATH))
+    notes = sorted(changelog_source.get("release_notes", {}))
+    canonical = catalog.get("canonical_stable") or {}
+    registries = catalog.get("registries") or {}
+    c = ct_manifest.get("controller") or {}
+
+    blockers = []
+    if published_timeline:
+        blockers.append(
+            "public timeline files still reference removed or proposed labels: "
+            + ", ".join(sorted(published_timeline)))
+    blockers.append(
+        "no qualified replacement artifacts exist for 1.0.0 or 2.0.0-preview.1; "
+        "the proposal must not be presented as a released replacement")
+    inherited_v100 = tags.get("v1.0.0", {})
+    if inherited_v100.get("exists"):
+        blockers.append(
+            "the proposed 1.0.0 display collides with the inherited 2025 v1.0.0 tag at "
+            f"{inherited_v100.get('peeled_commit')}; that tag must stay provenance and "
+            "must never be moved, retargeted or used as a replacement alias")
+    if "carbonpanel-v1.0.40" not in notes:
+        blockers.append(
+            "docs/changelog-source.json has no attested v1.0.40 release notes, "
+            "so a truthful 1.0.0 changelog body cannot be generated yet")
+    if c.get("version") == "1.0.40" and index.get("stable", {}).get("version") == "1.0.40":
+        blockers.append(
+            "version-index.json and the CT manifest still pin the stable display to "
+            "1.0.40; a coordinated release identity and replacement assets are required "
+            "before the public timeline can move")
+    blockers.append(
+        "rollback references still pin 1.0.40; keep the private/local rollback manifest "
+        "until every consumer is intentionally migrated")
+    blockers.append(
+        "registry state is from the recorded inventory only; this worker made no live "
+        "registry query and must not claim a qualified replacement digest")
+
+    preflight = preflight_status(root, proposal, tags, catalog, contract, index, ct_manifest)
+    return {
+        "schema": "carbonpanel.historical-version-replacement.audit/v1",
+        "generated_at_utc": datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
+        "head": _git(root, "rev-parse", "HEAD").stdout.strip(),
+        "dirty": bool(_git(root, "status", "--porcelain").stdout.strip()),
+        "proposal_status": proposal.get("status"),
+        "validation_errors": validate(proposal, root, tags=tags),
+        "mapping": proposal.get("public_timeline"),
+        "removed": proposal.get("removed_public_entries"),
+        "tag_ancestry": tags,
+        "rollback_references": rollback_references,
+        "published_assets": {
+            "tag": canonical.get("git_tag"),
+            "release_id": canonical.get("release_id"),
+            "draft": canonical.get("draft"),
+            "prerelease": canonical.get("prerelease"),
+            "commit": canonical.get("commit"),
+            "image_digest": canonical.get("image_digest"),
+            "release_asset_count": canonical.get("release_asset_count"),
+            "manifest_asset": canonical.get("manifest_asset"),
+            "assets": canonical.get("assets", []),
+            "note": "Recorded inventory only; live GitHub assets were not re-read here.",
+        },
+        "registry_tags": {
+            "note": "Recorded inventory only; no network query was made by this worker.",
+            "docker_hub": registries.get("docker_hub"),
+            "ghcr": registries.get("ghcr"),
+            "hub_moving_aliases": registries.get("hub_moving_aliases"),
+            "ghcr_tags": registries.get("ghcr_tags"),
+            "stable_digest": registries.get("stable_digest"),
+            "alpha_preview_digest": registries.get("alpha_preview_digest"),
+            "alpha_preview_revision": registries.get("alpha_preview_revision"),
+        },
+        "retained_manifests": {
+            "website_source": {
+                "path": CONTRACT_PATH,
+                "sha256": _sha256(root / CONTRACT_PATH),
+                "stable": {
+                    "tag": stable.get("tag"),
+                    "version": stable.get("version"),
+                    "commit": stable.get("commit"),
+                    "digest": stable.get("image", {}).get("digest"),
+                },
+            },
+            "version_index": {
+                "path": INDEX_PATH,
+                "sha256": _sha256(root / INDEX_PATH),
+                "stable": index.get("stable"),
+            },
+            "changelog_source": {
+                "path": CHANGELOG_SOURCE_PATH,
+                "sha256": _sha256(root / CHANGELOG_SOURCE_PATH),
+                "release_notes": notes,
+            },
+            "proxmox_controller_ct": {
+                "path": CT_MANIFEST_PATH,
+                "sha256": _sha256(root / CT_MANIFEST_PATH),
+                "controller": c,
+            },
+        },
+        "consumer_dependencies": {
+            "proxmox_controller_ct": {
+                "source": c.get("source"),
+                "version": c.get("version"),
+                "commit": c.get("commit"),
+                "image": c.get("image"),
+                "agrees_with_version_index": (
+                    c.get("version") == index.get("stable", {}).get("version")
+                    and c.get("commit") == index.get("stable", {}).get("commit")
+                    and str(index.get("stable", {}).get("digest", "")).removeprefix("sha256:")
+                    in str(c.get("image", ""))
+                ),
+            },
+        },
+        "public_timeline_references": published_timeline,
+        "provenance_retained": {
+            "catalog": CATALOG_PATH,
+            "removed_entries": {
+                tag: by_name.get(tag, {}).get("classification")
+                for tag in ("v1.0.38", "v3.0.0-beta.4", "v2.0.15", "v3.0.0-beta.3")
+            },
+        },
+        "preflight": preflight,
+        "blockers": blockers,
+    }
+
+
+def preflight_status(root, proposal, tags, catalog, contract, index, ct_manifest):
+    """Evaluate only local evidence; live registry/release checks stay external."""
+    checks = []
+    identities = {
+        item.get("name"): item
+        for item in proposal.get("forbidden_public_identities", [])
+        if item.get("kind") == "tag"
+    }
+    stable_commit = contract["channels"]["stable"].get("commit")
+    for name in FORBIDDEN_TAGS:
+        state = tags.get(name, {})
+        identity = identities.get(name, {})
+        if not state.get("exists"):
+            checks.append({"check": f"no alias tag {name}", "ok": True})
+        else:
+            historical = identity.get("may_exist_as_history") is True
+            ok = historical and state.get("peeled_commit") != stable_commit
+            checks.append({
+                "check": f"historical tag {name} is not the replacement alias",
+                "ok": ok,
+                "detail": ("inherited provenance tag; must not be moved or used "
+                           "as the display alias"),
+            })
+    contract_stable = contract["channels"]["stable"]
+    index_stable = index.get("stable", {})
+    ct_controller = ct_manifest.get("controller", {})
+    checks.append({
+        "check": "stable contract is still v1.0.40",
+        "ok": contract_stable.get("tag") == "v1.0.40"
+              and contract_stable.get("version") == "1.0.40",
+    })
+    checks.append({
+        "check": "version index agrees with the stable contract",
+        "ok": index_stable.get("tag") == contract_stable.get("tag")
+              and index_stable.get("commit") == contract_stable.get("commit"),
+    })
+    checks.append({
+        "check": "CT manifest agrees with version index",
+        "ok": ct_controller.get("version") == index_stable.get("version")
+              and ct_controller.get("commit") == index_stable.get("commit"),
+    })
+    checks.append({
+        "check": "replacement artifacts recorded",
+        "ok": proposal.get("artifact_replacement", {}).get("status") != "absent",
+    })
+    checks.append({
+        "check": "authenticated release assets and both registry indexes verified",
+        "ok": False,
+        "detail": "external, orchestrator-owned checks; not performed by this worker",
+    })
+    return {
+        "ready": all(item.get("ok") for item in checks),
+        "checks": checks,
+        "note": "Ready is false while the replacement artifact set is absent. "
+                "This command never writes a ref, asset, registry or site.",
+    }
+
+
+def rollback_manifest(root=ROOT):
+    root = Path(root)
+    proposal = load(root)
+    contract = json.loads(_read(root, CONTRACT_PATH))
+    index = json.loads(_read(root, INDEX_PATH))
+    stable = _stable(contract)
+    files = {}
+    for relative in (CONTRACT_PATH, INDEX_PATH, CT_MANIFEST_PATH,
+                     CHANGELOG_PATH, "docs/carbon-panel/src/content/docs/changelog.md",
+                     "landing/index.html"):
+        files[relative] = {
+            "sha256": _sha256(root / relative),
+            "exists": (root / relative).is_file(),
+        }
+    refs = {}
+    for name in ("v1.0.40", "v3.0.0-alpha.1", "carbonpanel-v2.0.0",
+                 "carbonpanel-v2.0.1", "carbonpanel-v2.1.0"):
+        refs[name] = tag_state(root, name)
+    return {
+        "schema": "carbonpanel.historical-version-replacement.rollback/v1",
+        "scope": "private-local",
+        "generated_at_utc": datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
+        "head": _git(root, "rev-parse", "HEAD").stdout.strip(),
+        "dirty": bool(_git(root, "status", "--porcelain").stdout.strip()),
+        "proposal_sha256": _sha256(root / PROPOSAL_PATH),
+        "proposal_status": proposal.get("status"),
+        "pre_change": {
+            "stable": {
+                "tag": stable.get("tag"),
+                "version": stable.get("version"),
+                "commit": stable.get("commit"),
+                "digest": stable.get("image", {}).get("digest"),
+            },
+            "index_stable": index.get("stable"),
+            "files": files,
+        },
+        "refs": refs,
+        "restore_order": [
+            "Restore docs/website-source.json and docs/version-index.json to the recorded hashes.",
+            "Restore the CT manifest controller version, commit and digest to the "
+            "recorded stable identity.",
+            "Restore the public timeline files to the recorded hashes.",
+            "Rebuild and validate the docs artifact before any deployment.",
+            "Re-verify both registry aliases and the public marker against the recorded digest.",
+        ],
+        "public_actions": {
+            "refs_moved": False,
+            "assets_deleted": False,
+            "assets_published": False,
+            "registry_changed": False,
+            "site_published": False,
+        },
+    }
+
+
+def write_rollback_manifest(root=ROOT, out=None):
+    root = Path(root)
+    out = Path(out) if out else root / ".carbonpanel-local" / \
+        "historical-version-replacement.rollback.json"
+    resolved = out.resolve()
+    try:
+        relative = resolved.relative_to(root.resolve()).as_posix()
+    except ValueError:
+        relative = None
+    if relative is not None:
+        tracked = _git(root, "ls-files", "--error-unmatch", relative, check=False)
+        if tracked.returncode == 0:
+            raise ValueError(f"refusing to write a rollback manifest over tracked file {relative}")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(rollback_manifest(root), indent=2) + "\n", encoding="utf-8")
+    return out
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("command", choices=("audit", "validate", "preflight",
+                                            "rollback-manifest"))
+    parser.add_argument("--root", default=str(ROOT))
+    parser.add_argument("--out", help="private/local rollback manifest path")
+    args = parser.parse_args()
+    root = Path(args.root)
+    if args.command == "validate":
+        errors = validate(load(root), root)
+        if errors:
+            print("historical version replacement proposal rejected:\n- "
+                  + "\n- ".join(errors), file=sys.stderr)
+            return 1
+        print("historical version replacement proposal is internally consistent.")
+        return 0
+    if args.command == "audit":
+        report = audit(root)
+        print(json.dumps(report, indent=2))
+        return 1 if report["validation_errors"] else 0
+    if args.command == "preflight":
+        report = audit(root)["preflight"]
+        print(json.dumps(report, indent=2))
+        return 0 if report["ready"] else 1
+    path = write_rollback_manifest(root, args.out)
+    print(f"private/local rollback manifest written to {path}")
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except ValueError as error:
+        print(str(error), file=sys.stderr)
+        sys.exit(2)
