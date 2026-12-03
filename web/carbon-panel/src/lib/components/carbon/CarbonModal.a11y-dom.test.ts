@@ -23,6 +23,22 @@ const mapContent = createRawSnippet(() => ({
 	`
 }));
 
+const collapsedAccordionContent = createRawSnippet(() => ({
+	render: () => `
+		<div data-testid="modal-content">
+			<button type="button" data-testid="first-control">First reachable</button>
+			<button type="button" data-testid="last-control">Last reachable</button>
+			<div inert data-testid="collapsed-accordion-panel">
+				<div class="grid grid-rows-[0fr]">
+					<div class="overflow-hidden">
+						<button type="button" data-testid="collapsed-control">Hidden overlay control</button>
+					</div>
+				</div>
+			</div>
+		</div>
+	`
+}));
+
 function press(key: string, shiftKey = false) {
 	window.dispatchEvent(
 		new KeyboardEvent('keydown', { key, shiftKey, bubbles: true, cancelable: true })
@@ -78,6 +94,68 @@ test('a non-tabbable map iframe cannot escape the modal Tab trap or Escape close
 			document.querySelector('[role="dialog"]'),
 			null,
 			'Escape still closes the modal with the map iframe present'
+		);
+	} finally {
+		unmount(instance);
+		host.remove();
+	}
+});
+
+test('a collapsed inert accordion panel cannot extend the modal Tab boundary', async () => {
+	// CarbonAccordionItem marks its collapsed body inert. Those descendants can
+	// still have layout in the DOM, so they must be filtered by ancestry, not
+	// only by offsetParent/dimensions, or the trap treats a hidden control as
+	// the last stop and lets Tab escape to <body>.
+	const host = document.createElement('div');
+	document.body.appendChild(host);
+	const instance = mount(CarbonModal as never, {
+		target: host,
+		props: {
+			open: true,
+			title: 'World View',
+			description: 'Running world map',
+			hasFooter: false,
+			children: collapsedAccordionContent
+		}
+	});
+
+	try {
+		await flush(100);
+		const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+		assert.ok(dialog, 'the modal rendered');
+
+		const close = dialog.querySelector<HTMLButtonElement>('button[aria-label="Close modal"]');
+		const firstControl = dialog.querySelector<HTMLButtonElement>('[data-testid="first-control"]');
+		const lastControl = dialog.querySelector<HTMLButtonElement>('[data-testid="last-control"]');
+		const collapsedControl = dialog.querySelector<HTMLButtonElement>(
+			'[data-testid="collapsed-control"]'
+		);
+		assert.ok(firstControl && lastControl && close && collapsedControl);
+		assert.ok(
+			collapsedControl.closest('[inert]'),
+			'the collapsed control is inside an inert panel'
+		);
+
+		lastControl.focus();
+		press('Tab');
+		assert.equal(
+			document.activeElement,
+			close,
+			'Tab wraps from the true last reachable control to the first dialog control'
+		);
+		assert.notEqual(document.activeElement, collapsedControl, 'Tab never lands in the inert panel');
+
+		close.focus();
+		press('Tab', true);
+		assert.equal(
+			document.activeElement,
+			lastControl,
+			'Shift+Tab wraps from the first control to the true last reachable control'
+		);
+		assert.notEqual(
+			document.activeElement,
+			collapsedControl,
+			'Shift+Tab never lands in the inert panel'
 		);
 	} finally {
 		unmount(instance);
