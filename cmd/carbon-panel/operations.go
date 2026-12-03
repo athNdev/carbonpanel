@@ -14,13 +14,16 @@ import (
 	"time"
 
 	storage "github.com/athNdev/carbon-panel/internal/db"
+	"github.com/athNdev/carbon-panel/internal/operation"
 )
 
 // runOperationsCommand inspects or releases lifecycle journal locks and exits.
 // Resolve records an operator note and clears the lock. It does not stop,
-// remove, or prune containers. release-port frees host ports left behind by
-// a detached server and does not stop a container or delete world files.
-func runOperationsCommand(ctx context.Context, store *storage.Store, command, id, note, serverID string, out io.Writer) error {
+// remove, or prune containers, and it refuses an active staged discard because
+// resolving it cannot reconcile the batch; force releases it anyway.
+// release-port frees host ports left behind by a detached server and does not
+// stop a container or delete world files.
+func runOperationsCommand(ctx context.Context, store *storage.Store, command, id, note, serverID string, force bool, out io.Writer) error {
 	switch strings.ToLower(strings.TrimSpace(command)) {
 	case "list":
 		return writeOperationList(ctx, store, out)
@@ -41,6 +44,9 @@ func runOperationsCommand(ctx context.Context, store *storage.Store, command, id
 			fmt.Fprintf(out, "operation %s is already released\n", op.ID)
 			return nil
 		}
+		if err := operation.CheckResolvable(*op, force); err != nil {
+			return err
+		}
 		if err := store.ResolveServerOperation(ctx, id, note); err != nil {
 			return err
 		}
@@ -60,7 +66,7 @@ func writeOperationList(ctx context.Context, store *storage.Store, out io.Writer
 		_, err := fmt.Fprintln(out, "no server operations")
 		return err
 	}
-	if _, err := fmt.Fprintln(out, "ID\tSERVER\tKIND\tPHASE\tACTIVE\tNODE\tGENERATION\tDAEMON\tUPDATED\tDETAIL"); err != nil {
+	if _, err := fmt.Fprintln(out, "ID\tSERVER\tKIND\tPHASE\tACTIVE\tNODE\tGENERATION\tCORRELATION\tREQUEST\tUPDATED\tDETAIL"); err != nil {
 		return err
 	}
 	for _, op := range ops {
@@ -68,9 +74,14 @@ func writeOperationList(ctx context.Context, store *storage.Store, out io.Writer
 		if op.ActiveServer != nil {
 			active = "yes"
 		}
-		detail := strings.ReplaceAll(op.LastError, "\n", " ")
-		if _, err := fmt.Fprintf(out, "%s\t%s\t%s\t%s\t%s\t%s\t%d\t%s\t%s\t%s\n",
-			op.ID, op.ServerID, op.Kind, op.Phase, active, op.NodeID, op.EndpointGeneration, op.DaemonID, op.UpdatedAt.UTC().Format(time.RFC3339), detail); err != nil {
+		node, err := store.GetNode(ctx, op.NodeID)
+		if err != nil {
+			node = nil
+		}
+		detail := strings.ReplaceAll(operation.RedactError(op.LastError), "\n", " ")
+		if _, err := fmt.Fprintf(out, "%s\t%s\t%s\t%s\t%s\t%s\t%d\t%s\t%s\t%s\t%s\n",
+			op.ID, op.ServerID, op.Kind, op.Phase, active, op.NodeID, op.EndpointGeneration,
+			operation.Correlate(&op, node), op.RequestKey, op.UpdatedAt.UTC().Format(time.RFC3339), detail); err != nil {
 			return err
 		}
 	}

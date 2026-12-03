@@ -107,14 +107,29 @@ func (f *fakeNegotiator) Negotiate(context.Context, *storage.Server, *storage.Se
 
 type fakeSkin struct {
 	refreshed int
-	lookup    func(query string) identityLookup
+	// lastUUID/lastKind/getCalls record what the service asked for, so tests
+	// can assert which UUID a skin request was resolved to (a real online
+	// UUID from the server usercache, or the local placeholder).
+	lastUUID    string
+	lastKind    string
+	getCalls    int
+	refreshKind []string
+	refreshErr  map[string]error
+	lookup      func(query string) identityLookup
 }
 
-func (f *fakeSkin) Get(context.Context, string, string) (skinAsset, error) {
+func (f *fakeSkin) Get(_ context.Context, uuid, kind string) (skinAsset, error) {
+	f.lastUUID = uuid
+	f.lastKind = kind
+	f.getCalls++
 	return skinAsset{Data: []byte("png"), ContentType: "image/png", Source: "identity_service", Confidence: "detected", ObservedAt: time.Now().UTC()}, nil
 }
-func (f *fakeSkin) Refresh(context.Context, string, string) (skinAsset, error) {
+func (f *fakeSkin) Refresh(_ context.Context, _ string, kind string) (skinAsset, error) {
 	f.refreshed++
+	f.refreshKind = append(f.refreshKind, kind)
+	if err := f.refreshErr[kind]; err != nil {
+		return skinAsset{}, err
+	}
 	return skinAsset{Data: []byte("png"), ContentType: "image/png", Source: "identity_service", Confidence: "detected"}, nil
 }
 func (f *fakeSkin) Lookup(_ context.Context, query string) (identityLookup, error) {
@@ -577,5 +592,47 @@ func TestGetPlayerSkin_TransientUnavailableRetainsIdentityAndDecorates(t *testin
 	}
 	if asset.FromCache {
 		t.Fatal("transient unavailable skin must not be reported as cache hit")
+	}
+}
+
+func TestRefreshPlayerSkinRefreshesFaceAndFullTexture(t *testing.T) {
+	svc, store, _, _ := newPlayerTestService(t)
+	fake := &fakeSkin{}
+	svc.SetSkinProvider(fake)
+	identity := seedIdentity(t, store, "FullSkinUser", "aaaaaaaa-1111-2222-3333-444444444444", "srv-1", time.Now())
+
+	res, err := svc.RefreshPlayerSkin(context.Background(), connect.NewRequest(&v1.RefreshPlayerSkinRequest{
+		IdentityKey: identity.ID,
+		ServerId:    "srv-1",
+	}))
+	if err != nil {
+		t.Fatalf("RefreshPlayerSkin: %v", err)
+	}
+	if res.Msg.Asset == nil || len(res.Msg.Asset.Data) == 0 {
+		t.Fatal("face refresh returned no asset")
+	}
+	if got := strings.Join(fake.refreshKind, ","); got != "face,skin" {
+		t.Fatalf("refreshed kinds = %q, want face and the full skin", got)
+	}
+}
+
+func TestRefreshPlayerSkinKeepsFaceWhenFullTextureRefreshFails(t *testing.T) {
+	svc, store, _, _ := newPlayerTestService(t)
+	fake := &fakeSkin{refreshErr: map[string]error{"skin": errors.New("texture unavailable")}}
+	svc.SetSkinProvider(fake)
+	identity := seedIdentity(t, store, "FaceOnlyUser", "bbbbbbbb-1111-2222-3333-444444444444", "srv-1", time.Now())
+
+	res, err := svc.RefreshPlayerSkin(context.Background(), connect.NewRequest(&v1.RefreshPlayerSkinRequest{
+		IdentityKey: identity.ID,
+		ServerId:    "srv-1",
+	}))
+	if err != nil {
+		t.Fatalf("a full-texture failure must not fail the face refresh: %v", err)
+	}
+	if res.Msg.Asset == nil || len(res.Msg.Asset.Data) == 0 {
+		t.Fatal("face refresh returned no asset")
+	}
+	if got := strings.Join(fake.refreshKind, ","); got != "face,skin" {
+		t.Fatalf("refreshed kinds = %q, want a best-effort skin attempt", got)
 	}
 }

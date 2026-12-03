@@ -71,7 +71,7 @@ one at https://mozilla.org/MPL/2.0/.
 			},
 			onSaved() {
 				if (!isDisplayedSession()) return;
-				toast.success('File saved successfully');
+				toast.success('File saved');
 				onSave?.();
 			}
 		},
@@ -395,7 +395,7 @@ one at https://mozilla.org/MPL/2.0/.
 				<div class="flex items-center gap-2">
 					<span class="text-xs text-muted-foreground"> Ctrl+S to save </span>
 					<CarbonButton kind="tertiary" onclick={handleClose}>
-						<X class="mr-2 h-4 w-4" />
+						<X class="h-4 w-4" />
 						Close
 					</CarbonButton>
 					<CarbonButton
@@ -404,9 +404,9 @@ one at https://mozilla.org/MPL/2.0/.
 						kind={isDirty ? 'primary' : 'secondary'}
 					>
 						{#if saving}
-							<Loader2 class="mr-2 h-4 w-4 animate-spin" />
+							<Loader2 class="h-4 w-4 animate-spin" />
 						{:else}
-							<Save class="mr-2 h-4 w-4" />
+							<Save class="h-4 w-4" />
 						{/if}
 						Save
 					</CarbonButton>
@@ -419,7 +419,7 @@ one at https://mozilla.org/MPL/2.0/.
 	bind:open={confirmDiscardOpen}
 	title="Discard unsaved changes?"
 	message="Your edits will be lost."
-	confirmLabel="Discard Changes"
+	confirmLabel="Discard changes"
 	danger
 	onconfirm={closeDialog}
 />

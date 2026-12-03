@@ -26,7 +26,10 @@ func TestModrinthBrowseUsesProviderAdapterAndRetainsCallerPolicy(t *testing.T) {
 		}
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"hits":[{"project_id":"id","slug":"fixture-mod","title":"Fixture","downloads":123}]}`)), Header: make(http.Header)}, nil
 	})}}
-	results := m.searchModrinth(context.Background(), "fixture-token", "fixture-agent", "test query", "vanilla", "1.21.1", map[string]bool{"fixture-mod.jar": true})
+	results, err := m.searchModrinth(context.Background(), "fixture-token", "fixture-agent", "test query", "vanilla", "1.21.1", map[string]bool{"fixture-mod.jar": true})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(results) != 1 || results[0].ID != "id" || !results[0].Installed {
 		t.Fatalf("browse mapping changed: %+v", results)
 	}

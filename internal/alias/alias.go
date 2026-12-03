@@ -6,7 +6,6 @@
 // If a copy of the MPL was not distributed with this file, You can obtain
 // one at https://mozilla.org/MPL/2.0/.
 
-
 package alias
 
 import (
@@ -190,6 +189,9 @@ var secretPathMarkers = []string{
 	"jwt",
 	"token",
 	"valkey_url",
+	// The explicit provider egress proxy URL may carry HTTP basic-auth
+	// credentials, so treat that one config path as credential material.
+	"provider_egress",
 }
 
 // IsSecretPath reports whether an alias path names credential material that

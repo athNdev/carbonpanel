@@ -1,5 +1,6 @@
 <!-- SPDX-License-Identifier: MPL-2.0 -->
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import {
 		Crosshair,
 		Copy,
@@ -26,13 +27,17 @@
 		loadNativeManifest,
 		MAP_SPANS,
 		NATIVE_FAILURE_MESSAGE,
+		nativeDimensionLabel,
 		parseNativeCoordinate,
+		resolveNativeDimension,
+		savedAgeLabel,
 		TILE_BLOCKS,
 		tileKey,
 		visibleNativeTiles,
 		type ManifestResult,
 		type MapPoint,
 		type MapSize,
+		type NativeDimension,
 		type NativeMapFailure,
 		type TileResult
 	} from '$lib/features/worldview/native-map';
@@ -50,6 +55,9 @@
 		preservePositionOnRenewal = false,
 		onReopen,
 		location = null,
+		requestedDimension,
+		onDimensionChange,
+		onActiveDimensionChange,
 		mapLink,
 		markers = [],
 		markersUnavailable = false
@@ -59,7 +67,11 @@
 		preservePositionOnRenewal?: boolean;
 		onReopen?: () => void;
 		location?: MapPoint | null;
-		mapLink?: (point: MapPoint) => string;
+		/** Deep-link intent; the manifest decides whether the session serves it. */
+		requestedDimension?: NativeDimension;
+		onDimensionChange?: (dimension: NativeDimension) => void;
+		onActiveDimensionChange?: (dimension: NativeDimension | null) => void;
+		mapLink?: (point: MapPoint, dimension: NativeDimension) => string;
 		markers?: readonly NativeMapMarker[];
 		markersUnavailable?: boolean;
 	} = $props();
@@ -90,27 +102,72 @@
 	let copyNote = $state('');
 	let revision = $state(0);
 	let source = $state.raw<{ path: string; revision: number; result: ManifestResult } | undefined>();
-	let tiles = $state.raw<ReadonlyMap<string, TileResult>>(new Map());
+	let tileState = $state.raw<{
+		path: string;
+		revision: number;
+		dimension: NativeDimension;
+		results: ReadonlyMap<string, TileResult>;
+	}>();
 	let loader = $state.raw<ReturnType<typeof createNativeTileLoader> | undefined>();
 	let dragging = $state(false);
 	let showMarkers = $state(true);
 	let selectedMarkerId = $state('');
 	let viewport = $state<HTMLDivElement>();
 	let markerTrigger: HTMLButtonElement | undefined;
-	let selectedMarker = $derived(markers.find((marker) => marker.id === selectedMarkerId));
+	let details = $state<HTMLDivElement>();
+	// The manifest is the source of truth for served dimensions. A requested
+	// deep link is kept locally until a later manifest confirms it.
+	let localDimension = $state<NativeDimension>('overworld');
+	let lastRequestedDimension: NativeDimension | undefined;
+	let previousDimension = '';
+	// The last dimension a settled manifest actually served. A renewal that
+	// drops it must not keep the old dimension's camera over new terrain.
+	let settledDimension: NativeDimension | '' = '';
+	// A deep link is consumed once per dimension and coordinate pair. Clearing
+	// the link releases it so the same URL positions the map again later.
+	let appliedLinkKey: string | null = null;
+	// A link whose dimension this manifest does not serve falls back to the
+	// served spawn, but its coordinates stay pending: a later manifest may
+	// start serving that dimension, and the link is then applied once. Manual
+	// navigation clears it so the map never jumps after the user takes over.
+	let pendingLinkKey: string | null = null;
+	// A link is spent once its coordinates were applied, or once the user
+	// navigated away from it. Spent state survives a manifest that stops and
+	// later resumes serving the link's dimension, so a spent link is never
+	// replayed: only the pending path may still apply it once, and only a
+	// genuinely cleared URL releases it for a fresh visit.
+	let spentLinkKey: string | null = null;
+	// Live keeps complete tiles revalidating against the region file mtime;
+	// off is the classic behavior (manual refresh only). Live is the default:
+	// the map reads the server's live world directory.
+	let live = $state(true);
+	let now = $state(Date.now());
 	let positionedPath: string | undefined;
 	let drag: { pointer: number; x: number; y: number; center: MapPoint } | undefined;
+	const emptyTiles = new Map<string, TileResult>();
 
 	let result = $derived(
 		source?.path === proxyPath && source.revision === revision ? source.result : undefined
 	);
-	let spawn = $derived(result?.status === 'ready' ? result.manifest.spawn : null);
+	let manifest = $derived(result?.status === 'ready' ? result.manifest : undefined);
+	let dimensions = $derived<NativeDimension[]>(manifest?.dimensions ?? ['overworld']);
+	let activeDimension = $derived(resolveNativeDimension(localDimension, dimensions));
+	let spawn = $derived(activeDimension === 'overworld' ? (manifest?.spawn ?? null) : null);
+	let dimensionMarkers = $derived(markers.filter((marker) => marker.dimension === activeDimension));
+	let selectedMarker = $derived(dimensionMarkers.find((marker) => marker.id === selectedMarkerId));
+	let tiles = $derived(
+		tileState?.path === proxyPath &&
+			tileState.revision === revision &&
+			tileState.dimension === activeDimension
+			? tileState.results
+			: emptyTiles
+	);
 	let scale = $derived(blockScale(size, zoom));
 	let visible = $derived(visibleNativeTiles(center, size, scale));
 	let block = $derived({ x: Math.floor(center.x), z: Math.floor(center.z) });
 	let visiblePins = $derived(
 		showMarkers
-			? markers
+			? dimensionMarkers
 					.map((marker) => ({ marker, ...projectNativeMapPoint(marker, center, size, scale) }))
 					.filter(
 						({ left, top }) =>
@@ -122,40 +179,184 @@
 			: []
 	);
 
+	// Follow an external deep-link change (history, editor link, parent state).
+	// A local selection is left alone until the request value itself changes,
+	// so a parent that is still catching up cannot flick the map back.
+	$effect(() => {
+		if (requestedDimension === undefined || requestedDimension === lastRequestedDimension) return;
+		lastRequestedDimension = requestedDimension;
+		localDimension = requestedDimension;
+	});
+
 	$effect(() => {
 		const path = proxyPath;
 		const generation = revision;
 		const abort = new AbortController();
-		let tileLoader: typeof loader;
 		source = undefined;
-		loader = undefined;
-		tiles = new Map();
+		tileState = undefined;
 		copyNote = '';
 		drag = undefined;
 		dragging = false;
 		void loadNativeManifest(path, abort.signal)
 			.catch((): ManifestResult => ({ status: 'unavailable' }))
-			.then((manifest) => {
+			.then((next) => {
 				if (abort.signal.aborted) return;
-				source = { path, revision: generation, result: manifest };
-				if (manifest.status !== 'ready') return;
-				if (!positionedPath || (!preservePositionOnRenewal && positionedPath !== path)) {
-					positionedPath = path;
-					center = location ?? manifest.manifest.spawn ?? { x: 0, z: 0 };
-					zoom = initialZoom;
-					spanChoice = 'auto';
-				}
-				tileLoader = createNativeTileLoader(path, (results) => (tiles = results));
-				loader = tileLoader;
+				// Compare against the last settled manifest before publishing the
+				// new one. `manifest` is unset while a refresh is pending, so this
+				// never treats that transient fallback as a lost dimension.
+				const dimensionLost =
+					next.status === 'ready' &&
+					settledDimension !== '' &&
+					!next.manifest.dimensions.includes(settledDimension);
+				source = { path, revision: generation, result: next };
+				if (next.status !== 'ready' || !dimensionLost) return;
+				// The session still answers but no longer serves the dimension it
+				// served before. Its coordinates address terrain this manifest does
+				// not have, so fall back to the served Overworld origin.
+				center = next.manifest.spawn ?? { x: 0, z: 0 };
+				appliedLinkKey = null;
+				zoom = initialZoom;
+				spanChoice = 'auto';
 			});
+		return () => abort.abort();
+	});
+
+	// Tell the parent which manifest-backed dimension is actually visible, so
+	// its scoped ListMapOverlays request follows the terrain and not a stale
+	// URL value. A loading or failed manifest reports no active dimension.
+	$effect(() => {
+		onActiveDimensionChange?.(manifest ? activeDimension : null);
+	});
+
+	// Track the dimension of a settled manifest only. During a pending refresh
+	// the derived fallback is Overworld, and observing it would reset a still
+	// valid End camera before the replacement manifest arrives.
+	$effect(() => {
+		if (!manifest) return;
+		settledDimension = resolveNativeDimension(localDimension, manifest.dimensions);
+	});
+
+	// A dimension switch or an overlay refresh can remove the selected point
+	// before the detail panel is re-rendered. Capture focus first so a keyboard
+	// user lands on the map instead of the document body.
+	$effect.pre(() => {
+		const dimension = activeDimension;
+		const selectionGone = selectedMarkerId !== '' && !selectedMarker;
+		if ((previousDimension !== '' && dimension !== previousDimension) || selectionGone) {
+			const active = document.activeElement;
+			// Focus can already have fallen to <body> when the browser removed
+			// the focused pin; a control the user moved to (for example the
+			// dimension select) is never stolen.
+			const restoreFocus = Boolean(
+				details && active && details.contains(active)
+					? true
+					: markerTrigger && (active === markerTrigger || active === document.body)
+			);
+			selectedMarkerId = '';
+			markerTrigger = undefined;
+			if (restoreFocus) queueMicrotask(() => viewport?.focus());
+		}
+		previousDimension = dimension;
+	});
+
+	// Position the camera for a mount, session renewal or deep link. A manual
+	// dimension switch only swaps terrain: the current center stays, because
+	// the selector is not a coordinate link. A link naming an unavailable
+	// dimension still moves once to the served spawn, per distinct link.
+	$effect(() => {
+		if (!manifest) return;
+		const active = activeDimension;
+		const requested = requestedDimension;
+		const point = location;
+		const nextLocation = requested === undefined || requested === active ? point : null;
+		const unavailableLink = requested !== undefined && requested !== active && point !== null;
+		const path = proxyPath;
+		const initial = !positionedPath || (!preservePositionOnRenewal && positionedPath !== path);
+		if (initial) {
+			// A deep link carries coordinates for the dimension it names. When
+			// the manifest falls back, those coordinates would point at the
+			// wrong terrain, so use the served dimension's spawn instead and
+			// keep the link pending for a manifest that serves it later.
+			const position = nextLocation ?? spawn ?? { x: 0, z: 0 };
+			moveTo(position.x, position.z);
+			const deferredKey = unavailableLink ? linkKey(requested, point) : null;
+			appliedLinkKey = nextLocation ? linkKey(active, nextLocation) : deferredKey;
+			pendingLinkKey = deferredKey;
+			spentLinkKey = appliedLinkKey;
+			zoom = initialZoom;
+			spanChoice = 'auto';
+			selectedMarkerId = '';
+			markerTrigger = undefined;
+		} else if (nextLocation) {
+			const key = linkKey(active, nextLocation);
+			// Move for an unspent link, and also for a pending one whose
+			// dimension this manifest now serves: it fell back to the spawn
+			// before. A spent link stays put even if its dimension returns.
+			if (pendingLinkKey === key || spentLinkKey !== key) {
+				moveTo(nextLocation.x, nextLocation.z);
+				appliedLinkKey = key;
+				pendingLinkKey = null;
+				spentLinkKey = key;
+			}
+		} else if (unavailableLink) {
+			// The requested dimension is not served. Move to the served spawn
+			// once per distinct link, then leave later manual panning alone. A
+			// spent link is not re-pended: its fallback already ran, and the
+			// link's coordinates must not be replayed if the dimension returns.
+			const key = linkKey(requested, point);
+			if (spentLinkKey !== key) {
+				const position = spawn ?? { x: 0, z: 0 };
+				moveTo(position.x, position.z);
+				appliedLinkKey = key;
+				pendingLinkKey = key;
+				spentLinkKey = key;
+			}
+		} else {
+			// A cleared link releases its coordinates: reopening the same URL
+			// must be able to position the map again after the user pans.
+			appliedLinkKey = null;
+			pendingLinkKey = null;
+			spentLinkKey = null;
+		}
+		positionedPath = path;
+	});
+
+	// The tile loader is keyed on the session path and the active dimension;
+	// switching dimensions keeps the camera and reloads terrain. Seeding
+	// liveness is untracked so this effect never depends on `live`: toggling
+	// the checkbox must only change the cadence through the dedicated effect
+	// below, never dispose the loader or invalidate its tile cache.
+	$effect(() => {
+		if (!manifest) return;
+		const path = proxyPath;
+		const dimension = activeDimension;
+		const generation = revision;
+		const tileLoader = createNativeTileLoader(path, dimension, (results) => {
+			tileState = { path, revision: generation, dimension, results };
+		});
+		loader = tileLoader;
+		untrack(() => tileLoader.setLive(live));
 		return () => {
-			abort.abort();
-			tileLoader?.dispose();
+			if (loader === tileLoader) loader = undefined;
+			tileLoader.dispose();
 		};
 	});
 
 	$effect(() => {
 		loader?.setVisible(visible);
+	});
+
+	$effect(() => {
+		loader?.setLive(live);
+	});
+
+	// The staleness age only needs minute granularity; tick while live so the
+	// indicator keeps up with revalidations without its own timer pressure
+	// when the map is closed or frozen.
+	$effect(() => {
+		if (!live) return;
+		const timer = setInterval(() => (now = Date.now()), 30_000);
+		return () => clearInterval(timer);
 	});
 
 	// A small spawn save stays legible. Open up one step when the first
@@ -169,10 +370,6 @@
 			})
 		)
 			zoom = initialZoom - 1;
-	});
-
-	$effect(() => {
-		if (location) moveTo(location.x, location.z);
 	});
 
 	let summary = $derived.by(() => {
@@ -209,9 +406,38 @@
 		};
 	});
 
+	/**
+	 * A consumed deep link is identified by the dimension it names as well as
+	 * its coordinates: the same X/Z in another dimension addresses different
+	 * terrain and is a new link, not a repeat of the previous one.
+	 */
+	function linkKey(dimension: NativeDimension, point: MapPoint): string {
+		return dimension + ':' + point.x + ':' + point.z;
+	}
+
 	function moveTo(x: number, z: number) {
 		center = { x: clampBlock(x), z: clampBlock(z) };
 		copyNote = '';
+	}
+
+	/**
+	 * Manual navigation wins over a link: once the user pans, jumps or picks a
+	 * marker, a later manifest must not move the camera out from under them.
+	 * The link is marked spent so re-delivering the same coordinate pair, or a
+	 * manifest that stops and later serves its dimension again, does not
+	 * re-apply it. A fallback can drop the applied key while the link stays
+	 * spent, so an existing spent key survives a pan with no active link.
+	 * Only clearing the URL link releases it.
+	 */
+	function userMoveTo(x: number, z: number) {
+		spentLinkKey = appliedLinkKey ?? pendingLinkKey ?? spentLinkKey;
+		pendingLinkKey = null;
+		moveTo(x, z);
+	}
+
+	function moveToSpawn() {
+		if (!spawn) return;
+		userMoveTo(spawn.x, spawn.z);
 	}
 
 	function changeZoom(direction: number) {
@@ -224,6 +450,25 @@
 		zoom = value === 'auto' ? initialZoom : MAP_SPANS.findIndex((span) => String(span) === value);
 	}
 
+	function chooseDimension(event: Event) {
+		const next = (event.currentTarget as HTMLSelectElement).value;
+		if (next === localDimension || !dimensions.includes(next)) return;
+		localDimension = next;
+		onDimensionChange?.(next);
+	}
+
+	function unavailableDimensionMessage(): string {
+		if (!requestedDimension || requestedDimension === activeDimension) return '';
+		const active = nativeDimensionLabel(activeDimension);
+		const activeWithArticle = active.startsWith('The ')
+			? 'the ' + active.slice(4)
+			: 'the ' + active;
+		return (
+			`${nativeDimensionLabel(requestedDimension)} is unavailable for this save. ` +
+			`Showing ${activeWithArticle}.`
+		);
+	}
+
 	function jumpToCoordinates(event: SubmitEvent) {
 		event.preventDefault();
 		const x = parseNativeCoordinate(xInput);
@@ -231,7 +476,7 @@
 		const invalid = 'Enter a whole number from −30,000,000 to 29,999,999.';
 		coordinateError = { x: x === null ? invalid : '', z: z === null ? invalid : '' };
 		if (x === null || z === null) return;
-		moveTo(x, z);
+		userMoveTo(x, z);
 	}
 
 	async function copyCoordinates() {
@@ -246,7 +491,7 @@
 	async function copyMapLink() {
 		if (!mapLink) return;
 		try {
-			await navigator.clipboard.writeText(mapLink(block));
+			await navigator.clipboard.writeText(mapLink(block, activeDimension));
 			copyNote = 'Map link copied.';
 		} catch {
 			copyNote = 'Could not copy the map link.';
@@ -260,16 +505,16 @@
 		const step = Math.max(4, Math.round(48 / scale));
 		switch (event.key) {
 			case 'ArrowLeft':
-				moveTo(center.x - step, center.z);
+				userMoveTo(center.x - step, center.z);
 				break;
 			case 'ArrowRight':
-				moveTo(center.x + step, center.z);
+				userMoveTo(center.x + step, center.z);
 				break;
 			case 'ArrowUp':
-				moveTo(center.x, center.z - step);
+				userMoveTo(center.x, center.z - step);
 				break;
 			case 'ArrowDown':
-				moveTo(center.x, center.z + step);
+				userMoveTo(center.x, center.z + step);
 				break;
 			case '+':
 			case '=':
@@ -295,7 +540,7 @@
 
 	function continuePan(event: PointerEvent) {
 		if (drag?.pointer !== event.pointerId) return;
-		moveTo(
+		userMoveTo(
 			drag.center.x - (event.clientX - drag.x) / scale,
 			drag.center.z - (event.clientY - drag.y) / scale
 		);
@@ -326,13 +571,15 @@
 	function focusMarker(marker: NativeMapMarker, event: MouseEvent) {
 		showMarkers = true;
 		selectMarker(marker.id, event);
-		moveTo(marker.x, marker.z);
+		userMoveTo(marker.x, marker.z);
 		viewport?.focus();
 	}
 
 	function closeMarkerDetails() {
+		const trigger = markerTrigger?.isConnected ? markerTrigger : viewport;
 		selectedMarkerId = '';
-		(markerTrigger?.isConnected ? markerTrigger : viewport)?.focus();
+		markerTrigger = undefined;
+		trigger?.focus();
 	}
 
 	function markerName(marker: NativeMapMarker): string {
@@ -353,10 +600,19 @@
 	<header class="flex flex-wrap items-start justify-between gap-3 border-b border-border px-4 py-3">
 		<div class="min-w-0">
 			<h2 id={id + '-title'} class="text-sm font-semibold text-foreground">{title}</h2>
-			<p class="mt-1 text-xs text-muted-foreground">Overworld</p>
+			<p class="mt-1 text-xs text-muted-foreground">
+				{nativeDimensionLabel(activeDimension)} · Saved terrain
+			</p>
 		</div>
 		{#if result?.status === 'ready'}
 			<div role="group" aria-label="Map zoom and position" class="flex flex-wrap items-end gap-1">
+				{#if dimensions.length > 1}
+					<CarbonSelect label="Map dimension" value={activeDimension} onchange={chooseDimension}>
+						{#each dimensions as option (option)}
+							<option value={option}>{nativeDimensionLabel(option)}</option>
+						{/each}
+					</CarbonSelect>
+				{/if}
 				<CarbonSelect
 					label="Map span"
 					value={spanChoice}
@@ -369,33 +625,30 @@
 						<option value={String(span)}>{span.toLocaleString()} blocks</option>
 					{/each}
 				</CarbonSelect>
-				<CarbonButton
-					kind="secondary"
-					size="md"
-					iconOnly
-					aria-label="Zoom out"
-					disabled={zoom === 0}
-					onclick={() => changeZoom(-1)}
-				>
-					<Minus class="h-4 w-4" aria-hidden="true" />
-				</CarbonButton>
-				<CarbonButton
-					kind="secondary"
-					size="md"
-					iconOnly
-					aria-label="Zoom in"
-					disabled={zoom === maximumZoom}
-					onclick={() => changeZoom(1)}
-				>
-					<Plus class="h-4 w-4" aria-hidden="true" />
-				</CarbonButton>
-				{#if spawn}
+				<div class="inline-flex shrink-0 items-center gap-1">
 					<CarbonButton
-						kind="tertiary"
+						kind="secondary"
 						size="md"
-						class="gap-2"
-						onclick={() => spawn && moveTo(spawn.x, spawn.z)}
+						iconOnly
+						aria-label="Zoom out"
+						disabled={zoom === 0}
+						onclick={() => changeZoom(-1)}
 					>
+						<Minus class="h-4 w-4" aria-hidden="true" />
+					</CarbonButton>
+					<CarbonButton
+						kind="secondary"
+						size="md"
+						iconOnly
+						aria-label="Zoom in"
+						disabled={zoom === maximumZoom}
+						onclick={() => changeZoom(1)}
+					>
+						<Plus class="h-4 w-4" aria-hidden="true" />
+					</CarbonButton>
+				</div>
+				{#if spawn}
+					<CarbonButton kind="tertiary" size="md" onclick={moveToSpawn}>
 						<Crosshair class="h-4 w-4" aria-hidden="true" />
 						<span>World spawn</span>
 					</CarbonButton>
@@ -424,6 +677,12 @@
 			</form>
 		{/if}
 	</header>
+
+	{#if result?.status === 'ready' && unavailableDimensionMessage()}
+		<p role="status" class="border-b border-border px-4 py-3 text-sm text-foreground">
+			{unavailableDimensionMessage()}
+		</p>
+	{/if}
 
 	{#if !result}
 		<WorldMapLoading label="Loading saved terrain…" />
@@ -496,6 +755,7 @@
 		</div>
 		{#if selectedMarker && showMarkers}
 			<div
+				bind:this={details}
 				class="flex flex-wrap items-start justify-between gap-2 border-t border-border bg-background px-4 py-3"
 			>
 				<div role="status" class="flex min-w-0 items-start gap-2">
@@ -543,16 +803,29 @@
 						<p class="mt-1">
 							Latest chunk save in this view <time datetime={summary.savedAt}
 								>{formatTime.format(new Date(summary.savedAt))}</time
-							>
+							>{#if savedAgeLabel(summary.savedAt, now)}
+								· saved {savedAgeLabel(summary.savedAt, now)}
+							{/if}
 						</p>
 					{/if}
 				</div>
-				{#if summary.failure !== 'access' && summary.failure !== 'unsupported' && !summary.loading}
-					<CarbonButton kind="tertiary" size="sm" class="gap-2" onclick={retryMap}>
-						<RefreshCw class="h-3.5 w-3.5" aria-hidden="true" />
-						<span>{summary.failure ? 'Retry terrain' : 'Refresh terrain'}</span>
-					</CarbonButton>
-				{/if}
+				<div class="flex flex-wrap items-center gap-3">
+					<label class="flex cursor-pointer items-center gap-2 text-xs text-foreground">
+						<input
+							type="checkbox"
+							bind:checked={live}
+							class="focus-ring size-4 cursor-pointer"
+							data-testid="native-map-live"
+						/>
+						Live updates
+					</label>
+					{#if summary.failure !== 'access' && summary.failure !== 'unsupported' && !summary.loading}
+						<CarbonButton kind="tertiary" size="sm" onclick={retryMap}>
+							<RefreshCw class="h-3.5 w-3.5" aria-hidden="true" />
+							<span>{summary.failure ? 'Retry terrain' : 'Refresh terrain'}</span>
+						</CarbonButton>
+					{/if}
+				</div>
 			</div>
 
 			<p id={id + '-controls'} class="text-xs text-muted-foreground">
@@ -563,12 +836,12 @@
 					<code class="text-xs text-foreground" data-testid="native-map-coordinates"
 						>X: {block.x} · Z: {block.z}</code
 					>
-					<CarbonButton kind="tertiary" size="md" class="gap-2" onclick={copyCoordinates}>
+					<CarbonButton kind="tertiary" size="md" onclick={copyCoordinates}>
 						<Copy class="h-4 w-4" aria-hidden="true" />
 						<span>Copy coordinates</span>
 					</CarbonButton>
 					{#if mapLink}
-						<CarbonButton kind="tertiary" size="md" class="gap-2" onclick={copyMapLink}>
+						<CarbonButton kind="tertiary" size="md" onclick={copyMapLink}>
 							<Link class="h-4 w-4" aria-hidden="true" />
 							<span>Copy map link</span>
 						</CarbonButton>
@@ -581,14 +854,14 @@
 		</div>
 		{#if markersUnavailable}
 			<p role="status" class="border-t border-border px-4 py-3 text-xs text-muted-foreground">
-				{markers.length
+				{dimensionMarkers.length
 					? 'Could not refresh map markers. Showing the last known markers.'
 					: 'Map markers are unavailable.'}
 			</p>
 		{/if}
-		{#if markers.length}
+		{#if dimensionMarkers.length}
 			<CarbonAccordion>
-				<CarbonAccordionItem title={'Map markers (' + markers.length + ')'}>
+				<CarbonAccordionItem title={'Map markers (' + dimensionMarkers.length + ')'}>
 					<label class="mb-3 flex items-center gap-2 text-xs text-foreground">
 						<input
 							type="checkbox"
@@ -601,7 +874,7 @@
 						class="max-h-56 divide-y divide-border overflow-auto"
 						aria-label="Map marker locations"
 					>
-						{#each markers as marker (marker.id)}
+						{#each dimensionMarkers as marker (marker.id)}
 							<li>
 								<button
 									type="button"

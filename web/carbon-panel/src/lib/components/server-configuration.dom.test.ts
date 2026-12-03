@@ -8,6 +8,8 @@ import assert from 'node:assert/strict';
 import { mock } from 'bun:test';
 import '../../../test/dom-setup.mjs';
 
+const successToasts: string[] = [];
+
 mock.module('$app/navigation', () => ({
 	goto: () => Promise.resolve(),
 	invalidateAll: () => Promise.resolve(),
@@ -26,7 +28,7 @@ mock.module('$app/state', () => ({
 mock.module('svelte-sonner', () => ({
 	toast: {
 		error: () => {},
-		success: () => {},
+		success: (message: unknown) => successToasts.push(String(message)),
 		info: () => {}
 	}
 }));
@@ -43,6 +45,7 @@ const { default: ServerConfiguration } = await import('./server-configuration.sv
 const originalConfigClient = rpcClient.config;
 afterEach(() => {
 	(rpcClient as unknown as { config: typeof originalConfigClient }).config = originalConfigClient;
+	successToasts.length = 0;
 });
 
 type Deferred<T> = {
@@ -441,6 +444,83 @@ test('a batch read held while the server is unloaded cannot paint the same serve
 	} finally {
 		for (const call of calls) call.pending.resolve(closedBatch());
 		await flush(0);
+		ui.$destroy();
+		target.remove();
+	}
+});
+
+test('a save that resolves after a server switch does not apply the previous server response', async () => {
+	const update = deferred<{ categories: ReturnType<typeof config> }>();
+	const updateRequests: Array<{ serverId: string; updates: Record<string, string> }> = [];
+	const configClient = {
+		getServerConfig: async (request: { serverId: string }) => ({
+			categories: config(request.serverId === server.id ? 'a-value' : 'b-value')
+		}),
+		getUpdateBatch: async () => closedBatch(),
+		updateServerConfig: (request: { serverId: string; updates: Record<string, string> }) => {
+			updateRequests.push({ serverId: request.serverId, updates: request.updates });
+			return update.promise;
+		}
+	};
+	(rpcClient as unknown as { config: typeof configClient }).config = configClient;
+
+	const target = document.createElement('div');
+	document.body.appendChild(target);
+	const ui = createClassComponent({
+		component: ServerConfiguration as never,
+		target,
+		props: { server }
+	});
+
+	try {
+		await flush();
+		const motdA = target.querySelector('input[id$="-motd"]') as HTMLInputElement | null;
+		assert.ok(motdA, 'server A renders its configuration');
+		assert.equal(motdA.value, 'a-value');
+
+		motdA.value = 'a-edited';
+		motdA.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true }));
+		await flush(10);
+
+		const applyNow = Array.from(target.querySelectorAll('button')).find(
+			(button) => button.textContent?.trim() === 'Apply now'
+		) as HTMLButtonElement | undefined;
+		assert.ok(applyNow, 'server A can save its configuration');
+		applyNow.click();
+		await flush(10);
+		assert.equal(updateRequests.length, 1, 'server A sent its own save');
+		assert.equal(updateRequests[0].serverId, server.id);
+
+		// The operator moves to server B while A's save is still in flight.
+		ui.$set({ server: otherServer });
+		await flush();
+		const motdB = target.querySelector('input[id$="-motd"]') as HTMLInputElement | null;
+		assert.ok(motdB, 'server B renders its own configuration');
+		assert.equal(motdB.value, 'b-value');
+
+		update.resolve({ categories: config('a-saved') });
+		await flush();
+
+		const reset = Array.from(target.querySelectorAll('button')).find(
+			(button) => button.textContent?.trim() === 'Reset'
+		) as HTMLButtonElement | undefined;
+		assert.ok(reset, 'the configuration toolbar exposes Reset');
+		assert.equal(
+			(target.querySelector('input[id$="-motd"]') as HTMLInputElement).value,
+			'b-value',
+			"server A's response must not replace the configuration shown for server B"
+		);
+		assert.equal(
+			reset.disabled,
+			true,
+			"server A's stale baseline must not mark server B's configuration dirty"
+		);
+		assert.deepEqual(
+			successToasts,
+			[],
+			"server A's stale completion must not report a save for server B"
+		);
+	} finally {
 		ui.$destroy();
 		target.remove();
 	}

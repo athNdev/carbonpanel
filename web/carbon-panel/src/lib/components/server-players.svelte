@@ -60,7 +60,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		</CarbonButton>
 		{#if mounted}
 			<CarbonButton kind="secondary" size="sm" onclick={() => (allowlistOpen = true)}>
-				<UserPlus class="mr-1.5 size-4" aria-hidden="true" />
+				<UserPlus class="size-4" aria-hidden="true" />
 				Add player to allowlist
 			</CarbonButton>
 		{/if}

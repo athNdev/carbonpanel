@@ -561,9 +561,17 @@ func (b *Binder) resolveNode(ctx context.Context, nodeID string) (nodestorage.No
 // the report; only blocked or unsupported transforms stop the bind.
 func (b *Binder) preflight(ctx context.Context, server *storage.Server, revision *storage.WorldRevision, req BindRequest, localStorage bool, archivePath string) error {
 	if b.compat != nil {
+		// The target data version is derived from the target server version.
+		// The revision's own DataVersion describes the source world, so using
+		// it as a target override would hide a downgrade (or invent an upgrade).
+		onlineMode := true
+		if cfg, cfgErr := b.store.GetServerConfig(ctx, req.ServerID); cfgErr == nil && cfg != nil && cfg.OnlineMode != nil {
+			onlineMode = *cfg.OnlineMode
+		}
 		report, err := b.compat.Check(ctx, archivePath, Target{
 			ServerID: req.ServerID, MCVersion: server.MCVersion, Edition: "java",
-			ModLoader: string(server.ModLoader), DataVersion: revision.DataVersion, NodeID: req.NodeID,
+			ModLoader: string(server.ModLoader), OnlineMode: onlineMode, NodeID: req.NodeID,
+			LevelName: req.LevelName,
 		})
 		if err != nil {
 			return fmt.Errorf("%w: %v", ErrUnknownVersion, err)
@@ -1008,6 +1016,9 @@ func (b *Binder) ResolveOperation(ctx context.Context, serverID, operationID, no
 	}
 	if op.ServerID != serverID {
 		return errors.New("operation does not belong to this server")
+	}
+	if err := operation.CheckResolvable(*op, false); err != nil {
+		return err
 	}
 	return b.store.ResolveServerOperation(ctx, operationID, note)
 }

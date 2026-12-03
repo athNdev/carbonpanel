@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"net/http"
 	"path/filepath"
 	"testing"
 	"time"
@@ -81,6 +82,51 @@ func TestSearchDatapacksMergesProviders(t *testing.T) {
 		ids = append(ids, d.Id)
 	}
 	require.Equal(t, []string{"b1", "a2", "a1"}, ids, "merged by popularity across providers")
+	require.Len(t, res.Msg.Warnings, 1, "the failed provider must be surfaced")
+	require.Contains(t, res.Msg.Warnings[0], "broken")
+	require.NotContains(t, res.Msg.Warnings[0], "boom", "raw provider errors are not UI-safe")
+}
+
+// TestSearchDatapacksEmptySuccess: every provider answered with zero matches;
+// that is an empty success, not an outage and not a warning.
+func TestSearchDatapacksEmptySuccess(t *testing.T) {
+	s := &DatapackService{
+		config: &config.Config{},
+		log:    logger.New(),
+		searchIndexes: []indexers.DatapackIndexer{
+			&fakeDatapackIndexer{name: "a"},
+			&fakeDatapackIndexer{name: "b"},
+		},
+	}
+
+	res, err := s.SearchDatapacks(context.Background(), connect.NewRequest(&v1.SearchDatapacksRequest{}))
+	require.NoError(t, err)
+	require.Empty(t, res.Msg.Datapacks)
+	require.Empty(t, res.Msg.Warnings)
+}
+
+// TestSearchDatapacksProviderFailuresAreRedacted: a total outage carries only
+// provider names and classified kinds, never the query or response body.
+func TestSearchDatapacksProviderFailuresAreRedacted(t *testing.T) {
+	query := "needle-query"
+	body := "SECRET_PROVIDER_BODY"
+	s := &DatapackService{
+		config: &config.Config{},
+		log:    logger.New(),
+		searchIndexes: []indexers.DatapackIndexer{
+			&fakeDatapackIndexer{name: "x", err: indexers.NewAPIError("x", http.StatusServiceUnavailable, "https://provider.invalid/search?q="+query, body)},
+			&fakeDatapackIndexer{name: "y", err: errors.New(body)},
+		},
+	}
+
+	_, err := s.SearchDatapacks(context.Background(), connect.NewRequest(&v1.SearchDatapacksRequest{Query: query}))
+	require.Error(t, err)
+	require.Equal(t, connect.CodeUnavailable, connect.CodeOf(err))
+	require.Contains(t, err.Error(), indexers.ProviderSearchUnavailablePrefix)
+	require.Contains(t, err.Error(), "x: API error, status 503")
+	require.NotContains(t, err.Error(), query)
+	require.NotContains(t, err.Error(), body)
+	require.NotContains(t, err.Error(), "provider.invalid")
 }
 
 // TestSearchDatapacksAllProvidersFail: a total outage is still an error.
@@ -95,7 +141,9 @@ func TestSearchDatapacksAllProvidersFail(t *testing.T) {
 	}
 	_, err := s.SearchDatapacks(context.Background(), connect.NewRequest(&v1.SearchDatapacksRequest{}))
 	require.Error(t, err)
-	require.Equal(t, connect.CodeInternal, connect.CodeOf(err))
+	require.Equal(t, connect.CodeUnavailable, connect.CodeOf(err),
+		"a total outage is unavailable, not an empty catalog")
+	require.Contains(t, err.Error(), indexers.ProviderSearchUnavailablePrefix)
 }
 
 func zipArchiveBytes(t *testing.T, entries map[string]string) []byte {

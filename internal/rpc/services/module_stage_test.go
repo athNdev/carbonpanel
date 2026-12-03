@@ -36,6 +36,9 @@ func TestUpdateModuleStageLeavesTheLiveModule(t *testing.T) {
 	data := t.TempDir()
 	server := &storage.Server{ID: "mod-stage", Name: "mod-stage", DataPath: data, Status: storage.StatusRunning}
 	require.NoError(t, store.CreateServer(ctx, server))
+	require.NoError(t, store.CreateModuleTemplate(ctx, &storage.ModuleTemplate{
+		ID: "tpl", Name: "Baseline", DockerImage: "alpine:latest",
+	}))
 	require.NoError(t, store.DB().Create(&storage.Module{
 		ID: "map", Name: "map", ServerID: server.ID, TemplateID: "tpl", Status: "stopped", Config: "old",
 	}).Error)

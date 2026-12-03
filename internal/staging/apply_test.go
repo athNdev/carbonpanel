@@ -362,17 +362,92 @@ func TestNextRestartContentIsNotAppliedByTheSweep(t *testing.T) {
 	}))
 	require.NoFileExists(t, filepath.Join(data, "mod.jar"))
 
-	undo, err := CommitNextRestartFiles(ctx, store, server, nil)
+	undo, err := CommitNextRestartFiles(ctx, store, server, nil, nil)
 	require.NoError(t, err)
 	require.NotNil(t, undo)
 	body, err := os.ReadFile(filepath.Join(data, "mod.jar"))
 	require.NoError(t, err)
 	require.Equal(t, "bytes", string(body))
-	undo()
+	require.NoError(t, undo.Undo())
 	require.NoFileExists(t, filepath.Join(data, "mod.jar"))
 	rows, err := store.ListStagedContent(ctx, server.ID)
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
+}
+
+// CommitNextRestartFiles must decide the staged module recreates on the exact
+// batch content it commits, not on an earlier batch load. A module staged
+// between those loads would otherwise be written by commitFiles and
+// applyStagedModules and only refused by the later recreate callback, which
+// reintroduces the undo dependency. A nil preflight keeps the commit behavior.
+func TestCommitNextRestartFilesPreflightsExactBatchContent(t *testing.T) {
+	ctx := context.Background()
+	store, data := newStageStore(t)
+	server := &storage.Server{ID: "commit-preflight", Name: "commit-preflight", DataPath: data, Status: storage.StatusRunning}
+	require.NoError(t, store.CreateServer(ctx, server))
+	cfg := store.CreateDefaultServerConfig(server.ID)
+	old := "old"
+	cfg.MOTD = &old
+	require.NoError(t, store.SaveServerConfig(ctx, cfg))
+	require.NoError(t, os.WriteFile(filepath.Join(data, "keep.txt"), []byte("old"), 0o644))
+	batchID := openBatch(t, store, server.ID, storage.UpdateWindowNextRestart, nil, 0)
+	require.NoError(t, store.DB().Create(&storage.Module{
+		ID: "mod-commit", Name: "extension", ServerID: server.ID, TemplateID: "tpl",
+		NodeID: "local", Status: storage.ModuleStatusRunning, Memory: 512,
+	}).Error)
+	_, err := StageModuleChange(ctx, store, server, "mod-commit", "restart", true,
+		map[string]ModuleField{"memory": {Base: 512, Value: 1024}})
+	require.NoError(t, err)
+	_, err = store.StageConfigChange(ctx, server.ID, map[string]any{"motd": "staged"}, storage.StagedApplyOnRestart, "")
+	require.NoError(t, err)
+	stageFile(t, store, data, batchID, server.ID, "keep.txt", "new")
+
+	denial := errors.New("host-extension approval is missing")
+	var checked []string
+	recreates := 0
+	undo, err := CommitNextRestartFiles(ctx, store, server, func(context.Context, string) error {
+		recreates++
+		return nil
+	}, func(_ context.Context, moduleID string) error {
+		checked = append(checked, moduleID)
+		return denial
+	})
+	require.Nil(t, undo)
+	require.ErrorIs(t, err, denial)
+	require.Equal(t, []string{"mod-commit"}, checked, "the preflight inspects the content this call commits")
+	require.Zero(t, recreates, "a denial must stop before the recreate callback")
+
+	body, readErr := os.ReadFile(filepath.Join(data, "keep.txt"))
+	require.NoError(t, readErr)
+	require.Equal(t, "old", string(body), "a denial happens before the first live file write")
+	live, modErr := store.GetModule(ctx, "mod-commit")
+	require.NoError(t, modErr)
+	require.Equal(t, 512, live.Memory, "a denial leaves the live module row untouched")
+	liveCfg, cfgErr := store.GetServerConfig(ctx, server.ID)
+	require.NoError(t, cfgErr)
+	require.NotNil(t, liveCfg.MOTD)
+	require.Equal(t, "old", *liveCfg.MOTD, "a denial leaves the live config row untouched")
+	open, openErr := store.OpenUpdateBatch(ctx, server.ID)
+	require.NoError(t, openErr)
+	require.NotNil(t, open, "the batch stays open for a later grant or retry")
+	configs, configErr := store.ListBatchConfig(ctx, open.ID)
+	require.NoError(t, configErr)
+	require.Len(t, configs, 1)
+	require.Equal(t, storage.StagedStatusStaged, configs[0].Status)
+	stagedRows, listErr := store.ListStagedContent(ctx, server.ID)
+	require.NoError(t, listErr)
+	require.Len(t, stagedRows, 2, "file and module rows stay staged")
+
+	// Control: the same batch commits when the caller has no preflight.
+	undo, err = CommitNextRestartFiles(ctx, store, server, func(context.Context, string) error { return nil }, nil)
+	require.NoError(t, err)
+	require.NotNil(t, undo)
+	body, readErr = os.ReadFile(filepath.Join(data, "keep.txt"))
+	require.NoError(t, readErr)
+	require.Equal(t, "new", string(body))
+	live, modErr = store.GetModule(ctx, "mod-commit")
+	require.NoError(t, modErr)
+	require.Equal(t, 1024, live.Memory)
 }
 
 func newStageStore(t *testing.T) (*storage.Store, string) {

@@ -11,10 +11,12 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"connectrpc.com/connect"
 	storage "github.com/athNdev/carbon-panel/internal/db"
+	"github.com/athNdev/carbon-panel/internal/indexers"
 	"github.com/athNdev/carbon-panel/internal/rpc/handlers"
 	"github.com/athNdev/carbon-panel/pkg/logger"
 	v1 "github.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1"
@@ -146,5 +148,70 @@ func TestModBrowseServiceErrorMapping(t *testing.T) {
 		ServerId: "missing", Project: "sodium",
 	})); connect.CodeOf(err) != connect.CodeNotFound {
 		t.Fatalf("unknown server versions code = %v, want NotFound (%v)", connect.CodeOf(err), err)
+	}
+}
+
+// Provider outages are mapped across the generated transport without turning
+// them into an empty catalog: a total outage is CodeUnavailable and a partial
+// one keeps the results plus the provider warning.
+func TestModBrowseServiceSearchProviderOutcomes(t *testing.T) {
+	store := setupTestStore(t)
+	server := &storage.Server{
+		ID: "srv-paper-browse", Name: "srv-paper-browse", NodeID: "local",
+		DataPath:  filepath.Join(t.TempDir(), "data"),
+		ModLoader: storage.ModLoaderPaper, MCVersion: "1.21.1",
+	}
+	if err := store.CreateServer(context.Background(), server); err != nil {
+		t.Fatal(err)
+	}
+
+	down := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "SECRET_PROVIDER_BODY", http.StatusServiceUnavailable)
+	}))
+	defer down.Close()
+	empty := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"hits":[],"offset":0,"limit":25,"total_hits":0}`))
+	}))
+	defer empty.Close()
+
+	total := handlers.NewModOnlineManager(store, logger.New(), nil, nil, handlers.ModOnlineOptions{ModrinthBaseURL: down.URL})
+	_, err := NewModBrowseService(store, total).SearchMods(context.Background(), connect.NewRequest(&v1.SearchModsRequest{
+		ServerId: server.ID, Platform: "modrinth", Loader: "fabric", Query: "needle-query",
+	}))
+	if connect.CodeOf(err) != connect.CodeUnavailable {
+		t.Fatalf("total outage code = %v, want Unavailable (%v)", connect.CodeOf(err), err)
+	}
+	if !strings.Contains(err.Error(), indexers.ProviderSearchUnavailablePrefix) ||
+		strings.Contains(err.Error(), "SECRET_PROVIDER_BODY") ||
+		strings.Contains(err.Error(), "needle-query") {
+		t.Fatalf("total outage leaked details: %v", err)
+	}
+
+	hangarDown := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "SECRET_HANGAR_BODY", http.StatusInternalServerError)
+	}))
+	defer hangarDown.Close()
+	modrinthHit := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"hits":[{"project_id":"paper-hit","slug":"paper-hit","title":"Paper Hit","description":"ok","categories":["paper"],"client_side":"optional","server_side":"required","downloads":10,"icon_url":""}],"offset":0,"limit":25,"total_hits":1}`))
+	}))
+	defer modrinthHit.Close()
+
+	partial := handlers.NewModOnlineManager(store, logger.New(), nil, nil, handlers.ModOnlineOptions{
+		HangarBaseURL: hangarDown.URL, ModrinthBaseURL: modrinthHit.URL,
+	})
+	resp, err := NewModBrowseService(store, partial).SearchMods(context.Background(), connect.NewRequest(&v1.SearchModsRequest{
+		ServerId: server.ID, Loader: "paper", Query: "needle-query",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(resp.Msg.Results) != 1 || resp.Msg.Results[0].Slug != "paper-hit" {
+		t.Fatalf("partial outage lost surviving results: %v", resp.Msg)
+	}
+	if len(resp.Msg.Warnings) != 1 || !strings.Contains(resp.Msg.Warnings[0], "hangar") {
+		t.Fatalf("partial outage warning missing: %v", resp.Msg.Warnings)
+	}
+	if strings.Contains(resp.Msg.Warnings[0], "SECRET_HANGAR_BODY") || strings.Contains(resp.Msg.Warnings[0], "needle-query") {
+		t.Fatalf("partial outage warning leaked details: %v", resp.Msg.Warnings)
 	}
 }

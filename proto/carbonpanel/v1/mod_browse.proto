@@ -53,6 +53,10 @@ message SearchModsRequest {
 message SearchModsResponse {
   repeated BrowseModResult results = 1;
   int32 count = 2;
+  // Providers that failed while other providers still answered. Empty means
+  // every configured provider responded; a non-empty list means the results
+  // above are partial coverage, not an empty catalog.
+  repeated string warnings = 3;
 }
 
 // ModDependency is a dependency declared by a mod version.

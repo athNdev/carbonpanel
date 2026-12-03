@@ -22,6 +22,7 @@ one at https://mozilla.org/MPL/2.0/.
 		serverStatusTone as getStatusTagType
 	} from '$lib/features/servers/presentation';
 	import { formatRpcError } from '$lib/api/rpc-error';
+	import { reportServerActionFailure } from '$lib/features/servers/action-failure';
 	import { toast } from 'svelte-sonner';
 	import {
 		Plus,
@@ -54,11 +55,6 @@ one at https://mozilla.org/MPL/2.0/.
 	let viewMode = $state<'table' | 'tiles'>('table');
 	let loading = $state(false);
 	const inventoryState = serverInventory.state;
-	let loadError = $derived(
-		$inventoryState.error && servers.length === 0
-			? formatRpcError($inventoryState.error, 'Could not load servers. Try again.')
-			: null
-	);
 	let pendingDelete = $state<Server | null>(null);
 	let confirmOpen = $state(false);
 	let deleteDisposition = $state<'delete' | 'keep' | 'detach' | 'export'>('delete');
@@ -66,15 +62,27 @@ one at https://mozilla.org/MPL/2.0/.
 	// empty state until the first fetch settles so "no servers" never
 	// flashes for fleets that simply haven't loaded yet.
 	let hydrated = $derived($inventoryState.hydrated);
+	// A reset can leave the inventory settled without hydration (no servers,
+	// no error, not loading). Remember that this page has had its chance to
+	// request or observe the list so that state converges to the visible retry
+	// instead of four permanent skeletons.
+	let listAttempted = $state(false);
+	let settledWithoutHydration = $derived(!hydrated && listAttempted && !$inventoryState.loading);
+	let loadError = $derived(
+		($inventoryState.error && servers.length === 0) || settledWithoutHydration
+			? formatRpcError($inventoryState.error, 'Could not load servers. Try again.')
+			: null
+	);
 
 	onMount(async () => {
+		listAttempted = true;
 		if (hydrated) return;
 		await loadServers();
 	});
 
-	async function loadServers() {
+	async function loadServers(supersede = false) {
 		try {
-			await serversStore.fetchServers(false);
+			await serversStore.fetchServers(false, supersede);
 		} catch (err) {
 			console.error('Failed to fetch servers:', err);
 		}
@@ -125,12 +133,10 @@ one at https://mozilla.org/MPL/2.0/.
 			const outcome = await serverActions.perform(server.id, action);
 			if (outcome.kind === 'superseded') return;
 			toast.success(
-				`${action === 'recreate' ? 'Recreating' : action === 'stop' ? 'Stopping' : action === 'restart' ? 'Restarting' : 'Starting'} ${server.name}...`
+				`${action === 'recreate' ? 'Recreating' : action === 'stop' ? 'Stopping' : action === 'restart' ? 'Restarting' : 'Starting'} ${server.name}…`
 			);
 		} catch (error) {
-			toast.error(
-				`Failed to ${action} server: ${error instanceof Error ? error.message : 'Unknown error'}`
-			);
+			reportServerActionFailure(action, error);
 		} finally {
 			loading = false;
 		}
@@ -165,9 +171,7 @@ one at https://mozilla.org/MPL/2.0/.
 						: `Deleted ${server.name}`
 			);
 		} catch (error) {
-			toast.error(
-				`Failed to ${disposition === 'export' ? 'export' : 'delete'} server: ${error instanceof Error ? error.message : 'Unknown error'}`
-			);
+			reportServerActionFailure(disposition === 'export' ? 'export' : 'delete', error);
 		} finally {
 			loading = false;
 			pendingDelete = null;
@@ -181,22 +185,14 @@ one at https://mozilla.org/MPL/2.0/.
 </script>
 
 <div class="h-full flex-1 space-y-6 bg-background font-sans text-foreground">
-	<CarbonPageHeader
-		title="Servers"
-		description="Manage, inspect, and deploy your Minecraft server instances"
-	>
+	<CarbonPageHeader title="Servers" description="Manage, inspect, and deploy Minecraft servers">
 		{#snippet tag()}
 			<CarbonTag type="blue" size="sm">MANAGEMENT</CarbonTag>
 		{/snippet}
 		{#snippet actions()}
-			<CarbonButton
-				kind="primary"
-				size="md"
-				href={resolve('/servers/new')}
-				class="justify-center gap-2"
-			>
+			<CarbonButton kind="primary" size="md" href={resolve('/servers/new')} class="justify-center">
 				<Plus class="h-4 w-4" />
-				<span>Create Server</span>
+				<span>Create server</span>
 			</CarbonButton>
 		{/snippet}
 	</CarbonPageHeader>
@@ -212,7 +208,7 @@ one at https://mozilla.org/MPL/2.0/.
 				<input
 					type="search"
 					aria-label="Search servers"
-					placeholder="Search by name, description, version, loader, or port..."
+					placeholder="Search by name, description, version, loader, or port…"
 					bind:value={searchQuery}
 					onkeydown={(e) => e.key === 'Escape' && (searchQuery = '')}
 					class="h-9 w-full rounded-none border-b border-input bg-background pr-3 pl-9 font-sans text-xs text-foreground transition-all placeholder:text-muted-foreground focus:border-b-2 focus:border-primary focus:outline-none"
@@ -283,8 +279,8 @@ one at https://mozilla.org/MPL/2.0/.
 				<button
 					type="button"
 					onclick={() => (viewMode = 'table')}
-					title="Table View"
-					aria-label="Table View"
+					title="Table view"
+					aria-label="Table view"
 					aria-pressed={viewMode === 'table'}
 					class="flex h-8 w-8 cursor-pointer items-center justify-center rounded-none transition-colors {viewMode ===
 					'table'
@@ -296,8 +292,8 @@ one at https://mozilla.org/MPL/2.0/.
 				<button
 					type="button"
 					onclick={() => (viewMode = 'tiles')}
-					title="Tile View"
-					aria-label="Tile View"
+					title="Tile view"
+					aria-label="Tile view"
 					aria-pressed={viewMode === 'tiles'}
 					class="flex h-8 w-8 cursor-pointer items-center justify-center rounded-none transition-colors {viewMode ===
 					'tiles'
@@ -310,8 +306,9 @@ one at https://mozilla.org/MPL/2.0/.
 		</div>
 	</div>
 
-	<!-- Loading skeleton (cold direct load, before first fetch settles) -->
-	{#if !hydrated}
+	<!-- Loading skeleton (cold direct load, before first fetch settles). Once a
+	     fetch settles without hydration, fall through to the retry state. -->
+	{#if !hydrated && !settledWithoutHydration}
 		<div
 			class="w-full overflow-hidden rounded-none border border-border bg-background"
 			role="status"
@@ -337,7 +334,12 @@ one at https://mozilla.org/MPL/2.0/.
 			<p class="mx-auto mb-6 max-w-md font-sans text-xs text-muted-foreground">
 				{loadError}
 			</p>
-			<CarbonButton kind="secondary" size="sm" onclick={loadServers} class="justify-center">
+			<CarbonButton
+				kind="secondary"
+				size="sm"
+				onclick={() => loadServers(true)}
+				class="justify-center"
+			>
 				<RefreshCcw class="h-4 w-4" />
 				<span>Retry</span>
 			</CarbonButton>
@@ -354,17 +356,16 @@ one at https://mozilla.org/MPL/2.0/.
 				</div>
 				<h3 class="mb-1 text-base font-semibold text-foreground">No servers configured</h3>
 				<p class="mx-auto mb-6 max-w-md font-sans text-xs text-muted-foreground">
-					Create your first Minecraft server instance to begin managing containers and game
-					topology.
+					Create your first Minecraft server.
 				</p>
 				<CarbonButton
 					kind="primary"
 					size="md"
 					href={resolve('/servers/new')}
-					class="inline-flex justify-center gap-2"
+					class="inline-flex justify-center"
 				>
 					<Plus class="h-4 w-4" />
-					<span>Create Server</span>
+					<span>Create server</span>
 				</CarbonButton>
 			{:else}
 				<div
@@ -373,9 +374,7 @@ one at https://mozilla.org/MPL/2.0/.
 					<Search class="h-7 w-7" />
 				</div>
 				<h3 class="mb-1 text-base font-semibold text-foreground">No matching servers</h3>
-				<p class="text-xs text-muted-foreground">
-					Try adjusting your search criteria or status filter.
-				</p>
+				<p class="text-xs text-muted-foreground">Adjust the search or status filter.</p>
 				<CarbonButton
 					kind="secondary"
 					size="sm"
@@ -405,8 +404,8 @@ one at https://mozilla.org/MPL/2.0/.
 				>
 					<tr>
 						<th scope="col" class="w-28 px-3 py-3">Status</th>
-						<th scope="col" class="px-3 py-3">Server Instance</th>
-						<th scope="col" class="px-3 py-3">Engine & Loader</th>
+						<th scope="col" class="px-3 py-3">Server</th>
+						<th scope="col" class="px-3 py-3">Minecraft & loader</th>
 						<th scope="col" class="hidden px-3 py-3 md:table-cell">Host / Port</th>
 						<th scope="col" class="hidden px-3 py-3 md:table-cell">Memory</th>
 						<th scope="col" class="px-3 py-3">Players & TPS</th>
@@ -579,7 +578,7 @@ one at https://mozilla.org/MPL/2.0/.
 
 									<a
 										href={resolve('/servers/[id]', { id: server.id })}
-										title="View Details"
+										title="View details"
 										aria-label={`View details for ${server.name}`}
 										class="flex h-8 w-8 cursor-pointer items-center justify-center rounded-none text-accent-text transition-colors hover:bg-primary/20"
 									>
@@ -596,7 +595,7 @@ one at https://mozilla.org/MPL/2.0/.
 		<!-- Carbon Tile / Grid Layout -->
 	{:else}
 		<div
-			class="motion-stagger grid grid-cols-[repeat(auto-fill,minmax(min(100%,20rem),1fr))] gap-4 [&>*]:min-w-0"
+			class="motion-stagger-fade grid grid-cols-[repeat(auto-fill,minmax(min(100%,20rem),1fr))] gap-4 [&>*]:min-w-0"
 		>
 			{#each filteredServers as server (server.id)}
 				<div
@@ -784,17 +783,17 @@ one at https://mozilla.org/MPL/2.0/.
 		message={deleteDisposition === 'export'
 			? 'A zip of the world downloads now. The container, the world, and the server stay in the panel.'
 			: deleteDisposition === 'detach'
-				? 'The container keeps running and the world stays on disk. The panel forgets this server. Its host port stays reserved. A proxy name is dropped the next time the panel starts.'
+				? 'The container keeps running and the world stays on disk. The server is removed from the panel. Its host port stays reserved; the proxy name is dropped at the next panel start.'
 				: deleteDisposition === 'keep'
 					? 'The container is removed and the server leaves the panel. The world directory stays on disk.'
-					: 'This action cannot be undone. The container and the server files are removed.'}
+					: 'This will stop and remove the container, delete all files and data, and remove mods and configurations. This action cannot be undone.'}
 		confirmLabel={deleteDisposition === 'export'
 			? 'Export world'
 			: deleteDisposition === 'detach'
 				? 'Detach server'
 				: deleteDisposition === 'keep'
 					? 'Remove from panel'
-					: 'Delete Server'}
+					: 'Delete server'}
 		danger={deleteDisposition !== 'export'}
 		confirming={loading}
 		onconfirm={confirmDeleteServer}

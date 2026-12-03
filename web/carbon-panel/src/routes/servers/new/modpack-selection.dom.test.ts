@@ -188,3 +188,72 @@ test('a late version list for the previous pack cannot replace the selected pack
 		cleanup();
 	}
 });
+
+test('the modpack picker closes on Escape or backdrop and returns focus', async () => {
+	Object.assign(rpcClient, {
+		minecraft: {
+			getMinecraftVersions: async () => ({ versions: [{ id: '1.21.1' }], latest: '1.21.1' }),
+			getModLoaders: async () => ({ modloaders: [] }),
+			getDockerImages: async () => ({ images: [] }),
+			getLoaderVersions: async () => ({ versions: [] })
+		},
+		modpack: {
+			listFavorites: async () => ({ modpacks: [] }),
+			searchModpacks: async () => ({ modpacks: [], total: 0 }),
+			getModpack: async () => ({ modpack: undefined }),
+			getModpackConfig: async () => ({ config: undefined }),
+			getModpackVersions: async () => ({ versions: [] })
+		},
+		proxy: {
+			getProxyStatus: async () => ({ enabled: false, baseUrl: '' }),
+			getProxyListeners: async () => ({ listeners: [] })
+		},
+		server: { getNextAvailablePort: async () => ({ port: 25565, usedPorts: [] }) },
+		node: { listNodes: async () => ({ nodes: [] }) },
+		blueprint: { listBlueprints: async () => ({ blueprints: [] }) }
+	});
+
+	const target = document.createElement('div');
+	document.body.appendChild(target);
+	const instance = mount(CreateServerPage as never, { target });
+	const cleanup = () => {
+		unmount(instance);
+		target.remove();
+	};
+	const picker = () =>
+		Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"]')).find((dialog) =>
+			dialog.textContent?.includes('Choose a modpack')
+		);
+
+	try {
+		await flush(120);
+		const tiles = target.querySelectorAll<HTMLButtonElement>('[role="radio"]');
+		const trigger = tiles[1];
+		assert.ok(trigger, 'the modpack tile is rendered');
+
+		trigger.focus();
+		trigger.click();
+		await flush(120);
+		assert.ok(picker(), 'the picker opens');
+
+		window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+		await flush(200);
+		assert.equal(picker(), undefined, 'Escape closes the picker');
+		assert.equal(document.activeElement, trigger, 'focus returns after Escape');
+
+		trigger.focus();
+		trigger.click();
+		await flush(120);
+		const dialog = picker();
+		assert.ok(dialog, 'the picker reopens');
+		const backdrop = dialog.parentElement;
+		assert.ok(backdrop, 'the dialog has a backdrop');
+
+		backdrop.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+		await flush(200);
+		assert.equal(picker(), undefined, 'a backdrop click closes the picker');
+		assert.equal(document.activeElement, trigger, 'focus returns after backdrop dismissal');
+	} finally {
+		cleanup();
+	}
+});
