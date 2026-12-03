@@ -159,8 +159,11 @@ test('the floating bar keeps its own immutable scheduling integration', () => {
 	assert.match(bar, /Schedule changes/);
 	assert.match(bar, /Could not read scheduled changes/);
 	assert.match(bar, /Retry/);
-	assert.match(bar, /pendingBatch[\s\S]*?'Discard all'[\s\S]*?: 'Discard'/);
-	assert.match(bar, /'Apply all now'/);
+	assert.match(bar, /pendingBatch[\s\S]*?'Discard'[\s\S]*?: dirtyCount > 1/);
+	assert.match(bar, /pendingBatch[\s\S]*?'Apply now'[\s\S]*?: dirtyCount > 1/);
+	assert.match(bar, /Add to scheduled batch/);
+	assert.match(bar, /!batchLegacy/, 'legacy batches never offer an append');
+	assert.match(bar, /const canAddToBatch[\s\S]*?pendingBatch[\s\S]*?schedulable\.length > 0/);
 	assert.match(bar, /\?\s*'Undo all'/);
 	assert.match(
 		bar,

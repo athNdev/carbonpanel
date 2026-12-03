@@ -7,7 +7,9 @@
 	(sections stay mounted across tab switches, so several can be dirty while
 	only one is visible). "Save" runs each section's save sequentially and
 	reports the first failure; "Undo" reverts each section to its loaded
-	snapshot without an RPC. The server page refuses gated lifecycle actions
+	snapshot without an RPC. Eligible configuration edits can also start a
+	scheduled batch, or join the open batch on its existing window; unrelated
+	dirty sections stay unsaved. The server page refuses gated lifecycle actions
 	while sections are dirty and calls dirtySections.requestShake(), which
 	re-fires the carbon-shake animation through the data-shake attribute and
 	moves focus to the bar (brief B3: "the bar shakes, focus moves to it").
@@ -29,7 +31,10 @@
 		scheduledBatch
 	} from '../../stores/scheduled-batch';
 	import ScheduleChangesDialog from '../ScheduleChangesDialog.svelte';
-	import type { ScheduleWindowDraft } from '../../features/servers/schedule-window';
+	import {
+		draftFromStoredWindow,
+		type ScheduleWindowDraft
+	} from '../../features/servers/schedule-window';
 	import { inlineRpcMessage } from '$lib/api/rpc-error';
 
 	interface Props {
@@ -48,6 +53,7 @@
 
 	let savingAll = $state(false);
 	let scheduleOpen = $state(false);
+	let addingToBatch = $state(false);
 	let shaking = $state(false);
 	let announcement = $state('');
 	let barHost = $state<HTMLDivElement | null>(null);
@@ -66,8 +72,22 @@
 	const batchLoading = $derived(batch.serverId === serverId && batch.loading);
 	const batchError = $derived(batchLoaded && !!batch.error);
 	const pendingBatch = $derived(batch.serverId === serverId && batch.open);
+	const batchLegacy = $derived(batchLoaded && batch.legacyCron);
 	const schedulable = $derived(
 		dirtyList.filter((entry) => entry.schedule && entry.scheduleReady?.() !== false)
+	);
+	/** A first batch can be started only after a settled, closed read. */
+	const canSchedule = $derived(
+		batchLoaded && !batchLoading && !batchError && !pendingBatch && schedulable.length > 0
+	);
+	/** An existing batch can take eligible edits; never offer a second batch. */
+	const canAddToBatch = $derived(
+		batchLoaded &&
+			!batchLoading &&
+			!batchError &&
+			pendingBatch &&
+			!batchLegacy &&
+			schedulable.length > 0
 	);
 
 	onMount(() => {
@@ -140,7 +160,7 @@
 	});
 
 	async function saveAll() {
-		if (savingAll || dirtyCount === 0) return;
+		if (savingAll || addingToBatch || dirtyCount === 0) return;
 		savingAll = true;
 		// Each entry's save closure reads the live section state, so a route
 		// change between entries would save server B's form with server A's
@@ -211,8 +231,8 @@
 	}
 
 	function undoAll() {
-		// Undoing while a save is in flight would race the post-save baseline.
-		if (savingAll || anySaving || dirtyCount === 0) return;
+		// Undoing while a save or stage is in flight would race the post-save baseline.
+		if (savingAll || addingToBatch || anySaving || dirtyCount === 0) return;
 		const message = `Reverted unsaved changes in ${dirtyCount} ${
 			dirtyCount === 1 ? 'section' : 'sections'
 		}.`;
@@ -277,6 +297,61 @@
 			throw new Error(message, { cause: error });
 		}
 	}
+
+	/**
+	 * Append only the eligible dirty sections to the batch already on screen.
+	 * The window and batch identity come from that same settled read, so this
+	 * joins the reviewed batch instead of retargeting a replacement. A refusal
+	 * is not retried: refresh the authoritative batch once, leave every dirty
+	 * section untouched, and let the operator review the new state.
+	 */
+	async function addToBatch() {
+		if (addingToBatch || savingAll || anySaving) return;
+		const batchServerId = serverId;
+		if (!batchServerId || batchLoading || !batchLoaded || batchError) return;
+		if (!pendingBatch || batchLegacy) return;
+		const expectedBatchId = batch.batchId;
+		const expectedRevision = batch.revision;
+		const window = draftFromStoredWindow(batch.window, batch.applyAtUnix, batch.idleMinutes);
+		const entries = schedulable.filter((entry) => entry.isDirty() && !entry.saving());
+		if (entries.length === 0) return;
+		addingToBatch = true;
+		try {
+			let staged = 0;
+			for (const entry of entries) {
+				if (serverId !== batchServerId) {
+					throw new Error('The server changed. Review the current schedule and try again.');
+				}
+				// A section saved by another surface while this run is in flight
+				// has nothing left to append; skip it instead of failing the add.
+				if (!entry.isDirty() || entry.saving()) continue;
+				await entry.schedule!(window, expectedRevision, expectedBatchId, { silent: true });
+				staged += 1;
+			}
+			if (staged === 0) return;
+			if (serverId !== batchServerId) return;
+			await refreshScheduledBatch(batchServerId);
+			// Staging cleans the eligible section and may remove this action while
+			// unrelated dirty sections keep the bar mounted. Land focus on the
+			// persistent anchor rather than the document body.
+			focusTarget?.focus();
+			toast.success('Added to the scheduled batch');
+			announcement = 'Unsaved changes added to the scheduled batch.';
+		} catch (error) {
+			// Direct action, no dialog: this surface owns the single failure
+			// message. A tagged interceptor toast stays the only visible one.
+			const message = inlineRpcMessage(error, 'Could not add the changes to the scheduled batch');
+			if (!wasRpcErrorToasted(error)) toast.error(message);
+			announcement = message;
+			// Show the replacement batch instead of continuing to offer the old
+			// identity; the dirty edits stay live for the next reviewed attempt.
+			if (serverId === batchServerId) {
+				await refreshScheduledBatch(batchServerId).catch(() => {});
+			}
+		} finally {
+			addingToBatch = false;
+		}
+	}
 </script>
 
 <!-- The bar and its dialog disappear when staging cleans the last dirty section.
@@ -292,7 +367,7 @@
 
 {#if dirtyCount > 0}
 	<div
-		class="fixed right-0 bottom-0 left-0 z-50 pb-[env(safe-area-inset-bottom)] sm:right-auto sm:bottom-6 sm:left-1/2 sm:-translate-x-1/2 sm:pb-0"
+		class="fixed right-0 bottom-0 left-0 z-50 pr-[env(safe-area-inset-right)] pb-[max(var(--carbon-space-3),env(safe-area-inset-bottom))] pl-[env(safe-area-inset-left)] sm:right-auto sm:bottom-6 sm:left-1/2 sm:-translate-x-1/2 sm:pr-0 sm:pb-0 sm:pl-0"
 		transition:fly={{ y: 8, duration: motionDuration(200), easing: cubicOut }}
 	>
 		<div
@@ -302,54 +377,68 @@
 			role="group"
 			aria-label="Unsaved changes"
 			tabindex="-1"
-			class="carbon-floating-action-bar mx-3 mb-3 max-w-full border border-border bg-card p-3 shadow-lg sm:mx-0 sm:mb-0 sm:max-w-2xl"
+			class="carbon-floating-action-bar mx-3 max-w-full border border-input bg-popover text-popover-foreground shadow-[var(--carbon-shadow-raised)] sm:mx-0 sm:w-max sm:max-w-[min(48rem,calc(100vw-1.5rem))]"
 		>
 			<p class="sr-only" role="status" aria-live="polite">{announcement}</p>
-			<div class="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-3">
-				{#if dirtyCount > 1}
-					<p class="font-mono text-xs whitespace-nowrap text-warning-text">
-						{dirtyCount} sections with unsaved changes
-					</p>
-				{/if}
-				<div class="flex min-w-0 flex-wrap items-center gap-1.5">
-					{#each dirtyList as entry (entry.id)}
-						<button
-							type="button"
-							class="focus-ring inline-flex min-h-10 max-w-full items-center gap-1.5 border border-border bg-background px-2.5 font-mono text-xs text-foreground transition-colors hover:bg-accent sm:min-h-8"
-							title="Review unsaved changes in {entry.label}"
-							onclick={() => onSelectSection?.(entry.id)}
-						>
-							{#if entry.saving()}
-								<Loader2
-									class="h-3 w-3 shrink-0 animate-spin text-accent-text"
-									aria-hidden="true"
-								/>
-							{/if}
-							<span class="truncate">{entry.label}</span>
-						</button>
-					{/each}
-				</div>
-				{#if batchError}
-					<div
-						role="alert"
-						class="flex min-w-0 flex-wrap items-center gap-2 border-l-2 border-destructive bg-card px-2.5 py-1.5 text-xs text-destructive-text"
+			{#if batchError}
+				<div
+					role="alert"
+					class="flex min-w-0 flex-wrap items-center gap-2 border-b border-border bg-card px-3 py-2 text-xs text-destructive-text sm:px-4"
+				>
+					<span class="min-w-0 [overflow-wrap:anywhere]"
+						>Could not read scheduled changes. {batch.error}</span
 					>
-						<span class="min-w-0 [overflow-wrap:anywhere]"
-							>Could not read scheduled changes. {batch.error}</span
-						>
-						<button
-							type="button"
-							class="focus-ring min-h-8 border border-border bg-background px-2 font-sans text-xs text-foreground hover:bg-accent"
-							onclick={() => serverId && void loadScheduledBatch(serverId)}>Retry</button
+					<button
+						type="button"
+						class="focus-ring min-h-8 border border-border bg-background px-2 font-sans text-xs text-foreground hover:bg-accent"
+						onclick={() => serverId && void loadScheduledBatch(serverId)}>Retry</button
+					>
+				</div>
+			{/if}
+			<div
+				class="flex flex-col gap-3 p-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4 sm:p-4"
+			>
+				<div
+					class="flex min-w-0 flex-col gap-2"
+					role="group"
+					aria-label="Sections with unsaved changes"
+				>
+					<div class="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+						<h2 class="text-sm leading-5 font-semibold text-foreground">Unsaved changes</h2>
+						<span class="font-mono text-xs text-accent-text"
+							>{dirtyCount}
+							{dirtyCount === 1 ? 'section' : 'sections'}</span
 						>
 					</div>
-				{/if}
-				<div class="flex flex-wrap items-center gap-2 sm:ml-auto">
-					{#if batchLoaded && !batchLoading && !batchError && !pendingBatch && schedulable.length > 0}
+					<div class="flex min-w-0 flex-wrap items-center gap-1.5">
+						{#each dirtyList as entry (entry.id)}
+							<button
+								type="button"
+								class="focus-ring inline-flex min-h-10 max-w-full items-center gap-1.5 border border-border bg-background px-2.5 font-mono text-xs text-foreground transition-colors hover:bg-accent sm:min-h-8"
+								title="Review unsaved changes in {entry.label}"
+								onclick={() => onSelectSection?.(entry.id)}
+							>
+								{#if entry.saving()}
+									<Loader2
+										class="h-3 w-3 shrink-0 animate-spin text-accent-text"
+										aria-hidden="true"
+									/>
+								{/if}
+								<span class="truncate">{entry.label}</span>
+							</button>
+						{/each}
+					</div>
+				</div>
+				<div
+					class="flex w-full flex-col gap-2 sm:w-auto sm:shrink-0 sm:flex-row sm:items-center sm:justify-end"
+					role="group"
+					aria-label="Unsaved changes actions"
+				>
+					{#if canSchedule}
 						<button
 							type="button"
-							class="focus-ring inline-flex min-h-10 cursor-pointer items-center gap-1.5 border border-border bg-card px-3 font-sans text-xs text-foreground transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-8"
-							disabled={savingAll || anySaving}
+							class="focus-ring inline-flex min-h-10 w-full cursor-pointer items-center justify-center gap-1.5 border border-border bg-card px-3 font-sans text-xs whitespace-nowrap text-foreground transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-8 sm:w-auto"
+							disabled={savingAll || anySaving || addingToBatch}
 							title="Stage these changes and choose when they apply"
 							onclick={() => (scheduleOpen = true)}
 						>
@@ -357,10 +446,27 @@
 							<span>Schedule changes</span>
 						</button>
 					{/if}
+					{#if canAddToBatch}
+						<button
+							type="button"
+							class="focus-ring inline-flex min-h-10 w-full cursor-pointer items-center justify-center gap-1.5 border border-border bg-card px-3 font-sans text-xs whitespace-nowrap text-foreground transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-8 sm:w-auto"
+							disabled={savingAll || anySaving || addingToBatch}
+							aria-busy={addingToBatch ? 'true' : undefined}
+							title="Add these configuration changes to the scheduled batch"
+							onclick={addToBatch}
+						>
+							{#if addingToBatch}
+								<Loader2 class="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+							{:else}
+								<CalendarClock class="h-3.5 w-3.5" aria-hidden="true" />
+							{/if}
+							<span>Add to scheduled batch</span>
+						</button>
+					{/if}
 					<button
 						type="button"
-						class="focus-ring inline-flex min-h-10 cursor-pointer items-center gap-1.5 border border-border bg-card px-3 font-sans text-xs text-foreground transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-8"
-						disabled={savingAll || anySaving}
+						class="focus-ring inline-flex min-h-10 w-full cursor-pointer items-center justify-center gap-1.5 border border-border bg-card px-3 font-sans text-xs whitespace-nowrap text-foreground transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-8 sm:w-auto"
+						disabled={savingAll || anySaving || addingToBatch}
 						title={anySaving
 							? 'Wait for the save in flight to finish before undoing'
 							: pendingBatch
@@ -369,20 +475,12 @@
 						onclick={undoAll}
 					>
 						<Undo2 class="h-3.5 w-3.5" aria-hidden="true" />
-						<span
-							>{pendingBatch
-								? dirtyCount > 1
-									? 'Discard all'
-									: 'Discard'
-								: dirtyCount > 1
-									? 'Undo all'
-									: 'Undo'}</span
-						>
+						<span>{pendingBatch ? 'Discard' : dirtyCount > 1 ? 'Undo all' : 'Undo'}</span>
 					</button>
 					<button
 						type="button"
-						class="focus-ring inline-flex min-h-10 cursor-pointer items-center gap-1.5 bg-primary px-3 font-sans text-xs text-primary-foreground transition-colors hover:bg-[var(--button-primary-hover)] disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-8"
-						disabled={savingAll}
+						class="focus-ring inline-flex min-h-10 w-full cursor-pointer items-center justify-center gap-1.5 bg-primary px-3 font-sans text-xs whitespace-nowrap text-primary-foreground transition-colors hover:bg-[var(--button-primary-hover)] disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-8 sm:w-auto"
+						disabled={savingAll || addingToBatch}
 						title={pendingBatch
 							? 'Save and apply these edits now; the scheduled batch is not published'
 							: 'Save the unsaved changes'}
@@ -393,15 +491,7 @@
 						{:else}
 							<Save class="h-3.5 w-3.5" aria-hidden="true" />
 						{/if}
-						<span
-							>{pendingBatch
-								? dirtyCount > 1
-									? 'Apply all now'
-									: 'Apply now'
-								: dirtyCount > 1
-									? 'Save all'
-									: 'Save'}</span
-						>
+						<span>{pendingBatch ? 'Apply now' : dirtyCount > 1 ? 'Save all' : 'Save'}</span>
 					</button>
 				</div>
 			</div>
