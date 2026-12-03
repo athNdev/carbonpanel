@@ -76,6 +76,16 @@ config and manifest annotations bind the source commit, controller digest,
 version and all three layer digests. Push, pull-by-digest byte equality and an
 anonymous pull are verified before the draft release is exposed.
 
+Docker Hub tag state is read through the same authenticated ORAS descriptor
+path the push uses, so an authenticated 404 for the exact version tag is
+treated as absent even when the dedicated repository is private or has not been
+created yet. That makes the first publication possible. A present tag with a
+different manifest still refuses. The anonymous Docker Hub tag/repository probe
+runs after the push as a public-pullability check; if Docker Hub creates the
+repository as private, set it public once in the repository settings and re-run
+the same version (the matching tag resumes without a rewrite) so the anonymous
+verification can pass.
+
 Pull the template and verify the downloaded bytes against the release checksum:
 
 ```

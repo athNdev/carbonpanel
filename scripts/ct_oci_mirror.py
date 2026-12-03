@@ -16,8 +16,11 @@ Only one immutable version tag is used in each package:
 product-tag write. Every command is a local dry run unless ``--execute`` is
 explicitly passed; even then the only registry write is ``oras push`` for a
 missing tag. Existing tags are accepted only when the live manifest has the
-same config, layer digests, annotations and source binding. Anything unknown
-refuses before a write.
+same config, layer digests, annotations and source binding. The exact Docker
+Hub version-tag state is read through the job's authenticated ORAS path, so an
+authenticated 404 (absent or private repository) is publishable while a
+present different digest still refuses. Anything unknown refuses before a
+write.
 """
 from __future__ import annotations
 
@@ -578,9 +581,18 @@ def verify_remote(plan, target_name, digest, oras="oras", work_dir=None, execute
         verify_pulled(plan, out_dir, pull_config_path(out_dir))
         if label == "anonymous" and anonymous_auth.read_text(encoding="utf-8").strip() != "{}":
             raise MirrorError("anonymous pull config was unexpectedly modified")
+    checks = ["tag-digest", "manifest-binding", "authenticated-bytes",
+              "anonymous-bytes"]
+    if target["registry"] == "docker.io":
+        # The anonymous tag probe cannot prove pre-push absence, but after the
+        # push it proves the exact tag is publicly visible and pullable.
+        state, detail = dockerhub_tag_state(target)
+        if state != "present":
+            raise MirrorError(
+                "published Docker Hub tag is not publicly pullable: " + detail)
+        checks.append("anonymous-tag-visibility")
     return {"status": "PASS", "target": target_name, "digest": digest,
-            "checks": ["tag-digest", "manifest-binding", "authenticated-bytes",
-                       "anonymous-bytes"]}
+            "checks": checks}
 
 
 def _http_status(text):
@@ -642,7 +654,13 @@ def _dockerhub_repository_visibility(parts, timeout):
 
 
 def dockerhub_tag_state(target, timeout=20):
-    """Public tag existence only; a private 404 is never treated as absent."""
+    """Anonymous public tag visibility; never a pre-push absence proof.
+
+    A private or not-yet-created repository also returns 404 here, so this
+    probe is only used after a push to prove the published artifact is
+    publicly pullable. Pre-push tag state comes from the authenticated ORAS
+    descriptor in :func:`authenticated_tag_state`.
+    """
     parts = target["repository"].split("/")
     if len(parts) != 3 or parts[0] != "docker.io":
         return "unknown", "cannot derive the Docker Hub owner/repository"
@@ -666,26 +684,50 @@ def dockerhub_tag_state(target, timeout=20):
                        (visibility, detail))
 
 
-def observe_live(target, oras="oras", gh="gh", work_dir=None):
-    if target["registry"] == "ghcr.io":
-        state, detail = github_package_state(target, gh)
-    elif target["registry"] == "docker.io":
-        state, detail = dockerhub_tag_state(target)
-    else:
-        return {"state": "unknown", "detail": "unsupported registry"}
-    if state != "present":
-        return {"state": state, "detail": detail}
+def authenticated_tag_state(target, oras="oras", work_dir=None):
+    """Authenticated exact version-tag state for the dedicated Docker Hub package.
+
+    The job already holds Docker Hub credentials for the push, and ORAS reads
+    them from the normal Docker config. An authenticated 404 for the exact
+    version tag therefore means the tag is genuinely absent (or the repository
+    is private/not yet created), which is safe to publish. Authentication or
+    transport failures remain ``unknown`` and refuse before any write.
+    """
     descriptor = _manifest_descriptor(target, oras, True)
     if descriptor.get("state") != "present":
-        descriptor["detail"] = detail + "; " + str(descriptor.get("detail", ""))
+        if descriptor.get("state") == "absent":
+            descriptor["detail"] = (
+                "authenticated 404 for the exact version tag (repository absent, "
+                "private or tag missing); publishing this tag is safe")
         return descriptor
     out_path = Path(work_dir or ".") / (target["name"] + "-manifest.json")
     fetched = _fetch_manifest(target, oras, out_path, True)
     if fetched.get("state") != "present":
-        fetched["detail"] = detail + "; " + str(fetched.get("detail", ""))
         return fetched
     return {"state": "present", "digest": descriptor["digest"],
-            "manifest": fetched["manifest"], "detail": detail}
+            "manifest": fetched["manifest"],
+            "detail": "authenticated descriptor for the exact version tag"}
+
+
+def observe_live(target, oras="oras", gh="gh", work_dir=None):
+    if target["registry"] == "ghcr.io":
+        state, detail = github_package_state(target, gh)
+        if state != "present":
+            return {"state": state, "detail": detail}
+        descriptor = _manifest_descriptor(target, oras, True)
+        if descriptor.get("state") != "present":
+            descriptor["detail"] = detail + "; " + str(descriptor.get("detail", ""))
+            return descriptor
+        out_path = Path(work_dir or ".") / (target["name"] + "-manifest.json")
+        fetched = _fetch_manifest(target, oras, out_path, True)
+        if fetched.get("state") != "present":
+            fetched["detail"] = detail + "; " + str(fetched.get("detail", ""))
+            return fetched
+        return {"state": "present", "digest": descriptor["digest"],
+                "manifest": fetched["manifest"], "detail": detail}
+    if target["registry"] == "docker.io":
+        return authenticated_tag_state(target, oras, work_dir)
+    return {"state": "unknown", "detail": "unsupported registry"}
 
 
 def decide(plan, target, observation):
@@ -735,21 +777,28 @@ def preflight(plan, observations):
 def preflight_dry_run(plan, oras="oras", gh="gh"):
     probes = []
     for target in plan["targets"]:
+        parts = target["repository"].split("/")
+        descriptor = _prefix(oras) + [
+            "manifest", "fetch", "--descriptor", target["reference"]]
         if target["registry"] == "ghcr.io":
-            parts = target["repository"].split("/")
             probe = _prefix(gh) + [
                 "api", "/users/%s/packages/container/%s" % (parts[1], parts[2])]
+            post_push = None
         else:
-            parts = target["repository"].split("/")
-            probe = ["GET", "https://hub.docker.com/v2/repositories/%s/%s/tags/%s/" %
-                     (parts[1], parts[2], target["tag"])]
-        probes.append({
+            # Authenticated ORAS is the pre-push absence proof; the anonymous
+            # probe runs only after the push.
+            probe = descriptor
+            post_push = ["GET", "https://hub.docker.com/v2/repositories/%s/%s/tags/%s/" %
+                         (parts[1], parts[2], target["tag"])]
+        record = {
             "name": target["name"],
             "reference": target["reference"],
             "probe": probe,
-            "manifest": _prefix(oras) + [
-                "manifest", "fetch", "--descriptor", target["reference"]],
-        })
+            "manifest": descriptor,
+        }
+        if post_push is not None:
+            record["post_push_visibility"] = post_push
+        probes.append(record)
     return {"schema": "carbonpanel.proxmox-controller-ct.oci-preflight/v1",
             "action": "dry-run", "targets": probes}
 

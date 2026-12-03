@@ -352,7 +352,9 @@ jobs:
             ${{ runner.temp }}/ct-oci/verify-*/*.json
             ${{ runner.temp }}/ct-oci/verify-*/*/config.json
             ${{ runner.temp }}/ct-oci/verify-*/*/*.sha256
-          if-no-files-found: error
+          # Evidence is best-effort: a pre-ct-oci failure must not hide the
+          # original error behind an upload-artifact failure.
+          if-no-files-found: warn
 
   publish-select:
     name: Draft artifact-only preview release

@@ -345,6 +345,32 @@ class VerifyTests(MirrorFixture):
             os.environ.clear()
             os.environ.update(old)
 
+    def _verify_dockerhub(self, state):
+        digest = "sha256:" + "d" * 64
+        completed = subprocess.CompletedProcess([], 0, "", "")
+        with mock.patch.object(
+                mirror, "_manifest_descriptor",
+                return_value={"state": "present", "digest": digest}), \
+                mock.patch.object(
+                    mirror, "_fetch_manifest",
+                    return_value={"state": "present", "manifest": self.manifest()}), \
+                mock.patch.object(mirror, "_run", return_value=completed), \
+                mock.patch.object(mirror, "verify_pulled",
+                                  return_value={"status": "PASS"}), \
+                mock.patch.object(mirror, "dockerhub_tag_state",
+                                  return_value=state):
+            return mirror.verify_remote(
+                self.plan, "dockerhub", digest, "oras",
+                self.root / ("verify-public-" + state[0]), execute=True)
+
+    def test_dockerhub_post_push_requires_public_tag_visibility(self):
+        result = self._verify_dockerhub(("present", "visible anonymously"))
+        self.assertIn("anonymous-tag-visibility", result["checks"])
+        with self.assertRaises(mirror.MirrorError):
+            self._verify_dockerhub(("unknown", "repository is private or absent"))
+        with self.assertRaises(mirror.MirrorError):
+            self._verify_dockerhub(("absent", "tag is not visible anonymously"))
+
 
 class PreflightTests(MirrorFixture):
     def test_absent_resume_private_and_refusals(self):
@@ -375,6 +401,98 @@ class PreflightTests(MirrorFixture):
         })
         self.assertEqual([item["action"] for item in conflict["targets"]],
                          ["refuse", "refuse"])
+
+    def test_dry_run_names_authenticated_probe_and_post_push_visibility(self):
+        dry = mirror.preflight_dry_run(self.plan)
+        dockerhub = next(item for item in dry["targets"]
+                         if item["name"] == "dockerhub")
+        self.assertIn("--descriptor", dockerhub["probe"])
+        self.assertEqual(dockerhub["probe"][1:3], ["manifest", "fetch"])
+        post = dockerhub["post_push_visibility"]
+        self.assertEqual(post[0], "GET")
+        self.assertIn("/tags/" + self.plan["targets"][1]["tag"] + "/", post[1])
+        ghcr = next(item for item in dry["targets"] if item["name"] == "ghcr")
+        self.assertNotIn("post_push_visibility", ghcr)
+
+
+class DockerHubObservationTests(MirrorFixture):
+    """Docker Hub pre-push state must come from the authenticated ORAS path."""
+
+    def _target(self):
+        return next(target for target in self.plan["targets"]
+                    if target["name"] == "dockerhub")
+
+    def _observe(self, descriptor, fetch=None):
+        with mock.patch.object(mirror, "_manifest_descriptor",
+                               return_value=descriptor), \
+                mock.patch.object(mirror, "_fetch_manifest",
+                                  return_value=fetch), \
+                mock.patch.object(mirror, "dockerhub_tag_state",
+                                  side_effect=AssertionError(
+                                      "pre-push must not use the anonymous probe")):
+            return mirror.observe_live(self._target(), "oras", "gh", self.root)
+
+    def test_authenticated_404_for_absent_or_private_repo_is_publishable(self):
+        target = self._target()
+        # A private or not-yet-created repository 404s for the exact tag. The
+        # authenticated descriptor is authoritative and must not consult the
+        # anonymous probe before the push.
+        observation = self._observe({"state": "absent", "detail": "404"})
+        self.assertEqual(observation["state"], "absent")
+        self.assertIn("authenticated 404", observation["detail"])
+        decision = mirror.decide(self.plan, target, observation)
+        self.assertEqual(decision["action"], "publish")
+
+    def test_public_absent_tag_stays_publishable(self):
+        target = self._target()
+
+        class PublicRepository:
+            status = 200
+
+            def read(self):
+                return b'{"is_private": false}'
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                return False
+
+        def public_without_tag(request, timeout=20):
+            if "/tags/" in request.full_url:
+                raise mirror.urllib.error.HTTPError(
+                    request.full_url, 404, "Not Found", {}, None)
+            return PublicRepository()
+
+        # A public repository without the tag still 404s anonymously; that is
+        # expected and the authenticated absence decision must still publish.
+        with mock.patch.object(mirror.urllib.request, "urlopen",
+                               side_effect=public_without_tag):
+            self.assertEqual(mirror.dockerhub_tag_state(target)[0], "absent")
+        observation = self._observe({"state": "absent", "detail": "404"})
+        self.assertEqual(observation["state"], "absent")
+        self.assertEqual(mirror.decide(self.plan, target, observation)["action"],
+                         "publish")
+
+    def test_same_tag_different_digest_is_refused(self):
+        target = self._target()
+        other = self.manifest()
+        other["annotations"]["org.opencontainers.image.revision"] = "b" * 40
+        observation = self._observe(
+            {"state": "present", "digest": "sha256:" + "f" * 64},
+            fetch={"state": "present", "manifest": other})
+        self.assertEqual(observation["state"], "present")
+        decision = mirror.decide(self.plan, target, observation)
+        self.assertEqual(decision["action"], "refuse")
+        self.assertIn("does not match this exact artifact", decision["reason"])
+
+    def test_authentication_failure_stays_unknown_and_refuses(self):
+        target = self._target()
+        observation = self._observe(
+            {"state": "unknown", "detail": "401 Unauthorized"})
+        self.assertEqual(observation["state"], "unknown")
+        self.assertEqual(mirror.decide(self.plan, target, observation)["action"],
+                         "refuse")
 
 
 class DockerHubStateTests(MirrorFixture):
@@ -592,6 +710,7 @@ class WorkflowContractTests(unittest.TestCase):
         upload = next(step for step in steps if "Upload the OCI mirror evidence" in
                       (step.get("name") or ""))
         self.assertEqual(upload.get("if"), "always()")
+        self.assertEqual(upload["with"].get("if-no-files-found"), "warn")
         path = upload["with"]["path"]
         self.assertIn("ct-oci/*.json", path)
         self.assertIn("verify-*/*/config.json", path)

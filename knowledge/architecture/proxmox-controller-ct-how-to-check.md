@@ -17,9 +17,10 @@ sources:
 - `python3 -m unittest scripts.test_ct_oci_mirror -v` covers the bounded OCI
   mirror: dedicated package/tag refusals, exact-byte pulls with the config kept
   inside the pull output, anonymous verification, immutable-tag resume/refusal,
-  fail-closed Docker Hub visibility, and the workflow gate/permission
-  assertions. The offline real-ORAS OCI-layout case runs when `oras` (or
-  `ORAS_BIN`) is available.
+  authenticated Docker Hub first-publish/absent-tag handling, same-tag
+  different-digest refusal, post-push public visibility, and the workflow
+  gate/permission assertions. The offline real-ORAS OCI-layout case runs when
+  `oras` (or `ORAS_BIN`) is available.
 - `proxmox_controller_ct.py verify-manifest` cross-checks the controller
   version/digest against `docs/version-index.json` Stable and the Debian base
   profile against the manifest.

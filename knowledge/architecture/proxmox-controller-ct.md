@@ -26,7 +26,11 @@ shipped. Publication is an artifact-only `controller-ct-v*` draft prerelease.
 The same verified archive, checksum and receipt are also mirrored as a generic
 OCI artifact under dedicated `carbonpanel-controller-ct` packages in GHCR and
 Docker Hub, at one immutable `controller-ct-v*` tag. That mirror never writes a
-Carbon Panel product tag or alias, and its anonymous pull is part of release
-qualification. Pull verification keeps the OCI config blob inside the pull
-output directory (ORAS rejects a sibling `--config`) and still checks every
-layer byte-for-byte.
+Carbon Panel product tag or alias. Docker Hub tag state is determined through
+the authenticated ORAS descriptor used by the push, so an authenticated 404 for
+the exact version tag is absent even in a private or not-yet-created
+repository; a present tag with a different digest still refuses. The anonymous
+tag/repository probe and anonymous pull run after the push as public-pullability
+checks, part of release qualification. Pull verification keeps the OCI config
+blob inside the pull output directory (ORAS rejects a sibling `--config`) and
+still checks every layer byte-for-byte.
