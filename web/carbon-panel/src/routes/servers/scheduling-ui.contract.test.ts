@@ -1,0 +1,82 @@
+// SPDX-License-Identifier: MPL-2.0
+// Contract checks around the route-level scheduling DOM journey: the dialog
+// uses Carbon's modal focus model and theme tokens, the narrow layout stacks,
+// and the configuration screen no longer owns an inline batch block.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+
+const read = (path: string): string =>
+	readFileSync(new URL(path, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+
+const dialog = read('../../lib/components/ScheduleChangesDialog.svelte');
+const overview = read('../../lib/components/server-ui/ScheduledChanges.svelte');
+const bar = read('../../lib/components/carbon/CarbonFloatingActionBar.svelte');
+const configuration = read('../../lib/components/server-configuration.svelte');
+const route = read('./[id]/+page.svelte');
+
+test('the schedule dialog is a Carbon modal with one labelled decision', () => {
+	assert.match(dialog, /<CarbonModal/);
+	assert.match(dialog, /title=\{mode === 'edit' \? 'Edit schedule' : 'Schedule changes'\}/);
+	assert.match(dialog, /<fieldset>/);
+	assert.match(dialog, /<legend>When should these changes apply\?<\/legend>/);
+	assert.match(dialog, /role="radiogroup"/);
+	for (const label of ['Next restart', 'When empty', 'Pick a time']) {
+		assert.ok(dialog.includes(label), `${label} is an offered window`);
+	}
+	assert.match(dialog, /type="datetime-local"/);
+	assert.match(dialog, /Saved as UTC/);
+	assert.match(dialog, /role="alert"/);
+	assert.match(dialog, /role="status"|aria-live="polite"/);
+	assert.doesNotMatch(dialog, /skip while running|idle fallback|cron/i);
+});
+
+test('both themes use Carbon tokens rather than fixed colors', () => {
+	for (const [name, source] of [
+		['dialog', dialog],
+		['overview', overview],
+		['bar', bar]
+	] as const) {
+		assert.ok(source.includes('var(--card)') || source.includes('bg-card'), name);
+		assert.ok(source.includes('accent-text'), name);
+		assert.ok(source.includes('var(--border)') || source.includes('border-border'), name);
+		assert.doesNotMatch(source, /#[0-9a-fA-F]{3,8}\b/, `${name} must not hard-code a theme color`);
+	}
+});
+
+test('narrow layouts stack the dialog and Overview without horizontal overflow', () => {
+	assert.match(dialog, /@media \(max-width: 30rem\)/);
+	assert.match(dialog, /\.dialog-footer :global\(button\) \{[\s\S]*?flex: 1 1 100%/);
+	assert.match(overview, /@media \(max-width: 30rem\)/);
+	assert.match(overview, /flex-wrap: wrap/);
+	assert.match(overview, /min-width: 0/);
+	assert.match(overview, /overflow-wrap: anywhere/);
+});
+
+test('configuration has no inline staged batch, and Overview owns review actions', () => {
+	assert.doesNotMatch(configuration, /<UpdateBatch/);
+	assert.doesNotMatch(configuration, /Apply window/);
+	assert.doesNotMatch(configuration, /Staged changes/);
+	assert.match(configuration, /<ScheduleChangesDialog/);
+	assert.match(route, /<ScheduledChanges serverId=\{server\.id\} \/>/);
+	assert.match(overview, /Edit schedule/);
+	assert.match(overview, /Add unsaved changes/);
+	assert.match(overview, /Delete scheduled change:/);
+	assert.match(overview, /Delete batch/);
+	assert.match(overview, /<CarbonConfirm/);
+	assert.match(overview, /Legacy cron/);
+	assert.match(overview, /legacyCron/);
+});
+
+test('the floating bar offers scheduling only while no batch is pending', () => {
+	assert.match(bar, /!pendingBatch && schedulable\.length > 0/);
+	assert.match(bar, /Schedule changes/);
+	assert.match(bar, /pendingBatch[\s\S]*?'Discard all'[\s\S]*?: 'Discard'/);
+	assert.match(bar, /'Apply all now'/);
+	assert.match(bar, /\?\s*'Undo all'/);
+	assert.match(bar, /<ScheduleChangesDialog bind:open=\{scheduleOpen\} onsubmit=\{scheduleAll\}/);
+	assert.match(
+		bar,
+		/dirtyList\.filter\(\(entry\) => entry\.schedule && entry\.scheduleReady\?\.\(\) !== false\)/
+	);
+});

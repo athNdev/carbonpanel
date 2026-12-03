@@ -85,6 +85,7 @@ one at https://mozilla.org/MPL/2.0/.
 	import ServerConsole from '$lib/components/server-console.svelte';
 	import ServerConfiguration from '$lib/components/server-configuration.svelte';
 	import ServerSettings from '$lib/components/server-settings.svelte';
+	import ScheduledChanges from '$lib/components/server-ui/ScheduledChanges.svelte';
 	import ServerMods from '$lib/components/server-mods.svelte';
 	import ServerDatapacks from '$lib/components/server-datapacks.svelte';
 	import ServerFiles from '$lib/components/files/server-files.svelte';
@@ -878,6 +879,7 @@ one at https://mozilla.org/MPL/2.0/.
 								mode="form"
 							>
 								<ServerSettings {server} onUpdate={loadServer} />
+								<ScheduledChanges serverId={server.id} />
 							</ServerTabPanel>
 							{#snippet failed(error, reset)}
 								{@render tabFailed(error, reset)}

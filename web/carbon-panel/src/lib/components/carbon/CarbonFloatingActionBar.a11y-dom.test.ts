@@ -7,7 +7,27 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { compileModule } from 'svelte/compiler';
 import { transformWithOxc } from 'vite';
+// @ts-expect-error -- Bun supplies this test-only module; the app tsconfig omits Bun types.
+import { mock } from 'bun:test';
 import '../../../../test/dom-setup.mjs';
+
+// The bar reads the shared scheduled-batch store, whose RPC client imports
+// auth/navigation modules. The route harness supplies the same stubs.
+mock.module('$app/navigation', () => ({
+	goto: () => Promise.resolve(),
+	invalidateAll: () => Promise.resolve(),
+	onNavigate: () => {},
+	beforeNavigate: () => {},
+	afterNavigate: () => {}
+}));
+mock.module('$app/paths', () => ({
+	resolve: (path: string) => path,
+	asset: (path: string) => path
+}));
+mock.module('$app/env', () => ({ browser: true }));
+mock.module('$app/state', () => ({
+	page: { url: new URL('http://localhost/'), params: {}, data: {} }
+}));
 
 // The DOM harness above compiles .svelte files only. The bar also pulls in
 // svelte-sonner, whose toast state lives in a `.svelte.js` runes module the
@@ -55,6 +75,19 @@ const { mount, unmount } = await import('svelte');
 const { createClassComponent } = await import('svelte/legacy');
 const { default: CarbonFloatingActionBar } = await import('./CarbonFloatingActionBar.svelte');
 const { dirtySections } = await import('../../stores/dirty-sections.svelte');
+const { rpcClient } = await import('$lib/api/rpc-client');
+(rpcClient as unknown as { config: Record<string, unknown> }).config = {
+	getUpdateBatch: async () => ({
+		open: false,
+		window: 0,
+		applyAtUnix: 0n,
+		idleMinutes: 0,
+		revision: 0n,
+		items: []
+	}),
+	updateServerConfig: async () => ({ categories: [] }),
+	discardUpdateBatch: async () => ({})
+};
 
 const flush = async (ms = 80) => {
 	await new Promise((resolve) => setTimeout(resolve, ms));

@@ -14,12 +14,20 @@
 -->
 
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import { fly } from 'svelte/transition';
 	import { cubicOut } from 'svelte/easing';
-	import { Loader2, Save, Undo2 } from '@lucide/svelte';
+	import { CalendarClock, Loader2, Save, Undo2 } from '@lucide/svelte';
 	import { toast } from 'svelte-sonner';
 	import { motionDuration } from '../../motion';
 	import { dirtySectionEntries, dirtySectionShakeTick } from '../../stores/dirty-sections.svelte';
+	import {
+		loadScheduledBatch,
+		refreshScheduledBatch,
+		scheduledBatch
+	} from '../../stores/scheduled-batch';
+	import ScheduleChangesDialog from '../ScheduleChangesDialog.svelte';
+	import type { ScheduleWindowDraft } from '../../features/servers/schedule-window';
 
 	interface Props {
 		/** Identity of the server whose sections are registered; save-all is bound to it. */
@@ -34,6 +42,7 @@
 	const shakeMs = 600;
 
 	let savingAll = $state(false);
+	let scheduleOpen = $state(false);
 	let shaking = $state(false);
 	let announcement = $state('');
 	let barHost = $state<HTMLDivElement | null>(null);
@@ -45,6 +54,22 @@
 	const dirtyCount = $derived(dirtyList.length);
 	/** A section whose save request is in flight must not be double-submitted or undone. */
 	const anySaving = $derived(dirtyList.some((entry) => entry.saving()));
+	const batch = $derived($scheduledBatch);
+	const pendingBatch = $derived(batch.serverId === serverId && batch.open);
+	const schedulable = $derived(
+		dirtyList.filter((entry) => entry.schedule && entry.scheduleReady?.() !== false)
+	);
+
+	onMount(() => {
+		if (serverId) void loadScheduledBatch(serverId);
+	});
+
+	let previousServerId = '';
+	$effect(() => {
+		if (!serverId || serverId === previousServerId) return;
+		previousServerId = serverId;
+		void loadScheduledBatch(serverId);
+	});
 
 	// Announce the bar appearing or changing so screen readers follow it.
 	$effect(() => {
@@ -164,6 +189,28 @@
 		toast.success(message);
 		announcement = message;
 	}
+
+	/**
+	 * Stage only the sections that registered a schedule closure. Other dirty
+	 * sections are deliberately left untouched, so their edits neither join the
+	 * batch nor get discarded. The dialog owns refusal messages.
+	 */
+	async function scheduleAll(window: ScheduleWindowDraft) {
+		if (pendingBatch) throw new Error('A scheduled batch is already open. Review it in Overview.');
+		const entries = schedulable.filter((entry) => entry.isDirty() && !entry.saving());
+		if (entries.length === 0) throw new Error('No unsaved changes can be scheduled.');
+		try {
+			for (const entry of entries) {
+				await entry.schedule!(window);
+			}
+			if (serverId) await refreshScheduledBatch(serverId);
+			toast.success('Changes scheduled');
+			announcement = 'Changes scheduled. They wait for the chosen window.';
+		} catch (error) {
+			if (serverId) await refreshScheduledBatch(serverId).catch(() => {});
+			throw error;
+		}
+	}
 </script>
 
 {#if dirtyCount > 0}
@@ -205,24 +252,48 @@
 						</button>
 					{/each}
 				</div>
-				<div class="flex items-center gap-2 sm:ml-auto">
+				<div class="flex flex-wrap items-center gap-2 sm:ml-auto">
+					{#if !pendingBatch && schedulable.length > 0}
+						<button
+							type="button"
+							class="focus-ring inline-flex min-h-10 cursor-pointer items-center gap-1.5 border border-border bg-card px-3 font-sans text-xs text-foreground transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-8"
+							disabled={savingAll || anySaving}
+							title="Stage these changes and choose when they apply"
+							onclick={() => (scheduleOpen = true)}
+						>
+							<CalendarClock class="h-3.5 w-3.5" aria-hidden="true" />
+							<span>Schedule changes</span>
+						</button>
+					{/if}
 					<button
 						type="button"
 						class="focus-ring inline-flex min-h-10 cursor-pointer items-center gap-1.5 border border-border bg-card px-3 font-sans text-xs text-foreground transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-8"
 						disabled={savingAll || anySaving}
 						title={anySaving
 							? 'Wait for the save in flight to finish before undoing'
-							: 'Revert to the saved values'}
+							: pendingBatch
+								? 'Discard the unsaved edits; the scheduled batch stays as it is'
+								: 'Revert to the saved values'}
 						onclick={undoAll}
 					>
 						<Undo2 class="h-3.5 w-3.5" aria-hidden="true" />
-						<span>{dirtyCount > 1 ? 'Undo all' : 'Undo'}</span>
+						<span
+							>{pendingBatch
+								? dirtyCount > 1
+									? 'Discard all'
+									: 'Discard'
+								: dirtyCount > 1
+									? 'Undo all'
+									: 'Undo'}</span
+						>
 					</button>
 					<button
 						type="button"
 						class="focus-ring inline-flex min-h-10 cursor-pointer items-center gap-1.5 bg-primary px-3 font-sans text-xs text-primary-foreground transition-colors hover:bg-[var(--button-primary-hover)] disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-8"
 						disabled={savingAll}
-						title="Save the unsaved changes"
+						title={pendingBatch
+							? 'Save and apply these edits now; the scheduled batch is not published'
+							: 'Save the unsaved changes'}
 						onclick={saveAll}
 					>
 						{#if savingAll}
@@ -230,10 +301,19 @@
 						{:else}
 							<Save class="h-3.5 w-3.5" aria-hidden="true" />
 						{/if}
-						<span>{dirtyCount > 1 ? 'Save all' : 'Save'}</span>
+						<span
+							>{pendingBatch
+								? dirtyCount > 1
+									? 'Apply all now'
+									: 'Apply now'
+								: dirtyCount > 1
+									? 'Save all'
+									: 'Save'}</span
+						>
 					</button>
 				</div>
 			</div>
 		</div>
 	</div>
+	<ScheduleChangesDialog bind:open={scheduleOpen} onsubmit={scheduleAll} />
 {/if}

@@ -4,8 +4,8 @@ title: "Staged server updates — Rule"
 description: "A server has one open update batch. Staging adds to that batch. It must not"
 status: stable
 owners: [oss-runtime]
-code_refs: [internal/db/staged_config.go, internal/db/staged_content.go, internal/rpc/services/stage_content.go, internal/rpc/services/mod.go, internal/rpc/services/datapack.go, internal/staging, internal/rpc/services/update_batch.go, internal/scheduler/scheduler.go, web/carbon-panel/src/lib/components/server-configuration.svelte, web/carbon-panel/src/lib/components/server-tasks.svelte]
-verified: { by: agent:opencode, at: 2026-12-02 }
+code_refs: [internal/db/staged_config.go, internal/db/staged_content.go, internal/rpc/services/stage_content.go, internal/rpc/services/update_batch.go, internal/staging, internal/scheduler/scheduler.go, web/carbon-panel/src/lib/stores/scheduled-batch.ts, web/carbon-panel/src/lib/components/ScheduleChangesDialog.svelte, web/carbon-panel/src/lib/components/server-ui/ScheduledChanges.svelte]
+verified: { by: agent:opencode, at: 2026-12-03 }
 sources:
   - title: Parent concept
     resource: staged-updates.md
@@ -55,6 +55,6 @@ module config or container-spec change can join the same batch; its live row sta
 window, which recreates the module container when the spec changed and does not start a
 deep-sleeping server. A legacy cron row stays alone; it refuses shared content, config, or timed
 windows and other changes until applied or discarded.
-
-The server configuration screen reads that open batch. An admin chooses next
-restart (or a UTC/idle window), can discard one item or all, and Apply now restarts.
+The UI reads one open batch through a shared store. Without a batch, the bar
+offers Schedule changes beside immediate apply and discard; its dialog offers
+next restart, idle minutes, or a local time saved as UTC. With a batch open the bar offers only immediate apply or discard; Overview reviews items, confirms deletes, edits the window, and adds eligible unsaved config edits.
