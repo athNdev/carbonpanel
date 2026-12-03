@@ -863,9 +863,13 @@ one at https://mozilla.org/MPL/2.0/.
 
 <ServerTabPanel title="Files" description="Browse and edit files in the server container">
 	{#snippet actions()}
+		<!-- The label span is hidden below the sm breakpoint, so each action
+		     keeps a stable accessible name and hover title at every width. -->
 		<CarbonButton
 			kind="secondary"
 			size="sm"
+			aria-label="New File"
+			title="New File"
 			onclick={() => {
 				dialogTargetPath = '';
 				newItemName = '';
@@ -878,6 +882,8 @@ one at https://mozilla.org/MPL/2.0/.
 		<CarbonButton
 			kind="secondary"
 			size="sm"
+			aria-label="New Folder"
+			title="New Folder"
 			onclick={() => {
 				dialogTargetPath = '';
 				newItemName = '';
@@ -887,7 +893,13 @@ one at https://mozilla.org/MPL/2.0/.
 			<FolderPlus class="h-3.5 w-3.5" />
 			<span class="hidden sm:inline">New Folder</span>
 		</CarbonButton>
-		<CarbonButton kind="secondary" size="sm" onclick={() => triggerUpload('')}>
+		<CarbonButton
+			kind="secondary"
+			size="sm"
+			aria-label="Upload"
+			title="Upload"
+			onclick={() => triggerUpload('')}
+		>
 			<Upload class="h-3.5 w-3.5" />
 			<span class="hidden sm:inline">Upload</span>
 		</CarbonButton>
