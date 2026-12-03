@@ -447,6 +447,20 @@ test('the dialogs keep narrow-safe structure and short-height guards', async () 
 			scroller.className.includes('min-h-0'),
 			'the matrix scroll area can shrink inside the dialog'
 		);
+		const navLabels = Array.from(content.querySelectorAll('nav button > span')).filter((span) =>
+			span.textContent?.includes('Permissions')
+		);
+		assert.equal(navLabels.length, 2, 'both permission sections expose a label');
+		for (const label of navLabels) {
+			assert.ok(
+				label.className.includes('min-w-0') && label.className.includes('truncate'),
+				'the nav label stays truncatable below md'
+			);
+			assert.ok(
+				label.className.includes('md:flex-1'),
+				'the nav label expands from md up so the count badge keeps the right edge'
+			);
+		}
 	} finally {
 		view.destroy();
 	}

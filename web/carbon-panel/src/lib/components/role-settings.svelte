@@ -552,7 +552,7 @@ one at https://mozilla.org/MPL/2.0/.
 								: 'text-muted-foreground hover:bg-muted hover:text-foreground'}"
 						>
 							<Icon class="hidden h-5 w-5 md:block" />
-							<span class="min-w-0 truncate font-medium">{item.label}</span>
+							<span class="min-w-0 truncate font-medium md:flex-1">{item.label}</span>
 							{#if item.id === 'global'}
 								<span class="text-xs opacity-75">{totalPermCount}</span>
 							{:else if item.id === 'scoped'}
