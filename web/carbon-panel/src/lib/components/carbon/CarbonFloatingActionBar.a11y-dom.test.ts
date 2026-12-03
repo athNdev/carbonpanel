@@ -53,6 +53,7 @@ interface BunTestBuilder {
 // dynamic imports resolve. Svelte itself must also use its client build.
 const { mount, unmount } = await import('svelte');
 const { createClassComponent } = await import('svelte/legacy');
+const { toast } = await import('svelte-sonner');
 const { default: CarbonFloatingActionBar } = await import('./CarbonFloatingActionBar.svelte');
 const { dirtySections } = await import('../../stores/dirty-sections.svelte');
 
@@ -431,6 +432,79 @@ test('a refusal moves focus to the bar, and focus inside it is kept', async () =
 	} finally {
 		dirtySections.unregister('overview');
 		ui.unmount();
+	}
+});
+
+test('a server change during the last section save does not announce stale success', async () => {
+	const settings = makeSection('overview', 'Server Settings');
+	const configuration = makeSection('configuration', 'Server Configuration');
+	const successToasts: string[] = [];
+	const originalSuccess = toast.success;
+	toast.success = ((message: unknown) => {
+		successToasts.push(String(message));
+	}) as typeof toast.success;
+
+	dirtySections.register({
+		id: settings.id,
+		label: settings.label,
+		isDirty: () => settings.flags.dirty,
+		saving: () => settings.flags.saving,
+		save: async () => {
+			settings.saves += 1;
+		},
+		undo: () => {
+			settings.undos += 1;
+		}
+	});
+	dirtySections.register({
+		id: configuration.id,
+		label: configuration.label,
+		isDirty: () => configuration.flags.dirty,
+		saving: () => configuration.flags.saving,
+		save: async () => {
+			await new Promise((resolve) => setTimeout(resolve, 10));
+			configuration.saves += 1;
+			// The route switches servers while the final section's save is in
+			// flight, after the loop's pre-entry guard has already run.
+			ui.$set({ serverId: 'srv-b' });
+			await new Promise((resolve) => setTimeout(resolve, 0));
+		},
+		undo: () => {
+			configuration.undos += 1;
+		}
+	});
+
+	const target = document.createElement('div');
+	document.body.appendChild(target);
+	const ui = createClassComponent({
+		component: CarbonFloatingActionBar as never,
+		target,
+		props: { serverId: 'srv-a', onSelectSection: () => {} }
+	});
+
+	try {
+		await flush(0);
+		findButton(barElement(), 'Save all')?.click();
+		await flush(150);
+
+		assert.equal(settings.saves, 1, 'the first section saved against server A');
+		assert.equal(configuration.saves, 1, 'the final section save was attempted against server A');
+		assert.equal(
+			announcement(),
+			'Save all stopped because the server changed.',
+			'the post-save guard notices the route change after the final entry'
+		);
+		assert.deepEqual(
+			successToasts,
+			[],
+			'the bar does not toast a completed batch for the previous server'
+		);
+	} finally {
+		toast.success = originalSuccess;
+		dirtySections.unregister('overview');
+		dirtySections.unregister('configuration');
+		ui.$destroy();
+		target.remove();
 	}
 });
 

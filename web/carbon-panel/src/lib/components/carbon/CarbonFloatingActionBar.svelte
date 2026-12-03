@@ -132,13 +132,26 @@
 				if (entry.saving()) continue;
 				try {
 					await entry.save();
-					saved.push(entry.label);
 				} catch (error) {
 					failure = {
 						label: entry.label,
 						reason: error instanceof Error && error.message ? error.message : 'Unknown error'
 					};
 				}
+				// The route can switch servers while the entry's save is in flight,
+				// after the guard at the top of the loop already ran. Re-check every
+				// resolved save before counting it, so a switch during the last
+				// entry cannot fall through to a completed-batch message for the
+				// previous server. A genuine failure keeps its own report.
+				if (batchServerId !== undefined && serverId !== batchServerId) {
+					stoppedByServerChange = true;
+					break;
+				}
+				if (!failure) saved.push(entry.label);
+			}
+			// A change observed after the loop must not produce a stale success.
+			if (batchServerId !== undefined && serverId !== batchServerId) {
+				stoppedByServerChange = true;
 			}
 			if (failure) {
 				const done = saved.length > 0 ? `Saved ${saved.join(', ')}. ` : '';
