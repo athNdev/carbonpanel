@@ -143,7 +143,7 @@ decorative animation before proceeding. The stored reduced-motion preference
 
 | Need | Implementation | Contract |
 | --- | --- | --- |
-| Action | CarbonButton | One primary action per task; distinguish secondary and destructive actions. Kinds are primary, secondary, tertiary, ghost and danger. Tertiary and ghost stay quiet: accent text, transparent border, hover layer. A disabled/loading control must not execute. Labels stay on one line; icon and label are centred with a fixed gap. |
+| Action | CarbonButton | One primary action per task; distinguish secondary and destructive actions. Kinds are primary, secondary, tertiary, ghost and danger. Tertiary and ghost stay quiet: accent text, transparent border, hover layer. A disabled/loading control must not execute. Labels stay on one line; every direct child (leading icon, spinner, label, trailing icon) is centred with the fixed logical `--carbon-button-icon-gap`. Callers add no icon margins or local gaps. |
 | Page header | CarbonPageHeader | One title, optional tag, short description and right-aligned actions. The page shell owns the outer gutter; routes do not add their own page padding. |
 | Surface | CarbonTile | Group related content; a whole tile is interactive only when its destination is clear and keyboard-operable. Metric tiles share one hierarchy: sans semibold uppercase label, one large value, footer strip above a divider. Dividers sit above footers, never under headers. |
 | Status | CarbonTag | Include a readable state label; color is supplemental. |

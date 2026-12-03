@@ -1491,6 +1491,14 @@
                 <code>focus-ring</code>. Icons are marked <code>shrink-0</code>;
                 labels stay on one line (<code>whitespace-nowrap</code>).
               </li>
+              <li>
+                Every direct child uses one logical
+                <code>--carbon-button-icon-gap</code> (8 px). A leading icon,
+                loading spinner, label and trailing icon therefore align without
+                per-call-site <code>mr-*</code>/<code>ml-*</code> or local
+                <code>gap-*</code>. Icon-only controls keep their square box
+                because a single child has nothing to space.
+              </li>
             </ul>
           </article>
 
