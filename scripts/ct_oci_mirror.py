@@ -40,6 +40,10 @@ PACKAGES = LANE / "docker-packages.json"
 ARCHIVE = "carbonpanel-controller-ct.tar.zst"
 CHECKSUM = ARCHIVE + ".sha256"
 RECEIPT = "package-receipt.json"
+# ORAS 1.4 refuses a --config path outside --output, so the pulled config blob
+# stays inside the output directory and verify_pulled ignores exactly that one
+# file while still hashing every layer.
+PULL_CONFIG = "config.json"
 FAMILY = "carbonpanel-controller-ct"
 SOURCE_REPOSITORY = "https://github.com/athNdev/carbonpanel"
 WORKFLOW = ".github/workflows/proxmox-controller-ct.yml"
@@ -468,13 +472,27 @@ def verify_manifest(plan, manifest):
 
 
 def verify_pulled(plan, pulled_dir, config_path):
-    """Byte equality for every pulled layer plus the exact OCI config blob."""
+    """Byte equality for every pulled layer plus the exact OCI config blob.
+
+    ORAS 1.4 writes ``--config`` inside ``--output`` (outside paths are rejected
+    as traversal), so the config blob is allowed as the one extra regular file
+    and is ignored by the layer name-set check. Every other entry, including
+    symlinks and directories, remains a hard failure.
+    """
     pulled_dir = Path(pulled_dir)
+    config_path = Path(config_path)
     expected = {layer["title"]: layer for layer in plan["layers"]}
+    ignored = None
+    if config_path.resolve().parent == pulled_dir.resolve():
+        if config_path.name in expected:
+            raise MirrorError("pulled OCI config collides with an expected layer")
+        ignored = config_path.name
     seen = {}
     for entry in pulled_dir.iterdir():
         if entry.is_symlink() or not entry.is_file():
             raise MirrorError("pulled artifact contains an unexpected entry: " + entry.name)
+        if entry.name == ignored:
+            continue
         if entry.name in seen:
             raise MirrorError("duplicate pulled layer: " + entry.name)
         seen[entry.name] = entry
@@ -494,9 +512,15 @@ def verify_pulled(plan, pulled_dir, config_path):
                                    if layer["title"] == ARCHIVE)}
 
 
-def _pull_argv(plan, target, digest, out_dir, config_out, anonymous_auth=None):
+def pull_config_path(out_dir):
+    """The config blob path ORAS may write without a path-traversal refusal."""
+    return Path(out_dir) / PULL_CONFIG
+
+
+def _pull_argv(plan, target, digest, out_dir, anonymous_auth=None):
+    out_dir = Path(out_dir)
     args = ["pull", "--no-tty", "--output", str(out_dir),
-            "--config", str(config_out)]
+            "--config", str(pull_config_path(out_dir))]
     if anonymous_auth:
         args += ["--registry-config", str(anonymous_auth)]
     args.append(target["reference"] + "@" + digest)
@@ -518,10 +542,9 @@ def verify_remote(plan, target_name, digest, oras="oras", work_dir=None, execute
     manifest_fetch = ["manifest", "fetch", "--output", str(work_dir / "manifest.json"),
                       target["reference"] + "@" + digest]
     pulls = {
-        "authenticated": _pull_argv(plan, target, digest, work_dir / "authenticated",
-                                    work_dir / "authenticated-config.json"),
+        "authenticated": _pull_argv(plan, target, digest, work_dir / "authenticated"),
         "anonymous": _pull_argv(plan, target, digest, work_dir / "anonymous",
-                                work_dir / "anonymous-config.json", anonymous_auth),
+                                anonymous_auth),
     }
     if not execute:
         return {
@@ -552,7 +575,7 @@ def verify_remote(plan, target_name, digest, oras="oras", work_dir=None, execute
         if result.returncode != 0:
             raise MirrorError("%s pull failed for %s: %s" % (
                 label, target["reference"], (result.stderr or result.stdout).strip()))
-        verify_pulled(plan, out_dir, work_dir / (label + "-config.json"))
+        verify_pulled(plan, out_dir, pull_config_path(out_dir))
         if label == "anonymous" and anonymous_auth.read_text(encoding="utf-8").strip() != "{}":
             raise MirrorError("anonymous pull config was unexpectedly modified")
     return {"status": "PASS", "target": target_name, "digest": digest,
@@ -596,8 +619,30 @@ def github_package_state(target, gh="gh"):
     return "unknown", "ambiguous GitHub Packages API status " + str(status)
 
 
+def _dockerhub_repository_visibility(parts, timeout):
+    """Anonymous visibility probe; 404 cannot distinguish private from absent."""
+    url = "https://hub.docker.com/v2/repositories/%s/%s/" % (parts[1], parts[2])
+    request = urllib.request.Request(url, headers={"User-Agent": "carbonpanel-ct-mirror"})
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            if response.status != 200:
+                return "unknown", "unexpected repository status " + str(response.status)
+            payload = json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as error:
+        if error.code == 404:
+            return "unknown", "repository is not publicly visible (private or absent)"
+        return "unknown", "ambiguous repository status " + str(error.code)
+    except (urllib.error.URLError, OSError, ValueError) as error:
+        return "unknown", "cannot read Docker Hub repository API: " + str(error)
+    if payload.get("is_private") is False:
+        return "public", "Docker Hub repository is public"
+    if payload.get("is_private") is True:
+        return "private", "Docker Hub repository is private"
+    return "unknown", "Docker Hub repository visibility is not reported"
+
+
 def dockerhub_tag_state(target, timeout=20):
-    """Definitive public tag existence from the Docker Hub API (read-only)."""
+    """Public tag existence only; a private 404 is never treated as absent."""
     parts = target["repository"].split("/")
     if len(parts) != 3 or parts[0] != "docker.io":
         return "unknown", "cannot derive the Docker Hub owner/repository"
@@ -610,11 +655,15 @@ def dockerhub_tag_state(target, timeout=20):
                 return "present", "Docker Hub tag is visible anonymously"
             return "unknown", "unexpected Docker Hub status " + str(response.status)
     except urllib.error.HTTPError as error:
-        if error.code == 404:
-            return "absent", "definitive 404 from Docker Hub tag API"
-        return "unknown", "ambiguous Docker Hub status " + str(error.code)
+        if error.code != 404:
+            return "unknown", "ambiguous Docker Hub status " + str(error.code)
     except (urllib.error.URLError, OSError) as error:
         return "unknown", "cannot read Docker Hub tag API: " + str(error)
+    visibility, detail = _dockerhub_repository_visibility(parts, timeout)
+    if visibility == "public":
+        return "absent", "definitive 404 for a tag in a public Docker Hub repository"
+    return "unknown", ("tag API returned 404 but repository state is %s: %s" %
+                       (visibility, detail))
 
 
 def observe_live(target, oras="oras", gh="gh", work_dir=None):

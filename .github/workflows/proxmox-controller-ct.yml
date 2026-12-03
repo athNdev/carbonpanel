@@ -52,7 +52,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Targeted fixtures (archive/root shape/ownership/startup/refusal/pin/publication/draft gates)
-        run: python3 -m unittest scripts.test_proxmox_controller_ct scripts.test_ct_release_draft_gate -v
+        run: python3 -m unittest scripts.test_proxmox_controller_ct scripts.test_ct_oci_mirror scripts.test_ct_release_draft_gate -v
       - name: Verify manifest against canonical Stable contract
         run: python3 scripts/proxmox_controller_ct.py verify-manifest
       - name: Install base-build tooling and pin the official Debian 13 key
@@ -293,10 +293,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          status=0
           python3 scripts/ct_oci_mirror.py preflight \
             --plan "$RUNNER_TEMP/ct-oci/plan.json" --oras oras --gh gh \
-            --work "$RUNNER_TEMP/ct-oci" --execute > "$RUNNER_TEMP/ct-oci/preflight.json"
+            --work "$RUNNER_TEMP/ct-oci" --execute > "$RUNNER_TEMP/ct-oci/preflight.json" \
+            || status=$?
+          # Always print the decision JSON, including a refusal, before failing.
           cat "$RUNNER_TEMP/ct-oci/preflight.json"
+          test "$status" -eq 0
       - name: Push only absent immutable CT tags
         id: push
         run: |
@@ -337,15 +341,17 @@ jobs:
             cat "$RUNNER_TEMP/ct-oci/verify-$target.json"
           done
       - name: Upload the OCI mirror evidence
+        if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: controller-ct-oci-${{ github.run_id }}
+          # Keep decision/manifest/config JSON with their recorded hashes. The
+          # full pulled layer directories are deliberately excluded.
           path: |
-            ${{ runner.temp }}/ct-oci/plan.json
-            ${{ runner.temp }}/ct-oci/preflight.json
-            ${{ runner.temp }}/ct-oci/push-*.json
-            ${{ runner.temp }}/ct-oci/verify-*.json
-            ${{ runner.temp }}/ct-oci/verify-*/
+            ${{ runner.temp }}/ct-oci/*.json
+            ${{ runner.temp }}/ct-oci/verify-*/*.json
+            ${{ runner.temp }}/ct-oci/verify-*/*/config.json
+            ${{ runner.temp }}/ct-oci/verify-*/*/*.sha256
           if-no-files-found: error
 
   publish-select:

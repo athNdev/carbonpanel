@@ -6,12 +6,18 @@ import io
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from scripts import ct_oci_mirror as mirror
+
+# Set ORAS_BIN to exercise the real binary from a non-PATH location; otherwise
+# the real-ORAS regression is skipped and the rest of the suite stays offline.
+ORAS_BIN = os.environ.get("ORAS_BIN") or shutil.which("oras")
 
 
 class MirrorFixture(unittest.TestCase):
@@ -248,6 +254,28 @@ class VerifyTests(MirrorFixture):
             mirror.verify_pulled(self.plan, pulled, config)
         (pulled / mirror.ARCHIVE).write_bytes(original)
 
+    def test_pulled_config_inside_output_is_exactly_ignored(self):
+        pulled = self.root / "pulled-inside"
+        pulled.mkdir()
+        for name, source in (
+                (mirror.ARCHIVE, self.archive),
+                (mirror.CHECKSUM, self.checksum),
+                (mirror.RECEIPT, self.receipt)):
+            shutil.copy2(source, pulled / name)
+        config = pulled / mirror.PULL_CONFIG
+        shutil.copy2(self.plan["config"]["path"], config)
+        self.assertEqual(
+            mirror.verify_pulled(self.plan, pulled, config)["status"], "PASS")
+        # Only the named config is skipped; any other extra JSON still refuses.
+        (pulled / "other.json").write_text("{}\n", encoding="utf-8")
+        with self.assertRaises(mirror.MirrorError):
+            mirror.verify_pulled(self.plan, pulled, config)
+        (pulled / "other.json").unlink()
+        # The ignored config blob is still byte-checked against the plan.
+        config.write_bytes(config.read_bytes() + b"tamper")
+        with self.assertRaises(mirror.MirrorError):
+            mirror.verify_pulled(self.plan, pulled, config)
+
     def test_extra_pulled_layer_is_refused(self):
         pulled = self.root / "pulled-extra"
         pulled.mkdir()
@@ -299,6 +327,11 @@ class VerifyTests(MirrorFixture):
             self.assertEqual(dry["action"], "dry-run")
             self.assertIn("--registry-config", dry["argv"]["pulls"]["anonymous"])
             self.assertNotIn("--registry-config", dry["argv"]["pulls"]["authenticated"])
+            for argv in dry["argv"]["pulls"].values():
+                out = Path(argv[argv.index("--output") + 1])
+                conf = Path(argv[argv.index("--config") + 1])
+                self.assertEqual(conf.resolve().parent, out.resolve())
+                self.assertNotIn("--allow-path-traversal", argv)
             result = mirror.verify_remote(self.plan, "ghcr", digest,
                                           [sys.executable, str(fake)],
                                           self.root / "verify-live", execute=True)
@@ -342,6 +375,231 @@ class PreflightTests(MirrorFixture):
         })
         self.assertEqual([item["action"] for item in conflict["targets"]],
                          ["refuse", "refuse"])
+
+
+class DockerHubStateTests(MirrorFixture):
+    def _response(self, payload, status=200):
+        body = json.dumps(payload).encode("utf-8")
+
+        class Response:
+            def read(self):
+                return body
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                return False
+
+        response = Response()
+        response.status = status
+        return response
+
+    def _not_found(self, url):
+        return mirror.urllib.error.HTTPError(url, 404, "Not Found", {}, None)
+
+    def _tag(self):
+        return self.plan["targets"][1]
+
+    def test_public_tag_is_present_and_public_404_is_absent(self):
+        target = self._tag()
+
+        def present(request, timeout=20):
+            return self._response({"name": target["tag"]})
+
+        with mock.patch.object(mirror.urllib.request, "urlopen", side_effect=present):
+            state, _ = mirror.dockerhub_tag_state(target)
+        self.assertEqual(state, "present")
+
+        def public_without_tag(request, timeout=20):
+            if "/tags/" in request.full_url:
+                raise self._not_found(request.full_url)
+            return self._response({"is_private": False})
+
+        with mock.patch.object(mirror.urllib.request, "urlopen",
+                               side_effect=public_without_tag):
+            state, _ = mirror.dockerhub_tag_state(target)
+        self.assertEqual(state, "absent")
+
+    def test_private_or_unprovable_404_is_unknown_not_absent(self):
+        target = self._tag()
+        for repository, expected in (
+                ({"is_private": True}, "unknown"),
+                ({"is_private": None}, "unknown"),
+                ({}, "unknown")):
+            def probe(request, timeout=20, repository=repository):
+                if "/tags/" in request.full_url:
+                    raise self._not_found(request.full_url)
+                return self._response(repository)
+
+            with mock.patch.object(mirror.urllib.request, "urlopen", side_effect=probe):
+                state, detail = mirror.dockerhub_tag_state(target)
+            self.assertEqual(state, expected)
+            self.assertIn("repository state", detail)
+
+        def repository_absent(request, timeout=20):
+            if "/tags/" in request.full_url:
+                raise self._not_found(request.full_url)
+            raise self._not_found(request.full_url)
+
+        with mock.patch.object(mirror.urllib.request, "urlopen",
+                               side_effect=repository_absent):
+            state, detail = mirror.dockerhub_tag_state(target)
+        self.assertEqual(state, "unknown")
+        self.assertIn("private or absent", detail)
+
+    def test_non_404_tag_status_is_unknown_without_visibility_probe(self):
+        target = self._tag()
+        calls = []
+
+        def server_error(request, timeout=20):
+            calls.append(request.full_url)
+            raise mirror.urllib.error.HTTPError(request.full_url, 500, "boom", {}, None)
+
+        with mock.patch.object(mirror.urllib.request, "urlopen",
+                               side_effect=server_error):
+            state, _ = mirror.dockerhub_tag_state(target)
+        self.assertEqual(state, "unknown")
+        self.assertEqual(len(calls), 1)
+
+
+@unittest.skipUnless(ORAS_BIN, "real oras binary is required for this regression")
+class RealOrasTests(MirrorFixture):
+    """Offline real-ORAS OCI layout exercise of the exact pull shape."""
+
+    def _run(self, argv, cwd=None):
+        result = subprocess.run(argv, capture_output=True, text=True, cwd=cwd)
+        self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
+        return result
+
+    def test_oci_layout_pull_keeps_config_inside_output_and_verifies(self):
+        layout = self.root / "layout"
+        layout.mkdir()
+        reference = str(layout) + ":" + self.version
+        config = self.plan["config"]
+        argv = [ORAS_BIN, "push", "--oci-layout", reference,
+                "--artifact-type", self.plan["artifact_type"],
+                "--config", config["path"] + ":" + config["media_type"]]
+        for key, value in sorted(self.plan["annotations"].items()):
+            argv += ["--annotation", key + "=" + value]
+        for layer in self.plan["layers"]:
+            argv.append(layer["title"] + ":" + layer["media_type"])
+        self._run(argv, cwd=self.plan["layers_dir"])
+
+        out_dir = self.root / "layout-pull"
+        out_dir.mkdir()
+        pull = mirror._pull_argv(self.plan, self.plan["targets"][0],
+                                 "sha256:" + "0" * 64, out_dir)
+        config_path = Path(pull[pull.index("--config") + 1])
+        self.assertEqual(config_path.resolve(), (out_dir / mirror.PULL_CONFIG).resolve())
+        self.assertEqual(config_path.resolve().parent, out_dir.resolve())
+        self.assertNotIn("--allow-path-traversal", pull)
+        # The same pull flags target the local OCI layout instead of a registry.
+        pull[-1] = reference
+        pull.insert(-1, "--oci-layout")
+        self._run([ORAS_BIN] + pull)
+
+        self.assertTrue(config_path.is_file())
+        self.assertEqual(
+            mirror.verify_pulled(self.plan, out_dir, config_path)["status"], "PASS")
+        for layer in self.plan["layers"]:
+            self.assertEqual(mirror.sha256_file(out_dir / layer["title"]),
+                             layer["sha256"])
+
+
+class WorkflowContractTests(unittest.TestCase):
+    def setUp(self):
+        try:
+            import yaml
+        except ModuleNotFoundError:
+            # Keep the Debian-rootfs qualification job independent of PyYAML;
+            # the release-tools CI job (which already tests YAML contracts)
+            # executes these assertions.
+            self.skipTest("PyYAML is required for workflow contract assertions")
+        self.root = mirror.ROOT
+        self.workflow = yaml.safe_load(
+            (self.root / mirror.WORKFLOW).read_text(encoding="utf-8"))
+        self.ci = yaml.safe_load(
+            (self.root / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
+        self.jobs = self.workflow["jobs"]
+
+    def _index(self, steps, fragment):
+        return next(i for i, step in enumerate(steps)
+                    if fragment in (step.get("name") or ""))
+
+    def test_qualification_and_fast_ci_run_the_oci_mirror_tests(self):
+        qualify = self.jobs["qualify"]["steps"]
+        fixtures = next(step for step in qualify
+                        if "Targeted fixtures" in (step.get("name") or ""))
+        self.assertIn("python3 -m unittest", fixtures["run"])
+        for module in ("scripts.test_proxmox_controller_ct",
+                       "scripts.test_ct_oci_mirror",
+                       "scripts.test_ct_release_draft_gate"):
+            self.assertIn(module, fixtures["run"])
+        release_tools = self.ci["jobs"]["release-tools"]
+        commands = [step.get("run", "") for step in release_tools["steps"]]
+        self.assertTrue(any("scripts.test_ct_oci_mirror" in command
+                            for command in commands))
+
+    def test_publication_requires_explicit_dispatch_and_publish(self):
+        triggers = self.workflow.get("on") or self.workflow.get(True)
+        self.assertEqual(set(triggers), {"pull_request", "workflow_dispatch"})
+        self.assertNotIn("push", triggers)
+        self.assertNotIn("schedule", triggers)
+        self.assertEqual(self.jobs["gate"]["if"],
+                         "github.event_name == 'workflow_dispatch' && inputs.publish == true")
+        self.assertEqual(self.jobs["publish-oci"]["if"],
+                         "needs.gate.outputs.allowed == 'true'")
+        self.assertIn("gate", self.jobs["publish-oci"]["needs"])
+
+    def test_registry_write_permission_is_publish_only(self):
+        self.assertEqual(self.workflow["permissions"], {"contents": "read"})
+        self.assertEqual(self.jobs["publish-oci"]["permissions"], {
+            "contents": "read", "actions": "read", "packages": "write"})
+        for name, job in self.jobs.items():
+            if name == "publish-oci":
+                continue
+            self.assertNotIn("packages", job.get("permissions", {}), name)
+        self.assertEqual(self.jobs["gate"]["permissions"],
+                         {"contents": "read", "actions": "read"})
+        self.assertEqual(self.jobs["publish-select"]["permissions"],
+                         {"contents": "write"})
+
+    def test_credentials_fail_closed_before_registry_login(self):
+        steps = self.jobs["publish-oci"]["steps"]
+        credential = self._index(steps, "Fail closed without registry credentials")
+        docker_login = self._index(steps, "Sign in to Docker Hub")
+        ghcr_login = self._index(steps, "Sign in to the linked GitHub container registry")
+        self.assertLess(credential, docker_login)
+        self.assertLess(credential, ghcr_login)
+        step = steps[credential]
+        self.assertNotEqual(step.get("continue-on-error"), True)
+        for variable in ("DOCKER_HUB_USERNAME", "DOCKER_HUB_PASSWORD", "GHCR_TOKEN"):
+            self.assertIn('test -n "$%s"' % variable, step["run"])
+        self.assertIn("exit 1", step["run"])
+        self.assertIn("secrets.DOCKER_HUB_USERNAME", step["env"]["DOCKER_HUB_USERNAME"])
+        self.assertIn("secrets.DOCKER_HUB_PASSWORD", step["env"]["DOCKER_HUB_PASSWORD"])
+        self.assertIn("github.token", step["env"]["GHCR_TOKEN"])
+
+    def test_preflight_refusal_is_printed_and_evidence_excludes_layers(self):
+        steps = self.jobs["publish-oci"]["steps"]
+        preflight = next(step for step in steps
+                         if "preflight" in (step.get("name") or "").lower())
+        self.assertIn("status=0", preflight["run"])
+        self.assertIn("|| status=$?", preflight["run"])
+        self.assertIn('cat "$RUNNER_TEMP/ct-oci/preflight.json"', preflight["run"])
+        self.assertIn('test "$status" -eq 0', preflight["run"])
+        upload = next(step for step in steps if "Upload the OCI mirror evidence" in
+                      (step.get("name") or ""))
+        self.assertEqual(upload.get("if"), "always()")
+        path = upload["with"]["path"]
+        self.assertIn("ct-oci/*.json", path)
+        self.assertIn("verify-*/*/config.json", path)
+        self.assertIn("verify-*/*/*.sha256", path)
+        self.assertNotIn("package-receipt", path)
+        for line in path.splitlines():
+            self.assertFalse(line.strip().endswith("verify-*/"),
+                             "full pulled layer directories must not be uploaded")
 
 
 if __name__ == "__main__":
