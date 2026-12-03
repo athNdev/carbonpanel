@@ -362,7 +362,7 @@ one at https://mozilla.org/MPL/2.0/.
 	 * the callers own the toasts so the section buttons and the floating bar
 	 * keep identical feedback.
 	 */
-	async function stageChanges(stage: boolean): Promise<void> {
+	async function stageChanges(stage: boolean): Promise<boolean> {
 		if (!hasChanges) throw new ConfigurationSaveError('No changes to save');
 		const stageUpdate = !!server && stage;
 		if (stageUpdate && applyWindow === 'time' && !applyAtLocal) {
@@ -390,11 +390,12 @@ one at https://mozilla.org/MPL/2.0/.
 
 		if (onSave) {
 			await onSave(updates);
+			return true;
 		} else if (server) {
 			const savedServerId = server.id;
 			const sent = { ...updates };
 			const response = await rpcClient.config.updateServerConfig({
-				serverId: server.id,
+				serverId: savedServerId,
 				updates,
 				stage: stageUpdate,
 				window: stageUpdate ? windowValue : ConfigApplyWindow.UNSPECIFIED,
@@ -406,7 +407,7 @@ one at https://mozilla.org/MPL/2.0/.
 			});
 			// The operator may have moved to another server while the request
 			// ran: its response and baseline belong to the server that sent it.
-			if (server?.id !== savedServerId) return;
+			if (server?.id !== savedServerId) return false;
 			// Capture the form as the user sees it only after the request
 			// resolves: anything typed while it was in flight is still live
 			// here, and the response refresh must not drop it.
@@ -415,7 +416,9 @@ one at https://mozilla.org/MPL/2.0/.
 			processConfig(response.categories);
 			rebaselineAfterSave(sent, inFlightValues, inFlightEnabled);
 			await loadBatch();
+			return true;
 		}
+		return false;
 	}
 
 	function toastStageFailure(stage: boolean, error: unknown): string {
@@ -439,7 +442,8 @@ one at https://mozilla.org/MPL/2.0/.
 		const stageUpdate = !!server && stage;
 		saving = true;
 		try {
-			await stageChanges(stage);
+			const applied = await stageChanges(stage);
+			if (!applied) return;
 			toast.success(stageUpdate ? 'Configuration staged' : 'Configuration saved');
 			if (stageUpdate) {
 				const when =

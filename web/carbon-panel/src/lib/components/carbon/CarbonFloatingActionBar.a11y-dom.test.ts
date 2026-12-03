@@ -485,6 +485,11 @@ test('save all stops when the server changes mid-batch', async () => {
 			0,
 			'sections after the server change must not be saved against server B with A values'
 		);
+		assert.equal(
+			announcement(),
+			'Save all stopped because the server changed.',
+			'the bar says why the remaining sections were skipped'
+		);
 	} finally {
 		dirtySections.unregister('overview');
 		dirtySections.unregister('configuration');
