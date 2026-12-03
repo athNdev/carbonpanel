@@ -22,6 +22,7 @@ one at https://mozilla.org/MPL/2.0/.
 		serverStatusTone as getStatusTagType
 	} from '$lib/features/servers/presentation';
 	import { serversStore, serverInventory, serverActions } from '$lib/stores/servers';
+	import { reportServerActionFailure } from '$lib/features/servers/action-failure';
 	import { dirtySections, dirtySectionLabels } from '$lib/stores/dirty-sections.svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
@@ -350,9 +351,7 @@ one at https://mozilla.org/MPL/2.0/.
 									: 'Server is starting...'
 			);
 		} catch (error) {
-			toast.error(
-				`Failed to ${action} server: ${error instanceof Error ? error.message : 'Unknown error'}`
-			);
+			reportServerActionFailure(action, error);
 			await loadServer(true);
 		} finally {
 			actionLoading = false;
@@ -390,9 +389,7 @@ one at https://mozilla.org/MPL/2.0/.
 			);
 			if (serverId === target.id) goto(resolve('/servers'));
 		} catch (error) {
-			toast.error(
-				`Failed to ${disposition === 'export' ? 'export' : 'delete'} server: ${error instanceof Error ? error.message : 'Unknown error'}`
-			);
+			reportServerActionFailure(disposition === 'export' ? 'export' : 'delete', error);
 		} finally {
 			actionLoading = false;
 		}
