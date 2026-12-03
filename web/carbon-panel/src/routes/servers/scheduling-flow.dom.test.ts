@@ -60,6 +60,13 @@ const flush = async (ms = 80) => {
 	await new Promise((resolve) => setTimeout(resolve, ms));
 };
 
+/** Mirror the RPC interceptor: a silent call opts out of its toast/tag. */
+function hasSilentHeader(options: unknown): boolean {
+	const headers = (options as { headers?: { get?: (key: string) => string | null } } | undefined)
+		?.headers;
+	return headers?.get?.('X-Silent-Request') === 'true';
+}
+
 function deferred<T>() {
 	let resolve!: (value: T) => void;
 	let reject!: (error: unknown) => void;
@@ -70,9 +77,10 @@ function deferred<T>() {
 	return { promise, resolve, reject };
 }
 
-function closedBatch() {
+function closedBatch(): FakeBatch {
 	return {
 		open: false,
+		batchId: '',
 		window: ConfigApplyWindow.UNSPECIFIED,
 		applyAtUnix: 0n,
 		idleMinutes: 0,
@@ -160,12 +168,25 @@ interface FakeItem {
 	summary: string;
 }
 
+interface FakeBatch {
+	open: boolean;
+	batchId: string;
+	window: number;
+	applyAtUnix: bigint;
+	idleMinutes: number;
+	revision: bigint;
+	items: FakeItem[];
+}
+
 test('schedule the first edit, add a later edit to the same batch, edit and delete it', async () => {
 	let live = 'live';
 	let items: FakeItem[] = [];
 	let revision = 0;
+	let batchId = '';
+	let nextBatch = 0;
 	let batch = {
 		open: false,
+		batchId: '',
 		window: ConfigApplyWindow.UNSPECIFIED,
 		applyAtUnix: 0n,
 		idleMinutes: 0,
@@ -184,8 +205,15 @@ test('schedule the first edit, add a later edit to the same batch, edit and dele
 		updateServerConfig: async (request: Record<string, unknown>) => {
 			requests.push(request);
 			if (request.updateBatchWindow) {
+				// Production only bumps the revision when the window changes.
+				const expectedBatchId = String(request.expectedBatchId ?? '');
+				const expectedRevision = Number(request.expectedBatchRevision ?? 0);
+				if (!batch.open || expectedBatchId !== batchId || expectedRevision !== revision) {
+					throw new Error('The scheduled batch changed since it was reviewed.');
+				}
 				batch = {
 					open: true,
+					batchId,
 					window: request.window as number,
 					applyAtUnix: (request.applyAtUnix as bigint) ?? 0n,
 					idleMinutes: (request.idleMinutes as number) ?? 0,
@@ -194,10 +222,16 @@ test('schedule the first edit, add a later edit to the same batch, edit and dele
 				return { categories: config(live) };
 			}
 			if (request.stage) {
-				// Mirror the backend: an add must name the revision it reviewed,
-				// or a concurrent window edit is refused rather than retargeted.
+				// Mirror the backend: an add must name the batch and revision it
+				// reviewed. An empty id expects no open batch, and a next-restart
+				// stage does not bump the revision.
+				const expectedBatchId = String(request.expectedBatchId ?? '');
 				const expectedRevision = Number(request.expectedBatchRevision ?? 0);
-				if (batch.open && expectedRevision !== revision) {
+				if (batch.open) {
+					if (expectedBatchId !== batchId || expectedRevision !== revision) {
+						throw new Error('The scheduled batch changed since it was reviewed.');
+					}
+				} else if (expectedBatchId !== '' || expectedRevision !== 0) {
 					throw new Error('The scheduled batch changed since it was reviewed.');
 				}
 				const summary = `config: motd (${String((request.updates as Record<string, string>).motd)})`;
@@ -220,24 +254,46 @@ test('schedule the first edit, add a later edit to the same batch, edit and dele
 						{ id: `item-mod-${nextItem}`, kind: 'mod', action: 'install', summary: 'installed.jar' }
 					];
 				}
+				if (!batch.open) {
+					nextBatch += 1;
+					batchId = `batch-${nextBatch}`;
+					revision = 0;
+				}
 				batch = {
 					open: true,
+					batchId,
 					window: request.window as number,
 					applyAtUnix: (request.applyAtUnix as bigint) ?? 0n,
 					idleMinutes: (request.idleMinutes as number) ?? 0,
-					revision: BigInt(++revision)
+					revision: BigInt(revision)
 				};
 				return { categories: config(live) };
 			}
 			live = (request.updates as Record<string, string>).motd ?? live;
 			return { categories: config(live) };
 		},
-		discardUpdateBatch: async (request: { itemId: string }) => {
+		discardUpdateBatch: async (request: {
+			itemId: string;
+			expectedBatchId: string;
+			expectedBatchRevision: bigint;
+		}) => {
+			if (
+				!batch.open ||
+				request.expectedBatchId !== batchId ||
+				Number(request.expectedBatchRevision) !== revision
+			) {
+				throw new Error('The scheduled batch changed since it was reviewed.');
+			}
 			items = request.itemId ? items.filter((item) => item.id !== request.itemId) : [];
 			if (items.length === 0) {
-				batch = { ...batch, open: false, window: ConfigApplyWindow.UNSPECIFIED };
-			} else {
-				revision += 1;
+				batch = {
+					...batch,
+					open: false,
+					batchId: '',
+					window: ConfigApplyWindow.UNSPECIFIED
+				};
+				batchId = '';
+				revision = 0;
 			}
 			return {};
 		}
@@ -303,6 +359,8 @@ test('schedule the first edit, add a later edit to the same batch, edit and dele
 		const firstStage = requests.find((request) => request.stage === true);
 		assert.ok(firstStage, 'the first edit is staged, not applied');
 		assert.equal(firstStage.window, ConfigApplyWindow.NEXT_RESTART);
+		assert.equal(Number(firstStage.expectedBatchRevision), 0);
+		assert.equal(firstStage.expectedBatchId, '', 'the first stage reviewed no open batch');
 		assert.equal(live, 'live', 'the live config stays untouched');
 		assertVisibleFocus('bar');
 
@@ -328,8 +386,13 @@ test('schedule the first edit, add a later edit to the same batch, edit and dele
 		assert.equal(stageRequests[1].window, ConfigApplyWindow.NEXT_RESTART);
 		assert.equal(
 			Number(stageRequests[1].expectedBatchRevision),
-			1,
-			'the add carries the revision it reviewed'
+			0,
+			'a next-restart stage does not bump the revision'
+		);
+		assert.equal(
+			stageRequests[1].expectedBatchId,
+			batchId,
+			'the add carries the batch identity it reviewed'
 		);
 		assert.equal(items.length, 2, 'the batch now carries both edits');
 		assert.equal(
@@ -366,7 +429,8 @@ test('schedule the first edit, add a later edit to the same batch, edit and dele
 		assert.ok(editRequest, 'the schedule edit uses the batch-window operation');
 		assert.equal(editRequest.window, ConfigApplyWindow.IDLE);
 		assert.equal(editRequest.idleMinutes, 7);
-		assert.equal(Number(editRequest.expectedBatchRevision), 2);
+		assert.equal(Number(editRequest.expectedBatchRevision), 0);
+		assert.equal(editRequest.expectedBatchId, batchId);
 		assert.match(overviewTarget.textContent ?? '', /After 7 idle minutes/);
 		assertVisibleFocus('overview');
 
@@ -503,6 +567,7 @@ test('Overview locks every batch action while a replacement read is in flight', 
 	let mode: 'ok' | 'fail' | 'hold' = 'ok';
 	const openBatch = {
 		open: true,
+		batchId: 'batch-1',
 		window: ConfigApplyWindow.NEXT_RESTART,
 		applyAtUnix: 0n,
 		idleMinutes: 0,
@@ -578,6 +643,7 @@ test('a concurrent window retarget refuses a stale add and refreshes the store',
 	const requests: Array<Record<string, unknown>> = [];
 	let batch = {
 		open: true,
+		batchId: 'batch-1',
 		window: ConfigApplyWindow.NEXT_RESTART,
 		applyAtUnix: 0n,
 		idleMinutes: 0,
@@ -591,7 +657,10 @@ test('a concurrent window retarget refuses a stale add and refreshes the store',
 			requests.push(request);
 			if (request.stage) {
 				const expected = Number(request.expectedBatchRevision ?? 0);
-				if (expected !== Number(batch.revision)) {
+				if (
+					String(request.expectedBatchId ?? '') !== batch.batchId ||
+					expected !== Number(batch.revision)
+				) {
 					// Mirror the interceptor: it reports the failure once and tags
 					// the rejected error so a caller with its own UI stays quiet.
 					const refusal = Object.assign(
@@ -690,6 +759,7 @@ test('both themes keep every scheduling action reachable', async () => {
 		getServerConfig: async () => ({ categories: config('live') }),
 		getUpdateBatch: async () => ({
 			open: true,
+			batchId: 'batch-1',
 			window: ConfigApplyWindow.NEXT_RESTART,
 			applyAtUnix: 0n,
 			idleMinutes: 0,
@@ -721,5 +791,309 @@ test('both themes keep every scheduling action reachable', async () => {
 		target.remove();
 		if (previousTheme === undefined) delete document.documentElement.dataset.theme;
 		else document.documentElement.dataset.theme = previousTheme;
+	}
+});
+
+test('a replacement batch at revision zero refuses a stale add', async () => {
+	let current = {
+		open: true,
+		batchId: 'batch-A',
+		window: ConfigApplyWindow.NEXT_RESTART,
+		applyAtUnix: 0n,
+		idleMinutes: 0,
+		revision: 0n,
+		items: [{ id: 'item-A', kind: 'config', action: 'update', summary: 'config: motd (A)' }]
+	};
+	const stageRequests: Array<Record<string, unknown>> = [];
+	const configClient = {
+		getServerConfig: async () => ({ categories: config('live') }),
+		getUpdateBatch: async () => ({ ...current, items: [...current.items] }),
+		updateServerConfig: async (request: Record<string, unknown>, options?: unknown) => {
+			stageRequests.push(request);
+			if (request.stage) {
+				const expectedId = String(request.expectedBatchId ?? '');
+				const expectedRevision = Number(request.expectedBatchRevision ?? 0);
+				if (
+					!current.open ||
+					expectedId !== current.batchId ||
+					expectedRevision !== Number(current.revision)
+				) {
+					const refusal = Object.assign(
+						new Error('The scheduled batch changed since it was reviewed.'),
+						{ __rpcToasted: true }
+					);
+					if (!hasSilentHeader(options)) toasts.push(`error:${refusal.message}`);
+					throw refusal;
+				}
+			}
+			return { categories: config('live') };
+		},
+		discardUpdateBatch: async () => ({})
+	};
+	(rpcClient as unknown as { config: typeof configClient }).config = configClient;
+
+	const configTarget = document.createElement('div');
+	const overviewTarget = document.createElement('div');
+	document.body.append(configTarget, overviewTarget);
+	const configUi = createClassComponent({
+		component: ServerConfiguration as never,
+		target: configTarget,
+		props: { server }
+	});
+	const overviewUi = mount(ScheduledChanges as never, {
+		target: overviewTarget,
+		props: { serverId: server.id }
+	});
+
+	try {
+		await flush();
+		editMotd(configTarget, 'stale add');
+		await flush(20);
+
+		// Read A at revision zero, then another surface replaces it with B,
+		// also at revision zero. The stale add must not join B.
+		current = {
+			open: true,
+			batchId: 'batch-B',
+			window: ConfigApplyWindow.NEXT_RESTART,
+			applyAtUnix: 0n,
+			idleMinutes: 0,
+			revision: 0n,
+			items: [{ id: 'item-B', kind: 'config', action: 'update', summary: 'config: motd (B)' }]
+		};
+		button(overviewTarget, 'Add unsaved changes')!.click();
+		await flush(140);
+
+		assert.equal(stageRequests.length, 1, 'the stale add is attempted once');
+		assert.equal(stageRequests[0].expectedBatchId, 'batch-A');
+		assert.equal(Number(stageRequests[0].expectedBatchRevision), 0);
+		assert.equal(current.batchId, 'batch-B');
+		assert.equal(current.items.length, 1, 'the refused add did not join the replacement');
+		assert.equal(current.items[0].id, 'item-B');
+		const failures = toasts.filter((entry) => entry.startsWith('error:'));
+		assert.equal(failures.length, 1, 'the refusal is reported once');
+		assert.match(failures[0], /changed since it was reviewed/);
+	} finally {
+		unmount(overviewUi);
+		configUi.$destroy();
+		configTarget.remove();
+		overviewTarget.remove();
+	}
+});
+
+test('a stale delete refusal does not duplicate the RPC toast', async () => {
+	const current = {
+		open: true,
+		batchId: 'batch-A',
+		window: ConfigApplyWindow.NEXT_RESTART,
+		applyAtUnix: 0n,
+		idleMinutes: 0,
+		revision: 0n,
+		items: [{ id: 'item-A', kind: 'config', action: 'update', summary: 'config: motd (A)' }]
+	};
+	const configClient = {
+		getServerConfig: async () => ({ categories: config('live') }),
+		getUpdateBatch: async () => ({ ...current, items: [...current.items] }),
+		updateServerConfig: async () => ({ categories: config('live') }),
+		discardUpdateBatch: async () => {
+			const refusal = Object.assign(
+				new Error('The scheduled batch changed since it was reviewed.'),
+				{ __rpcToasted: true }
+			);
+			toasts.push(`error:${refusal.message}`);
+			throw refusal;
+		}
+	};
+	(rpcClient as unknown as { config: typeof configClient }).config = configClient;
+
+	const overviewTarget = document.createElement('div');
+	document.body.append(overviewTarget);
+	const overviewUi = mount(ScheduledChanges as never, {
+		target: overviewTarget,
+		props: { serverId: server.id }
+	});
+
+	try {
+		await flush();
+		button(overviewTarget, 'Delete batch')!.click();
+		await flush(120);
+		button(dialog('Delete the scheduled batch?')!, 'Delete batch')!.click();
+		await flush(140);
+
+		const failures = toasts.filter((entry) => entry.startsWith('error:'));
+		assert.equal(failures.length, 1, 'the interceptor toast is not repeated by the delete handler');
+		assert.equal(
+			overviewTarget.querySelector('[data-testid="scheduled-changes"]') !== null,
+			true,
+			'the refused delete leaves the batch visible'
+		);
+	} finally {
+		unmount(overviewUi);
+		overviewTarget.remove();
+	}
+});
+
+test('edit-schedule refusal stays inline instead of duplicating a toast', async () => {
+	const configClient = {
+		getServerConfig: async () => ({ categories: config('live') }),
+		getUpdateBatch: async () => ({
+			open: true,
+			batchId: 'batch-A',
+			window: ConfigApplyWindow.NEXT_RESTART,
+			applyAtUnix: 0n,
+			idleMinutes: 0,
+			revision: 0n,
+			items: [{ id: 'item-A', kind: 'config', action: 'update', summary: 'config: motd (A)' }]
+		}),
+		updateServerConfig: async (_request: Record<string, unknown>, options?: unknown) => {
+			const refusal = new Error('The scheduled batch changed since it was reviewed.');
+			if (!hasSilentHeader(options)) toasts.push(`error:${refusal.message}`);
+			throw refusal;
+		},
+		discardUpdateBatch: async () => ({})
+	};
+	(rpcClient as unknown as { config: typeof configClient }).config = configClient;
+
+	const overviewTarget = document.createElement('div');
+	document.body.append(overviewTarget);
+	const overviewUi = mount(ScheduledChanges as never, {
+		target: overviewTarget,
+		props: { serverId: server.id }
+	});
+
+	try {
+		await flush();
+		button(overviewTarget, 'Edit schedule')!.click();
+		await flush(120);
+		const editDialog = dialog('Edit schedule');
+		assert.ok(editDialog, 'the edit dialog is open');
+		button(editDialog, 'Save schedule')!.click();
+		await flush(140);
+
+		const alert = editDialog.querySelector('[role="alert"]');
+		assert.ok(alert, 'the dialog owns the refusal message');
+		assert.match(alert.textContent ?? '', /changed since it was reviewed/);
+		assert.deepEqual(
+			toasts.filter((entry) => entry.startsWith('error:')),
+			[],
+			'the dialog failure is not also toasted'
+		);
+	} finally {
+		unmount(overviewUi);
+		overviewTarget.remove();
+	}
+});
+
+test('initial scheduling refusal stays inline instead of duplicating a toast', async () => {
+	const configClient = {
+		getServerConfig: async () => ({ categories: config('live') }),
+		getUpdateBatch: async () => closedBatch(),
+		updateServerConfig: async (_request: Record<string, unknown>, options?: unknown) => {
+			const refusal = new Error('The scheduled batch changed since it was reviewed.');
+			if (!hasSilentHeader(options)) toasts.push(`error:${refusal.message}`);
+			throw refusal;
+		},
+		discardUpdateBatch: async () => ({})
+	};
+	(rpcClient as unknown as { config: typeof configClient }).config = configClient;
+
+	const configTarget = document.createElement('div');
+	const barTarget = document.createElement('div');
+	document.body.append(configTarget, barTarget);
+	const configUi = createClassComponent({
+		component: ServerConfiguration as never,
+		target: configTarget,
+		props: { server }
+	});
+	const barUi = mount(CarbonFloatingActionBar as never, {
+		target: barTarget,
+		props: { serverId: server.id }
+	});
+
+	try {
+		await flush();
+		editMotd(configTarget, 'initial stale');
+		await flush(20);
+		button(barTarget, 'Schedule changes')!.click();
+		await flush(120);
+		const scheduleDialog = dialog('Schedule changes');
+		assert.ok(scheduleDialog, 'the initial schedule dialog is open');
+		button(scheduleDialog, 'Schedule changes')!.click();
+		await flush(160);
+
+		const alert = scheduleDialog.querySelector('[role="alert"]');
+		assert.ok(alert, 'the dialog owns the refusal message');
+		assert.match(alert.textContent ?? '', /changed since it was reviewed/);
+		assert.deepEqual(
+			toasts.filter((entry) => entry.startsWith('error:')),
+			[],
+			'the initial schedule failure is not also toasted'
+		);
+	} finally {
+		unmount(barUi);
+		configUi.$destroy();
+		configTarget.remove();
+		barTarget.remove();
+	}
+});
+
+test('scheduling re-reads the batch and refuses when one appeared before submit', async () => {
+	let current: FakeBatch = closedBatch();
+	const stageRequests: Array<Record<string, unknown>> = [];
+	const configClient = {
+		getServerConfig: async () => ({ categories: config('live') }),
+		getUpdateBatch: async () => ({ ...current, items: [...(current.items ?? [])] }),
+		updateServerConfig: async (request: Record<string, unknown>) => {
+			stageRequests.push(request);
+			return { categories: config('live') };
+		},
+		discardUpdateBatch: async () => ({})
+	};
+	(rpcClient as unknown as { config: typeof configClient }).config = configClient;
+
+	const configTarget = document.createElement('div');
+	const barTarget = document.createElement('div');
+	document.body.append(configTarget, barTarget);
+	const configUi = createClassComponent({
+		component: ServerConfiguration as never,
+		target: configTarget,
+		props: { server }
+	});
+	const barUi = mount(CarbonFloatingActionBar as never, {
+		target: barTarget,
+		props: { serverId: server.id }
+	});
+
+	try {
+		await flush();
+		editMotd(configTarget, 'race the batch');
+		await flush(20);
+		button(barTarget, 'Schedule changes')!.click();
+		await flush(120);
+		const scheduleDialog = dialog('Schedule changes');
+		assert.ok(scheduleDialog, 'the schedule dialog is open');
+
+		// A different surface opens a batch after this dialog was offered.
+		current = {
+			open: true,
+			batchId: 'batch-B',
+			window: ConfigApplyWindow.NEXT_RESTART,
+			applyAtUnix: 0n,
+			idleMinutes: 0,
+			revision: 0n,
+			items: [{ id: 'item-B', kind: 'config', action: 'update', summary: 'config: motd (B)' }]
+		};
+		button(scheduleDialog, 'Schedule changes')!.click();
+		await flush(160);
+
+		assert.equal(stageRequests.length, 0, 'the bar refuses before staging into the new batch');
+		const alert = scheduleDialog.querySelector('[role="alert"]');
+		assert.ok(alert, 'the dialog shows why scheduling was refused');
+		assert.match(alert.textContent ?? '', /already open/i);
+	} finally {
+		unmount(barUi);
+		configUi.$destroy();
+		configTarget.remove();
+		barTarget.remove();
 	}
 });

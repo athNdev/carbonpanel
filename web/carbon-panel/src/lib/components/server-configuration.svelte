@@ -11,7 +11,7 @@ one at https://mozilla.org/MPL/2.0/.
 <script lang="ts">
 	import { onMount, tick, untrack } from 'svelte';
 	import { SvelteMap, SvelteSet, SvelteURL } from 'svelte/reactivity';
-	import { rpcClient } from '$lib/api/rpc-client';
+	import { rpcClient, silentCallOptions } from '$lib/api/rpc-client';
 	import { Input } from '$lib/components/ui/input';
 	import { Label } from '$lib/components/ui/label';
 	import { Switch } from '$lib/components/ui/switch';
@@ -319,6 +319,8 @@ one at https://mozilla.org/MPL/2.0/.
 		stage: boolean;
 		window?: ScheduleWindowDraft;
 		expectedRevision?: number;
+		expectedBatchId?: string;
+		silent?: boolean;
 	}): Promise<boolean> {
 		if (!hasChanges) throw new ConfigurationSaveError('No changes to save');
 		const stageUpdate = !!server && options.stage;
@@ -344,20 +346,26 @@ one at https://mozilla.org/MPL/2.0/.
 
 		const savedServerId = server.id;
 		const sent = { ...updates };
-		const response = await rpcClient.config.updateServerConfig({
-			serverId: savedServerId,
-			updates,
-			stage: stageUpdate,
-			window:
-				stageUpdate && options.window ? windowValue(options.window) : ConfigApplyWindow.UNSPECIFIED,
-			applyAtUnix:
-				stageUpdate && options.window?.choice === 'at_time'
-					? BigInt(options.window.applyAtUnix)
-					: 0n,
-			idleMinutes:
-				stageUpdate && options.window?.choice === 'idle' ? options.window.idleMinutes : 0,
-			expectedBatchRevision: stageUpdate ? BigInt(options.expectedRevision ?? 0) : 0n
-		});
+		const response = await rpcClient.config.updateServerConfig(
+			{
+				serverId: savedServerId,
+				updates,
+				stage: stageUpdate,
+				window:
+					stageUpdate && options.window
+						? windowValue(options.window)
+						: ConfigApplyWindow.UNSPECIFIED,
+				applyAtUnix:
+					stageUpdate && options.window?.choice === 'at_time'
+						? BigInt(options.window.applyAtUnix)
+						: 0n,
+				idleMinutes:
+					stageUpdate && options.window?.choice === 'idle' ? options.window.idleMinutes : 0,
+				expectedBatchId: stageUpdate ? (options.expectedBatchId ?? '') : '',
+				expectedBatchRevision: stageUpdate ? BigInt(options.expectedRevision ?? 0) : 0n
+			},
+			options.silent ? silentCallOptions : undefined
+		);
 		// The operator may have moved to another server while the request
 		// ran: its response and baseline belong to the server that sent it.
 		if (server?.id !== savedServerId) return false;
@@ -395,6 +403,8 @@ one at https://mozilla.org/MPL/2.0/.
 			stage: boolean;
 			window?: ScheduleWindowDraft;
 			expectedRevision?: number;
+			expectedBatchId?: string;
+			silent?: boolean;
 			announce?: boolean;
 		},
 		rethrow: boolean
@@ -477,8 +487,18 @@ one at https://mozilla.org/MPL/2.0/.
 			undo: handleReset,
 			saving: () => isSaving,
 			scheduleReady: () => hasChanges && !isSaving,
-			schedule: (window, expectedRevision) =>
-				runPersist({ stage: true, window, expectedRevision, announce: false }, true)
+			schedule: (window, expectedRevision, expectedBatchId, options) =>
+				runPersist(
+					{
+						stage: true,
+						window,
+						expectedRevision,
+						expectedBatchId,
+						silent: options?.silent,
+						announce: false
+					},
+					true
+				)
 		});
 		return () => dirtySections.unregister('configuration');
 	});

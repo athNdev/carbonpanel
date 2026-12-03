@@ -36,10 +36,16 @@ export interface DirtySectionEntry {
 	/**
 	 * Optional: stage this section's current edits on an apply window without
 	 * applying them. Only sections whose writes the batch can carry (currently
-	 * Server Configuration) register it. expectedRevision is the open batch the
-	 * caller reviewed; a stale one is refused instead of retargeting the batch.
+	 * Server Configuration) register it. expectedBatchId and expectedRevision are
+	 * the open batch the caller reviewed; a stale one is refused instead of
+	 * retargeting the batch. silent keeps a dialog-owned failure inline.
 	 */
-	readonly schedule?: (window: ScheduleWindowDraft, expectedRevision?: number) => Promise<void>;
+	readonly schedule?: (
+		window: ScheduleWindowDraft,
+		expectedRevision?: number,
+		expectedBatchId?: string,
+		options?: { silent?: boolean }
+	) => Promise<void>;
 	/** False when the section has no eligible edits to add to a batch. */
 	readonly scheduleReady?: () => boolean;
 }

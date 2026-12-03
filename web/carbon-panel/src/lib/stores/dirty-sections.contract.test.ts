@@ -174,9 +174,14 @@ test('settings and configuration register and keep their existing save semantics
 	);
 	assert.match(
 		configuration,
-		/schedule: \(window, expectedRevision\) =>\s*runPersist\(\{ stage: true, window, expectedRevision, announce: false \}, true\)/,
-		'scheduling stages only this section on the reviewed window and revision'
+		/schedule: \(window, expectedRevision, expectedBatchId, options\) =>\s*runPersist\(/,
+		'scheduling stages only this section on the reviewed batch and window'
 	);
+	assert.match(
+		configuration,
+		/expectedBatchId: stageUpdate \? \(options\.expectedBatchId \?\? ''\)/
+	);
+	assert.match(configuration, /options\.silent \? silentCallOptions : undefined/);
 	assert.match(configuration, /undo: handleReset/, 'Reset maps to the undo affordance');
 	assert.match(configuration, /unregister\('configuration'\)/);
 	assert.match(

@@ -116,11 +116,20 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		const itemId = deleteTarget ?? '';
 		deleteOpen = false;
 		try {
-			await rpcClient.config.discardUpdateBatch({ serverId, itemId });
+			await rpcClient.config.discardUpdateBatch({
+				serverId,
+				itemId,
+				expectedBatchId: batch.batchId,
+				expectedBatchRevision: BigInt(batch.revision)
+			});
 			await refreshScheduledBatch(serverId);
 			toast.success(itemId ? 'Scheduled change deleted' : 'Scheduled batch deleted');
 		} catch (error) {
-			toast.error(errorText(error, 'Failed to delete the scheduled change'));
+			// The interceptor already toasted this refusal; only a local error
+			// without that tag needs its own message.
+			if (!wasRpcErrorToasted(error)) {
+				toast.error(errorText(error, 'Failed to delete the scheduled change'));
+			}
 			console.error(error);
 		} finally {
 			deleteTarget = null;
@@ -132,10 +141,10 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		if (!entry?.schedule || adding) return;
 		adding = true;
 		try {
-			// Join the batch the operator reviewed. A concurrent window edit
-			// bumps the revision and is refused instead of silently retargeting
-			// this add to the changed window.
-			await entry.schedule(currentWindow, batch.revision);
+			// Join the batch the operator reviewed. A concurrent window edit or a
+			// replacement batch is refused instead of silently retargeting this
+			// add to a batch the operator never saw.
+			await entry.schedule(currentWindow, batch.revision, batch.batchId);
 			await refreshScheduledBatch(serverId);
 			toast.success('Unsaved configuration changes added to the scheduled batch');
 		} catch (error) {
@@ -155,7 +164,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 	async function saveSchedule(window: ScheduleWindowDraft) {
 		try {
-			await rescheduleScheduledBatch(serverId, window, batch.revision);
+			await rescheduleScheduledBatch(serverId, window, batch.batchId, batch.revision);
 			toast.success('Schedule updated');
 		} catch (error) {
 			// A stale revision or a legacy cron row is a refusal, not a silent

@@ -15,6 +15,7 @@
 
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { get } from 'svelte/store';
 	import { fly } from 'svelte/transition';
 	import { cubicOut } from 'svelte/easing';
 	import { CalendarClock, Loader2, Save, Undo2 } from '@lucide/svelte';
@@ -233,13 +234,27 @@
 			throw new Error('Retry the scheduled changes read before scheduling.');
 		}
 		if (pendingBatch) throw new Error('A scheduled batch is already open. Review it in Overview.');
-		const entries = schedulable.filter((entry) => entry.isDirty() && !entry.saving());
-		if (entries.length === 0) throw new Error('No unsaved changes can be scheduled.');
+		if (!serverId) throw new Error('Choose a server before scheduling changes.');
 		try {
+			// The dialog is long-lived: another surface can open a batch while it
+			// is up. Re-read immediately before staging and refuse rather than
+			// joining a batch this operator never reviewed. The backend also
+			// refuses an empty reviewed batch id if one appears after this read.
+			await refreshScheduledBatch(serverId);
+			const reviewed = get(scheduledBatch);
+			if (reviewed.serverId !== serverId || !reviewed.loaded || reviewed.loading) {
+				throw new Error('Wait for the scheduled changes to finish loading.');
+			}
+			if (reviewed.error) {
+				throw new Error('Retry the scheduled changes read before scheduling.');
+			}
+			if (reviewed.open) {
+				throw new Error('A scheduled batch is already open. Review it in Overview.');
+			}
+			const entries = schedulable.filter((entry) => entry.isDirty() && !entry.saving());
+			if (entries.length === 0) throw new Error('No unsaved changes can be scheduled.');
 			for (const entry of entries) {
-				// No batch was open when this dialog was offered, so the reviewed
-				// revision is zero. A concurrent batch bumps it and is refused.
-				await entry.schedule!(window, 0);
+				await entry.schedule!(window, reviewed.revision, reviewed.batchId, { silent: true });
 			}
 			if (serverId) await refreshScheduledBatch(serverId);
 			// Staging makes the sections clean, which removes the bar and the

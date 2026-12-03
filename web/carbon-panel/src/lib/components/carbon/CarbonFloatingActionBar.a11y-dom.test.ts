@@ -80,6 +80,7 @@ const { rpcClient } = await import('$lib/api/rpc-client');
 (rpcClient as unknown as { config: Record<string, unknown> }).config = {
 	getUpdateBatch: async () => ({
 		open: false,
+		batchId: '',
 		window: 0,
 		applyAtUnix: 0n,
 		idleMinutes: 0,

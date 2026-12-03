@@ -100,6 +100,8 @@ test('the floating bar offers scheduling only after a settled, closed batch read
 		bar,
 		/dirtyList\.filter\(\(entry\) => entry\.schedule && entry\.scheduleReady\?\.\(\) !== false\)/
 	);
+	assert.match(bar, /await refreshScheduledBatch\(serverId\)[\s\S]*?if \(reviewed\.open\)/);
+	assert.match(bar, /entry\.schedule!\(window, reviewed\.revision, reviewed\.batchId/);
 });
 
 test('Overview locks its batch actions while a replacement read is in flight', () => {

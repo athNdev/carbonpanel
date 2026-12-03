@@ -10,7 +10,7 @@
  */
 
 import { writable } from 'svelte/store';
-import { rpcClient } from '$lib/api/rpc-client';
+import { rpcClient, silentCallOptions } from '$lib/api/rpc-client';
 import { ConfigApplyWindow } from '$lib/proto/carbonpanel/v1/config_pb';
 import type { ScheduleWindowDraft } from '$lib/features/servers/schedule-window';
 
@@ -26,6 +26,7 @@ export interface ScheduledBatchState {
 	loaded: boolean;
 	loading: boolean;
 	open: boolean;
+	batchId: string;
 	window: 'next_restart' | 'at_time' | 'idle';
 	applyAtUnix: number;
 	idleMinutes: number;
@@ -40,6 +41,7 @@ const emptyState = (serverId = ''): ScheduledBatchState => ({
 	loaded: false,
 	loading: false,
 	open: false,
+	batchId: '',
 	window: 'next_restart',
 	applyAtUnix: 0,
 	idleMinutes: 0,
@@ -93,6 +95,7 @@ export async function loadScheduledBatch(serverId: string): Promise<void> {
 			loaded: true,
 			loading: false,
 			open: batch.open,
+			batchId: batch.batchId ?? '',
 			window: protoWindow(batch.window),
 			applyAtUnix: Number(batch.applyAtUnix ?? 0n),
 			idleMinutes: batch.idleMinutes ?? 0,
@@ -124,25 +127,32 @@ export function refreshScheduledBatch(serverId: string): Promise<void> {
 }
 
 /**
- * Change the apply window of the open batch. The expected revision comes from
- * the read that the operator reviewed; a stale one is refused by the backend
- * instead of silently overwriting a concurrent stage.
+ * Change the apply window of the open batch. The expected batch id and revision
+ * come from the read that the operator reviewed; a stale one is refused by the
+ * backend instead of silently overwriting or retargeting a replacement batch.
  */
 export async function rescheduleScheduledBatch(
 	serverId: string,
 	draft: ScheduleWindowDraft,
+	expectedBatchId: string,
 	expectedRevision: number
 ): Promise<void> {
 	try {
-		await rpcClient.config.updateServerConfig({
-			serverId,
-			updates: {},
-			updateBatchWindow: true,
-			window: protoWindowFor(draft),
-			applyAtUnix: draft.choice === 'at_time' ? BigInt(draft.applyAtUnix) : 0n,
-			idleMinutes: draft.choice === 'idle' ? draft.idleMinutes : 0,
-			expectedBatchRevision: BigInt(expectedRevision || 0)
-		});
+		await rpcClient.config.updateServerConfig(
+			{
+				serverId,
+				updates: {},
+				updateBatchWindow: true,
+				window: protoWindowFor(draft),
+				applyAtUnix: draft.choice === 'at_time' ? BigInt(draft.applyAtUnix) : 0n,
+				idleMinutes: draft.choice === 'idle' ? draft.idleMinutes : 0,
+				expectedBatchId,
+				expectedBatchRevision: BigInt(expectedRevision || 0)
+			},
+			// The edit dialog shows the refusal inline; a silent RPC would
+			// otherwise duplicate the same message as a toast.
+			silentCallOptions
+		);
 	} finally {
 		// A refusal must leave the authoritative window on screen too.
 		await refreshScheduledBatch(serverId).catch(() => {});
