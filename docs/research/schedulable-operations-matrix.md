@@ -84,7 +84,9 @@ writable control listed on those tabs.
    immediate-only even where they are journaled and compensatable.
 4. **World bind offers an `idle` window that the backend accepts but never
    defers.** `next_restart` also does not wait: it refuses while the server is
-   running and asks the operator to stop first. Only `now` has real behavior.
+   running and asks the operator to stop first. Only `now` performs a bind;
+   `next_restart` is refused while the server is running and `idle` is accepted
+   but not deferred.
 5. **Legacy cron staged-config rows are dead on main.** The scheduler tick no
    longer merges them; `ListDueScheduledStagedChanges` has no production caller.
    They can still be staged, and can block a batch's window.
