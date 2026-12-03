@@ -24,9 +24,8 @@ every class.
 `ValidateURLForEgress` and `NewSafeHTTPClientForEgress` apply the same policy to
 the initial request (via a policy `RoundTripper`), dial time and every redirect;
 provider and webhook callers also validate before building a request.
-The shared dial helper tries resolved addresses IPv4-first, so an unreachable
-address family cannot hide a working one; `ControlContext` still runs for every
-attempt. Direct provider and Docker manifest clients keep `HTTP_PROXY` support.
+The shared dial helper tries resolved addresses IPv4-first so an unreachable family cannot hide a working one;
+`ControlContext` still runs for every attempt, and direct provider and Docker manifest clients keep `HTTP_PROXY` support.
 `RedactURL` strips credentials and sensitive query values before diagnostics.
 
 Proxy-only deployments opt in with `NewSafeHTTPClientForEgressViaProxy`. Only
@@ -49,7 +48,8 @@ loader metadata and datapack downloads remain a documented follow-up.
 The `DISCO_ALLOW_LOOPBACK_TEST` escape hatch is honoured only inside a Go test
 binary (`testing.Testing()`) with the variable set to `1`; production builds
 cannot enable loopback. Controller-local remote-archive saves stage the file
-`0600` in a private `0700` directory and publish atomically after a full copy.
+`0600` inside a private `0700` directory and apply final mode and owner only at
+atomic publish, so a failed copy never truncates the previous target.
 
 # Alternatives
 

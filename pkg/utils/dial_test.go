@@ -12,6 +12,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -41,16 +43,13 @@ func (d *recordingDialer) DialContext(_ context.Context, _, address string) (net
 	return d.connect(address)
 }
 
-// TestFamilyFallbackDialerUsesWorkingIPv4WhenIPv6IsUnreachable is the OSS-501
-// regression: the resolver lists an unreachable IPv6 address, but the helper
-// still reaches the working IPv4 address instead of handing the hostname to a
-// dialer that may pick the broken family.
-func TestFamilyFallbackDialerUsesWorkingIPv4WhenIPv6IsUnreachable(t *testing.T) {
-	var errUnreachable = errors.New("connect: network is unreachable")
-	dialer := &recordingDialer{connect: func(address string) (net.Conn, error) {
-		if strings.HasPrefix(address, "[") {
-			return nil, errUnreachable
-		}
+// TestFamilyFallbackDialerPrefersIPv4WhenResolverListsIPv6First is the OSS-501
+// selection regression: even when the resolver lists a candidate from the
+// unreachable family first, the helper selects the working IPv4 address without
+// attempting the IPv6 one. It asserts family preference, not fallback; the next
+// test covers fallback after a failed attempt.
+func TestFamilyFallbackDialerPrefersIPv4WhenResolverListsIPv6First(t *testing.T) {
+	dialer := &recordingDialer{connect: func(string) (net.Conn, error) {
 		client, server := net.Pipe()
 		t.Cleanup(func() {
 			_ = client.Close()
@@ -69,12 +68,82 @@ func TestFamilyFallbackDialerUsesWorkingIPv4WhenIPv6IsUnreachable(t *testing.T) 
 
 	conn, err := fallback.DialContext(context.Background(), "tcp", "api.modrinth.com:443")
 	if err != nil {
-		t.Fatalf("working IPv4 was not reached: %v", err)
+		t.Fatalf("working IPv4 was not selected: %v", err)
 	}
 	_ = conn.Close()
 
 	if len(dialer.attempts) != 1 || dialer.attempts[0] != "104.16.132.229:443" {
 		t.Fatalf("dial attempts = %v, want only the IPv4 address", dialer.attempts)
+	}
+}
+
+// TestOrderDialAddressesFiltersNetworkFamily proves tcp4 and tcp6 constrain the
+// candidate list while tcp orders IPv4 first and preserves resolver order
+// within each family.
+func TestOrderDialAddressesFiltersNetworkFamily(t *testing.T) {
+	addrs := []net.IPAddr{
+		{IP: net.ParseIP("2001:db8::5")},
+		{IP: net.ParseIP("192.0.2.1")},
+		{IP: net.ParseIP("2001:db8::6")},
+		{IP: net.ParseIP("192.0.2.2")},
+	}
+	tests := []struct {
+		network string
+		want    []string
+	}{
+		{"tcp", []string{"192.0.2.1", "192.0.2.2", "2001:db8::5", "2001:db8::6"}},
+		{"tcp4", []string{"192.0.2.1", "192.0.2.2"}},
+		{"tcp6", []string{"2001:db8::5", "2001:db8::6"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.network, func(t *testing.T) {
+			got := orderDialAddresses(addrs, tt.network)
+			if len(got) != len(tt.want) {
+				t.Fatalf("orderDialAddresses(%q) = %v, want %v", tt.network, got, tt.want)
+			}
+			for i := range tt.want {
+				if got[i].IP.String() != tt.want[i] {
+					t.Fatalf("orderDialAddresses(%q) = %v, want %v", tt.network, got, tt.want)
+				}
+			}
+		})
+	}
+}
+
+// TestFamilyFallbackDialerReportsEmptyCandidates proves an empty resolution, or
+// one with no address for the requested family, fails without attempting a
+// dial instead of silently handing the hostname to the dialer.
+func TestFamilyFallbackDialerReportsEmptyCandidates(t *testing.T) {
+	tests := []struct {
+		name    string
+		network string
+		addrs   []net.IPAddr
+	}{
+		{"empty", "tcp", nil},
+		{"tcp4 with only ipv6", "tcp4", []net.IPAddr{{IP: net.ParseIP("2001:db8::5")}}},
+		{"tcp6 with only ipv4", "tcp6", []net.IPAddr{{IP: net.ParseIP("192.0.2.1")}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dialer := &recordingDialer{connect: func(string) (net.Conn, error) {
+				return nil, errors.New("unexpected dial")
+			}}
+			fallback := &FamilyFallbackDialer{
+				Resolver: staticResolver{addrs: tt.addrs},
+				Dialer:   dialer,
+			}
+
+			_, err := fallback.DialContext(context.Background(), tt.network, "provider.example:443")
+			if err == nil {
+				t.Fatal("empty candidate list returned no error")
+			}
+			if !strings.Contains(err.Error(), "no address matches network "+tt.network) {
+				t.Fatalf("error = %q, want a no-address match for %s", err, tt.network)
+			}
+			if len(dialer.attempts) != 0 {
+				t.Fatalf("dial attempts = %v, want none", dialer.attempts)
+			}
+		})
 	}
 }
 
@@ -191,10 +260,36 @@ func TestFamilyFallbackDialerKeepsPolicyForEveryAttempt(t *testing.T) {
 	}
 }
 
+const familyFallbackProxyChildEnv = "CARBONPANEL_TEST_FAMILY_FALLBACK_PROXY_CHILD"
+
 // TestFamilyFallbackTransportKeepsEnvironmentProxy proves the direct provider
-// and Docker manifest clients still honour HTTP_PROXY. ProxyFromEnvironment is
-// deliberately used here, mirroring the production constructor.
+// and Docker manifest clients still honour HTTP_PROXY. http.ProxyFromEnvironment
+// snapshots the process environment once, so t.Setenv cannot re-arm it for a
+// second run in the same process. Re-execute the assertion in a fresh
+// subprocess instead, which keeps it repeatable under -count and still checks
+// that the environment-selected proxy receives exactly one request carrying
+// the absolute URL.
 func TestFamilyFallbackTransportKeepsEnvironmentProxy(t *testing.T) {
+	if os.Getenv(familyFallbackProxyChildEnv) == "1" {
+		assertFamilyFallbackTransportUsesEnvironmentProxy(t)
+		return
+	}
+
+	cmd := exec.Command(os.Args[0],
+		"-test.run=^TestFamilyFallbackTransportKeepsEnvironmentProxy$",
+		"-test.count=1",
+	)
+	cmd.Env = append(environWithout(os.Environ(), familyFallbackProxyChildEnv),
+		familyFallbackProxyChildEnv+"=1")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("environment-proxy subprocess failed: %v\n%s", err, out)
+	}
+}
+
+func assertFamilyFallbackTransportUsesEnvironmentProxy(t *testing.T) {
+	t.Helper()
+
 	var hits atomic.Int32
 	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		hits.Add(1)
@@ -225,4 +320,15 @@ func TestFamilyFallbackTransportKeepsEnvironmentProxy(t *testing.T) {
 	if string(body) != "proxied:http://provider.invalid/images.json" {
 		t.Fatalf("body = %q, want the proxied absolute URL", body)
 	}
+}
+
+func environWithout(env []string, key string) []string {
+	prefix := key + "="
+	filtered := make([]string, 0, len(env))
+	for _, entry := range env {
+		if !strings.HasPrefix(entry, prefix) {
+			filtered = append(filtered, entry)
+		}
+	}
+	return filtered
 }
