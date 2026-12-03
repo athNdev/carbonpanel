@@ -37,7 +37,15 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		type ScheduleWindowDraft
 	} from '$lib/features/servers/schedule-window';
 
-	let { serverId }: { serverId: string } = $props();
+	interface Props {
+		serverId: string;
+		/** Optional stable element; defaults to this section's own anchor. */
+		restoreFocusTo?: HTMLElement | null;
+	}
+
+	let { serverId, restoreFocusTo = null }: Props = $props();
+	let focusAnchor = $state<HTMLElement | null>(null);
+	let focusTarget = $derived(restoreFocusTo ?? focusAnchor);
 
 	const kindLabels: Record<string, string> = {
 		config: 'Configuration',
@@ -58,6 +66,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 	let batch = $derived($scheduledBatch);
 	let active = $derived(batch.serverId === serverId && batch.open);
+	let batchError = $derived(batch.serverId === serverId && batch.loaded && !!batch.error);
 	let legacyCron = $derived(active && batch.legacyCron);
 	let items = $derived(active ? batch.items : []);
 	let currentWindow = $derived(
@@ -119,13 +128,20 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		if (!entry?.schedule || adding) return;
 		adding = true;
 		try {
-			await entry.schedule(currentWindow);
+			// Join the batch the operator reviewed. A concurrent window edit
+			// bumps the revision and is refused instead of silently retargeting
+			// this add to the changed window.
+			await entry.schedule(currentWindow, batch.revision);
 			await refreshScheduledBatch(serverId);
 			toast.success('Unsaved configuration changes added to the scheduled batch');
 		} catch (error) {
+			// Show the authoritative window after a refusal; the stale local
+			// copy must not keep offering the old schedule.
+			await refreshScheduledBatch(serverId).catch(() => {});
 			toast.error(errorText(error, 'Could not add the unsaved configuration changes'));
 		} finally {
 			adding = false;
+			focusTarget?.focus({ preventScroll: true });
 		}
 	}
 
@@ -141,6 +157,27 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		}
 	}
 </script>
+
+<!-- Stable focus target: the section can stay mounted while a confirmed
+     delete closes the batch and removes every trigger button. -->
+<div
+	bind:this={focusAnchor}
+	tabindex="-1"
+	class="sr-only"
+	aria-label="Scheduled changes"
+	data-schedule-focus-anchor="overview"
+></div>
+
+{#if batchError}
+	<CarbonTile class="scheduled-error" data-testid="scheduled-error">
+		<p role="alert" class="scheduled-error-copy">
+			Could not read the scheduled changes. {batch.error}
+		</p>
+		<CarbonButton kind="secondary" size="sm" onclick={() => void loadScheduledBatch(serverId)}>
+			Retry
+		</CarbonButton>
+	</CarbonTile>
+{/if}
 
 {#if active}
 	<CarbonTile class="scheduled-changes" data-testid="scheduled-changes">
@@ -254,6 +291,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			: 'Every staged change in this batch is deleted and will never apply. The live server, files, and configuration are not touched.'}
 		confirmLabel={deleteTarget ? 'Delete change' : 'Delete batch'}
 		danger
+		restoreFocusTo={focusTarget}
 		onconfirm={confirmDelete}
 		onclose={() => (deleteTarget = null)}
 	/>
@@ -263,6 +301,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		mode="edit"
 		itemCount={items.length}
 		initial={currentWindow}
+		restoreFocusTo={focusTarget}
 		onsubmit={saveSchedule}
 	/>
 {/if}
@@ -348,6 +387,22 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		justify-content: space-between;
 		gap: 8px;
 		padding: 12px 16px;
+	}
+	:global(.scheduled-error) {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 10px;
+		padding: 14px 16px;
+		border-left: 2px solid var(--destructive);
+	}
+	.scheduled-error-copy {
+		margin: 0;
+		min-width: 0;
+		overflow-wrap: anywhere;
+		font-size: 0.8125rem;
+		color: var(--destructive-text);
 	}
 	@media (max-width: 30rem) {
 		.window-line :global(button) {

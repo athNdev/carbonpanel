@@ -35,7 +35,9 @@ export function draftFromStoredWindow(
 export function scheduleWindowLabel(draft: ScheduleWindowDraft): string {
 	switch (draft.choice) {
 		case 'at_time':
-			return `At ${new Date(draft.applyAtUnix * 1000).toLocaleString()}`;
+			return draft.applyAtUnix
+				? `At ${new Date(draft.applyAtUnix * 1000).toLocaleString()}`
+				: 'Choose a time';
 		case 'idle':
 			return `After ${draft.idleMinutes} idle ${draft.idleMinutes === 1 ? 'minute' : 'minutes'}`;
 		default:

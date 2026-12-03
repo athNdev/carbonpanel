@@ -25,6 +25,8 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		itemCount?: number;
 		/** Initial choice when editing an open batch. */
 		initial?: ScheduleWindowDraft;
+		/** Stable element to regain focus after success or cancel. */
+		restoreFocusTo?: HTMLElement | null;
 		onsubmit: (window: ScheduleWindowDraft) => Promise<void>;
 		onclose?: () => void;
 	}
@@ -34,6 +36,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		mode = 'schedule',
 		itemCount = 0,
 		initial,
+		restoreFocusTo = null,
 		onsubmit,
 		onclose
 	}: Props = $props();
@@ -114,6 +117,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		? `Change when the ${itemCount === 1 ? 'staged change' : `${itemCount} staged changes`} apply. The changes stay staged.`
 		: 'Choose when the unsaved configuration changes apply. Nothing is written to the live server yet.'}
 	size="lg"
+	{restoreFocusTo}
 	onclose={close}
 >
 	<div class="schedule-dialog">

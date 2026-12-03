@@ -174,8 +174,8 @@ test('settings and configuration register and keep their existing save semantics
 	);
 	assert.match(
 		configuration,
-		/schedule: \(window\) => runPersist\(\{ stage: true, window, announce: false \}, true\)/,
-		'scheduling stages only this section on the chosen window'
+		/schedule: \(window, expectedRevision\) =>\s*runPersist\(\{ stage: true, window, expectedRevision, announce: false \}, true\)/,
+		'scheduling stages only this section on the reviewed window and revision'
 	);
 	assert.match(configuration, /undo: handleReset/, 'Reset maps to the undo affordance');
 	assert.match(configuration, /unregister\('configuration'\)/);

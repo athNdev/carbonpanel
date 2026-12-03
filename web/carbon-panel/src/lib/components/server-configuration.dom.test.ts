@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
-// Real-DOM coverage for the configuration screen after the staged-batch
-// controls moved into the floating bar dialog and Overview. The screen still
-// owns the form, immediate apply, and the single schedule dialog it opens.
+// Real-DOM coverage for the configuration screen after scheduling moved into
+// the floating bar dialog and Overview. The screen owns the form and immediate
+// apply; it has no scheduling entry point of its own.
 import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 // @ts-expect-error -- Bun supplies this test-only module; the app tsconfig omits Bun types.
@@ -120,7 +120,7 @@ function button(target: ParentNode, label: string): HTMLButtonElement | undefine
 	) as HTMLButtonElement | undefined;
 }
 
-test('Schedule changes opens the one-decision dialog and stages the chosen window', async () => {
+test('the Configuration form has no separate scheduling entry point', async () => {
 	const requests: Array<Record<string, unknown>> = [];
 	const configClient = {
 		getServerConfig: async () => ({ categories: config('old') }),
@@ -145,50 +145,18 @@ test('Schedule changes opens the one-decision dialog and stages the chosen windo
 		editMotd(target, 'scheduled');
 		await flush(10);
 
-		const schedule = button(target, 'Schedule changes');
-		assert.ok(schedule, 'the section offers Schedule changes');
-		schedule.click();
-		await flush(120);
-
-		const dialog = document.querySelector('[role="dialog"]');
-		assert.ok(dialog, 'the schedule dialog is portaled and labelled');
-		assert.match(dialog.textContent ?? '', /When should these changes apply\?/);
-		assert.match(dialog.textContent ?? '', /Next restart/);
-		assert.match(dialog.textContent ?? '', /When empty/);
-		assert.match(dialog.textContent ?? '', /Pick a time/);
-
-		const time = dialog.querySelector('input[type="radio"][value="at_time"]') as HTMLInputElement;
-		assert.ok(time, 'the timestamp window is a real option');
-		time.click();
-		await flush(20);
-
-		const applyAt = dialog.querySelector('input[type="datetime-local"]') as HTMLInputElement;
-		assert.ok(applyAt, 'the timestamp picker follows the chosen window');
-		const local = new Date();
-		local.setSeconds(0, 0);
-		local.setMinutes(local.getMinutes() + 30);
-		const pad = (n: number) => String(n).padStart(2, '0');
-		applyAt.value = `${local.getFullYear()}-${pad(local.getMonth() + 1)}-${pad(local.getDate())}T${pad(local.getHours())}:${pad(local.getMinutes())}`;
-		applyAt.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true }));
-		await flush(20);
-		const expectedUnix = Math.floor(local.getTime() / 1000);
-
-		const submit = button(dialog, 'Schedule changes');
-		assert.ok(submit, 'the dialog has one commit action');
-		submit.click();
-		await flush(120);
-
-		assert.equal(requests.length, 1, 'one schedule request is sent');
-		assert.equal(requests[0].serverId, server.id);
-		assert.equal(requests[0].stage, true);
-		assert.equal(requests[0].window, ConfigApplyWindow.AT_TIME);
-		assert.equal(Number(requests[0].applyAtUnix), expectedUnix);
-		assert.equal(requests[0].idleMinutes, 0);
+		assert.equal(
+			button(target, 'Schedule changes'),
+			undefined,
+			'scheduling lives only in the Unsaved changes dialog'
+		);
 		assert.equal(
 			document.querySelector('[role="dialog"]'),
 			null,
-			'the dialog closes after the schedule succeeds'
+			'the form no longer opens its own schedule dialog'
 		);
+		assert.ok(button(target, 'Apply now'), 'immediate apply remains on the form');
+		assert.equal(requests.length, 0, 'no request is sent just by editing');
 	} finally {
 		ui.$destroy();
 		target.remove();

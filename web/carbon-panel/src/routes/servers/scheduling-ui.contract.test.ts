@@ -53,11 +53,15 @@ test('narrow layouts stack the dialog and Overview without horizontal overflow',
 	assert.match(overview, /overflow-wrap: anywhere/);
 });
 
-test('configuration has no inline staged batch, and Overview owns review actions', () => {
+test('configuration has no inline staged batch or scheduling entry, and Overview owns review actions', () => {
 	assert.doesNotMatch(configuration, /<UpdateBatch/);
 	assert.doesNotMatch(configuration, /Apply window/);
 	assert.doesNotMatch(configuration, /Staged changes/);
-	assert.match(configuration, /<ScheduleChangesDialog/);
+	assert.doesNotMatch(
+		configuration,
+		/<ScheduleChangesDialog|Schedule changes/,
+		'scheduling lives only in the Unsaved changes dialog'
+	);
 	assert.match(route, /<ScheduledChanges serverId=\{server\.id\} \/>/);
 	assert.match(overview, /Edit schedule/);
 	assert.match(overview, /Add unsaved changes/);
@@ -68,13 +72,23 @@ test('configuration has no inline staged batch, and Overview owns review actions
 	assert.match(overview, /legacyCron/);
 });
 
-test('the floating bar offers scheduling only while no batch is pending', () => {
-	assert.match(bar, /!pendingBatch && schedulable\.length > 0/);
+test('the floating bar offers scheduling only after a settled, closed batch read', () => {
+	assert.match(
+		bar,
+		/const batchLoaded = \$derived\(batch\.serverId === serverId && batch\.loaded\)/
+	);
+	assert.match(bar, /const batchError = \$derived\(batchLoaded && !!batch\.error\)/);
+	assert.match(bar, /batchLoaded && !batchError && !pendingBatch && schedulable\.length > 0/);
 	assert.match(bar, /Schedule changes/);
+	assert.match(bar, /Could not read scheduled changes/);
+	assert.match(bar, /Retry/);
 	assert.match(bar, /pendingBatch[\s\S]*?'Discard all'[\s\S]*?: 'Discard'/);
 	assert.match(bar, /'Apply all now'/);
 	assert.match(bar, /\?\s*'Undo all'/);
-	assert.match(bar, /<ScheduleChangesDialog bind:open=\{scheduleOpen\} onsubmit=\{scheduleAll\}/);
+	assert.match(
+		bar,
+		/<ScheduleChangesDialog[\s\S]*?bind:open=\{scheduleOpen\}[\s\S]*?restoreFocusTo=\{focusTarget\}[\s\S]*?onsubmit=\{scheduleAll\}/
+	);
 	assert.match(
 		bar,
 		/dirtyList\.filter\(\(entry\) => entry\.schedule && entry\.scheduleReady\?\.\(\) !== false\)/

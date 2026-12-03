@@ -17,16 +17,7 @@ one at https://mozilla.org/MPL/2.0/.
 	import { Switch } from '$lib/components/ui/switch';
 
 	import { toast } from 'svelte-sonner';
-	import {
-		Save,
-		RefreshCw,
-		Loader2,
-		Link,
-		Send,
-		ChevronRight,
-		Wand2,
-		CalendarClock
-	} from '@lucide/svelte';
+	import { Save, RefreshCw, Loader2, Link, Send, ChevronRight, Wand2 } from '@lucide/svelte';
 	import { copyToClipboard } from '$lib/utils/clipboard';
 	import { dirtySections } from '$lib/stores/dirty-sections.svelte';
 	import {
@@ -34,7 +25,6 @@ one at https://mozilla.org/MPL/2.0/.
 		refreshScheduledBatch,
 		scheduledBatch
 	} from '$lib/stores/scheduled-batch';
-	import ScheduleChangesDialog from '$lib/components/ScheduleChangesDialog.svelte';
 	import { rebaselineConfigAfterSave } from '$lib/components/server-configuration-save';
 	import { CarbonButton, CarbonSearch, CarbonSelect, CarbonSpinner } from '$lib/components/carbon';
 	import ServerTabPanel from '$lib/components/server-ui/ServerTabPanel.svelte';
@@ -60,7 +50,6 @@ one at https://mozilla.org/MPL/2.0/.
 	let loading = $state(false);
 	let saving = $state(false);
 	let syncing = $state(false);
-	let scheduleOpen = $state(false);
 	let categories = $state<ConfigCategory[]>([]);
 	let activeCategory = $state('all');
 	let search = $state('');
@@ -329,6 +318,7 @@ one at https://mozilla.org/MPL/2.0/.
 	async function persistChanges(options: {
 		stage: boolean;
 		window?: ScheduleWindowDraft;
+		expectedRevision?: number;
 	}): Promise<void> {
 		if (!hasChanges) throw new ConfigurationSaveError('No changes to save');
 		const stageUpdate = !!server && options.stage;
@@ -364,7 +354,9 @@ one at https://mozilla.org/MPL/2.0/.
 				stageUpdate && options.window?.choice === 'at_time'
 					? BigInt(options.window.applyAtUnix)
 					: 0n,
-			idleMinutes: stageUpdate && options.window?.choice === 'idle' ? options.window.idleMinutes : 0
+			idleMinutes:
+				stageUpdate && options.window?.choice === 'idle' ? options.window.idleMinutes : 0,
+			expectedBatchRevision: stageUpdate ? BigInt(options.expectedRevision ?? 0) : 0n
 		});
 		// The operator may have moved to another server while the request
 		// ran: its response and baseline belong to the server that sent it.
@@ -398,7 +390,12 @@ one at https://mozilla.org/MPL/2.0/.
 	 * (the dialog or the bar) owns the success message.
 	 */
 	async function runPersist(
-		options: { stage: boolean; window?: ScheduleWindowDraft; announce?: boolean },
+		options: {
+			stage: boolean;
+			window?: ScheduleWindowDraft;
+			expectedRevision?: number;
+			announce?: boolean;
+		},
 		rethrow: boolean
 	): Promise<void> {
 		saving = true;
@@ -435,11 +432,6 @@ one at https://mozilla.org/MPL/2.0/.
 			return;
 		}
 		await runPersist({ stage: false }, false);
-	}
-
-	async function submitSchedule(window: ScheduleWindowDraft) {
-		await runPersist({ stage: true, window, announce: false }, true);
-		toast.success('Configuration scheduled');
 	}
 
 	async function handleSyncToAllServers(opsAndWhitelistOnly: boolean) {
@@ -483,7 +475,8 @@ one at https://mozilla.org/MPL/2.0/.
 			undo: handleReset,
 			saving: () => isSaving,
 			scheduleReady: () => hasChanges && !isSaving,
-			schedule: (window) => runPersist({ stage: true, window, announce: false }, true)
+			schedule: (window, expectedRevision) =>
+				runPersist({ stage: true, window, expectedRevision, announce: false }, true)
 		});
 		return () => dirtySections.unregister('configuration');
 	});
@@ -664,19 +657,6 @@ one at https://mozilla.org/MPL/2.0/.
 			>
 				<span>Apply now</span>
 			</CarbonButton>
-			{#if !pendingBatch}
-				<CarbonButton
-					kind="primary"
-					size="sm"
-					class="gap-1.5"
-					onclick={() => (scheduleOpen = true)}
-					disabled={loading || isSaving || !hasChanges}
-					title="Stage these changes and choose when they apply"
-				>
-					<CalendarClock class="h-3.5 w-3.5" />
-					<span>Schedule changes</span>
-				</CarbonButton>
-			{/if}
 		{:else}
 			<CarbonButton
 				kind="primary"
@@ -885,10 +865,6 @@ one at https://mozilla.org/MPL/2.0/.
 		{/if}
 	</div>
 </ServerTabPanel>
-
-{#if server}
-	<ScheduleChangesDialog bind:open={scheduleOpen} onsubmit={submitSchedule} />
-{/if}
 
 <style>
 	.config-toolbar {

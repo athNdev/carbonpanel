@@ -34,9 +34,11 @@
 		serverId?: string;
 		/** Deep-link a dirty section chip to its server-view tab. */
 		onSelectSection?: (id: string) => void;
+		/** Optional stable element; defaults to this bar's own anchor. */
+		restoreFocusTo?: HTMLElement | null;
 	}
 
-	let { serverId, onSelectSection }: Props = $props();
+	let { serverId, onSelectSection, restoreFocusTo = null }: Props = $props();
 
 	/** Two carbon-shake cycles at --motion-slow (300ms each). */
 	const shakeMs = 600;
@@ -46,6 +48,8 @@
 	let shaking = $state(false);
 	let announcement = $state('');
 	let barHost = $state<HTMLDivElement | null>(null);
+	let focusAnchor = $state<HTMLElement | null>(null);
+	let focusTarget = $derived(restoreFocusTo ?? focusAnchor);
 
 	// Reading isDirty()/saving() inside a $derived tracks each section's own
 	// Svelte 5 state through the registered closure, so the bar follows edits
@@ -55,6 +59,8 @@
 	/** A section whose save request is in flight must not be double-submitted or undone. */
 	const anySaving = $derived(dirtyList.some((entry) => entry.saving()));
 	const batch = $derived($scheduledBatch);
+	const batchLoaded = $derived(batch.serverId === serverId && batch.loaded);
+	const batchError = $derived(batchLoaded && !!batch.error);
 	const pendingBatch = $derived(batch.serverId === serverId && batch.open);
 	const schedulable = $derived(
 		dirtyList.filter((entry) => entry.schedule && entry.scheduleReady?.() !== false)
@@ -201,9 +207,14 @@
 		if (entries.length === 0) throw new Error('No unsaved changes can be scheduled.');
 		try {
 			for (const entry of entries) {
-				await entry.schedule!(window);
+				// No batch was open when this dialog was offered, so the reviewed
+				// revision is zero. A concurrent batch bumps it and is refused.
+				await entry.schedule!(window, 0);
 			}
 			if (serverId) await refreshScheduledBatch(serverId);
+			// Staging makes the sections clean, which removes the bar and the
+			// dialog trigger. Land focus on the persistent bar anchor instead.
+			focusTarget?.focus({ preventScroll: true });
 			toast.success('Changes scheduled');
 			announcement = 'Changes scheduled. They wait for the chosen window.';
 		} catch (error) {
@@ -212,6 +223,17 @@
 		}
 	}
 </script>
+
+<!-- The bar and its dialog disappear when staging cleans the last dirty section.
+     Keep a stable focus target outside that conditional so success, cancel and
+     delete cannot drop focus to the document body. -->
+<div
+	bind:this={focusAnchor}
+	tabindex="-1"
+	class="sr-only"
+	aria-label="Unsaved changes"
+	data-schedule-focus-anchor="bar"
+></div>
 
 {#if dirtyCount > 0}
 	<div
@@ -252,8 +274,23 @@
 						</button>
 					{/each}
 				</div>
+				{#if batchError}
+					<div
+						role="alert"
+						class="flex min-w-0 flex-wrap items-center gap-2 border-l-2 border-destructive bg-card px-2.5 py-1.5 text-xs text-destructive-text"
+					>
+						<span class="min-w-0 [overflow-wrap:anywhere]"
+							>Could not read scheduled changes. {batch.error}</span
+						>
+						<button
+							type="button"
+							class="focus-ring min-h-8 border border-border bg-background px-2 font-sans text-xs text-foreground hover:bg-accent"
+							onclick={() => serverId && void loadScheduledBatch(serverId)}>Retry</button
+						>
+					</div>
+				{/if}
 				<div class="flex flex-wrap items-center gap-2 sm:ml-auto">
-					{#if !pendingBatch && schedulable.length > 0}
+					{#if batchLoaded && !batchError && !pendingBatch && schedulable.length > 0}
 						<button
 							type="button"
 							class="focus-ring inline-flex min-h-10 cursor-pointer items-center gap-1.5 border border-border bg-card px-3 font-sans text-xs text-foreground transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-8"
@@ -315,5 +352,9 @@
 			</div>
 		</div>
 	</div>
-	<ScheduleChangesDialog bind:open={scheduleOpen} onsubmit={scheduleAll} />
+	<ScheduleChangesDialog
+		bind:open={scheduleOpen}
+		restoreFocusTo={focusTarget}
+		onsubmit={scheduleAll}
+	/>
 {/if}
