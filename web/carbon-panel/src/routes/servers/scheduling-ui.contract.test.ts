@@ -77,8 +77,15 @@ test('the floating bar offers scheduling only after a settled, closed batch read
 		bar,
 		/const batchLoaded = \$derived\(batch\.serverId === serverId && batch\.loaded\)/
 	);
+	assert.match(
+		bar,
+		/const batchLoading = \$derived\(batch\.serverId === serverId && batch\.loading\)/
+	);
 	assert.match(bar, /const batchError = \$derived\(batchLoaded && !!batch\.error\)/);
-	assert.match(bar, /batchLoaded && !batchError && !pendingBatch && schedulable\.length > 0/);
+	assert.match(
+		bar,
+		/batchLoaded && !batchLoading && !batchError && !pendingBatch && schedulable\.length > 0/
+	);
 	assert.match(bar, /Schedule changes/);
 	assert.match(bar, /Could not read scheduled changes/);
 	assert.match(bar, /Retry/);
@@ -93,4 +100,22 @@ test('the floating bar offers scheduling only after a settled, closed batch read
 		bar,
 		/dirtyList\.filter\(\(entry\) => entry\.schedule && entry\.scheduleReady\?\.\(\) !== false\)/
 	);
+});
+
+test('Overview locks its batch actions while a replacement read is in flight', () => {
+	assert.match(
+		overview,
+		/let batchLoading = \$derived\(batch\.serverId === serverId && batch\.loading\)/
+	);
+	assert.match(overview, /let batchBusy = \$derived\(batchLoading \|\| batchError\)/);
+	assert.match(overview, /canAddUnsaved[\s\S]*?!batchBusy/);
+	assert.match(
+		overview,
+		/onclick=\{\(\) => \(editOpen = true\)\}[\s\S]{0,80}disabled=\{batchBusy\}/
+	);
+	assert.match(
+		overview,
+		/onclick=\{\(\) => askDelete\(item\.id\)\}[\s\S]{0,80}disabled=\{batchBusy\}/
+	);
+	assert.match(overview, /onclick=\{\(\) => askDelete\(''\)\}[\s\S]{0,80}disabled=\{batchBusy\}/);
 });

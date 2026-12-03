@@ -60,6 +60,7 @@
 	const anySaving = $derived(dirtyList.some((entry) => entry.saving()));
 	const batch = $derived($scheduledBatch);
 	const batchLoaded = $derived(batch.serverId === serverId && batch.loaded);
+	const batchLoading = $derived(batch.serverId === serverId && batch.loading);
 	const batchError = $derived(batchLoaded && !!batch.error);
 	const pendingBatch = $derived(batch.serverId === serverId && batch.open);
 	const schedulable = $derived(
@@ -202,6 +203,14 @@
 	 * batch nor get discarded. The dialog owns refusal messages.
 	 */
 	async function scheduleAll(window: ScheduleWindowDraft) {
+		// A retry clears the visible error before its replacement read settles.
+		// Treat that window as unknown state, not as a closed batch.
+		if (batchLoading || !batchLoaded) {
+			throw new Error('Wait for the scheduled changes to finish loading.');
+		}
+		if (batchError) {
+			throw new Error('Retry the scheduled changes read before scheduling.');
+		}
 		if (pendingBatch) throw new Error('A scheduled batch is already open. Review it in Overview.');
 		const entries = schedulable.filter((entry) => entry.isDirty() && !entry.saving());
 		if (entries.length === 0) throw new Error('No unsaved changes can be scheduled.');
@@ -213,8 +222,9 @@
 			}
 			if (serverId) await refreshScheduledBatch(serverId);
 			// Staging makes the sections clean, which removes the bar and the
-			// dialog trigger. Land focus on the persistent bar anchor instead.
-			focusTarget?.focus({ preventScroll: true });
+			// dialog trigger. Land focus on the persistent visible anchor instead.
+			// No preventScroll: the anchor must be brought on-screen.
+			focusTarget?.focus();
 			toast.success('Changes scheduled');
 			announcement = 'Changes scheduled. They wait for the chosen window.';
 		} catch (error) {
@@ -226,14 +236,14 @@
 
 <!-- The bar and its dialog disappear when staging cleans the last dirty section.
      Keep a stable focus target outside that conditional so success, cancel and
-     delete cannot drop focus to the document body. -->
-<div
+     delete cannot drop focus to the document body. The target is a skip-style
+     control: clipped while idle, but a real on-screen 2px ring when focused. -->
+<span
 	bind:this={focusAnchor}
 	tabindex="-1"
-	class="sr-only"
-	aria-label="Unsaved changes"
-	data-schedule-focus-anchor="bar"
-></div>
+	class="schedule-focus-anchor"
+	data-schedule-focus-anchor="bar">Unsaved changes</span
+>
 
 {#if dirtyCount > 0}
 	<div
@@ -290,7 +300,7 @@
 					</div>
 				{/if}
 				<div class="flex flex-wrap items-center gap-2 sm:ml-auto">
-					{#if batchLoaded && !batchError && !pendingBatch && schedulable.length > 0}
+					{#if batchLoaded && !batchLoading && !batchError && !pendingBatch && schedulable.length > 0}
 						<button
 							type="button"
 							class="focus-ring inline-flex min-h-10 cursor-pointer items-center gap-1.5 border border-border bg-card px-3 font-sans text-xs text-foreground transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-8"
@@ -358,3 +368,38 @@
 		onsubmit={scheduleAll}
 	/>
 {/if}
+
+<style>
+	:global(.schedule-focus-anchor) {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		padding: 0;
+		margin: -1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
+		border: 0;
+	}
+	:global(.schedule-focus-anchor:focus),
+	:global(.schedule-focus-anchor:focus-visible) {
+		position: static;
+		display: inline-flex;
+		align-items: center;
+		width: auto;
+		height: auto;
+		min-width: 1px;
+		min-height: 1.5rem;
+		padding: 0.125rem 0.375rem;
+		margin: 0;
+		overflow: visible;
+		clip-path: none;
+		white-space: nowrap;
+		border: 1px solid var(--border);
+		background: var(--card);
+		color: var(--foreground);
+		font-size: 0.75rem;
+		outline: 2px solid var(--ring, currentColor);
+		outline-offset: 2px;
+	}
+</style>

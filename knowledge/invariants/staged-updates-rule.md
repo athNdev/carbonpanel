@@ -4,7 +4,7 @@ title: "Staged server updates — Rule"
 description: "A server has one open update batch. Staging adds to that batch. It must not"
 status: stable
 owners: [oss-runtime]
-code_refs: [internal/db/staged_config.go, internal/db/staged_content.go, internal/rpc/services/stage_content.go, internal/rpc/services/update_batch.go, internal/staging, internal/scheduler/scheduler.go, web/carbon-panel/src/lib/stores/scheduled-batch.ts, web/carbon-panel/src/lib/components/ScheduleChangesDialog.svelte, web/carbon-panel/src/lib/components/server-ui/ScheduledChanges.svelte]
+code_refs: [internal/db/staged_config.go, internal/db/staged_content.go, internal/rpc/services/stage_content.go, internal/rpc/services/update_batch.go, internal/staging, internal/scheduler/scheduler.go, web/carbon-panel/src/lib/stores/scheduled-batch.ts, web/carbon-panel/src/lib/components/ScheduleChangesDialog.svelte, web/carbon-panel/src/lib/components/carbon/CarbonFloatingActionBar.svelte, web/carbon-panel/src/lib/components/server-ui/ScheduledChanges.svelte]
 verified: { by: agent:opencode, at: 2026-12-04 }
 sources:
   - title: Parent concept
@@ -55,6 +55,6 @@ module config or container-spec change can join the same batch; its live row sta
 window, which recreates the module container when the spec changed and does not start a
 deep-sleeping server. A legacy cron row stays alone; it refuses shared content, config, or timed
 windows and other changes until applied or discarded.
-The UI reads one open batch through a shared store; scheduling lives in the
-unsaved-changes dialog after a settled read (Retry on failure). Overview
-reviews, deletes, edits, and adds reviewed edits; focus keeps a stable anchor.
+The UI reads one open batch through a shared store; scheduling waits for a
+settled read and disables triggers during retry. Overview reviews, deletes,
+edits and adds; focus returns to a visible 2px anchor.

@@ -47,7 +47,7 @@ const { default: CarbonFloatingActionBar } =
 const { default: ScheduledChanges } =
 	await import('$lib/components/server-ui/ScheduledChanges.svelte');
 const { dirtySections } = await import('$lib/stores/dirty-sections.svelte');
-const { resetScheduledBatch } = await import('$lib/stores/scheduled-batch');
+const { loadScheduledBatch, resetScheduledBatch } = await import('$lib/stores/scheduled-batch');
 
 const originalConfigClient = rpcClient.config;
 afterEach(() => {
@@ -118,6 +118,32 @@ function dialog(title: string): HTMLElement | undefined {
 	return Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"]')).find(
 		(candidate) => candidate.querySelector('h3')?.textContent?.trim() === title
 	);
+}
+
+/**
+ * Focus restoration must land on the visible skip-style anchor, not the old
+ * 1x1 sr-only node. Happy DOM has no layout, so bounds are proven through the
+ * focused style (not clipped, min-size, real outline) plus client rects.
+ */
+function assertVisibleFocus(anchor: 'bar' | 'overview') {
+	const active = document.activeElement as HTMLElement | null;
+	assert.ok(active, 'focus lands on a control');
+	assert.equal(active.dataset.scheduleFocusAnchor, anchor);
+	assert.equal(active.tabIndex, -1);
+	assert.match(
+		active.textContent ?? '',
+		anchor === 'bar' ? /Unsaved changes/ : /Scheduled changes/
+	);
+	const style = getComputedStyle(active);
+	assert.notEqual(style.display, 'none', 'the focus target is rendered');
+	assert.notEqual(style.visibility, 'hidden', 'the focus target is not hidden');
+	assert.equal(style.position, 'static', 'the focused target is not clipped to a 1x1 box');
+	assert.notEqual(style.clipPath, 'inset(50%)', 'the focused target is not visually clipped');
+	assert.equal(style.outlineStyle, 'solid', 'the target draws a real focus ring');
+	assert.equal(style.outlineWidth, '2px', 'the focus ring is 2px');
+	assert.ok(parseFloat(style.minHeight) > 1, 'the focused target has a non-zero height');
+	assert.ok(parseFloat(style.minWidth) > 0, 'the focused target has a non-zero width');
+	assert.ok(active.getClientRects().length > 0, 'the focus target has an on-screen box');
 }
 
 function editMotd(target: HTMLElement, value: string) {
@@ -278,18 +304,14 @@ test('schedule the first edit, add a later edit to the same batch, edit and dele
 		assert.ok(firstStage, 'the first edit is staged, not applied');
 		assert.equal(firstStage.window, ConfigApplyWindow.NEXT_RESTART);
 		assert.equal(live, 'live', 'the live config stays untouched');
-		assert.equal(
-			(document.activeElement as HTMLElement | null)?.dataset.scheduleFocusAnchor,
-			'bar',
-			'successful scheduling lands focus on the persistent bar anchor'
-		);
+		assertVisibleFocus('bar');
 
 		// The store now has one open batch. The bar must not offer a second one.
 		assert.equal(button(barTarget, 'Schedule changes'), undefined);
 		assert.ok(button(barTarget, 'Apply now'), 'pending bar offers immediate apply');
 		assert.ok(button(barTarget, 'Discard'), 'pending bar offers discard');
 		assert.ok(
-			(overviewTarget.textContent ?? '').includes('Scheduled changes'),
+			overviewTarget.querySelector('[data-testid="scheduled-changes"]'),
 			'Overview renders the open batch without a reload'
 		);
 		assert.match(overviewTarget.textContent ?? '', /config: motd \(first scheduled\)/);
@@ -315,11 +337,7 @@ test('schedule the first edit, add a later edit to the same batch, edit and dele
 			true,
 			'staging configuration edits leaves an unrelated dirty section untouched'
 		);
-		assert.equal(
-			(document.activeElement as HTMLElement | null)?.dataset.scheduleFocusAnchor,
-			'overview',
-			'a successful add restores focus to the Overview anchor'
-		);
+		assertVisibleFocus('overview');
 
 		// Edit the window of the reviewed batch. Cancel first: focus must return
 		// to the persistent Overview anchor, not fall to the document body.
@@ -330,11 +348,7 @@ test('schedule the first edit, add a later edit to the same batch, edit and dele
 		assert.ok(editDialog, 'the edit dialog opens from Overview');
 		button(editDialog, 'Cancel')!.click();
 		await flush(120);
-		assert.equal(
-			(document.activeElement as HTMLElement | null)?.dataset.scheduleFocusAnchor,
-			'overview',
-			'cancelling the edit dialog restores focus to the Overview anchor'
-		);
+		assertVisibleFocus('overview');
 
 		button(overviewTarget, 'Edit schedule')!.click();
 		await flush(120);
@@ -354,11 +368,7 @@ test('schedule the first edit, add a later edit to the same batch, edit and dele
 		assert.equal(editRequest.idleMinutes, 7);
 		assert.equal(Number(editRequest.expectedBatchRevision), 2);
 		assert.match(overviewTarget.textContent ?? '', /After 7 idle minutes/);
-		assert.equal(
-			(document.activeElement as HTMLElement | null)?.dataset.scheduleFocusAnchor,
-			'overview',
-			'a successful window edit restores focus to the Overview anchor'
-		);
+		assertVisibleFocus('overview');
 
 		// Delete one item with confirmation, then the remaining batch.
 		const deleteItem = Array.from(
@@ -373,11 +383,7 @@ test('schedule the first edit, add a later edit to the same batch, edit and dele
 		assert.ok(itemConfirm, 'deleting an item asks for confirmation');
 		button(itemConfirm, 'Cancel')!.click();
 		await flush(120);
-		assert.equal(
-			(document.activeElement as HTMLElement | null)?.dataset.scheduleFocusAnchor,
-			'overview',
-			'cancelling delete restores focus to the Overview anchor'
-		);
+		assertVisibleFocus('overview');
 
 		deleteItem.click();
 		await flush(120);
@@ -386,11 +392,7 @@ test('schedule the first edit, add a later edit to the same batch, edit and dele
 		button(itemConfirm, 'Delete change')!.click();
 		await flush(140);
 		assert.equal(items.length, 1, 'the confirmed delete removes only that item');
-		assert.equal(
-			(document.activeElement as HTMLElement | null)?.dataset.scheduleFocusAnchor,
-			'overview',
-			'deleting an item restores focus to the Overview anchor'
-		);
+		assertVisibleFocus('overview');
 
 		button(overviewTarget, 'Delete batch')!.click();
 		await flush(120);
@@ -400,22 +402,18 @@ test('schedule the first edit, add a later edit to the same batch, edit and dele
 		await flush(140);
 		assert.equal(items.length, 0);
 		assert.equal(
-			(overviewTarget.textContent ?? '').includes('Scheduled changes'),
-			false,
+			overviewTarget.querySelector('[data-testid="scheduled-changes"]'),
+			null,
 			'the Overview section disappears when the batch closes'
 		);
-		assert.equal(
-			(document.activeElement as HTMLElement | null)?.dataset.scheduleFocusAnchor,
-			'overview',
-			'deleting the batch restores focus to the persistent Overview anchor'
-		);
+		assertVisibleFocus('overview');
 	} finally {
 		cleanup();
 	}
 });
 
 test('scheduling waits for the batch read and a failed read offers a visible retry', async () => {
-	const read = deferred<void>();
+	let read = deferred<void>();
 	let failRead = true;
 	(rpcClient as unknown as { config: Record<string, unknown> }).config = {
 		getServerConfig: async () => ({ categories: config('live') }),
@@ -472,14 +470,24 @@ test('scheduling waits for the batch read and a failed read offers a visible ret
 		assert.ok(overviewAlert, 'Overview also renders the read error');
 		assert.ok(button(overviewTarget, 'Retry'), 'Overview offers a retry');
 
+		// Retry clears the visible error before its replacement read settles.
+		// During that gap the old loaded=true state must not re-offer scheduling.
 		failRead = false;
+		read = deferred<void>();
 		button(barTarget, 'Retry')!.click();
-		await flush();
+		await flush(20);
 		assert.equal(barTarget.querySelector('[role="alert"]'), null, 'the error clears after retry');
+		const duringRetry = button(barTarget, 'Schedule changes');
 		assert.ok(
-			button(barTarget, 'Schedule changes'),
-			'scheduling appears once the closed batch read settles'
+			!duringRetry || duringRetry.disabled,
+			'scheduling is absent or disabled while the replacement read is in flight'
 		);
+
+		read.resolve();
+		await flush();
+		const settled = button(barTarget, 'Schedule changes');
+		assert.ok(settled, 'scheduling appears once the closed batch read settles');
+		assert.equal(settled.disabled, false, 'scheduling is enabled after the successful retry');
 	} finally {
 		unmount(barUi);
 		unmount(overviewUi);
@@ -487,6 +495,82 @@ test('scheduling waits for the batch read and a failed read offers a visible ret
 		configTarget.remove();
 		overviewTarget.remove();
 		barTarget.remove();
+	}
+});
+
+test('Overview locks every batch action while a replacement read is in flight', async () => {
+	const retryGate = deferred<void>();
+	let mode: 'ok' | 'fail' | 'hold' = 'ok';
+	const openBatch = {
+		open: true,
+		window: ConfigApplyWindow.NEXT_RESTART,
+		applyAtUnix: 0n,
+		idleMinutes: 0,
+		revision: 1n,
+		items: [{ id: 'item-1', kind: 'config', action: 'update', summary: 'config: motd (live)' }]
+	};
+	(rpcClient as unknown as { config: Record<string, unknown> }).config = {
+		getServerConfig: async () => ({ categories: config('live') }),
+		getUpdateBatch: async () => {
+			if (mode === 'fail') throw new Error('batch refresh unavailable');
+			if (mode === 'hold') await retryGate.promise;
+			return { ...openBatch, items: [...openBatch.items] };
+		},
+		updateServerConfig: async () => ({ categories: config('live') }),
+		discardUpdateBatch: async () => ({})
+	};
+
+	const configTarget = document.createElement('div');
+	const overviewTarget = document.createElement('div');
+	document.body.append(configTarget, overviewTarget);
+	const configUi = createClassComponent({
+		component: ServerConfiguration as never,
+		target: configTarget,
+		props: { server }
+	});
+	const overviewUi = mount(ScheduledChanges as never, {
+		target: overviewTarget,
+		props: { serverId: server.id }
+	});
+
+	try {
+		await flush();
+		editMotd(configTarget, 'pending add');
+		await flush(20);
+		const add = button(overviewTarget, 'Add unsaved changes');
+		assert.ok(add, 'the add action starts enabled');
+		const itemDelete = Array.from(
+			overviewTarget.querySelectorAll<HTMLButtonElement>('button')
+		).find((candidate) =>
+			candidate.getAttribute('aria-label')?.startsWith('Delete scheduled change')
+		);
+		assert.ok(itemDelete, 'the item delete starts enabled');
+
+		// Produce a read error over the still-open batch, then hold the retry.
+		mode = 'fail';
+		await loadScheduledBatch(server.id);
+		await flush();
+		assert.ok(button(overviewTarget, 'Retry'), 'the error offers a retry');
+
+		mode = 'hold';
+		button(overviewTarget, 'Retry')!.click();
+		await flush(20);
+		assert.equal(button(overviewTarget, 'Edit schedule')?.disabled, true, 'edit is locked');
+		assert.equal(button(overviewTarget, 'Delete batch')?.disabled, true, 'batch delete is locked');
+		assert.equal(add.disabled, true, 'add is locked');
+		assert.equal(itemDelete.disabled, true, 'item delete is locked');
+
+		retryGate.resolve();
+		await flush();
+		assert.equal(button(overviewTarget, 'Edit schedule')?.disabled, false, 'edit unlocks');
+		assert.equal(button(overviewTarget, 'Delete batch')?.disabled, false, 'batch delete unlocks');
+		assert.equal(add.disabled, false, 'add unlocks');
+		assert.equal(itemDelete.disabled, false, 'item delete unlocks');
+	} finally {
+		unmount(overviewUi);
+		configUi.$destroy();
+		configTarget.remove();
+		overviewTarget.remove();
 	}
 });
 
@@ -508,7 +592,14 @@ test('a concurrent window retarget refuses a stale add and refreshes the store',
 			if (request.stage) {
 				const expected = Number(request.expectedBatchRevision ?? 0);
 				if (expected !== Number(batch.revision)) {
-					throw new Error('The scheduled batch changed since it was reviewed.');
+					// Mirror the interceptor: it reports the failure once and tags
+					// the rejected error so a caller with its own UI stays quiet.
+					const refusal = Object.assign(
+						new Error('The scheduled batch changed since it was reviewed.'),
+						{ __rpcToasted: true }
+					);
+					toasts.push(`error:${refusal.message}`);
+					throw refusal;
 				}
 				batch = {
 					...batch,
@@ -567,10 +658,14 @@ test('a concurrent window retarget refuses a stale add and refreshes the store',
 		assert.equal(batch.items.length, 1, 'the refused add does not join or retarget the batch');
 		assert.equal(batch.window, ConfigApplyWindow.IDLE, 'the concurrent window is preserved');
 		assert.equal(batch.idleMinutes, 5);
-		assert.ok(
-			toasts.some((entry) => entry.includes('changed since it was reviewed')),
-			'the operator sees the refusal'
+		const failureToasts = toasts.filter((entry) => entry.startsWith('error:'));
+		assert.equal(failureToasts.length, 1, 'exactly one visible failure message');
+		assert.equal(
+			new Set(failureToasts).size,
+			1,
+			'the interceptor toast is not duplicated by the local add handler'
 		);
+		assert.match(failureToasts[0], /changed since it was reviewed/, 'the refusal explains itself');
 		assert.match(
 			overviewTarget.textContent ?? '',
 			/After 5 idle minutes/,

@@ -22,7 +22,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	import { CarbonButton, CarbonTag, CarbonTile } from '$lib/components/carbon';
 	import CarbonConfirm from '$lib/components/carbon/CarbonConfirm.svelte';
 	import ScheduleChangesDialog from '$lib/components/ScheduleChangesDialog.svelte';
-	import { rpcClient } from '$lib/api/rpc-client';
+	import { rpcClient, wasRpcErrorToasted } from '$lib/api/rpc-client';
 	import { dirtySectionEntries } from '$lib/stores/dirty-sections.svelte';
 	import {
 		loadScheduledBatch,
@@ -66,7 +66,10 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 	let batch = $derived($scheduledBatch);
 	let active = $derived(batch.serverId === serverId && batch.open);
+	let batchLoading = $derived(batch.serverId === serverId && batch.loading);
 	let batchError = $derived(batch.serverId === serverId && batch.loaded && !!batch.error);
+	/** No batch mutation while the read is in flight or its last result failed. */
+	let batchBusy = $derived(batchLoading || batchError);
 	let legacyCron = $derived(active && batch.legacyCron);
 	let items = $derived(active ? batch.items : []);
 	let currentWindow = $derived(
@@ -77,6 +80,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	);
 	let canAddUnsaved = $derived(
 		active &&
+			!batchBusy &&
 			!legacyCron &&
 			!!configurationEntry?.isDirty() &&
 			configurationEntry.scheduleReady?.() !== false &&
@@ -138,10 +142,14 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			// Show the authoritative window after a refusal; the stale local
 			// copy must not keep offering the old schedule.
 			await refreshScheduledBatch(serverId).catch(() => {});
-			toast.error(errorText(error, 'Could not add the unsaved configuration changes'));
+			// The RPC interceptor already toasted this failure. Showing the
+			// local fallback too would duplicate the same message.
+			if (!wasRpcErrorToasted(error)) {
+				toast.error(errorText(error, 'Could not add the unsaved configuration changes'));
+			}
 		} finally {
 			adding = false;
-			focusTarget?.focus({ preventScroll: true });
+			focusTarget?.focus();
 		}
 	}
 
@@ -159,14 +167,15 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 </script>
 
 <!-- Stable focus target: the section can stay mounted while a confirmed
-     delete closes the batch and removes every trigger button. -->
-<div
+     delete closes the batch and removes every trigger button. The target is a
+     skip-style control: clipped while idle, but a real on-screen 2px ring when
+     focused, and focusing it scrolls it into view. -->
+<span
 	bind:this={focusAnchor}
 	tabindex="-1"
-	class="sr-only"
-	aria-label="Scheduled changes"
-	data-schedule-focus-anchor="overview"
-></div>
+	class="schedule-focus-anchor"
+	data-schedule-focus-anchor="overview">Scheduled changes</span
+>
 
 {#if batchError}
 	<CarbonTile class="scheduled-error" data-testid="scheduled-error">
@@ -225,7 +234,12 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 				{/if}
 			</div>
 			{#if !legacyCron}
-				<CarbonButton kind="secondary" size="sm" onclick={() => (editOpen = true)}>
+				<CarbonButton
+					kind="secondary"
+					size="sm"
+					onclick={() => (editOpen = true)}
+					disabled={batchBusy}
+				>
 					Edit schedule
 				</CarbonButton>
 			{/if}
@@ -249,8 +263,9 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 						iconOnly
 						class="text-destructive-text hover:bg-destructive/20"
 						onclick={() => askDelete(item.id)}
+						disabled={batchBusy}
 						aria-label={`Delete scheduled change: ${item.summary}`}
-						title="Delete scheduled change"
+						title={batchBusy ? 'Wait for the scheduled changes to load' : 'Delete scheduled change'}
 					>
 						<Trash2 class="h-3.5 w-3.5" aria-hidden="true" />
 					</CarbonButton>
@@ -259,7 +274,9 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		</ul>
 
 		<div class="scheduled-actions">
-			<CarbonButton kind="ghost" size="sm" onclick={() => askDelete('')}>Delete batch</CarbonButton>
+			<CarbonButton kind="ghost" size="sm" onclick={() => askDelete('')} disabled={batchBusy}>
+				Delete batch
+			</CarbonButton>
 			{#if configurationEntry?.isDirty()}
 				<CarbonButton
 					kind="primary"
@@ -403,6 +420,38 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		overflow-wrap: anywhere;
 		font-size: 0.8125rem;
 		color: var(--destructive-text);
+	}
+	:global(.schedule-focus-anchor) {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		padding: 0;
+		margin: -1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
+		border: 0;
+	}
+	:global(.schedule-focus-anchor:focus),
+	:global(.schedule-focus-anchor:focus-visible) {
+		position: static;
+		display: inline-flex;
+		align-items: center;
+		width: auto;
+		height: auto;
+		min-width: 1px;
+		min-height: 1.5rem;
+		padding: 0.125rem 0.375rem;
+		margin: 0;
+		overflow: visible;
+		clip-path: none;
+		white-space: nowrap;
+		border: 1px solid var(--border);
+		background: var(--card);
+		color: var(--foreground);
+		font-size: 0.75rem;
+		outline: 2px solid var(--ring, currentColor);
+		outline-offset: 2px;
 	}
 	@media (max-width: 30rem) {
 		.window-line :global(button) {
