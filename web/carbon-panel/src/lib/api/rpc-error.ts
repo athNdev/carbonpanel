@@ -9,6 +9,17 @@ function isProviderUnavailable(error: ConnectError): boolean {
 	return (error.rawMessage ?? '').startsWith(PROVIDER_UNAVAILABLE_PREFIX);
 }
 
+/**
+ * Render an RPC failure inline without leaking a transport code prefix such as
+ * `[failed_precondition]`. Toast copy may keep the transport formatting; the
+ * active surface stays readable.
+ */
+export function inlineRpcMessage(error: unknown, fallback: string): string {
+	const message = error instanceof Error && error.message ? error.message : fallback;
+	const stripped = message.replace(/^\s*(?:\[[a-z0-9_]+\]\s*)+/i, '').trim();
+	return stripped || fallback;
+}
+
 /** Convert transport failures into useful UI copy without leaking protocol details. */
 export function formatRpcError(error: unknown, fallback: string): string {
 	if (!(error instanceof ConnectError)) return fallback;

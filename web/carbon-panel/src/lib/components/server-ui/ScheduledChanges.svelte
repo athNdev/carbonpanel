@@ -23,6 +23,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	import CarbonConfirm from '$lib/components/carbon/CarbonConfirm.svelte';
 	import ScheduleChangesDialog from '$lib/components/ScheduleChangesDialog.svelte';
 	import { rpcClient, wasRpcErrorToasted } from '$lib/api/rpc-client';
+	import { inlineRpcMessage } from '$lib/api/rpc-error';
 	import { dirtySectionEntries } from '$lib/stores/dirty-sections.svelte';
 	import {
 		loadScheduledBatch,
@@ -91,10 +92,8 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	let deleteOpen = $state(false);
 	let editOpen = $state(false);
 	let adding = $state(false);
-
-	function errorText(error: unknown, fallback: string): string {
-		return error instanceof Error && error.message ? error.message : fallback;
-	}
+	/** One inline refusal in Overview, replaced by the next batch action. */
+	let refusal = $state('');
 
 	onMount(() => {
 		void loadScheduledBatch(serverId);
@@ -115,6 +114,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	async function confirmDelete() {
 		const itemId = deleteTarget ?? '';
 		deleteOpen = false;
+		refusal = '';
 		try {
 			await rpcClient.config.discardUpdateBatch({
 				serverId,
@@ -125,12 +125,14 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			await refreshScheduledBatch(serverId);
 			toast.success(itemId ? 'Scheduled change deleted' : 'Scheduled batch deleted');
 		} catch (error) {
-			// The interceptor already toasted this refusal; only a local error
-			// without that tag needs its own message.
-			if (!wasRpcErrorToasted(error)) {
-				toast.error(errorText(error, 'Failed to delete the scheduled change'));
-			}
+			// A stale refusal must not leave the reviewed batch on screen as if
+			// it still existed. Report it once inline, then read the replacement
+			// batch so the operator can review what actually remains.
+			const message = inlineRpcMessage(error, 'Failed to delete the scheduled change');
+			refusal = message;
+			if (!wasRpcErrorToasted(error)) toast.error(message);
 			console.error(error);
+			await refreshScheduledBatch(serverId).catch(() => {});
 		} finally {
 			deleteTarget = null;
 		}
@@ -154,7 +156,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			// The RPC interceptor already toasted this failure. Showing the
 			// local fallback too would duplicate the same message.
 			if (!wasRpcErrorToasted(error)) {
-				toast.error(errorText(error, 'Could not add the unsaved configuration changes'));
+				toast.error(inlineRpcMessage(error, 'Could not add the unsaved configuration changes'));
 			}
 		} finally {
 			adding = false;
@@ -170,7 +172,9 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			// A stale revision or a legacy cron row is a refusal, not a silent
 			// overwrite. The store already refreshed so the operator sees the
 			// authoritative window.
-			throw new Error(errorText(error, 'The schedule could not be updated'), { cause: error });
+			throw new Error(inlineRpcMessage(error, 'The schedule could not be updated'), {
+				cause: error
+			});
 		}
 	}
 </script>
@@ -185,6 +189,10 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	class="schedule-focus-anchor"
 	data-schedule-focus-anchor="overview">Scheduled changes</span
 >
+
+{#if refusal}
+	<p role="alert" class="scheduled-refusal" data-testid="scheduled-refusal">{refusal}</p>
+{/if}
 
 {#if batchError}
 	<CarbonTile class="scheduled-error" data-testid="scheduled-error">
@@ -430,28 +438,37 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		font-size: 0.8125rem;
 		color: var(--destructive-text);
 	}
+	.scheduled-refusal {
+		margin: 0;
+		padding: 10px 16px;
+		border-left: 2px solid var(--destructive);
+		background: var(--destructive-muted, var(--card));
+		color: var(--destructive-text);
+		font-size: 0.8125rem;
+		overflow-wrap: anywhere;
+	}
 	:global(.schedule-focus-anchor) {
-		position: absolute;
+		position: fixed;
+		top: 0.5rem;
+		left: 0.5rem;
+		z-index: 60;
 		width: 1px;
 		height: 1px;
 		padding: 0;
-		margin: -1px;
+		margin: 0;
 		overflow: hidden;
 		clip-path: inset(50%);
 		white-space: nowrap;
 		border: 0;
+		pointer-events: none;
 	}
 	:global(.schedule-focus-anchor:focus),
 	:global(.schedule-focus-anchor:focus-visible) {
-		position: static;
-		display: inline-flex;
-		align-items: center;
 		width: auto;
 		height: auto;
 		min-width: 1px;
 		min-height: 1.5rem;
 		padding: 0.125rem 0.375rem;
-		margin: 0;
 		overflow: visible;
 		clip-path: none;
 		white-space: nowrap;
@@ -459,7 +476,8 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		background: var(--card);
 		color: var(--foreground);
 		font-size: 0.75rem;
-		outline: 2px solid var(--ring, currentColor);
+		outline: 2px solid;
+		outline-color: var(--ring, currentColor);
 		outline-offset: 2px;
 	}
 	@media (max-width: 30rem) {

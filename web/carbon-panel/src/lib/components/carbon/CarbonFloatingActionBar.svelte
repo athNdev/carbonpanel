@@ -407,27 +407,27 @@
 
 <style>
 	:global(.schedule-focus-anchor) {
-		position: absolute;
+		position: fixed;
+		top: 0.5rem;
+		left: 0.5rem;
+		z-index: 60;
 		width: 1px;
 		height: 1px;
 		padding: 0;
-		margin: -1px;
+		margin: 0;
 		overflow: hidden;
 		clip-path: inset(50%);
 		white-space: nowrap;
 		border: 0;
+		pointer-events: none;
 	}
 	:global(.schedule-focus-anchor:focus),
 	:global(.schedule-focus-anchor:focus-visible) {
-		position: static;
-		display: inline-flex;
-		align-items: center;
 		width: auto;
 		height: auto;
 		min-width: 1px;
 		min-height: 1.5rem;
 		padding: 0.125rem 0.375rem;
-		margin: 0;
 		overflow: visible;
 		clip-path: none;
 		white-space: nowrap;
@@ -435,7 +435,8 @@
 		background: var(--card);
 		color: var(--foreground);
 		font-size: 0.75rem;
-		outline: 2px solid var(--ring, currentColor);
+		outline: 2px solid;
+		outline-color: var(--ring, currentColor);
 		outline-offset: 2px;
 	}
 </style>

@@ -145,7 +145,8 @@ function assertVisibleFocus(anchor: 'bar' | 'overview') {
 	const style = getComputedStyle(active);
 	assert.notEqual(style.display, 'none', 'the focus target is rendered');
 	assert.notEqual(style.visibility, 'hidden', 'the focus target is not hidden');
-	assert.equal(style.position, 'static', 'the focused target is not clipped to a 1x1 box');
+	assert.equal(style.position, 'fixed', 'the focused target stays out of flow and cannot reflow');
+	assert.equal(style.pointerEvents, 'none', 'the focus anchor cannot swallow a following click');
 	assert.notEqual(style.clipPath, 'inset(50%)', 'the focused target is not visually clipped');
 	assert.equal(style.outlineStyle, 'solid', 'the target draws a real focus ring');
 	assert.equal(style.outlineWidth, '2px', 'the focus ring is 2px');
@@ -881,8 +882,9 @@ test('a replacement batch at revision zero refuses a stale add', async () => {
 	}
 });
 
-test('a stale delete refusal does not duplicate the RPC toast', async () => {
-	const current = {
+test('a stale delete refusal refreshes the replacement batch and reports once', async () => {
+	let refused = false;
+	let current = {
 		open: true,
 		batchId: 'batch-A',
 		window: ConfigApplyWindow.NEXT_RESTART,
@@ -891,13 +893,23 @@ test('a stale delete refusal does not duplicate the RPC toast', async () => {
 		revision: 0n,
 		items: [{ id: 'item-A', kind: 'config', action: 'update', summary: 'config: motd (A)' }]
 	};
+	const replacement = {
+		open: true,
+		batchId: 'batch-B',
+		window: ConfigApplyWindow.IDLE,
+		applyAtUnix: 0n,
+		idleMinutes: 9,
+		revision: 2n,
+		items: [{ id: 'item-B', kind: 'config', action: 'update', summary: 'config: motd (replacement)' }]
+	};
 	const configClient = {
 		getServerConfig: async () => ({ categories: config('live') }),
-		getUpdateBatch: async () => ({ ...current, items: [...current.items] }),
+		getUpdateBatch: async () => ({ ...(refused ? replacement : current), items: [...(refused ? replacement : current).items] }),
 		updateServerConfig: async () => ({ categories: config('live') }),
 		discardUpdateBatch: async () => {
+			refused = true;
 			const refusal = Object.assign(
-				new Error('The scheduled batch changed since it was reviewed.'),
+				new Error('[failed_precondition] The scheduled batch changed since it was reviewed.'),
 				{ __rpcToasted: true }
 			);
 			toasts.push(`error:${refusal.message}`);
@@ -915,18 +927,29 @@ test('a stale delete refusal does not duplicate the RPC toast', async () => {
 
 	try {
 		await flush();
+		assert.match(overviewTarget.textContent ?? '', /config: motd \(A\)/);
 		button(overviewTarget, 'Delete batch')!.click();
 		await flush(120);
 		button(dialog('Delete the scheduled batch?')!, 'Delete batch')!.click();
-		await flush(140);
+		await flush(160);
 
 		const failures = toasts.filter((entry) => entry.startsWith('error:'));
 		assert.equal(failures.length, 1, 'the interceptor toast is not repeated by the delete handler');
-		assert.equal(
-			overviewTarget.querySelector('[data-testid="scheduled-changes"]') !== null,
-			true,
-			'the refused delete leaves the batch visible'
+		const alerts = overviewTarget.querySelectorAll('[role="alert"]');
+		assert.equal(alerts.length, 1, 'Overview shows exactly one inline refusal');
+		assert.match(alerts[0].textContent ?? '', /changed since it was reviewed/);
+		assert.doesNotMatch(
+			alerts[0].textContent ?? '',
+			/\[failed_precondition\]/,
+			'the inline copy strips the transport prefix'
 		);
+		assert.match(
+			overviewTarget.textContent ?? '',
+			/config: motd \(replacement\)/,
+			'the replacement batch becomes visible after the stale refusal'
+		);
+		assert.match(overviewTarget.textContent ?? '', /After 9 idle minutes/);
+		assert.doesNotMatch(overviewTarget.textContent ?? '', /config: motd \(A\)/);
 	} finally {
 		unmount(overviewUi);
 		overviewTarget.remove();

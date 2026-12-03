@@ -469,6 +469,59 @@ test('a refusal moves focus to the bar, and focus inside it is kept', async () =
 	}
 });
 
+test('focusing the skip anchor never reflows and a following click still lands', async () => {
+	makeSection('overview', 'Server Settings');
+	const selected: string[] = [];
+	const ui = mountUi(CarbonFloatingActionBar, {
+		onSelectSection: (id: string) => selected.push(id)
+	});
+	try {
+		await flush(0);
+		const anchor = document.querySelector<HTMLElement>('[data-schedule-focus-anchor="bar"]');
+		const chip = findButton(barElement(), 'Server Settings');
+		assert.ok(anchor, 'the persistent focus anchor is mounted');
+		assert.ok(chip, 'the chip is mounted');
+
+		const idle = getComputedStyle(anchor);
+		const chipBox = chip.getBoundingClientRect().toJSON();
+		assert.equal(idle.position, 'fixed', 'the idle anchor is out of flow');
+		assert.equal(idle.pointerEvents, 'none', 'the idle anchor cannot intercept clicks');
+
+		anchor.focus();
+		await flush(20);
+		// Happy DOM caches the computed style from the idle read above; toggling a
+		// class forces the same recalc a browser performs on focus.
+		anchor.classList.toggle('focus-style-refresh');
+		anchor.classList.toggle('focus-style-refresh');
+		const focused = getComputedStyle(anchor);
+		assert.equal(document.activeElement, anchor, 'the anchor receives programmatic focus');
+		assert.equal(focused.position, 'fixed', 'focus keeps the anchor out of flow');
+		assert.equal(focused.display, idle.display, 'focus does not change the flow mode');
+		assert.equal(focused.pointerEvents, 'none', 'the focused anchor still cannot swallow a click');
+		assert.notEqual(focused.clipPath, 'inset(50%)', 'the focused anchor is not clipped');
+		assert.ok(parseFloat(focused.minHeight) > 1, 'the focused anchor has a visible box');
+		assert.equal(focused.outlineStyle, 'solid', 'the focused anchor is still visibly ringed');
+		assert.deepEqual(
+			chip.getBoundingClientRect().toJSON(),
+			chipBox,
+			'focusing the anchor leaves the surrounding control in place'
+		);
+
+		// A pointer sequence on the next control must reach it, not the anchor.
+		const pointer = (type: string) =>
+			typeof PointerEvent === 'function'
+				? new PointerEvent(type, { bubbles: true })
+				: new MouseEvent(type, { bubbles: true });
+		chip.dispatchEvent(pointer('pointerdown'));
+		chip.dispatchEvent(pointer('pointerup'));
+		chip.click();
+		assert.deepEqual(selected, ['overview'], 'the following click lands on the chip');
+	} finally {
+		dirtySections.unregister('overview');
+		ui.unmount();
+	}
+});
+
 test('a server change during the last section save does not announce stale success', async () => {
 	const settings = makeSection('overview', 'Server Settings');
 	const configuration = makeSection('configuration', 'Server Configuration');
