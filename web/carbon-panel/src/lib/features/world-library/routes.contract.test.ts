@@ -80,6 +80,19 @@ test('saved revisions table fits desktop rows and exposes long names', () => {
 	assert.doesNotMatch(list, /min-w-\[12rem\]/);
 });
 
+test('current revision cell wraps its shortened id and exposes the full value', () => {
+	// table-fixed gives Current revision a 16% share, but shortId() still emits
+	// 17 unbreakable characters for a real rev_ + 64-hex id ("rev_" + 12 + "…" + 4).
+	// break-all keeps that string inside its cell instead of painting over Updated;
+	// title preserves the full identifier. This source contract can only prove the
+	// hooks are present: the browser lane at 1280-1460 must measure the rendered
+	// wrap and confirm the Updated column is not overlapped.
+	assert.match(
+		list,
+		/<td\s+class="[^"]*\bbreak-all\b[^"]*"\s+title=\{entry\.currentRevisionId\}\s*>\s*\{shortId\(entry\.currentRevisionId\)\}/
+	);
+});
+
 test('narrow table safety net keeps fixed and scroll-region tables real tables', () => {
 	// The global <=767px `table { display:block; overflow-x:auto }` rule makes
 	// table-layout:fixed a no-op and gives a scroll-region table its own hidden

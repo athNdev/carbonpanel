@@ -515,7 +515,8 @@ SPDX-License-Identifier: MPL-2.0
 									{entry.revisionCount}
 								</td>
 								<td
-									class="hidden px-3 py-3.5 font-mono text-xs text-muted-foreground lg:table-cell"
+									class="hidden px-3 py-3.5 font-mono text-xs break-all text-muted-foreground lg:table-cell"
+									title={entry.currentRevisionId}
 								>
 									{shortId(entry.currentRevisionId)}
 								</td>
