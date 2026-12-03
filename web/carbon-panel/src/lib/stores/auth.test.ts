@@ -11,7 +11,14 @@ import '../../../test/dom-setup.mjs';
 import { mock } from 'bun:test';
 
 mock.module('$app/navigation', () => ({
-	goto: () => Promise.resolve()
+	goto: () => Promise.resolve(),
+	invalidateAll: () => Promise.resolve(),
+	onNavigate: () => {},
+	beforeNavigate: () => {},
+	afterNavigate: () => {},
+	pushState: () => {},
+	replaceState: () => {},
+	preloadData: () => Promise.resolve()
 }));
 mock.module('$app/paths', () => ({
 	resolve: (path: string) => path

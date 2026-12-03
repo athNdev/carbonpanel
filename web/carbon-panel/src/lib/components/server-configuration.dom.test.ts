@@ -15,7 +15,10 @@ mock.module('$app/navigation', () => ({
 	invalidateAll: () => Promise.resolve(),
 	onNavigate: () => {},
 	beforeNavigate: () => {},
-	afterNavigate: () => {}
+	afterNavigate: () => {},
+	pushState: () => {},
+	replaceState: () => {},
+	preloadData: () => Promise.resolve()
 }));
 mock.module('$app/paths', () => ({
 	resolve: (path: string) => path,
