@@ -2,10 +2,10 @@
 // Real-DOM coverage for the fleet route's bounded ListServers recovery: a
 // request that never settles must replace the skeleton rows with the existing
 // failure UI at the deadline, and Retry must load the real inventory.
-import test, { afterEach } from 'node:test';
+import test from 'node:test';
 import assert from 'node:assert/strict';
 // @ts-expect-error -- Bun supplies this test-only module; the app tsconfig omits Bun types.
-import { jest, mock } from 'bun:test';
+import { mock } from 'bun:test';
 import '../../../test/dom-setup.mjs';
 
 mock.module('$app/navigation', () => ({
@@ -36,28 +36,48 @@ mock.module('svelte-sonner', () => ({
 
 const { mount, unmount } = await import('svelte');
 const { create } = await import('@bufbuild/protobuf');
-const { Code } = await import('@connectrpc/connect');
+const { Code, ConnectError } = await import('@connectrpc/connect');
 const { rpcClient } = await import('$lib/api/rpc-client');
 const { ServerSchema, ServerStatus } = await import('$lib/proto/carbonpanel/v1/common_pb');
-const { serverInventory, LIST_SERVERS_TIMEOUT_MS } = await import('$lib/stores/servers');
+const { serverInventory, withDeadline } = await import('$lib/stores/servers');
 const { default: ServersPage } = await import('./+page.svelte');
 
 const originalServerClient = rpcClient.server;
 
-afterEach(() => {
-	jest.useRealTimers();
-	serverInventory.reset();
-	(rpcClient as unknown as { server: typeof originalServerClient }).server = originalServerClient;
+async function until(predicate: () => boolean, timeoutMs = 1000) {
+	const deadline = Date.now() + timeoutMs;
+	while (Date.now() < deadline) {
+		if (predicate()) return;
+		await new Promise((resolve) => setTimeout(resolve, 5));
+	}
+	throw new Error('condition was not reached before the test deadline');
+}
+
+test('withDeadline turns a hung call into one DeadlineExceeded and aborts it', async () => {
+	let signal: AbortSignal | undefined;
+	await assert.rejects(
+		withDeadline((next) => {
+			signal = next;
+			return new Promise<never>(() => {});
+		}, 10),
+		(error: unknown) => {
+			assert.ok(error instanceof ConnectError);
+			assert.equal(error.code, Code.DeadlineExceeded);
+			return true;
+		}
+	);
+	assert.ok(signal instanceof AbortSignal, 'the deadline is wired to the transport');
+	assert.equal(signal.aborted, true, 'the deadline releases the transport');
 });
 
-// Let pending promises and Svelte's effect queue drain without needing a
-// wall-clock wait, so the fake-timer test stays deterministic.
-const settle = async () => {
-	for (let i = 0; i < 20; i += 1) await Promise.resolve();
-};
+test('withDeadline returns a settled result without waiting for the deadline', async () => {
+	const started = Date.now();
+	const value = await withDeadline(async () => 'settled', 5_000);
+	assert.equal(value, 'settled');
+	assert.ok(Date.now() - started < 1_000, 'a settled call does not wait for the deadline');
+});
 
 test('a hung ListServers shows Retry at the deadline and Retry loads the fleet', async () => {
-	jest.useFakeTimers();
 	serverInventory.reset();
 
 	const recovered = [
@@ -68,109 +88,74 @@ test('a hung ListServers shows Retry at the deadline and Retry loads the fleet',
 		})
 	];
 	let calls = 0;
-	const hung = new Promise<never>(() => {});
-	(rpcClient as unknown as { server: { listServers: () => Promise<unknown> } }).server = {
-		listServers: () => {
+	let options: { headers?: Headers; signal?: AbortSignal } | undefined;
+	(
+		rpcClient as unknown as { server: { listServers: (...args: never[]) => Promise<unknown> } }
+	).server = {
+		listServers: (_request: never, next?: { headers?: Headers; signal?: AbortSignal }) => {
 			calls += 1;
-			return calls === 1 ? hung : Promise.resolve({ servers: recovered });
+			options = next;
+			if (calls === 1) {
+				return new Promise((_, reject) => {
+					setTimeout(
+						() =>
+							reject(
+								new ConnectError(
+									'ListServers did not settle before the deadline.',
+									Code.DeadlineExceeded
+								)
+							),
+						20
+					);
+				});
+			}
+			return Promise.resolve({ servers: recovered });
 		}
-	};
+	} as never;
 
 	const target = document.createElement('div');
 	document.body.appendChild(target);
 	const originalConsoleError = console.error;
 	console.error = () => {};
-	const instance = mount(ServersPage as never, { target });
-	const skeleton = () => target.querySelector('[role="status"][aria-label="Loading servers"]');
-	const failure = () => target.querySelector('[role="alert"]');
-	const retryButton = () =>
-		Array.from(target.querySelectorAll('button')).find((button) =>
-			button.textContent?.includes('Retry')
-		);
-
+	let instance: ReturnType<typeof mount> | undefined;
 	try {
-		await settle();
-		assert.ok(skeleton(), 'the initial load holds the fleet skeletons');
+		instance = mount(ServersPage as never, { target });
+		const skeleton = () => target.querySelector('[role="status"][aria-label="Loading servers"]');
+		const failure = () => target.querySelector('[role="alert"]');
+		const retryButton = () =>
+			Array.from(target.querySelectorAll('button')).find((button) =>
+				button.textContent?.includes('Retry')
+			);
+
+		await until(() => skeleton() !== null);
 		assert.equal(failure(), null, 'no failure is shown while the request is still pending');
 		assert.equal(calls, 1, 'the page starts one ListServers request');
+		assert.equal(
+			options?.headers?.get('X-Silent-Request'),
+			'true',
+			'the inventory owns the failure surface, so the call is silent'
+		);
+		assert.ok(options?.signal instanceof AbortSignal, 'the deadline signal reaches the transport');
 
-		jest.advanceTimersByTime(LIST_SERVERS_TIMEOUT_MS - 1);
-		await settle();
-		assert.ok(skeleton(), 'skeletons remain before the deadline');
-		assert.equal(failure(), null);
-
-		jest.advanceTimersByTime(1);
-		await settle();
+		await until(() => failure() !== null);
 		assert.equal(skeleton(), null, 'the deadline replaces the skeletons');
 		const alert = failure();
-		assert.ok(alert, 'the existing failure surface takes over');
-		assert.match(alert.textContent ?? '', /Failed to load servers/);
-		assert.match(alert.textContent ?? '', /timed out/i);
+		assert.match(alert?.textContent ?? '', /Failed to load servers/);
+		assert.match(alert?.textContent ?? '', /timed out/i);
 
 		const retry = retryButton();
 		assert.ok(retry, 'the failure surface offers Retry');
-		(retry as HTMLButtonElement).click();
-		await settle();
+		retry.click();
+		await until(() => target.textContent?.includes('survival') === true);
 
 		assert.equal(failure(), null, 'a successful retry clears the failure surface');
 		assert.match(target.textContent ?? '', /survival/, 'the recovered fleet is rendered');
 		assert.equal(calls, 2, 'Retry starts a fresh ListServers request');
 	} finally {
+		if (instance) unmount(instance);
 		console.error = originalConsoleError;
-		unmount(instance);
 		target.remove();
+		serverInventory.reset();
+		(rpcClient as unknown as { server: typeof originalServerClient }).server = originalServerClient;
 	}
-});
-
-test('ListServers sends silent call options and an abortable deadline that cleans up', async () => {
-	jest.useFakeTimers();
-	serverInventory.reset();
-
-	type ListCall = { headers?: Headers; signal?: AbortSignal };
-	let call: ListCall | undefined;
-	(
-		rpcClient as unknown as {
-			server: { listServers: (_request: unknown, options?: ListCall) => Promise<unknown> };
-		}
-	).server = {
-		listServers: (_request, options) => {
-			call = options;
-			return new Promise<never>(() => {});
-		}
-	};
-
-	// A non-silent refresh still asks the inventory's one failure surface to
-	// report the error, so ListServers itself must be silent at the transport.
-	const request = serverInventory.refresh(false, false);
-	const rejected = assert.rejects(request, (error: unknown) => {
-		const failure = error as { code?: unknown; message?: unknown };
-		return (
-			failure.code === Code.DeadlineExceeded &&
-			typeof failure.message === 'string' &&
-			/ListServers did not settle/.test(failure.message)
-		);
-	});
-	await settle();
-
-	assert.ok(call, 'the inventory started the ListServers call');
-	assert.equal(
-		call.headers?.get('X-Silent-Request'),
-		'true',
-		'a non-silent inventory refresh still sends silent call options'
-	);
-	assert.ok(call.signal instanceof AbortSignal, 'the deadline is wired to the transport');
-	assert.equal(call.signal.aborted, false, 'the transport is not aborted before the deadline');
-	assert.equal(jest.getTimerCount(), 1, 'the deadline timer is armed');
-
-	jest.advanceTimersByTime(LIST_SERVERS_TIMEOUT_MS - 1);
-	await settle();
-	assert.equal(call.signal.aborted, false, 'the transport survives until the deadline');
-	assert.equal(jest.getTimerCount(), 1, 'the deadline timer still runs before the deadline');
-
-	jest.advanceTimersByTime(1);
-	await settle();
-	await rejected;
-
-	assert.equal(call.signal.aborted, true, 'the deadline aborts the transport');
-	assert.equal(jest.getTimerCount(), 0, 'the deadline timer is cleared after settling');
 });

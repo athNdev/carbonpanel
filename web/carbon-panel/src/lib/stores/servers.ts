@@ -23,38 +23,54 @@ import { createServerInventory } from '$lib/features/servers/inventory.svelte';
 // synthesizes one; only a request that never settles reaches this deadline.
 export const LIST_SERVERS_TIMEOUT_MS = 20_000;
 
-async function listServers(fullStats: boolean) {
+/**
+ * Run one request against a bounded deadline. The synthetic DeadlineExceeded
+ * wins the race before the abort releases the transport, so callers see one
+ * error rather than a cancellation. Exported for the deterministic deadline
+ * regression; production passes LIST_SERVERS_TIMEOUT_MS.
+ */
+export async function withDeadline<T>(
+	run: (signal: AbortSignal) => Promise<T>,
+	timeoutMs: number
+): Promise<T> {
 	const controller = new AbortController();
 	let timer: ReturnType<typeof setTimeout> | undefined;
-	const deadline = new Promise<never>((_, reject) => {
-		timer = setTimeout(() => {
-			// Reject before aborting so the synthetic deadline wins the race;
-			// the abort then releases the transport instead of surfacing as a
-			// separate cancellation.
-			reject(
-				new ConnectError('ListServers did not settle before the deadline.', Code.DeadlineExceeded)
-			);
-			controller.abort();
-		}, LIST_SERVERS_TIMEOUT_MS);
-	});
 	try {
-		const response = await Promise.race([
-			// Always silent: the inventory owns the failure surface, and both the
-			// servers page and the dashboard render its error/Retry state. The
-			// interceptor still logs out on Unauthenticated before it considers
-			// silence, and PermissionDenied still lands in listAccessDenied.
-			// Navigating away does not stop this shared list refresh; the
-			// inventory's sequence fences discard stale writes when it settles.
-			rpcClient.server.listServers(create(ListServersRequestSchema, { fullStats }), {
-				...silentCallOptions,
-				signal: controller.signal
-			}),
-			deadline
+		return await Promise.race([
+			run(controller.signal),
+			new Promise<never>((_, reject) => {
+				timer = setTimeout(() => {
+					reject(
+						new ConnectError(
+							'ListServers did not settle before the deadline.',
+							Code.DeadlineExceeded
+						)
+					);
+					controller.abort();
+				}, timeoutMs);
+			})
 		]);
-		return response.servers;
 	} finally {
 		if (timer !== undefined) clearTimeout(timer);
 	}
+}
+
+async function listServers(fullStats: boolean) {
+	// Always silent: the inventory owns the failure surface, and both the
+	// servers page and the dashboard render its error/Retry state. The
+	// interceptor still logs out on Unauthenticated before it considers
+	// silence, and PermissionDenied still lands in listAccessDenied.
+	// Navigating away does not stop this shared list refresh; the inventory's
+	// sequence fences discard stale writes when it settles.
+	const response = await withDeadline(
+		(signal) =>
+			rpcClient.server.listServers(create(ListServersRequestSchema, { fullStats }), {
+				...silentCallOptions,
+				signal
+			}),
+		LIST_SERVERS_TIMEOUT_MS
+	);
+	return response.servers;
 }
 
 export const serverInventory = createServerInventory({
