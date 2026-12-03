@@ -326,8 +326,28 @@ test('archive cards keep selected descriptions and the same-node explanation rea
 	);
 });
 
-test('the operator export control is mounted on server detail', () => {
+test('the operator export control lives in the server action menu', () => {
 	assert.ok(detail.includes('ServerArchiveExport'), 'server detail must expose the export control');
+	assert.ok(
+		detail.includes('onclick={() => archiveExport?.show()}'),
+		'the server action menu item must reuse ServerArchiveExport instead of duplicating the dialog'
+	);
+	assert.match(
+		detail,
+		/<DropdownMenuItem\s+disabled=\{actionLoading\}\s+data-testid="server-export-archive"/,
+		'the export menu item must keep the action loading guard'
+	);
+	assert.ok(
+		detail.includes('showTrigger={false}') &&
+			detail.includes('restoreFocusTo={serverActionsTrigger}'),
+		'the dialog must sit beside the menu and return focus to the menu trigger'
+	);
+	assert.ok(
+		container.includes('export function show()') &&
+			container.includes('restoreFocusTo = null') &&
+			container.includes('{restoreFocusTo}'),
+		'the export container must expose its opener and forward the restore target to the modal'
+	);
 	assert.ok(
 		container.includes('triggerStreamDownload(sessionId, filename)'),
 		'download must reuse the authorized stream transport'

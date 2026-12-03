@@ -22,10 +22,10 @@ sources:
 
 # Rules
 
-- The server detail console offers ZIP and tar.gz export with stopped-server
-  consistency only and never stops a live server. Show the third-party
-  credential disclosure before enabling an authorized download and do not claim
-  to detect secrets inside opaque plugin or mod files.
+- The server detail console offers ZIP and tar.gz export from the server action
+  menu with stopped-server consistency only and never stops a live server. Mount
+  the dialog beside the menu and return focus to its trigger; disclose included
+  credentials before download and do not claim to detect secrets in plugin files.
 - Keep the export panel import-free so it renders in isolation, and reproduce
   CarbonButton's `--carbon-control-md` (40 px) geometry for its actions instead
   of hand-rolled padding; the control list is pinned by

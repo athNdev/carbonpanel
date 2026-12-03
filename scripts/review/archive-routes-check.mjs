@@ -223,7 +223,7 @@ async function waitForWizard(page) {
 }
 
 async function waitForDetail(page) {
-  await page.getByTestId("server-export-archive").waitFor({ timeout: 30_000 });
+  await page.getByTestId("server-actions-menu").waitFor({ timeout: 30_000 });
   await page.getByTestId("showcase-server-detail").waitFor({ timeout: 30_000 });
 }
 
@@ -625,10 +625,22 @@ async function focusLabel(page) {
 }
 
 async function openExportWithKeyboard(page, label) {
-  const trigger = page.getByTestId("server-export-archive");
-  await trigger.focus();
+  const menu = page.getByTestId("server-actions-menu");
+  await menu.focus();
   await page.keyboard.press("Enter");
-  evidence.keyboard.push(`${label}: Enter opened the export modal`);
+  const item = page.getByTestId("server-export-archive");
+  await item.waitFor();
+  assert.equal(
+    await item.getAttribute("role"),
+    "menuitem",
+    `${label}: Export archive is a server action menu item`,
+  );
+  evidence.keyboard.push(`${label}: Enter opened the server action menu`);
+  await item.focus();
+  await page.keyboard.press("Enter");
+  evidence.keyboard.push(
+    `${label}: Enter opened the export modal from the server action menu`,
+  );
   await page.getByTestId("archive-export-panel").waitFor();
   await page.waitForFunction(
     () => document.activeElement?.getAttribute("aria-label") === "Close modal",
@@ -671,10 +683,10 @@ async function closeExportWithKeyboard(page, label) {
   await page.waitForFunction(
     () =>
       document.activeElement?.getAttribute("data-testid") ===
-      "server-export-archive",
+      "server-actions-menu",
   );
   evidence.keyboard.push(
-    `${label}: Escape closed the modal and returned focus`,
+    `${label}: Escape closed the modal and returned focus to the server action menu`,
   );
 }
 
@@ -797,8 +809,8 @@ async function exerciseDetail(page, view) {
 
   const panel = page.getByTestId("archive-export-panel");
   await measureControl(
-    page.getByTestId("server-export-archive"),
-    `detail ${view.name}: Export archive trigger`,
+    page.getByTestId("server-actions-menu"),
+    `detail ${view.name}: Server action menu trigger`,
   );
   await openExportWithKeyboard(page, `detail ${view.name}`);
   await captureState(page, {

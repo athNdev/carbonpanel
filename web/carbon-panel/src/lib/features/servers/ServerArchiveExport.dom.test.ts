@@ -43,6 +43,8 @@ const { ServerStatus } = await import('../../proto/carbonpanel/v1/common_pb');
 const { ServerArchiveFormat } = await import('../../proto/carbonpanel/v1/server_pb');
 const { default: ServerArchiveExport } = await import('./ServerArchiveExport.svelte');
 const { default: ExportHost } = await import('../../../../test/fixtures/export-host.svelte');
+const { default: ExportMenuHost } =
+	await import('../../../../test/fixtures/export-menu-host.svelte');
 
 // Capture the real client call and transport fetch before any test replaces
 // them, so the interceptor-seam test drives the production RPC path.
@@ -645,6 +647,55 @@ test('an accepted download preflight starts the download once and closes the mod
 		ui.unmount();
 		anchor.restore();
 		globalThis.fetch = realFetch;
+	}
+});
+
+test('the server action menu opens the export dialog outside the menu and returns focus', async () => {
+	const target = document.createElement('div');
+	document.body.appendChild(target);
+	const host = mount(ExportMenuHost as never, { target });
+	try {
+		const trigger = document.querySelector<HTMLButtonElement>(
+			'[data-testid="server-actions-menu"]'
+		);
+		assert.ok(trigger, 'the server action menu trigger is mounted');
+		trigger.focus();
+		trigger.click();
+		await flush();
+
+		const item = document.querySelector<HTMLElement>('[data-testid="server-export-archive"]');
+		assert.ok(item, 'the export action is inside the server action menu');
+		item.click();
+		await flush();
+
+		const panel = document.querySelector<HTMLElement>('[data-testid="archive-export-panel"]');
+		assert.ok(panel, 'the export dialog opens from the menu');
+		assert.equal(
+			panel.closest('[role="menu"]'),
+			null,
+			'the export dialog must not render inside the menu focus scope'
+		);
+		assert.equal(
+			document.querySelector<HTMLElement>('[aria-label="Export server archive"]'),
+			null,
+			'the menu path must not also render the old header button'
+		);
+
+		window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+		await flush();
+		assert.equal(
+			document.querySelector('[data-testid="archive-export-panel"]'),
+			null,
+			'Escape closes the export dialog'
+		);
+		assert.equal(
+			document.activeElement,
+			trigger,
+			'closing the dialog returns focus to the server action menu trigger'
+		);
+	} finally {
+		unmount(host as never);
+		target.remove();
 	}
 });
 
