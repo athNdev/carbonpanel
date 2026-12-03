@@ -21,3 +21,5 @@ export { default as CarbonTabs } from '$lib/components/carbon/CarbonTabs.svelte'
 export { default as CarbonTag } from '$lib/components/carbon/CarbonTag.svelte';
 export { default as CarbonTextInput } from '$lib/components/carbon/CarbonTextInput.svelte';
 export { default as CarbonTile } from '$lib/components/carbon/CarbonTile.svelte';
+export { default as CarbonSpinner } from '$lib/components/carbon/CarbonSpinner.svelte';
+export { default as CarbonFloatingActionBar } from '$lib/components/carbon/CarbonFloatingActionBar.svelte';

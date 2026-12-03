@@ -294,6 +294,53 @@ func TestCompatCheckLoaderMismatchRequiresDecision(t *testing.T) {
 	}
 }
 
+// TestCompatCheckMultiFamilyUsesSelectedLevel proves a documented split-family
+// archive is inspected through its configured level family, not the archive
+// root. Without the selection, level.dat and overworld region data are missed
+// and a compatible Java world is reported as an unknown edition.
+func TestCompatCheckMultiFamilyUsesSelectedLevel(t *testing.T) {
+	root := t.TempDir()
+	level := buildLevelDat(t, 3953, "1.21", true)
+	compatWrite(t, filepath.Join(root, "world", "level.dat"), level)
+	compatWrite(t, filepath.Join(root, "world", "region", "r.0.0.mca"), []byte("region"))
+	compatWrite(t, filepath.Join(root, "world", "DIM-1", "region", "r.0.0.mca"), []byte("nether"))
+	compatWrite(t, filepath.Join(root, "world_nether", "level.dat"), level)
+	compatWrite(t, filepath.Join(root, "world_nether", "region", "r.0.0.mca"), []byte("nether"))
+	compatWrite(t, filepath.Join(root, "world_the_end", "level.dat"), level)
+	compatWrite(t, filepath.Join(root, "world_the_end", "region", "r.0.0.mca"), []byte("end"))
+	archive := compatZipNamed(t, root, "", "multi-family.zip")
+
+	target := compatJavaTarget("1.21")
+	target.LevelName = "world"
+	report, err := NewEngine().Check(context.Background(), archive, target)
+	if err != nil {
+		t.Fatalf("Check: %v", err)
+	}
+	compatRequireConfidence(t, compatFinding(t, report, "edition"), Detected, "java")
+	compatRequireConfidence(t, compatFinding(t, report, "data_version"), Detected, "3953")
+	dimensions := compatFinding(t, report, "dimensions")
+	if dimensions.Confidence != Detected {
+		t.Fatalf("dimensions = %+v, want detected", dimensions)
+	}
+	for _, want := range []string{"world", "DIM-1", "world_nether", "world_the_end"} {
+		if !strings.Contains(dimensions.Value, want) {
+			t.Fatalf("dimensions = %q, want %q", dimensions.Value, want)
+		}
+	}
+	if report.Overall != VerdictCompatible {
+		t.Fatalf("overall = %q, want compatible", report.Overall)
+	}
+
+	// Without a configured level the same archive is ambiguous, so dimensions
+	// stay unknown instead of attributing the sibling family to the target.
+	target.LevelName = ""
+	report, err = NewEngine().Check(context.Background(), archive, target)
+	if err != nil {
+		t.Fatalf("Check without level: %v", err)
+	}
+	compatRequireConfidence(t, compatFinding(t, report, "dimensions"), Unknown, "")
+}
+
 func TestCompatCheckJavaToBedrockBlocked(t *testing.T) {
 	world := compatWorld(t, 3953, "1.21")
 	target := compatJavaTarget("1.21")

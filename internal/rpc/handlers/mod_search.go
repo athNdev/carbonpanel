@@ -178,14 +178,15 @@ type ModOnlineOptions struct {
 // used for provider requests.
 const providerHTTPTimeout = 20 * time.Second
 
-// providerBaseClient is the historical direct provider client used when no
-// proxy opt-in is configured. It deliberately leaves Transport nil so it keeps
-// using http.DefaultTransport, and therefore the pre-existing timeout and
-// HTTP_PROXY/HTTPS_PROXY environment behaviour, for deployments that already
-// rely on an environment proxy. The explicit opt-in below is the only path that
-// routes provider traffic through the destination-validating proxy client.
+// providerBaseClient is the direct provider client used when no proxy opt-in
+// is configured. It keeps the historical request timeout and the
+// HTTP_PROXY/HTTPS_PROXY environment behaviour, but it resolves provider hosts
+// itself and tries every address (IPv4 first) so a resolved but unreachable
+// IPv6 address cannot prevent a working IPv4 connection. The explicit opt-in
+// below remains the only path that routes provider traffic through the
+// destination-validating proxy client.
 func providerBaseClient(timeout time.Duration) *http.Client {
-	return &http.Client{Timeout: timeout}
+	return &http.Client{Timeout: timeout, Transport: utils.NewFamilyFallbackTransport()}
 }
 
 // providerEgressPolicyFor builds the fixed provider allowlist used by the

@@ -54,11 +54,6 @@ one at https://mozilla.org/MPL/2.0/.
 	let viewMode = $state<'table' | 'tiles'>('table');
 	let loading = $state(false);
 	const inventoryState = serverInventory.state;
-	let loadError = $derived(
-		$inventoryState.error && servers.length === 0
-			? formatRpcError($inventoryState.error, 'Could not load servers. Try again.')
-			: null
-	);
 	let pendingDelete = $state<Server | null>(null);
 	let confirmOpen = $state(false);
 	let deleteDisposition = $state<'delete' | 'keep' | 'detach' | 'export'>('delete');
@@ -66,8 +61,20 @@ one at https://mozilla.org/MPL/2.0/.
 	// empty state until the first fetch settles so "no servers" never
 	// flashes for fleets that simply haven't loaded yet.
 	let hydrated = $derived($inventoryState.hydrated);
+	// A reset can leave the inventory settled without hydration (no servers,
+	// no error, not loading). Remember that this page has had its chance to
+	// request or observe the list so that state converges to the visible retry
+	// instead of four permanent skeletons.
+	let listAttempted = $state(false);
+	let settledWithoutHydration = $derived(!hydrated && listAttempted && !$inventoryState.loading);
+	let loadError = $derived(
+		($inventoryState.error && servers.length === 0) || settledWithoutHydration
+			? formatRpcError($inventoryState.error, 'Could not load servers. Try again.')
+			: null
+	);
 
 	onMount(async () => {
+		listAttempted = true;
 		if (hydrated) return;
 		await loadServers();
 	});
@@ -307,8 +314,9 @@ one at https://mozilla.org/MPL/2.0/.
 		</div>
 	</div>
 
-	<!-- Loading skeleton (cold direct load, before first fetch settles) -->
-	{#if !hydrated}
+	<!-- Loading skeleton (cold direct load, before first fetch settles). Once a
+	     fetch settles without hydration, fall through to the retry state. -->
+	{#if !hydrated && !settledWithoutHydration}
 		<div
 			class="w-full overflow-hidden rounded-none border border-border bg-background"
 			role="status"

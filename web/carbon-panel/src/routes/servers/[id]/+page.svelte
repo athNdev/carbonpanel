@@ -105,6 +105,8 @@ one at https://mozilla.org/MPL/2.0/.
 	let loading = $state(true);
 	let loadError = $state<string | null>(null);
 	let actionLoading = $state(false);
+	let archiveExport = $state<{ show: () => void } | null>(null);
+	let serverActionsTrigger = $state<HTMLButtonElement | null>(null);
 	const subViewTabs = [
 		{ id: 'overview', label: 'Overview', icon: Settings },
 		{ id: 'console', label: 'Console', icon: Terminal },
@@ -493,17 +495,17 @@ one at https://mozilla.org/MPL/2.0/.
 							onaction={handleServerAction}
 						/>
 
-						<ServerArchiveExport {server} disabled={actionLoading} />
-
-						<!-- Dropdown for recreate and delete -->
+						<!-- Dropdown for server context actions -->
 						<DropdownMenu>
 							<DropdownMenuTrigger>
 								{#snippet child({ props })}
 									<button
 										type="button"
 										{...props}
+										bind:this={serverActionsTrigger}
 										disabled={actionLoading}
 										aria-label="More server actions"
+										data-testid="server-actions-menu"
 										class="flex h-10 w-10 cursor-pointer items-center justify-center rounded-none border border-border bg-card text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
 									>
 										<MoreVertical class="h-4 w-4" />
@@ -520,6 +522,15 @@ one at https://mozilla.org/MPL/2.0/.
 								>
 									<Copy class="h-3.5 w-3.5" />
 									<span>Copy Address</span>
+								</DropdownMenuItem>
+								<DropdownMenuItem
+									disabled={actionLoading}
+									data-testid="server-export-archive"
+									class="flex cursor-pointer items-center gap-2 rounded-none px-3 py-2 text-xs text-foreground hover:bg-accent"
+									onclick={() => archiveExport?.show()}
+								>
+									<Archive class="h-3.5 w-3.5" />
+									<span>Export archive</span>
 								</DropdownMenuItem>
 								<DropdownMenuItem
 									class="flex cursor-pointer items-center gap-2 rounded-none px-3 py-2 text-xs text-foreground hover:bg-accent"
@@ -557,6 +568,14 @@ one at https://mozilla.org/MPL/2.0/.
 				{/if}
 			{/snippet}
 		</CarbonPageHeader>
+
+		<!-- The dialog lives beside the menu, not inside its focus scope. -->
+		<ServerArchiveExport
+			bind:this={archiveExport}
+			{server}
+			showTrigger={false}
+			restoreFocusTo={serverActionsTrigger}
+		/>
 
 		<div>
 			<button
