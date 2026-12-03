@@ -19,12 +19,12 @@ running world opens the existing World View viewer in a large modal on
   accessible name, focus moved into the dialog, contained Tab/Shift+Tab,
   Escape to close, a visible close control, and focus returning to the
   invoking element when it still exists.
-- [Carbon Panel design system](../../design-system/README.md) and its
-  [research note](../../design-system/research.md): semantic tokens, icon-only
+- [Carbon Panel design system](../design-system/README.md) and its
+  [research note](../design-system/research.md): semantic tokens, icon-only
   controls need a name, tables must distinguish loading/empty/no-match/error,
   and dense tables may scroll inside a named region rather than hiding
   critical data.
-- [ADR 0016](../../adr/0016-world-library-identity-and-binding.md): a library
+- [ADR 0016](../adr/0016-world-library-identity-and-binding.md): a library
   revision and a live binding are different authorities. A running server owns
   a private writable clone, so the map must identify the live level, not imply
   that the library revision itself is mounted.
