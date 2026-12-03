@@ -71,7 +71,7 @@ SPDX-License-Identifier: MPL-2.0
 <CarbonTile
 	class="flex flex-wrap items-start justify-between gap-4 gap-y-3 rounded-none border-border p-4 transition-colors hover:border-primary/50"
 >
-	<div class="flex min-w-0 flex-1 items-start gap-3.5">
+	<div class="flex min-w-0 flex-1 basis-full items-start gap-3.5 sm:basis-0">
 		{#if result.iconUrl}
 			<img
 				src={result.iconUrl}
