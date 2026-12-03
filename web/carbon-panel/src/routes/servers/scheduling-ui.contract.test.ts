@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
-// Contract checks around the route-level scheduling DOM journey: the dialog
-// uses Carbon's modal focus model and theme tokens, the narrow layout stacks,
-// and the configuration screen no longer owns an inline batch block.
+// Contract checks around the route-level scheduling DOM journey: one compact
+// dashboard card paired with telemetry, one reusable create/edit dialog, inline
+// destructive confirmation (no stacked focus traps), and the narrow/theme rules
+// the browser review must confirm.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -10,14 +11,14 @@ const read = (path: string): string =>
 	readFileSync(new URL(path, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 
 const dialog = read('../../lib/components/ScheduleChangesDialog.svelte');
-const overview = read('../../lib/components/server-ui/ScheduledChanges.svelte');
+const card = read('../../lib/components/server-ui/ScheduledChanges.svelte');
 const bar = read('../../lib/components/carbon/CarbonFloatingActionBar.svelte');
 const configuration = read('../../lib/components/server-configuration.svelte');
 const route = read('./[id]/+page.svelte');
 
 test('the schedule dialog is a Carbon modal with one labelled decision', () => {
 	assert.match(dialog, /<CarbonModal/);
-	assert.match(dialog, /title=\{mode === 'edit' \? 'Edit schedule' : 'Schedule changes'\}/);
+	assert.match(dialog, /isEdit \? 'Review schedule' : 'Schedule changes'/);
 	assert.match(dialog, /<fieldset>/);
 	assert.match(dialog, /<legend>When should these changes apply\?<\/legend>/);
 	assert.match(dialog, /role="radiogroup"/);
@@ -29,13 +30,43 @@ test('the schedule dialog is a Carbon modal with one labelled decision', () => {
 	assert.match(dialog, /Saved as UTC/);
 	assert.match(dialog, /role="alert"/);
 	assert.match(dialog, /role="status"|aria-live="polite"/);
-	assert.doesNotMatch(dialog, /skip while running|idle fallback|cron/i);
+	assert.doesNotMatch(dialog, /skip while running|idle fallback|cron control/i);
+});
+
+test('the create and edit surfaces reuse one dialog with an edit-only review section', () => {
+	assert.match(dialog, /mode\?: 'schedule' \| 'edit'/);
+	assert.match(dialog, /mode = 'schedule'/);
+	assert.match(dialog, /isEdit = \$derived\(mode === 'edit'\)/);
+	assert.match(dialog, /\{#if isEdit\}[\s\S]*?Changes in this schedule/);
+	assert.match(dialog, /Scheduled changes under review/);
+	assert.match(dialog, /Remove scheduled change:/);
+	assert.match(dialog, /Remove change/);
+	assert.match(dialog, /Delete scheduled batch/);
+	assert.match(dialog, /onremove/);
+	assert.match(dialog, /onremovebatch/);
+	// Removal is the only content edit. The dialog never renders an add control
+	// or an editable value for a reviewed row.
+	assert.doesNotMatch(dialog, /Add unsaved changes/);
+	assert.doesNotMatch(dialog, /<input[^>]+bind:value=\{item/);
+	// Destructive confirmation is inline so a second CarbonModal cannot stack a
+	// second focus trap over the review dialog.
+	assert.match(dialog, /review-confirm/);
+	assert.doesNotMatch(dialog, /<CarbonConfirm/);
+});
+
+test('the dialog reflects an empty review without offering an impossible save', () => {
+	assert.match(dialog, /reviewEmpty = \$derived\(isEdit && count === 0\)/);
+	assert.match(dialog, /data-testid="schedule-review-empty"/);
+	assert.match(dialog, /No scheduled changes remain\. The live server was not changed\./);
+	assert.match(dialog, /\{#if reviewEmpty \|\| legacy\}/);
+	assert.match(dialog, /reviewEmpty \? 'Close' : 'Close without changing the window'/);
 });
 
 test('both themes use Carbon tokens rather than fixed colors', () => {
 	for (const [name, source] of [
 		['dialog', dialog],
-		['overview', overview],
+		['card', card],
+		['route', route],
 		['bar', bar]
 	] as const) {
 		assert.ok(source.includes('var(--card)') || source.includes('bg-card'), name);
@@ -45,84 +76,73 @@ test('both themes use Carbon tokens rather than fixed colors', () => {
 	}
 });
 
-test('narrow layouts stack the dialog and Overview without horizontal overflow', () => {
+test('narrow layouts stack the dialog and dashboard card without overflow', () => {
 	assert.match(dialog, /@media \(max-width: 30rem\)/);
 	assert.match(dialog, /\.dialog-footer :global\(button\) \{[\s\S]*?flex: 1 1 100%/);
-	assert.match(overview, /@media \(max-width: 30rem\)/);
-	assert.match(overview, /flex-wrap: wrap/);
-	assert.match(overview, /min-width: 0/);
-	assert.match(overview, /overflow-wrap: anywhere/);
+	assert.match(card, /@media \(max-width: 30rem\)/);
+	assert.match(card, /flex-wrap: wrap/);
+	assert.match(card, /min-width: 0/);
+	assert.match(card, /overflow-wrap: anywhere/);
 });
 
-test('focus anchors sit below the fixed 48px header with a visible 2px ring', () => {
-	for (const [name, source] of [
-		['overview', overview],
-		['bar', bar]
-	] as const) {
-		const idle = /:global\(\.schedule-focus-anchor\)\s*\{([^}]*)\}/.exec(source)?.[1] ?? '';
-		const focused =
-			/:global\(\.schedule-focus-anchor:focus\),\s*:global\(\.schedule-focus-anchor:focus-visible\)\s*\{([^}]*)\}/.exec(
-				source
-			)?.[1] ?? '';
-		assert.match(idle, /position:\s*fixed/, `${name} anchor stays out of flow`);
-		assert.match(idle, /top:\s*3\.5rem/, `${name} anchor clears the 48px header`);
-		assert.match(idle, /pointer-events:\s*none/, `${name} anchor cannot intercept clicks`);
-		assert.match(focused, /clip-path:\s*none/, `${name} focused anchor is not clipped`);
-		assert.match(focused, /outline:\s*2px solid/, `${name} focused anchor draws a 2px ring`);
-	}
-});
-
-test('the Overview focus anchor clears the fixed 256px desktop sidebar', () => {
-	const idle = /:global\(\.schedule-focus-anchor\)\s*\{([^}]*)\}/.exec(overview)?.[1] ?? '';
-	const desktop =
-		/@media \(min-width: 48rem\)\s*\{[\s\S]*?:global\(\.schedule-focus-anchor\)\s*\{([^}]*)\}/.exec(
-			overview
-		)?.[1] ?? '';
-	assert.match(idle, /left:\s*0\.5rem/, 'below the breakpoint the anchor stays below the header');
+test('the dashboard card and telemetry share a responsive top split', () => {
+	assert.match(route, /data-testid="scheduled-dashboard-split"/);
+	assert.match(route, /class="grid grid-cols-1 gap-4 \{scheduledCardVisible/);
+	assert.match(route, /xl:grid-cols-\[minmax\(0,2fr\)_minmax\(0,3fr\)\]/);
+	assert.match(route, /scheduledCardVisible = \$derived\(/);
+	assert.ok(
+		route.includes('$scheduledBatch.open || ($scheduledBatch.loaded && !!$scheduledBatch.error)'),
+		'the card is visible for an open batch or a visible read error'
+	);
 	assert.match(
-		desktop,
-		/left:\s*calc\(16rem \+ 0\.5rem\)/,
-		'from md the anchor starts just right of the fixed 256px sidebar'
+		route,
+		/<ScheduledChanges serverId=\{server\.id\} restoreFocusFallback=\{telemetryHeading\} \/>/
 	);
-});
-
-test('Overview reserves dynamic scroll room for the floating bar', () => {
-	assert.match(overview, /class="scheduled-bar-clearance"/);
-	assert.match(overview, /<\/CarbonTile>[\s\S]*?class="scheduled-bar-clearance"/);
-	const idle = /\.scheduled-bar-clearance\s*\{([^}]*)\}/.exec(overview)?.[1] ?? '';
-	const visible =
-		/:global\(html\[data-carbon-floating-bar-visible\] \.scheduled-bar-clearance\)\s*\{([^}]*)\}/.exec(
-			overview
-		)?.[1] ?? '';
-	assert.match(idle, /display:\s*none/, 'the spacer collapses while the bar is absent');
-	assert.match(visible, /display:\s*block/, 'the spacer appears while the bar is mounted');
+	assert.match(route, /bind:this=\{telemetryHeading\}/);
+	assert.match(route, /data-testid="resource-telemetry-heading"/);
+	assert.match(route, /\[data-testid='resource-telemetry-heading'\]:focus/);
+	assert.equal(
+		(route.match(/<ScheduledChanges/g) ?? []).length,
+		1,
+		'the card is mounted once, outside the tab panels'
+	);
 	assert.match(
-		visible,
-		/height:\s*calc\(var\(--carbon-floating-bar-clearance, 5rem\) \+ 1rem\)/,
-		'the spacer tracks the measured bar height plus a gap'
+		route,
+		/<ServerSettings \{server\} onUpdate=\{loadServer\} \/>\s*<\/ServerTabPanel>/,
+		'Overview no longer owns a scheduled list/action block'
 	);
 });
 
-test('configuration has no inline staged batch or scheduling entry, and Overview owns review actions', () => {
-	assert.doesNotMatch(configuration, /<UpdateBatch/);
-	assert.doesNotMatch(configuration, /Apply window/);
-	assert.doesNotMatch(configuration, /Staged changes/);
-	assert.doesNotMatch(
-		configuration,
-		/<ScheduleChangesDialog|Schedule changes/,
-		'scheduling lives only in the Unsaved changes dialog'
+test('the card is compact and exposes only the review action', () => {
+	assert.match(card, /Scheduled update/);
+	assert.match(card, /data-testid="scheduled-count"/);
+	assert.match(card, /scheduleWindowHeadline/);
+	assert.match(card, /scheduleWindowDetail/);
+	assert.match(card, /Review schedule/);
+	assert.match(
+		card,
+		/onclick=\{\(\) => \(editOpen = true\)\}[\s\S]{0,80}disabled=\{batchLoading\}/
 	);
-	assert.match(route, /<ScheduledChanges serverId=\{server\.id\} \/>/);
-	assert.match(overview, /Edit schedule/);
-	assert.match(overview, /Add unsaved changes/);
-	assert.match(overview, /Delete scheduled change:/);
-	assert.match(overview, /Delete batch/);
-	assert.match(overview, /<CarbonConfirm/);
-	assert.match(overview, /Legacy cron/);
-	assert.match(overview, /legacyCron/);
+	assert.doesNotMatch(card, /Add unsaved changes/);
+	assert.doesNotMatch(card, /Delete batch/);
+	assert.doesNotMatch(card, /<CarbonConfirm/);
+	assert.doesNotMatch(card, /fragments\/UpdateBatch/);
+	assert.match(card, /<ScheduleChangesDialog/);
 });
 
-test('the floating bar offers scheduling only after a settled, closed batch read', () => {
+test('the card keeps its dialog mounted when the last item closes the batch', () => {
+	assert.match(card, /\{:else if active\}/);
+	assert.match(
+		card,
+		/\{:else if active\}[\s\S]*?<\/CarbonTile>[\s\S]*?\{\/if\}[\s\S]*?<ScheduleChangesDialog/,
+		'the dialog is outside the active card conditional'
+	);
+	assert.match(card, /onclose=\{handleEditClose\}/);
+	assert.match(card, /if \(!active\) restoreFocusFallback\?\.focus\(\)/);
+	assert.match(card, /expectedBatchRevision: BigInt\(batch\.revision\)/);
+});
+
+test('the floating bar keeps its own immutable scheduling integration', () => {
 	assert.match(
 		bar,
 		/const batchLoaded = \$derived\(batch\.serverId === serverId && batch\.loaded\)/
@@ -154,20 +174,38 @@ test('the floating bar offers scheduling only after a settled, closed batch read
 	assert.match(bar, /entry\.schedule!\(window, reviewed\.revision, reviewed\.batchId/);
 });
 
-test('Overview locks its batch actions while a replacement read is in flight', () => {
+test('the floating bar focus anchor stays below the fixed header', () => {
+	const source = bar;
+	const idle = /:global\(\.schedule-focus-anchor\)\s*\{([^}]*)\}/.exec(source)?.[1] ?? '';
+	const focused =
+		/:global\(\.schedule-focus-anchor:focus\),\s*:global\(\.schedule-focus-anchor:focus-visible\)\s*\{([^}]*)\}/.exec(
+			source
+		)?.[1] ?? '';
+	assert.match(idle, /position:\s*fixed/);
+	assert.match(idle, /top:\s*3\.5rem/);
+	assert.match(idle, /pointer-events:\s*none/);
+	assert.match(focused, /clip-path:\s*none/);
+	assert.match(focused, /outline:\s*2px solid/);
+});
+
+test('configuration has no inline staged batch or scheduling entry', () => {
+	assert.doesNotMatch(configuration, /<UpdateBatch/);
+	assert.doesNotMatch(configuration, /Apply window/);
+	assert.doesNotMatch(configuration, /Staged changes/);
+	assert.doesNotMatch(
+		configuration,
+		/<ScheduleChangesDialog|Schedule changes/,
+		'scheduling lives only in the Unsaved changes dialog'
+	);
+});
+
+test('the card and dialog lock content actions during a replacement read or removal', () => {
 	assert.match(
-		overview,
+		card,
 		/let batchLoading = \$derived\(batch\.serverId === serverId && batch\.loading\)/
 	);
-	assert.match(overview, /let batchBusy = \$derived\(batchLoading \|\| batchError\)/);
-	assert.match(overview, /canAddUnsaved[\s\S]*?!batchBusy/);
-	assert.match(
-		overview,
-		/onclick=\{\(\) => \(editOpen = true\)\}[\s\S]{0,80}disabled=\{batchBusy\}/
-	);
-	assert.match(
-		overview,
-		/onclick=\{\(\) => askDelete\(item\.id\)\}[\s\S]{0,80}disabled=\{batchBusy\}/
-	);
-	assert.match(overview, /onclick=\{\(\) => askDelete\(''\)\}[\s\S]{0,80}disabled=\{batchBusy\}/);
+	assert.match(card, /disabled=\{batchLoading\}/);
+	assert.match(dialog, /busy = \$derived\(submitting \|\| removing !== null\)/);
+	assert.match(dialog, /disabled=\{busy\}/);
+	assert.match(dialog, /onclick=\{\(\) => askRemove\(item\.id\)\}/);
 });

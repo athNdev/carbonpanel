@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
-// Full route-level scheduling journey: dirty configuration -> floating bar
-// dialog -> one open batch -> Overview review/add/edit/delete -> pending bar
-// shows only immediate apply/discard. Real components, real store, fake RPC.
+// Route-level scheduling journey: dirty configuration -> floating bar dialog
+// -> one open batch -> compact dashboard card -> reusable review dialog with
+// edit-window, per-item removal, whole-batch deletion and focus fallback.
+// Real components, real store, fake RPC.
 import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 // @ts-expect-error -- Bun supplies this test-only module; the app tsconfig omits Bun types.
@@ -131,35 +132,21 @@ function dialog(title: string): HTMLElement | undefined {
 	);
 }
 
-/**
- * Focus restoration must land on the visible skip-style anchor, not the old
- * 1x1 sr-only node. Happy DOM has no layout, so bounds are proven through the
- * focused style (not clipped, min-size, real outline) plus client rects.
- */
-function assertVisibleFocus(anchor: 'bar' | 'overview') {
-	const active = document.activeElement as HTMLElement | null;
-	assert.ok(active, 'focus lands on a control');
-	assert.equal(active.dataset.scheduleFocusAnchor, anchor);
-	assert.equal(active.tabIndex, -1);
-	assert.match(
-		active.textContent ?? '',
-		anchor === 'bar' ? /Unsaved changes/ : /Scheduled changes/
+function removeControl(target: ParentNode, summary: string): HTMLButtonElement {
+	const found = target.querySelector<HTMLButtonElement>(
+		`button[aria-label="Remove scheduled change: ${summary}"]`
 	);
-	const style = getComputedStyle(active);
-	assert.notEqual(style.display, 'none', 'the focus target is rendered');
-	assert.notEqual(style.visibility, 'hidden', 'the focus target is not hidden');
-	assert.equal(style.position, 'fixed', 'the focused target stays out of flow and cannot reflow');
-	assert.equal(style.pointerEvents, 'none', 'the focus anchor cannot swallow a following click');
-	assert.ok(
-		parseFloat(style.top) >= 48,
-		`the focus target clears the fixed 48px header (top ${style.top})`
-	);
-	assert.notEqual(style.clipPath, 'inset(50%)', 'the focused target is not visually clipped');
-	assert.equal(style.outlineStyle, 'solid', 'the target draws a real focus ring');
-	assert.equal(style.outlineWidth, '2px', 'the focus ring is 2px');
-	assert.ok(parseFloat(style.minHeight) > 1, 'the focused target has a non-zero height');
-	assert.ok(parseFloat(style.minWidth) > 0, 'the focused target has a non-zero width');
-	assert.ok(active.getClientRects().length > 0, 'the focus target has an on-screen box');
+	assert.ok(found, `the review row for ${summary} has a remove control`);
+	return found;
+}
+
+function openReview(target: ParentNode) {
+	const review = button(target, 'Review schedule');
+	assert.ok(review, 'the card offers Review schedule');
+	// A real pointer click focuses the trigger before the dialog records the
+	// element it will restore; mirror that for the focus assertion.
+	review.focus();
+	review.click();
 }
 
 function editMotd(target: HTMLElement, value: string) {
@@ -186,7 +173,7 @@ interface FakeBatch {
 	items: FakeItem[];
 }
 
-test('schedule the first edit, add a later edit to the same batch, edit and delete it', async () => {
+test('schedule the first edit, review it, edit the window, remove one and then the last change', async () => {
 	let live = 'live';
 	let items: FakeItem[] = [];
 	let revision = 0;
@@ -213,7 +200,6 @@ test('schedule the first edit, add a later edit to the same batch, edit and dele
 		updateServerConfig: async (request: Record<string, unknown>) => {
 			requests.push(request);
 			if (request.updateBatchWindow) {
-				// Production only bumps the revision when the window changes.
 				const expectedBatchId = String(request.expectedBatchId ?? '');
 				const expectedRevision = Number(request.expectedBatchRevision ?? 0);
 				if (!batch.open || expectedBatchId !== batchId || expectedRevision !== revision) {
@@ -230,9 +216,6 @@ test('schedule the first edit, add a later edit to the same batch, edit and dele
 				return { categories: config(live) };
 			}
 			if (request.stage) {
-				// Mirror the backend: an add must name the batch and revision it
-				// reviewed. An empty id expects no open batch, and a next-restart
-				// stage does not bump the revision.
 				const expectedBatchId = String(request.expectedBatchId ?? '');
 				const expectedRevision = Number(request.expectedBatchRevision ?? 0);
 				if (batch.open) {
@@ -245,20 +228,12 @@ test('schedule the first edit, add a later edit to the same batch, edit and dele
 				const summary = `config: motd (${String((request.updates as Record<string, string>).motd)})`;
 				const existing = items.find((item) => item.kind === 'config');
 				if (existing) {
-					// The store merges a repeated key into the row that owns it.
 					items = items.map((item) => (item.id === existing.id ? { ...item, summary } : item));
 				} else {
 					nextItem += 1;
 					items = [
 						...items,
-						{
-							id: `item-${nextItem}`,
-							kind: 'config',
-							action: 'update',
-							summary
-						},
-						// A batch can also carry a staged content item; the route
-						// journey needs a remaining item after deleting the config one.
+						{ id: `item-${nextItem}`, kind: 'config', action: 'update', summary },
 						{ id: `item-mod-${nextItem}`, kind: 'mod', action: 'install', summary: 'installed.jar' }
 					];
 				}
@@ -309,9 +284,12 @@ test('schedule the first edit, add a later edit to the same batch, edit and dele
 	(rpcClient as unknown as { config: typeof configClient }).config = configClient;
 
 	const configTarget = document.createElement('div');
-	const overviewTarget = document.createElement('div');
+	const cardTarget = document.createElement('div');
 	const barTarget = document.createElement('div');
-	document.body.append(configTarget, overviewTarget, barTarget);
+	const fallback = document.createElement('h2');
+	fallback.textContent = 'Resource telemetry';
+	fallback.tabIndex = -1;
+	document.body.append(configTarget, cardTarget, barTarget, fallback);
 	const configUi = createClassComponent({
 		component: ServerConfiguration as never,
 		target: configTarget,
@@ -333,158 +311,156 @@ test('schedule the first edit, add a later edit to the same batch, edit and dele
 		target: barTarget,
 		props: { serverId: server.id }
 	});
-	const overviewUi = mount(ScheduledChanges as never, {
-		target: overviewTarget,
-		props: { serverId: server.id }
+	const cardUi = mount(ScheduledChanges as never, {
+		target: cardTarget,
+		props: { serverId: server.id, restoreFocusFallback: fallback }
 	});
 
 	const cleanup = () => {
 		unmount(barUi);
-		unmount(overviewUi);
+		unmount(cardUi);
 		configUi.$destroy();
 		dirtySections.unregister('server-settings');
 		configTarget.remove();
-		overviewTarget.remove();
+		cardTarget.remove();
 		barTarget.remove();
+		fallback.remove();
 	};
 
 	try {
 		await flush();
 		editMotd(configTarget, 'first scheduled');
 		await flush(20);
-		assert.ok(button(barTarget, 'Schedule changes'), 'bar offers scheduling before a batch exists');
-		assert.ok(button(barTarget, 'Undo all'), 'bar offers discard while pending=false');
+		assert.ok(
+			button(barTarget, 'Schedule changes'),
+			'the bar offers scheduling before a batch exists'
+		);
+		assert.equal(
+			cardTarget.querySelector('[data-testid="scheduled-changes"]'),
+			null,
+			'no card without a batch'
+		);
 
 		button(barTarget, 'Schedule changes')!.click();
 		await flush(120);
 		const scheduleDialog = dialog('Schedule changes');
-		assert.ok(scheduleDialog, 'the bar opens the accessible schedule dialog');
-		assert.match(scheduleDialog.textContent ?? '', /When should these changes apply\?/);
-		assert.match(scheduleDialog.textContent ?? '', /What happens when this runs\?/);
+		assert.ok(scheduleDialog, 'the bar opens the create dialog');
 		button(scheduleDialog, 'Schedule changes')!.click();
-		await flush(140);
+		await flush(160);
 
 		const firstStage = requests.find((request) => request.stage === true);
 		assert.ok(firstStage, 'the first edit is staged, not applied');
 		assert.equal(firstStage.window, ConfigApplyWindow.NEXT_RESTART);
-		assert.equal(Number(firstStage.expectedBatchRevision), 0);
-		assert.equal(firstStage.expectedBatchId, '', 'the first stage reviewed no open batch');
 		assert.equal(live, 'live', 'the live config stays untouched');
-		assertVisibleFocus('bar');
 
-		// The store now has one open batch. The bar must not offer a second one.
-		assert.equal(button(barTarget, 'Schedule changes'), undefined);
-		assert.ok(button(barTarget, 'Apply now'), 'pending bar offers immediate apply');
-		assert.ok(button(barTarget, 'Discard'), 'pending bar offers discard');
-		assert.ok(
-			overviewTarget.querySelector('[data-testid="scheduled-changes"]'),
-			'Overview renders the open batch without a reload'
+		const card = cardTarget.querySelector<HTMLElement>('[data-testid="scheduled-changes"]');
+		assert.ok(card, 'the dashboard card appears after scheduling');
+		assert.match(card.textContent ?? '', /Scheduled update/);
+		assert.match(card.textContent ?? '', /2\s+changes waiting/);
+		assert.match(card.textContent ?? '', /Next restart/);
+		assert.match(card.textContent ?? '', /Review schedule/);
+		assert.equal(cardTarget.querySelector('[data-testid="scheduled-error"]'), null);
+		// The old large Overview block is gone.
+		assert.equal(button(cardTarget, 'Add unsaved changes'), undefined);
+		assert.equal(button(cardTarget, 'Delete batch'), undefined);
+		assert.equal(button(cardTarget, 'Edit schedule'), undefined);
+
+		// The same dialog opens from the card. Cancel returns focus to the visible
+		// Review trigger, and reopening does not stack a second dialog.
+		openReview(card);
+		await flush(120);
+		let review = dialog('Review schedule');
+		assert.ok(review, 'Review schedule opens the edit dialog');
+		assert.equal(document.querySelectorAll('[role="dialog"]').length, 1);
+		assert.match(review.textContent ?? '', /Changes in this schedule/);
+		assert.match(review.textContent ?? '', /Configuration/);
+		assert.match(review.textContent ?? '', /config: motd \(first scheduled\)/);
+		assert.match(review.textContent ?? '', /installed.jar/);
+		button(review, 'Cancel')!.click();
+		await flush(160);
+		assert.equal(dialog('Review schedule'), undefined);
+		assert.equal(
+			document.activeElement?.textContent?.trim(),
+			'Review schedule',
+			'cancel returns focus to the card action'
 		);
-		assert.match(overviewTarget.textContent ?? '', /config: motd \(first scheduled\)/);
 
-		// A later configuration edit joins the same batch from Overview.
-		editMotd(configTarget, 'second scheduled');
+		openReview(card);
+		await flush(120);
+		review = dialog('Review schedule');
+		assert.ok(review, 'the edit dialog reopens');
+		assert.equal(document.querySelectorAll('[role="dialog"]').length, 1, 'the popup is reused');
+		(review.querySelector('input[type="radio"][value="idle"]') as HTMLInputElement).click();
 		await flush(20);
-		const add = button(overviewTarget, 'Add unsaved changes');
-		assert.ok(add, 'Overview can add eligible unsaved configuration edits');
-		add.click();
-		await flush(140);
-		const stageRequests = requests.filter((request) => request.stage === true);
-		assert.equal(stageRequests.length, 2, 'the later edit joins the same batch');
-		assert.equal(stageRequests[1].window, ConfigApplyWindow.NEXT_RESTART);
-		assert.equal(
-			Number(stageRequests[1].expectedBatchRevision),
-			0,
-			'a next-restart stage does not bump the revision'
-		);
-		assert.equal(
-			stageRequests[1].expectedBatchId,
-			batchId,
-			'the add carries the batch identity it reviewed'
-		);
-		assert.equal(items.length, 2, 'the batch now carries both edits');
-		assert.equal(
-			unrelatedDirty,
-			true,
-			'staging configuration edits leaves an unrelated dirty section untouched'
-		);
-		assertVisibleFocus('overview');
-
-		// Edit the window of the reviewed batch. Cancel first: focus must return
-		// to the persistent Overview anchor, not fall to the document body.
-		assert.ok(button(overviewTarget, 'Edit schedule'));
-		button(overviewTarget, 'Edit schedule')!.click();
-		await flush(120);
-		let editDialog = dialog('Edit schedule');
-		assert.ok(editDialog, 'the edit dialog opens from Overview');
-		button(editDialog, 'Cancel')!.click();
-		await flush(120);
-		assertVisibleFocus('overview');
-
-		button(overviewTarget, 'Edit schedule')!.click();
-		await flush(120);
-		editDialog = dialog('Edit schedule');
-		assert.ok(editDialog, 'the edit dialog reopens after cancel');
-		(editDialog.querySelector('input[type="radio"][value="idle"]') as HTMLInputElement).click();
-		await flush(20);
-		const idle = editDialog.querySelector('input[type="number"]') as HTMLInputElement;
+		const idle = review.querySelector('input[type="number"]') as HTMLInputElement;
 		idle.value = '7';
 		idle.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true }));
 		await flush(20);
-		button(editDialog, 'Save schedule')!.click();
-		await flush(140);
+		button(review, 'Save schedule')!.click();
+		await flush(160);
+
 		const editRequest = requests.find((request) => request.updateBatchWindow === true);
 		assert.ok(editRequest, 'the schedule edit uses the batch-window operation');
 		assert.equal(editRequest.window, ConfigApplyWindow.IDLE);
 		assert.equal(editRequest.idleMinutes, 7);
-		assert.equal(Number(editRequest.expectedBatchRevision), 0);
-		assert.equal(editRequest.expectedBatchId, batchId);
-		assert.match(overviewTarget.textContent ?? '', /After 7 idle minutes/);
-		assertVisibleFocus('overview');
-
-		// Delete one item with confirmation, then the remaining batch.
-		const deleteItem = Array.from(
-			overviewTarget.querySelectorAll<HTMLButtonElement>('button')
-		).find((candidate) =>
-			candidate.getAttribute('aria-label')?.startsWith('Delete scheduled change')
+		assert.match(card.textContent ?? '', /When empty/);
+		assert.match(card.textContent ?? '', /After 7 idle minutes/);
+		assert.equal(
+			document.activeElement?.textContent?.trim(),
+			'Review schedule',
+			'saving returns focus to the card action'
 		);
-		assert.ok(deleteItem, 'each reviewed item has a confirmed delete');
-		deleteItem.click();
-		await flush(120);
-		let itemConfirm = dialog('Delete scheduled change?');
-		assert.ok(itemConfirm, 'deleting an item asks for confirmation');
-		button(itemConfirm, 'Cancel')!.click();
-		await flush(120);
-		assertVisibleFocus('overview');
 
-		deleteItem.click();
+		// Remove one of two changes with an explicit inline confirmation.
+		openReview(card);
 		await flush(120);
-		itemConfirm = dialog('Delete scheduled change?');
-		assert.ok(itemConfirm, 'the delete confirmation reopens after cancel');
-		button(itemConfirm, 'Delete change')!.click();
-		await flush(140);
-		assert.equal(items.length, 1, 'the confirmed delete removes only that item');
-		assertVisibleFocus('overview');
+		review = dialog('Review schedule');
+		assert.ok(review);
+		removeControl(review, 'config: motd (first scheduled)').click();
+		await flush(20);
+		assert.equal(document.querySelectorAll('[role="dialog"]').length, 1, 'no stacked focus trap');
+		const removeGroup = review.querySelector('[role="group"][aria-label="Remove Configuration?"]');
+		assert.ok(removeGroup, 'the row asks before removing');
+		button(removeGroup as HTMLElement, 'Remove change')!.click();
+		await flush(160);
+		assert.equal(items.length, 1, 'the confirmed removal removes only that item');
+		assert.match(card.textContent ?? '', /1\s+change waiting/);
+		assert.equal(
+			document.activeElement?.textContent?.trim(),
+			'Changes in this schedule',
+			'focus stays in the review after a row disappears'
+		);
 
-		button(overviewTarget, 'Delete batch')!.click();
-		await flush(120);
-		const batchConfirm = dialog('Delete the scheduled batch?');
-		assert.ok(batchConfirm, 'deleting the batch asks for confirmation');
-		button(batchConfirm, 'Delete batch')!.click();
-		await flush(140);
+		// Removing the last change hides the card while the dialog stays open to
+		// explain the empty result.
+		removeControl(review, 'installed.jar').click();
+		await flush(20);
+		const lastGroup = review.querySelector('[role="group"][aria-label="Remove Mod?"]');
+		assert.ok(lastGroup);
+		button(lastGroup as HTMLElement, 'Remove change')!.click();
+		await flush(160);
 		assert.equal(items.length, 0);
 		assert.equal(
-			overviewTarget.querySelector('[data-testid="scheduled-changes"]'),
+			cardTarget.querySelector('[data-testid="scheduled-changes"]'),
 			null,
-			'the Overview section disappears when the batch closes'
+			'the card disappears'
 		);
-		assertVisibleFocus('overview');
+		assert.ok(dialog('Review schedule'), 'the open dialog survives the card disappearing');
+		assert.match(dialog('Review schedule')!.textContent ?? '', /No scheduled changes remain/);
+		button(dialog('Review schedule')!, 'Close')!.click();
+		await flush(160);
+		assert.equal(dialog('Review schedule'), undefined);
+		assert.equal(
+			document.activeElement,
+			fallback,
+			'focus lands on the visible telemetry heading when the card vanishes'
+		);
 	} finally {
 		cleanup();
 	}
 });
 
-test('scheduling waits for the batch read and a failed read offers a visible retry', async () => {
+test('a failed batch read shows a card retry and never offers scheduling', async () => {
 	let read = deferred<void>();
 	let failRead = true;
 	(rpcClient as unknown as { config: Record<string, unknown> }).config = {
@@ -499,9 +475,9 @@ test('scheduling waits for the batch read and a failed read offers a visible ret
 	};
 
 	const configTarget = document.createElement('div');
-	const overviewTarget = document.createElement('div');
+	const cardTarget = document.createElement('div');
 	const barTarget = document.createElement('div');
-	document.body.append(configTarget, overviewTarget, barTarget);
+	document.body.append(configTarget, cardTarget, barTarget);
 	const configUi = createClassComponent({
 		component: ServerConfiguration as never,
 		target: configTarget,
@@ -511,8 +487,8 @@ test('scheduling waits for the batch read and a failed read offers a visible ret
 		target: barTarget,
 		props: { serverId: server.id }
 	});
-	const overviewUi = mount(ScheduledChanges as never, {
-		target: overviewTarget,
+	const cardUi = mount(ScheduledChanges as never, {
+		target: cardTarget,
 		props: { serverId: server.id }
 	});
 
@@ -520,57 +496,45 @@ test('scheduling waits for the batch read and a failed read offers a visible ret
 		await flush();
 		editMotd(configTarget, 'wait for the batch');
 		await flush(20);
-		assert.equal(
-			button(barTarget, 'Schedule changes'),
-			undefined,
-			'scheduling is not offered while the batch read is still in flight'
-		);
+		assert.equal(button(barTarget, 'Schedule changes'), undefined);
+		assert.equal(cardTarget.querySelector('[data-testid="scheduled-changes"]'), null);
 
 		read.resolve();
 		await flush();
-		const barAlert = barTarget.querySelector('[role="alert"]');
-		assert.ok(barAlert, 'the floating bar renders the read error');
-		assert.match(barAlert.textContent ?? '', /Could not read scheduled changes/);
-		assert.ok(button(barTarget, 'Retry'), 'the bar offers a retry');
-		assert.equal(
-			button(barTarget, 'Schedule changes'),
-			undefined,
-			'an unknown batch state never offers scheduling'
-		);
+		const cardAlert = cardTarget.querySelector('[role="alert"]');
+		assert.ok(cardAlert, 'the dashboard card renders the read error');
+		assert.match(cardAlert.textContent ?? '', /Could not read the scheduled changes/);
+		assert.ok(button(cardTarget, 'Retry'), 'the card offers a retry');
+		assert.equal(button(barTarget, 'Schedule changes'), undefined);
 
-		const overviewAlert = overviewTarget.querySelector('[role="alert"]');
-		assert.ok(overviewAlert, 'Overview also renders the read error');
-		assert.ok(button(overviewTarget, 'Retry'), 'Overview offers a retry');
-
-		// Retry clears the visible error before its replacement read settles.
-		// During that gap the old loaded=true state must not re-offer scheduling.
 		failRead = false;
 		read = deferred<void>();
-		button(barTarget, 'Retry')!.click();
+		button(cardTarget, 'Retry')!.click();
 		await flush(20);
-		assert.equal(barTarget.querySelector('[role="alert"]'), null, 'the error clears after retry');
-		const duringRetry = button(barTarget, 'Schedule changes');
-		assert.ok(
-			!duringRetry || duringRetry.disabled,
-			'scheduling is absent or disabled while the replacement read is in flight'
-		);
+		assert.equal(cardTarget.querySelector('[role="alert"]'), null, 'the error clears after retry');
+		assert.equal(cardTarget.querySelector('[data-testid="scheduled-changes"]'), null);
 
 		read.resolve();
 		await flush();
 		const settled = button(barTarget, 'Schedule changes');
 		assert.ok(settled, 'scheduling appears once the closed batch read settles');
-		assert.equal(settled.disabled, false, 'scheduling is enabled after the successful retry');
+		assert.equal(settled.disabled, false);
+		assert.equal(
+			cardTarget.querySelector('[data-testid="scheduled-changes"]'),
+			null,
+			'still no card'
+		);
 	} finally {
 		unmount(barUi);
-		unmount(overviewUi);
+		unmount(cardUi);
 		configUi.$destroy();
 		configTarget.remove();
-		overviewTarget.remove();
+		cardTarget.remove();
 		barTarget.remove();
 	}
 });
 
-test('Overview locks every batch action while a replacement read is in flight', async () => {
+test('the card locks Review while a replacement read is in flight', async () => {
 	const retryGate = deferred<void>();
 	let mode: 'ok' | 'fail' | 'hold' = 'ok';
 	const openBatch = {
@@ -593,314 +557,39 @@ test('Overview locks every batch action while a replacement read is in flight', 
 		discardUpdateBatch: async () => ({})
 	};
 
-	const configTarget = document.createElement('div');
-	const overviewTarget = document.createElement('div');
-	document.body.append(configTarget, overviewTarget);
-	const configUi = createClassComponent({
-		component: ServerConfiguration as never,
-		target: configTarget,
-		props: { server }
-	});
-	const overviewUi = mount(ScheduledChanges as never, {
-		target: overviewTarget,
+	const cardTarget = document.createElement('div');
+	document.body.append(cardTarget);
+	const cardUi = mount(ScheduledChanges as never, {
+		target: cardTarget,
 		props: { serverId: server.id }
 	});
 
 	try {
 		await flush();
-		editMotd(configTarget, 'pending add');
-		await flush(20);
-		const add = button(overviewTarget, 'Add unsaved changes');
-		assert.ok(add, 'the add action starts enabled');
-		const itemDelete = Array.from(
-			overviewTarget.querySelectorAll<HTMLButtonElement>('button')
-		).find((candidate) =>
-			candidate.getAttribute('aria-label')?.startsWith('Delete scheduled change')
-		);
-		assert.ok(itemDelete, 'the item delete starts enabled');
+		const review = button(cardTarget, 'Review schedule');
+		assert.ok(review, 'the review action starts enabled');
+		assert.equal(review.disabled, false);
 
-		// Produce a read error over the still-open batch, then hold the retry.
 		mode = 'fail';
 		await loadScheduledBatch(server.id);
 		await flush();
-		assert.ok(button(overviewTarget, 'Retry'), 'the error offers a retry');
+		assert.ok(button(cardTarget, 'Retry'), 'the error offers a retry');
 
 		mode = 'hold';
-		button(overviewTarget, 'Retry')!.click();
+		button(cardTarget, 'Retry')!.click();
 		await flush(20);
-		assert.equal(button(overviewTarget, 'Edit schedule')?.disabled, true, 'edit is locked');
-		assert.equal(button(overviewTarget, 'Delete batch')?.disabled, true, 'batch delete is locked');
-		assert.equal(add.disabled, true, 'add is locked');
-		assert.equal(itemDelete.disabled, true, 'item delete is locked');
+		assert.equal(button(cardTarget, 'Review schedule')?.disabled, true, 'review is locked');
 
 		retryGate.resolve();
 		await flush();
-		assert.equal(button(overviewTarget, 'Edit schedule')?.disabled, false, 'edit unlocks');
-		assert.equal(button(overviewTarget, 'Delete batch')?.disabled, false, 'batch delete unlocks');
-		assert.equal(add.disabled, false, 'add unlocks');
-		assert.equal(itemDelete.disabled, false, 'item delete unlocks');
+		assert.equal(button(cardTarget, 'Review schedule')?.disabled, false, 'review unlocks');
 	} finally {
-		unmount(overviewUi);
-		configUi.$destroy();
-		configTarget.remove();
-		overviewTarget.remove();
+		unmount(cardUi);
+		cardTarget.remove();
 	}
 });
 
-test('a concurrent window retarget refuses a stale add and refreshes the store', async () => {
-	const requests: Array<Record<string, unknown>> = [];
-	let batch = {
-		open: true,
-		batchId: 'batch-1',
-		window: ConfigApplyWindow.NEXT_RESTART,
-		applyAtUnix: 0n,
-		idleMinutes: 0,
-		revision: 1n,
-		items: [{ id: 'item-1', kind: 'config', action: 'update', summary: 'config: motd (live)' }]
-	};
-	const configClient = {
-		getServerConfig: async () => ({ categories: config('live') }),
-		getUpdateBatch: async () => ({ ...batch, items: [...batch.items] }),
-		updateServerConfig: async (request: Record<string, unknown>) => {
-			requests.push(request);
-			if (request.stage) {
-				const expected = Number(request.expectedBatchRevision ?? 0);
-				if (
-					String(request.expectedBatchId ?? '') !== batch.batchId ||
-					expected !== Number(batch.revision)
-				) {
-					// Mirror the interceptor: it reports the failure once and tags
-					// the rejected error so a caller with its own UI stays quiet.
-					const refusal = Object.assign(
-						new Error('The scheduled batch changed since it was reviewed.'),
-						{ __rpcToasted: true }
-					);
-					toasts.push(`error:${refusal.message}`);
-					throw refusal;
-				}
-				batch = {
-					...batch,
-					revision: batch.revision + 1n,
-					items: [
-						...batch.items,
-						{
-							id: 'item-2',
-							kind: 'config',
-							action: 'update',
-							summary: `config: motd (${String((request.updates as Record<string, string>).motd)})`
-						}
-					]
-				};
-			}
-			return { categories: config('live') };
-		},
-		discardUpdateBatch: async () => ({})
-	};
-	(rpcClient as unknown as { config: typeof configClient }).config = configClient;
-
-	const configTarget = document.createElement('div');
-	const overviewTarget = document.createElement('div');
-	document.body.append(configTarget, overviewTarget);
-	const configUi = createClassComponent({
-		component: ServerConfiguration as never,
-		target: configTarget,
-		props: { server }
-	});
-	const overviewUi = mount(ScheduledChanges as never, {
-		target: overviewTarget,
-		props: { serverId: server.id }
-	});
-
-	try {
-		await flush();
-		editMotd(configTarget, 'stale add');
-		await flush(20);
-		assert.ok(button(overviewTarget, 'Add unsaved changes'), 'the add action starts enabled');
-
-		// Another editor moves the same batch to an idle window and bumps the
-		// revision after this view read it. The local store is now stale.
-		batch = {
-			...batch,
-			window: ConfigApplyWindow.IDLE,
-			idleMinutes: 5,
-			revision: 2n
-		};
-
-		button(overviewTarget, 'Add unsaved changes')!.click();
-		await flush(140);
-
-		const stageAttempts = requests.filter((request) => request.stage === true);
-		assert.equal(stageAttempts.length, 1, 'the stale add is attempted once');
-		assert.equal(Number(stageAttempts[0].expectedBatchRevision), 1);
-		assert.equal(batch.items.length, 1, 'the refused add does not join or retarget the batch');
-		assert.equal(batch.window, ConfigApplyWindow.IDLE, 'the concurrent window is preserved');
-		assert.equal(batch.idleMinutes, 5);
-		const failureToasts = toasts.filter((entry) => entry.startsWith('error:'));
-		assert.equal(failureToasts.length, 1, 'exactly one visible failure message');
-		assert.equal(
-			new Set(failureToasts).size,
-			1,
-			'the interceptor toast is not duplicated by the local add handler'
-		);
-		assert.match(failureToasts[0], /changed since it was reviewed/, 'the refusal explains itself');
-		const inline = overviewTarget.querySelector('[data-testid="scheduled-refusal"]');
-		assert.ok(inline, 'Overview shows the stale add refusal inline');
-		assert.match(inline.textContent ?? '', /changed since it was reviewed/);
-		assert.equal(
-			overviewTarget.querySelectorAll('[role="alert"]').length,
-			1,
-			'Overview shows exactly one inline refusal'
-		);
-		assert.match(
-			overviewTarget.textContent ?? '',
-			/After 5 idle minutes/,
-			'the store refreshes to the authoritative window after the refusal'
-		);
-	} finally {
-		unmount(overviewUi);
-		configUi.$destroy();
-		configTarget.remove();
-		overviewTarget.remove();
-	}
-});
-
-// Happy DOM has no layout engine: setting a CSS custom property cannot emulate
-// a narrow viewport or prove overflow. The real 320px/overflow check belongs to
-// the browser review harness; here we exercise both themes and keep every
-// action reachable through the component's public DOM. The source contract
-// (`scheduling-ui.contract.test.ts`) pins the wrap/min-width/no-overflow rules.
-test('both themes keep every scheduling action reachable', async () => {
-	const previousTheme = document.documentElement.dataset.theme;
-	(rpcClient as unknown as { config: Record<string, unknown> }).config = {
-		getServerConfig: async () => ({ categories: config('live') }),
-		getUpdateBatch: async () => ({
-			open: true,
-			batchId: 'batch-1',
-			window: ConfigApplyWindow.NEXT_RESTART,
-			applyAtUnix: 0n,
-			idleMinutes: 0,
-			revision: 1n,
-			items: [{ id: 'i1', kind: 'config', action: 'update', summary: 'config: motd' }]
-		}),
-		updateServerConfig: async () => ({ categories: config('live') }),
-		discardUpdateBatch: async () => ({})
-	};
-
-	const target = document.createElement('div');
-	document.body.appendChild(target);
-	const ui = mount(ScheduledChanges as never, {
-		target,
-		props: { serverId: server.id }
-	});
-
-	try {
-		for (const theme of ['light', 'dark'] as const) {
-			document.documentElement.dataset.theme = theme;
-			await flush();
-			const section = target.querySelector('[data-testid="scheduled-changes"]');
-			assert.ok(section, `Overview scheduling renders in ${theme}`);
-			assert.ok(button(target, 'Edit schedule'), 'edit remains reachable');
-			assert.ok(button(target, 'Delete batch'), 'batch delete remains reachable');
-		}
-	} finally {
-		unmount(ui);
-		target.remove();
-		if (previousTheme === undefined) delete document.documentElement.dataset.theme;
-		else document.documentElement.dataset.theme = previousTheme;
-	}
-});
-
-test('a replacement batch at revision zero refuses a stale add', async () => {
-	let current = {
-		open: true,
-		batchId: 'batch-A',
-		window: ConfigApplyWindow.NEXT_RESTART,
-		applyAtUnix: 0n,
-		idleMinutes: 0,
-		revision: 0n,
-		items: [{ id: 'item-A', kind: 'config', action: 'update', summary: 'config: motd (A)' }]
-	};
-	const stageRequests: Array<Record<string, unknown>> = [];
-	const configClient = {
-		getServerConfig: async () => ({ categories: config('live') }),
-		getUpdateBatch: async () => ({ ...current, items: [...current.items] }),
-		updateServerConfig: async (request: Record<string, unknown>, options?: unknown) => {
-			stageRequests.push(request);
-			if (request.stage) {
-				const expectedId = String(request.expectedBatchId ?? '');
-				const expectedRevision = Number(request.expectedBatchRevision ?? 0);
-				if (
-					!current.open ||
-					expectedId !== current.batchId ||
-					expectedRevision !== Number(current.revision)
-				) {
-					const refusal = Object.assign(
-						new Error('The scheduled batch changed since it was reviewed.'),
-						{ __rpcToasted: true }
-					);
-					if (!hasSilentHeader(options)) toasts.push(`error:${refusal.message}`);
-					throw refusal;
-				}
-			}
-			return { categories: config('live') };
-		},
-		discardUpdateBatch: async () => ({})
-	};
-	(rpcClient as unknown as { config: typeof configClient }).config = configClient;
-
-	const configTarget = document.createElement('div');
-	const overviewTarget = document.createElement('div');
-	document.body.append(configTarget, overviewTarget);
-	const configUi = createClassComponent({
-		component: ServerConfiguration as never,
-		target: configTarget,
-		props: { server }
-	});
-	const overviewUi = mount(ScheduledChanges as never, {
-		target: overviewTarget,
-		props: { serverId: server.id }
-	});
-
-	try {
-		await flush();
-		editMotd(configTarget, 'stale add');
-		await flush(20);
-
-		// Read A at revision zero, then another surface replaces it with B,
-		// also at revision zero. The stale add must not join B.
-		current = {
-			open: true,
-			batchId: 'batch-B',
-			window: ConfigApplyWindow.NEXT_RESTART,
-			applyAtUnix: 0n,
-			idleMinutes: 0,
-			revision: 0n,
-			items: [{ id: 'item-B', kind: 'config', action: 'update', summary: 'config: motd (B)' }]
-		};
-		button(overviewTarget, 'Add unsaved changes')!.click();
-		await flush(140);
-
-		assert.equal(stageRequests.length, 1, 'the stale add is attempted once');
-		assert.equal(stageRequests[0].expectedBatchId, 'batch-A');
-		assert.equal(Number(stageRequests[0].expectedBatchRevision), 0);
-		assert.equal(current.batchId, 'batch-B');
-		assert.equal(current.items.length, 1, 'the refused add did not join the replacement');
-		assert.equal(current.items[0].id, 'item-B');
-		const failures = toasts.filter((entry) => entry.startsWith('error:'));
-		assert.equal(failures.length, 1, 'the refusal is reported once');
-		assert.match(failures[0], /changed since it was reviewed/);
-		const inline = overviewTarget.querySelector('[data-testid="scheduled-refusal"]');
-		assert.ok(inline, 'Overview shows the replacement-batch refusal inline');
-		assert.match(inline.textContent ?? '', /changed since it was reviewed/);
-	} finally {
-		unmount(overviewUi);
-		configUi.$destroy();
-		configTarget.remove();
-		overviewTarget.remove();
-	}
-});
-
-test('a stale delete refusal refreshes the replacement batch and reports once', async () => {
+test('a stale removal refreshes the replacement batch, reports once and keeps the review open', async () => {
 	let refused = false;
 	const current = {
 		open: true,
@@ -917,7 +606,7 @@ test('a stale delete refusal refreshes the replacement batch and reports once', 
 		window: ConfigApplyWindow.IDLE,
 		applyAtUnix: 0n,
 		idleMinutes: 9,
-		revision: 2n,
+		revision: 0n,
 		items: [
 			{ id: 'item-B', kind: 'config', action: 'update', summary: 'config: motd (replacement)' }
 		]
@@ -941,41 +630,47 @@ test('a stale delete refusal refreshes the replacement batch and reports once', 
 	};
 	(rpcClient as unknown as { config: typeof configClient }).config = configClient;
 
-	const overviewTarget = document.createElement('div');
-	document.body.append(overviewTarget);
-	const overviewUi = mount(ScheduledChanges as never, {
-		target: overviewTarget,
+	const cardTarget = document.createElement('div');
+	document.body.append(cardTarget);
+	const cardUi = mount(ScheduledChanges as never, {
+		target: cardTarget,
 		props: { serverId: server.id }
 	});
 
 	try {
 		await flush();
-		assert.match(overviewTarget.textContent ?? '', /config: motd \(A\)/);
-		button(overviewTarget, 'Delete batch')!.click();
+		assert.match(cardTarget.textContent ?? '', /1\s+change waiting/);
+		openReview(cardTarget);
 		await flush(120);
-		button(dialog('Delete the scheduled batch?')!, 'Delete batch')!.click();
+		const review = dialog('Review schedule');
+		assert.ok(review);
+		assert.match(review.textContent ?? '', /config: motd \(A\)/, 'the reviewed batch is on screen');
+		removeControl(review, 'config: motd (A)').click();
+		await flush(20);
+		const group = review.querySelector('[role="group"][aria-label="Remove Configuration?"]');
+		assert.ok(group);
+		button(group as HTMLElement, 'Remove change')!.click();
 		await flush(160);
 
 		const failures = toasts.filter((entry) => entry.startsWith('error:'));
-		assert.equal(failures.length, 1, 'the interceptor toast is not repeated by the delete handler');
-		const alerts = overviewTarget.querySelectorAll('[role="alert"]');
-		assert.equal(alerts.length, 1, 'Overview shows exactly one inline refusal');
-		assert.match(alerts[0].textContent ?? '', /changed since it was reviewed/);
-		assert.doesNotMatch(
-			alerts[0].textContent ?? '',
-			/\[failed_precondition\]/,
-			'the inline copy strips the transport prefix'
+		assert.equal(
+			failures.length,
+			1,
+			'the interceptor toast is not repeated by the removal handler'
 		);
-		assert.match(
-			overviewTarget.textContent ?? '',
-			/config: motd \(replacement\)/,
-			'the replacement batch becomes visible after the stale refusal'
-		);
-		assert.match(overviewTarget.textContent ?? '', /After 9 idle minutes/);
-		assert.doesNotMatch(overviewTarget.textContent ?? '', /config: motd \(A\)/);
+		const alert = review.querySelector('[role="alert"]');
+		assert.ok(alert, 'the dialog shows the stale removal inline');
+		assert.match(alert.textContent ?? '', /changed since it was reviewed/);
+		assert.doesNotMatch(alert.textContent ?? '', /\[failed_precondition\]/);
+		assert.equal(document.querySelectorAll('[role="dialog"]').length, 1);
+		assert.match(cardTarget.textContent ?? '', /1\s+change waiting/);
+		assert.match(cardTarget.textContent ?? '', /When empty/);
+		assert.match(cardTarget.textContent ?? '', /After 9 idle minutes/);
+		assert.match(review.textContent ?? '', /config: motd \(replacement\)/);
+		assert.doesNotMatch(review.textContent ?? '', /config: motd \(A\)/);
 	} finally {
-		unmount(overviewUi);
-		overviewTarget.remove();
+		unmount(cardUi);
+		cardTarget.remove();
 	}
 });
 
@@ -1002,36 +697,100 @@ test('edit-schedule refusal shows one inline error and one toast', async () => {
 	};
 	(rpcClient as unknown as { config: typeof configClient }).config = configClient;
 
-	const overviewTarget = document.createElement('div');
-	document.body.append(overviewTarget);
-	const overviewUi = mount(ScheduledChanges as never, {
-		target: overviewTarget,
+	const cardTarget = document.createElement('div');
+	document.body.append(cardTarget);
+	const cardUi = mount(ScheduledChanges as never, {
+		target: cardTarget,
 		props: { serverId: server.id }
 	});
 
 	try {
 		await flush();
-		button(overviewTarget, 'Edit schedule')!.click();
+		openReview(cardTarget);
 		await flush(120);
-		const editDialog = dialog('Edit schedule');
-		assert.ok(editDialog, 'the edit dialog is open');
-		button(editDialog, 'Save schedule')!.click();
+		const review = dialog('Review schedule');
+		assert.ok(review, 'the edit dialog is open');
+		button(review, 'Save schedule')!.click();
 		await flush(140);
 
-		const alert = editDialog.querySelector('[role="alert"]');
+		const alert = review.querySelector('[role="alert"]');
 		assert.ok(alert, 'the dialog owns the inline refusal');
 		assert.match(alert.textContent ?? '', /changed since it was reviewed/);
-		assert.doesNotMatch(
-			alert.textContent ?? '',
-			/\[failed_precondition\]/,
-			'the inline copy strips the transport prefix'
-		);
+		assert.doesNotMatch(alert.textContent ?? '', /\[failed_precondition\]/);
 		const failures = toasts.filter((entry) => entry.startsWith('error:'));
 		assert.equal(failures.length, 1, 'the silent refusal raises exactly one toast');
 		assert.doesNotMatch(failures[0], /\[failed_precondition\]/);
 	} finally {
-		unmount(overviewUi);
-		overviewTarget.remove();
+		unmount(cardUi);
+		cardTarget.remove();
+	}
+});
+
+test('deleting the whole batch keeps its confirmation and clears the card', async () => {
+	let items: FakeItem[] = [
+		{ id: 'item-1', kind: 'config', action: 'update', summary: 'config: motd (A)' },
+		{ id: 'item-2', kind: 'mod', action: 'install', summary: 'installed.jar' }
+	];
+	let open = true;
+	const configClient = {
+		getServerConfig: async () => ({ categories: config('live') }),
+		getUpdateBatch: async () => ({
+			open,
+			batchId: open ? 'batch-A' : '',
+			window: open ? ConfigApplyWindow.NEXT_RESTART : ConfigApplyWindow.UNSPECIFIED,
+			applyAtUnix: 0n,
+			idleMinutes: 0,
+			revision: open ? 0n : 0n,
+			items: [...items]
+		}),
+		updateServerConfig: async () => ({ categories: config('live') }),
+		discardUpdateBatch: async () => {
+			items = [];
+			open = false;
+			return {};
+		}
+	};
+	(rpcClient as unknown as { config: typeof configClient }).config = configClient;
+
+	const cardTarget = document.createElement('div');
+	const fallback = document.createElement('h2');
+	fallback.textContent = 'Resource telemetry';
+	fallback.tabIndex = -1;
+	document.body.append(cardTarget, fallback);
+	const cardUi = mount(ScheduledChanges as never, {
+		target: cardTarget,
+		props: { serverId: server.id, restoreFocusFallback: fallback }
+	});
+
+	try {
+		await flush();
+		openReview(cardTarget);
+		await flush(120);
+		const review = dialog('Review schedule');
+		assert.ok(review);
+		button(review, 'Delete scheduled batch')!.click();
+		await flush(20);
+		assert.equal(
+			document.querySelectorAll('[role="dialog"]').length,
+			1,
+			'no stacked confirm dialog'
+		);
+		const group = review.querySelector('[role="group"][aria-label="Delete the scheduled batch?"]');
+		assert.ok(group, 'batch deletion asks for confirmation');
+		assert.match(group.textContent ?? '', /never apply/);
+		button(group as HTMLElement, 'Delete batch')!.click();
+		await flush(160);
+
+		assert.equal(items.length, 0);
+		assert.equal(cardTarget.querySelector('[data-testid="scheduled-changes"]'), null);
+		assert.match(review.textContent ?? '', /No scheduled changes remain/);
+		button(review, 'Close')!.click();
+		await flush(160);
+		assert.equal(document.activeElement, fallback);
+	} finally {
+		unmount(cardUi);
+		cardTarget.remove();
+		fallback.remove();
 	}
 });
 
@@ -1077,11 +836,7 @@ test('initial scheduling refusal shows one inline error and one toast', async ()
 		const alert = scheduleDialog.querySelector('[role="alert"]');
 		assert.ok(alert, 'the dialog owns the inline refusal');
 		assert.match(alert.textContent ?? '', /changed since it was reviewed/);
-		assert.doesNotMatch(
-			alert.textContent ?? '',
-			/\[failed_precondition\]/,
-			'the inline copy strips the transport prefix'
-		);
+		assert.doesNotMatch(alert.textContent ?? '', /\[failed_precondition\]/);
 		const failures = toasts.filter((entry) => entry.startsWith('error:'));
 		assert.equal(failures.length, 1, 'the silent refusal raises exactly one toast');
 		assert.doesNotMatch(failures[0], /\[failed_precondition\]/);
@@ -1129,7 +884,6 @@ test('scheduling re-reads the batch and refuses when one appeared before submit'
 		const scheduleDialog = dialog('Schedule changes');
 		assert.ok(scheduleDialog, 'the schedule dialog is open');
 
-		// A different surface opens a batch after this dialog was offered.
 		current = {
 			open: true,
 			batchId: 'batch-B',
@@ -1151,5 +905,51 @@ test('scheduling re-reads the batch and refuses when one appeared before submit'
 		configUi.$destroy();
 		configTarget.remove();
 		barTarget.remove();
+	}
+});
+
+// Happy DOM has no layout engine: setting a CSS custom property cannot emulate
+// a narrow viewport or prove overflow. The real 320px/overflow check belongs to
+// the browser review harness; here we exercise both themes and keep every
+// action reachable through the component's public DOM. The source contract
+// (`scheduling-ui.contract.test.ts`) pins the wrap/min-width/stacking rules.
+test('both themes keep the card and every scheduling action reachable', async () => {
+	const previousTheme = document.documentElement.dataset.theme;
+	(rpcClient as unknown as { config: Record<string, unknown> }).config = {
+		getServerConfig: async () => ({ categories: config('live') }),
+		getUpdateBatch: async () => ({
+			open: true,
+			batchId: 'batch-1',
+			window: ConfigApplyWindow.NEXT_RESTART,
+			applyAtUnix: 0n,
+			idleMinutes: 0,
+			revision: 1n,
+			items: [{ id: 'i1', kind: 'config', action: 'update', summary: 'config: motd' }]
+		}),
+		updateServerConfig: async () => ({ categories: config('live') }),
+		discardUpdateBatch: async () => ({})
+	};
+
+	const target = document.createElement('div');
+	document.body.appendChild(target);
+	const ui = mount(ScheduledChanges as never, {
+		target,
+		props: { serverId: server.id }
+	});
+
+	try {
+		for (const theme of ['light', 'dark'] as const) {
+			document.documentElement.dataset.theme = theme;
+			await flush();
+			const card = target.querySelector('[data-testid="scheduled-changes"]');
+			assert.ok(card, `the card renders in ${theme}`);
+			assert.match(card.textContent ?? '', /Scheduled update/);
+			assert.ok(button(target, 'Review schedule'), `review remains reachable in ${theme}`);
+		}
+	} finally {
+		unmount(ui);
+		target.remove();
+		if (previousTheme === undefined) delete document.documentElement.dataset.theme;
+		else document.documentElement.dataset.theme = previousTheme;
 	}
 });

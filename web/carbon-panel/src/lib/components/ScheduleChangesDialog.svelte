@@ -6,6 +6,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 -->
 
 <script lang="ts">
+	import { tick } from 'svelte';
 	import { CarbonButton, CarbonModal, CarbonTag } from '$lib/components/carbon';
 	import { inlineRpcMessage } from '$lib/api/rpc-error';
 	import {
@@ -17,18 +18,30 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		type ScheduleChoice,
 		type ScheduleWindowDraft
 	} from '$lib/features/servers/schedule-window';
-	import { CalendarClock, Clock3, Info, Loader2, Moon, RotateCcw } from '@lucide/svelte';
+	import { CalendarClock, Clock3, Info, Loader2, Moon, RotateCcw, Trash2 } from '@lucide/svelte';
+
+	interface ReviewItem {
+		id: string;
+		label: string;
+		summary: string;
+	}
 
 	interface Props {
 		open?: boolean;
 		mode?: 'schedule' | 'edit';
 		/** Number of existing items; copy names the reviewed batch for edits. */
 		itemCount?: number;
+		/** Edit-only reviewed rows. The dialog never edits values or adds rows. */
+		items?: ReviewItem[];
+		/** A legacy cron batch keeps its window; only review and removal apply. */
+		legacy?: boolean;
 		/** Initial choice when editing an open batch. */
 		initial?: ScheduleWindowDraft;
 		/** Stable element to regain focus after success or cancel. */
 		restoreFocusTo?: HTMLElement | null;
 		onsubmit: (window: ScheduleWindowDraft) => Promise<void>;
+		onremove?: (itemId: string) => Promise<void>;
+		onremovebatch?: () => Promise<void>;
 		onclose?: () => void;
 	}
 
@@ -36,9 +49,13 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		open = $bindable(false),
 		mode = 'schedule',
 		itemCount = 0,
+		items = [],
+		legacy = false,
 		initial,
 		restoreFocusTo = null,
 		onsubmit,
+		onremove,
+		onremovebatch,
 		onclose
 	}: Props = $props();
 
@@ -47,8 +64,19 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	let applyAtLocal = $state('');
 	let idleMinutes = $state(DEFAULT_IDLE_MINUTES);
 	let submitting = $state(false);
+	let removing = $state<string | null>(null);
+	let pendingRemoveId = $state<string | null>(null);
+	let confirmBatchDelete = $state(false);
 	let errorMessage = $state('');
 	let wasOpen = false;
+	let reviewHeading = $state<HTMLElement | null>(null);
+	let emptyNotice = $state<HTMLElement | null>(null);
+	let errorAlert = $state<HTMLElement | null>(null);
+
+	let isEdit = $derived(mode === 'edit');
+	let count = $derived(itemCount > 0 ? itemCount : items.length);
+	let reviewEmpty = $derived(isEdit && count === 0);
+	let busy = $derived(submitting || removing !== null);
 
 	function reset() {
 		const next = initial;
@@ -58,6 +86,9 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			next?.choice === 'idle' && next.idleMinutes > 0 ? next.idleMinutes : DEFAULT_IDLE_MINUTES;
 		errorMessage = '';
 		submitting = false;
+		removing = null;
+		pendingRemoveId = null;
+		confirmBatchDelete = false;
 	}
 
 	$effect(() => {
@@ -74,26 +105,83 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	let summary = $derived(scheduleWindowLabel(draft));
 
 	function close() {
-		if (submitting) return;
+		if (busy) return;
 		open = false;
 		onclose?.();
 	}
 
+	async function focusError() {
+		await tick();
+		errorAlert?.focus();
+	}
+
+	async function focusAfterRemoval() {
+		await tick();
+		if (count === 0) emptyNotice?.focus();
+		else reviewHeading?.focus();
+	}
+
+	function askRemove(itemId: string) {
+		if (busy) return;
+		errorMessage = '';
+		confirmBatchDelete = false;
+		pendingRemoveId = itemId;
+	}
+
+	function askDeleteBatch() {
+		if (busy) return;
+		errorMessage = '';
+		pendingRemoveId = null;
+		confirmBatchDelete = true;
+	}
+
+	async function performRemove(itemId: string, wholeBatch = false) {
+		if (busy) return;
+		const callback = wholeBatch ? onremovebatch : onremove;
+		if (!callback) return;
+		removing = wholeBatch ? '__batch__' : itemId;
+		errorMessage = '';
+		try {
+			await callback(itemId);
+			pendingRemoveId = null;
+			confirmBatchDelete = false;
+			await focusAfterRemoval();
+		} catch (error) {
+			errorMessage = inlineRpcMessage(
+				error,
+				wholeBatch
+					? 'The scheduled batch could not be deleted.'
+					: 'The change could not be removed.'
+			);
+			// A stale refusal can reveal a replacement batch. Close the old
+			// confirmation so the operator must review that replacement before
+			// asking to remove it.
+			pendingRemoveId = null;
+			confirmBatchDelete = false;
+			await focusError();
+		} finally {
+			removing = null;
+		}
+	}
+
 	async function submit() {
-		if (submitting) return;
+		if (busy) return;
 		errorMessage = '';
 		if (choice === 'at_time') {
 			if (!applyAtLocal || applyAtUnix === 0) {
 				errorMessage = 'Choose the local date and time for this schedule.';
+				await focusError();
 				return;
 			}
 			if (applyAtUnix <= Math.floor(Date.now() / 1000)) {
 				errorMessage = 'Choose a time in the future. A past time would publish immediately.';
+				await focusError();
 				return;
 			}
 		}
 		if (choice === 'idle' && (!Number.isFinite(idleMinutes) || idleMinutes < 1)) {
 			errorMessage = 'Idle minutes must be at least 1.';
+			await focusError();
 			return;
 		}
 		submitting = true;
@@ -102,153 +190,419 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			open = false;
 		} catch (error) {
 			errorMessage = inlineRpcMessage(error, 'The schedule could not be saved.');
+			await focusError();
 		} finally {
 			submitting = false;
 		}
 	}
+
+	let title = $derived(isEdit ? 'Review schedule' : 'Schedule changes');
+	let description = $derived.by(() => {
+		if (reviewEmpty) return 'No staged changes remain. The live server was not changed.';
+		const changes = count === 1 ? 'staged change' : `${count} staged changes`;
+		if (isEdit && legacy)
+			return `Review the ${changes} or delete them. This batch uses a legacy cron trigger, so its window cannot be changed here.`;
+		if (isEdit)
+			return `Review the ${changes}, remove any you no longer want, or change when they apply.`;
+		return 'Choose when the unsaved configuration changes apply. Nothing is written to the live server yet.';
+	});
 </script>
 
-<CarbonModal
-	bind:open
-	title={mode === 'edit' ? 'Edit schedule' : 'Schedule changes'}
-	description={mode === 'edit'
-		? `Change when the ${itemCount === 1 ? 'staged change' : `${itemCount} staged changes`} apply. The changes stay staged.`
-		: 'Choose when the unsaved configuration changes apply. Nothing is written to the live server yet.'}
-	size="lg"
-	{restoreFocusTo}
-	onclose={close}
->
+<CarbonModal bind:open {title} {description} size="lg" {restoreFocusTo} onclose={close}>
 	<div class="schedule-dialog">
-		<form
-			onsubmit={(event) => {
-				event.preventDefault();
-				void submit();
-			}}
-		>
-			<fieldset>
-				<legend>When should these changes apply?</legend>
-				<div class="schedule-choices" role="radiogroup" aria-label="Apply window">
-					<label class:selected={choice === 'next_restart'}>
-						<input
-							type="radio"
-							name={`${prefix}-window`}
-							value="next_restart"
-							bind:group={choice}
-						/>
-						<span class="choice-icon" aria-hidden="true"><RotateCcw size={16} /></span>
-						<span class="choice-copy">
-							<strong>Next restart</strong>
-							<span>The batch waits for the next start or restart.</span>
-						</span>
-					</label>
-					<label class:selected={choice === 'idle'}>
-						<input type="radio" name={`${prefix}-window`} value="idle" bind:group={choice} />
-						<span class="choice-icon" aria-hidden="true"><Moon size={16} /></span>
-						<span class="choice-copy">
-							<strong>When empty</strong>
-							<span>Wait until nobody has been online for a while.</span>
-						</span>
-					</label>
-					<label class:selected={choice === 'at_time'}>
-						<input type="radio" name={`${prefix}-window`} value="at_time" bind:group={choice} />
-						<span class="choice-icon" aria-hidden="true"><CalendarClock size={16} /></span>
-						<span class="choice-copy">
-							<strong>Pick a time</strong>
-							<span>Publish once at a local date and time.</span>
-						</span>
-					</label>
+		{#if isEdit}
+			<section class="schedule-review" aria-labelledby={`${prefix}-review`}>
+				<div class="review-head">
+					<h4 id={`${prefix}-review`} bind:this={reviewHeading} tabindex="-1" class="review-title">
+						Changes in this schedule
+					</h4>
+					<CarbonTag type="blue" size="sm">
+						{count}
+						{count === 1 ? 'change' : 'changes'}
+					</CarbonTag>
 				</div>
-			</fieldset>
 
-			{#if choice === 'at_time'}
-				<label class="schedule-field" for={`${prefix}-apply-at`}>
-					<span>Local date and time</span>
-					<input
-						id={`${prefix}-apply-at`}
-						type="datetime-local"
-						placeholder="Choose a time"
-						bind:value={applyAtLocal}
-						required
-					/>
-					<span class="field-help">
-						Saved as UTC{applyAtUnix ? ` · ${utcDateTimeLabel(applyAtUnix)}` : ''}. The panel's
-						timezone is used for this picker.
-					</span>
-				</label>
-			{:else if choice === 'idle'}
-				<label class="schedule-field" for={`${prefix}-idle`}>
-					<span>Minutes with nobody online</span>
-					<input
-						id={`${prefix}-idle`}
-						type="number"
-						min="1"
-						step="1"
-						bind:value={idleMinutes}
-						required
-					/>
-					<span class="field-help">A player joining resets the wait.</span>
-				</label>
-			{/if}
-
-			<div class="schedule-summary" aria-live="polite">
-				<Clock3 size={15} aria-hidden="true" />
-				<span>{summary}</span>
-				<CarbonTag type="blue" size="sm">not yet applied</CarbonTag>
-			</div>
-
-			<details class="schedule-consequences">
-				<summary><Info size={14} aria-hidden="true" /> What happens when this runs?</summary>
-				<p>
-					Staging leaves the live configuration, files, and server state unchanged. At the window, a
-					running server saves and restarts once. A stopped or deep-sleeping server stays stopped.
-					If publishing fails, the previous configuration and files are restored and the batch stays
-					staged for review.
-				</p>
-				{#if choice === 'idle'}
-					<p>The idle clock starts after the last player leaves and is cleared by a join.</p>
-				{:else if choice === 'at_time'}
-					<p>
-						If the panel is down at the chosen time, the batch publishes at the next scheduler tick
-						after startup.
+				{#if reviewEmpty}
+					<p
+						class="review-empty"
+						bind:this={emptyNotice}
+						tabindex="-1"
+						data-testid="schedule-review-empty"
+					>
+						No scheduled changes remain. The live server was not changed.
 					</p>
 				{:else}
-					<p>
-						The next start or restart commits this batch, including a scheduled or panel-boot start.
-						It stays staged until then.
-					</p>
-				{/if}
-			</details>
+					<ul class="review-list" aria-label="Scheduled changes under review">
+						{#each items as item (item.id)}
+							<li class="review-row">
+								<div class="review-copy">
+									<span class="review-label">{item.label}</span>
+									<p class="review-summary">{item.summary}</p>
+								</div>
 
-			{#if errorMessage}
-				<p class="schedule-error" role="alert">{errorMessage}</p>
-			{/if}
-		</form>
+								{#if removing === item.id}
+									<span class="review-working" role="status">
+										<Loader2 class="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+										Removing…
+									</span>
+								{:else if pendingRemoveId === item.id}
+									<div class="review-confirm" role="group" aria-label={`Remove ${item.label}?`}>
+										<p>
+											Remove this change? It is removed from the batch and will never apply. The
+											live server is not touched.
+										</p>
+										<div class="review-confirm-actions">
+											<CarbonButton
+												kind="danger"
+												size="sm"
+												onclick={() => void performRemove(item.id)}
+												disabled={busy}
+											>
+												Remove change
+											</CarbonButton>
+											<CarbonButton
+												kind="secondary"
+												size="sm"
+												onclick={() => (pendingRemoveId = null)}
+												disabled={busy}
+											>
+												Cancel
+											</CarbonButton>
+										</div>
+									</div>
+								{:else}
+									<CarbonButton
+										kind="ghost"
+										size="sm"
+										iconOnly
+										class="review-remove"
+										onclick={() => askRemove(item.id)}
+										disabled={busy}
+										aria-label={`Remove scheduled change: ${item.summary}`}
+										title="Remove scheduled change"
+									>
+										<Trash2 class="h-3.5 w-3.5" aria-hidden="true" />
+									</CarbonButton>
+								{/if}
+							</li>
+						{/each}
+					</ul>
+
+					{#if confirmBatchDelete}
+						<div class="review-batch-confirm" role="group" aria-label="Delete the scheduled batch?">
+							<p>
+								Delete every staged change in this batch? They will never apply. The live server,
+								files, and configuration are not touched.
+							</p>
+							<div class="review-confirm-actions">
+								<CarbonButton
+									kind="danger"
+									size="sm"
+									onclick={() => void performRemove('', true)}
+									disabled={busy}
+								>
+									Delete batch
+								</CarbonButton>
+								<CarbonButton
+									kind="secondary"
+									size="sm"
+									onclick={() => (confirmBatchDelete = false)}
+									disabled={busy}
+								>
+									Cancel
+								</CarbonButton>
+							</div>
+						</div>
+					{:else}
+						<CarbonButton
+							kind="ghost"
+							size="sm"
+							class="review-delete-batch"
+							onclick={askDeleteBatch}
+							disabled={busy}
+						>
+							<Trash2 class="h-3.5 w-3.5" aria-hidden="true" />
+							Delete scheduled batch
+						</CarbonButton>
+					{/if}
+				{/if}
+			</section>
+		{/if}
+
+		{#if errorMessage}
+			<p
+				class="schedule-error"
+				role="alert"
+				tabindex="-1"
+				bind:this={errorAlert}
+				data-testid="schedule-dialog-error"
+			>
+				{errorMessage}
+			</p>
+		{/if}
+
+		{#if legacy && !reviewEmpty}
+			<div class="schedule-legacy" role="note">
+				This batch was recorded with an independent legacy cron trigger. Review or delete it before
+				changing the window or adding unsaved changes.
+			</div>
+		{:else if reviewEmpty}
+			<div class="schedule-empty-actions">
+				<CarbonButton kind="secondary" size="lg" class="flex-1" onclick={close}>Close</CarbonButton>
+			</div>
+		{:else}
+			<form
+				onsubmit={(event) => {
+					event.preventDefault();
+					void submit();
+				}}
+			>
+				<fieldset>
+					<legend>When should these changes apply?</legend>
+					<div class="schedule-choices" role="radiogroup" aria-label="Apply window">
+						<label class:selected={choice === 'next_restart'}>
+							<input
+								type="radio"
+								name={`${prefix}-window`}
+								value="next_restart"
+								bind:group={choice}
+							/>
+							<span class="choice-icon" aria-hidden="true"><RotateCcw size={16} /></span>
+							<span class="choice-copy">
+								<strong>Next restart</strong>
+								<span>The batch waits for the next start or restart.</span>
+							</span>
+						</label>
+						<label class:selected={choice === 'idle'}>
+							<input type="radio" name={`${prefix}-window`} value="idle" bind:group={choice} />
+							<span class="choice-icon" aria-hidden="true"><Moon size={16} /></span>
+							<span class="choice-copy">
+								<strong>When empty</strong>
+								<span>Wait until nobody has been online for a while.</span>
+							</span>
+						</label>
+						<label class:selected={choice === 'at_time'}>
+							<input type="radio" name={`${prefix}-window`} value="at_time" bind:group={choice} />
+							<span class="choice-icon" aria-hidden="true"><CalendarClock size={16} /></span>
+							<span class="choice-copy">
+								<strong>Pick a time</strong>
+								<span>Publish once at a local date and time.</span>
+							</span>
+						</label>
+					</div>
+				</fieldset>
+
+				{#if choice === 'at_time'}
+					<label class="schedule-field" for={`${prefix}-apply-at`}>
+						<span>Local date and time</span>
+						<input
+							id={`${prefix}-apply-at`}
+							type="datetime-local"
+							placeholder="Choose a time"
+							bind:value={applyAtLocal}
+							required
+						/>
+						<span class="field-help">
+							Saved as UTC{applyAtUnix ? ` · ${utcDateTimeLabel(applyAtUnix)}` : ''}. The panel's
+							timezone is used for this picker.
+						</span>
+					</label>
+				{:else if choice === 'idle'}
+					<label class="schedule-field" for={`${prefix}-idle`}>
+						<span>Minutes with nobody online</span>
+						<input
+							id={`${prefix}-idle`}
+							type="number"
+							min="1"
+							step="1"
+							bind:value={idleMinutes}
+							required
+						/>
+						<span class="field-help">A player joining resets the wait.</span>
+					</label>
+				{/if}
+
+				<div class="schedule-summary" aria-live="polite">
+					<Clock3 size={15} aria-hidden="true" />
+					<span>{summary}</span>
+					<CarbonTag type="blue" size="sm">not yet applied</CarbonTag>
+				</div>
+
+				<details class="schedule-consequences">
+					<summary><Info size={14} aria-hidden="true" /> What happens when this runs?</summary>
+					<p>
+						Staging leaves the live configuration, files, and server state unchanged. At the window,
+						a running server saves and restarts once. A stopped or deep-sleeping server stays
+						stopped. If publishing fails, the previous configuration and files are restored and the
+						batch stays staged for review.
+					</p>
+					{#if choice === 'idle'}
+						<p>The idle clock starts after the last player leaves and is cleared by a join.</p>
+					{:else if choice === 'at_time'}
+						<p>
+							If the panel is down at the chosen time, the batch publishes at the next scheduler
+							tick after startup.
+						</p>
+					{:else}
+						<p>
+							The next start or restart commits this batch, including a scheduled or panel-boot
+							start. It stays staged until then.
+						</p>
+					{/if}
+				</details>
+			</form>
+		{/if}
 	</div>
 
 	{#snippet footer()}
 		<div class="dialog-footer">
-			<CarbonButton kind="secondary" size="lg" class="flex-1" onclick={close} disabled={submitting}>
-				Cancel
-			</CarbonButton>
-			<CarbonButton
-				kind="primary"
-				size="lg"
-				class="flex-1"
-				onclick={() => void submit()}
-				disabled={submitting}
-			>
-				{#if submitting}
-					<Loader2 class="mr-1.5 h-4 w-4 animate-spin" aria-hidden="true" />
-				{/if}
-				{mode === 'edit' ? 'Save schedule' : 'Schedule changes'}
-			</CarbonButton>
+			{#if reviewEmpty || legacy}
+				<CarbonButton kind="secondary" size="lg" class="flex-1" onclick={close} disabled={busy}>
+					{reviewEmpty ? 'Close' : 'Close without changing the window'}
+				</CarbonButton>
+			{:else}
+				<CarbonButton kind="secondary" size="lg" class="flex-1" onclick={close} disabled={busy}>
+					Cancel
+				</CarbonButton>
+				<CarbonButton
+					kind="primary"
+					size="lg"
+					class="flex-1"
+					onclick={() => void submit()}
+					disabled={busy}
+				>
+					{#if submitting}
+						<Loader2 class="mr-1.5 h-4 w-4 animate-spin" aria-hidden="true" />
+					{/if}
+					{isEdit ? 'Save schedule' : 'Schedule changes'}
+				</CarbonButton>
+			{/if}
 		</div>
 	{/snippet}
 </CarbonModal>
 
 <style>
 	.schedule-dialog {
+		display: grid;
+		gap: 18px;
 		min-width: 0;
+	}
+	.schedule-review {
+		display: grid;
+		gap: 10px;
+		min-width: 0;
+		padding-bottom: 16px;
+		border-bottom: 1px solid var(--border);
+	}
+	.review-head {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 8px;
+	}
+	.review-title {
+		margin: 0;
+		font-size: 0.8125rem;
+		font-weight: 600;
+		color: var(--foreground);
+	}
+	.review-list {
+		display: grid;
+		gap: 6px;
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+	.review-row {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 10px;
+		min-width: 0;
+		padding: 10px 12px;
+		border: 1px solid var(--border);
+		background: var(--background);
+	}
+	.review-copy {
+		flex: 1 1 12rem;
+		min-width: 0;
+	}
+	.review-label {
+		font: 9px/1.5 var(--carbon-font-mono);
+		letter-spacing: 0.02em;
+		text-transform: uppercase;
+		color: var(--muted-foreground);
+	}
+	.review-summary {
+		margin: 2px 0 0;
+		font-size: 0.8125rem;
+		line-height: 1.5;
+		color: var(--foreground);
+		overflow-wrap: anywhere;
+	}
+	:global(.review-remove) {
+		margin-left: auto;
+		color: var(--destructive-text);
+	}
+	.review-working {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		margin-left: auto;
+		font-size: 0.75rem;
+		color: var(--muted-foreground);
+	}
+	.review-confirm,
+	.review-batch-confirm {
+		flex: 1 1 100%;
+		padding: 10px 12px;
+		border-left: 2px solid var(--destructive);
+		background: var(--destructive-muted, var(--card));
+		color: var(--destructive-text);
+		font-size: 0.75rem;
+		line-height: 1.55;
+	}
+	.review-confirm p,
+	.review-batch-confirm p {
+		margin: 0;
+		overflow-wrap: anywhere;
+	}
+	.review-confirm-actions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 8px;
+		margin-top: 8px;
+	}
+	:global(.review-delete-batch) {
+		justify-self: start;
+		color: var(--destructive-text);
+	}
+	.review-empty {
+		margin: 0;
+		padding: 12px;
+		border: 1px solid var(--border);
+		background: var(--card);
+		color: var(--muted-foreground);
+		font-size: 0.8125rem;
+		line-height: 1.55;
+	}
+	.review-title:focus,
+	.review-empty:focus,
+	.schedule-error:focus {
+		outline: 2px solid var(--ring);
+		outline-offset: 2px;
+	}
+	.schedule-legacy {
+		padding: 12px;
+		border-left: 2px solid var(--accent-text);
+		background: var(--card);
+		font-size: 0.8125rem;
+		line-height: 1.55;
+		color: var(--muted-foreground);
+	}
+	.schedule-empty-actions {
+		display: flex;
 	}
 	form {
 		display: grid;
@@ -382,6 +736,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		background: var(--destructive-muted, var(--card));
 		color: var(--destructive-text);
 		font-size: 0.8125rem;
+		overflow-wrap: anywhere;
 	}
 	.dialog-footer {
 		display: flex;

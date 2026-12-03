@@ -7,6 +7,9 @@ owners: [oss-runtime]
 code_refs:
   - web/carbon-panel/src/lib/stores/scheduled-batch.ts
   - web/carbon-panel/src/lib/components/server-configuration.svelte
+  - web/carbon-panel/src/lib/components/server-ui/ScheduledChanges.svelte
+  - web/carbon-panel/src/lib/components/ScheduleChangesDialog.svelte
+  - web/carbon-panel/src/routes/servers
 sources:
   - title: Frontend resilience
     resource: https://carbonpanel.atlassian.net/browse/OSS-185
@@ -27,12 +30,13 @@ A server-id change resets the view to an empty batch for the new id before its
 read settles. The bar offers scheduling only after a successful read reports no
 open batch, and a failed read renders a visible retry instead of offering
 scheduling. Staging, immediate save, window edit, item or batch delete, and
-adding unsaved edits all refresh that same state. Window edits always carry the
-revision the operator reviewed, including zero for a legacy batch. Adds carry
-that revision and join only the reviewed window; a stale revision or a
-differently windowed add is refused and refreshed instead of retargeting a
-concurrent stage. Dialog success, cancel, and trigger-removing deletes restore
-focus to a persistent Overview or bar anchor.
+adding unsaved edits all refresh that same state. Window edits and removals
+always carry the revision the operator reviewed, including zero for a legacy
+batch. Adds carry that revision and join only the reviewed window; a stale
+revision or a differently windowed add is refused and refreshed instead of
+retargeting a concurrent stage. The dashboard card's Review dialog returns focus
+to its trigger; if the last removal hides the card, the visible telemetry
+heading takes focus instead. The floating bar keeps its persistent anchor.
 
 # Consequences
 
