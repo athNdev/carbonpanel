@@ -27,13 +27,13 @@ refresh subscriptions. Request sequences protect newer server observations;
 local mutations invalidate older reads, and removed IDs remain tombstoned until
 an account reset. Account generations also isolate pending action outcomes.
 Matching refresh subscriptions share a timer and release it on the last close.
-Login/logout clears inventory and invalidates pending reads before another
-account can populate it. RPC interception also captures the auth session
-revision: an older account's delayed authentication error cannot log out or
-toast in a newer session. Login, logout, permission hydration and validation completions verify their
-session before changing account state. Recovery advances the revision before
-resetting identity; superseded registration cannot automatically log in over
-a newer account. Views retain confirmation, copy and navigation.
+Login/logout clears inventory and invalidates pending reads before another account can populate it.
+A successful login or validated session also clears the client's first-user setup copy, so an
+authenticated route change cannot reset inventory; a settled list without hydration shows the
+visible retry, not permanent skeletons.
+RPC interception captures the auth session revision: an older account's delayed error cannot log out or toast in a newer session.
+Login, logout, permission and validation completions verify their session before changing account state; recovery advances the revision before resetting identity, and superseded registration cannot log in over a newer account.
+Views retain confirmation, copy and navigation.
 
 ListServers and GetServer currently both apply cached metrics and use the same
 complete Server conversion. A newer complete response is authoritative even
