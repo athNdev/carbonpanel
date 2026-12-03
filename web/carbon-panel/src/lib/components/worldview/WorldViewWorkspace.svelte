@@ -813,7 +813,6 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 						<CarbonButton
 							kind="secondary"
 							size="sm"
-							class="gap-2"
 							aria-label="Expand world map"
 							title="Expand world map"
 							onclick={onexpand}
@@ -889,13 +888,13 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			{/snippet}
 			{#snippet actions()}
 				{#if presentation === 'page'}
-					<CarbonButton kind="tertiary" size="sm" href={worldListHref} class="gap-2">
+					<CarbonButton kind="tertiary" size="sm" href={worldListHref}>
 						<ArrowLeft class="h-3.5 w-3.5" />
 						<span>{canBrowseAll ? 'All worlds' : 'Server maps'}</span>
 					</CarbonButton>
 				{/if}
 				{#if canRead && !denied && worldRef && !statusUnavailable && view !== 'unknown'}
-					<CarbonButton kind="secondary" size="sm" class="gap-2" onclick={retry}>
+					<CarbonButton kind="secondary" size="sm" onclick={retry}>
 						<RefreshCw class="h-3.5 w-3.5" aria-hidden="true" />
 						<span>Refresh</span>
 					</CarbonButton>

@@ -182,11 +182,33 @@ func (s *Store) GetWorldRevision(ctx context.Context, id string) (*WorldRevision
 	return &revision, nil
 }
 
+// GetWorldRevisionBySHA256 returns the immutable revision that owns a content
+// hash. Content is content-addressed, so a concurrent identical create may
+// have won the insert under a different revision id; a failed insert must look
+// the winner up by hash before treating the archive as unreferenced.
+func (s *Store) GetWorldRevisionBySHA256(ctx context.Context, sha256Hex string) (*WorldRevision, error) {
+	var revision WorldRevision
+	if err := s.db.WithContext(ctx).Where("sha256 = ?", sha256Hex).First(&revision).Error; err != nil {
+		return nil, err
+	}
+	return &revision, nil
+}
+
 // ListWorldRevisions returns every revision of one library entry.
 func (s *Store) ListWorldRevisions(ctx context.Context, entryID string) ([]WorldRevision, error) {
 	var revisions []WorldRevision
 	err := s.db.WithContext(ctx).Where("world_entry_id = ?", entryID).Order("created_at DESC").Find(&revisions).Error
 	return revisions, err
+}
+
+// CountWorldRevisions reports how many immutable revisions an entry retains.
+// It is the authoritative value for WorldEntry.revision_count.
+func (s *Store) CountWorldRevisions(ctx context.Context, entryID string) (int32, error) {
+	var count int64
+	if err := s.db.WithContext(ctx).Model(&WorldRevision{}).Where("world_entry_id = ?", entryID).Count(&count).Error; err != nil {
+		return 0, err
+	}
+	return int32(count), nil
 }
 
 // CreateWorldBinding stores a binding. A second writable binding to the same

@@ -117,24 +117,17 @@ one at https://mozilla.org/MPL/2.0/.
 				<CarbonButton
 					kind="secondary"
 					size="sm"
-					class="gap-2"
 					onclick={() => loadLogs(true)}
 					disabled={refreshing}
 				>
 					<RefreshCw class="h-4 w-4 {refreshing ? 'animate-spin' : ''}" />
 					Refresh
 				</CarbonButton>
-				<CarbonButton
-					kind="secondary"
-					size="sm"
-					class="gap-2"
-					onclick={downloadLogs}
-					disabled={!logs}
-				>
+				<CarbonButton kind="secondary" size="sm" onclick={downloadLogs} disabled={!logs}>
 					<Download class="h-4 w-4" />
 					Download
 				</CarbonButton>
-				<CarbonButton kind="secondary" size="sm" class="gap-2" onclick={scrollToBottom}>
+				<CarbonButton kind="secondary" size="sm" onclick={scrollToBottom}>
 					<ArrowDown class="h-4 w-4" />
 					Scroll to Bottom
 				</CarbonButton>

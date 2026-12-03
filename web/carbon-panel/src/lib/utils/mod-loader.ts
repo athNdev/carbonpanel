@@ -37,6 +37,8 @@ export function loaderSearchName(loader: ModLoader): string {
 			return 'purpur';
 		case ModLoader.FOLIA:
 			return 'folia';
+		case ModLoader.PUFFERFISH:
+			return 'pufferfish';
 		case ModLoader.SPONGE_VANILLA:
 		case ModLoader.SPONGE_FORGE:
 			return 'sponge';

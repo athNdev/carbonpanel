@@ -445,7 +445,7 @@ one at https://mozilla.org/MPL/2.0/.
 				<CarbonButton
 					kind="secondary"
 					size="lg"
-					class="w-full justify-center gap-2 sm:w-auto"
+					class="w-full justify-center sm:w-auto"
 					onclick={() => generateBundle(false)}
 					disabled={generating || uploading}
 					loading={generating}
@@ -459,7 +459,7 @@ one at https://mozilla.org/MPL/2.0/.
 				<CarbonButton
 					kind="primary"
 					size="lg"
-					class="w-full justify-center gap-2 sm:w-auto"
+					class="w-full justify-center sm:w-auto"
 					onclick={() => generateBundle(true)}
 					disabled={generating || uploading}
 					loading={uploading}
@@ -492,7 +492,7 @@ one at https://mozilla.org/MPL/2.0/.
 			<CarbonButton
 				kind="secondary"
 				size="sm"
-				class="shrink-0 justify-center gap-2"
+				class="shrink-0 justify-center"
 				onclick={downloadBundle}
 			>
 				<Download class="h-4 w-4" />

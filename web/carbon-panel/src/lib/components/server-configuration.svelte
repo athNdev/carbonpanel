@@ -624,7 +624,6 @@ one at https://mozilla.org/MPL/2.0/.
 			<CarbonButton
 				kind="secondary"
 				size="sm"
-				class="gap-1.5"
 				onclick={() => handleSyncToAllServers(true)}
 				disabled={loading || syncing || hasChanges}
 				title="Propagate configured default Ops and Whitelist to all existing servers"
@@ -640,7 +639,6 @@ one at https://mozilla.org/MPL/2.0/.
 		<CarbonButton
 			kind="secondary"
 			size="sm"
-			class="gap-1.5"
 			onclick={handleReset}
 			disabled={loading || !hasChanges}
 		>
@@ -838,7 +836,6 @@ one at https://mozilla.org/MPL/2.0/.
 									<CarbonButton
 										kind="tertiary"
 										size="sm"
-										class="gap-1.5"
 										onclick={() => copyLinkToClipboard(prop.key)}
 									>
 										<Link size={14} /> Copy link
