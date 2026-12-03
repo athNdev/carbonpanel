@@ -83,7 +83,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			disabled={loading}
 			onclick={() => loadActivity(serverId, current?.limit ?? pageSize)}
 		>
-			<RefreshCw class="mr-2 h-4 w-4" />
+			<RefreshCw class="h-4 w-4" />
 			{loading ? 'Loading…' : 'Refresh audit log'}
 		</CarbonButton>
 	</div>

@@ -179,10 +179,13 @@ const server = create(ServerSchema, {
 	modLoader: ModLoader.FABRIC
 });
 
-function mountUi() {
+function mountUiFor(serverValue: typeof server) {
 	const target = document.createElement('div');
 	document.body.appendChild(target);
-	const instance = mount(ServerMods as never, { target, props: { server, active: true } });
+	const instance = mount(ServerMods as never, {
+		target,
+		props: { server: serverValue, active: true }
+	});
 	return {
 		target,
 		unmount() {
@@ -190,6 +193,10 @@ function mountUi() {
 			target.remove();
 		}
 	};
+}
+
+function mountUi() {
+	return mountUiFor(server);
 }
 
 function clickToggle(target: HTMLElement): void {
@@ -212,6 +219,49 @@ test('the installed row exposes the status cell used by the narrow card grid', a
 		ui.unmount();
 	}
 });
+
+for (const variant of [
+	{ label: 'mod', loader: ModLoader.FABRIC, directory: 'mods/' },
+	{ label: 'plugin', loader: ModLoader.PAPER, directory: 'plugins/' }
+] as const) {
+	test(`Browse & Install uses the shared icon gap for the ${variant.label} target`, async () => {
+		stubModClient({ listMods: async () => ({ mods: [] }) });
+		const ui = mountUiFor(
+			create(ServerSchema, {
+				id: 'srv-1',
+				name: 'survival',
+				containerId: 'container-1',
+				status: ServerStatus.RUNNING,
+				modLoader: variant.loader
+			})
+		);
+		try {
+			await flush();
+			const browse = Array.from(ui.target.querySelectorAll('button')).find((candidate) =>
+				candidate.textContent?.includes('Browse & Install')
+			);
+			assert.ok(browse, 'the Browse & Install action renders');
+			assert.ok(
+				browse.className.includes('gap-[var(--carbon-button-icon-gap)]'),
+				'the action inherits the shared icon-to-label gap'
+			);
+			const icon = browse.querySelector('svg');
+			assert.ok(icon, 'the action keeps its leading icon');
+			assert.doesNotMatch(
+				icon.getAttribute('class') ?? '',
+				/\b(?:mr|ml)-/,
+				'the action must not add a physical icon margin'
+			);
+			assert.match(
+				ui.target.textContent ?? '',
+				new RegExp(variant.directory.replace('/', '\\/')),
+				`the ${variant.label} target resolves its content directory`
+			);
+		} finally {
+			ui.unmount();
+		}
+	});
+}
 
 test('a tagged mod-listing failure adds no component toast', async () => {
 	stubModClient({

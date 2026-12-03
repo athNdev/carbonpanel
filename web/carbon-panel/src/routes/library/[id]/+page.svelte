@@ -394,7 +394,7 @@ SPDX-License-Identifier: MPL-2.0
 		{/if}
 
 		<div class="border border-border bg-card">
-			<CarbonTabs {tabs} bind:selectedTab idPrefix="world" />
+			<CarbonTabs {tabs} bind:selectedTab idPrefix="world" wrap />
 			<CarbonInactiveTabPanels {tabs} {selectedTab} idPrefix="world" />
 			<div class="p-4">
 				{#if selectedTab === 'revisions'}
@@ -411,7 +411,64 @@ SPDX-License-Identifier: MPL-2.0
 								description="This entry has no immutable revisions yet."
 							/>
 						{:else}
-							<div class="overflow-x-auto">
+							<ul class="divide-y divide-border md:hidden">
+								{#each revisions as revision (revision.id)}
+									<li class="space-y-3 py-4 first:pt-0 last:pb-0">
+										<div class="flex flex-wrap items-start justify-between gap-2">
+											<div class="min-w-0">
+												<p class="font-mono text-xs break-all text-foreground">
+													{shortId(revision.id)}
+												</p>
+												<p class="font-mono text-xs break-all text-muted-foreground">
+													SHA-256 {shortId(revision.sha256)}
+												</p>
+											</div>
+											<CarbonTag type={revision.bound ? 'yellow' : 'gray'} size="sm">
+												{revision.bound ? 'BOUND' : 'UNBOUND'}
+											</CarbonTag>
+										</div>
+										<dl
+											class="grid grid-cols-[minmax(5.5rem,auto)_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs"
+										>
+											<dt class="text-muted-foreground">Version / loader</dt>
+											<dd class="font-mono break-words text-foreground">
+												{revision.mcVersion || '—'} · {modLoaderLabel(revision.modLoader)}
+											</dd>
+											<dt class="text-muted-foreground">Data version</dt>
+											<dd class="font-mono break-words text-foreground">
+												{revision.dataVersion || '—'}
+											</dd>
+											<dt class="text-muted-foreground">Size / entries</dt>
+											<dd class="font-mono break-words text-foreground">
+												{formatBytes(revision.sizeBytes)} · {revision.entryCount} entries
+											</dd>
+											<dt class="text-muted-foreground">Provenance</dt>
+											<dd class="break-all text-muted-foreground">{revision.provenance || '—'}</dd>
+											<dt class="text-muted-foreground">License</dt>
+											<dd class="break-words text-muted-foreground">
+												{revision.licenseAttestation || 'No attestation'}
+											</dd>
+										</dl>
+										<CarbonButton
+											kind={selectedRevisionId === revision.id ? 'primary' : 'tertiary'}
+											size="sm"
+											onclick={() => {
+												selectedRevisionId = revision.id;
+												selectedTab = 'compatibility';
+											}}
+											class="justify-center"
+										>
+											{selectedRevisionId === revision.id ? 'Selected' : 'Check'}
+										</CarbonButton>
+									</li>
+								{/each}
+							</ul>
+							<div
+								class="scroll-region focus-ring hidden md:block"
+								role="region"
+								aria-label="Revision history"
+								tabindex="0"
+							>
 								<table class="w-full border-collapse text-left text-sm">
 									<thead class="border-b border-border text-xs text-muted-foreground uppercase">
 										<tr>
@@ -492,7 +549,56 @@ SPDX-License-Identifier: MPL-2.0
 								description="Binding stops the server, swaps in the revision, and gives the server its own writable copy."
 							/>
 						{:else}
-							<div class="overflow-x-auto">
+							<ul class="divide-y divide-border md:hidden">
+								{#each bindings as binding (binding.id)}
+									<li class="space-y-3 py-4 first:pt-0 last:pb-0">
+										<div class="flex flex-wrap items-start justify-between gap-2">
+											<div class="min-w-0">
+												<p class="font-mono text-xs break-all text-foreground">
+													{binding.serverId}
+												</p>
+												<p class="text-xs break-words text-muted-foreground">
+													{binding.levelName}
+												</p>
+											</div>
+											<CarbonTag type={consistencyPresentation(binding.consistency).tone} size="sm">
+												{consistencyPresentation(binding.consistency).label}
+											</CarbonTag>
+										</div>
+										<dl
+											class="grid grid-cols-[minmax(5.5rem,auto)_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs"
+										>
+											<dt class="text-muted-foreground">Revision</dt>
+											<dd class="font-mono break-all text-foreground">
+												{shortId(binding.revisionId)}
+											</dd>
+											<dt class="text-muted-foreground">Node / generation</dt>
+											<dd class="font-mono break-all text-muted-foreground">
+												{shortId(binding.nodeId)} / {binding.generation}
+											</dd>
+										</dl>
+										<CarbonButton
+											kind="danger"
+											size="sm"
+											disabled={unbindBusy}
+											onclick={() => {
+												pendingUnbind = binding;
+												unbindOpen = true;
+											}}
+											class="justify-center gap-2"
+										>
+											<Unlink2 class="h-3.5 w-3.5" />
+											Unbind
+										</CarbonButton>
+									</li>
+								{/each}
+							</ul>
+							<div
+								class="scroll-region focus-ring hidden md:block"
+								role="region"
+								aria-label="Active bindings"
+								tabindex="0"
+							>
 								<table class="w-full border-collapse text-left text-sm">
 									<thead class="border-b border-border text-xs text-muted-foreground uppercase">
 										<tr>
@@ -618,7 +724,41 @@ SPDX-License-Identifier: MPL-2.0
 								{#if report.findings.length === 0}
 									<p class="text-xs text-muted-foreground">No findings were reported.</p>
 								{:else}
-									<div class="overflow-x-auto">
+									<ul class="divide-y divide-border md:hidden">
+										{#each report.findings as finding, index (index)}
+											<li class="space-y-2 py-3 first:pt-0 last:pb-0">
+												<div class="flex flex-wrap items-center justify-between gap-2">
+													<p class="font-mono text-xs break-all text-foreground">
+														{finding.subject}
+													</p>
+													<CarbonTag
+														type={confidencePresentation(finding.confidence).tone}
+														size="sm"
+													>
+														{confidencePresentation(finding.confidence).label}
+													</CarbonTag>
+												</div>
+												<p class="font-mono text-xs break-all text-foreground">
+													{finding.value || '—'}
+												</p>
+												<p class="text-xs text-muted-foreground">
+													{finding.reason || confidencePresentation(finding.confidence).hint || '—'}
+												</p>
+												{#if finding.observation}
+													<p class="font-mono text-xs break-all text-muted-foreground">
+														source {finding.observation.source || '—'} · applicability {finding
+															.observation.applicability || '—'}
+													</p>
+												{/if}
+											</li>
+										{/each}
+									</ul>
+									<div
+										class="scroll-region focus-ring hidden md:block"
+										role="region"
+										aria-label="Compatibility findings"
+										tabindex="0"
+									>
 										<table class="w-full border-collapse text-left text-sm">
 											<thead class="border-b border-border text-xs text-muted-foreground uppercase">
 												<tr>
@@ -734,7 +874,41 @@ SPDX-License-Identifier: MPL-2.0
 								description="Imports create durable, one-shot jobs with verification results."
 							/>
 						{:else}
-							<div class="overflow-x-auto">
+							<ul class="divide-y divide-border md:hidden">
+								{#each jobs as job (job.id)}
+									<li class="space-y-3 py-4 first:pt-0 last:pb-0">
+										<div class="flex flex-wrap items-start justify-between gap-2">
+											<p class="min-w-0 font-mono text-xs break-all text-foreground">{job.id}</p>
+											<CarbonTag type={importPhasePresentation(job.phase).tone} size="sm">
+												{importPhasePresentation(job.phase).label}
+											</CarbonTag>
+										</div>
+										<dl
+											class="grid grid-cols-[minmax(5.5rem,auto)_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs"
+										>
+											<dt class="text-muted-foreground">Source</dt>
+											<dd class="break-words text-muted-foreground">
+												<span>{job.sourcePlatform || '—'}</span>
+												<span class="block font-mono break-all">{job.sourceUrl || '—'}</span>
+											</dd>
+											<dt class="text-muted-foreground">Result</dt>
+											<dd class="break-all text-muted-foreground">
+												{#if job.error}
+													<span class="text-destructive-text">{job.error}</span>
+												{:else}
+													<span class="font-mono">{shortId(job.resultRevisionId)}</span>
+												{/if}
+											</dd>
+										</dl>
+									</li>
+								{/each}
+							</ul>
+							<div
+								class="scroll-region focus-ring hidden md:block"
+								role="region"
+								aria-label="Import jobs"
+								tabindex="0"
+							>
 								<table class="w-full border-collapse text-left text-sm">
 									<thead class="border-b border-border text-xs text-muted-foreground uppercase">
 										<tr>

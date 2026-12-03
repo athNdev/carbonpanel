@@ -533,6 +533,10 @@ async function seedPackagedRoutes(page, state, authMode) {
 				return reply({ versions: [{ id: '1.21.1', type: 'release' }], latest: '1.21.1' });
 			if (method === 'GetModLoaders') return reply({ modloaders: [] });
 		}
+		// The scheduled-changes bar needs a settled read with no open batch
+		// before it offers the schedule dialog.
+		if (method === 'GetUpdateBatch')
+			return reply({ open: false, batchId: '', revision: 0, items: [] });
 		if (method === 'ListFiles') {
 			state.fileListings = (state.fileListings ?? 0) + 1;
 			return reply({ files: [] });
@@ -594,7 +598,13 @@ async function seedPackagedRoutes(page, state, authMode) {
 				]
 			});
 		}
-		if (method === 'ListWorldEntries') return reply({ entries: WORLD_ENTRIES });
+		if (method === 'ListWorldEntries')
+			return reply({ entries: state.worldEntries === 'empty' ? [] : WORLD_ENTRIES });
+		if (method === 'ListBindings')
+			return reply({
+				configuredLevelName: 'seed-world',
+				bindings: [{ serverId: 'srv-1', levelName: 'seed-world', revisionId: 'rev-1' }]
+			});
 		if (method === 'ListWorldViewTargets') return reply({ targets: WORLD_TARGETS });
 		if (method === 'GetWorldViewStatus') return reply({ target: WORLD_TARGETS[0] });
 		if (method === 'GetMinecraftVersions') return reply({ versions: ['1.21.1', '1.20.4'], latest: '1.21.1' });
@@ -833,10 +843,11 @@ const PACKAGED_ROUTES = [
 		h1: 'World Library',
 		controls: [
 			['heading', 'World Library'],
-			['textbox', 'Search world library'],
-			['combobox', 'Edition'],
-			['button', 'Reset filters'],
-			['link', 'Seeded Overworld']
+			['textbox', 'Search saved revisions'],
+			['combobox', 'Filter revisions by edition'],
+			['link', 'Seeded Overworld'],
+			['complementary', 'Running server worlds'],
+			['button', 'View map for Alpha Server, seed-world']
 		]
 	},
 	{
@@ -1591,6 +1602,36 @@ async function runPackagedRouteJourney(browser, base, theme = 'light') {
 		}
 
 		await page.setViewportSize({ width: 1440, height: 900 });
+		await check(`route /library ${theme}: empty saved revisions state is exposed without a stale table`, async () => {
+			state.worldEntries = 'empty';
+			try {
+				await page.goto(root + '/library', { waitUntil: 'domcontentloaded' });
+				await page.getByRole('heading', { name: 'No saved library revisions yet' }).waitFor();
+				await page
+					.getByText('Import a world or create a revision from a configuration.', {
+						exact: true
+					})
+					.waitFor();
+				assert.equal(
+					await page.getByRole('table').count(),
+					0,
+					'the empty state must not leave a stale revisions table'
+				);
+				assert.equal(
+					await page.getByRole('link', { name: 'Seeded Overworld', exact: true }).count(),
+					0,
+					'the empty state must not render a stale revision row'
+				);
+				assert.equal(
+					await page.getByRole('textbox', { name: 'Search saved revisions' }).count(),
+					0,
+					'the empty state must not render stale revision filters'
+				);
+				return { empty: true };
+			} finally {
+				state.worldEntries = undefined;
+			}
+		});
 		await check(`route /servers ${theme}: empty state is exposed`, async () => {
 			state.servers = 'empty';
 			await page.goto(root + '/servers', { waitUntil: 'domcontentloaded' });
@@ -2051,12 +2092,19 @@ async function runNarrowSettingsJourney(browser, base) {
 						assert.equal(new URL(page.url()).hash, '');
 						await tab.click();
 						await port.fill('25568');
-						await search.fill('');
-						await page.getByRole('button', { name: 'Unsaved (1)' }).click();
-						assert.equal(await page.locator('[data-field]').count(), 1);
+						const unsavedBar = page.getByRole('group', { name: 'Unsaved changes' });
+						await unsavedBar.waitFor();
+						const sectionChip = unsavedBar.getByRole('button', {
+							name: 'Server Configuration',
+							exact: true
+						});
+						await sectionChip.waitFor();
 						await assertHorizontallyVisible(port);
-						await page.getByRole('button', { name: 'Stage', exact: true }).click();
-						await page.getByText('Configuration staged', { exact: true }).waitFor();
+						await unsavedBar.getByRole('button', { name: 'Schedule changes' }).click();
+						const scheduleDialog = page.getByRole('dialog', { name: 'Schedule changes' });
+						await scheduleDialog.waitFor();
+						await scheduleDialog.getByRole('button', { name: 'Schedule changes' }).click();
+						await page.getByText('Changes scheduled', { exact: true }).waitFor();
 						assert.equal(state.configRequest.stage, true);
 						assert.equal(state.configRequest.serverId, 'srv-1');
 						assert.deepEqual(state.configRequest.updates, { port: '25568' });

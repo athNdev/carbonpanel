@@ -21,9 +21,11 @@ and the destination server's named node: an empty node id denies RFC1918
 targets even when the flag is set. Loopback and link-local stay blocked for
 every class.
 
-`ValidateURLForEgress` and `NewSafeHTTPClientForEgress` apply the same policy
-to the initial request (via a policy `RoundTripper`), dial time and every
-redirect; provider and webhook callers also validate before building a request.
+`ValidateURLForEgress` and `NewSafeHTTPClientForEgress` apply the same policy to
+the initial request (via a policy `RoundTripper`), dial time and every redirect;
+provider and webhook callers also validate before building a request.
+The shared dial helper tries resolved addresses IPv4-first so an unreachable family cannot hide a working one;
+`ControlContext` still runs for every attempt, and direct provider and Docker manifest clients keep `HTTP_PROXY` support.
 `RedactURL` strips credentials and sensitive query values before diagnostics.
 
 Proxy-only deployments opt in with `NewSafeHTTPClientForEgressViaProxy`. Only
@@ -36,13 +38,12 @@ the proxy URL is returned; ADR 0043 documents the remaining DNS-rebinding
 The single opt-in is `provider_egress_proxy_url`
 (`CARBONPANEL_PROVIDER_EGRESS_PROXY_URL`). Empty keeps the historical provider
 client, including its `HTTP_PROXY`/`HTTPS_PROXY` behaviour. When set,
-`mod_search.go` builds Modrinth, Hangar and CurseForge browse and plugin install
-clients with the proxy constructor, reusing the provider allowlist, timeout and
+`mod_search.go` builds Modrinth, Hangar and CurseForge browse and install clients
+with the proxy constructor, reusing the provider allowlist, timeout and
 User-Agent policy; a malformed URL fails configuration validation and an
 unresolvable endpoint fails requests closed. The value may carry credentials and
-is never logged. Scope is `ModOnlineManager` only; the Fabric optimization
-lookup, packwiz downloads, loader metadata and datapack downloads remain a
-documented follow-up.
+is never logged. Scope is `ModOnlineManager`; Fabric optimization, packwiz,
+loader metadata and datapack downloads remain a documented follow-up.
 
 The `DISCO_ALLOW_LOOPBACK_TEST` escape hatch is honoured only inside a Go test
 binary (`testing.Testing()`) with the variable set to `1`; production builds

@@ -31,17 +31,20 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		DEFAULT_ROSTER_FILTER,
 		STATE_FILTERS,
 		SORT_OPTIONS,
+		actionLabel,
 		filterAndSortPlayers,
+		permissionActionFor,
 		presenceLabel,
 		presenceTagType,
 		provenanceView,
 		projectServerOptions,
-		accessRank,
 		type AccessFilter,
+		type PlayerActionKind,
 		type RosterFilter,
 		type SortOption,
 		type StateFilter
 	} from './presentation';
+	import { authStore } from '$lib/stores/auth';
 	import { createPlayersStore } from '$lib/stores/players';
 	import PlayerActions, { type PlayerActionTarget } from './PlayerActions.svelte';
 	import PlayerProvenance from './PlayerProvenance.svelte';
@@ -149,6 +152,29 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			}));
 	}
 	const bulkTargets = $derived(selectedTargets());
+
+	// The shared action control owns permission gating. The roster only
+	// summarises denied actions once for the expanded row, so four controls do
+	// not each repeat the same warning.
+	const authState = $derived($authStore);
+
+	function canManage(player: PlayerSummary, action: PlayerActionKind): boolean {
+		void authState;
+		return authStore.hasPermission('players', permissionActionFor(action), player.serverId);
+	}
+
+	function permissionNoteFor(player: PlayerSummary): string {
+		if (!player.serverId) return '';
+		const operatorAction: PlayerActionKind = player.operator ? 'deop' : 'op';
+		const allowlistAction: PlayerActionKind = player.whitelisted
+			? 'whitelist_remove'
+			: 'whitelist_add';
+		const denied = (['kick', 'ban', operatorAction, allowlistAction] as PlayerActionKind[])
+			.filter((action) => !canManage(player, action))
+			.map((action) => actionLabel(action));
+		if (denied.length === 0) return '';
+		return `Your current grants don't include: ${denied.join(', ')}. These controls are disabled and the server would reject them.`;
+	}
 
 	function writeUrl(patch: Partial<RosterFilter>, push: boolean) {
 		filter = { ...filter, ...patch };
@@ -393,6 +419,30 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 							<option value="whitelisted">Allowlisted</option>
 							<option value="banned">Banned</option>
 						</CarbonSelect>
+						<CarbonSelect
+							label="Sort by"
+							value={filter.sortBy}
+							onchange={(event) =>
+								writeUrl(
+									{ sortBy: (event.currentTarget as HTMLSelectElement).value as SortOption },
+									true
+								)}
+							class="w-full min-[1200px]:hidden sm:w-36"
+						>
+							<option value="name">Name</option>
+							<option value="server">Server</option>
+							<option value="presence">Presence</option>
+							<option value="lastSeen">Last seen</option>
+							<option value="access">Access</option>
+						</CarbonSelect>
+						<CarbonButton
+							kind="tertiary"
+							size="sm"
+							class="min-[1200px]:hidden"
+							onclick={() => writeUrl({ sortDescending: !filter.sortDescending }, true)}
+						>
+							Sort {filter.sortDescending ? 'descending ↓' : 'ascending ↑'}
+						</CarbonButton>
 						<CarbonButton
 							kind="secondary"
 							size="sm"
@@ -415,7 +465,11 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 								onchange={toggleAll}
 							/>
 						</th>
-						<th scope="col" class="px-3 py-2" aria-sort={ariaSort('name')}>
+						<th
+							scope="col"
+							class="px-3 py-2 text-left max-[1199px]:w-full min-[1200px]:w-[32%]"
+							aria-sort={ariaSort('name')}
+						>
 							<button
 								type="button"
 								class="cursor-pointer hover:underline"
@@ -428,7 +482,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 										: '↓'}
 							</button>
 						</th>
-						<th scope="col" class="px-3 py-2" aria-sort={ariaSort('server')}>
+						<th scope="col" class="px-3 py-2 max-[1199px]:hidden" aria-sort={ariaSort('server')}>
 							<button
 								type="button"
 								class="cursor-pointer hover:underline"
@@ -441,7 +495,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 										: '↓'}
 							</button>
 						</th>
-						<th scope="col" class="px-3 py-2" aria-sort={ariaSort('presence')}>
+						<th scope="col" class="px-3 py-2 max-[1199px]:hidden" aria-sort={ariaSort('presence')}>
 							<button
 								type="button"
 								class="cursor-pointer hover:underline"
@@ -454,8 +508,8 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 										: '↓'}
 							</button>
 						</th>
-						<th scope="col" class="px-3 py-2">Access</th>
-						<th scope="col" class="px-3 py-2" aria-sort={ariaSort('lastSeen')}>
+						<th scope="col" class="px-3 py-2 max-[1199px]:hidden">Access</th>
+						<th scope="col" class="px-3 py-2 max-[1199px]:hidden" aria-sort={ariaSort('lastSeen')}>
 							<button
 								type="button"
 								class="cursor-pointer hover:underline"
@@ -468,13 +522,21 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 										: '↓'}
 							</button>
 						</th>
-						<th scope="col" class="px-3 py-2">Actions</th>
+						<th scope="col" class="px-3 py-2 max-[1199px]:hidden">Actions</th>
 					</tr>
 				{/snippet}
 
 				{#each visible as player, index (keyOf(player))}
 					{@const key = keyOf(player)}
-					<tr data-player-row={index} class="align-top {focusedIndex === index ? 'bg-accent' : ''}">
+					{@const isExpanded = expanded === key}
+					{@const permissionNote = permissionNoteFor(player)}
+					<tr
+						data-player-row={index}
+						class="align-top transition-colors duration-[var(--motion-fast)] ease-[var(--ease-out-quart)] hover:bg-accent/40 {focusedIndex ===
+						index
+							? 'bg-accent'
+							: ''}"
+					>
 						<td class="px-3 py-2">
 							<input
 								type="checkbox"
@@ -483,8 +545,8 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 								onchange={() => toggleSelected(player)}
 							/>
 						</td>
-						<td class="px-3 py-2">
-							<div class="flex min-w-0 items-center gap-2">
+						<td class="px-3 py-2 max-[1199px]:w-full min-[1200px]:w-[32%]">
+							<div class="flex min-w-0 items-start gap-3">
 								<PlayerAvatar
 									identityKey={key}
 									name={player.ref?.name || key}
@@ -492,67 +554,88 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 									serverId={player.serverId}
 									skinAvailable={player.skinAvailable}
 								/>
-								<div class="min-w-0">
+								<div class="w-0 min-w-0 flex-1">
 									<button
 										type="button"
-										class="focus-ring block max-w-[16rem] truncate text-left text-xs font-semibold text-accent-text hover:underline"
+										class="focus-ring block max-w-full truncate text-left text-sm font-semibold text-accent-text hover:underline"
 										onclick={() => openDetail(player)}
 									>
 										{player.ref?.name || key}
 									</button>
-									<span class="block truncate font-mono text-xs text-muted-foreground" title={key}>
-										{key}
-									</span>
+									<p
+										class="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground"
+										title="Opaque identity key"
+									>
+										<span class="mono-label shrink-0">ID</span>
+										<span class="min-w-0 truncate font-mono" title={key}>{key}</span>
+									</p>
+									<div class="mt-1.5 flex flex-wrap items-center gap-1.5 min-[1200px]:hidden">
+										<CarbonTag type={presenceTagType(player.presence)} size="sm">
+											{presenceLabel(player.presence)}
+										</CarbonTag>
+										{#if player.operator}
+											<CarbonTag type="purple" size="sm">Operator</CarbonTag>
+										{/if}
+										{#if player.whitelisted}
+											<CarbonTag type="blue" size="sm">Allowlisted</CarbonTag>
+										{/if}
+										{#if player.banned}
+											<CarbonTag type="red" size="sm">Banned</CarbonTag>
+										{/if}
+										<span class="text-[11px] text-muted-foreground">
+											{player.serverName || player.serverId || 'No server'} ·
+											{#if player.lastSeen}
+												{formatTimestamp(player.lastSeen, 'unavailable')}
+											{:else}
+												Never observed
+											{/if}
+										</span>
+									</div>
+									{#if provenanceView(player.presenceObservation) && !provenanceView(player.presenceObservation)?.authoritative}
+										<p class="mt-1 text-[11px] text-muted-foreground min-[1200px]:hidden">
+											Non-authoritative presence
+										</p>
+									{/if}
+									<div class="mt-2 min-[1200px]:hidden">
+										<CarbonButton
+											kind="tertiary"
+											size="sm"
+											aria-expanded={isExpanded}
+											aria-controls="player-row-detail-{index}"
+											onclick={() => (expanded = isExpanded ? null : key)}
+										>
+											{isExpanded ? 'Close details' : 'Manage actions'}
+										</CarbonButton>
+									</div>
 								</div>
 								<button
 									type="button"
-									class="focus-ring ml-1 cursor-pointer text-muted-foreground hover:text-foreground"
-									aria-label={expanded === key ? 'Collapse details' : 'Expand details'}
-									aria-expanded={expanded === key}
-									onclick={() => (expanded = expanded === key ? null : key)}
+									class="focus-ring -mr-2 inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center text-muted-foreground transition-[color,background-color] duration-[var(--motion-fast)] ease-[var(--ease-out-quart)] hover:bg-accent hover:text-foreground"
+									aria-label={isExpanded ? 'Collapse details' : 'Expand details'}
+									aria-expanded={isExpanded}
+									aria-controls="player-row-detail-{index}"
+									onclick={() => (expanded = isExpanded ? null : key)}
 								>
-									{#if expanded === key}
+									{#if isExpanded}
 										<ChevronDown class="h-4 w-4" />
 									{:else}
 										<ChevronRight class="h-4 w-4" />
 									{/if}
 								</button>
 							</div>
-							{#if expanded === key}
-								<div class="mt-2 max-w-md space-y-2 border-l border-border pl-3">
-									<PlayerProvenance
-										observation={player.presenceObservation}
-										label="Presence"
-										compact
-									/>
-									{#if player.aliases.length > 0}
-										<p class="text-xs text-muted-foreground">
-											Observed aliases:
-											<span class="font-mono text-foreground">
-												{player.aliases.map((a) => a.name).join(', ')}
-											</span>
-										</p>
-									{/if}
-									<p class="text-xs text-muted-foreground">
-										Access rank: <span class="font-mono">{accessRank(player)}</span>
-									</p>
-								</div>
-							{/if}
 						</td>
-						<td class="px-3 py-2 text-xs text-muted-foreground">
+						<td class="px-3 py-2 text-xs text-muted-foreground max-[1199px]:hidden">
 							{player.serverName || player.serverId || '—'}
 						</td>
-						<td class="px-3 py-2">
+						<td class="px-3 py-2 max-[1199px]:hidden">
 							<CarbonTag type={presenceTagType(player.presence)} size="sm">
 								{presenceLabel(player.presence)}
 							</CarbonTag>
 							{#if provenanceView(player.presenceObservation) && !provenanceView(player.presenceObservation)?.authoritative}
-								<span class="ml-1 text-xs text-warning-text" title="Non-authoritative presence"
-									>*</span
-								>
+								<span class="mt-1 block text-[11px] text-muted-foreground">Non-authoritative</span>
 							{/if}
 						</td>
-						<td class="px-3 py-2">
+						<td class="px-3 py-2 max-[1199px]:hidden">
 							<div class="flex flex-wrap gap-1">
 								{#if player.operator}
 									<CarbonTag type="purple" size="sm">Operator</CarbonTag>
@@ -565,51 +648,166 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 								{/if}
 								{#if !player.operator && !player.whitelisted && !player.banned}
 									<span class="text-xs text-muted-foreground"
-										>{player.accessBand || 'Unrestricted'}</span
+										>{player.accessBand || 'No restriction'}</span
 									>
 								{/if}
 							</div>
 						</td>
-						<td class="px-3 py-2 font-mono text-xs text-muted-foreground">
+						<td class="px-3 py-2 text-xs text-muted-foreground max-[1199px]:hidden">
 							{#if player.lastSeen}
 								{formatTimestamp(player.lastSeen, 'unavailable')}
 							{:else}
 								Never observed
 							{/if}
 						</td>
-						<td class="px-3 py-2">
-							<div class="flex flex-wrap gap-1">
-								<PlayerActions
-									serverId={player.serverId}
-									targets={[{ identityKey: key, name: player.ref?.name || key }]}
-									action="kick"
-									unavailableReason={player.serverId ? '' : 'Select a server for this player first'}
-									onDone={refresh}
-								/>
-								<PlayerActions
-									serverId={player.serverId}
-									targets={[{ identityKey: key, name: player.ref?.name || key }]}
-									action="ban"
-									unavailableReason={player.serverId ? '' : 'Select a server for this player first'}
-									onDone={refresh}
-								/>
-								<PlayerActions
-									serverId={player.serverId}
-									targets={[{ identityKey: key, name: player.ref?.name || key }]}
-									action={player.operator ? 'deop' : 'op'}
-									unavailableReason={player.serverId ? '' : 'Select a server for this player first'}
-									onDone={refresh}
-								/>
-								<PlayerActions
-									serverId={player.serverId}
-									targets={[{ identityKey: key, name: player.ref?.name || key }]}
-									action={player.whitelisted ? 'whitelist_remove' : 'whitelist_add'}
-									unavailableReason={player.serverId ? '' : 'Select a server for this player first'}
-									onDone={refresh}
-								/>
-							</div>
+						<td class="px-3 py-2 max-[1199px]:hidden">
+							<CarbonButton
+								kind="tertiary"
+								size="sm"
+								aria-expanded={isExpanded}
+								aria-controls="player-row-detail-{index}"
+								onclick={() => (expanded = isExpanded ? null : key)}
+							>
+								{isExpanded ? 'Close details' : 'Manage actions'}
+							</CarbonButton>
 						</td>
 					</tr>
+					{#if isExpanded}
+						<tr id="player-row-detail-{index}">
+							<td colspan="7" class="p-0">
+								<div class="border-t border-border bg-background">
+									<div
+										class="grid min-[1200px]:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] min-[1200px]:divide-x min-[1200px]:divide-border"
+									>
+										<section class="min-w-0 p-4 min-[1200px]:pr-6">
+											<h3 class="mono-label-strong">Presence observation</h3>
+											<div class="mt-2">
+												<PlayerProvenance observation={player.presenceObservation} />
+											</div>
+										</section>
+										<section
+											class="min-w-0 border-t border-border p-4 min-[1200px]:border-t-0 min-[1200px]:pl-6"
+										>
+											<h3 class="mono-label-strong">Observed aliases</h3>
+											{#if player.aliases.length > 0}
+												<div
+													class="mt-2 grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 border-b border-border pb-1 sm:grid-cols-[minmax(0,1fr)_auto_auto]"
+												>
+													<span class="mono-label">Alias</span>
+													<span class="mono-label">Observed</span>
+													<span class="mono-label hidden sm:block">Server</span>
+												</div>
+												<ul class="divide-y divide-border">
+													{#each player.aliases as alias, aliasIndex (alias.name + alias.source + aliasIndex)}
+														<li
+															class="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-0.5 py-1.5 text-xs sm:grid-cols-[minmax(0,1fr)_auto_auto]"
+														>
+															<span class="min-w-0 font-medium break-words text-foreground"
+																>{alias.name}</span
+															>
+															<time class="text-muted-foreground"
+																>{formatTimestamp(alias.observedAt, 'unavailable')}</time
+															>
+															<span
+																class="text-muted-foreground max-sm:col-start-1 max-sm:row-start-2"
+															>
+																{alias.sourceServerId || 'Unspecified server'}
+															</span>
+														</li>
+													{/each}
+												</ul>
+											{:else}
+												<p class="mt-2 text-xs text-muted-foreground">No aliases observed.</p>
+											{/if}
+										</section>
+									</div>
+									<div
+										class="grid border-t border-border min-[1200px]:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] min-[1200px]:divide-x min-[1200px]:divide-border"
+									>
+										<section class="min-w-0 p-4 min-[1200px]:pr-6">
+											<h3 class="mono-label-strong">Access</h3>
+											<div class="mt-2 flex flex-wrap gap-1">
+												{#if player.operator}
+													<CarbonTag type="purple" size="sm">Operator</CarbonTag>
+												{/if}
+												{#if player.whitelisted}
+													<CarbonTag type="blue" size="sm">Allowlisted</CarbonTag>
+												{/if}
+												{#if player.banned}
+													<CarbonTag type="red" size="sm">Banned</CarbonTag>
+												{/if}
+												{#if !player.operator && !player.whitelisted && !player.banned}
+													<CarbonTag type="gray" size="sm">No restriction</CarbonTag>
+												{/if}
+											</div>
+											<p class="mt-2 text-xs text-muted-foreground">
+												{player.accessBand
+													? `Access band: ${player.accessBand}.`
+													: 'The server did not report an access band.'}
+											</p>
+										</section>
+										<section
+											class="min-w-0 border-t border-border p-4 min-[1200px]:border-t-0 min-[1200px]:pl-6"
+										>
+											<h3 class="mono-label-strong">Handle player</h3>
+											{#if !player.serverId}
+												<p class="mt-2 text-xs text-muted-foreground" role="note">
+													Select a server for this player first. Actions stay unavailable until a
+													server is known.
+												</p>
+											{:else if permissionNote}
+												<p class="mt-2 text-xs text-warning-text" role="note">
+													{permissionNote}
+												</p>
+											{/if}
+											<div class="mt-2 flex flex-wrap items-start gap-2">
+												<PlayerActions
+													serverId={player.serverId}
+													targets={[{ identityKey: key, name: player.ref?.name || key }]}
+													action="kick"
+													unavailableReason={player.serverId
+														? ''
+														: 'Select a server for this player first'}
+													showPermissionNote={false}
+													onDone={refresh}
+												/>
+												<PlayerActions
+													serverId={player.serverId}
+													targets={[{ identityKey: key, name: player.ref?.name || key }]}
+													action="ban"
+													unavailableReason={player.serverId
+														? ''
+														: 'Select a server for this player first'}
+													showPermissionNote={false}
+													onDone={refresh}
+												/>
+												<PlayerActions
+													serverId={player.serverId}
+													targets={[{ identityKey: key, name: player.ref?.name || key }]}
+													action={player.operator ? 'deop' : 'op'}
+													unavailableReason={player.serverId
+														? ''
+														: 'Select a server for this player first'}
+													showPermissionNote={false}
+													onDone={refresh}
+												/>
+												<PlayerActions
+													serverId={player.serverId}
+													targets={[{ identityKey: key, name: player.ref?.name || key }]}
+													action={player.whitelisted ? 'whitelist_remove' : 'whitelist_add'}
+													unavailableReason={player.serverId
+														? ''
+														: 'Select a server for this player first'}
+													showPermissionNote={false}
+													onDone={refresh}
+												/>
+											</div>
+										</section>
+									</div>
+								</div>
+							</td>
+						</tr>
+					{/if}
 				{:else}
 					<tr>
 						<td colspan="7" class="px-4 py-6">
@@ -629,7 +827,10 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 					class="flex flex-col gap-2 border border-border bg-card p-3 sm:flex-row sm:items-center"
 				>
 					<div class="min-w-0 flex-1">
-						<p class="mono-label-accent">{bulkTargets.length} players selected</p>
+						<p class="mono-label-accent">
+							{bulkTargets.length}
+							{bulkTargets.length === 1 ? 'player' : 'players'} selected
+						</p>
 						<p class="truncate font-mono text-xs text-foreground">
 							{bulkTargets
 								.map((t) => t.name)

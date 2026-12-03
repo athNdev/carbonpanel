@@ -55,6 +55,11 @@ type Target struct {
 	DataVersion string
 	OnlineMode  bool
 	NodeID      string
+	// LevelName selects the configured world family to inspect when an
+	// archive carries several families. Empty keeps the archive-root view used
+	// by version-only previews, which is unknown for ambiguous multi-family
+	// archives rather than guessing a family.
+	LevelName string
 }
 
 // Finding is one classified compatibility observation.
@@ -384,7 +389,7 @@ func detectRoot(entries []worldEntry) string {
 	return ""
 }
 
-func openWorldFS(ctx context.Context, archivePath string) (*worldFS, error) {
+func openWorldFS(ctx context.Context, archivePath, levelName string) (*worldFS, error) {
 	info, err := os.Stat(archivePath)
 	if err != nil {
 		return nil, fmt.Errorf("worldlib: stat archive: %w", err)
@@ -456,6 +461,19 @@ func openWorldFS(ctx context.Context, archivePath string) (*worldFS, error) {
 		})
 	}
 	w.root = detectRoot(w.entries)
+	if levelName = strings.TrimSpace(levelName); levelName != "" {
+		// Inspect the configured family, not the archive root, so a documented
+		// split-dimension or multi-family archive still reports its real
+		// level.dat and overworld data. Sibling families remain visible under
+		// their own names for dimension findings.
+		prefix := strings.TrimSuffix(levelName, "/") + "/"
+		for _, e := range w.entries {
+			if strings.HasPrefix(e.name, prefix) {
+				w.root = prefix
+				break
+			}
+		}
+	}
 	return w, nil
 }
 
@@ -697,7 +715,12 @@ func inspectDimensions(w *worldFS, now time.Time) []Finding {
 		}
 	}
 	for _, d := range w.topDirs() {
-		if !strings.HasPrefix(strings.ToLower(d), "world_") {
+		lower := strings.ToLower(d)
+		// Split dimension siblings use world_* folders. Vanilla/Forge/Fabric
+		// DIM-1 and DIM1 data lives inside the selected family and carries no
+		// level.dat of its own, so report those directories when they contain
+		// region data.
+		if !strings.HasPrefix(lower, "world_") && lower != "dim-1" && lower != "dim1" {
 			continue
 		}
 		for _, n := range regions {
@@ -713,9 +736,16 @@ func inspectDimensions(w *worldFS, now time.Time) []Finding {
 	}
 
 	var dimFinding Finding
-	if len(dims) > 0 {
+	switch {
+	case w.root == "" && !w.has("level.dat"):
+		// Several top-level folders and no selected family: dimensions cannot
+		// be attributed without guessing which folder is the live level.
+		dimFinding = newFinding("dimensions", Unknown, "",
+			"The archive has multiple top-level folders and no configured target level; dimensions cannot be attributed to one world family.",
+			"on_disk_nbt", "java", now)
+	case len(dims) > 0:
 		dimFinding = newFinding("dimensions", Detected, strings.Join(dims, ","), "", "on_disk_nbt", "java", now)
-	} else {
+	default:
 		dimFinding = newFinding("dimensions", Unknown, "",
 			"No region/*.mca files were found; the dimension layout cannot be determined.",
 			"on_disk_nbt", "java", now)
@@ -1088,7 +1118,7 @@ func (e *Engine) Check(ctx context.Context, archivePath string, target Target) (
 		Unsupported:     unsupportedAll(),
 	}
 
-	world, err := openWorldFS(ctx, archivePath)
+	world, err := openWorldFS(ctx, archivePath, target.LevelName)
 	if err != nil {
 		if canceled := ctx.Err(); canceled != nil {
 			return nil, canceled
