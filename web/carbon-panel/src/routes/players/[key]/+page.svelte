@@ -46,6 +46,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	} from '$lib/proto/carbonpanel/v1/player_pb';
 	import PlayerActions from '$lib/features/players/PlayerActions.svelte';
 	import PlayerProvenance from '$lib/features/players/PlayerProvenance.svelte';
+	import PresenceTag from '$lib/features/players/PresenceTag.svelte';
 	import {
 		capabilityDetail,
 		capabilityLabel,
@@ -53,8 +54,6 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		fieldValue,
 		nameHistoryNote,
 		presenceExplanation,
-		presenceLabel,
-		presenceTagType,
 		tabFields,
 		withTabFields,
 		supportStateLabel,
@@ -329,9 +328,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	>
 		{#snippet tag()}
 			{#if detail}
-				<CarbonTag type={presenceTagType(detail.presence)} size="sm">
-					{presenceLabel(detail.presence)}
-				</CarbonTag>
+				<PresenceTag presence={detail.presence} lastSeen={detail.lastSeen} size="sm" />
 			{/if}
 		{/snippet}
 		{#snippet actions()}
@@ -386,9 +383,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 							<div class="min-w-0">
 								<p class="mono-label">Current state</p>
 								<div class="mt-1.5 flex flex-wrap items-center gap-2">
-									<CarbonTag type={presenceTagType(detail.presence)} size="md">
-										{presenceLabel(detail.presence)}
-									</CarbonTag>
+									<PresenceTag presence={detail.presence} lastSeen={detail.lastSeen} size="md" />
 								</div>
 								<p class="mt-2 text-xs leading-relaxed text-muted-foreground">
 									{presenceExplanation(detail.presence, { lastSeen: detail.lastSeen })}
@@ -571,9 +566,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 										The current state, the evidence behind it, and every session the panel recorded.
 									</p>
 								</div>
-								<CarbonTag type={presenceTagType(detail.presence)} size="sm">
-									{presenceLabel(detail.presence)}
-								</CarbonTag>
+								<PresenceTag presence={detail.presence} lastSeen={detail.lastSeen} size="sm" />
 							</header>
 
 							<div class="border-b border-border px-4 py-4">

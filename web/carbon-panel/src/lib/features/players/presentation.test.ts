@@ -43,6 +43,7 @@ import {
 	newRequestId,
 	previewTargets,
 	provenanceView,
+	presenceDisplay,
 	presenceExplanation,
 	projectServerOptions,
 	serverOptionsFromRoster,
@@ -322,6 +323,43 @@ test('presence explanations keep unobserved and unknown distinct from offline', 
 		presenceExplanation(PlayerPresence.ONLINE),
 		'The panel currently observes this identity connected.'
 	);
+});
+
+test('presence display keeps the tag and the prose on the same observation', () => {
+	const observedAt = timestampFromDate(new Date('2024-06-01T12:00:00Z'));
+
+	// A registered-only OFFLINE identity has no observation, so the tag must
+	// not present "Offline" while the adjacent prose calls its state unknown.
+	assert.deepEqual(presenceDisplay(PlayerPresence.OFFLINE, undefined), {
+		label: 'Never observed',
+		tagType: 'cool-gray'
+	});
+	assert.deepEqual(presenceDisplay(PlayerPresence.OFFLINE, null), {
+		label: 'Never observed',
+		tagType: 'cool-gray'
+	});
+
+	// A real offline observation keeps the protocol label and neutral tone.
+	assert.deepEqual(presenceDisplay(PlayerPresence.OFFLINE, observedAt), {
+		label: 'Offline',
+		tagType: 'gray'
+	});
+	assert.deepEqual(presenceDisplay(PlayerPresence.ONLINE, undefined), {
+		label: 'Online',
+		tagType: 'green'
+	});
+	assert.deepEqual(presenceDisplay(PlayerPresence.RECENTLY_SEEN), {
+		label: 'Recently seen',
+		tagType: 'blue'
+	});
+	assert.deepEqual(presenceDisplay(PlayerPresence.UNOBSERVED), {
+		label: 'Unobserved',
+		tagType: 'cool-gray'
+	});
+	assert.deepEqual(presenceDisplay(PlayerPresence.UNSPECIFIED), {
+		label: 'Unknown',
+		tagType: 'gray'
+	});
 });
 
 test('action confirm metadata, side effects and bulk kinds are explicit', () => {

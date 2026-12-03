@@ -239,8 +239,9 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 				failed = false;
 			}
 			if (showFullSkin) {
-				// A refresh must also discard the locally cached full texture and
-				// its rendered portrait; otherwise only the face changes.
+				// The refresh RPC refreshes the full texture server-side too.
+				// Drop the local object URL and rendered portrait, then re-read
+				// the refreshed atlas.
 				if (currentFullUrl) {
 					URL.revokeObjectURL(currentFullUrl);
 					currentFullUrl = null;

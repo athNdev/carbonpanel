@@ -30,9 +30,12 @@ sources:
   (`internal/playerskin/usercache.go`, v4 UUIDs only, 15-minute cache,
   fail-soft) before any Mojang query. A panel-derived offline pseudo-UUID
   never queries Mojang; full-skin rendering uses the same-origin
-  `GetPlayerSkin kind:'skin'` pipeline. Only a supported 64x64/64x32 atlas
-  (or an integral HD multiple) is rendered as a full-body portrait; the
-  generated 96x96 unavailable silhouette stays a face placeholder.
+  `GetPlayerSkin kind:'skin'` pipeline. Only a supported atlas is rendered as
+  a full-body portrait: legacy shape is `height < width` (64x32 or 128x64),
+  modern is square, and sampling scales by `width/64`; the generated 96x96
+  unavailable silhouette stays a face placeholder. `RefreshPlayerSkin`
+  refreshes the face and, best-effort, the cached full texture so a later
+  `kind:'skin'` read does not serve the previous atlas for the rest of its TTL.
 
 # Read next
 

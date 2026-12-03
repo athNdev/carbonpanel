@@ -187,7 +187,10 @@ export function buildSkinLayout(input: {
 	height: number;
 	slim: boolean;
 }): SkinLayout {
-	const legacy = input.height < 64;
+	// Atlas shape, not the absolute pixel height, decides legacy layout: a
+	// 128x64 HD atlas is still the 64x32 legacy cross at unit 2, while only a
+	// square atlas carries the modern left-limb cells and outer layers.
+	const legacy = input.height < input.width;
 	const model: SkinModel = legacy || !input.slim ? 'classic' : 'slim';
 	const unit = input.width / 64;
 	const armWidth = model === 'slim' ? 3 : 4;
@@ -243,14 +246,16 @@ export function detectSlimFromTexture(
 	width: number,
 	height: number
 ): boolean {
-	if (width < 64 || height < 64) return false;
+	if (width < 64 || height < 64 || width % 64 !== 0) return false;
+	// HD atlases keep the same 64x64 logical layout scaled by an integer unit.
+	const unit = width / 64;
 	let opaque = 0;
-	for (let y = SLIM_ALPHA_Y; y < SLIM_ALPHA_Y + SLIM_ALPHA_H; y += 1) {
-		for (let x = SLIM_ALPHA_X; x < SLIM_ALPHA_X + SLIM_ALPHA_W; x += 1) {
+	for (let y = SLIM_ALPHA_Y * unit; y < (SLIM_ALPHA_Y + SLIM_ALPHA_H) * unit; y += 1) {
+		for (let x = SLIM_ALPHA_X * unit; x < (SLIM_ALPHA_X + SLIM_ALPHA_W) * unit; x += 1) {
 			if (data[(y * width + x) * 4 + 3] > 0) opaque += 1;
 		}
 	}
-	return opaque < SLIM_ALPHA_THRESHOLD;
+	return opaque < SLIM_ALPHA_THRESHOLD * unit * unit;
 }
 
 /** Old skins only used the hat overlay when that region contained alpha. */
@@ -259,9 +264,10 @@ export function legacyHatUsesAlpha(
 	width: number,
 	height: number
 ): boolean {
-	if (width < 64 || height < 32) return false;
-	for (let y = 0; y < 16; y += 1) {
-		for (let x = 32; x < 64; x += 1) {
+	if (width < 64 || height < 32 || width % 64 !== 0) return false;
+	const unit = width / 64;
+	for (let y = 0; y < 16 * unit; y += 1) {
+		for (let x = 32 * unit; x < 64 * unit; x += 1) {
 			if (data[(y * width + x) * 4 + 3] < 0x80) return true;
 		}
 	}
@@ -474,10 +480,10 @@ export function renderSkinPortrait(
 		throw new Error(`Unsupported skin texture: ${width}x${height}`);
 	}
 	const pixels = texturePixels(source, width, height);
-	const slim =
-		height < 64
-			? false
-			: (options.slim ?? (pixels ? detectSlimFromTexture(pixels, width, height) : false));
+	const legacyAtlas = height < width;
+	const slim = legacyAtlas
+		? false
+		: (options.slim ?? (pixels ? detectSlimFromTexture(pixels, width, height) : false));
 	const layout = buildSkinLayout({ width, height, slim });
 	const drawHat = !layout.legacy || (pixels ? legacyHatUsesAlpha(pixels, width, height) : false);
 

@@ -104,6 +104,26 @@ export function presenceTagType(presence: PlayerPresence): 'green' | 'blue' | 'g
 	}
 }
 
+export interface PresenceDisplay {
+	label: string;
+	tagType: 'green' | 'blue' | 'gray' | 'cool-gray';
+}
+
+/**
+ * The tag must describe the same observation as the prose beside it. OFFLINE
+ * is the registered-but-not-connected protocol state; without any last-seen
+ * observation it must not read as a known-offline fact.
+ */
+export function presenceDisplay(
+	presence: PlayerPresence,
+	lastSeen?: Timestamp | null
+): PresenceDisplay {
+	if (presence === PlayerPresence.OFFLINE && !lastSeen) {
+		return { label: 'Never observed', tagType: 'cool-gray' };
+	}
+	return { label: presenceLabel(presence), tagType: presenceTagType(presence) };
+}
+
 export interface PresenceExplanationContext {
 	/** The observation timestamp the detail view uses for its timeline. */
 	lastSeen?: Timestamp | null;

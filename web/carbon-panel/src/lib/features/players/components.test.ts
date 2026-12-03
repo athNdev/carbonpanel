@@ -424,6 +424,26 @@ test('player overview leads with presence, separates the timeline facts and alig
 	);
 });
 
+test('player detail presence tags share the prose observation', () => {
+	const s = readFileSync(
+		new URL('../../../routes/players/[key]/+page.svelte', import.meta.url),
+		'utf8'
+	);
+	assert.match(
+		s,
+		/import PresenceTag from '\$lib\/features\/players\/PresenceTag\.svelte'/,
+		'the page uses the shared presence tag component'
+	);
+	const tags =
+		s.match(/<PresenceTag presence=\{detail\.presence\} lastSeen=\{detail\.lastSeen\}/g) ?? [];
+	assert.ok(tags.length >= 2, 'the header and overview tags receive the last-seen context');
+	assert.doesNotMatch(
+		s,
+		/\{presenceLabel\(detail\.presence\)\}/,
+		'no tag falls back to the protocol label without observation context'
+	);
+});
+
 test('Presence tab integrates evidence with the session hierarchy', () => {
 	const s = readFileSync(
 		new URL('../../../routes/players/[key]/+page.svelte', import.meta.url),

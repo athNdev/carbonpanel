@@ -31,8 +31,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Players added manually to a server no longer report a fabricated "last seen"; identities without a session record show "Never observed" and sort after observed players.
 - Player actions on the cross-server roster resolve each player's server from its allowlist record when no session exists, refuse empty targets with a clear message, and disable actions for rows without a server.
 - Player heads resolve through the server's own `usercache.json` when Mojang cannot identify an offline-mode identity, and the player detail view shows the full skin texture.
-- The player overview describes a registered identity with no observation as unknown, instead of calling it known offline while the timeline says it was never observed.
-- A full-body skin preview is only drawn from a supported skin atlas, so an unavailable 96x96 placeholder no longer renders as a garbled portrait; refreshing a skin also reloads the full texture.
+- The player overview describes a registered identity with no observation as unknown, instead of calling it known offline while the timeline says it was never observed. Its presence tag reads "Never observed" when there is no observation at all.
+- A full-body skin preview now maps HD 128x64 legacy and 128x128 slim atlases without sampling outside the texture, so an unavailable 96x96 placeholder no longer renders as a garbled portrait.
+- Refreshing a skin now refreshes the cached full texture as well as the face, best-effort, so the full-body preview does not keep the previous atlas for the rest of its cache lifetime.
 - The map's "Copy map link" and the legacy standalone World View tab are removed; the map lives in the server's World tab and the library links there.
 - Switching between server tabs no longer discards edits typed in the Overview or Configuration tab.
 - The sign-in page no longer shows a replacement character where an ellipsis belongs, and the detach and delete dialogs describe the same outcome on both the server list and the server detail page.
