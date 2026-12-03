@@ -294,6 +294,22 @@ test('name history note explains the 2022 Mojang removal when backend omits it',
 });
 
 test('presence explanations keep unobserved and unknown distinct from offline', () => {
+	const observedAt = timestampFromDate(new Date('2024-06-01T12:00:00Z'));
+
+	// A registered-only identity is OFFLINE with no observation. It must not
+	// claim the panel knows the identity is offline.
+	const offlineWithoutObservation = presenceExplanation(PlayerPresence.OFFLINE, {
+		lastSeen: undefined
+	});
+	assert.match(offlineWithoutObservation, /has not been observed/);
+	assert.match(offlineWithoutObservation, /current state is unknown/);
+	assert.match(offlineWithoutObservation, /not a known offline state/);
+
+	// Genuine offline keeps the observed wording when a timestamp exists.
+	const offline = presenceExplanation(PlayerPresence.OFFLINE, { lastSeen: observedAt });
+	assert.match(offline, /not currently connected/);
+	assert.match(offline, /This is a known offline state/);
+
 	const unobserved = presenceExplanation(PlayerPresence.UNOBSERVED);
 	assert.match(unobserved, /No presence observation exists/);
 	assert.match(unobserved, /not the same as offline/);
@@ -301,10 +317,6 @@ test('presence explanations keep unobserved and unknown distinct from offline', 
 	const unknown = presenceExplanation(PlayerPresence.UNSPECIFIED);
 	assert.match(unknown, /did not report a presence state/);
 	assert.match(unknown, /not the same as offline/);
-
-	const offline = presenceExplanation(PlayerPresence.OFFLINE);
-	assert.match(offline, /not currently connected/);
-	assert.match(offline, /known offline state/);
 
 	assert.equal(
 		presenceExplanation(PlayerPresence.ONLINE),

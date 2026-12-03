@@ -13,6 +13,7 @@
  * repository's plain Bun runner.
  */
 
+import type { Timestamp } from '@bufbuild/protobuf/wkt';
 import type {
 	PlayerField,
 	PlayerObservation,
@@ -103,18 +104,33 @@ export function presenceTagType(presence: PlayerPresence): 'green' | 'blue' | 'g
 	}
 }
 
+export interface PresenceExplanationContext {
+	/** The observation timestamp the detail view uses for its timeline. */
+	lastSeen?: Timestamp | null;
+}
+
 /**
  * Plain-language expansion of the presence enum. It restates what the server
  * reported; it never upgrades an unknown or unobserved state into "offline".
+ *
+ * A registered-only identity is reported as OFFLINE with no last-seen
+ * timestamp. Without any observation, that is still an unknown state, not a
+ * known-offline one.
  */
-export function presenceExplanation(presence: PlayerPresence): string {
+export function presenceExplanation(
+	presence: PlayerPresence,
+	context: PresenceExplanationContext = {}
+): string {
+	const observed = Boolean(context.lastSeen);
 	switch (presence) {
 		case PlayerPresence.ONLINE:
 			return 'The panel currently observes this identity connected.';
 		case PlayerPresence.RECENTLY_SEEN:
 			return 'Observed recently, but not in the current online set.';
 		case PlayerPresence.OFFLINE:
-			return 'The panel has observed this identity and it is not currently connected. This is a known offline state, not missing data.';
+			return observed
+				? 'The panel has observed this identity and it is not currently connected. This is a known offline state, not missing data.'
+				: 'This identity has not been observed in game yet. Its current state is unknown, not a known offline state.';
 		case PlayerPresence.UNOBSERVED:
 			return 'No presence observation exists for this identity yet. This is not the same as offline.';
 		default:

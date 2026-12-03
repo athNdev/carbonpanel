@@ -387,8 +387,8 @@ test('player overview leads with presence, separates the timeline facts and alig
 	);
 	assert.match(
 		s,
-		/presenceExplanation\(detail\.presence\)/,
-		'the actual presence state is primary'
+		/presenceExplanation\(detail\.presence, \{ lastSeen: detail\.lastSeen \}\)/,
+		'the actual presence state and its observation context are primary'
 	);
 	assert.match(s, /<dt class="mono-label">First recorded<\/dt>/, 'first recorded is its own fact');
 	assert.match(s, /<dt class="mono-label">Last observed<\/dt>/, 'last observed is its own fact');

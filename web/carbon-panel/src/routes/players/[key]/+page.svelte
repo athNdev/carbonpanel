@@ -391,7 +391,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 									</CarbonTag>
 								</div>
 								<p class="mt-2 text-xs leading-relaxed text-muted-foreground">
-									{presenceExplanation(detail.presence)}
+									{presenceExplanation(detail.presence, { lastSeen: detail.lastSeen })}
 								</p>
 							</div>
 							<div

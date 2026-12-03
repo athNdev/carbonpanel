@@ -30,7 +30,9 @@ sources:
   (`internal/playerskin/usercache.go`, v4 UUIDs only, 15-minute cache,
   fail-soft) before any Mojang query. A panel-derived offline pseudo-UUID
   never queries Mojang; full-skin rendering uses the same-origin
-  `GetPlayerSkin kind:'skin'` pipeline.
+  `GetPlayerSkin kind:'skin'` pipeline. Only a supported 64x64/64x32 atlas
+  (or an integral HD multiple) is rendered as a full-body portrait; the
+  generated 96x96 unavailable silhouette stays a face placeholder.
 
 # Read next
 

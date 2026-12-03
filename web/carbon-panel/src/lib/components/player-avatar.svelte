@@ -10,7 +10,12 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	import { User } from '@lucide/svelte';
 	import { rpcClient } from '$lib/api/rpc-client';
 	import { CarbonButton } from '$lib/components/carbon';
-	import { renderSkinPortrait } from './skin-portrait';
+	import {
+		PORTRAIT_HEIGHT,
+		PORTRAIT_WIDTH,
+		isSupportedSkinTexture,
+		renderSkinPortrait
+	} from './skin-portrait';
 	import {
 		GetPlayerSkinRequestSchema,
 		RefreshPlayerSkinRequestSchema
@@ -61,6 +66,8 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 	let url = $state<string | null>(null);
 	let fullUrl = $state<string | null>(null);
+	let fullRejected = $state(false);
+	let fullRendered = $state(false);
 	let canvas = $state<HTMLCanvasElement | null>(null);
 	let loading = $state(false);
 	let failed = $state(false);
@@ -138,6 +145,8 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 				const next = toObjectURL(new Uint8Array(asset.data), asset.contentType);
 				if (currentFullUrl) URL.revokeObjectURL(currentFullUrl);
 				currentFullUrl = next;
+				fullRejected = false;
+				fullRendered = false;
 				fullUrl = next;
 			}
 		} catch {
@@ -156,10 +165,23 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		const image = new Image();
 		image.onload = () => {
 			if (cancelled || mine !== generation) return;
+			const width = image.naturalWidth || image.width;
+			const height = image.naturalHeight || image.height;
+			if (!isSupportedSkinTexture(width, height)) {
+				// The backend returns a generated 96x96 silhouette for an
+				// unavailable texture. It is not a skin atlas: keep the face
+				// presentation and never draw the silhouette as a full body.
+				fullRejected = true;
+				fullRendered = false;
+				return;
+			}
 			try {
 				renderSkinPortrait(target, image);
+				fullRendered = true;
 			} catch {
 				// Supplementary preview: a draw failure leaves the face untouched.
+				fullRejected = true;
+				fullRendered = false;
 			}
 		};
 		image.src = src;
@@ -180,6 +202,8 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		revoke();
 		url = null;
 		fullUrl = null;
+		fullRejected = false;
+		fullRendered = false;
 		failed = false;
 		loading = false;
 		if (key && ref && skinAvailable) {
@@ -199,24 +223,35 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 	async function refresh() {
 		if (!identityKey || !serverId || refreshing) return;
+		const mine = generation;
 		refreshing = true;
 		try {
 			const response = await rpcClient.player.refreshPlayerSkin(
 				create(RefreshPlayerSkinRequestSchema, { identityKey, serverId })
 			);
+			if (mine !== generation) return;
 			const asset = response.asset;
 			if (asset && asset.data.length > 0) {
 				const next = toObjectURL(new Uint8Array(asset.data), asset.contentType);
-				const mine = generation;
 				if (currentUrl) URL.revokeObjectURL(currentUrl);
 				currentUrl = next;
 				url = next;
 				failed = false;
-				// Keep the generation stable so the next prop-driven load still wins.
-				generation = mine;
+			}
+			if (showFullSkin) {
+				// A refresh must also discard the locally cached full texture and
+				// its rendered portrait; otherwise only the face changes.
+				if (currentFullUrl) {
+					URL.revokeObjectURL(currentFullUrl);
+					currentFullUrl = null;
+				}
+				fullUrl = null;
+				fullRejected = false;
+				fullRendered = false;
+				if (skinRef) void loadFullSkin(identityKey, skinRef, serverId, mine);
 			}
 		} catch {
-			failed = true;
+			if (mine === generation) failed = true;
 		} finally {
 			refreshing = false;
 		}
@@ -244,14 +279,17 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			<span class="sr-only">{name} skin unavailable</span>
 		{/if}
 	</div>
-	{#if showFullSkin && fullUrl}
+	{#if showFullSkin && fullUrl && !fullRejected}
 		<canvas
 			bind:this={canvas}
-			class="{fullSizeClass[size]} w-auto shrink-0 border border-border bg-muted"
+			width={PORTRAIT_WIDTH}
+			height={PORTRAIT_HEIGHT}
+			class="{fullSizeClass[size]} w-auto max-w-full shrink-0 border border-border bg-muted"
 			style="image-rendering: pixelated"
 			role="img"
 			aria-label="{name} full-body skin preview"
 			data-skin-preview="full"
+			data-skin-rendered={fullRendered ? 'true' : 'false'}
 		>
 			{name} full-body skin preview
 		</canvas>

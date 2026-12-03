@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {
 	buildSkinLayout,
 	detectSlimFromTexture,
+	isSupportedSkinTexture,
 	legacyHatUsesAlpha,
 	renderSkinPortrait,
 	skinFaceRects,
@@ -112,6 +113,49 @@ test('legacy hat is only drawn when its overlay has transparency', () => {
 	const transparent = emptyTexture(64, 32);
 	transparent[(0 * 64 + 32) * 4 + 3] = 64;
 	assert.equal(legacyHatUsesAlpha(transparent, 64, 32), true);
+});
+
+test('only supported skin atlas dimensions are accepted', () => {
+	for (const [width, height] of [
+		[64, 64],
+		[64, 32],
+		[128, 128],
+		[128, 64],
+		[256, 256],
+		[256, 128],
+		[512, 512]
+	]) {
+		assert.equal(isSupportedSkinTexture(width, height), true, `${width}x${height} is a skin atlas`);
+	}
+	for (const [width, height] of [
+		[96, 96],
+		[96, 48],
+		[64, 96],
+		[32, 32],
+		[128, 32],
+		[64, 64.5]
+	]) {
+		assert.equal(
+			isSupportedSkinTexture(width, height),
+			false,
+			`${width}x${height} is not a supported skin atlas`
+		);
+	}
+
+	const canvas = {
+		width: 0,
+		height: 0,
+		getContext: () => null
+	} as unknown as HTMLCanvasElement;
+	assert.throws(
+		() =>
+			renderSkinPortrait(canvas, { width: 96, height: 96 } as unknown as CanvasImageSource, {
+				width: 96,
+				height: 96
+			}),
+		/Unsupported skin texture: 96x96/
+	);
+	assert.equal(canvas.width, 0, 'a rejected texture is never sized or drawn');
 });
 
 test('renderer draws the mapped head, body, limb and outer regions', () => {

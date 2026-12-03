@@ -50,6 +50,20 @@ export interface SkinLayout {
 	parts: Record<SkinPartId, SkinPartLayout>;
 }
 
+/**
+ * True only for the atlas shapes the renderer can map. Modern skins are
+ * 64x64, legacy skins are 64x32, and HD skins are integral multiples of
+ * either. A generated 96x96 face/silhouette is not an atlas and must never be
+ * sampled as one.
+ */
+export function isSupportedSkinTexture(width: number, height: number): boolean {
+	if (!Number.isInteger(width) || !Number.isInteger(height)) return false;
+	if (width < 64 || height < 32) return false;
+	if (width % 64 !== 0) return false;
+	const scale = width / 64;
+	return height === 64 * scale || height === 32 * scale;
+}
+
 interface PartSpec {
 	u: number;
 	v: number;
@@ -456,6 +470,9 @@ export function renderSkinPortrait(
 	const measured = sourceSize(source);
 	const width = options.width ?? measured.width;
 	const height = options.height ?? measured.height;
+	if (!isSupportedSkinTexture(width, height)) {
+		throw new Error(`Unsupported skin texture: ${width}x${height}`);
+	}
 	const pixels = texturePixels(source, width, height);
 	const slim =
 		height < 64
