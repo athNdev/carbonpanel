@@ -159,6 +159,7 @@ test('skin reads are scoped to the player server for server-scoped moderators', 
 	assert.match(avatar, /getPlayerSkin/, 'skins come from the same-origin RPC');
 	assert.match(avatar, /serverId: scope/, 'the skin read carries the known server scope');
 	assert.match(avatar, /kind: 'face'/, 'the face asset is requested');
+	assert.match(avatar, /kind: 'skin'/, 'the full texture is requested from the same RPC');
 
 	const roster = source('PlayerRoster.svelte');
 	assert.match(
@@ -167,6 +168,36 @@ test('skin reads are scoped to the player server for server-scoped moderators', 
 		'each row passes its own server id, not the (possibly empty) roster scope'
 	);
 	assert.doesNotMatch(roster, /skinRef=\{player\.skinRef\}\s*\n\s*\{serverId\}/);
+});
+
+test('player detail renders a static full-body canvas while list rows stay face-only', () => {
+	const avatar = readFileSync(
+		new URL('../../components/player-avatar.svelte', import.meta.url),
+		'utf8'
+	);
+	assert.match(
+		avatar,
+		/renderSkinPortrait\(/,
+		'the full texture goes through the local portrait renderer'
+	);
+	assert.match(avatar, /<canvas/, 'the full preview is a canvas, not the raw texture image');
+	assert.match(avatar, /data-skin-preview="full"/, 'the preview has a stable regression hook');
+	assert.match(avatar, /role="img"/, 'the canvas exposes an image role');
+	assert.match(avatar, /aria-label="\{name\} full-body skin preview"/, 'the canvas is named');
+	assert.doesNotMatch(
+		avatar,
+		/<img[\s\S]{0,200}src=\{fullUrl\}/,
+		'the raw full-skin texture is no longer rendered as an img'
+	);
+
+	const detail = readFileSync(
+		new URL('../../../routes/players/[key]/+page.svelte', import.meta.url),
+		'utf8'
+	);
+	assert.match(detail, /showFullSkin/, 'the player detail route opts into the full preview');
+
+	const roster = source('PlayerRoster.svelte');
+	assert.doesNotMatch(roster, /showFullSkin/, 'normal list avatars stay face-only');
 });
 
 test('PlayerLookup discloses every unresolved state and never invents an identity', () => {
@@ -191,6 +222,23 @@ test('PlayerLookup discloses every unresolved state and never invents an identit
 		s,
 		/#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?\b/,
 		'no page-local arbitrary hex colors'
+	);
+});
+
+test('player lookup keeps its compact flat portrait contract', () => {
+	// Lookup returns a server-rendered 16x32 portrait (`kind: portrait`), not the
+	// raw 64x64 skin atlas. Reusing the full-body renderer would require widening
+	// that RPC response, which is deliberately out of scope for this view.
+	const lookup = source('PlayerLookup.svelte');
+	assert.match(
+		lookup,
+		/portraitUrl\(response\?\.skin\)/,
+		'lookup keeps the bounded portrait bytes'
+	);
+	assert.doesNotMatch(
+		lookup,
+		/showFullSkin|renderSkinPortrait/,
+		'lookup does not gain the full-body preview'
 	);
 });
 

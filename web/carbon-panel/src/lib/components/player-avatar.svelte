@@ -10,6 +10,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	import { User } from '@lucide/svelte';
 	import { rpcClient } from '$lib/api/rpc-client';
 	import { CarbonButton } from '$lib/components/carbon';
+	import { renderSkinPortrait } from './skin-portrait';
 	import {
 		GetPlayerSkinRequestSchema,
 		RefreshPlayerSkinRequestSchema
@@ -29,7 +30,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		 * caching a placeholder as if the player had no skin.
 		 */
 		skinAvailable?: boolean;
-		/** Also render the full 64x64 skin texture next to the face. */
+		/** Also render the static three-quarter full-body skin portrait. */
 		showFullSkin?: boolean;
 	}
 
@@ -50,16 +51,17 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		lg: 'h-16 w-16'
 	};
 
-	// The 64x64 texture is shown at four times the face's edge so individual
+	// The full body is shown at four times the face's edge height so individual
 	// skin pixels stay crisp instead of being smoothed away.
 	const fullSizeClass = {
-		sm: 'h-24 w-24',
-		md: 'h-36 w-36',
-		lg: 'h-64 w-64'
+		sm: 'h-24',
+		md: 'h-36',
+		lg: 'h-64'
 	};
 
 	let url = $state<string | null>(null);
 	let fullUrl = $state<string | null>(null);
+	let canvas = $state<HTMLCanvasElement | null>(null);
 	let loading = $state(false);
 	let failed = $state(false);
 	let currentUrl: string | null = null;
@@ -143,6 +145,31 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		}
 	}
 
+	// Draw the fetched texture into the fixed three-quarter canvas. The blob URL
+	// stays owned by the existing revoke path; this effect only decodes it.
+	$effect(() => {
+		const src = fullUrl;
+		const target = canvas;
+		if (!src || !target) return;
+		let cancelled = false;
+		const mine = generation;
+		const image = new Image();
+		image.onload = () => {
+			if (cancelled || mine !== generation) return;
+			try {
+				renderSkinPortrait(target, image);
+			} catch {
+				// Supplementary preview: a draw failure leaves the face untouched.
+			}
+		};
+		image.src = src;
+		return () => {
+			cancelled = true;
+			image.onload = null;
+			image.onerror = null;
+		};
+	});
+
 	// The skin is fetched only through the same-origin RPC. The rendered src is
 	// an object URL for bytes returned by that RPC — never a third-party URL.
 	$effect(() => {
@@ -218,12 +245,16 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		{/if}
 	</div>
 	{#if showFullSkin && fullUrl}
-		<img
-			src={fullUrl}
-			alt="{name} full skin texture"
-			class="{fullSizeClass[size]} shrink-0 border border-border bg-muted"
+		<canvas
+			bind:this={canvas}
+			class="{fullSizeClass[size]} w-auto shrink-0 border border-border bg-muted"
 			style="image-rendering: pixelated"
-		/>
+			role="img"
+			aria-label="{name} full-body skin preview"
+			data-skin-preview="full"
+		>
+			{name} full-body skin preview
+		</canvas>
 	{/if}
 	{#if refreshable && identityKey && serverId}
 		<CarbonButton
