@@ -4,6 +4,9 @@
 locally; **not published**. The machine-readable source is
 [`historical-version-replacement.json`](historical-version-replacement.json) and
 the fail-closed audit is `python scripts/historical_version_proposal.py audit`.
+Audit exit `0` means only that the proposal is internally consistent; it does
+**not** mean the replacement is publication-ready. `preflight` is the no-go
+publication gate and exits `1` while the replacement artifacts are absent.
 
 This proposal does not move a Git ref, create or delete a tag, publish or delete
 an asset, edit a release entry, change a registry alias, create a redirect or
@@ -32,29 +35,34 @@ artifact set exists.
 ## Removed from the public Carbon Panel timeline
 
 These four entries disappear from the public timeline. They remain in the
-provenance catalog with their original repositories and references.
+provenance catalog with their original repositories and references. The exact
+tag object, peeled commit, ancestry and catalog classification/provenance for
+each entry are recorded in the JSON and validated; duplicate displays, duplicate
+tags and any fifth removed entry are rejected.
 
 | Removed display | Tag | Evidence | Retained attribution |
 | --- | --- | --- | --- |
-| `1.0.38` | `v1.0.38` | Local annotated tag `68ce7f95…` peels to `ea2f9731…`, which is **not** an ancestor of `main`; the authoritative remote object is `fed0ca10…` (an ancestor). | `carbonpanel-source-only`, origin-only, ancestry discrepancy recorded. |
-| `3.0.0-beta.4` | `v3.0.0-beta.4` | Origin annotated `e1fa3679…` peels to `896ea7a1…`; upstream `discohaus/discopanel` uses lightweight `a550598d…` for the same name. Origin has no release. | `upstream-name-collision`; upstream assets stay attributed upstream. |
-| `2.0.15` | `v2.0.15` | Inherited upstream commit `ba7eb27c…`; not an ancestor of Carbon Panel `main`; no Carbon Panel release. | `upstream-identical`, upstream repository named. |
-| `3.0.0-beta.3` | `v3.0.0-beta.3` | Inherited upstream commit `d212d112…`; not an ancestor of Carbon Panel `main`; no Carbon Panel release. | `upstream-identical`, upstream repository named. |
+| `1.0.38` | `v1.0.38` | Local annotated tag `68ce7f95…` peels to `ea2f9731…`, which is **not** an ancestor of the audit base; the authoritative remote object is `fed0ca10…` (an ancestor). | `carbonpanel-source-only`, origin-only, ancestry discrepancy recorded. |
+| `3.0.0-beta.4` | `v3.0.0-beta.4` | Origin annotated `e1fa3679…` peels to `896ea7a1…` (an ancestor); upstream `discohaus/discopanel` uses lightweight `a550598d…` for the same name. Origin has no release. | `upstream-name-collision`; upstream assets stay attributed upstream. |
+| `2.0.15` | `v2.0.15` | Inherited upstream commit `ba7eb27c…`; not an ancestor of the audit base; no Carbon Panel release. | `upstream-identical`, upstream repository named. |
+| `3.0.0-beta.3` | `v3.0.0-beta.3` | Inherited upstream commit `d212d112…`; not an ancestor of the audit base; no Carbon Panel release. | `upstream-identical`, upstream repository named. |
 
-`v1.0.0` already exists as the inherited 2025 Go-module tag at
-`33b5bb5d…`. It is provenance, not an alias for this proposal. It must never be
-moved, retargeted or used as the `1.0.0` download identity.
+`v1.0.0` already exists as the inherited 2025 Go-module tag object
+`c92a9d68…` at `33b5bb5d…`. It is provenance, not an alias for this proposal. It
+must never be moved, retargeted or used as the `1.0.0` download identity.
 
 ## Audit evidence
 
-All facts below are read-only from the checkout at the audited `HEAD`. Registry
-and GitHub asset facts are the recorded inventory in
+All facts below are read-only from the checkout at the audited `HEAD`. Ancestry is
+evaluated against the recorded audit base `origin/main` = `388ca544…`, never a
+transient `HEAD`, and the base must still be on `origin/main`. Registry and
+GitHub asset facts are the recorded inventory in
 [`release-history.json`](../release-history.json); this worker made **no live
 registry or release query**.
 
 ### Tag ancestry
 
-| Tag | Object | Peeled commit | Ancestor of `main` |
+| Tag | Object | Peeled commit | Ancestor of audit base |
 | --- | --- | --- | --- |
 | `v1.0.40` | annotated `85a0b2c7…` | `f88748be…` | yes |
 | `v3.0.0-alpha.1` | lightweight | `5bbc06fe…` | yes |
@@ -66,6 +74,7 @@ registry or release query**.
 | `v3.0.0-beta.4` | annotated `e1fa3679…` | `896ea7a1…` | yes |
 | `v2.0.15` | lightweight | `ba7eb27c…` | **no** |
 | `v3.0.0-beta.3` | lightweight | `d212d112…` | **no** |
+| `v1.0.0` (inherited provenance) | annotated `c92a9d68…` | `33b5bb5d…` | **no** |
 
 ### Rollback references
 
@@ -187,8 +196,17 @@ python scripts/historical_version_proposal.py rollback-manifest \
 ```
 
 The command refuses a tracked destination and records the exact stable identity,
-file hashes, tag peels and restore order. It performs no ref, asset, registry or
-site action. Do not commit the manifest.
+the SHA-256 hashes of the contract, version index, CT manifest and all four
+public timeline files (including `web/carbon-panel/src/lib/changelog.md`), the
+tag peels and the restore order. It performs no ref, asset, registry or site
+action. Do not commit the manifest.
+
+## Publication gate
+
+`validate` and `audit` fail closed on proposal drift, but an audit exit `0` is
+**not** a publication decision. `preflight` is the go/no-go gate: it exits `1`
+until the replacement artifacts are recorded and the external release/registry
+verification succeeds. This worker never publishes.
 
 ## Safety invariants checked by the proposal tool
 
@@ -198,9 +216,19 @@ site action. Do not commit the manifest.
   identity;
 - `2.0.0` uses the existing `carbonpanel-v2.0.0` source-only tag;
 - `2.0.1`, `2.1.0` and `2.2.0` remain unchanged, with `2.2.0` still untagged;
-- the four removed entries stay in the provenance catalog with attribution;
+- exactly four unique removed displays and tags stay in the provenance catalog
+  with attribution, and each recorded object, peel, ancestry and source
+  classification/provenance still matches live Git and catalog data;
+- the canonical `v1.0.38` object `fed0ca10…` is an ancestor of the audit base
+  while the local `ea2f9731…` ref is not;
+- the inherited `v1.0.0` tag exists at object `c92a9d68…` / commit `33b5bb5d…`
+  and is never treated as an alias;
+- ancestry is measured against the recorded `origin/main` base, not `HEAD`;
 - no `v1.0.0` alias, `carbonpanel-v1.0.0` product tag, preview tag or version
   route is created or referenced;
 - no replacement artifact set may be claimed while `artifact_replacement.status`
   is `absent`;
-- the CT manifest still agrees with the generated version index.
+- the CT manifest still agrees with the generated version index, including its
+  digest;
+- `audit` exit `0` only means internally consistent; `preflight` remains the
+  no-go publication gate.

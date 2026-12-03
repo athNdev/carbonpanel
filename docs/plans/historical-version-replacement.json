@@ -3,6 +3,11 @@
   "status": "nightly-proposal",
   "owner_approved": true,
   "repository": "athNdev/carbonpanel",
+  "ancestry_base": {
+    "ref": "origin/main",
+    "commit": "388ca544c445cdb0dc9aedee3a893f7e3940255e",
+    "note": "origin/main tip recorded when this proposal was written. Ancestry is evaluated against this commit, never a transient HEAD."
+  },
   "provenance_catalog": "docs/release-history.json",
   "stable_contract": "docs/website-source.json",
   "publication": {
@@ -82,24 +87,65 @@
     {
       "display": "1.0.38",
       "tag": "v1.0.38",
+      "identity": {
+        "object": "68ce7f95f264a60a2d50835b47e0f96e71dad131",
+        "object_kind": "tag",
+        "peeled_commit": "ea2f97313dd73352bec03df503030b1782abc20c",
+        "ancestor_of_base": false,
+        "classification": "carbonpanel-source-only",
+        "provenance": "origin-only"
+      },
+      "canonical_identity": {
+        "object": "fed0ca10b6ca2c78645f3003b6bbe75a313ffd2b",
+        "object_kind": "commit",
+        "peeled_commit": "fed0ca10b6ca2c78645f3003b6bbe75a313ffd2b",
+        "ancestor_of_base": true,
+        "classification": "carbonpanel-source-only",
+        "provenance": "origin-only",
+        "note": "Authoritative remote object recorded in docs/release-history.json; the local annotated ref is retained and never overwritten."
+      },
       "reason": "The local annotated tag peels to a commit that is not an ancestor of main, while the authoritative remote object differs. It is not a Carbon Panel release.",
       "attribution": "Retained in docs/release-history.json as carbonpanel-source-only with origin-only provenance and the local/remote ancestry discrepancy recorded."
     },
     {
       "display": "3.0.0-beta.4",
       "tag": "v3.0.0-beta.4",
+      "identity": {
+        "object": "e1fa3679b59b801c0a6c537d8fbe0ee49bad604f",
+        "object_kind": "tag",
+        "peeled_commit": "896ea7a1859c7e96e9f496d3964bcabe100a1049",
+        "ancestor_of_base": true,
+        "classification": "upstream-name-collision",
+        "provenance": "upstream-name-collision"
+      },
       "reason": "Cross-repository name collision. The origin annotated tag and the upstream lightweight tag are different objects, and the origin has no release for this name.",
       "attribution": "Retained in docs/release-history.json as upstream-name-collision; upstream discopanel assets stay attributed to discohaus/discopanel."
     },
     {
       "display": "2.0.15",
       "tag": "v2.0.15",
+      "identity": {
+        "object": "ba7eb27c9728bb34999f16d77838dfd17a53d191",
+        "object_kind": "commit",
+        "peeled_commit": "ba7eb27c9728bb34999f16d77838dfd17a53d191",
+        "ancestor_of_base": false,
+        "classification": "upstream-identical",
+        "provenance": "upstream-identical"
+      },
       "reason": "Inherited upstream discopanel history. It is not a Carbon Panel release and its commit is not an ancestor of Carbon Panel main.",
       "attribution": "Retained in docs/release-history.json as upstream-identical with the upstream repository named."
     },
     {
       "display": "3.0.0-beta.3",
       "tag": "v3.0.0-beta.3",
+      "identity": {
+        "object": "d212d11285248078c0d2120773b084cb05f10d89",
+        "object_kind": "commit",
+        "peeled_commit": "d212d11285248078c0d2120773b084cb05f10d89",
+        "ancestor_of_base": false,
+        "classification": "upstream-identical",
+        "provenance": "upstream-identical"
+      },
       "reason": "Inherited upstream discopanel history. It is not a Carbon Panel release and its commit is not an ancestor of Carbon Panel main.",
       "attribution": "Retained in docs/release-history.json as upstream-identical with the upstream repository named."
     }
@@ -109,6 +155,9 @@
       "kind": "tag",
       "name": "v1.0.0",
       "may_exist_as_history": true,
+      "expected_object": "c92a9d681f2021ae0e94eff666a8ce91739cf42c",
+      "expected_peeled_commit": "33b5bb5d98b94370400624425fd40af2499f8a74",
+      "ancestor_of_base": false,
       "must_not_peel_to": "f88748be6a216b187e675bbb1f110df07e544148",
       "reason": "The inherited 2025 v1.0.0 Go-module tag already exists as provenance. It must not be moved, retargeted or used as an alias for the proposed 1.0.0 display."
     },

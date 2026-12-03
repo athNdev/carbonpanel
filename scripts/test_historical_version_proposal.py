@@ -4,6 +4,8 @@
 import copy
 import json
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -13,25 +15,51 @@ ROOT = Path(__file__).resolve().parent.parent
 STABLE_COMMIT = "f88748be6a216b187e675bbb1f110df07e544148"
 PREVIEW_COMMIT = "5bbc06fefe5fc0c600672ef8401f9bf7e4495a01"
 SOURCE_ONLY_COMMIT = "69ddb46d596aea8ed117a3dba6a1f63521572664"
+LOCAL_V1038_COMMIT = "ea2f97313dd73352bec03df503030b1782abc20c"
+CANONICAL_V1038_COMMIT = "fed0ca10b6ca2c78645f3003b6bbe75a313ffd2b"
+INHERITED_V100_COMMIT = "33b5bb5d98b94370400624425fd40af2499f8a74"
+INHERITED_V100_OBJECT = "c92a9d681f2021ae0e94eff666a8ce91739cf42c"
 
 
-def all_tags():
+def load_json(relative):
+    return json.loads((ROOT / relative).read_text(encoding="utf-8"))
+
+
+def proposal_base():
+    return proposal_tool.load(ROOT)["ancestry_base"]["commit"]
+
+
+def all_tags(base=None):
+    base = base or proposal_base()
     names = ("v1.0.40", "v3.0.0-alpha.1", "carbonpanel-v2.0.0",
              "carbonpanel-v2.0.1", "carbonpanel-v2.1.0",
              "v1.0.38", "v3.0.0-beta.4", "v2.0.15", "v3.0.0-beta.3",
              "v1.0.0", "carbonpanel-v1.0.0", "v2.0.0-preview.1",
              "carbonpanel-v2.0.0-preview.1")
-    return {name: proposal_tool.tag_state(ROOT, name) for name in names}
+    return {name: proposal_tool.tag_state(ROOT, name, base) for name in names}
 
 
 class HistoricalVersionReplacementTests(unittest.TestCase):
     def setUp(self):
         self.proposal = proposal_tool.load(ROOT)
-        self.tags = all_tags()
+        self.base = self.proposal["ancestry_base"]["commit"]
+        self.tags = all_tags(self.base)
+        self.catalog = load_json("docs/release-history.json")
+        self.contract = load_json("docs/website-source.json")
+        self.index = load_json("docs/version-index.json")
+        self.ct_manifest = load_json("packaging/proxmox-controller-ct/manifest.json")
+
+    def validate(self, proposal=None, tags=None, **overrides):
+        return proposal_tool.validate(
+            proposal or self.proposal, ROOT,
+            tags=self.tags if tags is None else tags, **overrides)
+
+    def removed(self, tag):
+        return next(item for item in self.proposal["removed_public_entries"]
+                    if item["tag"] == tag)
 
     def test_proposal_validates_against_real_tags_and_catalog(self):
-        self.assertEqual(
-            proposal_tool.validate(self.proposal, ROOT, tags=self.tags), [])
+        self.assertEqual(self.validate(), [])
 
     def test_mapping_uses_exact_published_preview_and_source_only_identities(self):
         timeline = {item["display"]: item for item in self.proposal["public_timeline"]}
@@ -54,13 +82,13 @@ class HistoricalVersionReplacementTests(unittest.TestCase):
         self.assertEqual(removed["v3.0.0-beta.4"]["display"], "3.0.0-beta.4")
         self.assertEqual(removed["v2.0.15"]["display"], "2.0.15")
         self.assertEqual(removed["v3.0.0-beta.3"]["display"], "3.0.0-beta.3")
+        self.assertEqual(len({item["display"] for item in removed.values()}), 4)
         timeline_tags = {item["source"].get("tag") for item in self.proposal["public_timeline"]}
         for tag, entry in removed.items():
             self.assertNotIn(tag, timeline_tags)
             self.assertTrue(entry["attribution"].strip())
             self.assertTrue(entry["reason"].strip())
-        catalog = json.loads((ROOT / "docs/release-history.json").read_text(encoding="utf-8"))
-        by_name = {item["name"]: item for item in catalog["tags"]}
+        by_name = {item["name"]: item for item in self.catalog["tags"]}
         for tag, classification in proposal_tool.EXPECTED_REMOVED.items():
             self.assertEqual(by_name[tag]["classification"], classification)
 
@@ -81,55 +109,217 @@ class HistoricalVersionReplacementTests(unittest.TestCase):
     def test_inherited_v100_tag_is_not_the_replacement_alias(self):
         state = self.tags["v1.0.0"]
         self.assertTrue(state["exists"])
-        self.assertEqual(state["peeled_commit"],
-                         "33b5bb5d98b94370400624425fd40af2499f8a74")
+        self.assertEqual(state["object"], INHERITED_V100_OBJECT)
+        self.assertEqual(state["peeled_commit"], INHERITED_V100_COMMIT)
         self.assertNotEqual(state["peeled_commit"], STABLE_COMMIT)
-        self.assertEqual(
-            proposal_tool.validate(self.proposal, ROOT, tags=self.tags), [])
+        self.assertFalse(state["ancestor_of_base"])
+        self.assertEqual(self.validate(), [])
 
     def test_new_alias_tag_is_rejected(self):
         tags = copy.deepcopy(self.tags)
         tags["carbonpanel-v1.0.0"] = {
             "name": "carbonpanel-v1.0.0", "exists": True,
             "object": "1" * 40, "kind": "commit",
-            "peeled_commit": STABLE_COMMIT, "ancestor_of_head": True,
+            "peeled_commit": STABLE_COMMIT, "ancestor_of_base": True,
         }
-        errors = proposal_tool.validate(self.proposal, ROOT, tags=tags)
+        errors = self.validate(tags=tags)
         self.assertTrue(any("forbidden public alias tag carbonpanel-v1.0.0" in item
                             for item in errors))
 
     def test_historical_tag_moved_to_stable_commit_is_rejected(self):
         tags = copy.deepcopy(self.tags)
         tags["v1.0.0"] = dict(tags["v1.0.0"], peeled_commit=STABLE_COMMIT)
-        errors = proposal_tool.validate(self.proposal, ROOT, tags=tags)
+        errors = self.validate(tags=tags)
         self.assertTrue(any("historical tag v1.0.0 must not peel to the stable commit" in item
+                            for item in errors))
+        self.assertTrue(any("inherited v1.0.0 provenance commit changed" in item
                             for item in errors))
 
     def test_replacement_claim_is_rejected_while_artifacts_are_absent(self):
         proposal = copy.deepcopy(self.proposal)
         proposal["artifact_replacement"]["status"] = "qualified"
-        errors = proposal_tool.validate(proposal, ROOT, tags=self.tags)
+        errors = self.validate(proposal=proposal)
         self.assertTrue(any("no replacement artifact set may be claimed" in item
                             for item in errors))
 
     def test_publication_flag_is_rejected(self):
         proposal = copy.deepcopy(self.proposal)
         proposal["publication"]["published"] = True
-        errors = proposal_tool.validate(proposal, ROOT, tags=self.tags)
+        errors = self.validate(proposal=proposal)
         self.assertTrue(any("publication.published must remain false" in item
                             for item in errors))
+
+    def test_removed_tag_object_peel_and_ancestry_mutations_are_rejected(self):
+        mutations = (
+            ("object", "0" * 40, "tag object changed"),
+            ("peeled_commit", STABLE_COMMIT, "peeled commit changed"),
+        )
+        for tag in proposal_tool.EXPECTED_REMOVED:
+            for field, value, message in mutations:
+                with self.subTest(tag=tag, field=field):
+                    tags = copy.deepcopy(self.tags)
+                    tags[tag] = dict(tags[tag], **{field: value})
+                    errors = self.validate(tags=tags)
+                    self.assertTrue(any(message in item and tag in item
+                                        for item in errors), errors)
+            with self.subTest(tag=tag, field="kind"):
+                tags = copy.deepcopy(self.tags)
+                tags[tag] = dict(
+                    tags[tag],
+                    kind="commit" if tags[tag]["kind"] == "tag" else "tag")
+                errors = self.validate(tags=tags)
+                self.assertTrue(any("tag object kind changed" in item and tag in item
+                                    for item in errors), errors)
+            with self.subTest(tag=tag, field="ancestor_of_base"):
+                tags = copy.deepcopy(self.tags)
+                tags[tag] = dict(
+                    tags[tag],
+                    ancestor_of_base=not tags[tag]["ancestor_of_base"])
+                errors = self.validate(tags=tags)
+                self.assertTrue(any("recorded ancestry does not match" in item
+                                    and tag in item for item in errors), errors)
+
+    def test_removed_source_identity_mutations_are_rejected(self):
+        mutations = (
+            ("object", "0" * 40),
+            ("peeled_commit", "1" * 40),
+            ("classification", "wrong-classification"),
+            ("provenance", "wrong-provenance"),
+        )
+        for tag in proposal_tool.EXPECTED_REMOVED:
+            for field, value in mutations:
+                with self.subTest(tag=tag, field=field):
+                    catalog = copy.deepcopy(self.catalog)
+                    record = next(item for item in catalog["tags"]
+                                  if item["name"] == tag)
+                    record[field] = value
+                    errors = self.validate(catalog=catalog)
+                    self.assertTrue(any(tag in item for item in errors), errors)
+            with self.subTest(tag=tag, field="kind"):
+                catalog = copy.deepcopy(self.catalog)
+                record = next(item for item in catalog["tags"]
+                              if item["name"] == tag)
+                record["kind"] = ("lightweight" if record["kind"] == "annotated"
+                                  else "annotated")
+                errors = self.validate(catalog=catalog)
+                self.assertTrue(any(tag in item for item in errors), errors)
+
+    def test_removed_canonical_v1038_identity_and_ancestry_are_validated(self):
+        self.assertTrue(proposal_tool._is_ancestor(
+            ROOT, CANONICAL_V1038_COMMIT, self.base))
+        self.assertFalse(proposal_tool._is_ancestor(
+            ROOT, LOCAL_V1038_COMMIT, self.base))
+        self.assertFalse(proposal_tool._is_ancestor(
+            ROOT, self.removed("v2.0.15")["identity"]["peeled_commit"], self.base))
+
+        proposal = copy.deepcopy(self.proposal)
+        self.removed_in(proposal, "v1.0.38")["canonical_identity"][
+            "ancestor_of_base"] = False
+        errors = self.validate(proposal=proposal)
+        self.assertTrue(any("canonical ancestry does not match" in item
+                            for item in errors), errors)
+
+        proposal = copy.deepcopy(self.proposal)
+        self.removed_in(proposal, "v1.0.38")["canonical_identity"][
+            "object"] = LOCAL_V1038_COMMIT
+        errors = self.validate(proposal=proposal)
+        self.assertTrue(any("canonical catalog object changed" in item
+                            for item in errors), errors)
+
+    def removed_in(self, proposal, tag):
+        return next(item for item in proposal["removed_public_entries"]
+                    if item["tag"] == tag)
+
+    def test_duplicate_display_duplicate_tag_and_fifth_entry_are_rejected(self):
+        proposal = copy.deepcopy(self.proposal)
+        self.removed_in(proposal, "v2.0.15")["display"] = "1.0.38"
+        errors = self.validate(proposal=proposal)
+        self.assertTrue(any("displays must be unique" in item for item in errors), errors)
+        self.assertTrue(any("display changed or is ambiguous" in item for item in errors),
+                        errors)
+
+        proposal = copy.deepcopy(self.proposal)
+        self.removed_in(proposal, "v2.0.15")["tag"] = "v1.0.38"
+        errors = self.validate(proposal=proposal)
+        self.assertTrue(any("tags must be unique" in item for item in errors), errors)
+
+        proposal = copy.deepcopy(self.proposal)
+        extra = copy.deepcopy(self.removed_in(proposal, "v1.0.38"))
+        extra["tag"] = "v1.0.39"
+        extra["display"] = "1.0.39"
+        proposal["removed_public_entries"].append(extra)
+        errors = self.validate(proposal=proposal)
+        self.assertTrue(any("must number exactly four" in item for item in errors), errors)
+        self.assertTrue(any("exactly the four approved entries" in item for item in errors),
+                        errors)
+
+    def test_inherited_v100_absence_and_retarget_are_rejected(self):
+        tags = copy.deepcopy(self.tags)
+        tags["v1.0.0"] = {"name": "v1.0.0", "exists": False}
+        errors = self.validate(tags=tags)
+        self.assertTrue(any("inherited v1.0.0 provenance tag must exist" in item
+                            for item in errors), errors)
+
+        tags = copy.deepcopy(self.tags)
+        tags["v1.0.0"] = dict(tags["v1.0.0"], object="0" * 40)
+        errors = self.validate(tags=tags)
+        self.assertTrue(any("inherited v1.0.0 tag object changed" in item
+                            for item in errors), errors)
+
+    def test_missing_source_tag_or_catalog_record_is_rejected(self):
+        for name in ("v1.0.40", "v3.0.0-alpha.1", "carbonpanel-v2.0.0",
+                     "carbonpanel-v2.0.1", "carbonpanel-v2.1.0"):
+            with self.subTest(tag=name):
+                tags = copy.deepcopy(self.tags)
+                tags[name] = {"name": name, "exists": False}
+                errors = self.validate(tags=tags)
+                self.assertTrue(any(name in item and "does not exist" in item
+                                    for item in errors), errors)
+
+        catalog = copy.deepcopy(self.catalog)
+        catalog["tags"] = [item for item in catalog["tags"]
+                           if item["name"] != "v2.0.15"]
+        errors = self.validate(catalog=catalog)
+        self.assertTrue(any("v2.0.15 must stay in the provenance catalog" in item
+                            for item in errors), errors)
+
+    def test_forbidden_tag_or_route_in_version_index_is_rejected(self):
+        index = copy.deepcopy(self.index)
+        index["forbidden"] = {"tag": "v1.0.0",
+                              "route": "/docs/versions/1.0.0/"}
+        errors = self.validate(index=index)
+        self.assertTrue(any("forbidden alias v1.0.0" in item for item in errors), errors)
+        self.assertTrue(any("forbidden route /docs/versions/1.0.0/" in item
+                            for item in errors), errors)
+
+    def test_ct_manifest_drift_is_rejected(self):
+        ct_manifest = copy.deepcopy(self.ct_manifest)
+        ct_manifest["controller"]["version"] = "9.9.9"
+        errors = self.validate(ct_manifest=ct_manifest)
+        self.assertTrue(any("CT controller version must remain" in item
+                            for item in errors), errors)
+
+        ct_manifest = copy.deepcopy(self.ct_manifest)
+        ct_manifest["controller"]["ghcr_digest"] = "sha256:" + "0" * 64
+        preflight = proposal_tool.preflight_status(
+            ROOT, self.proposal, self.tags, self.catalog, self.contract,
+            self.index, ct_manifest)
+        checks = {item["check"]: item for item in preflight["checks"]}
+        self.assertFalse(checks["CT manifest agrees with version index"]["ok"])
+        self.assertFalse(preflight["ready"])
 
     def test_audit_records_ancestry_assets_registries_and_ct_dependency(self):
         report = proposal_tool.audit(ROOT)
         self.assertEqual(report["validation_errors"], [])
+        self.assertEqual(report["ancestry_base"]["commit"], self.base)
         ancestry = report["tag_ancestry"]
-        self.assertFalse(ancestry["v1.0.38"]["ancestor_of_head"])
+        self.assertFalse(ancestry["v1.0.38"]["ancestor_of_base"])
         self.assertEqual(ancestry["v1.0.38"]["peeled_commit"],
-                         "ea2f97313dd73352bec03df503030b1782abc20c")
-        self.assertFalse(ancestry["v2.0.15"]["ancestor_of_head"])
-        self.assertFalse(ancestry["v3.0.0-beta.3"]["ancestor_of_head"])
-        self.assertTrue(ancestry["v3.0.0-beta.4"]["ancestor_of_head"])
-        self.assertTrue(ancestry["v1.0.40"]["ancestor_of_head"])
+                         LOCAL_V1038_COMMIT)
+        self.assertFalse(ancestry["v2.0.15"]["ancestor_of_base"])
+        self.assertFalse(ancestry["v3.0.0-beta.3"]["ancestor_of_base"])
+        self.assertTrue(ancestry["v3.0.0-beta.4"]["ancestor_of_base"])
+        self.assertTrue(ancestry["v1.0.40"]["ancestor_of_base"])
         self.assertEqual(report["published_assets"]["release_asset_count"], 8)
         self.assertEqual(report["published_assets"]["manifest_asset"],
                          "release-manifest.json")
@@ -157,6 +347,24 @@ class HistoricalVersionReplacementTests(unittest.TestCase):
         self.assertFalse(checks[
             "authenticated release assets and both registry indexes verified"]["ok"])
 
+    def test_cli_audit_exit_zero_is_not_publication_ready(self):
+        def run(command):
+            return subprocess.run(
+                [sys.executable,
+                 str(ROOT / "scripts" / "historical_version_proposal.py"), command],
+                cwd=str(ROOT), text=True, capture_output=True, encoding="utf-8",
+                errors="replace")
+
+        audit = run("audit")
+        self.assertEqual(audit.returncode, 0, audit.stderr)
+        validate = run("validate")
+        self.assertEqual(validate.returncode, 0, validate.stderr)
+        # Audit exit 0 means internally consistent only. Preflight stays the
+        # no-go publication gate while the replacement artifacts are absent.
+        preflight = run("preflight")
+        self.assertEqual(preflight.returncode, 1, preflight.stderr)
+        self.assertIn('"ready": false', preflight.stdout.lower())
+
     def test_private_rollback_manifest_is_local_only(self):
         with tempfile.TemporaryDirectory() as temporary:
             out = Path(temporary) / "rollback.json"
@@ -169,6 +377,12 @@ class HistoricalVersionReplacementTests(unittest.TestCase):
         self.assertEqual(data["pre_change"]["stable"]["commit"], STABLE_COMMIT)
         self.assertEqual(data["refs"]["v1.0.40"]["peeled_commit"], STABLE_COMMIT)
         self.assertFalse(data["public_actions"]["refs_moved"])
+        timeline = "web/carbon-panel/src/lib/changelog.md"
+        self.assertIn(timeline, data["pre_change"]["files"])
+        self.assertEqual(data["pre_change"]["files"][timeline]["sha256"],
+                         proposal_tool._sha256(ROOT / timeline))
+        for relative in proposal_tool.PUBLIC_TIMELINE_FILES:
+            self.assertIn(relative, data["pre_change"]["files"])
         with self.assertRaises(ValueError):
             proposal_tool.write_rollback_manifest(ROOT, ROOT / "docs" / "website-source.json")
 

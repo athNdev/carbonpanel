@@ -44,9 +44,17 @@ EXPECTED_REMOVED = {
     "v2.0.15": "upstream-identical",
     "v3.0.0-beta.3": "upstream-identical",
 }
-RETIRED_TAG_NAMES = frozenset({
-    "v1.0.38", "v3.0.0-beta.4", "v2.0.15", "v3.0.0-beta.3",
-})
+EXPECTED_REMOVED_DISPLAYS = {
+    "v1.0.38": "1.0.38",
+    "v3.0.0-beta.4": "3.0.0-beta.4",
+    "v2.0.15": "2.0.15",
+    "v3.0.0-beta.3": "3.0.0-beta.3",
+}
+RETIRED_TAG_NAMES = frozenset(EXPECTED_REMOVED)
+CATALOG_KIND_TO_OBJECT_KIND = {
+    "annotated": "tag",
+    "lightweight": "commit",
+}
 FORBIDDEN_TAGS = ("v1.0.0", "carbonpanel-v1.0.0",
                   "v2.0.0-preview.1", "carbonpanel-v2.0.0-preview.1")
 FORBIDDEN_ROUTES = ("/docs/versions/1.0.0/", "/docs/versions/2.0.0-preview.1/")
@@ -88,6 +96,14 @@ def _sha256(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
+def _is_ancestor(root, commit, base):
+    """Return whether ``commit`` is reachable from the recorded audit base."""
+    if not isinstance(commit, str) or not isinstance(base, str):
+        return False
+    return _git(root, "merge-base", "--is-ancestor", commit, base,
+                check=False).returncode == 0
+
+
 def load(root=ROOT):
     return json.loads(_read(root, PROPOSAL_PATH))
 
@@ -95,22 +111,24 @@ def load(root=ROOT):
 _TAG_STATE_CACHE = {}
 
 
-def tag_state(root, name):
+def tag_state(root, name, base):
     """Resolve an exact tag without ever creating or moving a ref.
 
-    The process-local cache keeps repeated proposal audits cheap. A CLI run is
+    Ancestry is measured against the explicitly recorded audit base (the
+    origin/main tip captured by the proposal), never the transient HEAD. The
+    process-local cache keeps repeated proposal audits cheap. A CLI run is
     short-lived; refs are immutable for the lifetime of an audit.
     """
     root = Path(root)
-    cache_key = (str(root.resolve()), name)
+    cache_key = (str(root.resolve()), name, base)
     if cache_key in _TAG_STATE_CACHE:
         return dict(_TAG_STATE_CACHE[cache_key])
-    state = _tag_state_uncached(root, name)
+    state = _tag_state_uncached(root, name, base)
     _TAG_STATE_CACHE[cache_key] = state
     return dict(state)
 
 
-def _tag_state_uncached(root, name):
+def _tag_state_uncached(root, name, base):
     verify = _git(root, "rev-parse", "--verify", "--quiet", f"refs/tags/{name}",
                   check=False)
     if verify.returncode != 0 or not verify.stdout.strip():
@@ -120,8 +138,7 @@ def _tag_state_uncached(root, name):
     peeled = obj
     if kind == "tag":
         peeled = _git(root, "rev-parse", f"{name}^{{commit}}").stdout.strip()
-    ancestor = _git(root, "merge-base", "--is-ancestor", peeled, "HEAD",
-                    check=False).returncode == 0
+    ancestor = _is_ancestor(root, peeled, base)
     date = _git(root, "show", "-s", "--format=%cI", peeled).stdout.strip()
     return {
         "name": name,
@@ -129,7 +146,7 @@ def _tag_state_uncached(root, name):
         "object": obj,
         "kind": kind,
         "peeled_commit": peeled,
-        "ancestor_of_head": ancestor,
+        "ancestor_of_base": ancestor,
         "commit_date": date,
     }
 
@@ -161,16 +178,98 @@ def _check_tag_source(entry, state, errors):
             "no replacement asset exists")
 
 
-def validate(proposal, root=ROOT, tags=None):
+def _catalog_kind_matches(object_kind, catalog_kind):
+    return CATALOG_KIND_TO_OBJECT_KIND.get(catalog_kind) == object_kind
+
+
+def _check_removed_identity(entry, state, record, root, base, errors):
+    """Compare a removed entry's recorded provenance with live tag/catalog data."""
+    tag = entry.get("tag")
+    identity = entry.get("identity") or {}
+    canonical = entry.get("canonical_identity")
+    for field in ("object", "object_kind", "peeled_commit", "ancestor_of_base",
+                  "classification", "provenance"):
+        _check(isinstance(identity.get(field), (str, bool))
+               and identity.get(field) not in ("", None),
+               f"removed entry {tag} identity needs {field}", errors)
+    _check(state.get("exists") is True,
+           f"removed entry {tag} tag does not exist", errors)
+    _check(identity.get("object") == state.get("object"),
+           f"removed entry {tag} tag object changed", errors)
+    _check(identity.get("object_kind") == state.get("kind"),
+           f"removed entry {tag} tag object kind changed", errors)
+    _check(identity.get("peeled_commit") == state.get("peeled_commit"),
+           f"removed entry {tag} peeled commit changed", errors)
+    _check(identity.get("ancestor_of_base") == state.get("ancestor_of_base"),
+           f"removed entry {tag} recorded ancestry does not match the audit base",
+           errors)
+    _check(identity.get("classification") == record.get("classification"),
+           f"removed entry {tag} source classification changed", errors)
+    _check(identity.get("provenance") == record.get("provenance"),
+           f"removed entry {tag} source provenance changed", errors)
+
+    if canonical is None:
+        _check(identity.get("object") == record.get("object"),
+               f"removed entry {tag} catalog object changed", errors)
+        _check(identity.get("peeled_commit") == record.get("peeled_commit"),
+               f"removed entry {tag} catalog peel changed", errors)
+        _check(_catalog_kind_matches(identity.get("object_kind"),
+                                    record.get("kind")),
+               f"removed entry {tag} catalog kind changed", errors)
+        return
+
+    # A diverged local ref is only acceptable when the canonical remote identity
+    # is recorded separately and still carries positive ancestry.
+    for field in ("object", "object_kind", "peeled_commit", "ancestor_of_base",
+                  "classification", "provenance"):
+        _check(isinstance(canonical.get(field), (str, bool))
+               and canonical.get(field) not in ("", None),
+               f"removed entry {tag} canonical identity needs {field}", errors)
+    _check(canonical.get("object") == record.get("object"),
+           f"removed entry {tag} canonical catalog object changed", errors)
+    _check(canonical.get("peeled_commit") == record.get("peeled_commit"),
+           f"removed entry {tag} canonical catalog peel changed", errors)
+    _check(_catalog_kind_matches(canonical.get("object_kind"),
+                                record.get("kind")),
+           f"removed entry {tag} canonical catalog kind changed", errors)
+    _check(canonical.get("classification") == record.get("classification"),
+           f"removed entry {tag} canonical source classification changed", errors)
+    _check(canonical.get("provenance") == record.get("provenance"),
+           f"removed entry {tag} canonical source provenance changed", errors)
+    actual = _is_ancestor(root, canonical.get("peeled_commit"), base)
+    _check(canonical.get("ancestor_of_base") == actual,
+           f"removed entry {tag} canonical ancestry does not match the audit base",
+           errors)
+
+
+def validate(proposal, root=ROOT, tags=None, catalog=None, contract=None,
+             index=None, ct_manifest=None):
     """Fail closed on any drift from the approved mapping or a false claim."""
     errors = []
-    tags = tags if tags is not None else {name: tag_state(root, name) for name in (
+    base_info = proposal.get("ancestry_base") or {}
+    base = base_info.get("commit")
+    if not isinstance(base, str) or not SHA.fullmatch(base):
+        errors.append("ancestry_base.commit must record the audited origin/main commit")
+        base = "HEAD"
+    else:
+        _check(base_info.get("ref") == "origin/main",
+               "ancestry_base.ref must be origin/main", errors)
+        _check(_is_ancestor(root, base, "HEAD"),
+               "ancestry base must be in the audited HEAD history", errors)
+        origin_main = _git(root, "rev-parse", "--verify", "--quiet", "origin/main",
+                           check=False)
+        if origin_main.returncode == 0 and origin_main.stdout.strip():
+            _check(_is_ancestor(root, base, origin_main.stdout.strip()),
+                   "ancestry base must be on origin/main", errors)
+    tags = tags if tags is not None else {name: tag_state(root, name, base) for name in (
         "v1.0.40", "v3.0.0-alpha.1", "carbonpanel-v2.0.0",
-        "carbonpanel-v2.0.1", "carbonpanel-v2.1.0", *FORBIDDEN_TAGS)}
-    catalog = json.loads(_read(root, CATALOG_PATH))
-    contract = json.loads(_read(root, CONTRACT_PATH))
-    index = json.loads(_read(root, INDEX_PATH))
-    ct_manifest = json.loads(_read(root, CT_MANIFEST_PATH))
+        "carbonpanel-v2.0.1", "carbonpanel-v2.1.0", *EXPECTED_REMOVED,
+        *FORBIDDEN_TAGS)}
+    catalog = catalog if catalog is not None else json.loads(_read(root, CATALOG_PATH))
+    contract = contract if contract is not None else json.loads(_read(root, CONTRACT_PATH))
+    index = index if index is not None else json.loads(_read(root, INDEX_PATH))
+    ct_manifest = (ct_manifest if ct_manifest is not None
+                   else json.loads(_read(root, CT_MANIFEST_PATH)))
     by_name = _catalog_by_name(catalog)
     stable = _stable(contract)
 
@@ -285,7 +384,7 @@ def validate(proposal, root=ROOT, tags=None):
                    "2.2.0 must not claim a released artifact identity", errors)
             _check(not tags.get("carbonpanel-v2.2.0", {}).get("exists"),
                    "carbonpanel-v2.2.0 must not exist while the candidate is Unreleased", errors)
-            _check(not tag_state(root, "v2.2.0").get("exists"),
+            _check(not tag_state(root, "v2.2.0", base).get("exists"),
                    "v2.2.0 must not exist while the candidate is Unreleased", errors)
             changelog = _read(root, CHANGELOG_PATH)
             _check("## [Unreleased]" in changelog,
@@ -295,16 +394,29 @@ def validate(proposal, root=ROOT, tags=None):
 
     removed = proposal.get("removed_public_entries") or []
     removed_tags = [item.get("tag") for item in removed]
+    removed_displays = [item.get("display") for item in removed]
+    _check(len(removed) == len(EXPECTED_REMOVED),
+           "removed entries must number exactly four", errors)
+    _check(len(set(removed_tags)) == len(removed_tags),
+           "removed entry tags must be unique", errors)
+    _check(len(set(removed_displays)) == len(removed_displays),
+           "removed entry displays must be unique", errors)
     _check(sorted(removed_tags) == sorted(EXPECTED_REMOVED),
            "removed entries must be exactly the four approved entries", errors)
+    _check(sorted(removed_displays) == sorted(EXPECTED_REMOVED_DISPLAYS.values()),
+           "removed displays must be exactly the four approved labels", errors)
     for entry in removed:
         tag = entry.get("tag")
         record = by_name.get(tag)
+        _check(entry.get("display") == EXPECTED_REMOVED_DISPLAYS.get(tag),
+               f"removed entry {tag} display changed or is ambiguous", errors)
         _check(record is not None,
                f"removed entry {tag} must stay in the provenance catalog", errors)
         if record is not None:
             _check(record.get("classification") == EXPECTED_REMOVED.get(tag),
                    f"removed entry {tag} classification changed", errors)
+            _check_removed_identity(entry, tags.get(tag, {}), record, root, base,
+                                    errors)
         _check(isinstance(entry.get("reason"), str) and entry["reason"].strip(),
                f"removed entry {tag} needs a reason", errors)
         _check(isinstance(entry.get("attribution"), str) and entry["attribution"].strip(),
@@ -336,6 +448,38 @@ def validate(proposal, root=ROOT, tags=None):
             _check(name in FORBIDDEN_ROUTES, f"unexpected forbidden route {name!r}", errors)
         _check(isinstance(identity.get("reason"), str) and identity["reason"].strip(),
                f"forbidden identity {name} needs a reason", errors)
+
+    inherited_entries = [
+        item for item in proposal.get("forbidden_public_identities") or []
+        if item.get("kind") == "tag" and item.get("name") == "v1.0.0"
+    ]
+    _check(len(inherited_entries) == 1,
+           "exactly one inherited v1.0.0 provenance identity must be declared", errors)
+    inherited = inherited_entries[0] if inherited_entries else {}
+    inherited_state = tags.get("v1.0.0") or {}
+    _check(inherited.get("may_exist_as_history") is True,
+           "v1.0.0 must stay declared as inherited history, never an alias", errors)
+    _check(inherited_state.get("exists") is True,
+           "the inherited v1.0.0 provenance tag must exist", errors)
+    if inherited_state.get("exists"):
+        _check(inherited_state.get("object") == inherited.get("expected_object"),
+               "the inherited v1.0.0 tag object changed", errors)
+        _check(inherited_state.get("peeled_commit") ==
+               inherited.get("expected_peeled_commit"),
+               "the inherited v1.0.0 provenance commit changed", errors)
+        _check(inherited_state.get("ancestor_of_base") ==
+               inherited.get("ancestor_of_base"),
+               "the inherited v1.0.0 recorded ancestry changed", errors)
+    _check(stable.get("tag") != "v1.0.0",
+           "the stable contract must never use inherited v1.0.0 as an alias", errors)
+    for entry in timeline:
+        source = entry.get("source") or {}
+        _check(source.get("tag") != "v1.0.0",
+               f"{entry.get('display')} must not use inherited v1.0.0 as an alias",
+               errors)
+        _check(entry.get("artifact_identity") != "v1.0.0",
+               f"{entry.get('display')} must not use inherited v1.0.0 as an artifact",
+               errors)
 
     serialized_index = json.dumps(index)
     for tag in FORBIDDEN_TAGS:
@@ -378,6 +522,7 @@ def audit(root=ROOT):
     """Return read-only audit evidence for the orchestrator."""
     root = Path(root)
     proposal = load(root)
+    base = ((proposal.get("ancestry_base") or {}).get("commit")) or "HEAD"
     catalog = json.loads(_read(root, CATALOG_PATH))
     contract = json.loads(_read(root, CONTRACT_PATH))
     index = json.loads(_read(root, INDEX_PATH))
@@ -389,7 +534,7 @@ def audit(root=ROOT):
                  "carbonpanel-v2.0.1", "carbonpanel-v2.1.0",
                  "v1.0.38", "v3.0.0-beta.4", "v2.0.15", "v3.0.0-beta.3",
                  *FORBIDDEN_TAGS):
-        tags[name] = tag_state(root, name)
+        tags[name] = tag_state(root, name, base)
 
     published_timeline = {}
     for relative in PUBLIC_TIMELINE_FILES:
@@ -453,6 +598,7 @@ def audit(root=ROOT):
         "head": _git(root, "rev-parse", "HEAD").stdout.strip(),
         "dirty": bool(_git(root, "status", "--porcelain").stdout.strip()),
         "proposal_status": proposal.get("status"),
+        "ancestry_base": proposal.get("ancestry_base"),
         "validation_errors": validate(proposal, root, tags=tags),
         "mapping": proposal.get("public_timeline"),
         "removed": proposal.get("removed_public_entries"),
@@ -573,7 +719,9 @@ def preflight_status(root, proposal, tags, catalog, contract, index, ct_manifest
     checks.append({
         "check": "CT manifest agrees with version index",
         "ok": ct_controller.get("version") == index_stable.get("version")
-              and ct_controller.get("commit") == index_stable.get("commit"),
+              and ct_controller.get("commit") == index_stable.get("commit")
+              and str(index_stable.get("digest", "")) in str(ct_controller.get("image", ""))
+              and ct_controller.get("ghcr_digest") == index_stable.get("digest"),
     })
     checks.append({
         "check": "replacement artifacts recorded",
@@ -595,13 +743,13 @@ def preflight_status(root, proposal, tags, catalog, contract, index, ct_manifest
 def rollback_manifest(root=ROOT):
     root = Path(root)
     proposal = load(root)
+    base = ((proposal.get("ancestry_base") or {}).get("commit")) or "HEAD"
     contract = json.loads(_read(root, CONTRACT_PATH))
     index = json.loads(_read(root, INDEX_PATH))
     stable = _stable(contract)
     files = {}
     for relative in (CONTRACT_PATH, INDEX_PATH, CT_MANIFEST_PATH,
-                     CHANGELOG_PATH, "docs/carbon-panel/src/content/docs/changelog.md",
-                     "landing/index.html"):
+                     *PUBLIC_TIMELINE_FILES):
         files[relative] = {
             "sha256": _sha256(root / relative),
             "exists": (root / relative).is_file(),
@@ -609,7 +757,7 @@ def rollback_manifest(root=ROOT):
     refs = {}
     for name in ("v1.0.40", "v3.0.0-alpha.1", "carbonpanel-v2.0.0",
                  "carbonpanel-v2.0.1", "carbonpanel-v2.1.0"):
-        refs[name] = tag_state(root, name)
+        refs[name] = tag_state(root, name, base)
     return {
         "schema": "carbonpanel.historical-version-replacement.rollback/v1",
         "scope": "private-local",
