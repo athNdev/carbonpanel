@@ -13,7 +13,7 @@ one at https://mozilla.org/MPL/2.0/.
 	import { displayPreferences } from '$lib/display-preferences.svelte';
 
 	const { metricsExpanded } = displayPreferences;
-	import { onMount, untrack } from 'svelte';
+	import { onMount, tick, untrack } from 'svelte';
 	import { SvelteURL } from 'svelte/reactivity';
 	import { rpcClient, wasRpcErrorToasted } from '$lib/api/rpc-client';
 	import { triggerStreamDownload } from '$lib/api/stream-download';
@@ -108,6 +108,27 @@ one at https://mozilla.org/MPL/2.0/.
 	let actionLoading = $state(false);
 	let archiveExport = $state<{ show: () => void } | null>(null);
 	let serverActionsTrigger = $state<HTMLButtonElement | null>(null);
+	// OSS-468: name the lifecycle action that is in flight so the disabled
+	// controls still explain themselves to sighted and assistive-technology users.
+	const actionStatusLabels = {
+		start: 'Server start',
+		stop: 'Server stop',
+		restart: 'Server restart',
+		recreate: 'Server recreation',
+		pause: 'Freezing server',
+		deepsleep: 'Deep sleep'
+	} as const;
+	type LifecycleAction = keyof typeof actionStatusLabels;
+	let pendingAction = $state<LifecycleAction | null>(null);
+	const actionStatusId = 'server-action-status';
+	let actionStatusElement = $state<HTMLElement | null>(null);
+
+	async function focusActionStatus() {
+		// Let the dropdown finish closing and the status line render before moving
+		// focus onto it; the disabled trigger can no longer receive focus.
+		await tick();
+		actionStatusElement?.focus();
+	}
 	const subViewTabs = [
 		{ id: 'overview', label: 'Overview', icon: Settings },
 		{ id: 'console', label: 'Console', icon: Terminal },
@@ -324,14 +345,14 @@ one at https://mozilla.org/MPL/2.0/.
 		return false;
 	}
 
-	async function handleServerAction(
-		action: 'start' | 'stop' | 'restart' | 'recreate' | 'pause' | 'deepsleep'
-	) {
+	async function handleServerAction(action: LifecycleAction) {
 		if (!server) return;
 
 		if (gatedServerActions.has(action) && !refuseGatedAction(action)) return;
 
 		actionLoading = true;
+		pendingAction = action;
+		void focusActionStatus();
 
 		const target = server;
 		try {
@@ -354,7 +375,14 @@ one at https://mozilla.org/MPL/2.0/.
 			reportServerActionFailure(action, error);
 			await loadServer(true);
 		} finally {
+			const restoreTriggerFocus = document.activeElement === actionStatusElement;
 			actionLoading = false;
+			pendingAction = null;
+			if (restoreTriggerFocus) {
+				// The trigger is enabled again once this update lands.
+				await tick();
+				serverActionsTrigger?.focus();
+			}
 		}
 	}
 
@@ -503,6 +531,10 @@ one at https://mozilla.org/MPL/2.0/.
 										disabled={actionLoading}
 										aria-label="More server actions"
 										data-testid="server-actions-menu"
+										aria-describedby={pendingAction ? actionStatusId : undefined}
+										title={pendingAction
+											? `${actionStatusLabels[pendingAction]} in progress`
+											: undefined}
 										class="flex h-10 w-10 cursor-pointer items-center justify-center rounded-none border border-border bg-card text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
 									>
 										<MoreVertical class="h-4 w-4" />
@@ -561,6 +593,30 @@ one at https://mozilla.org/MPL/2.0/.
 								</DropdownMenuItem>
 							</DropdownMenuContent>
 						</DropdownMenu>
+
+						<!--
+							OSS-468: while a lifecycle action runs the trigger and menu are
+							disabled, so the request needs its own visible and announced
+							status. The region stays mounted (and empty) so a status line
+							inserted later is announced. Focus moves here while in flight.
+						-->
+						<p
+							id={actionStatusId}
+							bind:this={actionStatusElement}
+							role="status"
+							aria-live="polite"
+							aria-atomic="true"
+							tabindex="-1"
+							data-testid="server-action-status"
+							class="focus-ring flex h-10 items-center gap-2 border border-border bg-card px-3 font-mono text-xs text-muted-foreground {pendingAction
+								? ''
+								: 'sr-only'}"
+						>
+							{#if pendingAction}
+								<Loader2 class="h-3.5 w-3.5 animate-spin text-accent-text" aria-hidden="true" />
+								<span>{actionStatusLabels[pendingAction]} — in progress. Please wait.</span>
+							{/if}
+						</p>
 					</div>
 				{/if}
 			{/snippet}
