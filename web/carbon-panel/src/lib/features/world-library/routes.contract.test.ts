@@ -50,14 +50,45 @@ for (const [name, source] of [
 
 test('library list has grouped controls and distinct loading, empty, no-match and error states', () => {
 	assert.match(list, /<CarbonSearch/);
-	assert.match(list, /<CarbonSelect[\s\S]*Edition/);
-	assert.match(list, /<CarbonSelect[\s\S]*Sort library entries/);
+	assert.match(list, /aria-label="Search saved revisions"/);
+	assert.match(list, /aria-label="Filter revisions by edition"/);
+	assert.match(list, /aria-sort=\{sortMode === key/);
+	assert.match(list, /label="Saved world revisions"/);
+	assert.match(list, /hidden min-\[360px\]:table-cell/);
 	assert.match(list, /role="alert"|CarbonErrorState/);
 	assert.match(list, /No saved library revisions yet/);
-	assert.match(list, /No matching worlds/);
+	assert.match(list, /No matching revisions/);
 	assert.match(list, /aria-label=\{?["']Loading world library/);
 	assert.match(list, /\{#each filtered as entry \(entry\.id\)\}/);
 	assert.match(list, /<CarbonDataTable/);
+	assert.match(list, /aria-label="Refresh running server worlds"/);
+	assert.match(list, /<h2 id="running-worlds-heading"/);
+	assert.match(list, /Running server worlds/);
+});
+
+test('library map is a same-route modal for the exact running server world', () => {
+	assert.match(list, /runningWorldMapKey\(server\.id, level\)/);
+	assert.match(
+		list,
+		/<WorldViewWorkspace[\s\S]*serverId=\{mapRef\.serverId\}[\s\S]*worldKey=\{mapKey \?\? undefined\}[\s\S]*presentation="dialog"/
+	);
+	assert.match(list, /<CarbonModal[\s\S]*open=\{mapRequested\}/);
+	assert.match(list, /restoreFocusTo=\{mapTrigger\}/);
+	assert.match(list, /\{#if mapRequested\}[\s\S]*<WorldViewWorkspace/);
+	assert.match(list, /url\.searchParams\.delete\('map'\)/);
+	assert.doesNotMatch(
+		list,
+		/href=\{[^}]*map=/,
+		'the library must not navigate to the server route for a map'
+	);
+});
+
+test('live worlds stay secondary to saved revisions and distinguish pending reads', () => {
+	const revisions = list.indexOf('id="saved-revisions-heading"');
+	const live = list.indexOf('id="running-worlds-heading"');
+	assert.ok(revisions >= 0 && live > revisions, 'saved revisions must lead the page hierarchy');
+	assert.match(list, /const observed = Object\.hasOwn\(references, server\.id\)/);
+	assert.match(list, /ref\?\.state === 'unavailable'/);
 });
 
 test('detail route shows classified findings, gating, binding and explicit recovery', () => {

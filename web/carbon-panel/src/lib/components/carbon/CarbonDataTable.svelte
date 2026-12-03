@@ -11,6 +11,8 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	interface Props {
 		title?: string;
 		description?: string;
+		/** Accessible name for the table element; defaults to the visible title. */
+		label?: string;
 		class?: string;
 		toolbar?: Snippet;
 		header?: Snippet;
@@ -20,6 +22,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	let {
 		title = '',
 		description = '',
+		label = '',
 		class: className = '',
 		toolbar,
 		header,
@@ -51,7 +54,10 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	{/if}
 
 	<div class="overflow-x-auto">
-		<table class="w-full border-collapse text-left font-sans text-sm">
+		<table
+			class="w-full border-collapse text-left font-sans text-sm"
+			aria-label={label || title || undefined}
+		>
 			{#if header}
 				<thead class="border-b border-border bg-secondary text-foreground">
 					{@render header()}

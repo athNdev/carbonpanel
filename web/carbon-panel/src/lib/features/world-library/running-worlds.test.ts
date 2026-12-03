@@ -3,7 +3,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { create } from '@bufbuild/protobuf';
 import { ListBindingsResponseSchema } from '../../proto/carbonpanel/v1/world_pb';
-import { runningWorld, readServerRows } from './running-worlds';
+import { decodeWorldKey } from '../worldview/world-ref';
+import { WorldRef_Kind } from '../../proto/carbonpanel/v1/worldview_pb';
+import { runningWorld, runningWorldMapKey, readServerRows } from './running-worlds';
 
 test('only the binding of the configured server and level identifies a managed world', () => {
 	const response = create(ListBindingsResponseSchema, {
@@ -21,6 +23,17 @@ test('only the binding of the configured server and level identifies a managed w
 	assert.equal(runningWorld('other', response).revision, 'other-revision');
 	response.configuredLevelName = '';
 	assert.equal(runningWorld('server', response).state, 'unknown');
+});
+
+test('a map key carries the exact running server and level', () => {
+	const key = runningWorldMapKey('server-a', 'custom_world');
+	const ref = decodeWorldKey(key);
+	assert.ok(ref);
+	assert.equal(ref.kind, WorldRef_Kind.SERVER_LOCAL);
+	assert.equal(ref.serverId, 'server-a');
+	assert.equal(ref.levelName, 'custom_world');
+	assert.equal(runningWorldMapKey('', 'custom_world'), '');
+	assert.equal(runningWorldMapKey('server-a', ''), '');
 });
 
 test('server reads are bounded and failed rows remain unknown', async () => {
