@@ -26,8 +26,7 @@ One inventory owns hydration, list errors, in-flight read deduplication and
 refresh subscriptions. Request sequences protect newer server observations;
 local mutations invalidate older reads, and removed IDs remain tombstoned until
 an account reset. Account generations also isolate pending action outcomes.
-Matching refresh subscriptions share a timer and release it on the last close.
-Login/logout clears inventory and invalidates pending reads before another account can populate it.
+Matching refresh subscriptions share a timer and release it on the last close; login/logout clears inventory and invalidates pending reads before another account can populate it.
 A successful login or validated session also clears the client's first-user setup copy, so an
 authenticated route change cannot reset inventory; a settled list without hydration, or one that
 never settles past the ListServers deadline, shows the visible retry, not permanent skeletons.
