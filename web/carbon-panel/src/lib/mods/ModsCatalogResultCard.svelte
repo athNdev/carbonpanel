@@ -69,7 +69,7 @@ SPDX-License-Identifier: MPL-2.0
 </script>
 
 <CarbonTile
-	class="flex items-start justify-between gap-4 rounded-none border-border p-4 transition-colors hover:border-primary/50"
+	class="flex flex-wrap items-start justify-between gap-4 gap-y-3 rounded-none border-border p-4 transition-colors hover:border-primary/50"
 >
 	<div class="flex min-w-0 flex-1 items-start gap-3.5">
 		{#if result.iconUrl}
@@ -132,7 +132,7 @@ SPDX-License-Identifier: MPL-2.0
 		</div>
 	</div>
 
-	<div class="flex shrink-0 items-center gap-1.5">
+	<div class="flex w-full shrink-0 flex-wrap items-center gap-1.5 sm:w-auto sm:flex-nowrap">
 		{@render actions?.()}
 		{#if !actions && onselect}
 			<CarbonButton size="sm" loading={busy} disabled={busy} onclick={onselect}>
