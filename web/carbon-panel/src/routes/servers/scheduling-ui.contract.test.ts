@@ -72,6 +72,20 @@ test('focus anchors sit below the fixed 48px header with a visible 2px ring', ()
 	}
 });
 
+test('the Overview focus anchor clears the fixed 256px desktop sidebar', () => {
+	const idle = /:global\(\.schedule-focus-anchor\)\s*\{([^}]*)\}/.exec(overview)?.[1] ?? '';
+	const desktop =
+		/@media \(min-width: 48rem\)\s*\{[\s\S]*?:global\(\.schedule-focus-anchor\)\s*\{([^}]*)\}/.exec(
+			overview
+		)?.[1] ?? '';
+	assert.match(idle, /left:\s*0\.5rem/, 'below the breakpoint the anchor stays below the header');
+	assert.match(
+		desktop,
+		/left:\s*calc\(16rem \+ 0\.5rem\)/,
+		'from md the anchor starts just right of the fixed 256px sidebar'
+	);
+});
+
 test('Overview reserves dynamic scroll room for the floating bar', () => {
 	assert.match(overview, /class="scheduled-bar-clearance"/);
 	assert.match(overview, /<\/CarbonTile>[\s\S]*?class="scheduled-bar-clearance"/);

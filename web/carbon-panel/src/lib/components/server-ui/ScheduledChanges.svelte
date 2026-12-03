@@ -498,6 +498,14 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		outline-color: var(--ring, currentColor);
 		outline-offset: 2px;
 	}
+	/* The app sidebar is fixed over the left edge from the same 48rem (md)
+	   breakpoint. Keep the focused anchor in the content area so the sidebar
+	   cannot paint over its ring, even when it forms its own stacking context. */
+	@media (min-width: 48rem) {
+		:global(.schedule-focus-anchor) {
+			left: calc(16rem + 0.5rem);
+		}
+	}
 	@media (max-width: 30rem) {
 		.window-line :global(button) {
 			margin-left: 0;
