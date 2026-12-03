@@ -9,10 +9,7 @@ one at https://mozilla.org/MPL/2.0/.
 -->
 
 <script lang="ts">
-	import { CarbonButton } from '$lib/components/carbon';
-	import { Input } from '$lib/components/ui/input';
-	import { Label } from '$lib/components/ui/label';
-	import { Select, SelectContent, SelectItem, SelectTrigger } from '$lib/components/ui/select';
+	import { CarbonButton, CarbonSelect, CarbonTextInput } from '$lib/components/carbon';
 	import { Plus, X, AlertCircle } from '@lucide/svelte';
 	import type { AdditionalPort } from '$lib/proto/carbonpanel/v1/common_pb';
 	import { AdditionalPortSchema } from '$lib/proto/carbonpanel/v1/common_pb';
@@ -83,6 +80,23 @@ one at https://mozilla.org/MPL/2.0/.
 		onchange?.(ports);
 	}
 
+	// Keep the message field in step while typing, then let the change handler
+	// run validation and emit the update.
+	function setNumericPort(index: number, field: 'containerPort' | 'hostPort', raw: string) {
+		const value = raw.trim() === '' ? 0 : Number(raw);
+		ports[index] = {
+			...ports[index],
+			[field]: value
+		};
+	}
+
+	function setPortName(index: number, name: string) {
+		ports[index] = {
+			...ports[index],
+			name
+		};
+	}
+
 	function errorFor(index: number): string | undefined {
 		const id = rowIds[index];
 		return id ? portErrors[id] : undefined;
@@ -131,7 +145,7 @@ one at https://mozilla.org/MPL/2.0/.
 <div class="space-y-4">
 	<div class="flex items-center justify-between">
 		<div>
-			<Label class="text-sm font-medium">Additional Ports</Label>
+			<h3 class="text-sm font-medium text-foreground">Additional Ports</h3>
 			<p class="mt-1 text-xs text-muted-foreground">
 				Extra ports stay on loopback when the server is proxied. Mark a port public only when
 				clients must reach it directly, such as Bedrock UDP.
@@ -144,7 +158,7 @@ one at https://mozilla.org/MPL/2.0/.
 	</div>
 
 	{#if ports.length > 0}
-		<div class="rounded-lg border bg-muted/10 p-3">
+		<div class="rounded-none border border-border bg-muted/10 p-3">
 			<div class="space-y-3">
 				<!-- Headers -->
 				<div
@@ -160,63 +174,75 @@ one at https://mozilla.org/MPL/2.0/.
 				<!-- Port entries -->
 				{#each ports as port, index (rowIds[index] ?? index)}
 					{@const portError = errorFor(index)}
+					{@const portErrorId = `additional-port-error-${rowIds[index] ?? index}`}
 					<div class="space-y-2">
 						<div class="grid grid-cols-1 items-center gap-2 sm:grid-cols-12">
 							<div class="col-span-1 sm:col-span-4">
-								<Input
+								<CarbonTextInput
 									type="text"
 									placeholder="e.g., BlueMap Web"
 									aria-label={`Name for additional port ${index + 1}`}
-									bind:value={port.name}
+									value={port.name}
 									{disabled}
-									onchange={() => updatePort(index, 'name', port.name)}
-									class="h-8 text-xs"
+									oninput={(event) => setPortName(index, event.currentTarget.value)}
+									onchange={(event) => updatePort(index, 'name', event.currentTarget.value)}
+									class="[&_input]:h-8 [&_input]:text-xs"
 								/>
 							</div>
 							<div class="col-span-1 sm:col-span-2">
-								<Input
+								<CarbonTextInput
 									type="number"
 									min="1"
 									max="65535"
 									placeholder="8100"
 									aria-label={`Container port for additional port ${index + 1}`}
-									bind:value={port.containerPort}
+									value={port.containerPort ? String(port.containerPort) : ''}
 									{disabled}
-									onchange={() => updatePort(index, 'containerPort', port.containerPort)}
-									class="h-8 text-xs"
+									oninput={(event) =>
+										setNumericPort(index, 'containerPort', event.currentTarget.value)}
+									onchange={(event) =>
+										updatePort(
+											index,
+											'containerPort',
+											event.currentTarget.value ? Number(event.currentTarget.value) : 0
+										)}
+									class="[&_input]:h-8 [&_input]:text-xs"
 								/>
 							</div>
 							<div class="col-span-1 sm:col-span-2">
-								<Input
+								<CarbonTextInput
 									type="number"
 									min="1"
 									max="65535"
 									placeholder="8100"
 									aria-label={`Host port for additional port ${index + 1}`}
-									bind:value={port.hostPort}
+									value={port.hostPort ? String(port.hostPort) : ''}
 									{disabled}
-									onchange={() => updatePort(index, 'hostPort', port.hostPort)}
-									class="h-8 text-xs {portError ? 'border-destructive' : ''}"
+									oninput={(event) => setNumericPort(index, 'hostPort', event.currentTarget.value)}
+									onchange={(event) =>
+										updatePort(
+											index,
+											'hostPort',
+											event.currentTarget.value ? Number(event.currentTarget.value) : 0
+										)}
+									aria-invalid={portError ? 'true' : undefined}
+									aria-describedby={portError ? portErrorId : undefined}
+									class="[&_input]:h-8 [&_input]:text-xs {portError
+										? '[&_input]:border-destructive'
+										: ''}"
 								/>
 							</div>
 							<div class="col-span-1 sm:col-span-2">
-								<Select
-									type="single"
+								<CarbonSelect
+									aria-label={`Protocol for additional port ${index + 1}`}
 									value={port.protocol}
-									onValueChange={(v) => updatePort(index, 'protocol', v)}
+									onchange={(event) => updatePort(index, 'protocol', event.currentTarget.value)}
 									{disabled}
+									class="[&_select]:h-8 [&_select]:text-xs"
 								>
-									<SelectTrigger
-										class="h-8 text-xs"
-										aria-label={`Protocol for additional port ${index + 1}`}
-									>
-										<span>{port.protocol.toUpperCase()}</span>
-									</SelectTrigger>
-									<SelectContent>
-										<SelectItem value="tcp">TCP</SelectItem>
-										<SelectItem value="udp">UDP</SelectItem>
-									</SelectContent>
-								</Select>
+									<option value="tcp">TCP</option>
+									<option value="udp">UDP</option>
+								</CarbonSelect>
 							</div>
 							<div class="col-span-1 flex justify-end sm:col-span-2">
 								<CarbonButton
@@ -247,7 +273,7 @@ one at https://mozilla.org/MPL/2.0/.
 						</label>
 
 						{#if portError}
-							<div class="flex items-center gap-2 pl-1 text-destructive">
+							<div id={portErrorId} class="flex items-center gap-2 pl-1 text-destructive">
 								<AlertCircle class="h-3 w-3" />
 								<span class="text-xs">{portError}</span>
 							</div>
@@ -257,7 +283,7 @@ one at https://mozilla.org/MPL/2.0/.
 			</div>
 		</div>
 	{:else}
-		<div class="rounded-lg border border-dashed p-4">
+		<div class="rounded-none border border-dashed border-border p-4">
 			<p class="text-center text-sm text-muted-foreground">
 				No additional ports configured. Click "Add Port" to expose extra ports for mods or services.
 			</p>

@@ -9,12 +9,7 @@ one at https://mozilla.org/MPL/2.0/.
 -->
 
 <script lang="ts">
-	import { CarbonButton } from '$lib/components/carbon';
-	import { Input } from '$lib/components/ui/input';
-	import { Label } from '$lib/components/ui/label';
-	import { Textarea } from '$lib/components/ui/textarea';
-	import { Card, CardContent } from '$lib/components/ui/card';
-	import { Switch } from '$lib/components/ui/switch';
+	import { CarbonButton, CarbonTag, CarbonTextInput, CarbonTile } from '$lib/components/carbon';
 	import { Plus, AlertCircle, Code, ChevronDown, ChevronRight, X } from '@lucide/svelte';
 	import type { DockerOverrides, VolumeMount } from '$lib/proto/carbonpanel/v1/common_pb';
 	import { DockerOverridesSchema, VolumeMountSchema } from '$lib/proto/carbonpanel/v1/common_pb';
@@ -24,7 +19,6 @@ one at https://mozilla.org/MPL/2.0/.
 		normalizeDockerOverrides,
 		formatDockerOverrides
 	} from '$lib/components/docker-overrides';
-	import { Badge } from '$lib/components/ui/badge';
 	import { toast } from 'svelte-sonner';
 
 	interface Props {
@@ -320,7 +314,7 @@ one at https://mozilla.org/MPL/2.0/.
 				{/if}
 				<span>Docker Container Overrides</span>
 				{#if activeCount() > 0}
-					<Badge variant="secondary" class="ml-1">{activeCount()}</Badge>
+					<CarbonTag type="gray" size="sm" class="ml-1">{activeCount()}</CarbonTag>
 				{/if}
 				<span class="ml-1 text-xs text-muted-foreground">(Advanced)</span>
 			</button>
@@ -328,7 +322,7 @@ one at https://mozilla.org/MPL/2.0/.
 			<div class="flex items-center gap-2 text-sm font-medium">
 				<span>Docker Container Overrides</span>
 				{#if activeCount() > 0}
-					<Badge variant="secondary" class="ml-1">{activeCount()}</Badge>
+					<CarbonTag type="gray" size="sm" class="ml-1">{activeCount()}</CarbonTag>
 				{/if}
 				<span class="ml-1 text-xs text-muted-foreground">(Advanced)</span>
 			</div>
@@ -350,19 +344,21 @@ one at https://mozilla.org/MPL/2.0/.
 	</div>
 
 	{#if expanded}
-		<Card class="overflow-hidden">
+		<CarbonTile class="overflow-hidden !p-0 select-text">
 			{#if jsonMode}
-				<CardContent class="px-3 pt-4 sm:px-6 sm:pt-6">
+				<div class="px-3 pt-4 sm:px-6 sm:pt-6">
 					<div class="space-y-3">
-						<Textarea
+						<textarea
 							bind:value={jsonText}
 							oninput={(e) => updateJsonText(e.currentTarget.value)}
 							{disabled}
 							placeholder={'{}'}
 							aria-invalid={jsonError ? 'true' : undefined}
 							aria-describedby={jsonError ? 'docker-overrides-json-error' : undefined}
-							class="min-h-50 font-mono text-xs {jsonError ? 'border-destructive' : ''}"
-						/>
+							class="focus-ring min-h-50 w-full resize-none rounded-none border border-border bg-background px-4 py-2 font-mono text-xs text-foreground placeholder:text-muted-foreground aria-invalid:border-destructive {jsonError
+								? 'border-destructive'
+								: ''}"
+						></textarea>
 						{#if jsonError}
 							<div
 								id="docker-overrides-json-error"
@@ -385,13 +381,13 @@ one at https://mozilla.org/MPL/2.0/.
 							</CarbonButton>
 						</div>
 					</div>
-				</CardContent>
+				</div>
 			{:else}
-				<CardContent class="space-y-6 px-3 pt-4 sm:px-6 sm:pt-6">
+				<div class="space-y-6 px-3 pt-4 sm:px-6 sm:pt-6">
 					<!-- Environment Variables -->
 					<div class="space-y-3">
 						<div class="flex items-center justify-between">
-							<Label class="text-sm font-medium">Environment Variables</Label>
+							<h3 class="text-sm font-medium text-foreground">Environment Variables</h3>
 							<CarbonButton
 								type="button"
 								kind="ghost"
@@ -405,30 +401,33 @@ one at https://mozilla.org/MPL/2.0/.
 							</CarbonButton>
 						</div>
 						{#if overrides?.environment && Object.keys(overrides.environment).length > 0}
-							<div class="rounded-lg border bg-muted/20 p-3">
+							<div class="rounded-none border border-border bg-muted/20 p-3">
 								<div class="space-y-2">
-									{#each Object.entries(overrides.environment) as [key, value] (key)}
+									{#each Object.entries(overrides.environment) as [key, value], index (key)}
 										<div class="flex items-center gap-2">
-											<Input
+											<CarbonTextInput
 												value={key}
 												onchange={(e) => updateEnvVar(key, e.currentTarget.value, value)}
 												placeholder="VARIABLE_NAME"
+												aria-label={`Environment variable ${index + 1} name`}
 												{disabled}
-												class="h-8 flex-1 font-mono text-xs"
+												class="min-w-0 flex-1 [&_input]:h-8 [&_input]:font-mono [&_input]:text-xs"
 											/>
 											<span class="text-xs text-muted-foreground">=</span>
-											<Input
+											<CarbonTextInput
 												{value}
 												oninput={(e) => updateEnvVar(key, key, e.currentTarget.value)}
 												placeholder="value"
+												aria-label={`Environment variable ${index + 1} value`}
 												{disabled}
-												class="h-8 flex-1 font-mono text-xs"
+												class="min-w-0 flex-1 [&_input]:h-8 [&_input]:font-mono [&_input]:text-xs"
 											/>
 											<CarbonButton
 												type="button"
 												kind="ghost"
 												size="sm"
 												iconOnly
+												aria-label={`Remove environment variable ${key}`}
 												onclick={() => removeEnvVar(key)}
 												{disabled}
 												class="h-8 w-8 hover:bg-destructive/10 hover:text-destructive"
@@ -449,7 +448,7 @@ one at https://mozilla.org/MPL/2.0/.
 					<!-- Volume Mounts -->
 					<div class="space-y-3">
 						<div class="flex items-center justify-between">
-							<Label class="text-sm font-medium">Volume Mounts</Label>
+							<h3 class="text-sm font-medium text-foreground">Volume Mounts</h3>
 							<CarbonButton
 								type="button"
 								kind="ghost"
@@ -463,25 +462,27 @@ one at https://mozilla.org/MPL/2.0/.
 							</CarbonButton>
 						</div>
 						{#if overrides?.volumes && overrides.volumes.length > 0}
-							<div class="rounded-lg border bg-muted/20 p-3">
+							<div class="rounded-none border border-border bg-muted/20 p-3">
 								<div class="space-y-3">
 									{#each overrides.volumes as volume, i (i)}
-										<div class="space-y-2 rounded border bg-background/50 p-2">
+										<div class="space-y-2 rounded-none border border-border bg-background/50 p-2">
 											<div class="flex items-center gap-2">
-												<div class="grid flex-1 grid-cols-1 gap-2 md:grid-cols-2">
-													<Input
+												<div class="grid min-w-0 flex-1 grid-cols-1 gap-2 md:grid-cols-2">
+													<CarbonTextInput
 														value={volume.source}
 														onchange={(e) => updateVolumeField(i, 'source', e.currentTarget.value)}
 														placeholder="/host/path or volume-name"
+														aria-label={`Volume mount ${i + 1} source`}
 														{disabled}
-														class="h-8 font-mono text-xs"
+														class="min-w-0 [&_input]:h-8 [&_input]:font-mono [&_input]:text-xs"
 													/>
-													<Input
+													<CarbonTextInput
 														value={volume.target}
 														onchange={(e) => updateVolumeField(i, 'target', e.currentTarget.value)}
 														placeholder="/container/path"
+														aria-label={`Volume mount ${i + 1} target`}
 														{disabled}
-														class="h-8 font-mono text-xs"
+														class="min-w-0 [&_input]:h-8 [&_input]:font-mono [&_input]:text-xs"
 													/>
 												</div>
 												<CarbonButton
@@ -489,6 +490,7 @@ one at https://mozilla.org/MPL/2.0/.
 													kind="ghost"
 													size="sm"
 													iconOnly
+													aria-label={`Remove volume mount ${i + 1}`}
 													onclick={() => updateVolume(i, null)}
 													{disabled}
 													class="h-8 w-8 hover:bg-destructive/10 hover:text-destructive"
@@ -500,19 +502,20 @@ one at https://mozilla.org/MPL/2.0/.
 												<label class="flex items-center gap-2">
 													<input
 														type="checkbox"
+														class="focus-ring h-3 w-3 shrink-0 cursor-pointer accent-primary"
 														checked={volume.readOnly}
 														onchange={(e) => {
 															updateVolumeField(i, 'readOnly', e.currentTarget.checked);
 															if (e.currentTarget.checked) updateVolumeField(i, 'createDir', false);
 														}}
 														{disabled}
-														class="h-3 w-3"
 													/>
 													<span class="text-xs text-muted-foreground">Read Only</span>
 												</label>
 												<label class="flex items-center gap-2">
 													<input
 														type="checkbox"
+														class="focus-ring h-3 w-3 shrink-0 cursor-pointer accent-primary"
 														checked={volume.createDir}
 														onchange={(e) => {
 															updateVolumeField(i, 'createDir', e.currentTarget.checked);
@@ -521,7 +524,6 @@ one at https://mozilla.org/MPL/2.0/.
 															}
 														}}
 														{disabled}
-														class="h-3 w-3"
 													/>
 													<span class="text-xs text-muted-foreground">Pre-create Dir</span>
 												</label>
@@ -529,7 +531,8 @@ one at https://mozilla.org/MPL/2.0/.
 													value={volume.type || 'bind'}
 													onchange={(e) => updateVolumeField(i, 'type', e.currentTarget.value)}
 													{disabled}
-													class="h-6 rounded border bg-background px-1 text-xs"
+													aria-label={`Mount type for volume mount ${i + 1}`}
+													class="focus-ring h-6 rounded-none border border-border bg-background px-1 text-xs"
 												>
 													<option value="bind">Bind Mount</option>
 													<option value="volume">Volume</option>
@@ -546,49 +549,47 @@ one at https://mozilla.org/MPL/2.0/.
 
 					<!-- Resource Limits -->
 					<div class="grid grid-cols-1 gap-4 md:grid-cols-3">
+						<CarbonTextInput
+							id="cpu-limit"
+							label="CPU Limit (cores)"
+							type="number"
+							step="0.5"
+							min="0"
+							placeholder="e.g., 2.5"
+							value={overrides?.cpuLimit ? String(overrides.cpuLimit) : ''}
+							onchange={(e) =>
+								updateOverride(
+									'cpuLimit',
+									e.currentTarget.value ? Number(e.currentTarget.value) : undefined
+								)}
+							{disabled}
+							class="[&_input]:h-8 [&_input]:text-xs"
+						/>
+						<CarbonTextInput
+							id="cpuset-cpus"
+							label="CPU Pinning (Cpuset)"
+							type="text"
+							placeholder="e.g., 0,1 or 0-3"
+							value={overrides?.cpusetCpus || ''}
+							onchange={(e) =>
+								updateOverride(
+									'cpusetCpus',
+									e.currentTarget.value ? e.currentTarget.value.trim() : undefined
+								)}
+							{disabled}
+							class="[&_input]:h-8 [&_input]:font-mono [&_input]:text-xs"
+						/>
 						<div class="space-y-2">
-							<Label for="cpu-limit" class="text-sm">CPU Limit (cores)</Label>
-							<Input
-								id="cpu-limit"
-								type="number"
-								step="0.5"
-								min="0"
-								placeholder="e.g., 2.5"
-								value={overrides?.cpuLimit || ''}
-								onchange={(e) =>
-									updateOverride(
-										'cpuLimit',
-										e.currentTarget.value ? Number(e.currentTarget.value) : undefined
-									)}
-								{disabled}
-								class="h-8 text-xs"
-							/>
-						</div>
-						<div class="space-y-2">
-							<Label for="cpuset-cpus" class="text-sm">CPU Pinning (Cpuset)</Label>
-							<Input
-								id="cpuset-cpus"
-								type="text"
-								placeholder="e.g., 0,1 or 0-3"
-								value={overrides?.cpusetCpus || ''}
-								onchange={(e) =>
-									updateOverride(
-										'cpusetCpus',
-										e.currentTarget.value ? e.currentTarget.value.trim() : undefined
-									)}
-								{disabled}
-								class="h-8 font-mono text-xs"
-							/>
-						</div>
-						<div class="space-y-2">
-							<Label for="memory-limit" class="text-sm">Memory request (MB)</Label>
-							<Input
+							<CarbonTextInput
 								id="memory-limit"
+								label="Memory request (MB)"
 								aria-describedby="memory-limit-advisory"
 								type="number"
 								min="512"
 								placeholder="e.g., 8192"
-								value={overrides?.memoryLimit ? Number(overrides.memoryLimit) / 1024 / 1024 : ''}
+								value={overrides?.memoryLimit
+									? String(Number(overrides.memoryLimit) / 1024 / 1024)
+									: ''}
 								onchange={(e) =>
 									updateOverride(
 										'memoryLimit',
@@ -597,7 +598,7 @@ one at https://mozilla.org/MPL/2.0/.
 											: undefined
 									)}
 								{disabled}
-								class="h-8 text-xs"
+								class="[&_input]:h-8 [&_input]:text-xs"
 							/>
 							<p id="memory-limit-advisory" class="min-w-0 text-xs text-muted-foreground">
 								The requested cap is advisory until the engine confirms enforcement. The engine
@@ -609,38 +610,33 @@ one at https://mozilla.org/MPL/2.0/.
 
 					<!-- Network & Restart -->
 					<div class="grid grid-cols-1 gap-4 md:grid-cols-2">
-						<div class="space-y-2">
-							<Label for="network-mode" class="text-sm">Network Mode</Label>
-							<Input
-								id="network-mode"
-								type="text"
-								placeholder="bridge (default)"
-								value={overrides?.networkMode || ''}
-								onchange={(e) => updateOverride('networkMode', e.currentTarget.value || undefined)}
-								{disabled}
-								class="h-8 text-xs"
-							/>
-						</div>
-						<div class="space-y-2">
-							<Label for="restart-policy" class="text-sm">Restart Policy</Label>
-							<Input
-								id="restart-policy"
-								type="text"
-								placeholder="unless-stopped"
-								value={overrides?.restartPolicy || ''}
-								onchange={(e) =>
-									updateOverride('restartPolicy', e.currentTarget.value || undefined)}
-								{disabled}
-								class="h-8 text-xs"
-							/>
-						</div>
+						<CarbonTextInput
+							id="network-mode"
+							label="Network Mode"
+							type="text"
+							placeholder="bridge (default)"
+							value={overrides?.networkMode || ''}
+							onchange={(e) => updateOverride('networkMode', e.currentTarget.value || undefined)}
+							{disabled}
+							class="[&_input]:h-8 [&_input]:text-xs"
+						/>
+						<CarbonTextInput
+							id="restart-policy"
+							label="Restart Policy"
+							type="text"
+							placeholder="unless-stopped"
+							value={overrides?.restartPolicy || ''}
+							onchange={(e) => updateOverride('restartPolicy', e.currentTarget.value || undefined)}
+							{disabled}
+							class="[&_input]:h-8 [&_input]:text-xs"
+						/>
 					</div>
 
 					<!-- DNS Servers -->
 					<div class="space-y-2">
-						<Label for="dns-servers" class="text-sm">DNS Servers</Label>
-						<Input
+						<CarbonTextInput
 							id="dns-servers"
+							label="DNS Servers"
 							type="text"
 							placeholder="e.g., 8.8.8.8, 1.1.1.1"
 							value={overrides?.dns?.join(', ') || ''}
@@ -657,19 +653,22 @@ one at https://mozilla.org/MPL/2.0/.
 								}
 							}}
 							{disabled}
-							class="h-8 text-xs"
+							class="[&_input]:h-8 [&_input]:text-xs"
 						/>
 						<p class="text-xs text-muted-foreground">Comma-separated DNS server addresses</p>
 					</div>
 
 					<!-- Security Options -->
 					<div class="space-y-3">
-						<Label class="text-sm font-medium">Security Options</Label>
+						<h3 class="text-sm font-medium text-foreground">Security Options</h3>
 						<div class="flex flex-wrap gap-4 pl-4">
-							<label class="flex items-center gap-2">
-								<Switch
+							<label for="privileged-mode" class="flex cursor-pointer items-center gap-2">
+								<input
+									id="privileged-mode"
+									type="checkbox"
+									class="focus-ring h-4 w-4 shrink-0 cursor-pointer accent-primary"
 									checked={overrides?.privileged || false}
-									onCheckedChange={(checked) => updateOverride('privileged', checked)}
+									onchange={(event) => updateOverride('privileged', event.currentTarget.checked)}
 									{disabled}
 								/>
 								<span class="text-sm">Privileged Mode</span>
@@ -679,23 +678,23 @@ one at https://mozilla.org/MPL/2.0/.
 
 					<!-- User -->
 					<div class="space-y-2">
-						<Label for="user" class="text-sm">Run As User</Label>
-						<Input
+						<CarbonTextInput
 							id="user"
+							label="Run As User"
 							type="text"
 							placeholder="1000:1000 or username"
 							value={overrides?.user || ''}
 							onchange={(e) => updateOverride('user', e.currentTarget.value || undefined)}
 							{disabled}
-							class="h-8 text-xs"
+							class="[&_input]:h-8 [&_input]:text-xs"
 						/>
 					</div>
 
 					<!-- Entrypoint -->
 					<div class="space-y-2">
-						<Label for="entrypoint" class="text-sm">Entrypoint</Label>
-						<Input
+						<CarbonTextInput
 							id="entrypoint"
+							label="Entrypoint"
 							type="text"
 							placeholder="/bin/sh, -c, echo &quot;hello&quot;"
 							value={overrides?.entrypoint?.join(', ') || ''}
@@ -712,7 +711,7 @@ one at https://mozilla.org/MPL/2.0/.
 								}
 							}}
 							{disabled}
-							class="h-8 text-xs"
+							class="[&_input]:h-8 [&_input]:text-xs"
 						/>
 						<p class="text-xs text-muted-foreground">Comma-separated arguments</p>
 					</div>
@@ -720,7 +719,7 @@ one at https://mozilla.org/MPL/2.0/.
 					<!-- Labels -->
 					<div class="space-y-3">
 						<div class="flex items-center justify-between">
-							<Label class="text-sm font-medium">Labels</Label>
+							<h3 class="text-sm font-medium text-foreground">Labels</h3>
 							<CarbonButton
 								type="button"
 								kind="ghost"
@@ -734,30 +733,33 @@ one at https://mozilla.org/MPL/2.0/.
 							</CarbonButton>
 						</div>
 						{#if overrides?.labels && Object.keys(overrides.labels).length > 0}
-							<div class="rounded-lg border bg-muted/20 p-3">
+							<div class="rounded-none border border-border bg-muted/20 p-3">
 								<div class="space-y-2">
-									{#each Object.entries(overrides.labels) as [key, value] (key)}
+									{#each Object.entries(overrides.labels) as [key, value], index (key)}
 										<div class="flex items-center gap-2">
-											<Input
+											<CarbonTextInput
 												value={key}
 												onchange={(e) => updateLabel(key, e.currentTarget.value, value)}
 												placeholder="LABEL_NAME"
+												aria-label={`Label ${index + 1} name`}
 												{disabled}
-												class="h-8 flex-1 font-mono text-xs"
+												class="min-w-0 flex-1 [&_input]:h-8 [&_input]:font-mono [&_input]:text-xs"
 											/>
 											<span class="text-xs text-muted-foreground">=</span>
-											<Input
+											<CarbonTextInput
 												{value}
 												oninput={(e) => updateLabel(key, key, e.currentTarget.value)}
 												placeholder="value"
+												aria-label={`Label ${index + 1} value`}
 												{disabled}
-												class="h-8 flex-1 font-mono text-xs"
+												class="min-w-0 flex-1 [&_input]:h-8 [&_input]:font-mono [&_input]:text-xs"
 											/>
 											<CarbonButton
 												type="button"
 												kind="ghost"
 												size="sm"
 												iconOnly
+												aria-label={`Remove label ${key}`}
 												onclick={() => removeLabel(key)}
 												{disabled}
 												class="h-8 w-8 hover:bg-destructive/10 hover:text-destructive"
@@ -772,8 +774,8 @@ one at https://mozilla.org/MPL/2.0/.
 							<div class="text-xs text-muted-foreground italic">No labels configured</div>
 						{/if}
 					</div>
-				</CardContent>
+				</div>
 			{/if}
-		</Card>
+		</CarbonTile>
 	{/if}
 </div>
