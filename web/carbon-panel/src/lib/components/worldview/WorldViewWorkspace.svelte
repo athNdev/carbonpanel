@@ -1124,14 +1124,14 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 									? 'last known'
 									: VIEW_STATE_LABEL[
 											view
-										].toLowerCase()}. Map navigation is provided by the renderer; tab into the map to use its controls."
+										].toLowerCase()}. Map navigation is provided by the renderer; the map frame stays out of the keyboard tab order."
 								tabindex="0"
 								onkeydown={handleMapKeydown}
 							>
 								<iframe
 									src={embed.src}
 									title="World map for {statusTarget?.name || worldRef?.levelName || 'this world'}"
-									tabindex="0"
+									tabindex="-1"
 									class="h-[36rem] w-full border-0 bg-background sm:h-[44rem]"
 									loading="lazy"
 									sandbox="allow-scripts allow-same-origin allow-forms allow-popups"

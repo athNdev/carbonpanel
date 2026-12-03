@@ -748,12 +748,89 @@ async function runPackagedWorldView(browser) {
       name: "View map for Fixture native world, overworld",
       exact: true,
     });
+    // Force the renderer-backed embed so the dialog contains a real iframe.
+    selectedRenderer = blueMap;
     await mapTrigger.press("Enter");
     const mapDialog = page.getByRole("dialog", {
       name: "World View",
       exact: true,
     });
     await mapDialog.waitFor();
+    const mapFrame = mapDialog.locator('iframe[src="' + embedSession + '"]');
+    await mapFrame.waitFor();
+    const focusBoundary = await mapDialog.evaluate((element) => {
+      const focusable = [
+        ...element.querySelectorAll(
+          'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ),
+      ].filter(
+        (item) =>
+          item.offsetParent !== null ||
+          item.offsetWidth > 0 ||
+          item.offsetHeight > 0,
+      );
+      const frame = element.querySelector("iframe");
+      return {
+        tabIndex: frame?.getAttribute("tabindex"),
+        tabbable: focusable.includes(frame),
+      };
+    });
+    assert.equal(
+      focusBoundary.tabIndex,
+      "-1",
+      "the renderer iframe must not join the dialog tab order",
+    );
+    assert.equal(
+      focusBoundary.tabbable,
+      false,
+      "the renderer iframe must be excluded from the modal focus trap",
+    );
+    await mapDialog
+      .getByRole("button", { name: "Close modal", exact: true })
+      .focus();
+    await page.keyboard.press("Shift+Tab");
+    assert.equal(
+      await mapDialog.evaluate((element) => {
+        if (element.contains(document.activeElement) === false) return false;
+        const focusable = [
+          ...element.querySelectorAll(
+            'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+          ),
+        ].filter(
+          (item) =>
+            item.offsetParent !== null ||
+            item.offsetWidth > 0 ||
+            item.offsetHeight > 0,
+        );
+        return (
+          document.activeElement === focusable.at(-1) &&
+          document.activeElement?.tagName !== "IFRAME"
+        );
+      }),
+      true,
+      "Shift+Tab wraps inside the dialog instead of entering the iframe",
+    );
+    await page.keyboard.press("Tab");
+    assert.equal(
+      await mapDialog.evaluate((element) => {
+        const focusable = [
+          ...element.querySelectorAll(
+            'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+          ),
+        ].filter(
+          (item) =>
+            item.offsetParent !== null ||
+            item.offsetWidth > 0 ||
+            item.offsetHeight > 0,
+        );
+        return (
+          document.activeElement === focusable[0] &&
+          document.activeElement?.tagName !== "IFRAME"
+        );
+      }),
+      true,
+      "Tab wraps to the first dialog control without visiting the iframe",
+    );
     await page.waitForFunction(() =>
       Boolean(document.activeElement?.closest('[role="dialog"]')),
     );
