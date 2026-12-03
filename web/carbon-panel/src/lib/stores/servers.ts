@@ -17,26 +17,36 @@ import { ListServersRequestSchema } from '$lib/proto/carbonpanel/v1/server_pb';
 import { createServerActions } from '$lib/features/servers/actions';
 import { createServerInventory } from '$lib/features/servers/inventory.svelte';
 
-// The server bounds its live Docker status refresh at 5s. Leave room for a
-// slow transport, but never let a request that never settles hold the fleet
-// view on its skeletons indefinitely.
-export const LIST_SERVERS_TIMEOUT_MS = 15_000;
+// The server bounds its live Docker status refresh at 5s and its default HTTP
+// write_timeout is 15s. The client deadline sits at 20s so the server's own
+// timeout, or a slow but valid response, still surfaces before the client
+// synthesizes one; only a request that never settles reaches this deadline.
+export const LIST_SERVERS_TIMEOUT_MS = 20_000;
 
-async function listServers(fullStats: boolean, silent: boolean) {
+async function listServers(fullStats: boolean) {
 	const controller = new AbortController();
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	const deadline = new Promise<never>((_, reject) => {
 		timer = setTimeout(() => {
-			controller.abort();
+			// Reject before aborting so the synthetic deadline wins the race;
+			// the abort then releases the transport instead of surfacing as a
+			// separate cancellation.
 			reject(
 				new ConnectError('ListServers did not settle before the deadline.', Code.DeadlineExceeded)
 			);
+			controller.abort();
 		}, LIST_SERVERS_TIMEOUT_MS);
 	});
 	try {
 		const response = await Promise.race([
+			// Always silent: the inventory owns the failure surface, and both the
+			// servers page and the dashboard render its error/Retry state. The
+			// interceptor still logs out on Unauthenticated before it considers
+			// silence, and PermissionDenied still lands in listAccessDenied.
+			// Navigating away does not stop this shared list refresh; the
+			// inventory's sequence fences discard stale writes when it settles.
 			rpcClient.server.listServers(create(ListServersRequestSchema, { fullStats }), {
-				...(silent ? silentCallOptions : {}),
+				...silentCallOptions,
 				signal: controller.signal
 			}),
 			deadline

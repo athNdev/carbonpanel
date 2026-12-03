@@ -35,8 +35,11 @@ completions verify their session before changing account state. Recovery
 advances the revision before resetting identity; superseded registration
 cannot automatically log in over a newer account. A settled list without
 hydration, or one that never settles past the ListServers deadline, shows the
-visible retry rather than permanent skeletons. Views retain confirmation,
-copy and navigation.
+visible retry rather than permanent skeletons. ListServers uses silent call
+options because the inventory owns its failure surface (the page card,
+dashboard card and Retry); Unauthenticated still logs out before the
+interceptor considers silence, and PermissionDenied still records
+listAccessDenied. Views retain confirmation, copy and navigation.
 
 ListServers and GetServer currently both apply cached metrics and use the same
 complete Server conversion. A newer complete response is authoritative even

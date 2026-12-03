@@ -35,7 +35,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The legacy standalone World View tab is removed; the map lives in the server's World tab and the library links there, and the map's shared link carries the selected dimension.
 - Switching between server tabs no longer discards edits typed in the Overview or Configuration tab.
 - The sign-in page no longer shows a replacement character where an ellipsis belongs, and the detach and delete dialogs describe the same outcome on both the server list and the server detail page.
-- The servers list replaces its loading skeletons with the existing failure and Retry state when ListServers never settles, instead of waiting indefinitely.
+- The servers list replaces its loading skeletons with the existing failure and Retry state when ListServers never settles, instead of waiting indefinitely or reporting the same failure twice.
 - Nether maps render the terrain below the bedrock roof instead of a blank tile that claimed to be complete, and toggling the map's live updates no longer reloads every visible tile.
 
 ## [2.1.0] - 2026-11-21

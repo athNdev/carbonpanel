@@ -36,6 +36,7 @@ mock.module('svelte-sonner', () => ({
 
 const { mount, unmount } = await import('svelte');
 const { create } = await import('@bufbuild/protobuf');
+const { Code } = await import('@connectrpc/connect');
 const { rpcClient } = await import('$lib/api/rpc-client');
 const { ServerSchema, ServerStatus } = await import('$lib/proto/carbonpanel/v1/common_pb');
 const { serverInventory, LIST_SERVERS_TIMEOUT_MS } = await import('$lib/stores/servers');
@@ -119,4 +120,57 @@ test('a hung ListServers shows Retry at the deadline and Retry loads the fleet',
 		unmount(instance);
 		target.remove();
 	}
+});
+
+test('ListServers sends silent call options and an abortable deadline that cleans up', async () => {
+	jest.useFakeTimers();
+	serverInventory.reset();
+
+	type ListCall = { headers?: Headers; signal?: AbortSignal };
+	let call: ListCall | undefined;
+	(
+		rpcClient as unknown as {
+			server: { listServers: (_request: unknown, options?: ListCall) => Promise<unknown> };
+		}
+	).server = {
+		listServers: (_request, options) => {
+			call = options;
+			return new Promise<never>(() => {});
+		}
+	};
+
+	// A non-silent refresh still asks the inventory's one failure surface to
+	// report the error, so ListServers itself must be silent at the transport.
+	const request = serverInventory.refresh(false, false);
+	const rejected = assert.rejects(request, (error: unknown) => {
+		const failure = error as { code?: unknown; message?: unknown };
+		return (
+			failure.code === Code.DeadlineExceeded &&
+			typeof failure.message === 'string' &&
+			/ListServers did not settle/.test(failure.message)
+		);
+	});
+	await settle();
+
+	assert.ok(call, 'the inventory started the ListServers call');
+	assert.equal(
+		call.headers?.get('X-Silent-Request'),
+		'true',
+		'a non-silent inventory refresh still sends silent call options'
+	);
+	assert.ok(call.signal instanceof AbortSignal, 'the deadline is wired to the transport');
+	assert.equal(call.signal.aborted, false, 'the transport is not aborted before the deadline');
+	assert.equal(jest.getTimerCount(), 1, 'the deadline timer is armed');
+
+	jest.advanceTimersByTime(LIST_SERVERS_TIMEOUT_MS - 1);
+	await settle();
+	assert.equal(call.signal.aborted, false, 'the transport survives until the deadline');
+	assert.equal(jest.getTimerCount(), 1, 'the deadline timer still runs before the deadline');
+
+	jest.advanceTimersByTime(1);
+	await settle();
+	await rejected;
+
+	assert.equal(call.signal.aborted, true, 'the deadline aborts the transport');
+	assert.equal(jest.getTimerCount(), 0, 'the deadline timer is cleared after settling');
 });
