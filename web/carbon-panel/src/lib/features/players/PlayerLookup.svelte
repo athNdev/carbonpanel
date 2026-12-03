@@ -241,12 +241,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 				/>
 			</div>
 			<div class="flex shrink-0 gap-2">
-				<CarbonButton
-					type="submit"
-					class="gap-2"
-					disabled={!canLookup || query.trim() === ''}
-					loading={busy}
-				>
+				<CarbonButton type="submit" disabled={!canLookup || query.trim() === ''} loading={busy}>
 					<Search size={16} aria-hidden="true" />
 					Look up
 				</CarbonButton>
@@ -338,7 +333,6 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 									type="button"
 									kind="tertiary"
 									size="sm"
-									class="gap-2"
 									onclick={() => response && copyUuid(response.uuid)}
 									aria-label="Copy UUID"
 								>
@@ -380,7 +374,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 					<CarbonButton
 						kind="tertiary"
 						size="sm"
-						class="mt-2 gap-1"
+						class="mt-2"
 						href={resolve('/players/[key]', { key: response.observedIdentityKey })}
 					>
 						View player record <ArrowUpRight size={16} aria-hidden="true" />

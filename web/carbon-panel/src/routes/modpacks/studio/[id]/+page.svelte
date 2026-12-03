@@ -700,7 +700,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 					class="rounded-none"
 					onclick={() => (deployDialogOpen = true)}
 				>
-					<Rocket class="mr-1.5 h-3.5 w-3.5 text-accent-text" />
+					<Rocket class="h-3.5 w-3.5 text-accent-text" />
 					Deploy to Server
 				</CarbonButton>
 
@@ -711,7 +711,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 					onclick={() => (exportDialogOpen = true)}
 					title="Export .mrpack, CurseForge, instance.zip or Packwiz archive"
 				>
-					<Download class="mr-1.5 h-3.5 w-3.5" />
+					<Download class="h-3.5 w-3.5" />
 					Export
 				</CarbonButton>
 
@@ -723,10 +723,10 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 					disabled={saving}
 				>
 					{#if saving}
-						<Loader2 class="mr-2 h-4 w-4 animate-spin" />
+						<Loader2 class="h-4 w-4 animate-spin" />
 						Saving...
 					{:else}
-						<Save class="mr-2 h-4 w-4" />
+						<Save class="h-4 w-4" />
 						Save
 					{/if}
 				</CarbonButton>
@@ -786,10 +786,10 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 						disabled={saving}
 					>
 						{#if saving}
-							<Loader2 class="mr-2 h-4 w-4 animate-spin" />
+							<Loader2 class="h-4 w-4 animate-spin" />
 							Saving...
 						{:else}
-							<Save class="mr-2 h-4 w-4" />
+							<Save class="h-4 w-4" />
 							Save Settings
 						{/if}
 					</CarbonButton>
@@ -864,9 +864,9 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 										title="Check Modrinth for newer mod releases"
 									>
 										{#if checkingUpdates}
-											<Loader2 class="mr-1.5 h-3.5 w-3.5 animate-spin" />
+											<Loader2 class="h-3.5 w-3.5 animate-spin" />
 										{:else}
-											<Sparkles class="mr-1.5 h-3.5 w-3.5 text-warning" />
+											<Sparkles class="h-3.5 w-3.5 text-warning" />
 										{/if}
 										Check Updates
 									</CarbonButton>
@@ -877,7 +877,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 										class="rounded-none"
 										onclick={() => (searchDrawerOpen = true)}
 									>
-										<Plus class="mr-1.5 h-4 w-4" />
+										<Plus class="h-4 w-4" />
 										Add Mods
 									</CarbonButton>
 								</div>
@@ -1088,7 +1088,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 										disabled={uploadingDatapack}
 										onclick={() => datapackFileInput?.click()}
 									>
-										<Upload class="mr-1.5 h-4 w-4" />
+										<Upload class="h-4 w-4" />
 										{#if uploadingDatapack}Uploading...{:else}Upload Datapack{/if}
 									</CarbonButton>
 									<CarbonButton
@@ -1097,7 +1097,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 										class="rounded-none"
 										onclick={() => (datapackBrowseOpen = true)}
 									>
-										<Package class="mr-1.5 h-4 w-4" />
+										<Package class="h-4 w-4" />
 										Browse Datapacks
 									</CarbonButton>
 									<CarbonButton
@@ -1105,7 +1105,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 										class="rounded-none"
 										onclick={() => (uploadFileDialogOpen = true)}
 									>
-										<Plus class="mr-1.5 h-4 w-4" />
+										<Plus class="h-4 w-4" />
 										Add Override File
 									</CarbonButton>
 								</div>
@@ -1130,7 +1130,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 											class="rounded-none"
 											onclick={() => (datapackBrowseOpen = true)}
 										>
-											<Package class="mr-1.5 h-4 w-4" />
+											<Package class="h-4 w-4" />
 											Browse Datapacks
 										</CarbonButton>
 									</div>
@@ -1221,9 +1221,9 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 									disabled={migrating}
 								>
 									{#if migrating}
-										<Loader2 class="mr-1.5 h-3.5 w-3.5 animate-spin" />
+										<Loader2 class="h-3.5 w-3.5 animate-spin" />
 									{:else}
-										<Sparkles class="mr-1.5 h-3.5 w-3.5 text-accent-text" />
+										<Sparkles class="h-3.5 w-3.5 text-accent-text" />
 									{/if}
 									Simulate Compatibility
 								</CarbonButton>
@@ -1235,7 +1235,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 									onclick={() => simulateMigration(true)}
 									disabled={migrating}
 								>
-									<ArrowRightLeft class="mr-1.5 h-3.5 w-3.5" />
+									<ArrowRightLeft class="h-3.5 w-3.5" />
 									Apply Migration
 								</CarbonButton>
 							</div>
@@ -1312,7 +1312,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 											class="rounded-none"
 											onclick={() => (exportDialogOpen = true)}
 										>
-											<Download class="mr-1.5 h-3.5 w-3.5" />
+											<Download class="h-3.5 w-3.5" />
 											Export Pack
 										</CarbonButton>
 									</div>
@@ -1422,7 +1422,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 											toast.success('Copied PACKWIZ_URL to clipboard!');
 										}}
 									>
-										<Copy class="mr-1.5 h-3.5 w-3.5" />
+										<Copy class="h-3.5 w-3.5" />
 										Copy URL
 									</CarbonButton>
 								</div>
@@ -1458,9 +1458,9 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 									disabled={refreshing}
 								>
 									{#if refreshing}
-										<Loader2 class="mr-1.5 h-3.5 w-3.5 animate-spin" />
+										<Loader2 class="h-3.5 w-3.5 animate-spin" />
 									{:else}
-										<RefreshCw class="mr-1.5 h-3.5 w-3.5 text-accent-text" />
+										<RefreshCw class="h-3.5 w-3.5 text-accent-text" />
 									{/if}
 									Run Refresh
 								</CarbonButton>
@@ -1584,7 +1584,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 										onclick={() => addModToPack(item, 'both')}
 										title="Add for both"
 									>
-										<Plus class="mr-1 h-3.5 w-3.5" />
+										<Plus class="h-3.5 w-3.5" />
 										Add (Both)
 									</CarbonButton>
 								{/snippet}
@@ -1641,10 +1641,10 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 						disabled={addingUrlMod}
 					>
 						{#if addingUrlMod}
-							<Loader2 class="mr-2 h-4 w-4 animate-spin" />
+							<Loader2 class="h-4 w-4 animate-spin" />
 							Fetching & Hashing...
 						{:else}
-							<Plus class="mr-1.5 h-4 w-4" />
+							<Plus class="h-4 w-4" />
 							Add Mod from URL
 						{/if}
 					</CarbonButton>
@@ -1716,7 +1716,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 				class="rounded-none"
 			>
 				{#if savingFile}
-					<Loader2 class="mr-2 h-4 w-4 animate-spin" />
+					<Loader2 class="h-4 w-4 animate-spin" />
 					Saving...
 				{:else}
 					Save File

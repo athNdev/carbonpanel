@@ -137,14 +137,7 @@ one at https://mozilla.org/MPL/2.0/.
 				clients must reach it directly, such as Bedrock UDP.
 			</p>
 		</div>
-		<CarbonButton
-			type="button"
-			kind="tertiary"
-			size="sm"
-			onclick={addPort}
-			{disabled}
-			class="h-8 gap-1"
-		>
+		<CarbonButton type="button" kind="tertiary" size="sm" onclick={addPort} {disabled} class="h-8">
 			<Plus class="h-3 w-3" />
 			Add Port
 		</CarbonButton>
