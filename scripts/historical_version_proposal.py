@@ -51,6 +51,10 @@ EXPECTED_REMOVED_DISPLAYS = {
     "v3.0.0-beta.3": "3.0.0-beta.3",
 }
 RETIRED_TAG_NAMES = frozenset(EXPECTED_REMOVED)
+# These historical refs are inherited or retired from the public repository.
+# Their canonical identities are recorded in the proposal and provenance
+# catalog, so a clean public checkout may legitimately lack the live refs.
+RECORDED_HISTORICAL_TAGS = frozenset(EXPECTED_REMOVED) | {"v1.0.0"}
 CATALOG_KIND_TO_OBJECT_KIND = {
     "annotated": "tag",
     "lightweight": "commit",
@@ -148,6 +152,87 @@ def _tag_state_uncached(root, name, base):
         "peeled_commit": peeled,
         "ancestor_of_base": ancestor,
         "commit_date": date,
+    }
+
+
+def _recorded_historical_identity(name, proposal, catalog):
+    """Return the checked-in identity for a retired/inherited historical tag."""
+    if name not in RECORDED_HISTORICAL_TAGS:
+        return None
+    record = _catalog_by_name(catalog).get(name) or {}
+    if name == "v1.0.0":
+        identity = next(
+            (item for item in proposal.get("forbidden_public_identities", [])
+             if item.get("kind") == "tag" and item.get("name") == name),
+            None,
+        )
+        if identity is None:
+            return None
+        object_kind = CATALOG_KIND_TO_OBJECT_KIND.get(record.get("kind"))
+        if object_kind is None:
+            return None
+        recorded = {
+            "object": identity.get("expected_object"),
+            "kind": object_kind,
+            "peeled_commit": identity.get("expected_peeled_commit"),
+            "ancestor_of_base": identity.get("ancestor_of_base"),
+        }
+    else:
+        entry = next(
+            (item for item in proposal.get("removed_public_entries", [])
+             if item.get("tag") == name),
+            None,
+        )
+        if entry is None:
+            return None
+        identity = entry.get("identity") or {}
+        recorded = {
+            "object": identity.get("object"),
+            "kind": identity.get("object_kind"),
+            "peeled_commit": identity.get("peeled_commit"),
+            "ancestor_of_base": identity.get("ancestor_of_base"),
+        }
+    if not all(recorded.get(field) not in (None, "")
+               for field in ("object", "kind", "peeled_commit")):
+        return None
+    if record.get("date"):
+        recorded["commit_date"] = record["date"]
+    return recorded
+
+
+_RECORDED_TAG_NOTES = set()
+
+
+def resolved_tag_state(root, name, base, proposal=None, catalog=None):
+    """Resolve a live tag, falling back to its recorded canonical identity.
+
+    The fallback is limited to the retired/inherited historical tags whose
+    canonical identities are checked into the proposal and provenance catalog.
+    A tag that exists is always validated against its live object; absence of a
+    current source tag or an unexpected alias still fails closed.
+    """
+    state = tag_state(root, name, base)
+    if state.get("exists") or name not in RECORDED_HISTORICAL_TAGS:
+        return state
+    proposal = proposal if proposal is not None else load(root)
+    catalog = (catalog if catalog is not None
+               else json.loads(_read(root, CATALOG_PATH)))
+    recorded = _recorded_historical_identity(name, proposal, catalog)
+    if recorded is None:
+        return state
+    note = (f"historical-version-proposal: tag {name} not present in this "
+            f"repository; using recorded canonical identity "
+            f"{recorded['object']}")
+    note_key = (str(Path(root).resolve()), name, base)
+    if note_key not in _RECORDED_TAG_NOTES:
+        _RECORDED_TAG_NOTES.add(note_key)
+        print(note, file=sys.stderr)
+    return {
+        "name": name,
+        "exists": True,
+        **recorded,
+        "recorded": True,
+        "note": note,
     }
 
 
@@ -277,11 +362,14 @@ def validate(proposal, root=ROOT, tags=None, catalog=None, contract=None,
         if origin_main.returncode == 0 and origin_main.stdout.strip():
             _check(_is_ancestor(root, base, origin_main.stdout.strip()),
                    "ancestry base must be on origin/main", errors)
-    tags = tags if tags is not None else {name: tag_state(root, name, base) for name in (
-        "v1.0.40", "v3.0.0-alpha.1", "carbonpanel-v2.0.0",
-        "carbonpanel-v2.0.1", "carbonpanel-v2.1.0", "v2.2.0",
-        "carbonpanel-v2.2.0", *EXPECTED_REMOVED, *FORBIDDEN_TAGS)}
     catalog = catalog if catalog is not None else json.loads(_read(root, CATALOG_PATH))
+    tags = tags if tags is not None else {
+        name: resolved_tag_state(root, name, base, proposal, catalog)
+        for name in (
+            "v1.0.40", "v3.0.0-alpha.1", "carbonpanel-v2.0.0",
+            "carbonpanel-v2.0.1", "carbonpanel-v2.1.0", "v2.2.0",
+            "carbonpanel-v2.2.0", *EXPECTED_REMOVED, *FORBIDDEN_TAGS)
+    }
     contract = contract if contract is not None else json.loads(_read(root, CONTRACT_PATH))
     index = index if index is not None else json.loads(_read(root, INDEX_PATH))
     ct_manifest = (ct_manifest if ct_manifest is not None
@@ -557,7 +645,7 @@ def audit(root=ROOT):
                  "v2.2.0", "carbonpanel-v2.2.0",
                  "v1.0.38", "v3.0.0-beta.4", "v2.0.15", "v3.0.0-beta.3",
                  *FORBIDDEN_TAGS):
-        tags[name] = tag_state(root, name, base)
+        tags[name] = resolved_tag_state(root, name, base, proposal, catalog)
 
     published_timeline = {}
     for relative in PUBLIC_TIMELINE_FILES:

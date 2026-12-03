@@ -39,7 +39,10 @@ provenance catalog with their original repositories and references. The
 canonical remote identity (object, peeled commit, ancestry and catalog
 classification/provenance) of each entry is recorded in the JSON and validated;
 duplicate displays, duplicate tags and any fifth removed entry are rejected. A
-clean checkout resolves each ref to that canonical identity.
+clean checkout resolves each ref to that canonical identity. If a retired or
+inherited ref is absent from a clean public clone, validation uses the recorded
+canonical identity and prints an explicit `tag not present in this repository`
+note; a live ref always wins, and current source tags never fall back.
 
 | Removed display | Tag | Evidence | Retained attribution |
 | --- | --- | --- | --- |

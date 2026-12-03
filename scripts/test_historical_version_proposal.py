@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 from scripts import historical_version_proposal as proposal_tool
 
@@ -30,14 +31,20 @@ def proposal_base():
 
 
 def all_tags(base=None):
+    # Live refs win. Retired/inherited historical refs absent from a clean
+    # public clone fall back to their recorded canonical identities, with a
+    # loud note from resolved_tag_state. Current source tags never fall back.
     base = base or proposal_base()
+    proposal = proposal_tool.load(ROOT)
+    catalog = load_json("docs/release-history.json")
     names = ("v1.0.40", "v3.0.0-alpha.1", "carbonpanel-v2.0.0",
              "carbonpanel-v2.0.1", "carbonpanel-v2.1.0",
              "v2.2.0", "carbonpanel-v2.2.0",
              "v1.0.38", "v3.0.0-beta.4", "v2.0.15", "v3.0.0-beta.3",
              "v1.0.0", "carbonpanel-v1.0.0", "v2.0.0-preview.1",
              "carbonpanel-v2.0.0-preview.1")
-    return {name: proposal_tool.tag_state(ROOT, name, base) for name in names}
+    return {name: proposal_tool.resolved_tag_state(
+        ROOT, name, base, proposal, catalog) for name in names}
 
 
 class HistoricalVersionReplacementTests(unittest.TestCase):
@@ -115,6 +122,33 @@ class HistoricalVersionReplacementTests(unittest.TestCase):
         self.assertNotEqual(state["peeled_commit"], STABLE_COMMIT)
         self.assertFalse(state["ancestor_of_base"])
         self.assertEqual(self.validate(), [])
+
+    def test_recorded_identity_fallback_is_absent_only(self):
+        absent = {"name": "v2.0.15", "exists": False}
+        with mock.patch.object(proposal_tool, "tag_state", return_value=absent):
+            state = proposal_tool.resolved_tag_state(
+                ROOT, "v2.0.15", self.base, self.proposal, self.catalog)
+        self.assertTrue(state["exists"])
+        self.assertTrue(state["recorded"])
+        self.assertEqual(state["object"],
+                         self.removed("v2.0.15")["identity"]["object"])
+        self.assertIn("not present in this repository", state["note"])
+
+        absent_source = {"name": "v2.2.0", "exists": False}
+        with mock.patch.object(proposal_tool, "tag_state",
+                               return_value=absent_source):
+            state = proposal_tool.resolved_tag_state(
+                ROOT, "v2.2.0", self.base, self.proposal, self.catalog)
+        self.assertFalse(state["exists"])
+        self.assertNotIn("recorded", state)
+
+        live = {"name": "v2.0.15", "exists": True, "object": "a" * 40,
+                "kind": "commit", "peeled_commit": "a" * 40,
+                "ancestor_of_base": True}
+        with mock.patch.object(proposal_tool, "tag_state", return_value=live):
+            state = proposal_tool.resolved_tag_state(
+                ROOT, "v2.0.15", self.base, self.proposal, self.catalog)
+        self.assertEqual(state, live)
 
     def test_new_alias_tag_is_rejected(self):
         tags = copy.deepcopy(self.tags)
