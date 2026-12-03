@@ -11,19 +11,44 @@ import type { Server } from '$lib/proto/carbonpanel/v1/common_pb';
 import { ServerStatus } from '$lib/proto/carbonpanel/v1/common_pb';
 import { rpcClient, silentCallOptions } from '$lib/api/rpc-client';
 import { create } from '@bufbuild/protobuf';
+import { Code, ConnectError } from '@connectrpc/connect';
 import { ListServersRequestSchema } from '$lib/proto/carbonpanel/v1/server_pb';
 
 import { createServerActions } from '$lib/features/servers/actions';
 import { createServerInventory } from '$lib/features/servers/inventory.svelte';
 
-export const serverInventory = createServerInventory({
-	async list(fullStats, silent) {
-		const response = await rpcClient.server.listServers(
-			create(ListServersRequestSchema, { fullStats }),
-			silent ? silentCallOptions : undefined
-		);
+// The server bounds its live Docker status refresh at 5s. Leave room for a
+// slow transport, but never let a request that never settles hold the fleet
+// view on its skeletons indefinitely.
+export const LIST_SERVERS_TIMEOUT_MS = 15_000;
+
+async function listServers(fullStats: boolean, silent: boolean) {
+	const controller = new AbortController();
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const deadline = new Promise<never>((_, reject) => {
+		timer = setTimeout(() => {
+			controller.abort();
+			reject(
+				new ConnectError('ListServers did not settle before the deadline.', Code.DeadlineExceeded)
+			);
+		}, LIST_SERVERS_TIMEOUT_MS);
+	});
+	try {
+		const response = await Promise.race([
+			rpcClient.server.listServers(create(ListServersRequestSchema, { fullStats }), {
+				...(silent ? silentCallOptions : {}),
+				signal: controller.signal
+			}),
+			deadline
+		]);
 		return response.servers;
-	},
+	} finally {
+		if (timer !== undefined) clearTimeout(timer);
+	}
+}
+
+export const serverInventory = createServerInventory({
+	list: listServers,
 	async detail(id, silent) {
 		const response = await rpcClient.server.getServer(
 			{ id },
