@@ -370,7 +370,9 @@ function drawLayer(
 ): void {
 	if (geometry.side) {
 		const quad = faceQuad(geometry, 'side');
-		drawFace(context, source, faces.left, quad, mirror);
+		// Mirroring a right limb onto the left swaps its outer face: the
+		// character's right side texture becomes the new left side.
+		drawFace(context, source, mirror ? faces.right : faces.left, quad, mirror);
 		if (shade) shadeQuad(context, quad, 'rgba(0, 0, 0, 0.14)');
 	}
 	if (geometry.top) {

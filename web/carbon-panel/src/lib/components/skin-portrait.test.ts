@@ -213,6 +213,14 @@ test('legacy renderer mirrors the left limbs and draws no body overlays', () => 
 
 	assert.ok(drawn.includes('44,20,4,12'), 'the right arm supplies the mirrored left arm');
 	assert.ok(drawn.includes('4,20,4,12'), 'the right leg supplies the mirrored left leg');
+	assert.ok(
+		drawn.includes('40,20,4,12'),
+		'the mirrored left arm shows the right arm outer side, not the inner side'
+	);
+	assert.ok(
+		drawn.includes('0,20,4,12'),
+		'the mirrored left leg shows the right leg outer side, not the inner side'
+	);
 	assert.ok(!drawn.includes('20,36,8,12'), 'legacy skins have no jacket overlay');
 	assert.ok(!drawn.includes('44,36,4,12'), 'legacy skins have no sleeve overlay');
 	assert.ok(
