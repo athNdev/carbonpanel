@@ -277,6 +277,16 @@ test('player detail renders a static full-body canvas while list rows stay face-
 	assert.match(avatar, /aria-label="\{name\} full-body skin preview"/, 'the canvas is named');
 	assert.match(
 		avatar,
+		/aria-hidden=\{!fullRendered\}/,
+		'a canvas that has not drawn is withheld from assistive technology'
+	);
+	assert.match(
+		avatar,
+		/image\.onerror = \(\) => \{/,
+		'a corrupt texture takes the decode-error path instead of staying blank'
+	);
+	assert.match(
+		avatar,
 		/max-w-none/,
 		'the portrait keeps its intrinsic ratio instead of the global canvas width cap'
 	);

@@ -199,6 +199,19 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 				fullRendered = false;
 			}
 		};
+		image.onerror = () => {
+			if (cancelled || mine !== generation) return;
+			// A corrupt blob or corrupt PNG never reaches onload. Drop the
+			// undecodable texture and collapse to the compact face instead of
+			// leaving a reserved stage with a blank canvas.
+			fullRendered = false;
+			fullUnavailable = true;
+			if (currentFullUrl) {
+				URL.revokeObjectURL(currentFullUrl);
+				currentFullUrl = null;
+			}
+			fullUrl = null;
+		};
 		image.src = src;
 		return () => {
 			cancelled = true;
@@ -226,9 +239,11 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			loading = true;
 			void loadFace(key, ref, scope, mine);
 			if (showFullSkin) void loadFullSkin(key, ref, scope, mine);
-		} else if (key && ref) {
+		} else if (key && (ref || skinAvailable === false)) {
 			// The server reported no resolvable skin: show unavailable instead
 			// of sending a request that can only come back as a placeholder.
+			// This also covers an identity known to have no skin reference at
+			// all, which must not stay stuck in the loading presentation.
 			failed = true;
 		}
 		return () => {
@@ -317,6 +332,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 					style="image-rendering: pixelated"
 					role="img"
 					aria-label="{name} full-body skin preview"
+					aria-hidden={!fullRendered}
 					data-skin-preview="full"
 					data-skin-rendered={fullRendered ? 'true' : 'false'}
 				>

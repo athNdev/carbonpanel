@@ -82,9 +82,10 @@ function stubSkinClient() {
 
 /**
  * Give the avatar's decoded texture a real size without depending on the
- * browser's blob decoder. `null` leaves the image permanently unloaded.
+ * browser's blob decoder. `null` leaves the image permanently unloaded;
+ * `decodeFailure` fires the error path a corrupt blob would.
  */
-function stubDecodedImage(size: { width: number; height: number } | null) {
+function stubDecodedImage(size: { width: number; height: number } | null, decodeFailure = false) {
 	class FakeImage {
 		onload: (() => void) | null = null;
 		onerror: (() => void) | null = null;
@@ -95,6 +96,10 @@ function stubDecodedImage(size: { width: number; height: number } | null) {
 		currentSrc = '';
 		set src(value: string) {
 			this.currentSrc = value;
+			if (decodeFailure) {
+				queueMicrotask(() => this.onerror?.());
+				return;
+			}
 			if (!size) return;
 			this.naturalWidth = size.width;
 			this.naturalHeight = size.height;
@@ -118,7 +123,7 @@ const flush = async (ms = 80) => {
 
 async function mountAvatar(
 	showFullSkin: boolean,
-	options: { refreshable?: boolean; skinAvailable?: boolean } = {}
+	options: { refreshable?: boolean; skinAvailable?: boolean; skinRef?: string } = {}
 ) {
 	const client = stubSkinClient();
 	const target = document.createElement('div');
@@ -128,7 +133,7 @@ async function mountAvatar(
 		props: {
 			identityKey: 'player-1',
 			name: 'Steve',
-			skinRef: 'skin-ref',
+			skinRef: options.skinRef ?? 'skin-ref',
 			serverId: 'srv-1',
 			size: 'md',
 			showFullSkin,
@@ -176,6 +181,16 @@ test('a drawn full body replaces the face with one unframed portrait', async () 
 			null,
 			'the duplicate square face is removed once the full body draws'
 		);
+		assert.equal(
+			ui.target.querySelectorAll('[role="img"][aria-label="Steve full-body skin preview"]').length,
+			1,
+			'the drawn portrait is the single accessible full-body image'
+		);
+		assert.notEqual(
+			canvas.getAttribute('aria-hidden'),
+			'true',
+			'the drawn portrait is exposed to assistive technology'
+		);
 		assert.ok(
 			ui.requests.some((request) => request.kind === 'face'),
 			'the face is still fetched as the fallback'
@@ -202,6 +217,62 @@ test('the face occupies the reserved portrait stage while the texture decodes', 
 		const canvas = ui.target.querySelector<HTMLCanvasElement>('[data-skin-preview="full"]');
 		assert.ok(canvas, 'the canvas exists while the image loads');
 		assert.equal(canvas.getAttribute('data-skin-rendered'), 'false');
+		assert.equal(
+			canvas.getAttribute('aria-hidden'),
+			'true',
+			'a pending canvas is not announced as a second blank image'
+		);
+	} finally {
+		ui.unmount();
+	}
+});
+
+test('a texture that fails to decode collapses to the compact face', async () => {
+	stubDecodedImage({ width: 64, height: 64 }, true);
+	const ui = await mountAvatar(true);
+	try {
+		assert.equal(
+			ui.target.querySelector('[data-skin-preview="full"]'),
+			null,
+			'a decode failure removes the canvas instead of leaving a blank reserved stage'
+		);
+		assert.equal(
+			ui.target.querySelector('[data-skin-stage]')?.getAttribute('data-skin-stage'),
+			'face',
+			'the decode failure collapses to the compact face'
+		);
+		assert.ok(
+			ui.target.querySelector('img[alt="Steve skin (face)"]'),
+			'the face fallback remains visible'
+		);
+		assert.equal(
+			ui.target.querySelectorAll('[role="img"]').length,
+			0,
+			'no blank full-body image is announced after the decode failure'
+		);
+		assert.ok(
+			ui.requests.some((request) => request.kind === 'skin'),
+			'the corrupt texture was actually fetched and decoded'
+		);
+	} finally {
+		ui.unmount();
+	}
+});
+
+test('a known-unavailable identity with no skin reference reports unavailable, not loading', async () => {
+	const ui = await mountAvatar(true, { skinAvailable: false, skinRef: '' });
+	try {
+		assert.equal(ui.requests.length, 0, 'no request is sent for a known-unavailable identity');
+		assert.equal(
+			ui.target.querySelector('[data-skin-stage]')?.getAttribute('data-skin-stage'),
+			'face',
+			'the stage stays compact without a reserved empty box'
+		);
+		assert.equal(
+			ui.target.querySelector('[data-skin-state]')?.getAttribute('data-skin-state'),
+			'unavailable',
+			'a known-unavailable identity is not reported as still loading'
+		);
 	} finally {
 		ui.unmount();
 	}
