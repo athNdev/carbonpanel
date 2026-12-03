@@ -648,7 +648,9 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 					onplatformchange={(id) => void store.setPlatform(id as ModsCatalogPlatform)}
 					bind:query={store.query}
 					{searching}
-					placeholder="Search {store.platform === 'modrinth' ? 'Modrinth' : 'CurseForge'} mods..."
+					placeholder="Search {store.platform === 'modrinth'
+						? 'Modrinth'
+						: 'CurseForge'} {contentDirectory}..."
 					onsubmit={searchMods}
 				/>
 

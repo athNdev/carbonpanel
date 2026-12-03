@@ -146,6 +146,12 @@ function dialogDescription(): string {
 	return document.querySelector('[data-slot="dialog-description"]')?.textContent ?? '';
 }
 
+function searchPlaceholder(): string {
+	const input = document.querySelector('input[type="search"]');
+	assert.ok(input, 'the browser must render its search input');
+	return input.getAttribute('placeholder') ?? '';
+}
+
 function bodyText(): string {
 	return document.body.textContent ?? '';
 }
@@ -171,6 +177,8 @@ test('a Folia install target is titled as Plugins and installs to plugins/', asy
 		await flush();
 		assert.equal(dialogTitle().textContent?.trim(), 'Browse & Install Online Plugins');
 		assert.match(dialogDescription(), /Installs to plugins\//);
+		assert.equal(searchPlaceholder(), 'Search Modrinth plugins...');
+		assert.doesNotMatch(searchPlaceholder(), /mods/);
 		assert.doesNotMatch(dialogTitle().textContent ?? '', /Mods/);
 		assert.equal(dialogTitle().getAttribute('role'), 'heading');
 		assert.equal(dialogTitle().getAttribute('aria-level'), '2');
@@ -202,6 +210,7 @@ test('a NeoForge install target keeps mod wording and the mods/ destination', as
 		await flush();
 		assert.equal(dialogTitle().textContent?.trim(), 'Browse & Install Online Mods');
 		assert.match(dialogDescription(), /Installs to mods\//);
+		assert.equal(searchPlaceholder(), 'Search Modrinth mods...');
 	} finally {
 		ui.unmount();
 	}
