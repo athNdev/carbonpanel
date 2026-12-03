@@ -15,6 +15,7 @@ SPDX-License-Identifier: MPL-2.0
 		readServerRows,
 		runningWorld,
 		runningWorldMapKey,
+		runningWorldMapRef,
 		type RunningWorld
 	} from '$lib/features/world-library/running-worlds';
 	import { worldLibraryInventory } from '$lib/stores/world-library';
@@ -32,7 +33,6 @@ SPDX-License-Identifier: MPL-2.0
 		CarbonTag
 	} from '$lib/components/carbon';
 	import WorldViewWorkspace from '$lib/components/worldview/WorldViewWorkspace.svelte';
-	import { decodeWorldKey } from '$lib/features/worldview/world-ref';
 	import {
 		BookOpen,
 		ChevronDown,
@@ -174,7 +174,7 @@ SPDX-License-Identifier: MPL-2.0
 	const pageUrl = $derived(page.shallow?.url ?? page.url);
 	let mapKey = $derived(pageUrl.searchParams.get('map'));
 	let mapRequested = $derived(mapKey !== null);
-	let mapRef = $derived(decodeWorldKey(mapKey ?? undefined));
+	let mapRef = $derived(runningWorldMapRef(mapKey ?? undefined));
 	let mapServerName = $derived(
 		mapRef?.serverId
 			? runningServers.find((server) => server.id === mapRef?.serverId)?.name ||
@@ -184,8 +184,8 @@ SPDX-License-Identifier: MPL-2.0
 	let mapTitle = 'World View';
 	let mapDescription = $derived(
 		mapRef
-			? `${mapServerName} · ${mapRef.levelName || 'unknown level'}. Viewing is read-only and does not change the server.`
-			: 'The map link does not identify a world.'
+			? `${mapServerName} · ${mapRef.levelName}. Map viewing is read-only; server commands remain available only with their own permissions.`
+			: 'The map link does not identify a running server world.'
 	);
 	let mapTrigger = $state<HTMLButtonElement | null>(null);
 
@@ -271,7 +271,7 @@ SPDX-License-Identifier: MPL-2.0
 		// The map lives in the current route's query string, which resolve()
 		// cannot express without dropping the other filters and camera state.
 		// eslint-disable-next-line svelte/no-navigation-without-resolve
-		void goto(url, { reset: false });
+		void goto(url, { reset: false }).catch(() => undefined);
 	}
 
 	function closeWorldMap() {
@@ -281,7 +281,7 @@ SPDX-License-Identifier: MPL-2.0
 		for (const key of ['map', 'dimension', 'x', 'z', 'layer']) url.searchParams.delete(key);
 		// Closing only removes the map query keys from the current route.
 		// eslint-disable-next-line svelte/no-navigation-without-resolve
-		void goto(url, { replaceState: true, reset: false });
+		void goto(url, { replaceState: true, reset: false }).catch(() => undefined);
 	}
 
 	function editionOf(server: Server) {

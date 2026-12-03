@@ -92,6 +92,33 @@ test('library map is a same-route modal for the exact running server world', () 
 	);
 });
 
+test('library map rejects wrong-kind and empty world references before rendering', () => {
+	// The route trusts runningWorldMapRef, which is covered directly in
+	// running-worlds.test.ts for LIBRARY_BINDING and empty server/level keys.
+	assert.match(list, /runningWorldMapRef\(mapKey \?\? undefined\)/);
+	assert.doesNotMatch(list, /decodeWorldKey\(mapKey/);
+	assert.match(list, /The map link does not identify a running server world\./);
+	assert.match(list, /Invalid World View link/);
+	assert.doesNotMatch(list, /'unknown level'/);
+});
+
+test('library map views are read-only without implying server commands are unavailable', () => {
+	assert.match(
+		list,
+		/Map viewing is read-only; server commands remain available only with their own permissions\./
+	);
+	assert.doesNotMatch(list, /Viewing is read-only and does not change the server/);
+});
+
+test('library query-string navigations handle aborted navigation rejections', () => {
+	assert.equal(
+		(list.match(/void goto\(url, \{[^}]*\}\)\.catch\(\(\) => undefined\);/g) ?? []).length,
+		2,
+		'both map query navigations must catch aborted goto() rejections'
+	);
+	assert.doesNotMatch(list, /void goto\(url, \{[^}]*\}\);/);
+});
+
 test('live worlds stay secondary to saved revisions and distinguish pending reads', () => {
 	const revisions = list.indexOf('id="saved-revisions-heading"');
 	const live = list.indexOf('id="running-worlds-heading"');

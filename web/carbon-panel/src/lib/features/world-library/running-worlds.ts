@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: MPL-2.0
 import { create } from '@bufbuild/protobuf';
 import type { ListBindingsResponse } from '../../proto/carbonpanel/v1/world_pb';
-import { WorldRefSchema, WorldRef_Kind } from '../../proto/carbonpanel/v1/worldview_pb';
-import { encodeWorldKey } from '../worldview/world-ref';
+import {
+	WorldRefSchema,
+	WorldRef_Kind,
+	type WorldRef
+} from '../../proto/carbonpanel/v1/worldview_pb';
+import { decodeWorldKey, encodeWorldKey } from '../worldview/world-ref';
 
 export type RunningWorld = {
 	level: string;
@@ -24,6 +28,20 @@ export function runningWorldMapKey(serverId: string, levelName: string): string 
 			levelName
 		})
 	);
+}
+
+/**
+ * The library map dialog only opens a live server-local level. A deep link that
+ * decodes to another WorldRef kind, or that carries an empty server/level, is a
+ * wrong target for this route: return null so the page shows an honest invalid
+ * link instead of a plausible "unknown server/world" view.
+ */
+export function runningWorldMapRef(key: string | undefined): WorldRef | null {
+	const ref = decodeWorldKey(key);
+	if (!ref) return null;
+	if (ref.kind !== WorldRef_Kind.SERVER_LOCAL) return null;
+	if (!ref.serverId || !ref.levelName) return null;
+	return ref;
 }
 
 export function runningWorld(serverId: string, response: ListBindingsResponse): RunningWorld {
