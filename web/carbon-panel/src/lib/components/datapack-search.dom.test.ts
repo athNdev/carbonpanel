@@ -164,3 +164,64 @@ test('a true empty datapack success keeps the normal empty copy', async () => {
 		search.destroy();
 	}
 });
+
+test('a total datapack outage after an empty success drops the empty copy', async () => {
+	let searches = 0;
+	stubSearch(async () => {
+		searches += 1;
+		if (searches === 1) return { datapacks: [], warnings: [] };
+		throw new ConnectError(
+			'provider search unavailable: no datapack provider responded (modrinth: network error)',
+			Code.Unavailable
+		);
+	});
+
+	const search = mountSearch();
+	try {
+		clickSearch();
+		await flush();
+		assert.ok(
+			(document.body.textContent ?? '').includes('No datapacks found.'),
+			'the empty success shows the normal empty copy first'
+		);
+
+		clickSearch();
+		await flush();
+		const text = document.body.textContent ?? '';
+		assert.ok(text.includes('provider search unavailable'), 'the outage message is visible');
+		assert.ok(!text.includes('No datapacks found'), 'the stale empty catalog copy is cleared');
+	} finally {
+		search.destroy();
+	}
+});
+
+test('a total datapack outage after a non-empty success drops stale results', async () => {
+	let searches = 0;
+	stubSearch(async () => {
+		searches += 1;
+		if (searches === 1) return { datapacks: [datapack('stale-datapack')], warnings: [] };
+		throw new ConnectError(
+			'provider search unavailable: no datapack provider responded (modrinth: network error)',
+			Code.Unavailable
+		);
+	});
+
+	const search = mountSearch();
+	try {
+		clickSearch();
+		await flush();
+		assert.ok(
+			(document.body.textContent ?? '').includes('stale-datapack'),
+			'the earlier results are visible first'
+		);
+
+		clickSearch();
+		await flush();
+		const text = document.body.textContent ?? '';
+		assert.ok(text.includes('provider search unavailable'), 'the outage message is visible');
+		assert.ok(!text.includes('stale-datapack'), 'stale results are not left under the outage');
+		assert.ok(!text.includes('No datapacks found'), 'an outage is not an empty catalog');
+	} finally {
+		search.destroy();
+	}
+});

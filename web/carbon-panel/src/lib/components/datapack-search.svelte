@@ -56,6 +56,10 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		searching = true;
 		error = '';
 		warnings = [];
+		// Clear the previous catalog state up front: a later total outage must
+		// show only the retryable error, never the old empty copy or stale rows.
+		results = [];
+		searched = false;
 		const seq = searchSequence.next();
 		try {
 			const res = await rpcClient.datapack.searchDatapacks({
