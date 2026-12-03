@@ -473,10 +473,187 @@ class PagesBaselineTests(unittest.TestCase):
         baseline, reason = gate.pages_deployment_identity(deployments, statuses, jobs.get)
         self.assertIsNone(baseline)
         self.assertIn("unverified final Pages step", reason)
+        # A job with zero recognized Pages deploy steps never deployed: it is a
+        # benign no-op, so the scan continues to the older real success.
         latest["steps"] = []
         baseline, reason = gate.pages_deployment_identity(deployments, statuses, jobs.get)
+        self.assertEqual(reason, "")
+        self.assertEqual(baseline["deployment_id"], self.DEPLOYMENT)
+        self.assertEqual(baseline["run_id"], self.RUN)
+
+    def deployment_records(self, specs):
+        """Build deployment/status/job records from (created, id, sha, state, steps)."""
+        deployments, statuses, jobs = [], {}, {}
+        for created_at, identifier, sha, state, steps in specs:
+            job_id, run_id = int(identifier) + 1, int(identifier) + 2
+            deployments.append({"id": identifier, "environment": "github-pages",
+                                "sha": sha, "created_at": created_at})
+            statuses[identifier] = [{"state": state, "target_url":
+                "https://github.com/athNdev/carbonpanel/actions/runs/"
+                f"{run_id}/job/{job_id}"}]
+            jobs[str(job_id)] = {"id": job_id, "run_id": run_id,
+                                 "head_sha": sha, "steps": steps}
+        return deployments, statuses, jobs
+
+    def test_non_deploying_records_fall_back_to_older_exact_success(self):
+        # Mirrors run 46332978610: the newest record failed before any Pages
+        # deploy step, followed by skipped-only records, then a real deploy.
+        deployments, statuses, jobs = self.deployment_records([
+            ("2026-11-29T12:00:00Z", "8154395647", "1" * 40, "failure", []),
+            ("2026-11-29T11:00:00Z", "8151123456", "1" * 40, "success", [
+                {"number": 1, "name": "Deploy the exact prior docs bytes",
+                 "conclusion": "skipped"},
+                {"number": 2, "name": "Deploy the final canonical artifact",
+                 "conclusion": "skipped"},
+            ]),
+            ("2026-11-28T22:15:00Z", "8148964970", self.SHA, "success", [
+                {"number": 1, "name": "Deploy the final canonical artifact",
+                 "conclusion": "success"},
+            ]),
+        ])
+        identity, reason = gate.pages_deployment_identity(
+            deployments, statuses, jobs.get)
+        self.assertEqual(reason, "")
+        self.assertEqual((identity["deployment_id"], identity["run_id"],
+                          identity["sha"]),
+                         ("8148964970", "8148964972", self.SHA))
+        artifacts = [{"id": "601234567", "name": "github-pages", "expired": False}]
+        baseline, reason = gate.pages_baseline_artifact(identity, artifacts)
+        self.assertEqual(reason, "")
+        self.assertEqual((baseline["deployment_id"], baseline["artifact_id"],
+                          baseline["artifact_verified"]),
+                         ("8148964970", "601234567", True))
+
+    def test_attempted_failed_deploy_step_stops_the_scan(self):
+        failed = {"id": 8154395647, "environment": "github-pages",
+                  "sha": "5" * 40, "created_at": "2026-11-29T12:00:00Z"}
+        older = {"id": 8148964970, "environment": "github-pages",
+                 "sha": self.SHA, "created_at": "2026-11-28T22:00:00Z"}
+        reads = []
+
+        def api(url):
+            reads.append(url)
+            if "/deployments?" in url:
+                return json.dumps([failed, older])
+            if url.endswith("/statuses?per_page=10"):
+                identifier = url.rsplit("/deployments/", 1)[1].split("/", 1)[0]
+                if identifier == str(failed["id"]):
+                    return json.dumps([{"state": "success", "target_url":
+                        "https://github.com/athNdev/carbonpanel/actions/runs/"
+                        "200/job/141566993219"}])
+                return json.dumps([{"state": "success", "target_url":
+                    "https://github.com/athNdev/carbonpanel/actions/runs/"
+                    "100/job/1001"}])
+            if "/actions/jobs/" in url:
+                job_id = url.rsplit("/actions/jobs/", 1)[1]
+                if job_id == "141566993219":
+                    return json.dumps({"id": 141566993219, "run_id": 200,
+                                       "head_sha": "5" * 40, "steps": [
+                        {"number": 1, "name": "Deploy the final canonical artifact",
+                         "conclusion": "failure"}]})
+                return json.dumps({"id": 1001, "run_id": 100, "head_sha": self.SHA,
+                                   "steps": [
+                    {"number": 1, "name": "Deploy the final canonical artifact",
+                     "conclusion": "success"}]})
+            raise AssertionError(f"unexpected API read: {url}")
+
+        with patch.object(gate, "github_api", return_value=(
+                api, "https://api.github.com/repos/athNdev/carbonpanel")):
+            baseline, reason = gate.pages_baseline("athNdev/carbonpanel")
         self.assertIsNone(baseline)
-        self.assertIn("no recognized Pages deploy steps", reason)
+        self.assertIn("unverified final Pages step", reason)
+        deployment_reads = [url for url in reads if "/deployments?" in url]
+        self.assertEqual(len(deployment_reads), 1)
+        self.assertIn("page=1", deployment_reads[0])
+        self.assertFalse(any("/artifacts" in url for url in reads))
+
+    def test_pagination_reads_older_page_after_no_op_records(self):
+        page_one = [{"id": 8100000000 + index, "environment": "github-pages",
+                     "sha": "3" * 40,
+                     "created_at": f"2026-11-29T10:{index:02d}:00Z"}
+                    for index in range(20)]
+        success = {"id": 8148964970, "environment": "github-pages",
+                   "sha": self.SHA, "created_at": "2026-11-28T22:15:00Z"}
+        statuses, jobs = {}, {}
+        for record in page_one + [success]:
+            identifier = str(record["id"])
+            job_id, run_id = record["id"] + 1, record["id"] + 2
+            statuses[identifier] = [{"state": "success", "target_url":
+                "https://github.com/athNdev/carbonpanel/actions/runs/"
+                f"{run_id}/job/{job_id}"}]
+            jobs[str(job_id)] = {"id": job_id, "run_id": run_id,
+                                 "head_sha": record["sha"], "steps": []}
+        jobs[str(success["id"] + 1)]["steps"] = [
+            {"number": 1, "name": "Deploy the final canonical artifact",
+             "conclusion": "success"}]
+        reads = []
+
+        def api(url):
+            reads.append(url)
+            if "/deployments?" in url:
+                page = int(url.split("&page=")[1])
+                return json.dumps(page_one if page == 1 else
+                                  ([success] if page == 2 else []))
+            if url.endswith("/statuses?per_page=10"):
+                identifier = url.rsplit("/deployments/", 1)[1].split("/", 1)[0]
+                return json.dumps(statuses[identifier])
+            if "/actions/jobs/" in url:
+                return json.dumps(jobs[url.rsplit("/actions/jobs/", 1)[1]])
+            if "/artifacts" in url:
+                return json.dumps({"artifacts": [
+                    {"id": "601234567", "name": "github-pages",
+                     "expired": False}]})
+            raise AssertionError(f"unexpected API read: {url}")
+
+        with patch.object(gate, "github_api", return_value=(
+                api, "https://api.github.com/repos/athNdev/carbonpanel")):
+            baseline, reason = gate.pages_baseline("athNdev/carbonpanel")
+        self.assertEqual(reason, "")
+        self.assertEqual((baseline["deployment_id"], baseline["run_id"],
+                          baseline["artifact_id"], baseline["artifact_verified"]),
+                         ("8148964970", "8148964972", "601234567", True))
+        # Page 1 statuses were read, and the scan advanced to page 2.
+        self.assertTrue(any("/deployments/8100000000/statuses" in url
+                            for url in reads))
+        self.assertTrue(any("page=2" in url for url in reads))
+
+    def test_bounded_scan_exhausts_pages_without_qualifying_deployment(self):
+        reads = []
+
+        def api(url):
+            reads.append(url)
+            if "/deployments?" in url:
+                page = int(url.split("&page=")[1])
+                return json.dumps([
+                    {"id": 8000000000 + page * 100 + index,
+                     "environment": "github-pages", "sha": "4" * 40,
+                     "created_at": "2026-11-28T00:00:00Z"}
+                    for index in range(gate.PAGES_DEPLOYMENT_PAGE_SIZE)])
+            if url.endswith("/statuses?per_page=10"):
+                identifier = url.rsplit("/deployments/", 1)[1].split("/", 1)[0]
+                return json.dumps([{"state": "success", "target_url":
+                    "https://github.com/athNdev/carbonpanel/actions/runs/"
+                    f"{identifier}0/job/{identifier}1"}])
+            if "/actions/jobs/" in url:
+                job_id = url.rsplit("/actions/jobs/", 1)[1]
+                return json.dumps({"id": int(job_id),
+                                   "run_id": int(job_id[:-1] + "0"),
+                                   "head_sha": "4" * 40, "steps": []})
+            raise AssertionError(f"unexpected API read: {url}")
+
+        with patch.object(gate, "github_api", return_value=(
+                api, "https://api.github.com/repos/athNdev/carbonpanel")):
+            baseline, reason = gate.pages_baseline("athNdev/carbonpanel")
+        self.assertIsNone(baseline)
+        self.assertEqual(reason, gate.PAGES_DEPLOYMENT_EXHAUSTED)
+        pages = [int(url.split("&page=")[1]) for url in reads
+                 if "/deployments?" in url]
+        self.assertEqual(pages,
+                         list(range(1, gate.PAGES_DEPLOYMENT_MAX_PAGES + 1)))
+        status_reads = [url for url in reads
+                        if url.endswith("/statuses?per_page=10")]
+        self.assertEqual(len(status_reads), gate.PAGES_DEPLOYMENT_MAX_PAGES
+                         * gate.PAGES_DEPLOYMENT_PAGE_SIZE)
 
     def test_exact_artifact_must_byte_match_live(self):
         live = b'{"schema_version":3}'
