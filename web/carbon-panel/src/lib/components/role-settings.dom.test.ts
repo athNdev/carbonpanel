@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
-// Real-DOM coverage for the role settings form: the Carbon role fields keep
-// their labels, ids and validation wiring, and create, permission updates and
-// deletion keep their existing RPC behavior.
+// Real-DOM coverage for the Carbon role settings form: labelled fields,
+// dialog focus lifecycle, tab semantics, permission toggles and the existing
+// create/update/delete RPC behavior.
 
 import test, { after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
@@ -79,9 +79,21 @@ const realRoleMethods = {
 Object.assign(roleClient, {
 	listRoles: async () => ({ roles: [systemRole, customRole] }),
 	getPermissionMatrix: async () => ({
-		resourceActions: [{ resource: 'servers', actions: ['start', 'stop'] }],
-		rolePermissions: {},
-		availableObjects: []
+		resourceActions: [
+			{ resource: 'servers', actions: ['start', 'stop'] },
+			{ resource: 'files', actions: ['read', 'write'] }
+		],
+		rolePermissions: {
+			moderator: {
+				permissions: [
+					create(PermissionSchema, { resource: 'servers', action: 'start', objectId: '*' })
+				]
+			}
+		},
+		availableObjects: [
+			{ id: 'srv-1', name: 'Survival', resource: 'servers' },
+			{ id: 'srv-2', name: 'Creative', resource: 'servers' }
+		]
 	}),
 	createRole: async (request: (typeof createRequests)[number]) => {
 		createRequests.push(request);
@@ -169,6 +181,14 @@ function buttonByText(root: ParentNode, text: string): HTMLButtonElement {
 	return button;
 }
 
+function buttonContainingText(root: ParentNode, text: string): HTMLButtonElement {
+	const button = Array.from(root.querySelectorAll('button')).find((candidate) =>
+		candidate.textContent?.replace(/\s+/g, ' ').includes(text)
+	);
+	assert.ok(button, `expected a button containing "${text}"`);
+	return button;
+}
+
 function rowByText(root: ParentNode, text: string): HTMLTableRowElement {
 	const row = Array.from(root.querySelectorAll('tr')).find((candidate) =>
 		candidate.textContent?.includes(text)
@@ -178,10 +198,16 @@ function rowByText(root: ParentNode, text: string): HTMLTableRowElement {
 }
 
 function dialogContent(): HTMLElement {
-	const dialogs = document.querySelectorAll<HTMLElement>('[data-slot="dialog-content"]');
+	const dialogs = document.querySelectorAll<HTMLElement>('[role="dialog"]');
 	const dialog = dialogs[dialogs.length - 1];
 	assert.ok(dialog, 'expected an open dialog');
 	return dialog;
+}
+
+function dialogName(dialog: HTMLElement): string {
+	const labelledBy = dialog.getAttribute('aria-labelledby');
+	assert.ok(labelledBy, 'the dialog is named by a heading');
+	return document.getElementById(labelledBy)?.textContent?.trim() ?? '';
 }
 
 function typeInto(input: HTMLInputElement, value: string) {
@@ -189,17 +215,32 @@ function typeInto(input: HTMLInputElement, value: string) {
 	input.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true }));
 }
 
+function pressKey(target: HTMLElement, key: string) {
+	target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, composed: true }));
+}
+
 async function openCreateDialog(view: ReturnType<typeof mountUi>) {
-	buttonByText(view.target, 'Create Role').click();
+	const trigger = buttonByText(view.target, 'Create Role');
+	trigger.focus();
+	trigger.click();
 	await flush();
-	return dialogContent();
+	return { content: dialogContent(), trigger };
+}
+
+async function openPermissionsDialog(view: ReturnType<typeof mountUi>) {
+	const trigger = buttonByText(rowByText(view.target, 'moderator'), 'Edit (1)');
+	trigger.focus();
+	trigger.click();
+	await flush();
+	return { content: dialogContent(), trigger };
 }
 
 test('the create dialog exposes labelled Carbon fields and reports an empty name on the field', async () => {
 	const view = mountUi();
 	try {
 		await flush();
-		const content = await openCreateDialog(view);
+		const { content } = await openCreateDialog(view);
+		assert.equal(dialogName(content), 'Create New Role');
 		const name = content.querySelector<HTMLInputElement>('#role-name');
 		const description = content.querySelector<HTMLInputElement>('#role-desc');
 		assert.ok(name, 'the role name field renders');
@@ -230,25 +271,29 @@ test('the create dialog exposes labelled Carbon fields and reports an empty name
 	}
 });
 
-test('creating a role sends the description and the default toggle', async () => {
+test('creating a role sends the description and the default checkbox', async () => {
 	const view = mountUi();
 	try {
 		await flush();
-		const content = await openCreateDialog(view);
+		const { content } = await openCreateDialog(view);
 		const name = content.querySelector<HTMLInputElement>('#role-name');
 		const description = content.querySelector<HTMLInputElement>('#role-desc');
-		const toggle = content.querySelector<HTMLButtonElement>('#role-default');
+		const toggle = content.querySelector<HTMLInputElement>('#role-default');
 		assert.ok(name);
 		assert.ok(description);
-		assert.ok(toggle, 'the default-role switch renders');
+		assert.ok(toggle, 'the default-role checkbox renders');
+		assert.equal(
+			content.querySelector('label[for="role-default"]')?.textContent?.trim(),
+			'Assign to new users by default'
+		);
 
 		typeInto(name, 'moderator');
 		typeInto(description, 'Community moderation');
 		await flush(10);
-		assert.equal(toggle.getAttribute('aria-checked'), 'false');
+		assert.equal(toggle.checked, false);
 		toggle.click();
 		await flush(10);
-		assert.equal(toggle.getAttribute('aria-checked'), 'true');
+		assert.equal(toggle.checked, true);
 
 		buttonByText(content, 'Create role').click();
 		await flush();
@@ -263,21 +308,95 @@ test('creating a role sends the description and the default toggle', async () =>
 	}
 });
 
-test('the permission editor saves toggled actions for the edited role', async () => {
+test('the permission editor exposes named tabs, panels and roving keyboard selection', async () => {
 	const view = mountUi();
 	try {
 		await flush();
-		const edit = buttonByText(rowByText(view.target, 'moderator'), 'Edit (1)');
-		edit.click();
+		const { content } = await openPermissionsDialog(view);
+		assert.equal(dialogName(content), 'Permissions for moderator');
+
+		const tablist = content.querySelector<HTMLElement>('[role="tablist"]');
+		assert.ok(tablist, 'the sidebar is a tablist');
+		assert.equal(tablist.getAttribute('aria-label'), 'Permission sections');
+		const tabs = Array.from(tablist.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+		assert.equal(tabs.length, 2, 'both permission sections are tabs');
+		assert.match(tabs[0].textContent ?? '', /Global Permissions\s*1/);
+		assert.match(tabs[1].textContent ?? '', /Scoped Permissions\s*0/);
+		assert.equal(tabs[0].getAttribute('aria-selected'), 'true');
+		assert.equal(tabs[0].getAttribute('aria-controls'), 'role-perm-panel-global');
+		assert.equal(tabs[0].tabIndex, 0);
+		assert.equal(tabs[1].getAttribute('aria-selected'), 'false');
+		assert.equal(tabs[1].getAttribute('aria-controls'), 'role-perm-panel-scoped');
+		assert.equal(tabs[1].tabIndex, -1);
+
+		const globalPanel = content.querySelector<HTMLElement>('#role-perm-panel-global');
+		const scopedPanel = content.querySelector<HTMLElement>('#role-perm-panel-scoped');
+		assert.ok(globalPanel && scopedPanel);
+		assert.equal(globalPanel.getAttribute('role'), 'tabpanel');
+		assert.equal(globalPanel.getAttribute('aria-labelledby'), 'role-perm-tab-global');
+		assert.equal(globalPanel.hidden, false);
+		assert.equal(scopedPanel.getAttribute('role'), 'tabpanel');
+		assert.equal(scopedPanel.getAttribute('aria-labelledby'), 'role-perm-tab-scoped');
+		assert.equal(scopedPanel.hidden, true);
+
+		tabs[0].focus();
+		pressKey(tabs[0], 'ArrowRight');
+		await flush(10);
+		assert.equal(tabs[1].getAttribute('aria-selected'), 'true');
+		assert.equal(tabs[1].tabIndex, 0);
+		assert.equal(tabs[0].tabIndex, -1);
+		assert.equal(document.activeElement, tabs[1], 'ArrowRight moves focus with selection');
+		assert.equal(globalPanel.hidden, true);
+		assert.equal(scopedPanel.hidden, false);
+		assert.match(content.textContent ?? '', /Scoped Permissions/);
+
+		pressKey(tabs[1], 'Home');
+		await flush(10);
+		assert.equal(tabs[0].getAttribute('aria-selected'), 'true');
+		assert.equal(document.activeElement, tabs[0]);
+		assert.equal(globalPanel.hidden, false);
+
+		pressKey(tabs[0], 'End');
+		await flush(10);
+		assert.equal(tabs[1].getAttribute('aria-selected'), 'true');
+		assert.equal(document.activeElement, tabs[1]);
+
+		pressKey(tabs[1], 'ArrowLeft');
+		await flush(10);
+		assert.equal(tabs[0].getAttribute('aria-selected'), 'true');
+		assert.equal(document.activeElement, tabs[0]);
+	} finally {
+		view.destroy();
+	}
+});
+
+test('the permission matrix toggles native checkboxes and saves the edited role payload', async () => {
+	const view = mountUi();
+	try {
 		await flush();
-		const content = dialogContent();
+		const { content } = await openPermissionsDialog(view);
 		assert.match(content.textContent ?? '', /Global Permissions/);
 
 		const servers = rowByText(content, 'servers');
-		const selectAll = servers.querySelector<HTMLButtonElement>('[role="checkbox"]');
+		const selectAll = servers.querySelector<HTMLInputElement>(
+			'input[type="checkbox"][aria-label="Select all servers permissions"]'
+		);
 		assert.ok(selectAll, 'the resource row exposes its select-all checkbox');
+		assert.equal(selectAll.indeterminate, true, 'one of two actions is selected');
+		assert.equal(selectAll.checked, false);
 		selectAll.click();
 		await flush(10);
+		assert.equal(selectAll.checked, true);
+		assert.equal(selectAll.indeterminate, false);
+
+		const stop = servers.querySelector<HTMLInputElement>(
+			'input[type="checkbox"][aria-label="stop servers permission"]'
+		);
+		assert.ok(stop);
+		assert.equal(stop.checked, true);
+		stop.click();
+		await flush(10);
+		assert.equal(stop.checked, false);
 
 		buttonByText(content, 'Save permissions').click();
 		await flush();
@@ -287,8 +406,172 @@ test('the permission editor saves toggled actions for the edited role', async ()
 		const permissions = (updateRequests[0].permissions ?? [])
 			.map((permission) => `${permission.resource}:${permission.action}:${permission.objectId}`)
 			.sort();
-		assert.deepEqual(permissions, ['servers:start:*', 'servers:stop:*']);
+		assert.deepEqual(permissions, ['servers:start:*']);
 		assert.deepEqual(successToasts, ['Permissions updated']);
+	} finally {
+		view.destroy();
+	}
+});
+
+test('scoped permission checkboxes send the object id and respect global coverage', async () => {
+	const view = mountUi();
+	try {
+		await flush();
+		const { content } = await openPermissionsDialog(view);
+		const scopedTab = content.querySelector<HTMLButtonElement>('#role-perm-tab-scoped');
+		assert.ok(scopedTab);
+		scopedTab.click();
+		await flush(10);
+		assert.match(content.textContent ?? '', /Scoped Permissions/);
+
+		buttonContainingText(content, 'servers').click();
+		await flush(10);
+		const survival = rowByText(content, 'Survival');
+		const start = survival.querySelector<HTMLInputElement>(
+			'input[type="checkbox"][aria-label="start Survival permission"]'
+		);
+		const stop = survival.querySelector<HTMLInputElement>(
+			'input[type="checkbox"][aria-label="stop Survival permission"]'
+		);
+		assert.ok(start && stop, 'scoped actions render as named checkboxes');
+		assert.equal(start.disabled, true, 'a global action covers the scoped checkbox');
+		assert.equal(start.checked, true, 'the covered checkbox reflects the global grant');
+		assert.equal(stop.disabled, false);
+
+		stop.click();
+		await flush(10);
+		buttonByText(content, 'Save permissions').click();
+		await flush();
+
+		assert.equal(updateRequests.length, 1);
+		const permissions = (updateRequests[0].permissions ?? [])
+			.map((permission) => `${permission.resource}:${permission.action}:${permission.objectId}`)
+			.sort();
+		assert.deepEqual(permissions, ['servers:start:*', 'servers:stop:srv-1']);
+	} finally {
+		view.destroy();
+	}
+});
+
+test('cancelling and saving the permissions editor return focus to the role trigger', async () => {
+	const view = mountUi();
+	try {
+		await flush();
+		const opened = await openPermissionsDialog(view);
+		assert.ok(
+			opened.content.contains(document.activeElement),
+			'the dialog takes focus when it opens'
+		);
+		buttonByText(opened.content, 'Cancel').click();
+		await flush();
+		assert.equal(
+			document.activeElement,
+			opened.trigger,
+			'a cancelled permissions editor restores the opening trigger'
+		);
+
+		const reopened = await openPermissionsDialog(view);
+		const servers = rowByText(reopened.content, 'servers');
+		servers
+			.querySelector<HTMLInputElement>(
+				'input[type="checkbox"][aria-label="Select all servers permissions"]'
+			)
+			?.click();
+		await flush(10);
+		buttonByText(reopened.content, 'Save permissions').click();
+		await flush();
+		const refreshedTrigger = view.target.querySelector<HTMLElement>('[data-role-edit="role-mod"]');
+		assert.ok(refreshedTrigger, 'the refreshed table still exposes the edit trigger');
+		assert.equal(
+			document.activeElement,
+			refreshedTrigger,
+			'a saved permissions editor returns focus to the equivalent role action'
+		);
+	} finally {
+		view.destroy();
+	}
+});
+
+test('the create dialog restores focus and clears the draft before it is reopened', async () => {
+	const view = mountUi();
+	try {
+		await flush();
+		let opened = await openCreateDialog(view);
+		let content = opened.content;
+		const name = content.querySelector<HTMLInputElement>('#role-name');
+		const description = content.querySelector<HTMLInputElement>('#role-desc');
+		const toggle = content.querySelector<HTMLInputElement>('#role-default');
+		assert.ok(name && description && toggle);
+
+		typeInto(name, 'draft-cancel');
+		typeInto(description, 'draft description');
+		await flush(10);
+		toggle.click();
+		await flush(10);
+		assert.equal(toggle.checked, true);
+
+		// Leave the field error visible at cancel time so the reset covers it too.
+		typeInto(name, '');
+		await flush(10);
+		buttonByText(content, 'Create role').click();
+		await flush(10);
+		assert.equal(name.getAttribute('aria-invalid'), 'true');
+		assert.equal(createRequests.length, 0, 'the empty draft never reaches the RPC');
+
+		buttonByText(content, 'Cancel').click();
+		await flush();
+		assert.equal(
+			document.activeElement,
+			opened.trigger,
+			'a cancelled create dialog restores the opening trigger'
+		);
+
+		opened = await openCreateDialog(view);
+		content = opened.content;
+		const reopenedName = content.querySelector<HTMLInputElement>('#role-name');
+		const reopenedDescription = content.querySelector<HTMLInputElement>('#role-desc');
+		const reopenedToggle = content.querySelector<HTMLInputElement>('#role-default');
+		assert.ok(reopenedName && reopenedDescription && reopenedToggle);
+		assert.equal(reopenedName.value, '', 'a cancelled name does not survive reopen');
+		assert.equal(reopenedDescription.value, '', 'a cancelled description does not survive reopen');
+		assert.equal(reopenedToggle.checked, false, 'the default checkbox resets');
+		assert.equal(reopenedName.getAttribute('aria-invalid'), null, 'the field error resets');
+		assert.equal(
+			content.querySelector('#role-name-desc'),
+			null,
+			'the cancelled error message is gone'
+		);
+		assert.equal(createRequests.length, 0);
+	} finally {
+		view.destroy();
+	}
+});
+
+test('the permission dialog can be closed with Escape and keeps its named close control', async () => {
+	const view = mountUi();
+	try {
+		await flush();
+		const opened = await openPermissionsDialog(view);
+		const close = opened.content.querySelector<HTMLButtonElement>(
+			'button[aria-label="Close permissions editor"]'
+		);
+		assert.ok(close, 'the permissions editor close control is named');
+		assert.equal(close.getAttribute('title'), 'Close');
+		assert.equal(close.textContent?.trim(), '', 'the close control stays icon-only');
+
+		const event = new KeyboardEvent('keydown', {
+			key: 'Escape',
+			bubbles: true,
+			composed: true
+		});
+		window.dispatchEvent(event);
+		await flush();
+		assert.equal(document.querySelector('[role="dialog"]'), null, 'Escape closes the dialog');
+		assert.equal(
+			document.activeElement,
+			opened.trigger,
+			'Escape restores focus to the opening trigger'
+		);
 	} finally {
 		view.destroy();
 	}
@@ -307,8 +590,7 @@ test('deleting a custom role waits for the Carbon confirm before the RPC', async
 		await flush();
 
 		assert.equal(deleteRequests.length, 0, 'opening the confirm sends no request');
-		const confirm = document.querySelector<HTMLElement>('[role="dialog"]');
-		assert.ok(confirm);
+		const confirm = dialogContent();
 		assert.match(confirm.textContent ?? '', /Delete role\?/);
 
 		buttonByText(confirm, 'Delete role').click();
@@ -322,114 +604,35 @@ test('deleting a custom role waits for the Carbon confirm before the RPC', async
 	}
 });
 
-test('cancelling the create dialog clears the draft before it is reopened', async () => {
+test('the role table and permission editor keep narrow-safe Carbon structure', async () => {
 	const view = mountUi();
 	try {
 		await flush();
-		let content = await openCreateDialog(view);
-		const name = content.querySelector<HTMLInputElement>('#role-name');
-		const description = content.querySelector<HTMLInputElement>('#role-desc');
-		const toggle = content.querySelector<HTMLButtonElement>('#role-default');
-		assert.ok(name, 'the role name field renders');
-		assert.ok(description, 'the description field renders');
-		assert.ok(toggle, 'the default-role switch renders');
+		const roleTable = view.target.querySelector<HTMLTableElement>('table');
+		assert.ok(roleTable, 'the role list is a semantic table');
+		const headers = Array.from(roleTable.querySelectorAll('th')).map((header) =>
+			header.textContent?.trim()
+		);
+		assert.deepEqual(headers, ['Name', 'Description', 'Type', 'Default', 'Permissions', 'Actions']);
 
-		typeInto(name, 'draft-cancel');
-		typeInto(description, 'draft description');
-		await flush(10);
-		toggle.click();
-		await flush(10);
-		assert.equal(toggle.getAttribute('aria-checked'), 'true');
-
-		// Leave the field error visible at cancel time so the reset covers it too.
-		typeInto(name, '');
-		await flush(10);
-		buttonByText(content, 'Create role').click();
-		await flush(10);
-		assert.equal(name.getAttribute('aria-invalid'), 'true');
-		assert.equal(createRequests.length, 0, 'the empty draft never reaches the RPC');
-
+		const { content } = await openCreateDialog(view);
+		assert.ok(
+			(content.className ?? '').includes('max-h-[90vh]'),
+			'the create dialog is bounded by the viewport height'
+		);
+		const createBody = content.querySelector<HTMLElement>('.overflow-y-auto');
+		assert.ok(createBody, 'the create dialog scrolls instead of clipping');
 		buttonByText(content, 'Cancel').click();
 		await flush();
 
-		content = await openCreateDialog(view);
-		const reopenedName = content.querySelector<HTMLInputElement>('#role-name');
-		const reopenedDescription = content.querySelector<HTMLInputElement>('#role-desc');
-		const reopenedToggle = content.querySelector<HTMLButtonElement>('#role-default');
-		assert.ok(reopenedName && reopenedDescription && reopenedToggle);
-		assert.equal(reopenedName.value, '', 'a cancelled name does not survive reopen');
-		assert.equal(reopenedDescription.value, '', 'a cancelled description does not survive reopen');
-		assert.equal(reopenedToggle.getAttribute('aria-checked'), 'false', 'the default toggle resets');
-		assert.equal(reopenedName.getAttribute('aria-invalid'), null, 'the field error resets');
-		assert.equal(
-			content.querySelector('#role-name-desc'),
-			null,
-			'the cancelled error message is gone'
-		);
-		assert.equal(createRequests.length, 0);
-	} finally {
-		view.destroy();
-	}
-});
-
-test('icon-only role actions expose stable accessible names', async () => {
-	const view = mountUi();
-	try {
-		await flush();
-		const row = rowByText(view.target, 'moderator');
-		const deleteButton = row.querySelector<HTMLButtonElement>(
-			'button[aria-label="Delete role moderator"]'
-		);
-		assert.ok(deleteButton, 'the delete action is named after the role it removes');
-		assert.equal(deleteButton.getAttribute('title'), 'Delete role');
-		assert.equal(deleteButton.textContent?.trim(), '', 'the delete action stays icon-only');
-
-		buttonByText(row, 'Edit (1)').click();
-		await flush();
-		const content = dialogContent();
-		const close = content.querySelector<HTMLButtonElement>(
-			'button[aria-label="Close permissions editor"]'
-		);
-		assert.ok(close, 'the permissions editor close control is named');
-		assert.equal(close.getAttribute('title'), 'Close');
-		assert.equal(close.textContent?.trim(), '', 'the close control stays icon-only');
-	} finally {
-		view.destroy();
-	}
-});
-
-test('the dialogs keep narrow-safe structure and short-height guards', async () => {
-	const view = mountUi();
-	try {
-		await flush();
-		const create = await openCreateDialog(view);
+		const opened = await openPermissionsDialog(view);
+		const permissions = opened.content;
 		assert.ok(
-			(create.className ?? '').includes('overflow-y-auto'),
-			'the create dialog scrolls instead of clipping'
+			(permissions.className ?? '').includes('w-[95vw]') &&
+				(permissions.className ?? '').includes('h-[90vh]'),
+			'the permissions editor keeps its wide, tall Carbon modal size'
 		);
-		assert.match(
-			create.className ?? '',
-			/max-h-\[/,
-			'the create dialog is bounded by the viewport height'
-		);
-		const toggle = create.querySelector<HTMLButtonElement>('#role-default');
-		assert.ok(toggle, 'the default-role switch renders');
-		assert.ok(
-			toggle.className.includes('focus-visible:outline-solid'),
-			'the switch opts into a solid focus-visible outline'
-		);
-		assert.ok(
-			toggle.className.includes('focus-visible:outline-2'),
-			'the switch keeps its 2px focus-visible outline width'
-		);
-
-		buttonByText(create, 'Cancel').click();
-		await flush();
-
-		buttonByText(rowByText(view.target, 'moderator'), 'Edit (1)').click();
-		await flush();
-		const content = dialogContent();
-		const body = content.firstElementChild as HTMLElement | null;
+		const body = permissions.querySelector<HTMLElement>(':scope > div > div');
 		assert.ok(body, 'the permissions editor has a layout body');
 		assert.ok(
 			body.className.includes('flex-col') && body.className.includes('md:flex-row'),
@@ -447,18 +650,18 @@ test('the dialogs keep narrow-safe structure and short-height guards', async () 
 			scroller.className.includes('min-h-0'),
 			'the matrix scroll area can shrink inside the dialog'
 		);
-		const navLabels = Array.from(content.querySelectorAll('nav button > span')).filter((span) =>
-			span.textContent?.includes('Permissions')
+		const navLabels = Array.from(permissions.querySelectorAll('[role="tab"] > span')).filter(
+			(span) => span.textContent?.includes('Permissions')
 		);
 		assert.equal(navLabels.length, 2, 'both permission sections expose a label');
 		for (const label of navLabels) {
 			assert.ok(
 				label.className.includes('min-w-0') && label.className.includes('truncate'),
-				'the nav label stays truncatable below md'
+				'the tab label stays truncatable below md'
 			);
 			assert.ok(
 				label.className.includes('md:flex-1'),
-				'the nav label expands from md up so the count badge keeps the right edge'
+				'the tab label expands from md up so the count badge keeps the right edge'
 			);
 		}
 	} finally {
