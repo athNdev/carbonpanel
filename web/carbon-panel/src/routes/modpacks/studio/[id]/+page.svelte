@@ -498,8 +498,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 				searchQuery,
 				platform,
 				pack.mod_loader,
-				pack.mc_version,
-				apiFetch
+				pack.mc_version
 			);
 			if (!searchSequence.isCurrent(seq)) return;
 			if (result.error) {
@@ -520,7 +519,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		if (!pack || addingSlugs[item.id]) return;
 		addingSlugs = { ...addingSlugs, [item.id]: side };
 		try {
-			const versions = await findModVersions(item, pack.mod_loader, pack.mc_version, apiFetch);
+			const versions = await findModVersions(item, pack.mod_loader, pack.mc_version);
 			if (versions.length === 0) {
 				toast.error(
 					`No compatible versions of ${item.title} for MC ${pack.mc_version} on ${pack.mod_loader}`

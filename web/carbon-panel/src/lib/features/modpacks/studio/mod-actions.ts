@@ -7,10 +7,19 @@
  * Packwiz Studio mod management and catalog workflows: side/pin/remove/batch,
  * online search, version lookup and add-by-URL. The route keeps selection,
  * dialogs, toasts and the dependency sub-workflow; this module owns the exact
- * requests and the domain mapping. Mechanical move only — including the
- * historical `json()`-before-`res.ok` search behavior and the CurseForge
- * id-versus-slug version lookup rule.
+ * requests and the domain mapping. Catalog search and version lookup use the
+ * generated ModBrowse RPCs; pack mutations remain on the Packwiz REST adapter
+ * until their migration slice.
  */
+
+import { ConnectError } from '@connectrpc/connect';
+import { rpcClient, silentCallOptions } from '$lib/api/rpc-client';
+import type {
+	BrowseModResult,
+	ModDependency,
+	ModVersion
+} from '$lib/proto/carbonpanel/v1/mod_browse_pb';
+import type { VersionDependency } from './dependencies';
 
 /** Transport seam: the panel's real `apiFetch` satisfies this signature. */
 export type ApiFetch = (
@@ -52,11 +61,11 @@ export interface SearchModResult {
 	platform: string;
 }
 
-import type { VersionDependency } from './dependencies';
-
 /** A version choice returned by the catalog version lookup. */
 export interface ModVersionChoice {
 	id: string;
+	name?: string;
+	version_number?: string;
 	file_name?: string;
 	fileName?: string;
 	download_url?: string;
@@ -138,28 +147,85 @@ export interface ModSearchResult {
 	error: string;
 }
 
+/** Convert proto int64 values into JSON-safe numbers for pack payloads. */
+export function protoInt64ToNumber(value: bigint | number): number {
+	return typeof value === 'bigint' ? Number(value) : value;
+}
+
+/** Map a generated browse hit onto the Studio catalog result shape. */
+export function mapBrowseModResult(result: BrowseModResult): SearchModResult {
+	return {
+		id: result.id,
+		slug: result.slug,
+		title: result.title,
+		description: result.description,
+		icon_url: result.iconUrl,
+		author: result.author,
+		downloads: protoInt64ToNumber(result.downloads),
+		categories: result.categories,
+		platform: result.platform
+	};
+}
+
+/** Map a generated dependency onto the Studio reconciliation shape. */
+export function mapModDependency(dependency: ModDependency): VersionDependency {
+	return {
+		project_id: dependency.projectId,
+		version_id: dependency.versionId,
+		dependency_type: dependency.dependencyType
+	};
+}
+
+/** Map a generated version onto the Studio version-choice shape. */
+export function mapModVersion(version: ModVersion): ModVersionChoice {
+	return {
+		id: version.id,
+		name: version.name,
+		version_number: version.versionNumber,
+		file_name: version.fileName,
+		download_url: version.downloadUrl,
+		file_size: protoInt64ToNumber(version.fileSize),
+		dependencies: version.dependencies?.map(mapModDependency) ?? []
+	};
+}
+
+/** Keep a display-safe message from an RPC failure without leaking the code. */
+function searchErrorMessage(error: unknown): string {
+	if (error instanceof ConnectError) {
+		return error.rawMessage || error.message || 'Search request failed';
+	}
+	if (error instanceof Error && error.message) return error.message;
+	return 'Search request failed';
+}
+
 /**
- * Search the online mod catalog. The JSON body is parsed before `res.ok` is
- * checked, preserving the legacy adapter's error-message behavior; a parse
- * failure is thrown to the route's existing catch.
+ * Search the online mod catalog through the generated ModBrowse RPC. Failures
+ * are returned as a display error so the route keeps its existing inline
+ * message behavior instead of falling through to the generic catch.
  */
 export async function searchOnlineMods(
 	query: string,
 	platform: string,
 	loader: string,
-	mcVersion: string,
-	apiFetch: ApiFetch
+	mcVersion: string
 ): Promise<ModSearchResult> {
-	const params = new URLSearchParams({
-		query: query.trim(),
-		platform,
-		loader: loader.toLowerCase(),
-		mc_version: mcVersion
-	});
-	const res = await apiFetch(`/api/v1/servers/none/mods/search?${params.toString()}`);
-	const data = await res.json();
-	if (!res.ok) return { results: [], error: data.error || 'Search request failed' };
-	return { results: data.results || [], error: '' };
+	try {
+		// Silent so the route's inline `searchError` stays the single visible
+		// error path instead of also triggering the global RPC toast/loader.
+		const response = await rpcClient.modBrowse.searchMods(
+			{
+				serverId: 'none',
+				query: query.trim(),
+				platform,
+				loader: loader.toLowerCase(),
+				mcVersion
+			},
+			silentCallOptions
+		);
+		return { results: response.results.map(mapBrowseModResult), error: '' };
+	} catch (err) {
+		return { results: [], error: searchErrorMessage(err) };
+	}
 }
 
 /**
@@ -170,21 +236,26 @@ export async function searchOnlineMods(
 export async function findModVersions(
 	item: SearchModResult,
 	loader: string,
-	mcVersion: string,
-	apiFetch: ApiFetch
+	mcVersion: string
 ): Promise<ModVersionChoice[]> {
-	const params = new URLSearchParams({
-		platform: item.platform,
-		loader: loader.toLowerCase(),
-		mc_version: mcVersion
-	});
 	const modTarget = item.platform === 'curseforge' && item.id ? item.id : item.slug || item.id;
-	const res = await apiFetch(
-		`/api/v1/servers/none/mods/${modTarget}/versions?${params.toString()}`
-	);
-	if (!res.ok) throw new Error('No compatible versions found');
-	const data = await res.json();
-	return data.versions || [];
+	try {
+		// Silent so a failed lookup only surfaces through the route's own
+		// "No compatible versions found" handling, not a duplicate global toast.
+		const response = await rpcClient.modBrowse.getModVersions(
+			{
+				serverId: 'none',
+				project: modTarget,
+				platform: item.platform,
+				loader: loader.toLowerCase(),
+				mcVersion
+			},
+			silentCallOptions
+		);
+		return response.versions.map(mapModVersion);
+	} catch (err) {
+		throw new Error('No compatible versions found', { cause: err });
+	}
 }
 
 /** Map a catalog item and chosen version into a pack mod entry. */
