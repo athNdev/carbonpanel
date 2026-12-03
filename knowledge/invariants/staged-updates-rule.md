@@ -53,8 +53,8 @@ A modpack task can join that batch. The fetched tree is copied into staging and 
 as it is until the window, which commits the pack with any staged config, mods, and datapacks. A
 module config or container-spec change can join the same batch; its live row stays until the
 window, which recreates the module container when the spec changed and does not start a
-deep-sleeping server. A legacy cron row stays alone; it refuses shared content, config, or timed
-windows and other changes until applied or discarded.
-The UI reads one open batch through a shared store; scheduling waits for a
-settled read and disables triggers during retry. Overview reviews, deletes,
-edits and adds; focus returns to a visible 2px anchor.
+deep-sleeping server. A legacy cron row stays alone; it refuses shared content, config, or timed windows and other changes until applied or discarded.
+
+The server configuration screen reads that open batch through a shared store. An admin chooses next restart (or a UTC/idle window), discards one item or all,
+and Apply now restarts. Scheduling waits for a settled read and disables triggers during retry; overview adds, reviews, edits and deletes, and focus
+returns to a visible 2px anchor.

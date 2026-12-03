@@ -319,7 +319,7 @@ one at https://mozilla.org/MPL/2.0/.
 		stage: boolean;
 		window?: ScheduleWindowDraft;
 		expectedRevision?: number;
-	}): Promise<void> {
+	}): Promise<boolean> {
 		if (!hasChanges) throw new ConfigurationSaveError('No changes to save');
 		const stageUpdate = !!server && options.stage;
 		if (stageUpdate && !options.window) {
@@ -338,14 +338,14 @@ one at https://mozilla.org/MPL/2.0/.
 
 		if (onSave) {
 			await onSave(updates);
-			return;
+			return true;
 		}
-		if (!server) return;
+		if (!server) return false;
 
 		const savedServerId = server.id;
 		const sent = { ...updates };
 		const response = await rpcClient.config.updateServerConfig({
-			serverId: server.id,
+			serverId: savedServerId,
 			updates,
 			stage: stageUpdate,
 			window:
@@ -360,7 +360,7 @@ one at https://mozilla.org/MPL/2.0/.
 		});
 		// The operator may have moved to another server while the request
 		// ran: its response and baseline belong to the server that sent it.
-		if (server?.id !== savedServerId) return;
+		if (server?.id !== savedServerId) return false;
 		// Capture the form as the user sees it only after the request
 		// resolves: anything typed while it was in flight is still live
 		// here, and the response refresh must not drop it.
@@ -369,6 +369,7 @@ one at https://mozilla.org/MPL/2.0/.
 		processConfig(response.categories);
 		rebaselineAfterSave(sent, inFlightValues, inFlightEnabled);
 		await refreshScheduledBatch(savedServerId);
+		return true;
 	}
 
 	function toastSaveFailure(stage: boolean, error: unknown): string {
@@ -400,7 +401,8 @@ one at https://mozilla.org/MPL/2.0/.
 	): Promise<void> {
 		saving = true;
 		try {
-			await persistChanges(options);
+			const applied = await persistChanges(options);
+			if (!applied) return;
 			if (options.announce === false) return;
 			if (options.stage) {
 				toast.success('Configuration scheduled');

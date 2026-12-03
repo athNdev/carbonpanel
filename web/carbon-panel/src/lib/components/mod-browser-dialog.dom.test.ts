@@ -12,6 +12,7 @@
 // the target defaults (idx 30).
 import test, { after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
+import { Code, ConnectError } from '@connectrpc/connect';
 // @ts-expect-error -- Bun supplies this test-only module; the app tsconfig omits Bun types.
 import { mock } from 'bun:test';
 import '../../../test/dom-setup.mjs';
@@ -102,6 +103,10 @@ function stubModBrowse(
 		}),
 		installMods: async () => ({ success: true, installed: [], errors: [], message: '' })
 	});
+}
+
+function stubModBrowseOverrides(overrides: Record<string, unknown>): void {
+	Object.assign(modBrowseClient, overrides);
 }
 
 after(() => {
@@ -483,5 +488,79 @@ test('opening a result replaces the heading with the selected project title', as
 		assert.equal(dialogTitle().textContent?.trim(), 'Example Plugin');
 	} finally {
 		ui.unmount();
+	}
+});
+
+test('a total provider outage shows an honest retryable state', async () => {
+	let searches = 0;
+	stubModBrowseOverrides({
+		searchMods: async () => {
+			searches += 1;
+			throw new ConnectError(
+				'provider search unavailable: no mod provider responded (modrinth: network error)',
+				Code.Unavailable
+			);
+		},
+		getModVersions: async () => ({ versions: [] })
+	});
+
+	const dialog = mountDialog({ open: true, server });
+	try {
+		await flush();
+		assert.ok(
+			document.body.textContent?.includes('provider search unavailable'),
+			'outage is surfaced'
+		);
+		assert.ok(
+			!document.body.textContent?.includes('No matching mods found'),
+			'an outage must not render the empty-catalog copy'
+		);
+		buttonContaining('Retry').click();
+		await flush();
+		assert.equal(searches, 2, 'Retry re-runs the search');
+	} finally {
+		dialog.destroy();
+	}
+});
+
+test('a partial provider outage keeps results and shows a non-blocking notice', async () => {
+	stubModBrowseOverrides({
+		searchMods: async () => ({
+			results: [catalogResultFor('alpha')],
+			warnings: ['hangar: API error, status 500']
+		}),
+		getModVersions: async () => ({ versions: [] })
+	});
+
+	const dialog = mountDialog({ open: true, server });
+	try {
+		await flush();
+		const text = document.body.textContent ?? '';
+		assert.ok(text.includes('Some providers are unavailable'), 'partial notice is visible');
+		assert.ok(text.includes('hangar: API error, status 500'), 'failed provider is named');
+		assert.ok(text.includes('alpha'), 'surviving results remain visible');
+		assert.ok(!text.includes('No matching mods found'), 'partial results are not an empty state');
+	} finally {
+		dialog.destroy();
+	}
+});
+
+test('a true empty success keeps the normal empty state', async () => {
+	stubModBrowseOverrides({
+		searchMods: async () => ({ results: [], warnings: [] }),
+		getModVersions: async () => ({ versions: [] })
+	});
+
+	const dialog = mountDialog({ open: true, server });
+	try {
+		await flush();
+		const text = document.body.textContent ?? '';
+		assert.ok(text.includes('No matching mods found'), 'normal empty copy is unchanged');
+		assert.ok(
+			!text.includes('Some providers are unavailable'),
+			'empty success has no outage notice'
+		);
+	} finally {
+		dialog.destroy();
 	}
 });

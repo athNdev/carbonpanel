@@ -4,7 +4,7 @@
 
 package mcp
 
-const descriptorFingerprint = "43cd0e9b21998d49c9a595612a37d2cc0e1d4c63bb45d5afaeb6ea54dc11c8a2"
+const descriptorFingerprint = "d624be8dc05b6c0c276a9592bcdb865eb13826579a7db8934fbf9fdbeaec0110"
 
 var rawCatalogEntries = []CatalogEntry{
 	{Procedure: "/carbonpanel.v1.ActivityService/ListActivityLogs", Service: "carbonpanel.v1.ActivityService", Method: "ListActivityLogs", Client: "NewActivityServiceClient", Scope: "activity/read[server_id]", Class: ClassExclude, Build: PanelBuildStableV140},
@@ -175,7 +175,7 @@ var rawCatalogEntries = []CatalogEntry{
 	{Procedure: "/carbonpanel.v1.RoleService/UpdateRole", Service: "carbonpanel.v1.RoleService", Method: "UpdateRole", Client: "NewRoleServiceClient", Scope: "roles/update", Class: ClassExclude, Build: PanelBuildStableV140},
 	{Procedure: "/carbonpanel.v1.ServerService/ClearServerLogs", Service: "carbonpanel.v1.ServerService", Method: "ClearServerLogs", Client: "NewServerServiceClient", Scope: "servers/update[id]", Class: ClassExclude, Build: PanelBuildStableV140},
 	{Procedure: "/carbonpanel.v1.ServerService/CreateServer", Service: "carbonpanel.v1.ServerService", Method: "CreateServer", Client: "NewServerServiceClient", Scope: "servers/create", Class: ClassExclude, Build: PanelBuildStableV140},
-	{Procedure: "/carbonpanel.v1.ServerService/DeepSleepServer", Service: "carbonpanel.v1.ServerService", Method: "DeepSleepServer", Client: "NewServerServiceClient", Scope: "servers/stop[id]", Class: ClassExclude, Build: PanelBuildStableV140},
+	{Procedure: "/carbonpanel.v1.ServerService/DeepSleepServer", Service: "carbonpanel.v1.ServerService", Method: "DeepSleepServer", Client: "NewServerServiceClient", Scope: "servers/stop[id]", Class: ClassExclude, Build: PanelBuildServerModes},
 	{Procedure: "/carbonpanel.v1.ServerService/DeleteServer", Service: "carbonpanel.v1.ServerService", Method: "DeleteServer", Client: "NewServerServiceClient", Scope: "servers/delete[id]", Class: ClassExclude, Build: PanelBuildStableV140},
 	{Procedure: "/carbonpanel.v1.ServerService/ExportServerArchive", Service: "carbonpanel.v1.ServerService", Method: "ExportServerArchive", Client: "NewServerServiceClient", Scope: "files/read[server_id]", Class: ClassExclude, Build: PanelBuildServerPortability},
 	{Procedure: "/carbonpanel.v1.ServerService/GetNextAvailablePort", Service: "carbonpanel.v1.ServerService", Method: "GetNextAvailablePort", Client: "NewServerServiceClient", Scope: "servers/read", Class: ClassExclude, Build: PanelBuildStableV140},
@@ -184,7 +184,7 @@ var rawCatalogEntries = []CatalogEntry{
 	{Procedure: "/carbonpanel.v1.ServerService/ListServerPlayers", Service: "carbonpanel.v1.ServerService", Method: "ListServerPlayers", Client: "NewServerServiceClient", Scope: "servers/read[server_id]", Class: ClassExclude, Build: PanelBuildStableV140},
 	{Procedure: "/carbonpanel.v1.ServerService/ListServers", Service: "carbonpanel.v1.ServerService", Method: "ListServers", Client: "NewServerServiceClient", Scope: "servers/read", Class: ClassExclude, Build: PanelBuildStableV140},
 	{Procedure: "/carbonpanel.v1.ServerService/MigrateServer", Service: "carbonpanel.v1.ServerService", Method: "MigrateServer", Client: "NewServerServiceClient", Scope: "servers/update[id]", Class: ClassExclude, Build: PanelBuildStableV140},
-	{Procedure: "/carbonpanel.v1.ServerService/PauseServer", Service: "carbonpanel.v1.ServerService", Method: "PauseServer", Client: "NewServerServiceClient", Scope: "servers/stop[id]", Class: ClassExclude, Build: PanelBuildStableV140},
+	{Procedure: "/carbonpanel.v1.ServerService/PauseServer", Service: "carbonpanel.v1.ServerService", Method: "PauseServer", Client: "NewServerServiceClient", Scope: "servers/stop[id]", Class: ClassExclude, Build: PanelBuildServerModes},
 	{Procedure: "/carbonpanel.v1.ServerService/PreviewServerArchive", Service: "carbonpanel.v1.ServerService", Method: "PreviewServerArchive", Client: "NewServerServiceClient", Scope: "servers/create", Class: ClassExclude, Build: PanelBuildServerPortability},
 	{Procedure: "/carbonpanel.v1.ServerService/RecreateServer", Service: "carbonpanel.v1.ServerService", Method: "RecreateServer", Client: "NewServerServiceClient", Scope: "servers/restart[id]", Class: ClassExclude, Build: PanelBuildStableV140},
 	{Procedure: "/carbonpanel.v1.ServerService/RestartServer", Service: "carbonpanel.v1.ServerService", Method: "RestartServer", Client: "NewServerServiceClient", Scope: "servers/restart[id]", Class: ClassExclude, Build: PanelBuildStableV140},

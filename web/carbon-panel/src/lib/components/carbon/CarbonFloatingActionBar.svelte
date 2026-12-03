@@ -145,11 +145,15 @@
 		const batchServerId = serverId;
 		const saved: string[] = [];
 		let failure: { label: string; reason: string } | null = null;
+		let stoppedByServerChange = false;
 		try {
 			// Sequential by design: the first failure stops the run and reports.
 			for (const entry of dirtyList) {
 				if (failure) break;
-				if (batchServerId !== undefined && serverId !== batchServerId) break;
+				if (batchServerId !== undefined && serverId !== batchServerId) {
+					stoppedByServerChange = true;
+					break;
+				}
 				// dirtyList is the snapshot from when Save all started: a section
 				// that became clean mid-run (its own chip's save completed while
 				// this run goes) must be skipped — re-saving it would reject with
@@ -160,19 +164,36 @@
 				if (entry.saving()) continue;
 				try {
 					await entry.save();
-					saved.push(entry.label);
 				} catch (error) {
 					failure = {
 						label: entry.label,
 						reason: error instanceof Error && error.message ? error.message : 'Unknown error'
 					};
 				}
+				// The route can switch servers while the entry's save is in flight,
+				// after the guard at the top of the loop already ran. Re-check every
+				// resolved save before counting it, so a switch during the last
+				// entry cannot fall through to a completed-batch message for the
+				// previous server. A genuine failure keeps its own report.
+				if (batchServerId !== undefined && serverId !== batchServerId) {
+					stoppedByServerChange = true;
+					break;
+				}
+				if (!failure) saved.push(entry.label);
+			}
+			// A change observed after the loop must not produce a stale success.
+			if (batchServerId !== undefined && serverId !== batchServerId) {
+				stoppedByServerChange = true;
 			}
 			if (failure) {
 				const done = saved.length > 0 ? `Saved ${saved.join(', ')}. ` : '';
 				const message = `${done}${failure.label} failed: ${failure.reason}`;
 				toast.error(message);
 				announcement = message;
+			} else if (stoppedByServerChange) {
+				// The guard skipped the remaining sections; say so instead of
+				// reporting a partial batch as a completed save.
+				announcement = 'Save all stopped because the server changed.';
 			} else if (saved.length >= 2) {
 				// Single-section saves keep their own success toasts (restart hints,
 				// staging windows); the aggregate is only worth a toast for several.

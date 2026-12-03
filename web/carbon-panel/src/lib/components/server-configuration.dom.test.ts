@@ -8,6 +8,8 @@ import assert from 'node:assert/strict';
 import { mock } from 'bun:test';
 import '../../../test/dom-setup.mjs';
 
+const successToasts: string[] = [];
+
 mock.module('$app/navigation', () => ({
 	goto: () => Promise.resolve(),
 	invalidateAll: () => Promise.resolve(),
@@ -26,7 +28,7 @@ mock.module('$app/state', () => ({
 mock.module('svelte-sonner', () => ({
 	toast: {
 		error: () => {},
-		success: () => {},
+		success: (message: unknown) => successToasts.push(String(message)),
 		info: () => {}
 	}
 }));
@@ -42,6 +44,7 @@ const { default: ServerConfiguration } = await import('./server-configuration.sv
 const originalConfigClient = rpcClient.config;
 afterEach(() => {
 	(rpcClient as unknown as { config: typeof originalConfigClient }).config = originalConfigClient;
+	successToasts.length = 0;
 });
 
 type Deferred<T> = {
@@ -260,6 +263,11 @@ test('a save that resolves after a server switch does not apply the previous ser
 			reset.disabled,
 			true,
 			"server A's stale baseline must not mark server B's configuration dirty"
+		);
+		assert.deepEqual(
+			successToasts,
+			[],
+			"server A's stale completion must not report a save for server B"
 		);
 	} finally {
 		ui.$destroy();

@@ -159,6 +159,55 @@ describe('mods browser store — catalog region', () => {
 		assert.equal(store.results.length, 0);
 		assert.equal(store.searching, false);
 	});
+
+	test('partial provider failure keeps results and exposes warnings', async () => {
+		const store = makeStore({
+			search: async () => ({
+				results: [result('survivor')],
+				warnings: ['hangar: API error, status 500']
+			})
+		});
+		store.setTarget(serverTarget);
+		await store.submitSearch();
+		assert.equal(store.searchError, '');
+		assert.deepEqual(
+			store.results.map((entry) => entry.id),
+			['survivor']
+		);
+		assert.deepEqual(store.searchWarnings, ['hangar: API error, status 500']);
+	});
+
+	test('a true empty success clears warnings and stays empty', async () => {
+		let response: { results: ReturnType<typeof result>[]; warnings?: string[] } = {
+			results: [result('survivor')],
+			warnings: ['modrinth: network error']
+		};
+		const store = makeStore({ search: async () => response });
+		store.setTarget(serverTarget);
+		await store.submitSearch();
+		response = { results: [], warnings: [] };
+		await store.submitSearch();
+		assert.equal(store.searchError, '');
+		assert.equal(store.results.length, 0);
+		assert.deepEqual(store.searchWarnings, []);
+	});
+
+	test('a total failure still wins over stale warnings', async () => {
+		let fail = false;
+		const store = makeStore({
+			search: async () => {
+				if (fail) throw new Error('provider search unavailable: no mod provider responded');
+				return { results: [], warnings: ['hangar: network error'] };
+			}
+		});
+		store.setTarget(serverTarget);
+		await store.submitSearch();
+		assert.equal(store.searchWarnings.length, 1);
+		fail = true;
+		await store.submitSearch();
+		assert.match(store.searchError, /provider search unavailable/);
+		assert.deepEqual(store.searchWarnings, []);
+	});
 });
 
 describe('mods browser store — detail region', () => {
