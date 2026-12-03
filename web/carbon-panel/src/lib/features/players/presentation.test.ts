@@ -43,6 +43,7 @@ import {
 	newRequestId,
 	previewTargets,
 	provenanceView,
+	presenceExplanation,
 	projectServerOptions,
 	serverOptionsFromRoster,
 	supportStateLabel,
@@ -290,6 +291,25 @@ test('field values keep units and render missing values as an em dash', () => {
 test('name history note explains the 2022 Mojang removal when backend omits it', () => {
 	assert.match(nameHistoryNote(undefined), /removed public name history \(2022-09-13\)/);
 	assert.equal(nameHistoryNote(' Custom note '), 'Custom note');
+});
+
+test('presence explanations keep unobserved and unknown distinct from offline', () => {
+	const unobserved = presenceExplanation(PlayerPresence.UNOBSERVED);
+	assert.match(unobserved, /No presence observation exists/);
+	assert.match(unobserved, /not the same as offline/);
+
+	const unknown = presenceExplanation(PlayerPresence.UNSPECIFIED);
+	assert.match(unknown, /did not report a presence state/);
+	assert.match(unknown, /not the same as offline/);
+
+	const offline = presenceExplanation(PlayerPresence.OFFLINE);
+	assert.match(offline, /not currently connected/);
+	assert.match(offline, /known offline state/);
+
+	assert.equal(
+		presenceExplanation(PlayerPresence.ONLINE),
+		'The panel currently observes this identity connected.'
+	);
 });
 
 test('action confirm metadata, side effects and bulk kinds are explicit', () => {

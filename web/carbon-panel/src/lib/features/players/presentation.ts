@@ -90,18 +90,35 @@ export function presenceLabel(presence: PlayerPresence): string {
 }
 
 /** CarbonTag palette role. Text label is always rendered alongside this. */
-export function presenceTagType(
-	presence: PlayerPresence
-): 'green' | 'gray' | 'yellow' | 'cool-gray' {
+export function presenceTagType(presence: PlayerPresence): 'green' | 'blue' | 'gray' | 'cool-gray' {
 	switch (presence) {
 		case PlayerPresence.ONLINE:
 			return 'green';
 		case PlayerPresence.RECENTLY_SEEN:
-			return 'yellow';
+			return 'blue';
 		case PlayerPresence.UNOBSERVED:
 			return 'cool-gray';
 		default:
 			return 'gray';
+	}
+}
+
+/**
+ * Plain-language expansion of the presence enum. It restates what the server
+ * reported; it never upgrades an unknown or unobserved state into "offline".
+ */
+export function presenceExplanation(presence: PlayerPresence): string {
+	switch (presence) {
+		case PlayerPresence.ONLINE:
+			return 'The panel currently observes this identity connected.';
+		case PlayerPresence.RECENTLY_SEEN:
+			return 'Observed recently, but not in the current online set.';
+		case PlayerPresence.OFFLINE:
+			return 'The panel has observed this identity and it is not currently connected. This is a known offline state, not missing data.';
+		case PlayerPresence.UNOBSERVED:
+			return 'No presence observation exists for this identity yet. This is not the same as offline.';
+		default:
+			return 'The server did not report a presence state. This is not the same as offline.';
 	}
 }
 
