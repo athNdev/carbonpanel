@@ -247,9 +247,13 @@ func (x *SearchModsRequest) GetSide() string {
 
 // SearchModsResponse is a page of mod search results.
 type SearchModsResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Results       []*BrowseModResult     `protobuf:"bytes,1,rep,name=results,proto3" json:"results,omitempty"`
-	Count         int32                  `protobuf:"varint,2,opt,name=count,proto3" json:"count,omitempty"`
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Results []*BrowseModResult     `protobuf:"bytes,1,rep,name=results,proto3" json:"results,omitempty"`
+	Count   int32                  `protobuf:"varint,2,opt,name=count,proto3" json:"count,omitempty"`
+	// Providers that failed while other providers still answered. Empty means
+	// every configured provider responded; a non-empty list means the results
+	// above are partial coverage, not an empty catalog.
+	Warnings      []string `protobuf:"bytes,3,rep,name=warnings,proto3" json:"warnings,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -296,6 +300,13 @@ func (x *SearchModsResponse) GetCount() int32 {
 		return x.Count
 	}
 	return 0
+}
+
+func (x *SearchModsResponse) GetWarnings() []string {
+	if x != nil {
+		return x.Warnings
+	}
+	return nil
 }
 
 // ModDependency is a dependency declared by a mod version.
@@ -811,10 +822,11 @@ const file_carbonpanel_v1_mod_browse_proto_rawDesc = "" +
 	"\x06loader\x18\x04 \x01(\tR\x06loader\x12\x1d\n" +
 	"\n" +
 	"mc_version\x18\x05 \x01(\tR\tmcVersion\x12\x12\n" +
-	"\x04side\x18\x06 \x01(\tR\x04side\"e\n" +
+	"\x04side\x18\x06 \x01(\tR\x04side\"\x81\x01\n" +
 	"\x12SearchModsResponse\x129\n" +
 	"\aresults\x18\x01 \x03(\v2\x1f.carbonpanel.v1.BrowseModResultR\aresults\x12\x14\n" +
-	"\x05count\x18\x02 \x01(\x05R\x05count\"\x8c\x01\n" +
+	"\x05count\x18\x02 \x01(\x05R\x05count\x12\x1a\n" +
+	"\bwarnings\x18\x03 \x03(\tR\bwarnings\"\x8c\x01\n" +
 	"\rModDependency\x12\x1d\n" +
 	"\n" +
 	"project_id\x18\x01 \x01(\tR\tprojectId\x12\x1d\n" +

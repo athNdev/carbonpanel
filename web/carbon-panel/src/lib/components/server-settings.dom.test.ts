@@ -13,7 +13,10 @@ mock.module('$app/navigation', () => ({
 	invalidateAll: () => Promise.resolve(),
 	onNavigate: () => {},
 	beforeNavigate: () => {},
-	afterNavigate: () => {}
+	afterNavigate: () => {},
+	pushState: () => {},
+	replaceState: () => {},
+	preloadData: () => Promise.resolve()
 }));
 mock.module('$app/paths', () => ({
 	resolve: (path: string) => path,
@@ -86,6 +89,15 @@ function saveButton(target: HTMLElement): HTMLButtonElement {
 	return button;
 }
 
+/** The Save action while it also renders the in-flight spinner label. */
+function saveAction(target: HTMLElement): HTMLButtonElement {
+	const button = Array.from(target.querySelectorAll('button')).find((candidate) =>
+		candidate.textContent?.includes('Save Changes')
+	);
+	assert.ok(button, 'the settings form exposes its Save action');
+	return button;
+}
+
 test('a save that resolves after a server switch does not move the new server baseline', async () => {
 	const pending = deferred<void>();
 	const updates: Array<{ id: string; name: string }> = [];
@@ -152,6 +164,77 @@ test('a save that resolves after a server switch does not move the new server ba
 		);
 	} finally {
 		pending.resolve();
+		await flush(0);
+		ui.$destroy();
+		target.remove();
+	}
+});
+
+test('a stale settings save cannot clear a newer save in flight', async () => {
+	const pending = new Map<string, Deferred<void>>();
+	(rpcClient as unknown as { server: Record<string, unknown> }).server = {
+		updateServer: (request: { id: string }) => {
+			const save = deferred<void>();
+			pending.set(request.id, save);
+			return save.promise;
+		}
+	};
+	(rpcClient as unknown as { node: Record<string, unknown> }).node = {
+		listNodes: async () => ({ nodes: [] })
+	};
+	(rpcClient as unknown as { minecraft: Record<string, unknown> }).minecraft = {
+		getMinecraftVersions: async () => ({ versions: [] }),
+		getModLoaders: async () => ({ modloaders: [] }),
+		getDockerImages: async () => ({ images: [] }),
+		getLoaderVersions: async () => ({ versions: [] })
+	};
+
+	const target = document.createElement('div');
+	document.body.appendChild(target);
+	const ui = createClassComponent({
+		component: ServerSettings as never,
+		target,
+		props: { server }
+	});
+
+	try {
+		await flush();
+		const nameA = target.querySelector<HTMLInputElement>('#name');
+		assert.ok(nameA, 'server A renders its name field');
+		nameA.value = 'alpha-edited';
+		nameA.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true }));
+		await flush(10);
+		saveButton(target).click();
+		await flush(10);
+		assert.ok(pending.has(server.id), 'server A sent its own save');
+
+		// The operator moves to B and starts a newer save while A is in flight.
+		ui.$set({ server: otherServer });
+		await flush();
+		const nameB = target.querySelector<HTMLInputElement>('#name');
+		assert.ok(nameB, 'server B renders its name field');
+		nameB.value = 'bravo-edited';
+		nameB.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true }));
+		await flush(10);
+		saveAction(target).click();
+		await flush(10);
+		assert.ok(pending.has(otherServer.id), 'server B sent its own save');
+
+		pending.get(server.id)?.resolve();
+		await flush();
+		assert.equal(
+			saveAction(target).disabled,
+			true,
+			"server A's stale completion must not re-enable server B's Save while B is saving"
+		);
+
+		pending.get(otherServer.id)?.resolve();
+		await flush();
+		assert.equal(target.querySelector<HTMLInputElement>('#name')?.value, 'bravo-edited');
+		assert.equal(saveAction(target).disabled, true, 'server B saved and is clean');
+	} finally {
+		pending.get(server.id)?.resolve();
+		pending.get(otherServer.id)?.resolve();
 		await flush(0);
 		ui.$destroy();
 		target.remove();

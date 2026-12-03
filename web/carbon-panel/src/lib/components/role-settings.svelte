@@ -411,7 +411,7 @@ one at https://mozilla.org/MPL/2.0/.
 					showCreateDialog = true;
 				}}
 			>
-				<Plus class="mr-2 h-4 w-4" />
+				<Plus class="h-4 w-4" />
 				Create Role
 			</CarbonButton>
 		{/if}
@@ -493,7 +493,7 @@ one at https://mozilla.org/MPL/2.0/.
 									openPermissionsDialog(role);
 								}}
 							>
-								<Edit class="mr-1 h-3 w-3" />
+								<Edit class="h-3 w-3" />
 								Edit ({role.permissions?.length || 0})
 							</CarbonButton>
 						{:else}
@@ -933,11 +933,7 @@ one at https://mozilla.org/MPL/2.0/.
 				>
 					Cancel
 				</CarbonButton>
-				<CarbonButton
-					onclick={savePermissions}
-					disabled={savingPermissions}
-					class="h-11 gap-2 px-8"
-				>
+				<CarbonButton onclick={savePermissions} disabled={savingPermissions} class="h-11 px-8">
 					{#if savingPermissions}
 						<Loader2 class="h-4 w-4 animate-spin" />
 						Saving…

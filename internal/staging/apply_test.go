@@ -368,7 +368,7 @@ func TestNextRestartContentIsNotAppliedByTheSweep(t *testing.T) {
 	body, err := os.ReadFile(filepath.Join(data, "mod.jar"))
 	require.NoError(t, err)
 	require.Equal(t, "bytes", string(body))
-	undo()
+	require.NoError(t, undo.Undo())
 	require.NoFileExists(t, filepath.Join(data, "mod.jar"))
 	rows, err := store.ListStagedContent(ctx, server.ID)
 	require.NoError(t, err)

@@ -33,7 +33,8 @@ const loaderByName: Record<string, ModLoader> = {
 	spigot: ModLoader.SPIGOT,
 	bukkit: ModLoader.BUKKIT,
 	purpur: ModLoader.PURPUR,
-	folia: ModLoader.FOLIA
+	folia: ModLoader.FOLIA,
+	pufferfish: ModLoader.PUFFERFISH
 };
 
 export function blueprintModLoader(name: string): ModLoader {

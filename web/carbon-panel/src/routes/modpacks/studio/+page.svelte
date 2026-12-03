@@ -323,7 +323,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		{/snippet}
 		{#snippet actions()}
 			<CarbonButton kind="ghost" size="md" class="whitespace-nowrap" href={resolve('/modpacks')}>
-				<Boxes class="mr-2 h-4 w-4" />
+				<Boxes class="h-4 w-4" />
 				Browse Modpacks
 			</CarbonButton>
 
@@ -333,7 +333,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 				class="whitespace-nowrap"
 				onclick={() => (importDialogOpen = true)}
 			>
-				<UploadCloud class="mr-2 h-4 w-4" />
+				<UploadCloud class="h-4 w-4" />
 				Import Modpack
 			</CarbonButton>
 
@@ -343,7 +343,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 				class="whitespace-nowrap"
 				onclick={() => (createDialogOpen = true)}
 			>
-				<Plus class="mr-2 h-4 w-4" />
+				<Plus class="h-4 w-4" />
 				Create Modpack
 			</CarbonButton>
 		{/snippet}
@@ -396,7 +396,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 					class="whitespace-nowrap"
 					onclick={() => (importDialogOpen = true)}
 				>
-					<UploadCloud class="mr-2 h-4 w-4" />
+					<UploadCloud class="h-4 w-4" />
 					Import Modpack
 				</CarbonButton>
 				<CarbonButton
@@ -405,7 +405,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 					class="whitespace-nowrap"
 					onclick={() => (createDialogOpen = true)}
 				>
-					<Plus class="mr-2 h-4 w-4" />
+					<Plus class="h-4 w-4" />
 					Create Modpack
 				</CarbonButton>
 			</div>
@@ -607,7 +607,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 				disabled={creating || !newName.trim()}
 			>
 				{#if creating}
-					<Loader2 class="mr-2 h-4 w-4 animate-spin" />
+					<Loader2 class="h-4 w-4 animate-spin" />
 					Creating...
 				{:else}
 					Create Modpack
@@ -670,7 +670,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			</CarbonButton>
 			<CarbonButton kind="primary" onclick={handleImportPack} disabled={importing || !importFile}>
 				{#if importing}
-					<Loader2 class="mr-2 h-4 w-4 animate-spin" />
+					<Loader2 class="h-4 w-4 animate-spin" />
 					Importing...
 				{:else}
 					Import Modpack

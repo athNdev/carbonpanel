@@ -12,6 +12,7 @@ describe('contentDirectoryFor', () => {
 			ModLoader.SPIGOT,
 			ModLoader.PAPER,
 			ModLoader.PURPUR,
+			ModLoader.PUFFERFISH,
 			ModLoader.FOLIA
 		]) {
 			assert.equal(contentDirectoryFor(loader), 'plugins', `${loader} is plugin-capable`);
@@ -47,6 +48,7 @@ describe('catalogPlatformsFor', () => {
 			ModLoader.SPIGOT,
 			ModLoader.PAPER,
 			ModLoader.PURPUR,
+			ModLoader.PUFFERFISH,
 			ModLoader.FOLIA
 		]) {
 			assert.deepEqual(catalogPlatformsFor(loader), ['modrinth'], `${loader} is plugin-capable`);

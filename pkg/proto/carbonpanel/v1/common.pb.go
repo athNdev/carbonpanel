@@ -126,6 +126,7 @@ const (
 	ModLoader_MOD_LOADER_MODRINTH        ModLoader = 15
 	ModLoader_MOD_LOADER_NEOFORGE        ModLoader = 16
 	ModLoader_MOD_LOADER_FOLIA           ModLoader = 17
+	ModLoader_MOD_LOADER_PUFFERFISH      ModLoader = 18
 )
 
 // Enum value maps for ModLoader.
@@ -149,6 +150,7 @@ var (
 		15: "MOD_LOADER_MODRINTH",
 		16: "MOD_LOADER_NEOFORGE",
 		17: "MOD_LOADER_FOLIA",
+		18: "MOD_LOADER_PUFFERFISH",
 	}
 	ModLoader_value = map[string]int32{
 		"MOD_LOADER_UNSPECIFIED":     0,
@@ -169,6 +171,7 @@ var (
 		"MOD_LOADER_MODRINTH":        15,
 		"MOD_LOADER_NEOFORGE":        16,
 		"MOD_LOADER_FOLIA":           17,
+		"MOD_LOADER_PUFFERFISH":      18,
 	}
 )
 
@@ -1821,7 +1824,7 @@ const file_carbonpanel_v1_common_proto_rawDesc = "" +
 	"\x17SERVER_STATUS_UNHEALTHY\x10\b\x12\x18\n" +
 	"\x14SERVER_STATUS_PAUSED\x10\t\x12\x1b\n" +
 	"\x17SERVER_STATUS_DEEPSLEEP\x10\n" +
-	"*\xcb\x03\n" +
+	"*\xe6\x03\n" +
 	"\tModLoader\x12\x1a\n" +
 	"\x16MOD_LOADER_UNSPECIFIED\x10\x00\x12\x16\n" +
 	"\x12MOD_LOADER_VANILLA\x10\x01\x12\x14\n" +
@@ -1841,7 +1844,8 @@ const file_carbonpanel_v1_common_proto_rawDesc = "" +
 	"\x1aMOD_LOADER_AUTO_CURSEFORGE\x10\x0e\x12\x17\n" +
 	"\x13MOD_LOADER_MODRINTH\x10\x0f\x12\x17\n" +
 	"\x13MOD_LOADER_NEOFORGE\x10\x10\x12\x14\n" +
-	"\x10MOD_LOADER_FOLIA\x10\x11BHZFgithub.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1;carbonpanelv1b\x06proto3"
+	"\x10MOD_LOADER_FOLIA\x10\x11\x12\x19\n" +
+	"\x15MOD_LOADER_PUFFERFISH\x10\x12BHZFgithub.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1;carbonpanelv1b\x06proto3"
 
 var (
 	file_carbonpanel_v1_common_proto_rawDescOnce sync.Once

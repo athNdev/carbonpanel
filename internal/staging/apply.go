@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	storage "github.com/athNdev/carbon-panel/internal/db"
@@ -233,12 +234,14 @@ func reconcileOpenBatchState(ctx context.Context, store *storage.Store, batchID 
 // module whose container spec changed. preflight decides those staged recreates
 // read-only on the exact content this call commits, after the batch load below,
 // so a module staged since an earlier batch read cannot reach commitFiles
-// undecided; a nil preflight skips the check. The returned function puts the
+// undecided; a nil preflight skips the check. The returned handle puts the
 // files and module fields back and returns the rows to staged. The commit holds
 // the server's exclusive data-path publication claim throughout, so a direct
 // panel write or an archive export already owning the tree refuses it and the
-// batch stays staged for a later restart.
-func CommitNextRestartFiles(ctx context.Context, store *storage.Store, server *storage.Server, recreateModule func(context.Context, string) error, preflight ModulePreflight, resolvers ...*nodestorage.Resolver) (func(), error) {
+// batch stays staged for a later restart. The claim is released when this call
+// returns; Undo re-acquires it, so a caller-side rollback cannot overwrite a
+// direct write that started after the commit.
+func CommitNextRestartFiles(ctx context.Context, store *storage.Store, server *storage.Server, recreateModule func(context.Context, string) error, preflight ModulePreflight, resolvers ...*nodestorage.Resolver) (*NextRestartUndo, error) {
 	resolver := firstResolver(resolvers)
 	batch, err := store.OpenUpdateBatch(ctx, server.ID)
 	if err != nil || batch == nil || batch.Window != string(storage.UpdateWindowNextRestart) {
@@ -304,9 +307,62 @@ func CommitNextRestartFiles(ctx context.Context, store *storage.Store, server *s
 		}
 		applied = append(applied, content[i].ID)
 	}
-	return func() {
-		_ = undoApply(ctx, store, moduleRestore(undoModules, restoreFilesNow), nil, applied)
+	return &NextRestartUndo{
+		serverID: server.ID,
+		undo: func() error {
+			return undoApply(ctx, store, moduleRestore(undoModules, restoreFilesNow), nil, applied)
+		},
 	}, nil
+}
+
+// NextRestartUndo rolls back one committed next-restart batch. The commit
+// releases its data-path publication claim before returning, so Undo takes the
+// same exclusive claim again for the whole rollback. A direct panel write or
+// archive export that owns the tree refuses the rollback with
+// ErrServerDataWrite/ErrModuleArchiveExport; nothing live is rewritten and the
+// batch rows stay applied so a later retry can finish. Finish records that the
+// caller no longer needs the rollback after a successful lifecycle operation.
+type NextRestartUndo struct {
+	serverID string
+	undo     func() error
+
+	mu       sync.Mutex
+	finished bool
+}
+
+// Undo restores the committed files and module fields and returns the content
+// rows to staged. It is a no-op after Finish or a successful Undo. A refusal
+// leaves the batch recoverable and can be retried once the path is free.
+func (u *NextRestartUndo) Undo() error {
+	if u == nil {
+		return nil
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.finished {
+		return nil
+	}
+	publication, err := module.TryBeginServerStagedPublication(u.serverID)
+	if err != nil {
+		return err
+	}
+	defer publication.Release()
+	if err := u.undo(); err != nil {
+		return err
+	}
+	u.finished = true
+	return nil
+}
+
+// Finish records that the lifecycle operation succeeded and the rollback is no
+// longer needed. No data-path claim is held between commit and Finish.
+func (u *NextRestartUndo) Finish() {
+	if u == nil {
+		return
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.finished = true
 }
 
 // FinishNextRestartBatch closes a next-restart batch once nothing in it is

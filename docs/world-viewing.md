@@ -7,10 +7,12 @@ modifies or teleports anything. The governing decisions are in
 `knowledge/architecture/world-viewing.md`.
 
 Open a server and expand its **World View** card to explore the map. The
-server’s **World** tab opens the same viewer through **Open map**. The card
-shows either a renderer preview or sampled saved terrain. Previously shared
-map links continue to open a standalone viewer for recipients with map access.
-If the active level is still unknown, Carbon Panel checks for
+server’s **World** tab opens the same viewer through **Open map**. The World
+Library also lists worlds already running on servers; **View map** opens the
+same viewer in a large modal on the library route, without navigating to the
+server. The card shows either a renderer preview or sampled saved terrain.
+Previously shared map links continue to open a standalone viewer for recipients
+with map access. If the active level is still unknown, Carbon Panel checks for
 the active map using that server’s World View read permission. A [built-in
 terrain map](world-terrain.md) opens supported local Java saves without a
 module. Choose **Set up a 3D map with BlueMap** from a built-in map, or

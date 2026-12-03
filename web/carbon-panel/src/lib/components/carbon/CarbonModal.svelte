@@ -142,16 +142,20 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 		// Walk ancestors because hidden/display:none/visibility:hidden on a
 		// wrapper removes every descendant from the sequential tab order too.
+		// A collapsed CarbonAccordionItem keeps its descendants laid out
+		// (grid-rows-[0fr] with overflow hidden) but marks them inert, so the
+		// inert ancestor must be excluded explicitly.
 		let node: HTMLElement | null = el;
 		while (node) {
 			if (node.hasAttribute('hidden')) return false;
+			if (node.hasAttribute('inert')) return false;
 			const style = getComputedStyle(node);
 			if (style.display === 'none') return false;
 			if (style.visibility === 'hidden' || style.visibility === 'collapse') return false;
 			node = node.parentElement;
 		}
 
-		return true;
+		return el.offsetParent !== null || el.offsetWidth > 0 || el.offsetHeight > 0;
 	}
 
 	function getSequentialFocusables(container: HTMLElement): HTMLElement[] {

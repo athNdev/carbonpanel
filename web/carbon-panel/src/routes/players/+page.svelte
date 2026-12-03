@@ -17,7 +17,9 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	);
 
 	onMount(() => {
-		if ($serversStore.length === 0) void serversStore.fetchServers(true);
+		// This is a background hydration for the selector; the dashboard and
+		// servers page own the visible failure surface and Retry.
+		if ($serversStore.length === 0) void serversStore.fetchServers(true).catch(() => {});
 	});
 </script>
 

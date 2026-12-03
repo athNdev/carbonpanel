@@ -448,7 +448,7 @@ one at https://mozilla.org/MPL/2.0/.
 							onclick={handleOIDCLogin}
 							disabled={loading}
 						>
-							<Shield class="mr-2 h-4 w-4" />
+							<Shield class="h-4 w-4" />
 							Sign in with SSO
 						</CarbonButton>
 					{/if}
@@ -524,7 +524,7 @@ one at https://mozilla.org/MPL/2.0/.
 							disabled={loading}
 						>
 							{#if loading}
-								<Loader2 class="mr-2 h-4 w-4 animate-spin" />
+								<Loader2 class="h-4 w-4 animate-spin" />
 								Creating account…
 							{:else}
 								Create account
@@ -570,7 +570,7 @@ one at https://mozilla.org/MPL/2.0/.
 						disabled={loading || !recoveryKey}
 					>
 						{#if loading}
-							<Loader2 class="mr-2 h-4 w-4 animate-spin" />
+							<Loader2 class="h-4 w-4 animate-spin" />
 							Resetting…
 						{:else}
 							Reset panel

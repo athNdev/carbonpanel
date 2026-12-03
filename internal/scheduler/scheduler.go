@@ -1227,8 +1227,14 @@ func recreateForPendingStagedConfig(ctx context.Context, store stagedLifecycleSt
 	if len(resolvers) > 0 {
 		resolver = resolvers[0]
 	}
-	undoFiles := func() {}
+	undoFiles := (*staging.NextRestartUndo)(nil)
 	contentReady := false
+	rollback := func(undoErr error) error {
+		if undoErr != nil && log != nil {
+			log.Error("Failed to roll back staged content on server %s: %v", server.ID, undoErr)
+		}
+		return undoErr
+	}
 	if concrete, ok := store.(*storage.Store); ok {
 		// Scheduled restart/deep-sleep has no user identity. CommitNextRestartFiles
 		// runs this read-only check on the exact batch content it is about to
@@ -1260,13 +1266,11 @@ func recreateForPendingStagedConfig(ctx context.Context, store stagedLifecycleSt
 	}
 	appliedRecords, err := ApplyOnRestartStagedConfigRecords(ctx, store, server.ID)
 	if err != nil {
-		undoFiles()
-		return true, fmt.Errorf("failed to apply staged server configuration: %w", err)
+		return true, errors.Join(fmt.Errorf("failed to apply staged server configuration: %w", err), rollback(undoFiles.Undo()))
 	}
 	pending, err := HasPendingRestartStagedConfigRecreate(ctx, store, server.ID, server.LastStarted)
 	if err != nil {
-		undoFiles()
-		return true, fmt.Errorf("failed to check staged configuration recovery: %w", err)
+		return true, errors.Join(fmt.Errorf("failed to check staged configuration recovery: %w", err), rollback(undoFiles.Undo()))
 	}
 	if len(appliedRecords) == 0 && !pending && !contentReady {
 		return false, nil
@@ -1289,7 +1293,7 @@ func recreateForPendingStagedConfig(ctx context.Context, store stagedLifecycleSt
 			// for retry/reconciliation rather than roll back only the database.
 			return true, fmt.Errorf("replacement container created but ID could not be saved: %w", recreateErr)
 		}
-		undoFiles()
+		undoErr := rollback(undoFiles.Undo())
 		// Rollback newly applied staged configs on container recreate failure (SCH-1)
 		for _, rec := range appliedRecords {
 			if _, rbErr := store.RollbackStagedConfigChange(ctx, rec.ID); rbErr != nil && log != nil {
@@ -1298,13 +1302,16 @@ func recreateForPendingStagedConfig(ctx context.Context, store stagedLifecycleSt
 				log.Warn("Auto-rolled back staged config %s due to scheduled recreate failure on server %s", rec.ID, server.ID)
 			}
 		}
-		return true, fmt.Errorf("failed to recreate server with staged configuration: %w", recreateErr)
+		return true, errors.Join(
+			fmt.Errorf("failed to recreate server with staged configuration: %w", recreateErr),
+			undoErr,
+		)
 	}
 	if startReplacement && !result.WasRunning {
 		if err := serverruntime.Start(ctx, store, dockerClient, server); err != nil {
 			server.Status = storage.StatusError
 			_ = store.UpdateServer(ctx, server)
-			undoFiles()
+			undoErr := rollback(undoFiles.Undo())
 			for _, rec := range appliedRecords {
 				if _, rbErr := store.RollbackStagedConfigChange(ctx, rec.ID); rbErr != nil && log != nil {
 					log.Error("Failed to auto-rollback staged config %s after scheduled start failure: %v", rec.ID, rbErr)
@@ -1312,9 +1319,13 @@ func recreateForPendingStagedConfig(ctx context.Context, store stagedLifecycleSt
 					log.Warn("Auto-rolled back staged config %s due to scheduled start failure on server %s", rec.ID, server.ID)
 				}
 			}
-			return true, fmt.Errorf("failed to start recreated server: %w", err)
+			return true, errors.Join(
+				fmt.Errorf("failed to start recreated server: %w", err),
+				undoErr,
+			)
 		}
 	}
+	undoFiles.Finish()
 	if concrete, ok := store.(*storage.Store); ok {
 		_ = staging.FinishNextRestartBatch(ctx, concrete, server.ID)
 	}

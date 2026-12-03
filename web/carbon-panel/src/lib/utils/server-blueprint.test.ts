@@ -8,7 +8,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { ModLoader } from '$lib/proto/carbonpanel/v1/common_pb';
-import { nativeBedrockLimitation, resolveCreateBlueprint } from './server-blueprint';
+import {
+	blueprintModLoader,
+	nativeBedrockLimitation,
+	resolveCreateBlueprint
+} from './server-blueprint';
 
 test('qualified Java seed resolves image, TYPE env and Java protocol', () => {
 	const spec = resolveCreateBlueprint({
@@ -27,6 +31,13 @@ test('qualified Java seed resolves image, TYPE env and Java protocol', () => {
 	assert.equal(spec.memoryMb, 4096);
 	assert.equal(spec.modLoader, ModLoader.PAPER);
 	assert.equal(spec.limitation, '');
+});
+
+test('a Pufferfish blueprint keeps its loader instead of falling back to Vanilla', () => {
+	// Every unknown name resolves to VANILLA, so a missing table entry silently
+	// creates a Vanilla server from a Pufferfish seed.
+	assert.equal(blueprintModLoader('pufferfish'), ModLoader.PUFFERFISH);
+	assert.equal(blueprintModLoader(' Pufferfish '), ModLoader.PUFFERFISH);
 });
 
 test('Bedrock full-image seed is labeled, not a native edition path', () => {
