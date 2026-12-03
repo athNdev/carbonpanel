@@ -406,6 +406,7 @@ SPDX-License-Identifier: MPL-2.0
 						label="Saved world revisions"
 						title="Saved revisions"
 						description="Immutable copies you can bind to a server. Open a revision for provenance, bindings and compatibility."
+						tableClass="table-fixed library-revisions-table"
 					>
 						{#snippet toolbar()}
 							<div class="flex min-w-0 flex-wrap items-center gap-2">
@@ -450,28 +451,33 @@ SPDX-License-Identifier: MPL-2.0
 						{/snippet}
 						{#snippet header()}
 							<tr>
-								{@render sortHeader('name', 'World')}
+								{@render sortHeader('name', 'World', 'w-[30%]')}
 								<th
 									scope="col"
-									class="hidden px-3 py-3 text-xs font-semibold tracking-wide uppercase md:table-cell"
+									class="hidden w-[18%] px-3 py-3 text-xs font-semibold tracking-wide uppercase md:table-cell"
 								>
 									Edition / family
 								</th>
-								{@render sortHeader('revisions', 'Revisions', 'hidden min-[360px]:table-cell')}
+								{@render sortHeader(
+									'revisions',
+									'Revisions',
+									'hidden w-[18%] min-[360px]:table-cell'
+								)}
 								<th
 									scope="col"
-									class="hidden px-3 py-3 text-xs font-semibold tracking-wide uppercase lg:table-cell"
+									class="hidden w-[16%] px-3 py-3 text-xs font-semibold tracking-wide uppercase lg:table-cell"
 								>
 									Current revision
 								</th>
-								{@render sortHeader('updated', 'Updated', 'hidden lg:table-cell')}
+								{@render sortHeader('updated', 'Updated', 'hidden w-[18%] lg:table-cell')}
 							</tr>
 						{/snippet}
 						{#each filtered as entry (entry.id)}
 							<tr class="align-top transition-colors hover:bg-accent">
-								<td class="min-w-[12rem] px-3 py-3.5">
+								<td class="min-w-0 px-3 py-3.5">
 									<a
 										href={resolve('/library/[id]', { id: entry.id })}
+										title={entry.name}
 										class="focus-ring block truncate font-medium text-foreground hover:text-accent-text hover:underline"
 									>
 										{entry.name || shortId(entry.id)}
@@ -514,7 +520,7 @@ SPDX-License-Identifier: MPL-2.0
 									{shortId(entry.currentRevisionId)}
 								</td>
 								<td
-									class="hidden px-3 py-3.5 font-mono text-xs text-muted-foreground lg:table-cell"
+									class="hidden px-3 py-3.5 font-mono text-xs break-words text-muted-foreground lg:table-cell"
 								>
 									{formatTimestamp(entry.updatedAt)}
 								</td>
@@ -594,7 +600,7 @@ SPDX-License-Identifier: MPL-2.0
 					</div>
 					<CarbonButton
 						kind="ghost"
-						size="sm"
+						size="md"
 						iconOnly
 						class="shrink-0"
 						aria-label="Refresh running server worlds"

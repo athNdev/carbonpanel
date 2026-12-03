@@ -14,6 +14,8 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		/** Accessible name for the table element; defaults to the visible title. */
 		label?: string;
 		class?: string;
+		/** Extra classes for the table element itself (for example column layout). */
+		tableClass?: string;
 		toolbar?: Snippet;
 		header?: Snippet;
 		children?: Snippet;
@@ -24,6 +26,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		description = '',
 		label = '',
 		class: className = '',
+		tableClass = '',
 		toolbar,
 		header,
 		children
@@ -55,7 +58,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 	<div class="overflow-x-auto">
 		<table
-			class="w-full border-collapse text-left font-sans text-sm"
+			class="w-full border-collapse text-left font-sans text-sm {tableClass}"
 			aria-label={label || title || undefined}
 		>
 			{#if header}

@@ -54,7 +54,7 @@ test('library list has grouped controls and distinct loading, empty, no-match an
 	assert.match(list, /aria-label="Filter revisions by edition"/);
 	assert.match(list, /aria-sort=\{sortMode === key/);
 	assert.match(list, /label="Saved world revisions"/);
-	assert.match(list, /hidden min-\[360px\]:table-cell/);
+	assert.match(list, /hidden w-\[18%\] min-\[360px\]:table-cell/);
 	assert.match(list, /role="alert"|CarbonErrorState/);
 	assert.match(list, /No saved library revisions yet/);
 	assert.match(list, /No matching revisions/);
@@ -64,6 +64,38 @@ test('library list has grouped controls and distinct loading, empty, no-match an
 	assert.match(list, /aria-label="Refresh running server worlds"/);
 	assert.match(list, /<h2 id="running-worlds-heading"/);
 	assert.match(list, /Running server worlds/);
+});
+
+test('saved revisions table fits desktop rows and exposes long names', () => {
+	// Fixed column shares keep every visible column inside the table instead of
+	// letting the longest name blow the row past the card and hide "Updated"
+	// behind a scrollbar written off with `.scrollbar-width: none`.
+	assert.match(list, /tableClass="table-fixed library-revisions-table"/);
+	for (const share of ['w-[30%]', 'w-[18%]', 'w-[16%]']) {
+		assert.ok(list.includes(share), `header must declare the ${share} column share`);
+	}
+	assert.match(list, /w-\[30%\][\s\S]*w-\[18%\][\s\S]*w-\[16%\]/);
+	assert.match(list, /title=\{entry\.name\}/);
+	assert.match(list, /<td class="min-w-0 px-3 py-3\.5">/);
+	assert.doesNotMatch(list, /min-w-\[12rem\]/);
+});
+
+test('narrow table safety net keeps fixed and scroll-region tables real tables', () => {
+	// The global <=767px `table { display:block; overflow-x:auto }` rule makes
+	// table-layout:fixed a no-op and gives a scroll-region table its own hidden
+	// scroller. These opt-outs restore the intended owner of the overflow.
+	const css = readFileSync(new URL('../../../app.css', import.meta.url), 'utf8');
+	assert.match(
+		css,
+		/\.library-revisions-table,\s*\.scroll-region > table\s*\{\s*display: table;\s*overflow: visible;/
+	);
+});
+
+test('the running-worlds refresh keeps the shared Carbon icon-button hit area', () => {
+	assert.match(
+		list,
+		/<CarbonButton[\s\S]*kind="ghost"[\s\S]*size="md"[\s\S]*iconOnly[\s\S]*aria-label="Refresh running server worlds"/
+	);
 });
 
 test('library map is a same-route modal for the exact running server world', () => {
@@ -132,6 +164,27 @@ test('live worlds stay secondary to saved revisions and distinguish pending read
 test('live world edition labels recognise the Bedrock image', () => {
 	assert.match(list, /itzg\/minecraft-bedrock-server/);
 	assert.match(list, /edition === 'bedrock'[\s\S]*'Bedrock'/);
+});
+
+test('detail tabs wrap and data tables become visible keyboard scroll regions', () => {
+	// At 390px the four labels need more width than the panel has. Wrapping
+	// keeps every tab reachable without a hidden scroll strip or page gutter.
+	assert.match(detail, /<CarbonTabs \{tabs\} bind:selectedTab idPrefix="world" wrap \/>/);
+	// Narrow tables still need sideways room, so the overflow is a named,
+	// focusable region with a visible bar rather than invisible clipping.
+	assert.equal((detail.match(/class="scroll-region focus-ring hidden md:block"/g) ?? []).length, 4);
+	for (const label of [
+		'Revision history',
+		'Active bindings',
+		'Compatibility findings',
+		'Import jobs'
+	]) {
+		assert.ok(detail.includes(`aria-label="${label}"`), `missing scroll region ${label}`);
+	}
+	// Below md the same rows render as cards so no column sits off-screen at
+	// rest; the desktop scroll regions are the only horizontal owners.
+	assert.equal((detail.match(/class="divide-y divide-border md:hidden"/g) ?? []).length, 4);
+	assert.doesNotMatch(detail, /class="overflow-x-auto"/);
 });
 
 test('detail route shows classified findings, gating, binding and explicit recovery', () => {
