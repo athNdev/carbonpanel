@@ -22,6 +22,7 @@ one at https://mozilla.org/MPL/2.0/.
 		serverStatusTone as getStatusTagType
 	} from '$lib/features/servers/presentation';
 	import { serversStore, serverInventory, serverActions } from '$lib/stores/servers';
+	import { reportServerActionFailure } from '$lib/features/servers/action-failure';
 	import { dirtySections, dirtySectionLabels } from '$lib/stores/dirty-sections.svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
@@ -105,6 +106,8 @@ one at https://mozilla.org/MPL/2.0/.
 	let loading = $state(true);
 	let loadError = $state<string | null>(null);
 	let actionLoading = $state(false);
+	let archiveExport = $state<{ show: () => void } | null>(null);
+	let serverActionsTrigger = $state<HTMLButtonElement | null>(null);
 	// OSS-468: name the lifecycle action that is in flight so the disabled
 	// controls still explain themselves to sighted and assistive-technology users.
 	const actionStatusLabels = {
@@ -119,7 +122,6 @@ one at https://mozilla.org/MPL/2.0/.
 	let pendingAction = $state<LifecycleAction | null>(null);
 	const actionStatusId = 'server-action-status';
 	let actionStatusElement = $state<HTMLElement | null>(null);
-	let moreActionsTrigger = $state<HTMLButtonElement | null>(null);
 
 	async function focusActionStatus() {
 		// Let the dropdown finish closing and the status line render before moving
@@ -370,9 +372,7 @@ one at https://mozilla.org/MPL/2.0/.
 									: 'Server is starting...'
 			);
 		} catch (error) {
-			toast.error(
-				`Failed to ${action} server: ${error instanceof Error ? error.message : 'Unknown error'}`
-			);
+			reportServerActionFailure(action, error);
 			await loadServer(true);
 		} finally {
 			const restoreTriggerFocus = document.activeElement === actionStatusElement;
@@ -381,7 +381,7 @@ one at https://mozilla.org/MPL/2.0/.
 			if (restoreTriggerFocus) {
 				// The trigger is enabled again once this update lands.
 				await tick();
-				moreActionsTrigger?.focus();
+				serverActionsTrigger?.focus();
 			}
 		}
 	}
@@ -417,9 +417,7 @@ one at https://mozilla.org/MPL/2.0/.
 			);
 			if (serverId === target.id) goto(resolve('/servers'));
 		} catch (error) {
-			toast.error(
-				`Failed to ${disposition === 'export' ? 'export' : 'delete'} server: ${error instanceof Error ? error.message : 'Unknown error'}`
-			);
+			reportServerActionFailure(disposition === 'export' ? 'export' : 'delete', error);
 		} finally {
 			actionLoading = false;
 		}
@@ -522,18 +520,17 @@ one at https://mozilla.org/MPL/2.0/.
 							onaction={handleServerAction}
 						/>
 
-						<ServerArchiveExport {server} disabled={actionLoading} />
-
-						<!-- Dropdown for recreate and delete -->
+						<!-- Dropdown for server context actions -->
 						<DropdownMenu>
 							<DropdownMenuTrigger>
 								{#snippet child({ props })}
 									<button
 										type="button"
 										{...props}
-										bind:this={moreActionsTrigger}
+										bind:this={serverActionsTrigger}
 										disabled={actionLoading}
 										aria-label="More server actions"
+										data-testid="server-actions-menu"
 										aria-describedby={pendingAction ? actionStatusId : undefined}
 										title={pendingAction
 											? `${actionStatusLabels[pendingAction]} in progress`
@@ -554,6 +551,15 @@ one at https://mozilla.org/MPL/2.0/.
 								>
 									<Copy class="h-3.5 w-3.5" />
 									<span>Copy Address</span>
+								</DropdownMenuItem>
+								<DropdownMenuItem
+									disabled={actionLoading}
+									data-testid="server-export-archive"
+									class="flex cursor-pointer items-center gap-2 rounded-none px-3 py-2 text-xs text-foreground hover:bg-accent"
+									onclick={() => archiveExport?.show()}
+								>
+									<Archive class="h-3.5 w-3.5" />
+									<span>Export archive</span>
 								</DropdownMenuItem>
 								<DropdownMenuItem
 									class="flex cursor-pointer items-center gap-2 rounded-none px-3 py-2 text-xs text-foreground hover:bg-accent"
@@ -615,6 +621,14 @@ one at https://mozilla.org/MPL/2.0/.
 				{/if}
 			{/snippet}
 		</CarbonPageHeader>
+
+		<!-- The dialog lives beside the menu, not inside its focus scope. -->
+		<ServerArchiveExport
+			bind:this={archiveExport}
+			{server}
+			showTrigger={false}
+			restoreFocusTo={serverActionsTrigger}
+		/>
 
 		<div>
 			<button

@@ -197,10 +197,10 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			</CarbonButton>
 			<CarbonButton kind="primary" onclick={runExport} disabled={exporting}>
 				{#if exporting}
-					<Loader2 class="mr-2 h-4 w-4 animate-spin" />
+					<Loader2 class="h-4 w-4 animate-spin" />
 					Exporting…
 				{:else}
-					<Download class="mr-2 h-4 w-4" />
+					<Download class="h-4 w-4" />
 					Export {formatExportLabel(format)}
 				{/if}
 			</CarbonButton>

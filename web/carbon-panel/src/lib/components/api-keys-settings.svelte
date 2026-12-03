@@ -198,7 +198,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 				<CarbonButton
 					kind="tertiary"
 					size="md"
-					class="shrink-0 gap-2"
+					class="shrink-0"
 					onclick={testCurseForge}
 					disabled={testingCf || !cfApiKey.trim()}
 				>
@@ -310,13 +310,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			/>
 
 			<div class="pt-2">
-				<CarbonButton
-					kind="tertiary"
-					size="md"
-					class="gap-2"
-					onclick={testModrinth}
-					disabled={testingModrinth}
-				>
+				<CarbonButton kind="tertiary" size="md" onclick={testModrinth} disabled={testingModrinth}>
 					{#if testingModrinth}
 						<Loader2 class="h-4 w-4 animate-spin" />
 						<span>Testing…</span>
@@ -360,7 +354,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		<CarbonButton
 			kind="primary"
 			size="md"
-			class="justify-center gap-2 px-6"
+			class="justify-center px-6"
 			onclick={saveKeys}
 			disabled={saving || loading}
 		>

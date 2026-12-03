@@ -157,6 +157,10 @@ function createAuthStore() {
 					token: response.token,
 					isAuthenticated: true,
 					canLinkOidc: false,
+					// A successful login (including the login after first-user
+					// registration) means setup is complete. Keep the stale flag
+					// from resetting inventory on the next in-app navigation.
+					firstUserSetup: false,
 					isLoading: false
 				}));
 
@@ -299,6 +303,9 @@ function createAuthStore() {
 						permissions: response.permissions || [],
 						isAuthenticated: true,
 						canLinkOidc: response.canLinkOidc,
+						// A validated session is past first-user setup even if a
+						// stale status response said otherwise.
+						firstUserSetup: false,
 						isLoading: false
 					}));
 					return true;

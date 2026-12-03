@@ -331,7 +331,7 @@ one at https://mozilla.org/MPL/2.0/.
 				<CarbonButton
 					kind="primary"
 					size="md"
-					class="gap-2 px-6"
+					class="px-6"
 					onclick={saveProxyConfig}
 					disabled={saving}
 				>
@@ -607,7 +607,6 @@ one at https://mozilla.org/MPL/2.0/.
 							<CarbonButton
 								kind="primary"
 								size="md"
-								class="gap-2"
 								onclick={createListener}
 								disabled={!newListener.name || !!portError}
 							>

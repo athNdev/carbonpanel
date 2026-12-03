@@ -1,10 +1,19 @@
 package indexers
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
+	"strings"
 )
+
+// ProviderSearchUnavailablePrefix marks a total provider-outage error whose
+// message has been reduced to provider names and classified error kinds. The
+// UI preserves this prefix instead of replacing the whole message with a
+// generic connection failure; keeping the marker stable lets both transports
+// share one honest unavailable state.
+const ProviderSearchUnavailablePrefix = "provider search unavailable:"
 
 // indexer errors
 type ErrorKind int
@@ -144,4 +153,29 @@ func IsNotFound(err error) bool {
 func IsNetworkError(err error) bool {
 	var ie *IndexerError
 	return errors.As(err, &ie) && ie.Kind == ErrNetwork
+}
+
+// ProviderFailureSummary describes a provider failure using only data that is
+// safe to log and show in the UI. It deliberately never includes the error's
+// message: IndexerError.Error renders URLs and response bodies, and transport
+// errors can carry request details. The returned form is "<provider>: <kind>"
+// with the HTTP status when one is known.
+func ProviderFailureSummary(provider string, err error) string {
+	provider = strings.TrimSpace(provider)
+	if provider == "" {
+		provider = "provider"
+	}
+	detail := "request failed"
+	var ie *IndexerError
+	switch {
+	case errors.As(err, &ie) && ie.StatusCode > 0:
+		detail = fmt.Sprintf("%s, status %d", ie.Kind, ie.StatusCode)
+	case errors.As(err, &ie):
+		detail = ie.Kind.String()
+	case errors.Is(err, context.DeadlineExceeded):
+		detail = "timed out"
+	case errors.Is(err, context.Canceled):
+		detail = "canceled"
+	}
+	return fmt.Sprintf("%s: %s", provider, detail)
 }

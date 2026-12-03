@@ -36,6 +36,7 @@ try {
   let failList = false;
   let empty = false;
   let authEnabled = false;
+  let firstUserSetup = false;
   let anonymousEnabled = false;
   let holdIdentity = false;
   let identities = [];
@@ -85,6 +86,7 @@ try {
       return reply({
         localAuthEnabled: authEnabled,
         oidcEnabled: false,
+        firstUserSetup,
         anonymousAccessEnabled: anonymousEnabled,
       });
     if (method === "Login") {
@@ -105,6 +107,12 @@ try {
     }
     if (method === "Register" && holdRegistration) {
       await new Promise((resolve) => registrations.push(resolve));
+      return reply({});
+    }
+    if (method === "Register") {
+      // Creating the admin ends first-user setup. The client must clear its
+      // existing copy without waiting for another GetAuthStatus.
+      firstUserSetup = false;
       return reply({});
     }
     if (method === "UseRecoveryKey") return reply({});
@@ -503,6 +511,69 @@ try {
   assert.equal((await authSnapshot()).user, "Fixture");
   results.push(
     "superseded registration cannot automatically log in over a newer account",
+  );
+  // Owner-reported Stable 2.2.0 defect: first-user registration left the
+  // client's firstUserSetup flag true, so the first in-app Servers navigation
+  // reset the inventory after the page's onMount refresh and left skeletons.
+  firstUserSetup = true;
+  authEnabled = true;
+  anonymousEnabled = false;
+  await page.evaluate(async () => {
+    const { authStore } = await import("/src/lib/stores/auth.ts");
+    await authStore.logout();
+  });
+  await page.waitForURL("**/login");
+  // The previous scenario logged in programmatically while /login stayed
+  // mounted; reload so this page reads first-user status like a real visit.
+  await page.goto(`${base}/login`);
+  await page.getByTestId("auth-bootstrap-username").waitFor();
+  await page.getByTestId("auth-bootstrap-username").fill("fixture-admin");
+  await page.getByTestId("auth-bootstrap-password").fill("fixture-password");
+  await page.getByTestId("auth-bootstrap-password-confirm").fill("fixture-password");
+  await page.getByRole("button", { name: "Create admin account", exact: true }).click();
+  await page.getByText("Ready Server", { exact: true }).last().waitFor();
+  assert.equal(
+    await page.evaluate(async () => {
+      const { authStore } = await import("/src/lib/stores/auth.ts");
+      let value;
+      const off = authStore.subscribe((state) => {
+        value = state.firstUserSetup;
+      });
+      off();
+      return value;
+    }),
+    false,
+    "first-user setup state must clear after registration logs in",
+  );
+  const bootstrapListCalls = requests.filter((r) => r.method === "ListServers").length;
+  await page.locator('#carbon-sidenav nav a[href="/servers"]').click();
+  await page.getByRole("link", { name: "Ready Server", exact: true }).last().waitFor();
+  assert.equal(
+    await page.getByLabel("Loading servers").count(),
+    0,
+    "the in-app Servers route must not be stuck on loading skeletons",
+  );
+  assert.ok(
+    requests.filter((r) => r.method === "ListServers").length > bootstrapListCalls,
+    "the in-app navigation must issue a list read",
+  );
+  results.push(
+    "first-user registration clears setup state and the in-app Servers route hydrates without skeletons",
+  );
+  // The page must also converge when an inventory reset settles without
+  // hydration (no list, no error, not loading).
+  await page.evaluate(async () => {
+    const { serverInventory } = await import("/src/lib/stores/servers.ts");
+    serverInventory.reset();
+  });
+  await page
+    .getByRole("heading", { name: "Failed to load servers", exact: true })
+    .waitFor();
+  assert.equal(await page.getByLabel("Loading servers").count(), 0);
+  await page.getByRole("button", { name: "Retry", exact: true }).click();
+  await page.getByRole("link", { name: "Ready Server", exact: true }).last().waitFor();
+  results.push(
+    "settled inventory resets show the visible failure and its retry recovers the list",
   );
   assert.deepEqual(errors, []);
   const out = path.join(here, "out", "server-inventory");

@@ -11,6 +11,8 @@ import (
 	"fmt"
 	"io"
 	"strings"
+
+	models "github.com/athNdev/carbon-panel/internal/db"
 )
 
 // ModSide describes which Minecraft side a mod artifact targets.
@@ -42,13 +44,42 @@ const (
 // Quilt declare an explicit environment; Forge and NeoForge have no reliable
 // equivalent, so those return SideUnknown rather than guessing.
 func InspectModSide(jarPath string) (ModSide, error) {
+	return inspectModSide(jarPath, []string{"plugin.yml", "paper-plugin.yml"})
+}
+
+// InspectModSideForLoader is InspectModSide with the loader's plugin metadata
+// rules applied. Every Bukkit/Paper-family loader (the loaders whose content
+// directory is "plugins") accepts plugin.yml, but only Paper and its forks
+// understand paper-plugin.yml. A jar with a descriptor this loader cannot read
+// therefore stays non-plugin instead of being accepted by the loader-agnostic
+// inspection. Mod metadata is unchanged.
+func InspectModSideForLoader(jarPath string, loader models.ModLoader) (ModSide, error) {
+	return inspectModSide(jarPath, pluginDescriptorsForLoader(loader))
+}
+
+// pluginDescriptorsForLoader returns the plugin descriptors the loader
+// recognises. A loader with no plugin directory recognises none, which lets
+// callers use the result to reject a plugin jar aimed at a mod loader.
+func pluginDescriptorsForLoader(loader models.ModLoader) []string {
+	if GetModLoaderInfo(loader).ModsDirectory != "plugins" {
+		return nil
+	}
+	switch loader {
+	case models.ModLoaderPaper, models.ModLoaderPurpur, models.ModLoaderFolia, models.ModLoaderPufferfish:
+		return []string{"plugin.yml", "paper-plugin.yml"}
+	default:
+		return []string{"plugin.yml"}
+	}
+}
+
+func inspectModSide(jarPath string, pluginDescriptors []string) (ModSide, error) {
 	r, err := zip.OpenReader(jarPath)
 	if err != nil {
 		return SideUnknown, fmt.Errorf("open mod jar: %w", err)
 	}
 	defer func() { _ = r.Close() }()
 
-	for _, name := range []string{"plugin.yml", "paper-plugin.yml"} {
+	for _, name := range pluginDescriptors {
 		if findZipEntry(&r.Reader, name) != nil {
 			return SidePlugin, nil
 		}

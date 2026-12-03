@@ -584,8 +584,11 @@ func newSafeHTTPClientWithProxy(
 		// SSRF-safe clients must not inherit env proxies: a CONNECT tunnel makes
 		// DialContext see the proxy address, bypassing the dial-time IP guard.
 		// Only NewSafeHTTPClientForEgressViaProxy opts into an explicit proxy.
-		Proxy:                 proxyForRequest,
-		DialContext:           dialer.DialContext,
+		Proxy: proxyForRequest,
+		// Resolve and try every address family through the same dialer so its
+		// ControlContext IP policy still runs for each attempted address. A
+		// single unreachable resolved address must not hide a working one.
+		DialContext:           NewFamilyFallbackDialContext(dialer),
 		ForceAttemptHTTP2:     true,
 		MaxIdleConns:          100,
 		IdleConnTimeout:       90 * time.Second,
