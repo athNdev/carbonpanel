@@ -72,9 +72,9 @@ one at https://mozilla.org/MPL/2.0/.
 		await loadServers();
 	});
 
-	async function loadServers() {
+	async function loadServers(supersede = false) {
 		try {
-			await serversStore.fetchServers(false);
+			await serversStore.fetchServers(false, supersede);
 		} catch (err) {
 			console.error('Failed to fetch servers:', err);
 		}
@@ -334,7 +334,12 @@ one at https://mozilla.org/MPL/2.0/.
 			<p class="mx-auto mb-6 max-w-md font-sans text-xs text-muted-foreground">
 				{loadError}
 			</p>
-			<CarbonButton kind="secondary" size="sm" onclick={loadServers} class="justify-center">
+			<CarbonButton
+				kind="secondary"
+				size="sm"
+				onclick={() => loadServers(true)}
+				class="justify-center"
+			>
 				<RefreshCcw class="h-4 w-4" />
 				<span>Retry</span>
 			</CarbonButton>

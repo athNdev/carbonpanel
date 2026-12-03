@@ -94,10 +94,14 @@ export function createServerInventory(
 	}
 	function run<T>(
 		key: string,
-		operation: (sequence: number, valid: () => boolean) => Promise<T>
+		operation: (sequence: number, valid: () => boolean) => Promise<T>,
+		supersede = false
 	): Promise<T> {
 		const existing = pending.get(key) as Promise<T> | undefined;
-		if (existing) return existing;
+		// A user-initiated refresh must not attach to a background poll that is
+		// still hung. Retry is the recovery action for exactly that state, so it
+		// starts a fresh sequence; the sequence fences discard the older result.
+		if (existing && !supersede) return existing;
 		const startedEpoch = epoch;
 		const sequence = ++clock;
 		activeRequests++;
@@ -140,29 +144,33 @@ export function createServerInventory(
 		pending.set(key, request);
 		return request;
 	}
-	function refresh(fullStats = false, silent = false): Promise<Server[]> {
-		return run(fullStats ? 'full' : 'summary', async (sequence, valid) => {
-			const incoming = await requests.list(fullStats, silent);
-			if (!valid() || sequence < listVersion) return snapshot.servers;
-			listVersion = sequence;
-			// eslint-disable-next-line svelte/prefer-svelte-reactivity -- Private bookkeeping; only writable snapshots are reactive.
-			const next = new Map(snapshot.servers.map((server) => [server.id, server]));
-			// eslint-disable-next-line svelte/prefer-svelte-reactivity -- Private bookkeeping; only writable snapshots are reactive.
-			const ids = new Set(incoming.map((server) => server.id));
-			for (const server of snapshot.servers) {
-				if (!ids.has(server.id) && (versions.get(server.id) ?? 0) <= sequence) {
-					next.delete(server.id);
+	function refresh(fullStats = false, silent = false, supersede = false): Promise<Server[]> {
+		return run(
+			fullStats ? 'full' : 'summary',
+			async (sequence, valid) => {
+				const incoming = await requests.list(fullStats, silent);
+				if (!valid() || sequence < listVersion) return snapshot.servers;
+				listVersion = sequence;
+				// eslint-disable-next-line svelte/prefer-svelte-reactivity -- Private bookkeeping; only writable snapshots are reactive.
+				const next = new Map(snapshot.servers.map((server) => [server.id, server]));
+				// eslint-disable-next-line svelte/prefer-svelte-reactivity -- Private bookkeeping; only writable snapshots are reactive.
+				const ids = new Set(incoming.map((server) => server.id));
+				for (const server of snapshot.servers) {
+					if (!ids.has(server.id) && (versions.get(server.id) ?? 0) <= sequence) {
+						next.delete(server.id);
+						versions.set(server.id, sequence);
+					}
+				}
+				for (const server of incoming) {
+					if (removed.has(server.id) || (versions.get(server.id) ?? 0) > sequence) continue;
+					next.set(server.id, mergeServerObservation(next.get(server.id), server));
 					versions.set(server.id, sequence);
 				}
-			}
-			for (const server of incoming) {
-				if (removed.has(server.id) || (versions.get(server.id) ?? 0) > sequence) continue;
-				next.set(server.id, mergeServerObservation(next.get(server.id), server));
-				versions.set(server.id, sequence);
-			}
-			publish({ servers: [...next.values()], hydrated: true });
-			return snapshot.servers;
-		});
+				publish({ servers: [...next.values()], hydrated: true });
+				return snapshot.servers;
+			},
+			supersede
+		);
 	}
 	function load(id: string, silent = false): Promise<Server | undefined> {
 		if (removed.has(id)) return Promise.resolve(undefined);

@@ -92,7 +92,8 @@ export const serverActions = createServerActions(
 // Compatibility surface for existing consumers; all writes share generations.
 export const serversStore = {
 	subscribe: serverInventory.subscribe,
-	fetchServers: (silent = false) => serverInventory.refresh(false, silent),
+	fetchServers: (silent = false, supersede = false) =>
+		serverInventory.refresh(false, silent, supersede),
 	updateServer: serverInventory.upsert,
 	addServer: serverInventory.upsert,
 	removeServer: serverInventory.remove,

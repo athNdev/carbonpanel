@@ -77,6 +77,74 @@ test('withDeadline returns a settled result without waiting for the deadline', a
 	assert.ok(Date.now() - started < 1_000, 'a settled call does not wait for the deadline');
 });
 
+test('Retry supersedes an in-flight background refresh instead of joining it', async () => {
+	serverInventory.reset();
+
+	const recovered = [
+		create(ServerSchema, {
+			id: 'srv-2',
+			name: 'recovered-fleet',
+			status: ServerStatus.RUNNING
+		})
+	];
+	let calls = 0;
+	(
+		rpcClient as unknown as { server: { listServers: (...args: never[]) => Promise<unknown> } }
+	).server = {
+		listServers: () => {
+			calls += 1;
+			if (calls === 1) {
+				return new Promise((_, reject) => {
+					setTimeout(
+						() =>
+							reject(
+								new ConnectError(
+									'ListServers did not settle before the deadline.',
+									Code.DeadlineExceeded
+								)
+							),
+						20
+					);
+				});
+			}
+			// The layout watch can start another hung refresh after the failure.
+			if (calls === 2) return new Promise<never>(() => {});
+			return Promise.resolve({ servers: recovered });
+		}
+	} as never;
+
+	const target = document.createElement('div');
+	document.body.appendChild(target);
+	const originalConsoleError = console.error;
+	console.error = () => {};
+	let instance: ReturnType<typeof mount> | undefined;
+	try {
+		instance = mount(ServersPage as never, { target });
+		const failure = () => target.querySelector('[role="alert"]');
+		await until(() => failure() !== null);
+
+		// Simulate the background watch request that is still pending when the
+		// user clicks Retry.
+		void serverInventory.refresh();
+		await until(() => calls === 2);
+		const retry = Array.from(target.querySelectorAll('button')).find((button) =>
+			button.textContent?.includes('Retry')
+		);
+		assert.ok(retry);
+		retry.click();
+
+		await until(() => target.textContent?.includes('recovered-fleet') === true);
+		assert.equal(calls, 3, 'Retry started a fresh ListServers');
+		assert.equal(failure(), null, 'Retry cleared the failure surface');
+	} finally {
+		if (instance) unmount(instance);
+		console.error = originalConsoleError;
+		target.remove();
+		serverInventory.reset();
+		(rpcClient as unknown as { server: typeof originalServerClient }).server = originalServerClient;
+	}
+});
+
 test('a hung ListServers shows Retry at the deadline and Retry loads the fleet', async () => {
 	serverInventory.reset();
 

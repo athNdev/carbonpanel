@@ -23,19 +23,19 @@ sources:
 # Choice
 
 One inventory owns hydration, list errors, in-flight read deduplication and
-refresh subscriptions. Request sequences protect newer observations; local
-mutations invalidate older reads, and removed IDs stay tombstoned until an
-account reset; matching refresh subscriptions share and release one timer.
-Login/logout clears inventory and pending reads before another account can
-populate it. RPC interception captures the auth session revision, so a
-delayed error from an older account cannot log out or toast in a newer
-session; login, logout, permission hydration and validation verify the
-session before changing account state, and recovery advances the revision
-before resetting identity. A settled list without hydration, or one that
-never settles past the ListServers deadline, shows the visible retry rather
-than permanent skeletons. ListServers is silent because the inventory owns
-its failure surface; Unauthenticated still logs out and PermissionDenied still
-records listAccessDenied. Views keep confirmation, copy and navigation.
+refresh subscriptions. Sequence fences protect newer observations; local
+mutations invalidate older reads; removed IDs stay tombstoned until an
+account reset; subscriptions share and release one timer. Login/logout clears
+inventory and pending reads before another account can populate it. RPC
+interception captures the auth session revision, so a delayed error from an
+older account cannot log out or toast in a newer session; login/logout and
+validation verify the session before changing account state; recovery
+advances the revision before resetting identity. A list without hydration,
+or one past the ListServers deadline, shows Retry rather than permanent
+skeletons. ListServers is silent because the inventory owns its failure
+surface; Unauthenticated still logs out and PermissionDenied still records
+listAccessDenied. Retry supersedes an in-flight background refresh, so
+recovery never waits on the hung poll. Views keep confirmation, copy and navigation.
 
 ListServers and GetServer share cached metrics and one complete Server
 conversion. A newer complete response is authoritative even when fields are
