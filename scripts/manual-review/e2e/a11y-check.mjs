@@ -2132,13 +2132,26 @@ async function runNarrowSettingsJourney(browser, base) {
 						}
 						// Locator.press does not wait for an asynchronously enabled control.
 						await target.and(page.locator(':enabled')).waitFor();
-						await target.press('Enter');
-						const option = page.getByRole('option', { name: new RegExp(SETTINGS_NODE) });
-						await assertHorizontallyVisible(option);
-						await capture('migration-options');
+						// CarbonSelect renders a native <select>. A closed select's
+						// <option> nodes are not painted, so Playwright cannot observe a
+						// visible popup; choose by value and verify the selected label.
+						await target.focus();
+						// End is a meaningful keyboard path on a focused select, with
+						// selectOption as the deterministic fallback across engines.
 						await page.keyboard.press('End');
-						await page.keyboard.press('Enter');
-						await target.getByText(SETTINGS_NODE, { exact: true }).waitFor();
+						await target.selectOption('target');
+						assert.equal(await target.inputValue(), 'target');
+						// ListNodes reports this fixture node online with 8192 MB free.
+						const expectedLabel = `${SETTINGS_NODE} • Online • 8.0 GB free`;
+						assert.equal(
+							await target.locator('option[value="target"]').textContent(),
+							expectedLabel
+						);
+						assert.equal(
+							await target.evaluate((select) => select.selectedOptions[0]?.textContent),
+							expectedLabel
+						);
+						await capture('migration-options');
 						await assertHorizontallyVisible(target);
 						const migrate = page.getByRole('button', { name: 'Migrate Node', exact: true });
 						if (!(await migrate.isEnabled())) throw new Error('Migration did not enable after selecting target');
