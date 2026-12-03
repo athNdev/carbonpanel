@@ -272,8 +272,19 @@ test('player detail renders a static full-body canvas while list rows stay face-
 	);
 	assert.match(avatar, /<canvas/, 'the full preview is a canvas, not the raw texture image');
 	assert.match(avatar, /data-skin-preview="full"/, 'the preview has a stable regression hook');
+	assert.match(avatar, /data-skin-stage=/, 'the reserved portrait footprint has a hook');
 	assert.match(avatar, /role="img"/, 'the canvas exposes an image role');
 	assert.match(avatar, /aria-label="\{name\} full-body skin preview"/, 'the canvas is named');
+	assert.match(
+		avatar,
+		/max-w-none/,
+		'the portrait keeps its intrinsic ratio instead of the global canvas width cap'
+	);
+	assert.doesNotMatch(
+		avatar,
+		/fullSizeClass|h-36 w-36/,
+		'the old bordered side-by-side full texture size is gone'
+	);
 	assert.doesNotMatch(
 		avatar,
 		/<img[\s\S]{0,200}src=\{fullUrl\}/,

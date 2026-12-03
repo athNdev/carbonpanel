@@ -116,7 +116,10 @@ const flush = async (ms = 80) => {
 	await new Promise((resolve) => setTimeout(resolve, ms));
 };
 
-async function mountAvatar(showFullSkin: boolean, options: { refreshable?: boolean } = {}) {
+async function mountAvatar(
+	showFullSkin: boolean,
+	options: { refreshable?: boolean; skinAvailable?: boolean } = {}
+) {
 	const client = stubSkinClient();
 	const target = document.createElement('div');
 	document.body.appendChild(target);
@@ -129,6 +132,7 @@ async function mountAvatar(showFullSkin: boolean, options: { refreshable?: boole
 			serverId: 'srv-1',
 			size: 'md',
 			showFullSkin,
+			skinAvailable: options.skinAvailable ?? true,
 			refreshable: options.refreshable ?? false
 		}
 	});
@@ -144,23 +148,81 @@ async function mountAvatar(showFullSkin: boolean, options: { refreshable?: boole
 	};
 }
 
-test('player detail avatar adds a full-body canvas beside the unchanged face', async () => {
+test('a drawn full body replaces the face with one unframed portrait', async () => {
+	stubDecodedImage({ width: 64, height: 64 });
 	const ui = await mountAvatar(true);
 	try {
-		assert.ok(ui.target.querySelector('img[alt="Steve skin (face)"]'), 'the face still renders');
 		const canvas = ui.target.querySelector<HTMLCanvasElement>('[data-skin-preview="full"]');
 		assert.ok(canvas, 'the full-body preview renders');
+		assert.equal(canvas.getAttribute('data-skin-rendered'), 'true');
 		assert.equal(canvas.getAttribute('role'), 'img');
 		assert.equal(canvas.getAttribute('aria-label'), 'Steve full-body skin preview');
 		assert.equal(canvas.getAttribute('width'), String(PORTRAIT_WIDTH));
 		assert.equal(canvas.getAttribute('height'), String(PORTRAIT_HEIGHT));
+		assert.doesNotMatch(
+			canvas.className,
+			/\b(border|bg-muted|bg-card|shadow)\b/,
+			'the portrait sits directly on the page background'
+		);
+		const stage = ui.target.querySelector('[data-skin-stage]');
+		assert.equal(stage?.getAttribute('data-skin-stage'), 'portrait');
+		assert.match(
+			stage?.getAttribute('style') ?? '',
+			new RegExp(`aspect-ratio:\\s*${PORTRAIT_WIDTH}\\s*/\\s*${PORTRAIT_HEIGHT}`),
+			'the stage keeps the intrinsic portrait ratio'
+		);
+		assert.equal(
+			ui.target.querySelector('img[alt="Steve skin (face)"]'),
+			null,
+			'the duplicate square face is removed once the full body draws'
+		);
 		assert.ok(
 			ui.requests.some((request) => request.kind === 'face'),
-			'the face request is still made'
+			'the face is still fetched as the fallback'
 		);
 		assert.ok(
 			ui.requests.some((request) => request.kind === 'skin' && request.serverId === 'srv-1'),
 			'the full texture reuses the scoped same-origin RPC'
+		);
+	} finally {
+		ui.unmount();
+	}
+});
+
+test('the face occupies the reserved portrait stage while the texture decodes', async () => {
+	stubDecodedImage(null);
+	const ui = await mountAvatar(true);
+	try {
+		const stage = ui.target.querySelector('[data-skin-stage]');
+		assert.equal(stage?.getAttribute('data-skin-stage'), 'portrait');
+		assert.ok(
+			ui.target.querySelector('img[alt="Steve skin (face)"]'),
+			'the face keeps the reserved area visible instead of leaving a blank box'
+		);
+		const canvas = ui.target.querySelector<HTMLCanvasElement>('[data-skin-preview="full"]');
+		assert.ok(canvas, 'the canvas exists while the image loads');
+		assert.equal(canvas.getAttribute('data-skin-rendered'), 'false');
+	} finally {
+		ui.unmount();
+	}
+});
+
+test('an unavailable skin keeps the accessible compact face fallback', async () => {
+	const ui = await mountAvatar(true, { skinAvailable: false });
+	try {
+		assert.equal(ui.requests.length, 0, 'no skin request is sent for an unavailable identity');
+		assert.equal(
+			ui.target.querySelector('[data-skin-preview="full"]'),
+			null,
+			'no portrait stage is drawn for an unavailable skin'
+		);
+		assert.equal(
+			ui.target.querySelector('[data-skin-stage]')?.getAttribute('data-skin-stage'),
+			'face'
+		);
+		assert.ok(
+			ui.target.querySelector('span.sr-only')?.textContent?.includes('Steve skin unavailable'),
+			'the face fallback is still announced'
 		);
 	} finally {
 		ui.unmount();
@@ -176,6 +238,11 @@ test('a 96x96 unavailable silhouette is never drawn as a full-body atlas', async
 			ui.target.querySelector('[data-skin-preview="full"]'),
 			null,
 			'the placeholder silhouette is rejected instead of sampled as a skin atlas'
+		);
+		assert.equal(
+			ui.target.querySelector('[data-skin-stage]')?.getAttribute('data-skin-stage'),
+			'face',
+			'the rejected portrait collapses back to the compact face'
 		);
 		assert.ok(
 			ui.requests.some((request) => request.kind === 'skin'),
@@ -213,6 +280,11 @@ test('list avatars keep the face-only rendering', async () => {
 			ui.target.querySelector('[data-skin-preview="full"]'),
 			null,
 			'no full-body canvas is added without the detail opt-in'
+		);
+		assert.equal(
+			ui.target.querySelector('[data-skin-stage]'),
+			null,
+			'list avatars keep the separate compact face, not the portrait stage'
 		);
 		assert.ok(
 			ui.requests.every((request) => request.kind !== 'skin'),

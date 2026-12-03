@@ -56,18 +56,21 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		lg: 'h-16 w-16'
 	};
 
-	// The full body is shown at four times the face's edge height so individual
-	// skin pixels stay crisp instead of being smoothed away.
-	const fullSizeClass = {
-		sm: 'h-24',
-		md: 'h-36',
-		lg: 'h-64'
+	// The portrait reserves its footprint before the texture decodes, so the
+	// header does not grow when the full body appears. The narrow size keeps the
+	// compact fallback comfortable at 360/390px; wide screens get the enlarged
+	// three-quarter portrait in the same right-hand corner.
+	const fullStageClass = {
+		sm: 'h-32 sm:h-40',
+		md: 'h-44 sm:h-52',
+		lg: 'h-64 sm:h-80'
 	};
 
 	let url = $state<string | null>(null);
 	let fullUrl = $state<string | null>(null);
 	let fullRejected = $state(false);
 	let fullRendered = $state(false);
+	let fullUnavailable = $state(false);
 	let canvas = $state<HTMLCanvasElement | null>(null);
 	let loading = $state(false);
 	let failed = $state(false);
@@ -75,6 +78,14 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	let currentFullUrl: string | null = null;
 	let generation = 0;
 	let refreshing = $state(false);
+
+	// Reserve the portrait's footprint while the texture is fetched or drawn.
+	// The face waits in the same box, so the header never changes size between
+	// loading, drawing and the rendered portrait. A texture the server rejects
+	// or never returns collapses back to the compact face.
+	const portraitActive = $derived(
+		showFullSkin && !fullRejected && !fullUnavailable && skinAvailable
+	);
 
 	function revoke() {
 		if (currentUrl) {
@@ -147,10 +158,14 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 				currentFullUrl = next;
 				fullRejected = false;
 				fullRendered = false;
+				fullUnavailable = false;
 				fullUrl = next;
+			} else {
+				fullUnavailable = true;
 			}
 		} catch {
-			// Supplementary asset: absence is rendered as no full-skin image.
+			// Supplementary asset: absence is rendered as the face fallback.
+			if (mine === generation) fullUnavailable = true;
 		}
 	}
 
@@ -204,6 +219,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		fullUrl = null;
 		fullRejected = false;
 		fullRendered = false;
+		fullUnavailable = false;
 		failed = false;
 		loading = false;
 		if (key && ref && skinAvailable) {
@@ -249,6 +265,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 				fullUrl = null;
 				fullRejected = false;
 				fullRendered = false;
+				fullUnavailable = false;
 				if (skinRef) void loadFullSkin(identityKey, skinRef, serverId, mine);
 			}
 		} catch {
@@ -259,7 +276,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	}
 </script>
 
-<div class="inline-flex items-center gap-2">
+{#snippet faceAvatar()}
 	<div
 		class="inline-flex shrink-0 items-center justify-center overflow-hidden border border-border bg-muted {sizeClass[
 			size
@@ -280,20 +297,38 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			<span class="sr-only">{name} skin unavailable</span>
 		{/if}
 	</div>
-	{#if showFullSkin && fullUrl && !fullRejected}
-		<canvas
-			bind:this={canvas}
-			width={PORTRAIT_WIDTH}
-			height={PORTRAIT_HEIGHT}
-			class="{fullSizeClass[size]} w-auto max-w-full shrink-0 border border-border bg-muted"
-			style="image-rendering: pixelated"
-			role="img"
-			aria-label="{name} full-body skin preview"
-			data-skin-preview="full"
-			data-skin-rendered={fullRendered ? 'true' : 'false'}
+{/snippet}
+
+<div class="inline-flex items-center gap-2">
+	{#if showFullSkin}
+		<div
+			class="relative inline-flex shrink-0 items-center justify-center {portraitActive
+				? fullStageClass[size]
+				: ''}"
+			style={portraitActive ? `aspect-ratio: ${PORTRAIT_WIDTH} / ${PORTRAIT_HEIGHT}` : undefined}
+			data-skin-stage={portraitActive ? 'portrait' : 'face'}
 		>
-			{name} full-body skin preview
-		</canvas>
+			{#if portraitActive && fullUrl}
+				<canvas
+					bind:this={canvas}
+					width={PORTRAIT_WIDTH}
+					height={PORTRAIT_HEIGHT}
+					class="absolute inset-0 block h-full w-full max-w-none bg-transparent"
+					style="image-rendering: pixelated"
+					role="img"
+					aria-label="{name} full-body skin preview"
+					data-skin-preview="full"
+					data-skin-rendered={fullRendered ? 'true' : 'false'}
+				>
+					{name} full-body skin preview
+				</canvas>
+			{/if}
+			{#if !portraitActive || !fullRendered}
+				{@render faceAvatar()}
+			{/if}
+		</div>
+	{:else}
+		{@render faceAvatar()}
 	{/if}
 	{#if refreshable && identityKey && serverId}
 		<CarbonButton

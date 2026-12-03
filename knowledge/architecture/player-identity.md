@@ -36,6 +36,10 @@ sources:
   unavailable silhouette stays a face placeholder. `RefreshPlayerSkin`
   refreshes the face and, best-effort, the cached full texture so a later
   `kind:'skin'` read does not serve the previous atlas for the rest of its TTL.
+  The detail header reserves the portrait footprint while the texture loads,
+  shows the compact face there as the fallback, and swaps to the unframed
+  full-body portrait only after a supported atlas draws; list rows keep the
+  compact face.
 
 # Read next
 

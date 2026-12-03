@@ -92,7 +92,9 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	let skinRef = $state('');
 	// Whether the server reported a resolvable skin for this identity; while it
 	// is false the avatar skips the request instead of caching a placeholder.
-	let skinAvailable = $state(false);
+	// Undefined means the lookup has not answered yet: the portrait keeps its
+	// frame so the header does not resize when the skin resolves.
+	let skinAvailable = $state<boolean | undefined>(undefined);
 
 	let sectionLoading = $state<Record<string, boolean>>({});
 	let sectionError = $state<Record<string, string | null>>({});
@@ -114,7 +116,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		deepNoteByTab = {};
 		capabilities = [];
 		skinRef = '';
-		skinAvailable = false;
+		skinAvailable = undefined;
 		sectionLoading = {};
 		sectionError = {};
 		loadedSections = {};
