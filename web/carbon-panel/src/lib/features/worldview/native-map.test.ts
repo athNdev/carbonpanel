@@ -8,8 +8,11 @@ import {
 	loadNativeManifest,
 	loadNativeTile,
 	nativeDimensionLabel,
+	nativeDimensionParam,
 	nativeSessionRoot,
 	parseNativeCoordinate,
+	parseNativeDimensionParam,
+	resolveNativeDimension,
 	savedAgeLabel,
 	tileKey,
 	visibleNativeTiles,
@@ -62,6 +65,64 @@ test('the widest span covers every visible tile on both sides of an offset squar
 	assert.equal(tiles.length, 81);
 	assert.ok(tiles.some((t) => t.x === -4 && t.z === -5));
 	assert.ok(tiles.some((t) => t.x === 4 && t.z === 3));
+});
+
+test('the manifest dimension list is sanitized and always offers the overworld', async () => {
+	const payload = (dimensions: unknown) =>
+		new Response(
+			JSON.stringify({ tileBlocks: 128, dimension: 'overworld', spawn: null, dimensions }),
+			{ headers: { 'Content-Type': 'application/json' } }
+		);
+	const originalFetch = globalThis.fetch;
+	for (const [dimensions, expected] of [
+		[
+			['overworld', 'end'],
+			['overworld', 'end']
+		],
+		[['end'], ['overworld', 'end']],
+		[
+			['overworld', 'nether'],
+			['overworld', 'nether']
+		],
+		[
+			['overworld', 'end', 'nether'],
+			['overworld', 'end', 'nether']
+		],
+		[null, ['overworld']],
+		['end', ['overworld']]
+	] as const) {
+		globalThis.fetch = (async () => payload(dimensions)) as typeof fetch;
+		try {
+			const result = await loadNativeManifest(session, new AbortController().signal);
+			assert.deepEqual(result.status === 'ready' ? result.manifest.dimensions : null, expected);
+		} finally {
+			globalThis.fetch = originalFetch;
+		}
+	}
+});
+
+test('a manifest-backed dimension request falls back to the overworld when unavailable', () => {
+	assert.equal(resolveNativeDimension('end', ['overworld', 'end']), 'end');
+	assert.equal(resolveNativeDimension('end', ['overworld']), 'overworld');
+	assert.equal(resolveNativeDimension('nether', ['overworld', 'end']), 'overworld');
+	assert.equal(resolveNativeDimension('nether', ['overworld', 'nether']), 'nether');
+	assert.equal(resolveNativeDimension(undefined, ['overworld', 'end']), 'overworld');
+	assert.equal(resolveNativeDimension('overworld', []), 'overworld');
+	assert.equal(nativeDimensionLabel('overworld'), 'Overworld');
+	assert.equal(nativeDimensionLabel('end'), 'The End');
+});
+
+test('URL dimension parameters cover every served dimension and default to the overworld', () => {
+	// Deep links name the requested dimension; only served values are honoured.
+	assert.equal(parseNativeDimensionParam('nether'), 'nether');
+	assert.equal(parseNativeDimensionParam('end'), 'end');
+	assert.equal(parseNativeDimensionParam('overworld'), 'overworld');
+	assert.equal(parseNativeDimensionParam(null), 'overworld');
+	assert.equal(parseNativeDimensionParam('the_end'), 'overworld');
+	// The Overworld is the default route, so it carries no parameter.
+	assert.equal(nativeDimensionParam('nether'), 'nether');
+	assert.equal(nativeDimensionParam('end'), 'end');
+	assert.equal(nativeDimensionParam('overworld'), null);
 });
 
 test('invalid request paths and out-of-range tiles are rejected before fetch', async () => {
@@ -154,7 +215,7 @@ function withFetch(body: unknown, run: () => Promise<void>): Promise<void> {
 	});
 }
 
-test('the manifest dimension list is sanitized and always offers the overworld', async () => {
+test('a served manifest list keeps valid identifiers and orders the overworld first', async () => {
 	await withFetch(
 		{
 			tileBlocks: 128,

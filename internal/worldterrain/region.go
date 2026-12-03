@@ -44,8 +44,8 @@ func readAt(r io.ReaderAt, buf []byte, offset int64) error {
 // readSurfaceInSpan reads the selected sector range only. The first region
 // sector contains the 1024 packed locations and the second their Unix
 // timestamps. surfaceUnderRoof passes the dimension's bedrock-roof policy to
-// the surface scan.
-func readSurfaceInSpan(ctx context.Context, r io.ReaderAt, entry []byte, budget *readBudget, span worldlib.JavaDimensionSpan, surfaceUnderRoof bool) (worldlib.JavaChunkSurface, error) {
+// the surface scan. A non-nil decode pins the dimension's chunk profile.
+func readSurfaceInSpan(ctx context.Context, r io.ReaderAt, entry []byte, budget *readBudget, span worldlib.JavaDimensionSpan, surfaceUnderRoof bool, decode func([]byte) (worldlib.JavaChunkSurface, error)) (worldlib.JavaChunkSurface, error) {
 	var result worldlib.JavaChunkSurface
 	location := binary.BigEndian.Uint32(entry)
 	first, count := int64(location>>8), int(location&0xff)
@@ -81,6 +81,9 @@ func readSurfaceInSpan(ctx context.Context, r io.ReaderAt, entry []byte, budget 
 	raw, err := unpackChunk(ctx, header[4], packed, budget)
 	if err != nil {
 		return result, err
+	}
+	if decode != nil {
+		return decode(raw)
 	}
 	return worldlib.ParseJavaChunkSurfaceInSpan(raw, span, surfaceUnderRoof)
 }

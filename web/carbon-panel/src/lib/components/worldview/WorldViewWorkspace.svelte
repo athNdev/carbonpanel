@@ -82,13 +82,20 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	import {
 		adminActions,
 		buildAdminRequest,
+		parseAdminDimension,
 		type AdminAction,
 		type AdminRequest
 	} from '$lib/features/worldview/admin';
 	import BlueMapInstall from '$lib/components/worldview/BlueMapInstall.svelte';
 	import NativeMapViewport from '$lib/components/worldview/NativeMapViewport.svelte';
 	import WorldMapLoading from '$lib/components/worldview/WorldMapLoading.svelte';
-	import { parseNativeCoordinate, type MapPoint } from '$lib/features/worldview/native-map';
+	import {
+		nativeDimensionParam,
+		parseNativeCoordinate,
+		parseNativeDimensionParam,
+		type MapPoint,
+		type NativeDimension
+	} from '$lib/features/worldview/native-map';
 	import { loadNativePreview } from '$lib/features/worldview/native-map-preview';
 	import { nativeMapMarkers } from '$lib/features/worldview/native-map-markers';
 
@@ -208,6 +215,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	);
 	let overlays = $state<MapOverlay[]>([]);
 	let overlaysError = $state<unknown>(null);
+	let overlayErrorDimension = $state<string>();
 	let playerVisible = $state(false);
 	let visibilityNote = $state('');
 
@@ -222,8 +230,37 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	let dimension = $derived(
 		page.url.searchParams.get('dimension') || statusTarget?.dimension || 'overworld'
 	);
-	let overlayDimension = $derived(view === 'saved' ? 'overworld' : dimension);
-	let nativeMarkers = $derived(nativeMapMarkers(overlays));
+	let nativeRequestedDimension = $derived<NativeDimension>(
+		parseNativeDimensionParam(page.url.searchParams.get('dimension'))
+	);
+	let embed = $derived(
+		sessionExpired
+			? { src: null, reason: 'The map session expired. Reconnecting…' }
+			: evaluateSession(
+					!denied &&
+						sessionOwner === sessionScope &&
+						(view === 'saved' || canMountEmbed(view, session?.proxyPath)),
+					session
+				)
+	);
+	let nativeSelection = $state<{ scope: string; path: string; dimension: NativeDimension } | null>(
+		null
+	);
+	let nativeDimension = $derived(
+		nativeSelection?.scope === statusKey && nativeSelection.path === embed.src
+			? nativeSelection.dimension
+			: null
+	);
+	let overlayDimension = $derived(
+		view === 'saved' ? nativeDimension : rendererControlsAvailable ? dimension : null
+	);
+	// Teleport must name the dimension it means. A settled saved map reports the
+	// dimension it actually serves; otherwise the URL-backed selection is the
+	// intent, so authorized commands stay available when no manifest has loaded.
+	let adminDimension = $derived<string | null>(
+		view === 'saved' && nativeDimension ? nativeDimension : dimension
+	);
+	let nativeMarkers = $derived(nativeDimension ? nativeMapMarkers(overlays, nativeDimension) : []);
 	let x = $derived(parseNumber(page.url.searchParams.get('x')));
 	let z = $derived(parseNumber(page.url.searchParams.get('z')));
 	let layer = $derived(page.url.searchParams.get('layer') || 'all');
@@ -232,6 +269,19 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		const z = parseNativeCoordinate(page.url.searchParams.get('z') ?? '');
 		return x === null || z === null ? null : { x, z };
 	});
+
+	function mapLink(point: MapPoint, dimension: NativeDimension): string {
+		const path = resolve('/worlds/[server]/[world]', {
+			server: serverId,
+			world: effectiveWorldKey
+		});
+		const url = new URL(path, page.url.origin);
+		url.searchParams.set('x', String(point.x));
+		url.searchParams.set('z', String(point.z));
+		const dimensionParam = nativeDimensionParam(dimension);
+		if (dimensionParam) url.searchParams.set('dimension', dimensionParam);
+		return url.href;
+	}
 
 	function parseNumber(value: string | null): number | null {
 		if (value === null || value.trim() === '') return null;
@@ -249,6 +299,14 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		// Keep the current layout and any map selection; only the query changes.
 		// eslint-disable-next-line svelte/no-navigation-without-resolve
 		void goto(url, { replaceState: mode === 'replace', reset: false });
+	}
+
+	function chooseNativeDimension(next: NativeDimension) {
+		// A selector change is a new local choice, not the shared link that
+		// happened to be open. Drop its coordinates instead of attaching the
+		// old dimension's X/Z to the newly selected one, and keep the URL on
+		// the selected dimension so the viewport cannot flip back.
+		writeQuery({ dimension: nativeDimensionParam(next), x: null, z: null }, 'replace');
 	}
 
 	function isPermissionDenied(error: unknown): boolean {
@@ -338,20 +396,28 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	}
 
 	async function loadOverlays() {
-		if (!worldRef) return;
+		const selectedDimension = overlayDimension;
+		if (!worldRef || !selectedDimension) return;
 		const current = scopeGuard();
 		const attempt = ++overlaysAttempt;
+		const accepts = () =>
+			current() && attempt === overlaysAttempt && selectedDimension === overlayDimension;
 		try {
 			const response = await rpcClient.worldView.listMapOverlays(
-				create(ListMapOverlaysRequestSchema, { serverId, worldRef, dimension: overlayDimension }),
+				create(ListMapOverlaysRequestSchema, {
+					serverId,
+					worldRef,
+					dimension: selectedDimension
+				}),
 				silentCallOptions
 			);
-			if (!current() || attempt !== overlaysAttempt) return;
+			if (!accepts()) return;
 			overlays = response.overlays;
 			overlaysError = null;
 		} catch (error) {
-			if (!current() || attempt !== overlaysAttempt) return;
+			if (!accepts()) return;
 			handleError(error);
+			overlayErrorDimension = selectedDimension;
 			overlaysError = error;
 		}
 	}
@@ -393,6 +459,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			capabilityResult = undefined;
 			overlays = [];
 			overlaysError = null;
+			overlayErrorDimension = undefined;
 			playerVisible = false;
 			visibilityNote = '';
 		};
@@ -452,16 +519,6 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		};
 	});
 
-	let embed = $derived(
-		sessionExpired
-			? { src: null, reason: 'The map session expired. Reconnecting…' }
-			: evaluateSession(
-					!denied &&
-						sessionOwner === sessionScope &&
-						(view === 'saved' || canMountEmbed(view, session?.proxyPath)),
-					session
-				)
-	);
 	let previewTile = $state<{ path: string; scope: string; src: string }>();
 	let previewFetching = $state(false);
 	$effect(() => {
@@ -569,7 +626,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 	function openOverlayForm(overlay: MapOverlay | null) {
 		overlayScope = scopeGuard();
-		overlayDraftDimension = overlay?.dimension || overlayDimension;
+		overlayDraftDimension = overlay?.dimension || overlayDimension || 'overworld';
 		editingOverlay = overlay;
 		formLabel = overlay?.label ?? '';
 		formX = String(overlay?.x ?? x ?? '');
@@ -616,7 +673,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	}
 
 	// Administration is separated from viewing and uses the existing command RPC.
-	let adminActionList = $derived(adminActions(canCommand));
+	let adminActionList = $derived(adminActions(canCommand, adminDimension));
 	let confirmAdminOpen = $state(false);
 	let pendingAdmin = $state<{
 		action: AdminAction;
@@ -630,9 +687,12 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	function requestAdmin(action: AdminAction) {
 		if (!action.allowed) return;
 		const position = x === null || z === null ? null : { x, z };
-		const request = buildAdminRequest(action, serverId, position);
+		const request = buildAdminRequest(action, serverId, position, adminDimension);
 		if (!request) {
-			adminError = 'Set both map coordinates before teleporting.';
+			adminError =
+				action.id === 'teleport' && position && !parseAdminDimension(adminDimension)
+					? 'The selected map dimension cannot be teleported to. Choose Overworld, Nether, or End.'
+					: 'Set both map coordinates before teleporting.';
 			return;
 		}
 		adminScope = scopeGuard();
@@ -1014,8 +1074,19 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 									title="World terrain"
 									preservePositionOnRenewal
 									location={nativeLocation}
+									requestedDimension={nativeRequestedDimension}
+									onDimensionChange={chooseNativeDimension}
+									onActiveDimensionChange={(dimension) => {
+										nativeSelection =
+											dimension && embed.src
+												? { scope: statusKey, path: embed.src, dimension }
+												: null;
+									}}
+									{mapLink}
 									markers={nativeMarkers}
-									markersUnavailable={Boolean(overlaysError)}
+									markersUnavailable={Boolean(
+										overlaysError && overlayErrorDimension === nativeDimension
+									)}
 									onReopen={() => void loadSession()}
 								/>
 							{/key}
