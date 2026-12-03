@@ -415,8 +415,11 @@ def _manifest_descriptor(target, oras, execute):
     return {"state": "present", "digest": digest, "descriptor": descriptor}
 
 
-def _fetch_manifest(target, oras, out_path, execute):
-    args = ["manifest", "fetch", "--output", str(out_path), target["reference"]]
+def _fetch_manifest(target, oras, out_path, execute, digest=None):
+    reference = target["reference"]
+    if digest is not None:
+        reference += "@" + digest
+    args = ["manifest", "fetch", "--output", str(out_path), reference]
     if not execute:
         return {"state": "dry-run", "argv": _prefix(oras) + args}
     Path(out_path).parent.mkdir(parents=True, exist_ok=True)
@@ -566,7 +569,8 @@ def verify_remote(plan, target_name, digest, oras="oras", work_dir=None, execute
         raise MirrorError("cannot observe the published CT manifest: " + str(observed))
     if observed["digest"] != digest:
         raise MirrorError("live tag digest differs from the published digest")
-    fetched = _fetch_manifest(target, oras, work_dir / "manifest.json", True)
+    fetched = _fetch_manifest(target, oras, work_dir / "manifest.json", True,
+                              observed["digest"])
     if fetched.get("state") != "present":
         raise MirrorError("cannot fetch the published CT manifest by digest")
     verify_manifest(plan, fetched["manifest"])

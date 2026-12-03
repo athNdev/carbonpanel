@@ -327,6 +327,7 @@ class VerifyTests(MirrorFixture):
             self.assertEqual(dry["action"], "dry-run")
             self.assertIn("--registry-config", dry["argv"]["pulls"]["anonymous"])
             self.assertNotIn("--registry-config", dry["argv"]["pulls"]["authenticated"])
+            self.assertIn("@" + digest, " ".join(dry["argv"]["manifest"]))
             for argv in dry["argv"]["pulls"].values():
                 out = Path(argv[argv.index("--output") + 1])
                 conf = Path(argv[argv.index("--config") + 1])
@@ -339,6 +340,10 @@ class VerifyTests(MirrorFixture):
             self.assertIn("anonymous-bytes", result["checks"])
             lines = log.read_text(encoding="utf-8").splitlines()
             self.assertEqual(len([line for line in lines if line.startswith("pull ")]), 2)
+            fetches = [line for line in lines
+                       if line.startswith("manifest fetch") and "--descriptor" not in line]
+            self.assertEqual(len(fetches), 1)
+            self.assertIn("@" + digest, fetches[0])
             self.assertTrue(any("--registry-config" in line for line in lines
                                 if line.startswith("pull ")))
         finally:
