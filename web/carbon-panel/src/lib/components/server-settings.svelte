@@ -9,12 +9,6 @@ one at https://mozilla.org/MPL/2.0/.
 -->
 
 <script lang="ts">
-	import { Button } from '$lib/components/ui/button';
-	import { Input } from '$lib/components/ui/input';
-	import { Label } from '$lib/components/ui/label';
-	import { Select, SelectContent, SelectItem, SelectTrigger } from '$lib/components/ui/select';
-	import { Switch } from '$lib/components/ui/switch';
-	import { Separator } from '$lib/components/ui/separator';
 	import { onMount } from 'svelte';
 	import { rpcClient } from '$lib/api/rpc-client';
 	import { beginLifecycleRequest } from '$lib/lifecycle-request';
@@ -26,8 +20,12 @@ one at https://mozilla.org/MPL/2.0/.
 	import {
 		CarbonAccordion,
 		CarbonAccordionItem,
+		CarbonButton,
 		CarbonConfirm,
-		CarbonSpinner
+		CarbonSelect,
+		CarbonSpinner,
+		CarbonTag,
+		CarbonTextInput
 	} from '$lib/components/carbon';
 	import * as _ from 'lodash-es';
 	import { ServerStatus, ModLoader } from '$lib/proto/carbonpanel/v1/common_pb';
@@ -38,7 +36,6 @@ one at https://mozilla.org/MPL/2.0/.
 	} from '$lib/proto/carbonpanel/v1/server_pb';
 	import type { Node } from '$lib/proto/carbonpanel/v1/node_pb';
 	import { NodeStatus } from '$lib/proto/carbonpanel/v1/node_pb';
-	import { Badge } from '$lib/components/ui/badge';
 	import type {
 		GetMinecraftVersionsResponse,
 		GetModLoadersResponse,
@@ -49,7 +46,6 @@ one at https://mozilla.org/MPL/2.0/.
 		GetModLoadersRequestSchema,
 		GetDockerImagesRequestSchema
 	} from '$lib/proto/carbonpanel/v1/minecraft_pb';
-	import { Alert, AlertDescription } from '$lib/components/ui/alert';
 	import AdditionalPortsEditor from '$lib/components/additional-ports-editor.svelte';
 	import { getUniqueDockerImages } from '$lib/utils';
 	import DockerOverridesEditor from '$lib/components/docker-overrides-editor.svelte';
@@ -107,6 +103,22 @@ one at https://mozilla.org/MPL/2.0/.
 	 * the gate: the section is clean the moment its save resolves.
 	 */
 	let baseline = $state<UpdateServerRequest>(serverFormValues(server));
+
+	// Numeric fields bind text so a partial entry is not rewritten while typing;
+	// formData still receives the parsed number on every edit.
+	let portText = $state(numericInputValue(formData.port));
+	let memoryText = $state(numericInputValue(formData.memory));
+	let maxPlayersText = $state(numericInputValue(formData.maxPlayers));
+	let idleTimeoutText = $state(numericInputValue(formData.idleTimeoutMinutes));
+	let deepSleepTimeoutText = $state(numericInputValue(formData.deepSleepTimeoutMinutes));
+
+	function syncNumericTexts() {
+		portText = numericInputValue(formData.port);
+		memoryText = numericInputValue(formData.memory);
+		maxPlayersText = numericInputValue(formData.maxPlayers);
+		idleTimeoutText = numericInputValue(formData.idleTimeoutMinutes);
+		deepSleepTimeoutText = numericInputValue(formData.deepSleepTimeoutMinutes);
+	}
 
 	/**
 	 * Capture an independent snapshot of the reactive form state.
@@ -178,6 +190,7 @@ one at https://mozilla.org/MPL/2.0/.
 			// the previous server's edits cannot gate this server's actions.
 			formData = serverFormValues(server);
 			baseline = serverFormValues(server);
+			syncNumericTexts();
 			saving = false;
 			// Reload options for new server
 			loadOptions();
@@ -324,15 +337,30 @@ one at https://mozilla.org/MPL/2.0/.
 		}
 	}
 
+	/** A cleared optional number field stays empty instead of rendering "NaN". */
+	function numericInputValue(value: number | undefined): string {
+		return value === undefined ? '' : String(value);
+	}
+
+	function handlePortInput(e: Event) {
+		const input = e.currentTarget as HTMLInputElement;
+		portText = input.value;
+		formData.port = input.value === '' ? undefined : input.valueAsNumber;
+	}
+
 	function handleMemoryInput(e: Event) {
 		const input = e.currentTarget as HTMLInputElement;
 		const value = Number(input.value);
 
 		// Prevent negative values
 		if (value < 0) {
+			memoryText = '512';
 			input.value = '512';
 			formData.memory = 512;
+			return;
 		}
+		memoryText = input.value;
+		formData.memory = Number.isFinite(value) ? value : 0;
 	}
 
 	function handleMaxPlayersInput(e: Event) {
@@ -341,9 +369,13 @@ one at https://mozilla.org/MPL/2.0/.
 
 		// Prevent negative values and zero
 		if (value <= 0) {
+			maxPlayersText = '1';
 			input.value = '1';
 			formData.maxPlayers = 1;
+			return;
 		}
+		maxPlayersText = input.value;
+		formData.maxPlayers = Number.isFinite(value) ? value : 1;
 	}
 
 	function handleNonNegativeIntInput(field: 'idleTimeoutMinutes' | 'deepSleepTimeoutMinutes') {
@@ -353,10 +385,41 @@ one at https://mozilla.org/MPL/2.0/.
 
 			// Prevent negative values (0 keeps the manager default)
 			if (value < 0 || !Number.isFinite(value)) {
+				if (field === 'idleTimeoutMinutes') idleTimeoutText = '0';
+				else deepSleepTimeoutText = '0';
 				input.value = '0';
 				formData[field] = 0;
+				return;
 			}
+			if (field === 'idleTimeoutMinutes') idleTimeoutText = input.value;
+			else deepSleepTimeoutText = input.value;
+			formData[field] = value;
 		};
+	}
+
+	function modLoaderDisplayName(name: string): string {
+		return (
+			modLoaders?.modloaders?.find((loader) => loader.name === name)?.displayName ||
+			_.startCase(name) ||
+			'Select a mod loader'
+		);
+	}
+
+	function hasModLoaderOption(name: string): boolean {
+		return getCompatibleModLoaders(formData.mcVersion || '').some((loader) => loader.name === name);
+	}
+
+	/** Native options cannot carry markup; keep the node status and capacity as text. */
+	function nodeOptionLabel(node: Node): string {
+		const current = node.id === server.nodeId ? ' (Current)' : '';
+		const status = node.status === NodeStatus.ONLINE ? 'Online' : 'Offline';
+		const memory =
+			Number(node.availableMemoryMb) > 0
+				? `${(Number(node.availableMemoryMb) / 1024).toFixed(1)} GB free`
+				: Number(node.maxMemoryMb) > 0
+					? `${(Math.max(0, Number(node.maxMemoryMb) - Number(node.allocatedMemoryMb)) / 1024).toFixed(1)} GB free`
+					: `${(Number(node.allocatedMemoryMb) / 1024).toFixed(1)} GB allocated`;
+		return `${node.name}${current} • ${status} • ${memory}`;
 	}
 
 	/**
@@ -413,6 +476,7 @@ one at https://mozilla.org/MPL/2.0/.
 			save: () => saveSettings(true),
 			undo: () => {
 				formData = snapshotForm(baseline);
+				syncNumericTexts();
 			},
 			saving: () => saving
 		});
@@ -428,208 +492,188 @@ one at https://mozilla.org/MPL/2.0/.
 
 <div class="h-full space-y-6 overflow-y-auto p-4">
 	{#if server.status !== ServerStatus.STOPPED}
-		<Alert class="border-warning/50 bg-warning/10">
-			<AlertCircle class="h-4 w-4 text-warning" />
-			<AlertDescription class="text-sm">
+		<div
+			role="alert"
+			class="flex items-start gap-3 border border-warning/50 bg-warning/10 px-4 py-3"
+		>
+			<AlertCircle class="mt-0.5 h-4 w-4 shrink-0 text-warning-text" aria-hidden="true" />
+			<p class="text-sm text-foreground">
 				Server must be stopped to modify these settings. Changes will take effect after restart.
-			</AlertDescription>
-		</Alert>
+			</p>
+		</div>
 	{/if}
 
 	<div class="grid gap-6 md:grid-cols-2">
 		<div class="space-y-2">
-			<Label for="name" class="text-sm font-medium">Server Name</Label>
-			<Input id="name" bind:value={formData.name} placeholder="My Server" class="h-10" />
-		</div>
-
-		<div class="space-y-2">
-			<Label for="description" class="text-sm font-medium">Description</Label>
-			<Input
-				id="description"
-				bind:value={formData.description}
-				placeholder="A Minecraft server"
-				class="h-10"
+			<CarbonTextInput
+				id="name"
+				label="Server Name"
+				bind:value={formData.name}
+				placeholder="My Server"
 			/>
 		</div>
 
 		<div class="space-y-2">
-			<Label for="port" class="text-sm font-medium">Port</Label>
-			<Input
+			<CarbonTextInput
+				id="description"
+				label="Description"
+				bind:value={formData.description}
+				placeholder="A Minecraft server"
+			/>
+		</div>
+
+		<div class="space-y-2">
+			<CarbonTextInput
 				id="port"
+				label="Port"
 				type="number"
-				bind:value={formData.port}
+				bind:value={portText}
+				oninput={handlePortInput}
 				min="1"
 				max="65535"
 				disabled={server.proxyHostname !== ''}
-				class="h-10"
+				helperText={server.proxyHostname ? 'Port cannot be changed for proxy-enabled servers' : ''}
 			/>
-			{#if server.proxyHostname}
-				<p class="text-xs text-muted-foreground">
-					Port cannot be changed for proxy-enabled servers
-				</p>
-			{/if}
 		</div>
 
 		<div class="space-y-2">
-			<Label for="memory" class="text-sm font-medium">Memory (MB)</Label>
-			<Input
+			<CarbonTextInput
 				id="memory"
+				label="Memory (MB)"
 				type="number"
-				bind:value={formData.memory}
+				bind:value={memoryText}
 				oninput={handleMemoryInput}
 				min="512"
-				class="h-10"
+				helperText={`Recommended: ${formData.modLoader === 'vanilla' ? '2048' : '4096'} MB`}
 			/>
-			<p class="text-xs text-muted-foreground">
-				Recommended: {formData.modLoader === 'vanilla' ? '2048' : '4096'} MB
-			</p>
 		</div>
 
 		<div class="space-y-2">
-			<Label for="max_players" class="text-sm font-medium">Max Players</Label>
-			<Input
+			<CarbonTextInput
 				id="max_players"
+				label="Max Players"
 				type="number"
-				bind:value={formData.maxPlayers}
+				bind:value={maxPlayersText}
 				oninput={handleMaxPlayersInput}
 				min="1"
 				max="1000"
-				class="h-10"
 			/>
 		</div>
 
 		<div class="space-y-2">
-			<Label for="mc_version" class="text-sm font-medium">Minecraft Version</Label>
-			<Select
-				type="single"
+			<CarbonSelect
+				id="mc_version"
+				label="Minecraft Version"
 				disabled={loadingOptions || server.status !== ServerStatus.STOPPED}
 				value={formData.mcVersion}
-				onValueChange={(value: string | undefined) => (formData.mcVersion = value || '')}
+				onchange={(event) => (formData.mcVersion = event.currentTarget.value)}
 			>
-				<SelectTrigger id="mc_version" class="h-10 w-full">
-					<span>{formData.mcVersion || 'Select a version'}</span>
-				</SelectTrigger>
-				<SelectContent>
-					{#if minecraftVersions}
-						{#each minecraftVersions.versions as version (version.id)}
-							<SelectItem value={version.id}>{version.id}</SelectItem>
-						{/each}
-					{/if}
-				</SelectContent>
-			</Select>
+				<option value="" disabled>Select a version</option>
+				{#if formData.mcVersion && !(minecraftVersions?.versions ?? []).some((version) => version.id === formData.mcVersion)}
+					<option value={formData.mcVersion}>{formData.mcVersion}</option>
+				{/if}
+				{#if minecraftVersions}
+					{#each minecraftVersions.versions as version (version.id)}
+						<option value={version.id}>{version.id}</option>
+					{/each}
+				{/if}
+			</CarbonSelect>
 		</div>
 
 		<div class="space-y-2">
-			<Label for="mod_loader" class="text-sm font-medium">Mod Loader</Label>
-			<Select
-				type="single"
+			<CarbonSelect
+				id="mod_loader"
+				label="Mod Loader"
 				disabled={loadingOptions || server.status !== ServerStatus.STOPPED}
 				value={formData.modLoader}
-				onValueChange={(value: string) => (formData.modLoader = value)}
+				onchange={(event) => (formData.modLoader = event.currentTarget.value)}
 			>
-				<SelectTrigger id="mod_loader" class="h-10 w-full">
-					<span
-						>{modLoaders?.modloaders?.find((l) => l.name === formData.modLoader)?.displayName ||
-							_.startCase(formData.modLoader) ||
-							'Select a mod loader'}</span
-					>
-				</SelectTrigger>
-				<SelectContent>
-					{#if formData.mcVersion}
-						{#each getCompatibleModLoaders(formData.mcVersion || '') as loader (loader.name)}
-							<SelectItem value={loader.name}>
-								{loader.displayName}
-							</SelectItem>
-						{/each}
-					{/if}
-				</SelectContent>
-			</Select>
+				<option value="" disabled>Select a mod loader</option>
+				{#if formData.modLoader && !hasModLoaderOption(formData.modLoader)}
+					<option value={formData.modLoader}>{modLoaderDisplayName(formData.modLoader)}</option>
+				{/if}
+				{#if formData.mcVersion}
+					{#each getCompatibleModLoaders(formData.mcVersion || '') as loader (loader.name)}
+						<option value={loader.name}>{loader.displayName}</option>
+					{/each}
+				{/if}
+			</CarbonSelect>
 		</div>
 
 		{#if loaderTakesVersion}
 			<div class="space-y-2">
-				<Label for="loader_version" class="text-sm font-medium">Loader Version</Label>
-				<Select
-					type="single"
+				<CarbonSelect
+					id="loader_version"
+					label="Loader Version"
 					disabled={loadingOptions ||
 						loadingLoaderVersions ||
 						server.status !== ServerStatus.STOPPED}
 					value={formData.loaderVersion || '__latest__'}
-					onValueChange={(value: string | undefined) =>
-						(formData.loaderVersion = value === '__latest__' ? '' : value || '')}
+					onchange={(event) => {
+						formData.loaderVersion =
+							event.currentTarget.value === '__latest__' ? '' : event.currentTarget.value;
+					}}
+					helperText="Saved changes recreate the container. Worlds and mods are kept."
 				>
-					<SelectTrigger id="loader_version" class="h-10 w-full">
-						<span>{formData.loaderVersion || 'Latest (recommended)'}</span>
-					</SelectTrigger>
-					<SelectContent>
-						<SelectItem value="__latest__">Latest (recommended)</SelectItem>
-						{#each loaderVersions as version (version)}
-							{#if version !== 'latest'}
-								<SelectItem value={version}>{version}</SelectItem>
-							{/if}
-						{/each}
-					</SelectContent>
-				</Select>
-				<p class="text-xs text-muted-foreground">
-					Saved changes recreate the container. Worlds and mods are kept.
-				</p>
+					<option value="__latest__">Latest (recommended)</option>
+					{#each loaderVersions as version (version)}
+						{#if version !== 'latest'}
+							<option value={version}>{version}</option>
+						{/if}
+					{/each}
+				</CarbonSelect>
 			</div>
 		{/if}
 
 		<div class="space-y-2">
-			<Label for="docker_image" class="text-sm font-medium"
-				>Docker Image <span class="text-xs text-muted-foreground">(Advanced)</span></Label
-			>
-			<Select
-				type="single"
+			<CarbonSelect
+				id="docker_image"
+				label="Docker Image (Advanced)"
 				disabled={loadingOptions || server.status !== ServerStatus.STOPPED}
 				value={formData.dockerImage}
-				onValueChange={(value: string | undefined) => (formData.dockerImage = value || '')}
+				onchange={(event) => (formData.dockerImage = event.currentTarget.value)}
 			>
-				<SelectTrigger id="docker_image" class="h-10 w-full">
-					<span>{formData.dockerImage || 'Select Docker image'}</span>
-				</SelectTrigger>
-				<SelectContent>
-					{#each getUniqueDockerImages(dockerImages?.images || []) as image (image.tag)}
-						<SelectItem value={image.tag}>
-							{image.displayName || image.tag}
-						</SelectItem>
-					{/each}
-				</SelectContent>
-			</Select>
+				<option value="" disabled>Select Docker image</option>
+				{#if formData.dockerImage && !getUniqueDockerImages(dockerImages?.images || []).some((image) => image.tag === formData.dockerImage)}
+					<option value={formData.dockerImage}>{formData.dockerImage}</option>
+				{/if}
+				{#each getUniqueDockerImages(dockerImages?.images || []) as image (image.tag)}
+					<option value={image.tag}>{image.displayName || image.tag}</option>
+				{/each}
+			</CarbonSelect>
 		</div>
 
 		<div class="space-y-2">
-			<Label for="tps_command" class="text-sm font-medium"
-				>TPS Command <span class="text-xs text-muted-foreground">(Optional)</span></Label
-			>
-			<Input
+			<CarbonTextInput
 				id="tps_command"
+				label="TPS Command (Optional)"
 				placeholder="Polling TPS command"
 				bind:value={formData.tpsCommand}
-				class="h-10"
+				helperText="Override the TPS monitoring command (empty to disable). Use &quot; ?? &quot; to specify fallback commands (e.g., &quot;forge tps ?? neoforge tps ?? tps&quot;)"
 			/>
-			<p class="text-xs text-muted-foreground">
-				Override the TPS monitoring command (empty to disable). Use " ?? " to specify fallback
-				commands (e.g., "forge tps ?? neoforge tps ?? tps")
-			</p>
 		</div>
 
 		<div class="space-y-4">
 			<h4 class="text-sm font-semibold">Lifecycle Management</h4>
 
-			<div class="flex items-center justify-between rounded-lg bg-muted/50 p-4">
-				<div class="space-y-0.5">
-					<Label for="detached" class="cursor-pointer text-sm font-medium">Detached Mode</Label>
+			<div class="flex items-center justify-between gap-4 border border-border bg-card p-3">
+				<div class="space-y-0.5 pr-4">
+					<label for="detached" class="cursor-pointer font-sans text-sm text-foreground"
+						>Detached Mode</label
+					>
 					<p class="text-xs text-muted-foreground">
 						Server continues running when Carbon Panel stops (not available for proxied servers)
 					</p>
 				</div>
-				<Switch
+				<!-- Carbon has no switch primitive; migrated settings use the native checkbox. -->
+				<input
 					id="detached"
+					type="checkbox"
+					class="focus-ring h-4 w-4 shrink-0 cursor-pointer accent-primary"
 					checked={formData.detached}
 					disabled={server.proxyHostname !== ''}
-					onCheckedChange={(checked) => {
+					onchange={(event) => {
+						const checked = event.currentTarget.checked;
 						if (checked && server.proxyHostname !== '') {
 							toast.error('Cannot detach proxied servers');
 							formData.detached = false;
@@ -644,20 +688,25 @@ one at https://mozilla.org/MPL/2.0/.
 				/>
 			</div>
 
-			<div class="flex items-center justify-between rounded-lg bg-muted/50 p-4">
-				<div class="space-y-0.5">
-					<Label for="auto_start" class="cursor-pointer text-sm font-medium">Auto Start</Label>
+			<div class="flex items-center justify-between gap-4 border border-border bg-card p-3">
+				<div class="space-y-0.5 pr-4">
+					<label for="auto_start" class="cursor-pointer font-sans text-sm text-foreground"
+						>Auto Start</label
+					>
 					<p class="text-xs text-muted-foreground">
 						Automatically start when Carbon Panel starts{formData.detached
 							? ' (disabled for detached servers)'
 							: ''}
 					</p>
 				</div>
-				<Switch
+				<input
 					id="auto_start"
+					type="checkbox"
+					class="focus-ring h-4 w-4 shrink-0 cursor-pointer accent-primary"
 					checked={formData.autoStart}
 					disabled={formData.detached}
-					onCheckedChange={(checked) => {
+					onchange={(event) => {
+						const checked = event.currentTarget.checked;
 						if (formData.detached) {
 							toast.error('Cannot enable auto-start for detached servers');
 							formData.autoStart = false;
@@ -676,66 +725,66 @@ one at https://mozilla.org/MPL/2.0/.
 					on player joins only — server-list pings never wake.
 				</p>
 
-				<div class="flex items-center justify-between rounded-lg bg-muted/50 p-4">
-					<div class="space-y-0.5">
-						<Label for="auto_hibernate" class="cursor-pointer text-sm font-medium"
-							>Freeze on Idle</Label
+				<div class="flex items-center justify-between gap-4 border border-border bg-card p-3">
+					<div class="space-y-0.5 pr-4">
+						<label for="auto_hibernate" class="cursor-pointer font-sans text-sm text-foreground"
+							>Freeze on Idle</label
 						>
 						<p class="text-xs text-muted-foreground">
 							Pause the container after N idle minutes (wakes on player join)
 						</p>
 					</div>
-					<Switch
+					<input
 						id="auto_hibernate"
+						type="checkbox"
+						class="focus-ring h-4 w-4 shrink-0 cursor-pointer accent-primary"
 						checked={formData.autoHibernate}
-						onCheckedChange={(checked) => (formData.autoHibernate = checked)}
+						onchange={(event) => (formData.autoHibernate = event.currentTarget.checked)}
 					/>
 				</div>
 
 				{#if formData.autoHibernate}
 					<div class="space-y-2">
-						<Label for="idle_timeout_minutes" class="text-sm font-medium"
-							>Idle minutes before freeze</Label
-						>
-						<Input
+						<CarbonTextInput
 							id="idle_timeout_minutes"
+							label="Idle minutes before freeze"
 							type="number"
-							bind:value={formData.idleTimeoutMinutes}
+							bind:value={idleTimeoutText}
 							oninput={handleNonNegativeIntInput('idleTimeoutMinutes')}
 							min="0"
-							class="h-10 w-32"
+							class="[&_input]:w-32"
 						/>
 					</div>
 				{/if}
 
-				<div class="flex items-center justify-between rounded-lg bg-muted/50 p-4">
-					<div class="space-y-0.5">
-						<Label for="auto_deep_sleep" class="cursor-pointer text-sm font-medium"
-							>Deep Sleep on Idle</Label
+				<div class="flex items-center justify-between gap-4 border border-border bg-card p-3">
+					<div class="space-y-0.5 pr-4">
+						<label for="auto_deep_sleep" class="cursor-pointer font-sans text-sm text-foreground"
+							>Deep Sleep on Idle</label
 						>
 						<p class="text-xs text-muted-foreground">
 							Stop the container after N idle minutes (zero RAM; boots on join, held up to ~25s)
 						</p>
 					</div>
-					<Switch
+					<input
 						id="auto_deep_sleep"
+						type="checkbox"
+						class="focus-ring h-4 w-4 shrink-0 cursor-pointer accent-primary"
 						checked={formData.autoDeepSleep}
-						onCheckedChange={(checked) => (formData.autoDeepSleep = checked)}
+						onchange={(event) => (formData.autoDeepSleep = event.currentTarget.checked)}
 					/>
 				</div>
 
 				{#if formData.autoDeepSleep}
 					<div class="space-y-2">
-						<Label for="deep_sleep_timeout_minutes" class="text-sm font-medium"
-							>Idle minutes before deep sleep</Label
-						>
-						<Input
+						<CarbonTextInput
 							id="deep_sleep_timeout_minutes"
+							label="Idle minutes before deep sleep"
 							type="number"
-							bind:value={formData.deepSleepTimeoutMinutes}
+							bind:value={deepSleepTimeoutText}
 							oninput={handleNonNegativeIntInput('deepSleepTimeoutMinutes')}
 							min="0"
-							class="h-10 w-32"
+							class="[&_input]:w-32"
 						/>
 					</div>
 				{/if}
@@ -743,7 +792,7 @@ one at https://mozilla.org/MPL/2.0/.
 		</div>
 	</div>
 
-	<Separator class="my-4" />
+	<hr class="my-4 border-t border-border" />
 
 	<CarbonAccordion>
 		<CarbonAccordionItem
@@ -781,7 +830,7 @@ one at https://mozilla.org/MPL/2.0/.
 							>{server.nodeId || 'unassigned'}</span
 						>
 						{#if nodes.find((n) => n.id === server.nodeId)?.isLocal}
-							<Badge variant="secondary" class="h-4 px-1.5 py-0 text-xs">Local</Badge>
+							<CarbonTag type="gray" size="sm">Local</CarbonTag>
 						{/if}
 					</div>
 				</div>
@@ -795,57 +844,31 @@ one at https://mozilla.org/MPL/2.0/.
 
 			<!-- Target Node Migration Form -->
 			<div class="space-y-3">
-				<Label id="target_node_label" for="target_node" class="text-sm font-medium"
-					>Migrate to Target Node</Label
-				>
-				<div class="flex flex-col items-stretch gap-3 sm:flex-row sm:items-center">
+				<div class="flex flex-col items-stretch gap-3 sm:flex-row sm:items-end">
 					<div class="min-w-0 flex-1">
-						<Select type="single" bind:value={targetNodeId} disabled={migrating || loadingNodes}>
-							<SelectTrigger
-								id="target_node"
-								aria-labelledby="target_node_label"
-								class="h-auto min-h-10 w-full py-1.5 whitespace-normal"
-							>
-								<span class="min-w-0 text-left [overflow-wrap:anywhere]">
-									{nodes.find((n) => n.id === targetNodeId)?.name || 'Select destination node...'}
-								</span>
-							</SelectTrigger>
-							<SelectContent
-								class="w-(--bits-select-anchor-width) max-w-[calc(100vw-2rem)] [&_[data-select-viewport]]:min-w-0"
-							>
-								{#each nodes as node (node.id)}
-									<SelectItem value={node.id} disabled={node.id === server.nodeId || !node.enabled}>
-										<div
-											class="flex w-full min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1"
-										>
-											<span class="min-w-0 [overflow-wrap:anywhere]"
-												>{node.name} {node.id === server.nodeId ? '(Current)' : ''}</span
-											>
-											<div
-												class="flex items-center gap-1.5 font-mono text-xs text-muted-foreground"
-											>
-												{#if node.status === NodeStatus.ONLINE}
-													<span class="text-emerald-400">Online</span>
-												{:else}
-													<span class="text-rose-400">Offline</span>
-												{/if}
-												• {Number(node.availableMemoryMb) > 0
-													? `${(Number(node.availableMemoryMb) / 1024).toFixed(1)} GB free`
-													: Number(node.maxMemoryMb) > 0
-														? `${(Math.max(0, Number(node.maxMemoryMb) - Number(node.allocatedMemoryMb)) / 1024).toFixed(1)} GB free`
-														: `${(Number(node.allocatedMemoryMb) / 1024).toFixed(1)} GB allocated`}
-											</div>
-										</div>
-									</SelectItem>
-								{/each}
-							</SelectContent>
-						</Select>
+						<CarbonSelect
+							id="target_node"
+							label="Migrate to Target Node"
+							value={targetNodeId}
+							onchange={(event) => (targetNodeId = event.currentTarget.value)}
+							disabled={migrating || loadingNodes}
+							class="[&_select]:h-auto [&_select]:min-h-10 [&_select]:py-1.5 [&_select]:whitespace-normal"
+						>
+							<option value="" disabled>Select destination node...</option>
+							{#each nodes as node (node.id)}
+								<option value={node.id} disabled={node.id === server.nodeId || !node.enabled}>
+									{nodeOptionLabel(node)}
+								</option>
+							{/each}
+						</CarbonSelect>
 					</div>
 
-					<Button
+					<CarbonButton
+						kind="primary"
+						size="md"
+						class="min-w-36 gap-2"
 						onclick={handleMigrate}
 						disabled={migrating || !targetNodeId || targetNodeId === server.nodeId}
-						class="h-10 min-w-36 gap-2"
 					>
 						{#if migrating}
 							<CarbonSpinner size="sm" label="Migrating" />
@@ -854,7 +877,7 @@ one at https://mozilla.org/MPL/2.0/.
 							<ArrowRightLeft class="h-4 w-4" />
 							Migrate Node
 						{/if}
-					</Button>
+					</CarbonButton>
 				</div>
 
 				<!-- Migration Helper & Force Bypass -->
@@ -868,8 +891,18 @@ one at https://mozilla.org/MPL/2.0/.
 						{/if}
 					</p>
 					<div class="flex items-center gap-2 text-xs text-muted-foreground">
-						<Switch id="force_migrate" bind:checked={forceMigrate} disabled={migrating} />
-						<Label for="force_migrate" class="cursor-pointer text-xs">Bypass capacity checks</Label>
+						<input
+							id="force_migrate"
+							type="checkbox"
+							class="focus-ring h-4 w-4 shrink-0 cursor-pointer accent-primary"
+							bind:checked={forceMigrate}
+							disabled={migrating}
+						/>
+						<label
+							for="force_migrate"
+							class="cursor-pointer font-sans text-xs text-muted-foreground"
+							>Bypass capacity checks</label
+						>
 					</div>
 				</div>
 
@@ -885,17 +918,23 @@ one at https://mozilla.org/MPL/2.0/.
 		</CarbonAccordionItem>
 	</CarbonAccordion>
 
-	<Separator class="my-4" />
+	<hr class="my-4 border-t border-border" />
 
 	<div class="flex justify-end pt-2">
-		<Button onclick={handleSave} disabled={!isDirty || saving} size="sm" class="min-w-[120px]">
+		<CarbonButton
+			kind="primary"
+			size="sm"
+			class="min-w-[120px] gap-2"
+			onclick={handleSave}
+			disabled={!isDirty || saving}
+		>
 			{#if saving}
 				<CarbonSpinner size="sm" label="Saving" />
 			{:else}
-				<Save class="mr-2 h-4 w-4" />
+				<Save class="h-4 w-4" />
 			{/if}
 			Save Changes
-		</Button>
+		</CarbonButton>
 	</div>
 </div>
 <CarbonConfirm

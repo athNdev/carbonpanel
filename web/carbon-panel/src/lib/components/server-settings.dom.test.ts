@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
-// Real-DOM coverage for the settings dirty baseline: a save that finishes for
-// one server after the panel moved to another must not re-baseline the new
+// Real-DOM coverage for server settings: the migrated Carbon controls keep
+// their labels, names, validation and disabled states, and edits reach the
+// save payload. Also covers the dirty baseline: a save that finishes for one
+// server after the panel moved to another must not re-baseline the new
 // server's form (which would make it look dirty and gate its lifecycle).
 import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
@@ -23,18 +25,26 @@ mock.module('$app/env', () => ({ browser: true }));
 mock.module('$app/state', () => ({
 	page: { url: new URL('http://localhost/'), params: {}, data: {} }
 }));
+const toastMessages = {
+	error: [] as string[],
+	success: [] as string[],
+	info: [] as string[]
+};
 mock.module('svelte-sonner', () => ({
 	toast: {
-		error: () => {},
-		success: () => {},
-		info: () => {}
+		error: (message: unknown) => toastMessages.error.push(String(message)),
+		success: (message: unknown) => toastMessages.success.push(String(message)),
+		info: (message: unknown) => toastMessages.info.push(String(message))
 	}
 }));
 
+const { mount, unmount } = await import('svelte');
 const { createClassComponent } = await import('svelte/legacy');
 const { create } = await import('@bufbuild/protobuf');
 const { rpcClient } = await import('$lib/api/rpc-client');
-const { ServerSchema, ServerStatus } = await import('$lib/proto/carbonpanel/v1/common_pb');
+const { ServerSchema, ServerStatus, ModLoader } =
+	await import('$lib/proto/carbonpanel/v1/common_pb');
+const { NodeSchema, NodeStatus } = await import('$lib/proto/carbonpanel/v1/node_pb');
 const { default: ServerSettings } = await import('./server-settings.svelte');
 
 const originalServerClient = rpcClient.server;
@@ -45,6 +55,9 @@ afterEach(() => {
 	(rpcClient as unknown as { node: typeof originalNodeClient }).node = originalNodeClient;
 	(rpcClient as unknown as { minecraft: typeof originalMinecraftClient }).minecraft =
 		originalMinecraftClient;
+	toastMessages.error.length = 0;
+	toastMessages.success.length = 0;
+	toastMessages.info.length = 0;
 });
 
 type Deferred<T> = {
@@ -85,6 +98,314 @@ function saveButton(target: HTMLElement): HTMLButtonElement {
 	assert.ok(button, 'the settings form exposes its Save action');
 	return button;
 }
+
+const editableServer = create(ServerSchema, {
+	id: 'srv-edit',
+	name: 'editable',
+	description: 'original description',
+	port: 25565,
+	maxPlayers: 20,
+	memory: 4096,
+	modLoader: ModLoader.FABRIC,
+	mcVersion: '1.21.1',
+	loaderVersion: '',
+	dockerImage: 'image:one',
+	detached: false,
+	autoStart: true,
+	tpsCommand: '',
+	autoHibernate: false,
+	idleTimeoutMinutes: 0,
+	autoDeepSleep: false,
+	deepSleepTimeoutMinutes: 0,
+	status: ServerStatus.STOPPED
+});
+
+const localNode = create(NodeSchema, {
+	id: 'node-1',
+	name: 'local-node',
+	host: 'unix:///var/run/docker.sock',
+	status: NodeStatus.ONLINE,
+	enabled: true,
+	isLocal: true,
+	availableMemoryMb: BigInt(4096),
+	maxMemoryMb: BigInt(8192),
+	allocatedMemoryMb: BigInt(2048)
+});
+
+const targetNode = create(NodeSchema, {
+	id: 'node-2',
+	name: 'worker-node',
+	host: 'tcp://10.0.0.2:2376',
+	status: NodeStatus.ONLINE,
+	enabled: true,
+	availableMemoryMb: BigInt(6144),
+	maxMemoryMb: BigInt(8192),
+	allocatedMemoryMb: BigInt(2048)
+});
+
+function installOptions() {
+	(rpcClient as unknown as { node: Record<string, unknown> }).node = {
+		listNodes: async () => ({ nodes: [localNode, targetNode] })
+	};
+	(rpcClient as unknown as { minecraft: Record<string, unknown> }).minecraft = {
+		getMinecraftVersions: async () => ({
+			versions: [
+				{ id: '1.21.1', type: 'release' },
+				{ id: '1.20.6', type: 'release' }
+			]
+		}),
+		getModLoaders: async () => ({
+			modloaders: [
+				{ name: 'fabric', displayName: 'Fabric' },
+				{ name: 'forge', displayName: 'Forge' }
+			]
+		}),
+		getDockerImages: async () => ({
+			images: [
+				{ tag: 'image:one', displayName: 'Image One' },
+				{ tag: 'image:two', displayName: 'Image Two' }
+			]
+		}),
+		getLoaderVersions: async () => ({ versions: ['0.16.5', '0.16.4', 'latest'] })
+	};
+}
+
+function mountUi(source = editableServer) {
+	const target = document.createElement('div');
+	document.body.appendChild(target);
+	const instance = mount(ServerSettings as never, { target, props: { server: source } });
+	return {
+		target,
+		destroy() {
+			unmount(instance);
+			target.remove();
+		}
+	};
+}
+
+function control<T extends HTMLElement = HTMLInputElement>(target: HTMLElement, id: string): T {
+	const element = target.querySelector<T>(`#${id}`);
+	assert.ok(element, `the settings form renders #${id}`);
+	return element;
+}
+
+function labelFor(target: HTMLElement, id: string): string {
+	const label = target.querySelector(`label[for="${id}"]`);
+	assert.ok(label, `#${id} has an associated label`);
+	return label.textContent?.trim() ?? '';
+}
+
+function type(input: HTMLInputElement, value: string) {
+	input.value = value;
+	input.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true }));
+}
+
+function change(select: HTMLSelectElement, value: string) {
+	select.value = value;
+	select.dispatchEvent(new Event('change', { bubbles: true }));
+}
+
+function toggle(checkbox: HTMLInputElement, checked: boolean) {
+	checkbox.checked = checked;
+	checkbox.dispatchEvent(new Event('change', { bubbles: true }));
+}
+
+test('the migrated controls keep labels, accessible names and read-only states', async () => {
+	installOptions();
+	const runningProxyServer = create(ServerSchema, {
+		id: editableServer.id,
+		name: editableServer.name,
+		description: editableServer.description,
+		port: editableServer.port,
+		maxPlayers: editableServer.maxPlayers,
+		memory: editableServer.memory,
+		modLoader: editableServer.modLoader,
+		mcVersion: editableServer.mcVersion,
+		loaderVersion: editableServer.loaderVersion,
+		dockerImage: editableServer.dockerImage,
+		detached: editableServer.detached,
+		autoStart: editableServer.autoStart,
+		tpsCommand: editableServer.tpsCommand,
+		autoHibernate: editableServer.autoHibernate,
+		idleTimeoutMinutes: editableServer.idleTimeoutMinutes,
+		autoDeepSleep: editableServer.autoDeepSleep,
+		deepSleepTimeoutMinutes: editableServer.deepSleepTimeoutMinutes,
+		status: ServerStatus.RUNNING,
+		proxyHostname: 'editable.example.com',
+		nodeId: localNode.id
+	});
+
+	const ui = mountUi(runningProxyServer);
+	try {
+		await flush();
+
+		assert.match(
+			ui.target.querySelector('[role="alert"]')?.textContent ?? '',
+			/Server must be stopped to modify these settings/,
+			'a running server shows the warning notice'
+		);
+
+		assert.equal(labelFor(ui.target, 'name'), 'Server Name');
+		assert.equal(labelFor(ui.target, 'description'), 'Description');
+		assert.equal(labelFor(ui.target, 'memory'), 'Memory (MB)');
+		assert.equal(labelFor(ui.target, 'max_players'), 'Max Players');
+		assert.equal(labelFor(ui.target, 'mc_version'), 'Minecraft Version');
+		assert.equal(labelFor(ui.target, 'mod_loader'), 'Mod Loader');
+		assert.equal(labelFor(ui.target, 'loader_version'), 'Loader Version');
+		assert.equal(labelFor(ui.target, 'docker_image'), 'Docker Image (Advanced)');
+		assert.equal(labelFor(ui.target, 'tps_command'), 'TPS Command (Optional)');
+
+		const port = control(ui.target, 'port');
+		assert.equal(port.disabled, true, 'proxy-managed ports are read-only');
+		assert.equal(port.getAttribute('aria-describedby'), 'port-desc');
+		assert.equal(
+			ui.target.querySelector('#port-desc')?.textContent?.trim(),
+			'Port cannot be changed for proxy-enabled servers'
+		);
+
+		assert.equal(control<HTMLSelectElement>(ui.target, 'mc_version').disabled, true);
+		assert.equal(control<HTMLSelectElement>(ui.target, 'mod_loader').disabled, true);
+		assert.equal(control<HTMLSelectElement>(ui.target, 'loader_version').disabled, true);
+		assert.equal(control<HTMLSelectElement>(ui.target, 'docker_image').disabled, true);
+
+		const detached = control(ui.target, 'detached');
+		assert.equal(detached.type, 'checkbox', 'the former switch is a Carbon-native checkbox');
+		assert.equal(detached.checked, false);
+		assert.equal(detached.disabled, true, 'proxied servers cannot be detached');
+		assert.equal(labelFor(ui.target, 'detached'), 'Detached Mode');
+		assert.equal(labelFor(ui.target, 'auto_start'), 'Auto Start');
+		assert.equal(labelFor(ui.target, 'auto_hibernate'), 'Freeze on Idle');
+		assert.equal(labelFor(ui.target, 'auto_deep_sleep'), 'Deep Sleep on Idle');
+		assert.equal(labelFor(ui.target, 'force_migrate'), 'Bypass capacity checks');
+
+		assert.ok(
+			Array.from(ui.target.querySelectorAll('span')).some(
+				(element) => element.textContent?.trim() === 'Local'
+			),
+			'the current local node keeps its status tag'
+		);
+		assert.equal(saveButton(ui.target).disabled, true, 'a clean form cannot be saved');
+	} finally {
+		ui.destroy();
+	}
+});
+
+test('value edits, select changes and checkbox toggles reach the save payload', async () => {
+	installOptions();
+	const updates: Array<Record<string, unknown>> = [];
+	(rpcClient as unknown as { server: Record<string, unknown> }).server = {
+		updateServer: async (request: Record<string, unknown>) => {
+			updates.push(request);
+			return {};
+		}
+	};
+
+	const ui = mountUi();
+	try {
+		await flush();
+
+		type(control(ui.target, 'name'), 'renamed');
+		type(control(ui.target, 'description'), 'edited description');
+		type(control(ui.target, 'port'), '25570');
+		type(control(ui.target, 'memory'), '-1');
+		await flush(10);
+		assert.equal(control(ui.target, 'memory').value, '512', 'negative memory is clamped');
+
+		type(control(ui.target, 'max_players'), '0');
+		await flush(10);
+		assert.equal(control(ui.target, 'max_players').value, '1', 'zero max players is clamped');
+
+		change(control<HTMLSelectElement>(ui.target, 'mc_version'), '1.20.6');
+		await flush(80);
+		change(control<HTMLSelectElement>(ui.target, 'mod_loader'), 'forge');
+		await flush(80);
+		change(control<HTMLSelectElement>(ui.target, 'loader_version'), '0.16.4');
+		change(control<HTMLSelectElement>(ui.target, 'docker_image'), 'image:two');
+		type(control(ui.target, 'tps_command'), 'forge tps ?? tps');
+
+		const detached = control(ui.target, 'detached');
+		toggle(detached, true);
+		await flush(10);
+		assert.equal(detached.checked, true, 'post-save detached mode follows the toggle');
+		const autoStart = control(ui.target, 'auto_start');
+		assert.equal(autoStart.checked, false, 'detaching clears auto-start');
+		assert.equal(autoStart.disabled, true, 'detached servers cannot auto-start');
+
+		toggle(control(ui.target, 'auto_hibernate'), true);
+		await flush(10);
+		type(control(ui.target, 'idle_timeout_minutes'), '-5');
+		await flush(10);
+		assert.equal(
+			control(ui.target, 'idle_timeout_minutes').value,
+			'0',
+			'negative idle minutes are clamped'
+		);
+
+		toggle(control(ui.target, 'auto_deep_sleep'), true);
+		await flush(10);
+		type(control(ui.target, 'deep_sleep_timeout_minutes'), '15');
+
+		const forceMigrate = control(ui.target, 'force_migrate');
+		toggle(forceMigrate, true);
+		assert.equal(forceMigrate.checked, true, 'the force-migration checkbox toggles');
+
+		await flush(10);
+		assert.equal(saveButton(ui.target).disabled, false, 'an edited form can be saved');
+		saveButton(ui.target).click();
+		await flush();
+
+		assert.equal(updates.length, 1, 'the form sends exactly one update');
+		const request = updates[0];
+		assert.equal(request.id, 'srv-edit');
+		assert.equal(request.name, 'renamed');
+		assert.equal(request.description, 'edited description');
+		assert.equal(request.port, 25570);
+		assert.equal(request.memory, 512);
+		assert.equal(request.maxPlayers, 1);
+		assert.equal(request.mcVersion, '1.20.6');
+		assert.equal(request.modLoader, 'forge');
+		assert.equal(request.loaderVersion, '0.16.4');
+		assert.equal(request.dockerImage, 'image:two');
+		assert.equal(request.tpsCommand, 'forge tps ?? tps');
+		assert.equal(request.detached, true);
+		assert.equal(request.autoStart, false);
+		assert.equal(request.autoHibernate, true);
+		assert.equal(request.idleTimeoutMinutes, 0);
+		assert.equal(request.autoDeepSleep, true);
+		assert.equal(request.deepSleepTimeoutMinutes, 15);
+		assert.equal(
+			saveButton(ui.target).disabled,
+			true,
+			'a successful save makes the sent values the clean baseline'
+		);
+	} finally {
+		ui.destroy();
+	}
+});
+
+test('a failed save keeps the edit and reports the error', async () => {
+	installOptions();
+	(rpcClient as unknown as { server: Record<string, unknown> }).server = {
+		updateServer: async () => {
+			throw new Error('backend unavailable');
+		}
+	};
+
+	const ui = mountUi();
+	try {
+		await flush();
+		type(control(ui.target, 'name'), 'still dirty');
+		await flush(10);
+		saveButton(ui.target).click();
+		await flush();
+
+		assert.deepEqual(toastMessages.error, ['Failed to update server settings']);
+		assert.equal(control(ui.target, 'name').value, 'still dirty', 'the failed edit is preserved');
+		assert.equal(saveButton(ui.target).disabled, false, 'the failed form stays saveable');
+	} finally {
+		ui.destroy();
+	}
+});
 
 test('a save that resolves after a server switch does not move the new server baseline', async () => {
 	const pending = deferred<void>();
