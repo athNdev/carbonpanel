@@ -152,6 +152,12 @@ func TestImportedWorldCanBePreviewedAndBound(t *testing.T) {
 		t.Fatal(err)
 	}
 	revisionID := imported.Msg.GetRevision().GetId()
+	entry, err := svc.GetWorldEntry(ctx, connect.NewRequest(&v1.GetWorldEntryRequest{
+		WorldEntryId: imported.Msg.GetJob().GetWorldEntryId(),
+	}))
+	if err != nil || entry.Msg.GetEntry().GetRevisionCount() != 1 {
+		t.Fatalf("imported entry revision_count = %+v, %v", entry, err)
+	}
 	preview, err := svc.CheckCompatibility(ctx, connect.NewRequest(&v1.CheckCompatibilityRequest{
 		RevisionId: revisionID, ServerId: server.ID,
 	}))

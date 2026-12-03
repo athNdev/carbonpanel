@@ -648,7 +648,7 @@
 					</CarbonButton>
 				</div>
 				{#if spawn}
-					<CarbonButton kind="tertiary" size="md" class="gap-2" onclick={moveToSpawn}>
+					<CarbonButton kind="tertiary" size="md" onclick={moveToSpawn}>
 						<Crosshair class="h-4 w-4" aria-hidden="true" />
 						<span>World spawn</span>
 					</CarbonButton>
@@ -820,7 +820,7 @@
 						Live updates
 					</label>
 					{#if summary.failure !== 'access' && summary.failure !== 'unsupported' && !summary.loading}
-						<CarbonButton kind="tertiary" size="sm" class="gap-2" onclick={retryMap}>
+						<CarbonButton kind="tertiary" size="sm" onclick={retryMap}>
 							<RefreshCw class="h-3.5 w-3.5" aria-hidden="true" />
 							<span>{summary.failure ? 'Retry terrain' : 'Refresh terrain'}</span>
 						</CarbonButton>
@@ -836,12 +836,12 @@
 					<code class="text-xs text-foreground" data-testid="native-map-coordinates"
 						>X: {block.x} · Z: {block.z}</code
 					>
-					<CarbonButton kind="tertiary" size="md" class="gap-2" onclick={copyCoordinates}>
+					<CarbonButton kind="tertiary" size="md" onclick={copyCoordinates}>
 						<Copy class="h-4 w-4" aria-hidden="true" />
 						<span>Copy coordinates</span>
 					</CarbonButton>
 					{#if mapLink}
-						<CarbonButton kind="tertiary" size="md" class="gap-2" onclick={copyMapLink}>
+						<CarbonButton kind="tertiary" size="md" onclick={copyMapLink}>
 							<Link class="h-4 w-4" aria-hidden="true" />
 							<span>Copy map link</span>
 						</CarbonButton>

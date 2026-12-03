@@ -321,7 +321,7 @@ one at https://mozilla.org/MPL/2.0/.
 				<CarbonButton
 					kind="secondary"
 					size="md"
-					class="justify-center gap-2"
+					class="justify-center"
 					onclick={refreshDashboard}
 					disabled={isRefreshing}
 				>
@@ -331,7 +331,7 @@ one at https://mozilla.org/MPL/2.0/.
 				<CarbonButton
 					kind="primary"
 					size="md"
-					class="justify-center gap-2"
+					class="justify-center"
 					href={resolve('/servers/new')}
 				>
 					<Plus class="h-4 w-4" />
@@ -637,7 +637,7 @@ one at https://mozilla.org/MPL/2.0/.
 								kind="primary"
 								size="sm"
 								href={resolve('/servers/new')}
-								class="inline-flex justify-center gap-2"
+								class="inline-flex justify-center"
 							>
 								<Plus class="h-3.5 w-3.5" />
 								<span>Create server</span>

@@ -200,7 +200,7 @@ one at https://mozilla.org/MPL/2.0/.
 			disabled={loading}
 			title="Refresh active modules"
 		>
-			<RefreshCw class={`mr-1.5 h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+			<RefreshCw class={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
 			Refresh
 		</CarbonButton>
 	{/snippet}

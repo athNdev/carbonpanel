@@ -39,8 +39,8 @@ live only on owning node storage.
 - Compatibility fields are `detected`, `inferred` or `unknown` with reasons.
   Unknown gates the operation. Unsupported transforms (edition conversion,
   in-place downgrade, arbitrary mod removal, live NBT edits) are disabled with
-  reasons. A read-only report is valid only for the exact checked tuple;
-  selection or navigation invalidates it and confirmation re-requires it.
+  reasons. A report is valid only for the exact checked tuple; selection or
+  navigation invalidates it. See [compatibility targets](world-library-compatibility.md).
 - The server-detail World tab reports unmanaged and unbound states without
   inventing a level, and reuses these binding gates for pick/swap. See
   [Library adoption fencing](../decisions/library-adoption-fencing.md).

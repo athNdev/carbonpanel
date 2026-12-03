@@ -51,6 +51,27 @@ confirm the trusted SHA descends from the PR merge. A skipped, failed or missing
 named job and a build-only run all fail closed. Optional jobs may be skipped;
 no job may fail, be cancelled or time out.
 
+The offline validator also refuses a receipt that cannot name an exact run: PR,
+CI, build and deploy identifiers must be positive where the receipt's tier
+requires them; merge evidence must include a
+full head SHA; a `LIVE-VERIFIED` receipt's contract and evidence live URL, status
+and `checked_at` must agree; and a capture must be a non-empty regular file under
+`docs/acceptance/evidence/`. A zero run id, an absolute/out-of-tree capture path,
+or a placeholder file is a configuration failure, not a weaker tier.
+
+## Surface profiles
+
+The four generic surfaces are a minimum, not a substitute for the authoritative
+per-surface gate. Choose the surface that matches the original acceptance; never
+lower an item to `internal` or `build` to avoid a deploy or live check.
+
+| Work item kind | Contract surface | Refusal rule |
+| --- | --- | --- |
+| Documentation deploy | `public` or `live` | A merged docs change, a green build or a skipped deploy is never enough. Record the named publishing workflow (`Deploy Website to GitHub Pages` or `Docs-only guide publication`), its run/job, the exact deployed revision and a canonical `https://carbonpanel.dev/...` URL. The deploy workflow remains authoritative for byte and guide checks. |
+| Browser UI | `public`, `live`, or a genuinely internal-only surface | `internal`/`CI-GREEN` proves only merged code plus CI; it does not prove a browser journey. Keep the exact-head browser review receipt (routes, states, viewports, themes) required by `AGENTS.md`, and do not mark the item Done from a tab, test name or source presence. For a public claim, use `public`/`live` so deploy and URL linkage are checked. |
+| Package release | `live` | `build` is build-only and never a published package. Name the publishing workflow/job, the exact qualified revision and the registry/release artifact receipt (including digest), not just a successful build. Existing release, CD, MCP distribution and runtime-artifact gates remain authoritative. |
+| Live acceptance | `live` | The live URL must be the exact surface under acceptance, not an unrelated homepage or docs index. Record the user-path capture under `docs/acceptance/evidence/` and keep the named deploy/live chain; URL availability alone is not a journey. |
+
 ## Adding a Done candidate
 
 1. Add a candidate to `candidates[]` with the issue key, surface, tier, PR
@@ -61,7 +82,10 @@ no job may fail, be cancelled or time out.
    `docs/acceptance/evidence/` and reference it from the artifact.
 3. Run `go run ./cmd/acceptance-evidence validate`. It fails closed on missing,
    stale (wrong SHA), skipped/failed/missing named deploy, unrecorded exception,
-   or a verifier who is also the author.
+   a verifier who is also the author, non-positive run/PR identifiers, a blank
+   deploy workflow, a live receipt that disagrees with the contract, or a capture
+   that is empty, not a regular file, absolute or outside
+   `docs/acceptance/evidence/`.
 
 ```sh
 go run ./cmd/acceptance-evidence validate
