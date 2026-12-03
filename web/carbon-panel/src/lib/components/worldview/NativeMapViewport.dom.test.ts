@@ -65,7 +65,11 @@ interface HostApi {
 
 async function open(
 	dimensions: string[],
-	initial: { initialDimension?: string; initialLocation?: MapPoint | null } = {}
+	initial: {
+		initialDimension?: string;
+		initialLocation?: MapPoint | null;
+		initialProxyPath?: string;
+	} = {}
 ) {
 	serveManifest(dimensions);
 	const target = document.createElement('div');
@@ -279,6 +283,59 @@ test('a pending End link is applied once when the session starts serving it', as
 			coordinates(ui.target),
 			'X: 500 · Z: 500',
 			'the applied link is not replayed by a later manifest'
+		);
+	} finally {
+		ui.close();
+		globalThis.fetch = originalFetch;
+	}
+});
+
+test('a spent End link is not replayed when its dimension returns', async () => {
+	const endSession = '/api/v1/worldview/map/session_end_replay_start/';
+	const lostSession = '/api/v1/worldview/map/session_end_replay_lost/';
+	const returnedSession = '/api/v1/worldview/map/session_end_replay_returned/';
+	const refreshedSession = '/api/v1/worldview/map/session_end_replay_refreshed/';
+	serveManifest(['overworld', 'end'], { x: 12, z: -34 }, endSession);
+	const ui = await open(['overworld', 'end'], {
+		initialProxyPath: endSession,
+		initialDimension: 'end',
+		initialLocation: { x: 245, z: -560 }
+	});
+	try {
+		assert.equal(coordinates(ui.target), 'X: 245 · Z: -560', 'the End link is applied');
+
+		await pan(ui.target, 500, 500);
+		assert.equal(coordinates(ui.target), 'X: 500 · Z: 500');
+
+		// The refreshed manifest temporarily stops serving the End, so the
+		// viewport deliberately falls back to the served Overworld spawn.
+		serveManifest(['overworld'], { x: 12, z: -34 }, lostSession);
+		ui.host.setProxyPath(lostSession);
+		await flush(120);
+		assert.equal(
+			coordinates(ui.target),
+			'X: 12 · Z: -34',
+			'the lost dimension falls back to the served spawn'
+		);
+
+		// Serving the End again must not replay the spent link coordinates.
+		serveManifest(['overworld', 'end'], { x: 12, z: -34 }, returnedSession);
+		ui.host.setProxyPath(returnedSession);
+		await flush(120);
+		assert.equal(
+			coordinates(ui.target),
+			'X: 12 · Z: -34',
+			'a spent link is not replayed when its dimension returns'
+		);
+
+		// A further refresh of the serving manifest keeps the camera.
+		serveManifest(['overworld', 'end'], { x: 12, z: -34 }, refreshedSession);
+		ui.host.setProxyPath(refreshedSession);
+		await flush(120);
+		assert.equal(
+			coordinates(ui.target),
+			'X: 12 · Z: -34',
+			'a further refresh never moves the camera'
 		);
 	} finally {
 		ui.close();

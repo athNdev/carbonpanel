@@ -131,6 +131,12 @@
 	// start serving that dimension, and the link is then applied once. Manual
 	// navigation clears it so the map never jumps after the user takes over.
 	let pendingLinkKey: string | null = null;
+	// A link is spent once its coordinates were applied, or once the user
+	// navigated away from it. Spent state survives a manifest that stops and
+	// later resumes serving the link's dimension, so a spent link is never
+	// replayed: only the pending path may still apply it once, and only a
+	// genuinely cleared URL releases it for a fresh visit.
+	let spentLinkKey: string | null = null;
 	// Live keeps complete tiles revalidating against the region file mtime;
 	// off is the classic behavior (manual refresh only). Live is the default:
 	// the map reads the server's live world directory.
@@ -276,34 +282,41 @@
 			const deferredKey = unavailableLink ? linkKey(requested, point) : null;
 			appliedLinkKey = nextLocation ? linkKey(active, nextLocation) : deferredKey;
 			pendingLinkKey = deferredKey;
+			spentLinkKey = appliedLinkKey;
 			zoom = initialZoom;
 			spanChoice = 'auto';
 			selectedMarkerId = '';
 			markerTrigger = undefined;
 		} else if (nextLocation) {
 			const key = linkKey(active, nextLocation);
-			// Move for a new link, and also for a pending one whose dimension
-			// this manifest now serves: it fell back to the spawn before.
-			if (appliedLinkKey !== key || pendingLinkKey === key) {
+			// Move for an unspent link, and also for a pending one whose
+			// dimension this manifest now serves: it fell back to the spawn
+			// before. A spent link stays put even if its dimension returns.
+			if (pendingLinkKey === key || spentLinkKey !== key) {
 				moveTo(nextLocation.x, nextLocation.z);
 				appliedLinkKey = key;
 				pendingLinkKey = null;
+				spentLinkKey = key;
 			}
 		} else if (unavailableLink) {
 			// The requested dimension is not served. Move to the served spawn
-			// once per distinct link, then leave later manual panning alone.
+			// once per distinct link, then leave later manual panning alone. A
+			// spent link is not re-pended: its fallback already ran, and the
+			// link's coordinates must not be replayed if the dimension returns.
 			const key = linkKey(requested, point);
-			if (appliedLinkKey !== key) {
+			if (spentLinkKey !== key) {
 				const position = spawn ?? { x: 0, z: 0 };
 				moveTo(position.x, position.z);
 				appliedLinkKey = key;
 				pendingLinkKey = key;
+				spentLinkKey = key;
 			}
 		} else {
 			// A cleared link releases its coordinates: reopening the same URL
 			// must be able to position the map again after the user pans.
 			appliedLinkKey = null;
 			pendingLinkKey = null;
+			spentLinkKey = null;
 		}
 		positionedPath = path;
 	});
@@ -408,12 +421,14 @@
 	}
 
 	/**
-	 * Manual navigation wins over a pending link: once the user pans, jumps or
-	 * picks a marker, a later manifest must not move the camera out from under
-	 * them. The link stays consumed for this coordinate pair, so re-delivering
-	 * the same one does not re-apply it either.
+	 * Manual navigation wins over a link: once the user pans, jumps or picks a
+	 * marker, a later manifest must not move the camera out from under them.
+	 * The link is marked spent so re-delivering the same coordinate pair, or a
+	 * manifest that stops and later serves its dimension again, does not
+	 * re-apply it. Only clearing the URL link releases it.
 	 */
 	function userMoveTo(x: number, z: number) {
+		spentLinkKey = appliedLinkKey ?? pendingLinkKey;
 		pendingLinkKey = null;
 		moveTo(x, z);
 	}

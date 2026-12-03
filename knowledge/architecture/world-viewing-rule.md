@@ -47,8 +47,11 @@ waypoints and points of interest for the selected dimension from scoped
 ListMapOverlays results. The marker list centers offscreen points. A link
 whose dimension is not served falls back to the served spawn and is applied
 once when a refreshed manifest starts serving it; manual navigation keeps the
-camera. Administrative teleport names the selected dimension, so a shared End
-or Nether link never teleports in the player’s current dimension.
+camera. A spent link is never replayed: a manifest that stops and later
+resumes serving its dimension keeps the served-spawn fallback instead of
+moving back to the link, and only clearing the URL link releases it for a
+fresh visit. Administrative teleport runs in the selected dimension, so a
+shared End or Nether link never teleports in the player’s current dimension.
 
 Renderer traffic stays same-origin with short-lived keys and an AuthStore session
 cookie renewed before each map session. Each asset read rechecks the server’s
