@@ -128,8 +128,20 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	// Real game loader underneath a modpack platform; plain modLoader otherwise.
 	let gameLoader = $derived(effectiveLoader(server.modLoader, server.modpackLoader));
 	// Bukkit/Paper family installs into plugins/ and browses Hangar plugins;
-	// every other loader installs into mods/.
+	// every other loader installs into mods/. The same value names the noun in
+	// the dialog copy, so a plugin target never reads "mods".
 	let contentDirectory = $derived(contentDirectoryFor(gameLoader));
+	// The heading shares that loader decision, so a plugin target is never
+	// titled with "mods" while its install destination says plugins/.
+	let browseHeading = $derived(
+		contentDirectory === 'plugins'
+			? onQueue
+				? 'Browse compatible plugins'
+				: 'Browse & Install Online Plugins'
+			: onQueue
+				? 'Browse compatible mods'
+				: 'Browse & Install Online Mods'
+	);
 
 	// Raw versions are kept beside the mapped ones: the wizard solver consumes
 	// the generated proto messages, not the render mapping. Version lookups can
@@ -585,11 +597,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 					<div>
 						<DialogTitle class="flex items-center gap-2 text-xl font-bold">
 							<Boxes class="h-5 w-5 text-primary" />
-							{selectedMod
-								? selectedMod.title
-								: onQueue
-									? 'Browse compatible mods'
-									: 'Browse & Install Online Mods'}
+							{selectedMod ? selectedMod.title : browseHeading}
 						</DialogTitle>
 						<DialogDescription>
 							Loader: <span class="font-semibold text-foreground"
@@ -615,7 +623,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 								store.sessionSummaryOpen = true;
 								document.getElementById('session-summary')?.scrollIntoView({ block: 'nearest' });
 							}}
-							title="View mods added during this session"
+							title="View {contentDirectory} added during this session"
 						>
 							<CarbonTag type="green" size="sm">{sessionInstalledCount} added</CarbonTag>
 						</button>
@@ -661,7 +669,9 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 					onplatformchange={(id) => void store.setPlatform(id as ModsCatalogPlatform)}
 					bind:query={store.query}
 					{searching}
-					placeholder="Search {store.platform === 'modrinth' ? 'Modrinth' : 'CurseForge'} mods..."
+					placeholder="Search {store.platform === 'modrinth'
+						? 'Modrinth'
+						: 'CurseForge'} {contentDirectory}..."
 					onsubmit={searchMods}
 				/>
 
@@ -827,7 +837,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 				{:else if searching}
 					<div class="flex flex-col items-center justify-center py-20 text-muted-foreground">
 						<CarbonInlineLoading
-							description="Searching compatible mods for MC {server.mcVersion}..."
+							description="Searching compatible {contentDirectory} for MC {server.mcVersion}..."
 						/>
 					</div>
 				{:else if displayMods.length === 0}
@@ -835,8 +845,8 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 						<Package class="h-10 w-10 stroke-[1.5]" aria-hidden="true" />
 						<p class="mt-3 text-base font-medium">
 							{store.searchWarnings.length > 0
-								? 'No matching mods found from the providers that responded'
-								: 'No matching mods found'}
+								? `No matching ${contentDirectory} found from the providers that responded`
+								: `No matching ${contentDirectory} found`}
 						</p>
 						<p class="text-xs text-muted-foreground">
 							{onQueue

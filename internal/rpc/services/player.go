@@ -1162,6 +1162,12 @@ func (s *PlayerService) RefreshPlayerSkin(ctx context.Context, req *connect.Requ
 	if err != nil {
 		return nil, err
 	}
+	// The detail view reads the face and the full texture as separate cache
+	// entries. Refresh the full skin too so the follow-up kind="skin" read does
+	// not keep serving the previous atlas for the rest of its TTL. This is best
+	// effort: a full-texture outage must not fail an otherwise valid face
+	// refresh.
+	_, _ = s.loadSkin(ctx, req.Msg.IdentityKey, "skin", true, req.Msg.ServerId)
 	if req.Msg.ServerId != "" {
 		s.auditPlayer(ctx, "", activity.EventPlayerSkinRefresh, req.Msg.ServerId, req.Msg.IdentityKey, "", map[string]any{"action": "skin.refresh"})
 	}

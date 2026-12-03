@@ -1,25 +1,31 @@
 // SPDX-License-Identifier: MPL-2.0
-// Real-DOM coverage for the mod browser dialog's async ownership: a version
-// lookup that resolves after a newer selection must not discard the newer
-// raw version the wizard installs from (idx 29), and reopening must search
-// with the active filter chips instead of the target defaults (idx 30).
-import test, { afterEach } from 'node:test';
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+// Real-DOM coverage for the browser heading: it must follow the same loader
+// decision that names plugins/ or mods/ as the install destination, and it
+// must keep the selected project title once a result is opened. Also covers
+// the dialog's async ownership: a version lookup that resolves after a newer
+// selection must not discard the newer raw version the wizard installs from
+// (idx 29), and reopening must search with the active filter chips instead of
+// the target defaults (idx 30).
+import test, { after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { Code, ConnectError } from '@connectrpc/connect';
 // @ts-expect-error -- Bun supplies this test-only module; the app tsconfig omits Bun types.
 import { mock } from 'bun:test';
 import '../../../test/dom-setup.mjs';
 
-// The shared DOM harness compiles `.svelte` components and `.svelte.ts` runes
-// modules, so the dialog's store evaluates with real `$state` whichever test
-// file Bun discovers first.
-
 mock.module('$app/navigation', () => ({
 	goto: () => Promise.resolve(),
 	invalidateAll: () => Promise.resolve(),
 	onNavigate: () => {},
 	beforeNavigate: () => {},
-	afterNavigate: () => {}
+	afterNavigate: () => {},
+	pushState: () => {},
+	replaceState: () => {},
+	preloadData: () => Promise.resolve()
 }));
 mock.module('$app/paths', () => ({
 	resolve: (path: string) => path,
@@ -37,15 +43,74 @@ mock.module('svelte-sonner', () => ({
 	}
 }));
 
+const { mount, unmount } = await import('svelte');
 const { createClassComponent } = await import('svelte/legacy');
+const { create } = await import('@bufbuild/protobuf');
 const { rpcClient } = await import('$lib/api/rpc-client');
-const { ModLoader } = await import('$lib/proto/carbonpanel/v1/common_pb');
+const { ModLoader, ServerSchema } = await import('$lib/proto/carbonpanel/v1/common_pb');
 const { default: ModBrowserDialog } = await import('./mod-browser-dialog.svelte');
 
-const originalModBrowse = rpcClient.modBrowse;
-afterEach(() => {
-	(rpcClient as unknown as { modBrowse: typeof originalModBrowse }).modBrowse = originalModBrowse;
-	document.body.innerHTML = '';
+type ModBrowseClient = {
+	searchMods: () => Promise<{ results: Array<Record<string, unknown>> }>;
+	getModVersions: () => Promise<{ versions: Array<Record<string, unknown>> }>;
+	installMods: () => Promise<unknown>;
+};
+
+const modBrowseClient = rpcClient.modBrowse as unknown as ModBrowseClient;
+const realModBrowseMethods = {
+	searchMods: modBrowseClient.searchMods.bind(modBrowseClient),
+	getModVersions: modBrowseClient.getModVersions.bind(modBrowseClient),
+	installMods: modBrowseClient.installMods.bind(modBrowseClient)
+};
+
+const catalogResult = {
+	id: 'plugin-1',
+	slug: 'plugin-one',
+	title: 'Example Plugin',
+	description: 'A sample result',
+	iconUrl: '',
+	author: 'Test Author',
+	downloads: 10n,
+	categories: [],
+	platform: 'modrinth',
+	clientSide: 'unsupported',
+	serverSide: 'required',
+	installed: false
+};
+
+type SearchResponse = { results: Array<Record<string, unknown>> };
+type SearchStub = () => Promise<SearchResponse>;
+
+function stubModBrowse(
+	results: Array<Record<string, unknown>> = [],
+	search: SearchStub = async () => ({ results })
+): void {
+	Object.assign(modBrowseClient, {
+		searchMods: search,
+		getModVersions: async () => ({
+			versions: [
+				{
+					id: 'version-1',
+					versionNumber: '1.0.0',
+					name: '1.0.0',
+					versionType: 'release',
+					fileName: 'example-plugin.jar',
+					downloadUrl: 'https://cdn.example/example-plugin.jar',
+					fileSize: 1n,
+					dependencies: []
+				}
+			]
+		}),
+		installMods: async () => ({ success: true, installed: [], errors: [], message: '' })
+	});
+}
+
+function stubModBrowseOverrides(overrides: Record<string, unknown>): void {
+	Object.assign(modBrowseClient, overrides);
+}
+
+after(() => {
+	Object.assign(modBrowseClient, realModBrowseMethods);
 });
 
 const flush = async (ms = 80) => {
@@ -70,7 +135,7 @@ function deferred<T>(): Deferred<T> {
 
 const server = { id: 'srv-1', mcVersion: '1.21.1', modLoader: ModLoader.FABRIC };
 
-function catalogResult(slug: string) {
+function catalogResultFor(slug: string) {
 	return {
 		id: `${slug}-id`,
 		slug,
@@ -100,10 +165,32 @@ function rawVersion(id: string) {
 	};
 }
 
-function stubModBrowse(overrides: Record<string, unknown>) {
-	(rpcClient as unknown as { modBrowse: Record<string, unknown> }).modBrowse = {
-		installMods: async () => ({ success: true, installed: [], errors: [], message: '' }),
-		...overrides
+function serverFor(loader: number) {
+	return create(ServerSchema, {
+		id: 'srv-1',
+		name: 'plugin-server',
+		mcVersion: '1.21.4',
+		modLoader: loader
+	});
+}
+
+function mountUi(loader: number, queue = false) {
+	const target = document.createElement('div');
+	document.body.appendChild(target);
+	const instance = mount(ModBrowserDialog as never, {
+		target,
+		props: {
+			open: true,
+			server: serverFor(loader),
+			onQueue: queue ? () => {} : undefined
+		}
+	});
+	return {
+		target,
+		unmount() {
+			unmount(instance);
+			target.remove();
+		}
 	};
 }
 
@@ -139,14 +226,49 @@ function mountDialog(props: Record<string, unknown>) {
 	};
 }
 
+function dialogTitle(): HTMLElement {
+	const title = document.querySelector('[data-slot="dialog-title"]');
+	assert.ok(title, 'the browser must render its dialog title');
+	return title as HTMLElement;
+}
+
+function dialogDescription(): string {
+	return document.querySelector('[data-slot="dialog-description"]')?.textContent ?? '';
+}
+
+function searchPlaceholder(): string {
+	const input = document.querySelector('input[type="search"]');
+	assert.ok(input, 'the browser must render its search input');
+	return input.getAttribute('placeholder') ?? '';
+}
+
+function bodyText(): string {
+	return document.body.textContent ?? '';
+}
+
+// Keep the opening search in flight so the loading copy stays rendered.
+function stubPendingSearch(): { release: () => void } {
+	let release!: () => void;
+	const pending = new Promise<SearchResponse>((resolve) => {
+		release = () => resolve({ results: [] });
+	});
+	stubModBrowse([], () => pending);
+	return { release };
+}
+
+afterEach(() => {
+	document.body.innerHTML = '';
+});
+
 test('reopening the dialog searches with the active loader chip (idx 30)', async () => {
 	const searches: Array<{ loader: string; mcVersion: string }> = [];
-	stubModBrowse({
+	Object.assign(modBrowseClient, {
 		searchMods: async (request: { loader: string; mcVersion: string }) => {
 			searches.push({ loader: request.loader, mcVersion: request.mcVersion });
-			return { results: [catalogResult('alpha')] };
+			return { results: [catalogResultFor('alpha')] };
 		},
-		getModVersions: async () => ({ versions: [] })
+		getModVersions: async () => ({ versions: [] }),
+		installMods: async () => ({ success: true, installed: [], errors: [], message: '' })
 	});
 
 	const dialog = mountDialog({ open: false, server });
@@ -183,13 +305,14 @@ test('reopening the dialog searches with the active loader chip (idx 30)', async
 
 test('an older version lookup resolving last keeps the newer raw version (idx 29)', async () => {
 	const lookups = new Map<string, Deferred<{ versions: unknown[] }>>();
-	stubModBrowse({
-		searchMods: async () => ({ results: [catalogResult('alpha'), catalogResult('bravo')] }),
+	Object.assign(modBrowseClient, {
+		searchMods: async () => ({ results: [catalogResultFor('alpha'), catalogResultFor('bravo')] }),
 		getModVersions: (request: { project: string }) => {
 			const pending = deferred<{ versions: unknown[] }>();
 			lookups.set(request.project, pending);
 			return pending.promise;
-		}
+		},
+		installMods: async () => ({ success: true, installed: [], errors: [], message: '' })
 	});
 
 	const queued: Array<{ selection: { version: { id: string } } }> = [];
@@ -241,9 +364,137 @@ test('an older version lookup resolving last keeps the newer raw version (idx 29
 	}
 });
 
+test('a Folia install target is titled as Plugins and installs to plugins/', async () => {
+	stubModBrowse();
+	const ui = mountUi(ModLoader.FOLIA);
+	try {
+		await flush();
+		assert.equal(dialogTitle().textContent?.trim(), 'Browse & Install Online Plugins');
+		assert.match(dialogDescription(), /Installs to plugins\//);
+		assert.equal(searchPlaceholder(), 'Search Modrinth plugins...');
+		assert.doesNotMatch(searchPlaceholder(), /mods/);
+		assert.doesNotMatch(dialogTitle().textContent ?? '', /Mods/);
+		assert.equal(dialogTitle().getAttribute('role'), 'heading');
+		assert.equal(dialogTitle().getAttribute('aria-level'), '2');
+		assert.ok(
+			dialogTitle().id && document.querySelector(`[id="${dialogTitle().id}"]`) === dialogTitle(),
+			'the dialog title is addressable for accessible naming'
+		);
+	} finally {
+		ui.unmount();
+	}
+});
+
+test('a plugin loader in queue mode keeps plugin wording', async () => {
+	stubModBrowse();
+	const ui = mountUi(ModLoader.PAPER, true);
+	try {
+		await flush();
+		assert.equal(dialogTitle().textContent?.trim(), 'Browse compatible plugins');
+		assert.match(dialogDescription(), /Installs to plugins\//);
+	} finally {
+		ui.unmount();
+	}
+});
+
+test('a NeoForge install target keeps mod wording and the mods/ destination', async () => {
+	stubModBrowse();
+	const ui = mountUi(ModLoader.NEOFORGE);
+	try {
+		await flush();
+		assert.equal(dialogTitle().textContent?.trim(), 'Browse & Install Online Mods');
+		assert.match(dialogDescription(), /Installs to mods\//);
+		assert.equal(searchPlaceholder(), 'Search Modrinth mods...');
+	} finally {
+		ui.unmount();
+	}
+});
+
+test('a mod loader in queue mode keeps mod wording', async () => {
+	stubModBrowse();
+	const ui = mountUi(ModLoader.FABRIC, true);
+	try {
+		await flush();
+		assert.equal(dialogTitle().textContent?.trim(), 'Browse compatible mods');
+		assert.match(dialogDescription(), /Installs to mods\//);
+	} finally {
+		ui.unmount();
+	}
+});
+
+test('a plugin target describes the in-flight search as plugins', async () => {
+	const pending = stubPendingSearch();
+	const ui = mountUi(ModLoader.FOLIA);
+	try {
+		await flush();
+		assert.match(bodyText(), /Searching compatible plugins for MC 1\.21\.4\.\.\./);
+		assert.doesNotMatch(bodyText(), /Searching compatible mods/);
+	} finally {
+		pending.release();
+		await flush();
+		ui.unmount();
+	}
+});
+
+test('a mod target describes the in-flight search as mods', async () => {
+	const pending = stubPendingSearch();
+	const ui = mountUi(ModLoader.NEOFORGE);
+	try {
+		await flush();
+		assert.match(bodyText(), /Searching compatible mods for MC 1\.21\.4\.\.\./);
+		assert.doesNotMatch(bodyText(), /Searching compatible plugins/);
+	} finally {
+		pending.release();
+		await flush();
+		ui.unmount();
+	}
+});
+
+test('an empty plugin result set reads as no matching plugins', async () => {
+	stubModBrowse();
+	const ui = mountUi(ModLoader.FOLIA);
+	try {
+		await flush();
+		assert.match(bodyText(), /No matching plugins found/);
+		assert.doesNotMatch(bodyText(), /No matching mods found/);
+	} finally {
+		ui.unmount();
+	}
+});
+
+test('an empty mod result set reads as no matching mods', async () => {
+	stubModBrowse();
+	const ui = mountUi(ModLoader.NEOFORGE);
+	try {
+		await flush();
+		assert.match(bodyText(), /No matching mods found/);
+		assert.doesNotMatch(bodyText(), /No matching plugins found/);
+	} finally {
+		ui.unmount();
+	}
+});
+
+test('opening a result replaces the heading with the selected project title', async () => {
+	stubModBrowse([catalogResult]);
+	const ui = mountUi(ModLoader.FOLIA);
+	try {
+		await flush();
+		const select = [...document.querySelectorAll('button')].find((button) =>
+			button.textContent?.includes('Select Version')
+		);
+		assert.ok(select, 'the search result exposes its version selector');
+		select.click();
+		await flush();
+		assert.equal(dialogTitle().textContent?.trim(), 'Example Plugin');
+	} finally {
+		ui.unmount();
+	}
+});
+
+
 test('a total provider outage shows an honest retryable state', async () => {
 	let searches = 0;
-	stubModBrowse({
+	stubModBrowseOverrides({
 		searchMods: async () => {
 			searches += 1;
 			throw new ConnectError(
@@ -274,9 +525,9 @@ test('a total provider outage shows an honest retryable state', async () => {
 });
 
 test('a partial provider outage keeps results and shows a non-blocking notice', async () => {
-	stubModBrowse({
+	stubModBrowseOverrides({
 		searchMods: async () => ({
-			results: [catalogResult('alpha')],
+			results: [catalogResultFor('alpha')],
 			warnings: ['hangar: API error, status 500']
 		}),
 		getModVersions: async () => ({ versions: [] })
@@ -296,7 +547,7 @@ test('a partial provider outage keeps results and shows a non-blocking notice', 
 });
 
 test('a true empty success keeps the normal empty state', async () => {
-	stubModBrowse({
+	stubModBrowseOverrides({
 		searchMods: async () => ({ results: [], warnings: [] }),
 		getModVersions: async () => ({ versions: [] })
 	});
