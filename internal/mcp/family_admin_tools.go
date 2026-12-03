@@ -1030,10 +1030,10 @@ func RegisterFamilyAdminTools(s *sdkmcp.Server, c *FamilyAdminClients) {
 		if err := optionalID("update_server_config", "expected_batch_id", in.ExpectedBatchID); err != nil {
 			return nil, err
 		}
-		req := v1.UpdateServerConfigRequest{
-			ServerId: in.ServerID, Updates: in.Updates, Stage: in.Stage, Window: window,
-			ApplyAtUnix: in.ApplyAtUnix, IdleMinutes: in.IdleMinutes,
-		}
+		applyAtUnix := in.ApplyAtUnix
+		idleMinutes := in.IdleMinutes
+		var expectedBatchID string
+		var expectedRevision int64
 		if in.Stage {
 			target, err := resolveStageBatch(ctx, cl.Config, in.ServerID, stageBatchRequest{
 				Window: window, ApplyAtUnix: in.ApplyAtUnix, IdleMinutes: in.IdleMinutes,
@@ -1041,13 +1041,17 @@ func RegisterFamilyAdminTools(s *sdkmcp.Server, c *FamilyAdminClients) {
 			if err != nil {
 				return nil, err
 			}
-			req.Window = target.Window
-			req.ApplyAtUnix = target.ApplyAtUnix
-			req.IdleMinutes = target.IdleMinutes
-			req.ExpectedBatchId = target.ExpectedBatchID
-			req.ExpectedBatchRevision = target.ExpectedRevision
+			window = target.Window
+			applyAtUnix = target.ApplyAtUnix
+			idleMinutes = target.IdleMinutes
+			expectedBatchID = target.ExpectedBatchID
+			expectedRevision = target.ExpectedRevision
 		}
-		return invokeFamilyAdmin(ctx, cl.Config.UpdateServerConfig, req)
+		return invokeFamilyAdmin(ctx, cl.Config.UpdateServerConfig, v1.UpdateServerConfigRequest{
+			ServerId: in.ServerID, Updates: in.Updates, Stage: in.Stage, Window: window,
+			ApplyAtUnix: applyAtUnix, IdleMinutes: idleMinutes,
+			ExpectedBatchId: expectedBatchID, ExpectedBatchRevision: expectedRevision,
+		})
 	})
 	addFamilyAdminTool(s, c, "get_update_batch", func(ctx context.Context, cl *FamilyAdminClients, in serverArgs) (any, error) {
 		if err := requireID("get_update_batch", "server_id", in.ServerID); err != nil {
