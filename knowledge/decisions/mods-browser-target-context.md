@@ -33,11 +33,13 @@ sources:
   pins the wizard request to `side: 'server'` for a non-plugin loader.
 - An explicit manual search always overrides the target default, including
   removing a filter.
-- The browser heading uses the same `contentDirectoryFor(gameLoader)` result as
-  the install destination: plugin targets use plugin wording
-  ("Browse compatible plugins" / "Browse & Install Online Plugins") and install
-  to `plugins/`; mod targets keep "Mods" wording and `mods/`; a selected
-  project keeps its own title.
+- The browser heading and remaining dialog copy use the same
+  `contentDirectoryFor(gameLoader)` result as the install destination: plugin
+  targets say "Browse compatible plugins"/"Browse & Install Online Plugins",
+  "Searching compatible plugins", "No matching plugins found" and "View plugins
+  added during this session"; mod targets keep the "mods" equivalents. A
+  selected project keeps its own title; search/filter behaviour and the install
+  destination are unchanged.
 - The shared store owns this context; hosts pass it through `setTarget` rather
   than duplicating wizard-specific search code.
 
@@ -51,6 +53,7 @@ or filtered searches keep their own request context.
 # Verification
 
 `mods-browser-store.test.ts` covers the first wizard request, a side-less
-provider and an explicit manual override. The checked-in Create Server browser
-harness asserts the opening `searchMods` payload and the queued release/version
-state without weakening its selectors.
+provider and an explicit manual override. `mod-browser-dialog.dom.test.ts`
+covers the title, loading and empty-result copy for plugin and mod loaders. The
+checked-in Create Server browser harness asserts the opening `searchMods`
+payload and the queued release/version state without weakening its selectors.

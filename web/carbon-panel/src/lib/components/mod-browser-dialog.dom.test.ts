@@ -72,9 +72,15 @@ const catalogResult = {
 	installed: false
 };
 
-function stubModBrowse(results: Array<Record<string, unknown>> = []): void {
+type SearchResponse = { results: Array<Record<string, unknown>> };
+type SearchStub = () => Promise<SearchResponse>;
+
+function stubModBrowse(
+	results: Array<Record<string, unknown>> = [],
+	search: SearchStub = async () => ({ results })
+): void {
 	Object.assign(modBrowseClient, {
-		searchMods: async () => ({ results }),
+		searchMods: search,
 		getModVersions: async () => ({
 			versions: [
 				{
@@ -140,6 +146,20 @@ function dialogDescription(): string {
 	return document.querySelector('[data-slot="dialog-description"]')?.textContent ?? '';
 }
 
+function bodyText(): string {
+	return document.body.textContent ?? '';
+}
+
+// Keep the opening search in flight so the loading copy stays rendered.
+function stubPendingSearch(): { release: () => void } {
+	let release!: () => void;
+	const pending = new Promise<SearchResponse>((resolve) => {
+		release = () => resolve({ results: [] });
+	});
+	stubModBrowse([], () => pending);
+	return { release };
+}
+
 afterEach(() => {
 	document.body.innerHTML = '';
 });
@@ -194,6 +214,58 @@ test('a mod loader in queue mode keeps mod wording', async () => {
 		await flush();
 		assert.equal(dialogTitle().textContent?.trim(), 'Browse compatible mods');
 		assert.match(dialogDescription(), /Installs to mods\//);
+	} finally {
+		ui.unmount();
+	}
+});
+
+test('a plugin target describes the in-flight search as plugins', async () => {
+	const pending = stubPendingSearch();
+	const ui = mountUi(ModLoader.FOLIA);
+	try {
+		await flush();
+		assert.match(bodyText(), /Searching compatible plugins for MC 1\.21\.4\.\.\./);
+		assert.doesNotMatch(bodyText(), /Searching compatible mods/);
+	} finally {
+		pending.release();
+		await flush();
+		ui.unmount();
+	}
+});
+
+test('a mod target describes the in-flight search as mods', async () => {
+	const pending = stubPendingSearch();
+	const ui = mountUi(ModLoader.NEOFORGE);
+	try {
+		await flush();
+		assert.match(bodyText(), /Searching compatible mods for MC 1\.21\.4\.\.\./);
+		assert.doesNotMatch(bodyText(), /Searching compatible plugins/);
+	} finally {
+		pending.release();
+		await flush();
+		ui.unmount();
+	}
+});
+
+test('an empty plugin result set reads as no matching plugins', async () => {
+	stubModBrowse();
+	const ui = mountUi(ModLoader.FOLIA);
+	try {
+		await flush();
+		assert.match(bodyText(), /No matching plugins found/);
+		assert.doesNotMatch(bodyText(), /No matching mods found/);
+	} finally {
+		ui.unmount();
+	}
+});
+
+test('an empty mod result set reads as no matching mods', async () => {
+	stubModBrowse();
+	const ui = mountUi(ModLoader.NEOFORGE);
+	try {
+		await flush();
+		assert.match(bodyText(), /No matching mods found/);
+		assert.doesNotMatch(bodyText(), /No matching plugins found/);
 	} finally {
 		ui.unmount();
 	}

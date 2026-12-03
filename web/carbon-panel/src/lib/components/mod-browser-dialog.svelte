@@ -128,7 +128,8 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	// Real game loader underneath a modpack platform; plain modLoader otherwise.
 	let gameLoader = $derived(effectiveLoader(server.modLoader, server.modpackLoader));
 	// Bukkit/Paper family installs into plugins/ and browses Hangar plugins;
-	// every other loader installs into mods/.
+	// every other loader installs into mods/. The same value names the noun in
+	// the dialog copy, so a plugin target never reads "mods".
 	let contentDirectory = $derived(contentDirectoryFor(gameLoader));
 	// The heading shares that loader decision, so a plugin target is never
 	// titled with "mods" while its install destination says plugins/.
@@ -601,7 +602,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 								store.sessionSummaryOpen = true;
 								document.getElementById('session-summary')?.scrollIntoView({ block: 'nearest' });
 							}}
-							title="View mods added during this session"
+							title="View {contentDirectory} added during this session"
 						>
 							<CarbonTag type="green" size="sm">{sessionInstalledCount} added</CarbonTag>
 						</button>
@@ -793,13 +794,13 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 				{:else if searching}
 					<div class="flex flex-col items-center justify-center py-20 text-muted-foreground">
 						<CarbonInlineLoading
-							description="Searching compatible mods for MC {server.mcVersion}..."
+							description="Searching compatible {contentDirectory} for MC {server.mcVersion}..."
 						/>
 					</div>
 				{:else if displayMods.length === 0}
 					<div class="flex flex-col items-center justify-center py-20 text-muted-foreground">
 						<Package class="h-10 w-10 stroke-[1.5]" aria-hidden="true" />
-						<p class="mt-3 text-base font-medium">No matching mods found</p>
+						<p class="mt-3 text-base font-medium">No matching {contentDirectory} found</p>
 						<p class="text-xs text-muted-foreground">
 							{onQueue
 								? 'Try another search for this Minecraft version and loader.'
