@@ -273,7 +273,7 @@
 						</div>
 						<div class="demo-action-row">
 							<CarbonButton size="sm" onclick={() => (activeTab = 'mods')}
-								>Curate pack<ArrowRight size={14} class="ml-3" aria-hidden="true" /></CarbonButton
+								>Curate pack<ArrowRight size={14} aria-hidden="true" /></CarbonButton
 							>
 						</div>
 					</div>
@@ -352,11 +352,7 @@
 							</div>{/each}
 					</dl>
 					<CarbonButton size="sm" onclick={() => (activeTab = 'export')}
-						>Continue to export<ArrowRight
-							size={14}
-							class="ml-3"
-							aria-hidden="true"
-						/></CarbonButton
+						>Continue to export<ArrowRight size={14} aria-hidden="true" /></CarbonButton
 					>
 				</div>
 			{:else if activeTab === 'overrides'}
@@ -374,7 +370,7 @@
 						</details>{/each}
 					<div class="demo-action-row">
 						<CarbonButton size="sm" onclick={() => (activeTab = 'export')}
-							>Export options<ArrowRight size={14} class="ml-3" aria-hidden="true" /></CarbonButton
+							>Export options<ArrowRight size={14} aria-hidden="true" /></CarbonButton
 						>
 					</div>
 				</div>
@@ -424,7 +420,7 @@
 					{#if exportError}<p class="demo-warning" role="alert">{exportError}</p>{/if}
 					{#if !built}<div class="demo-action-row">
 							<CarbonButton size="sm" disabled={!!exportError} onclick={build}
-								><Package size={14} class="mr-2" aria-hidden="true" />Build export preview</CarbonButton
+								><Package size={14} aria-hidden="true" />Build export preview</CarbonButton
 							>
 						</div>
 					{:else}<section class="studio-built" aria-label="Built export preview">

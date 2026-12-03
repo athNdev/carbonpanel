@@ -3,8 +3,13 @@
 import { create, type MessageInitShape } from '@bufbuild/protobuf';
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { ModLoader } from '$lib/proto/carbonpanel/v1/common_pb';
 import { ModDependencySchema, ModVersionSchema } from '$lib/proto/carbonpanel/v1/mod_browse_pb';
-import { resolveWizardMods } from './create-content';
+import {
+	geyserFloodgateRequirement,
+	resolveWizardMods,
+	supportsGeyserPlugin
+} from './create-content';
 
 const target = { loader: 'fabric', mcVersion: '1.21.1' };
 const required = (projectId: string, versionId = '') => ({
@@ -93,5 +98,34 @@ describe('wizard mod dependency constraints', () => {
 			plan[0].files.map((file) => file.version),
 			['a1', 'b1']
 		);
+	});
+});
+
+describe('Geyser module loader gate', () => {
+	test('every plugin-capable Paper-family loader can host Floodgate', () => {
+		for (const loader of [
+			ModLoader.BUKKIT,
+			ModLoader.SPIGOT,
+			ModLoader.PAPER,
+			ModLoader.PURPUR,
+			ModLoader.PUFFERFISH,
+			ModLoader.FOLIA
+		]) {
+			assert.equal(supportsGeyserPlugin(loader), true, `ModLoader ${loader}`);
+		}
+	});
+
+	test('a mod or vanilla loader is refused, and the message names the plugin family', () => {
+		for (const loader of [
+			ModLoader.VANILLA,
+			ModLoader.FORGE,
+			ModLoader.FABRIC,
+			ModLoader.NEOFORGE,
+			ModLoader.QUILT
+		]) {
+			assert.equal(supportsGeyserPlugin(loader), false, `ModLoader ${loader}`);
+		}
+		assert.match(geyserFloodgateRequirement, /Pufferfish/);
+		assert.match(geyserFloodgateRequirement, /Folia/);
 	});
 });

@@ -157,7 +157,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			{/if}
 
 			<CarbonButton kind="primary" onclick={handleInspect} class="w-full justify-center">
-				<FileSearch class="mr-2 h-4 w-4" />
+				<FileSearch class="h-4 w-4" />
 				Inspect Manifest
 			</CarbonButton>
 		</div>
@@ -309,10 +309,10 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 				</CarbonButton>
 				<div class="flex items-center gap-2">
 					<CarbonButton kind="secondary" size="sm" onclick={copyServerManifest}>
-						<Copy class="mr-1.5 h-3.5 w-3.5" /> Copy Server Manifest
+						<Copy class="h-3.5 w-3.5" /> Copy Server Manifest
 					</CarbonButton>
 					<CarbonButton kind="primary" size="sm" onclick={downloadServerManifest}>
-						<Download class="mr-1.5 h-3.5 w-3.5" /> Export Clean Manifest
+						<Download class="h-3.5 w-3.5" /> Export Clean Manifest
 					</CarbonButton>
 				</div>
 			</div>

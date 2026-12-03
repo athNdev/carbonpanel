@@ -193,12 +193,7 @@ one at https://mozilla.org/MPL/2.0/.
 			<CarbonTag type="blue" size="sm">MANAGEMENT</CarbonTag>
 		{/snippet}
 		{#snippet actions()}
-			<CarbonButton
-				kind="primary"
-				size="md"
-				href={resolve('/servers/new')}
-				class="justify-center gap-2"
-			>
+			<CarbonButton kind="primary" size="md" href={resolve('/servers/new')} class="justify-center">
 				<Plus class="h-4 w-4" />
 				<span>Create server</span>
 			</CarbonButton>
@@ -370,7 +365,7 @@ one at https://mozilla.org/MPL/2.0/.
 					kind="primary"
 					size="md"
 					href={resolve('/servers/new')}
-					class="inline-flex justify-center gap-2"
+					class="inline-flex justify-center"
 				>
 					<Plus class="h-4 w-4" />
 					<span>Create server</span>
