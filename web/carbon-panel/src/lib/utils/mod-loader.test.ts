@@ -28,6 +28,7 @@ test('every loader maps to a name the mod indexes understand', () => {
 		[ModLoader.BUKKIT, 'bukkit'],
 		[ModLoader.PURPUR, 'purpur'],
 		[ModLoader.FOLIA, 'folia'],
+		[ModLoader.PUFFERFISH, 'pufferfish'],
 		[ModLoader.SPONGE_VANILLA, 'sponge'],
 		[ModLoader.SPONGE_FORGE, 'sponge'],
 		[ModLoader.MOHIST, 'mohist'],
