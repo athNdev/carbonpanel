@@ -1493,11 +1493,14 @@
               </li>
               <li>
                 Every direct child uses one logical
-                <code>--carbon-button-icon-gap</code> (8 px). A leading icon,
-                loading spinner, label and trailing icon therefore align without
-                per-call-site <code>mr-*</code>/<code>ml-*</code> or local
+                <code>--carbon-button-icon-gap</code> (0.5rem, 8 px at the
+                default root). A leading icon, loading spinner, label and
+                trailing icon therefore align without per-call-site
+                <code>mr-*</code>/<code>ml-*</code> or local
                 <code>gap-*</code>. Icon-only controls keep their square box
-                because a single child has nothing to space.
+                because a single child has nothing to space. While loading
+                (<code>aria-busy</code>), a direct leading icon is hidden so the
+                spinner replaces it.
               </li>
             </ul>
           </article>
