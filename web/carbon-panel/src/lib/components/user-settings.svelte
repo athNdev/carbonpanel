@@ -362,11 +362,11 @@ one at https://mozilla.org/MPL/2.0/.
 </script>
 
 <div class="space-y-4">
-	<div class="flex items-center justify-between">
+	<div class="flex flex-wrap items-center justify-between gap-3">
 		<p class="text-sm text-muted-foreground">
 			Manage user accounts, role assignments, and invite links
 		</p>
-		<div class="flex items-center gap-2">
+		<div class="flex flex-wrap items-center gap-2">
 			{#if canCreate}
 				<CarbonButton
 					kind="tertiary"
@@ -391,16 +391,21 @@ one at https://mozilla.org/MPL/2.0/.
 		</div>
 	</div>
 
-	<div class="grid gap-6 xl:grid-cols-[1fr,380px]">
+	<!-- An explicit minmax(0,1fr) base track (grid-cols-1) keeps one tile's
+	     min-content width, such as a long invite description, from setting
+	     the shared column's minimum and panning the page at narrow widths.
+	     Items also carry min-w-0. The xl declaration is left as-is so the
+	     desktop rendering does not change. -->
+	<div class="grid min-w-0 grid-cols-1 gap-6 xl:grid-cols-[1fr,380px]">
 		<!-- User Table -->
 		{#if loading}
-			<CarbonTile class="rounded-none !border-border !bg-card !p-0">
+			<CarbonTile class="min-w-0 rounded-none !border-border !bg-card !p-0">
 				<div class="flex items-center justify-center px-5 py-16">
 					<CarbonInlineLoading description="Loading users…" />
 				</div>
 			</CarbonTile>
 		{:else if users.length === 0}
-			<CarbonTile class="rounded-none !border-border !bg-card !p-0">
+			<CarbonTile class="min-w-0 rounded-none !border-border !bg-card !p-0">
 				<div class="flex flex-col items-center justify-center gap-4 px-5 py-16 text-center">
 					<div
 						class="flex h-12 w-12 items-center justify-center border border-border bg-background"
@@ -495,15 +500,15 @@ one at https://mozilla.org/MPL/2.0/.
 		{/if}
 
 		<!-- Invite Links Card -->
-		<CarbonTile class="rounded-none !border-border !bg-card !p-0">
-			<div class="border-b border-border px-5 py-4">
+		<CarbonTile class="min-w-0 rounded-none !border-border !bg-card !p-0">
+			<div class="min-w-0 border-b border-border px-5 py-4">
 				<div class="flex items-center gap-3">
 					<div
 						class="flex h-10 w-10 shrink-0 items-center justify-center border border-border bg-background"
 					>
 						<TicketPlus class="h-5 w-5 text-accent-text" />
 					</div>
-					<div>
+					<div class="min-w-0">
 						<h2 class="font-sans text-base font-semibold text-foreground">Invite Links</h2>
 						<p class="mt-0.5 font-sans text-xs text-muted-foreground">
 							Controlled registration via shareable URLs
@@ -527,10 +532,10 @@ one at https://mozilla.org/MPL/2.0/.
 					<div class="space-y-2">
 						{#each invites as invite (invite.id)}
 							{@const status = getInviteStatus(invite)}
-							<div class="rounded-none border border-border bg-card p-3">
-								<div class="flex items-center justify-between gap-2">
+							<div class="min-w-0 rounded-none border border-border bg-card p-3">
+								<div class="flex min-w-0 items-center justify-between gap-2">
 									<div class="flex min-w-0 items-center gap-2">
-										<span class="truncate text-sm font-medium text-foreground"
+										<span class="min-w-0 truncate text-sm font-medium text-foreground"
 											>{invite.description || 'Untitled'}</span
 										>
 										<CarbonTag type={getStatusTagType(status)} size="sm">
