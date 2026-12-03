@@ -345,7 +345,8 @@ one at https://mozilla.org/MPL/2.0/.
 	function handlePortInput(e: Event) {
 		const input = e.currentTarget as HTMLInputElement;
 		portText = input.value;
-		formData.port = input.value === '' ? undefined : input.valueAsNumber;
+		formData.port =
+			input.value === '' || !Number.isFinite(input.valueAsNumber) ? undefined : input.valueAsNumber;
 	}
 
 	function handleMemoryInput(e: Event) {
@@ -589,7 +590,7 @@ one at https://mozilla.org/MPL/2.0/.
 				onchange={(event) => (formData.modLoader = event.currentTarget.value)}
 			>
 				<option value="" disabled>Select a mod loader</option>
-				{#if formData.modLoader && !hasModLoaderOption(formData.modLoader)}
+				{#if formData.modLoader && (!formData.mcVersion || !hasModLoaderOption(formData.modLoader))}
 					<option value={formData.modLoader}>{modLoaderDisplayName(formData.modLoader)}</option>
 				{/if}
 				{#if formData.mcVersion}
@@ -616,6 +617,9 @@ one at https://mozilla.org/MPL/2.0/.
 					helperText="Saved changes recreate the container. Worlds and mods are kept."
 				>
 					<option value="__latest__">Latest (recommended)</option>
+					{#if formData.loaderVersion && formData.loaderVersion !== 'latest' && !loaderVersions.includes(formData.loaderVersion)}
+						<option value={formData.loaderVersion}>{formData.loaderVersion}</option>
+					{/if}
 					{#each loaderVersions as version (version)}
 						{#if version !== 'latest'}
 							<option value={version}>{version}</option>

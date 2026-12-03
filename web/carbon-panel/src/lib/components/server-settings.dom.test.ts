@@ -143,7 +143,7 @@ const targetNode = create(NodeSchema, {
 	allocatedMemoryMb: BigInt(2048)
 });
 
-function installOptions() {
+function installOptions(loaderVersions: string[] = ['0.16.5', '0.16.4', 'latest']) {
 	(rpcClient as unknown as { node: Record<string, unknown> }).node = {
 		listNodes: async () => ({ nodes: [localNode, targetNode] })
 	};
@@ -166,7 +166,7 @@ function installOptions() {
 				{ tag: 'image:two', displayName: 'Image Two' }
 			]
 		}),
-		getLoaderVersions: async () => ({ versions: ['0.16.5', '0.16.4', 'latest'] })
+		getLoaderVersions: async () => ({ versions: loaderVersions })
 	};
 }
 
@@ -378,6 +378,99 @@ test('value edits, select changes and checkbox toggles reach the save payload', 
 			true,
 			'a successful save makes the sent values the clean baseline'
 		);
+	} finally {
+		ui.destroy();
+	}
+});
+
+test('a pinned Loader Version stays visible and saved when the option list omits it', async () => {
+	installOptions(['0.17.0', '0.16.5', 'latest']);
+	const updates: Array<Record<string, unknown>> = [];
+	(rpcClient as unknown as { server: Record<string, unknown> }).server = {
+		updateServer: async (request: Record<string, unknown>) => {
+			updates.push(request);
+			return {};
+		}
+	};
+
+	const pinnedServer = create(ServerSchema, {
+		id: 'srv-pinned',
+		name: 'pinned',
+		status: ServerStatus.STOPPED,
+		modLoader: ModLoader.FABRIC,
+		mcVersion: '1.21.1',
+		loaderVersion: '0.16.4',
+		dockerImage: 'image:one'
+	});
+
+	const ui = mountUi(pinnedServer);
+	try {
+		await flush(80);
+
+		const loaderVersion = control<HTMLSelectElement>(ui.target, 'loader_version');
+		assert.equal(loaderVersion.value, '0.16.4', 'the configured pin stays selected');
+		assert.equal(
+			loaderVersion.selectedOptions[0]?.textContent?.trim(),
+			'0.16.4',
+			'the absent pin keeps its own visible option'
+		);
+		assert.ok(
+			Array.from(loaderVersion.options).some((option) => option.value === '0.17.0'),
+			'the returned versions still render'
+		);
+
+		type(control(ui.target, 'name'), 'pinned-renamed');
+		await flush(10);
+		saveButton(ui.target).click();
+		await flush();
+
+		assert.equal(updates.length, 1, 'the form sends exactly one update');
+		assert.equal(updates[0].loaderVersion, '0.16.4', 'saving keeps the configured pin');
+	} finally {
+		ui.destroy();
+	}
+});
+
+test('a configured Mod Loader stays visible and saved when Minecraft Version is empty', async () => {
+	installOptions();
+	const updates: Array<Record<string, unknown>> = [];
+	(rpcClient as unknown as { server: Record<string, unknown> }).server = {
+		updateServer: async (request: Record<string, unknown>) => {
+			updates.push(request);
+			return {};
+		}
+	};
+
+	const fabricServer = create(ServerSchema, {
+		id: 'srv-fabric',
+		name: 'fabric',
+		status: ServerStatus.STOPPED,
+		modLoader: ModLoader.FABRIC,
+		mcVersion: '',
+		loaderVersion: '',
+		dockerImage: 'image:one'
+	});
+
+	const ui = mountUi(fabricServer);
+	try {
+		await flush();
+
+		const modLoader = control<HTMLSelectElement>(ui.target, 'mod_loader');
+		assert.equal(modLoader.value, 'fabric', 'the configured loader stays selected');
+		assert.equal(
+			modLoader.selectedOptions[0]?.textContent?.trim(),
+			'Fabric',
+			'the configured loader keeps its visible option instead of the placeholder'
+		);
+
+		type(control(ui.target, 'name'), 'fabric-renamed');
+		await flush(10);
+		saveButton(ui.target).click();
+		await flush();
+
+		assert.equal(updates.length, 1, 'the form sends exactly one update');
+		assert.equal(updates[0].modLoader, 'fabric', 'saving keeps the configured loader');
+		assert.equal(updates[0].mcVersion, '', 'the empty Minecraft Version is preserved');
 	} finally {
 		ui.destroy();
 	}
