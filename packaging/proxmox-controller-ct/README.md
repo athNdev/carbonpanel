@@ -68,6 +68,11 @@ ghcr.io/athndev/carbonpanel-controller-ct:controller-ct-vX.Y.Z
 docker.io/atharvnaphade/carbonpanel-controller-ct:controller-ct-vX.Y.Z
 ```
 
+These GHCR/Docker Hub repository names are fixed by design for Carbon Panel.
+There is intentionally no environment or workflow override: a fork that wants
+its own packages must change the code and its tests, so this acceptance is
+recorded as an explicit waiver rather than an overlooked gap.
+
 The artifact layers are the same three verified files attached to the release:
 `carbonpanel-controller-ct.tar.zst` (`application/vnd.carbonpanel.controller-ct.rootfs.v1.tar+zstd`),
 its `.sha256` (`text/plain`) and `package-receipt.json`
