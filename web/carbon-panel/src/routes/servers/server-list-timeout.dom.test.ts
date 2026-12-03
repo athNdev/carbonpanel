@@ -88,6 +88,10 @@ test('Retry supersedes an in-flight background refresh instead of joining it', a
 		})
 	];
 	let calls = 0;
+	let abandonBackground: ((error: unknown) => void) | undefined;
+	const background = new Promise<never>((_, reject) => {
+		abandonBackground = reject;
+	});
 	(
 		rpcClient as unknown as { server: { listServers: (...args: never[]) => Promise<unknown> } }
 	).server = {
@@ -108,7 +112,7 @@ test('Retry supersedes an in-flight background refresh instead of joining it', a
 				});
 			}
 			// The layout watch can start another hung refresh after the failure.
-			if (calls === 2) return new Promise<never>(() => {});
+			if (calls === 2) return background;
 			return Promise.resolve({ servers: recovered });
 		}
 	} as never;
@@ -118,6 +122,8 @@ test('Retry supersedes an in-flight background refresh instead of joining it', a
 	const originalConsoleError = console.error;
 	console.error = () => {};
 	let instance: ReturnType<typeof mount> | undefined;
+	let retried = false;
+	let backgroundRefresh: Promise<unknown> | undefined;
 	try {
 		instance = mount(ServersPage as never, { target });
 		const failure = () => target.querySelector('[role="alert"]');
@@ -125,18 +131,29 @@ test('Retry supersedes an in-flight background refresh instead of joining it', a
 
 		// Simulate the background watch request that is still pending when the
 		// user clicks Retry.
-		void serverInventory.refresh();
+		backgroundRefresh = serverInventory.refresh();
 		await until(() => calls === 2);
 		const retry = Array.from(target.querySelectorAll('button')).find((button) =>
 			button.textContent?.includes('Retry')
 		);
 		assert.ok(retry);
+		retried = true;
 		retry.click();
 
 		await until(() => target.textContent?.includes('recovered-fleet') === true);
 		assert.equal(calls, 3, 'Retry started a fresh ListServers');
 		assert.equal(failure(), null, 'Retry cleared the failure surface');
 	} finally {
+		if (calls >= 2) {
+			// Settle the abandoned background request deterministically. On the
+			// success path Retry already superseded it, so the inventory must
+			// contain this late deadline without the test awaiting it.
+			if (!retried) void backgroundRefresh?.catch(() => {});
+			abandonBackground?.(
+				new ConnectError('ListServers did not settle before the deadline.', Code.DeadlineExceeded)
+			);
+			await new Promise((resolve) => setTimeout(resolve, 0));
+		}
 		if (instance) unmount(instance);
 		console.error = originalConsoleError;
 		target.remove();

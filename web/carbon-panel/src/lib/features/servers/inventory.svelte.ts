@@ -101,7 +101,10 @@ export function createServerInventory(
 		// A user-initiated refresh must not attach to a background poll that is
 		// still hung. Retry is the recovery action for exactly that state, so it
 		// starts a fresh sequence; the sequence fences discard the older result.
+		// Retry also abandons the older caller, so contain that request's late
+		// deadline rejection instead of leaving it unhandled in the background.
 		if (existing && !supersede) return existing;
+		if (existing) void existing.catch(() => {});
 		const startedEpoch = epoch;
 		const sequence = ++clock;
 		activeRequests++;
