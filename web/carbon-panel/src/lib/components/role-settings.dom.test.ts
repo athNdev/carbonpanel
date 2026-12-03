@@ -299,10 +299,10 @@ test('deleting a custom role waits for the Carbon confirm before the RPC', async
 	try {
 		await flush();
 		const row = rowByText(view.target, 'moderator');
-		const deleteButton = Array.from(row.querySelectorAll('button')).find(
-			(candidate) => !candidate.textContent?.trim()
+		const deleteButton = row.querySelector<HTMLButtonElement>(
+			'button[aria-label="Delete role moderator"]'
 		);
-		assert.ok(deleteButton, 'the custom role exposes its delete action');
+		assert.ok(deleteButton, 'the custom role exposes its named delete action');
 		deleteButton.click();
 		await flush();
 
@@ -317,6 +317,136 @@ test('deleting a custom role waits for the Carbon confirm before the RPC', async
 		assert.equal(deleteRequests.length, 1);
 		assert.equal(deleteRequests[0].id, 'role-mod');
 		assert.deepEqual(successToasts, ['Role deleted']);
+	} finally {
+		view.destroy();
+	}
+});
+
+test('cancelling the create dialog clears the draft before it is reopened', async () => {
+	const view = mountUi();
+	try {
+		await flush();
+		let content = await openCreateDialog(view);
+		const name = content.querySelector<HTMLInputElement>('#role-name');
+		const description = content.querySelector<HTMLInputElement>('#role-desc');
+		const toggle = content.querySelector<HTMLButtonElement>('#role-default');
+		assert.ok(name, 'the role name field renders');
+		assert.ok(description, 'the description field renders');
+		assert.ok(toggle, 'the default-role switch renders');
+
+		typeInto(name, 'draft-cancel');
+		typeInto(description, 'draft description');
+		await flush(10);
+		toggle.click();
+		await flush(10);
+		assert.equal(toggle.getAttribute('aria-checked'), 'true');
+
+		// Leave the field error visible at cancel time so the reset covers it too.
+		typeInto(name, '');
+		await flush(10);
+		buttonByText(content, 'Create role').click();
+		await flush(10);
+		assert.equal(name.getAttribute('aria-invalid'), 'true');
+		assert.equal(createRequests.length, 0, 'the empty draft never reaches the RPC');
+
+		buttonByText(content, 'Cancel').click();
+		await flush();
+
+		content = await openCreateDialog(view);
+		const reopenedName = content.querySelector<HTMLInputElement>('#role-name');
+		const reopenedDescription = content.querySelector<HTMLInputElement>('#role-desc');
+		const reopenedToggle = content.querySelector<HTMLButtonElement>('#role-default');
+		assert.ok(reopenedName && reopenedDescription && reopenedToggle);
+		assert.equal(reopenedName.value, '', 'a cancelled name does not survive reopen');
+		assert.equal(reopenedDescription.value, '', 'a cancelled description does not survive reopen');
+		assert.equal(reopenedToggle.getAttribute('aria-checked'), 'false', 'the default toggle resets');
+		assert.equal(reopenedName.getAttribute('aria-invalid'), null, 'the field error resets');
+		assert.equal(
+			content.querySelector('#role-name-desc'),
+			null,
+			'the cancelled error message is gone'
+		);
+		assert.equal(createRequests.length, 0);
+	} finally {
+		view.destroy();
+	}
+});
+
+test('icon-only role actions expose stable accessible names', async () => {
+	const view = mountUi();
+	try {
+		await flush();
+		const row = rowByText(view.target, 'moderator');
+		const deleteButton = row.querySelector<HTMLButtonElement>(
+			'button[aria-label="Delete role moderator"]'
+		);
+		assert.ok(deleteButton, 'the delete action is named after the role it removes');
+		assert.equal(deleteButton.getAttribute('title'), 'Delete role');
+		assert.equal(deleteButton.textContent?.trim(), '', 'the delete action stays icon-only');
+
+		buttonByText(row, 'Edit (1)').click();
+		await flush();
+		const content = dialogContent();
+		const close = content.querySelector<HTMLButtonElement>(
+			'button[aria-label="Close permissions editor"]'
+		);
+		assert.ok(close, 'the permissions editor close control is named');
+		assert.equal(close.getAttribute('title'), 'Close');
+		assert.equal(close.textContent?.trim(), '', 'the close control stays icon-only');
+	} finally {
+		view.destroy();
+	}
+});
+
+test('the dialogs keep narrow-safe structure and short-height guards', async () => {
+	const view = mountUi();
+	try {
+		await flush();
+		const create = await openCreateDialog(view);
+		assert.ok(
+			(create.className ?? '').includes('overflow-y-auto'),
+			'the create dialog scrolls instead of clipping'
+		);
+		assert.match(
+			create.className ?? '',
+			/max-h-\[/,
+			'the create dialog is bounded by the viewport height'
+		);
+		const toggle = create.querySelector<HTMLButtonElement>('#role-default');
+		assert.ok(toggle, 'the default-role switch renders');
+		assert.ok(
+			toggle.className.includes('focus-visible:outline-solid'),
+			'the switch opts into a solid focus-visible outline'
+		);
+		assert.ok(
+			toggle.className.includes('focus-visible:outline-2'),
+			'the switch keeps its 2px focus-visible outline width'
+		);
+
+		buttonByText(create, 'Cancel').click();
+		await flush();
+
+		buttonByText(rowByText(view.target, 'moderator'), 'Edit (1)').click();
+		await flush();
+		const content = dialogContent();
+		const body = content.firstElementChild as HTMLElement | null;
+		assert.ok(body, 'the permissions editor has a layout body');
+		assert.ok(
+			body.className.includes('flex-col') && body.className.includes('md:flex-row'),
+			'the permissions editor stacks below md and returns to a row from md up'
+		);
+		const main = body.lastElementChild as HTMLElement | null;
+		assert.ok(main, 'the permissions editor has a main column');
+		assert.ok(
+			main.className.includes('min-w-0') && main.className.includes('flex-1'),
+			'the main column can shrink instead of collapsing the row'
+		);
+		const scroller = main.querySelector<HTMLElement>('.overflow-y-auto');
+		assert.ok(scroller, 'the permission matrix has its own scroll area');
+		assert.ok(
+			scroller.className.includes('min-h-0'),
+			'the matrix scroll area can shrink inside the dialog'
+		);
 	} finally {
 		view.destroy();
 	}
