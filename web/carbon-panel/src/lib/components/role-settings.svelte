@@ -105,12 +105,16 @@ one at https://mozilla.org/MPL/2.0/.
 	}
 
 	function handleTabKeydown(event: KeyboardEvent, index: number) {
-		const keys = ['ArrowLeft', 'ArrowRight', 'Home', 'End'];
+		// The tablist is horizontal below md and vertical from md up, so accept
+		// arrow keys on either axis rather than tying behaviour to a viewport.
+		const keys = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'];
 		if (!keys.includes(event.key)) return;
 		event.preventDefault();
 		let next: number;
-		if (event.key === 'ArrowRight') next = (index + 1) % navItems.length;
-		else if (event.key === 'ArrowLeft') next = (index - 1 + navItems.length) % navItems.length;
+		if (event.key === 'ArrowRight' || event.key === 'ArrowDown')
+			next = (index + 1) % navItems.length;
+		else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp')
+			next = (index - 1 + navItems.length) % navItems.length;
 		else if (event.key === 'Home') next = 0;
 		else next = navItems.length - 1;
 		focusSectionTab(next);

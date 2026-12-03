@@ -116,6 +116,50 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		}
 	}
 
+	const focusableSelectors = [
+		'a[href]',
+		'button',
+		'input',
+		'select',
+		'textarea',
+		'[tabindex]'
+	].join(', ');
+
+	// The trap boundary must match the browser's sequential tab order. A roving
+	// tablist keeps inactive tabs in the DOM with tabindex="-1"; querying all
+	// enabled buttons and wrapping onto that first button would land on a tab
+	// that Tab/Shift+Tab are not supposed to reach (and reverse traversal skips),
+	// which let Shift+Tab escape the dialog from the active tab.
+	function isSequentiallyFocusable(el: HTMLElement): boolean {
+		if (!el.isConnected) return false;
+
+		const explicitTabIndex = el.getAttribute('tabindex');
+		if (explicitTabIndex !== null && Number(explicitTabIndex) < 0) return false;
+		if (el.tabIndex < 0) return false;
+		if (el instanceof HTMLInputElement && el.type === 'hidden') return false;
+		if ((el as HTMLButtonElement).disabled || el.closest('fieldset[disabled]')) return false;
+		if (el.closest('[aria-hidden="true"]')) return false;
+
+		// Walk ancestors because hidden/display:none/visibility:hidden on a
+		// wrapper removes every descendant from the sequential tab order too.
+		let node: HTMLElement | null = el;
+		while (node) {
+			if (node.hasAttribute('hidden')) return false;
+			const style = getComputedStyle(node);
+			if (style.display === 'none') return false;
+			if (style.visibility === 'hidden' || style.visibility === 'collapse') return false;
+			node = node.parentElement;
+		}
+
+		return true;
+	}
+
+	function getSequentialFocusables(container: HTMLElement): HTMLElement[] {
+		return Array.from(container.querySelectorAll<HTMLElement>(focusableSelectors)).filter(
+			isSequentiallyFocusable
+		);
+	}
+
 	function handleKeydown(event: KeyboardEvent) {
 		if (!open || !isTopDialog()) return;
 
@@ -127,18 +171,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		}
 
 		if (event.key === 'Tab' && modalElement) {
-			const focusableSelectors = [
-				'a[href]',
-				'button:not([disabled])',
-				'input:not([disabled])',
-				'select:not([disabled])',
-				'textarea:not([disabled])',
-				'[tabindex]:not([tabindex="-1"])'
-			].join(', ');
-
-			const focusable = Array.from(
-				modalElement.querySelectorAll<HTMLElement>(focusableSelectors)
-			).filter((el) => el.offsetParent !== null || el.offsetWidth > 0 || el.offsetHeight > 0);
+			const focusable = getSequentialFocusables(modalElement);
 
 			if (focusable.length === 0) {
 				event.preventDefault();
@@ -147,14 +180,19 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 			const first = focusable[0];
 			const last = focusable[focusable.length - 1];
+			const activeIndex = focusable.indexOf(document.activeElement as HTMLElement);
+			const focusOutside = !modalElement.contains(document.activeElement);
 
 			if (event.shiftKey) {
-				if (document.activeElement === first || !modalElement.contains(document.activeElement)) {
+				// Wrap on the first tabbable element, cover focus outside the
+				// dialog, and pull focus back when it sits on a non-tabbable node
+				// such as the dialog container (activeIndex === -1).
+				if (activeIndex <= 0 || focusOutside) {
 					last.focus();
 					event.preventDefault();
 				}
 			} else {
-				if (document.activeElement === last || !modalElement.contains(document.activeElement)) {
+				if (activeIndex === -1 || activeIndex === focusable.length - 1 || focusOutside) {
 					first.focus();
 					event.preventDefault();
 				}
@@ -196,15 +234,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 				const focusTimer = setTimeout(() => {
 					if (!modalElement || !isTopDialog() || modalElement.contains(document.activeElement))
 						return;
-					const focusableSelectors = [
-						'input:not([disabled])',
-						'button:not([disabled])',
-						'select:not([disabled])',
-						'textarea:not([disabled])',
-						'a[href]',
-						'[tabindex]:not([tabindex="-1"])'
-					].join(', ');
-					const firstFocusable = modalElement.querySelector<HTMLElement>(focusableSelectors);
+					const firstFocusable = getSequentialFocusables(modalElement)[0];
 					if (firstFocusable) {
 						firstFocusable.focus();
 					} else {

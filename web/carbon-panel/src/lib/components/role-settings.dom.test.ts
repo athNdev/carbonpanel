@@ -365,6 +365,67 @@ test('the permission editor exposes named tabs, panels and roving keyboard selec
 		await flush(10);
 		assert.equal(tabs[0].getAttribute('aria-selected'), 'true');
 		assert.equal(document.activeElement, tabs[0]);
+
+		pressKey(tabs[0], 'ArrowDown');
+		await flush(10);
+		assert.equal(tabs[1].getAttribute('aria-selected'), 'true');
+		assert.equal(document.activeElement, tabs[1], 'ArrowDown also moves down the tablist');
+		pressKey(tabs[1], 'ArrowUp');
+		await flush(10);
+		assert.equal(tabs[0].getAttribute('aria-selected'), 'true');
+		assert.equal(document.activeElement, tabs[0], 'ArrowUp also moves up the tablist');
+	} finally {
+		view.destroy();
+	}
+});
+
+test('the permission dialog focus trap skips the inactive tab when Scoped is selected', async () => {
+	const view = mountUi();
+	try {
+		await flush();
+		const { content } = await openPermissionsDialog(view);
+		const globalTab = content.querySelector<HTMLButtonElement>('#role-perm-tab-global');
+		const scopedTab = content.querySelector<HTMLButtonElement>('#role-perm-tab-scoped');
+		assert.ok(globalTab && scopedTab);
+
+		scopedTab.focus();
+		scopedTab.click();
+		await flush(10);
+		assert.equal(scopedTab.tabIndex, 0);
+		assert.equal(globalTab.tabIndex, -1, 'the inactive tab leaves the sequential order');
+		assert.equal(document.activeElement, scopedTab);
+
+		// Shift+Tab from the active Scoped tab used to fall through to native
+		// reverse traversal, which skipped the tabindex="-1" Global tab and left
+		// the dialog. It must wrap to the last real tabbable control instead.
+		const back = new KeyboardEvent('keydown', {
+			key: 'Tab',
+			shiftKey: true,
+			bubbles: true,
+			cancelable: true
+		});
+		window.dispatchEvent(back);
+		assert.equal(back.defaultPrevented, true, 'the reverse wrap is consumed by the trap');
+		assert.equal(
+			document.activeElement,
+			buttonByText(content, 'Save permissions'),
+			'Shift+Tab wraps to the last sequentially focusable control'
+		);
+		assert.ok(content.contains(document.activeElement), 'focus stays inside the dialog');
+
+		// Forward Tab from the last control wraps onto the active Scoped tab, not
+		// the inactive Global tab that still carries tabindex="-1".
+		const forward = new KeyboardEvent('keydown', {
+			key: 'Tab',
+			bubbles: true,
+			cancelable: true
+		});
+		window.dispatchEvent(forward);
+		assert.equal(forward.defaultPrevented, true, 'the forward wrap is consumed by the trap');
+		assert.equal(document.activeElement, scopedTab, 'Tab wraps onto the active tab');
+		assert.notEqual(document.activeElement, globalTab, 'focus never lands on the inactive tab');
+		assert.equal((document.activeElement as HTMLElement).tabIndex, 0);
+		assert.ok(content.contains(document.activeElement), 'focus stays inside the dialog');
 	} finally {
 		view.destroy();
 	}
