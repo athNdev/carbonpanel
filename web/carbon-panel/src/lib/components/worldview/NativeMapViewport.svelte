@@ -425,10 +425,12 @@
 	 * marker, a later manifest must not move the camera out from under them.
 	 * The link is marked spent so re-delivering the same coordinate pair, or a
 	 * manifest that stops and later serves its dimension again, does not
-	 * re-apply it. Only clearing the URL link releases it.
+	 * re-apply it. A fallback can drop the applied key while the link stays
+	 * spent, so an existing spent key survives a pan with no active link.
+	 * Only clearing the URL link releases it.
 	 */
 	function userMoveTo(x: number, z: number) {
-		spentLinkKey = appliedLinkKey ?? pendingLinkKey;
+		spentLinkKey = appliedLinkKey ?? pendingLinkKey ?? spentLinkKey;
 		pendingLinkKey = null;
 		moveTo(x, z);
 	}

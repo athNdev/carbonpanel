@@ -343,6 +343,82 @@ test('a spent End link is not replayed when its dimension returns', async () => 
 	}
 });
 
+test('panning during the lost-dimension fallback does not replay the spent End link', async () => {
+	const endSession = '/api/v1/worldview/map/session_end_fallback_pan_start/';
+	const lostSession = '/api/v1/worldview/map/session_end_fallback_pan_lost/';
+	const returnedSession = '/api/v1/worldview/map/session_end_fallback_pan_returned/';
+	serveManifest(['overworld', 'end'], { x: 12, z: -34 }, endSession);
+	const ui = await open(['overworld', 'end'], {
+		initialProxyPath: endSession,
+		initialDimension: 'end',
+		initialLocation: { x: 245, z: -560 }
+	});
+	try {
+		assert.equal(coordinates(ui.target), 'X: 245 · Z: -560', 'the End link is applied');
+
+		// The End disappears; the viewport falls back to the served spawn.
+		serveManifest(['overworld'], { x: 12, z: -34 }, lostSession);
+		ui.host.setProxyPath(lostSession);
+		await flush(120);
+		assert.equal(coordinates(ui.target), 'X: 12 · Z: -34');
+
+		// The user pans while the fallback is showing. That pan must not
+		// release the spent link just because the applied key was cleared.
+		await pan(ui.target, 40, 20);
+		assert.equal(coordinates(ui.target), 'X: 40 · Z: 20');
+
+		// A manifest that serves the End again must not replay the link.
+		serveManifest(['overworld', 'end'], { x: 12, z: -34 }, returnedSession);
+		ui.host.setProxyPath(returnedSession);
+		await flush(120);
+		assert.equal(
+			coordinates(ui.target),
+			'X: 40 · Z: 20',
+			'a pan during the fallback keeps a spent link from replaying'
+		);
+	} finally {
+		ui.close();
+		globalThis.fetch = originalFetch;
+	}
+});
+
+test('panning during the lost-dimension fallback survives a still-unavailable refresh', async () => {
+	const endSession = '/api/v1/worldview/map/session_end_still_lost_start/';
+	const lostSession = '/api/v1/worldview/map/session_end_still_lost_first/';
+	const stillLostSession = '/api/v1/worldview/map/session_end_still_lost_second/';
+	serveManifest(['overworld', 'end'], { x: 12, z: -34 }, endSession);
+	const ui = await open(['overworld', 'end'], {
+		initialProxyPath: endSession,
+		initialDimension: 'end',
+		initialLocation: { x: 245, z: -560 }
+	});
+	try {
+		assert.equal(coordinates(ui.target), 'X: 245 · Z: -560', 'the End link is applied');
+
+		serveManifest(['overworld'], { x: 12, z: -34 }, lostSession);
+		ui.host.setProxyPath(lostSession);
+		await flush(120);
+		assert.equal(coordinates(ui.target), 'X: 12 · Z: -34');
+
+		await pan(ui.target, 40, 20);
+		assert.equal(coordinates(ui.target), 'X: 40 · Z: 20');
+
+		// Another refresh still does not serve the End. The spent link's
+		// fallback already ran, so the user's panned position stays.
+		serveManifest(['overworld'], { x: 12, z: -34 }, stillLostSession);
+		ui.host.setProxyPath(stillLostSession);
+		await flush(120);
+		assert.equal(
+			coordinates(ui.target),
+			'X: 40 · Z: 20',
+			'a still-unavailable refresh keeps the panned fallback'
+		);
+	} finally {
+		ui.close();
+		globalThis.fetch = originalFetch;
+	}
+});
+
 test('a manual pan cancels a pending unavailable End link', async () => {
 	const endSession = '/api/v1/worldview/map/session_end_panned/';
 	const ui = await open(['overworld']);
