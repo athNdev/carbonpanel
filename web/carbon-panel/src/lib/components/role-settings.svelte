@@ -10,11 +10,9 @@ one at https://mozilla.org/MPL/2.0/.
 
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { CarbonConfirm } from '$lib/components/carbon';
+	import { CarbonButton, CarbonConfirm, CarbonTextInput } from '$lib/components/carbon';
 	import { canCreateRoles, canUpdateRoles, canDeleteRoles } from '$lib/stores/auth';
 	import { Card, CardContent } from '$lib/components/ui/card';
-	import { CarbonButton } from '$lib/components/carbon';
-	import { Input } from '$lib/components/ui/input';
 	import { Label } from '$lib/components/ui/label';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Switch } from '$lib/components/ui/switch';
@@ -90,6 +88,7 @@ one at https://mozilla.org/MPL/2.0/.
 		description: '',
 		isDefault: false
 	});
+	let roleNameError = $state('');
 
 	const navItems: { id: PermSection; label: string; icon: typeof Shield }[] = [
 		{ id: 'global', label: 'Global Permissions', icon: Shield },
@@ -167,9 +166,11 @@ one at https://mozilla.org/MPL/2.0/.
 
 	async function createRole() {
 		if (!newRoleForm.name) {
+			roleNameError = 'Role name is required';
 			toast.error('Role name is required');
 			return;
 		}
+		roleNameError = '';
 
 		try {
 			const request = create(CreateRoleRequestSchema, {
@@ -350,7 +351,12 @@ one at https://mozilla.org/MPL/2.0/.
 	<div class="flex items-center justify-between">
 		<p class="text-sm text-muted-foreground">Manage roles and their permissions</p>
 		{#if canCreate}
-			<CarbonButton onclick={() => (showCreateDialog = true)}>
+			<CarbonButton
+				onclick={() => {
+					roleNameError = '';
+					showCreateDialog = true;
+				}}
+			>
 				<Plus class="mr-2 h-4 w-4" />
 				Create Role
 			</CarbonButton>
@@ -450,25 +456,23 @@ one at https://mozilla.org/MPL/2.0/.
 		</DialogHeader>
 
 		<div class="space-y-4">
-			<div class="space-y-2">
-				<Label for="role-name">Role Name</Label>
-				<Input
-					id="role-name"
-					type="text"
-					bind:value={newRoleForm.name}
-					placeholder="e.g., moderator"
-					required
-				/>
-			</div>
-			<div class="space-y-2">
-				<Label for="role-desc">Description</Label>
-				<Input
-					id="role-desc"
-					type="text"
-					bind:value={newRoleForm.description}
-					placeholder="What this role is for"
-				/>
-			</div>
+			<CarbonTextInput
+				id="role-name"
+				label="Role Name"
+				type="text"
+				bind:value={newRoleForm.name}
+				placeholder="e.g., moderator"
+				error={roleNameError}
+				required
+				oninput={() => (roleNameError = '')}
+			/>
+			<CarbonTextInput
+				id="role-desc"
+				label="Description"
+				type="text"
+				bind:value={newRoleForm.description}
+				placeholder="What this role is for"
+			/>
 			<div class="flex items-center space-x-2">
 				<Switch
 					id="role-default"
