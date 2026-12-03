@@ -132,8 +132,15 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	let contentDirectory = $derived(contentDirectoryFor(gameLoader));
 
 	// Raw versions are kept beside the mapped ones: the wizard solver consumes
-	// the generated proto messages, not the render mapping.
+	// the generated proto messages, not the render mapping. Version lookups can
+	// overlap (BACK does not cancel the port request, it only invalidates the
+	// store sequence), so entries are merged per id and keyed by the lookup
+	// that produced them: a stale response that resolves last can add ids but
+	// must never overwrite or clear the newer selection's raw version (idx 29).
 	let rawVersionsById: Record<string, RpcModVersion> = {};
+	let rawVersionLookup = 0;
+	// Local lookup-ownership bookkeeping; the template never reads it.
+	const rawVersionLookupById: Record<string, number> = {};
 
 	const ports: ModsBrowserPorts = {
 		search: async (request) => {
@@ -151,6 +158,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			return { results: response.results.map(toCatalogResult) };
 		},
 		versions: async (request) => {
+			const lookup = ++rawVersionLookup;
 			const response = await rpcClient.modBrowse.getModVersions(
 				{
 					serverId: request.serverId,
@@ -161,8 +169,12 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 				},
 				silentCallOptions
 			);
-			rawVersionsById = {};
-			for (const version of response.versions) rawVersionsById[version.id] = version;
+			for (const version of response.versions) {
+				// A newer lookup already produced this id; keep its message.
+				if ((rawVersionLookupById[version.id] ?? 0) > lookup) continue;
+				rawVersionLookupById[version.id] = lookup;
+				rawVersionsById[version.id] = version;
+			}
 			return { versions: response.versions.map(toCatalogVersion) };
 		},
 		install: async (request) => {
@@ -357,7 +369,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		if (!mod || !selectedVersion) return;
 
 		if (onQueue) {
-			store.beginInstall();
+			const installToken = store.beginInstall();
 			try {
 				const version = rawVersionsById[selectedVersion.id];
 				if (!version) return;
@@ -382,21 +394,20 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 					error instanceof Error ? error.message : 'Failed to plan this mod for the new server'
 				);
 			} finally {
-				store.endInstall();
+				store.endInstall(installToken);
 			}
 			return;
 		}
 
-		store.beginInstall();
+		const installToken = store.beginInstall();
 		// Identity captured before any await: a close/reopen or a re-selection
 		// while the RPC is in flight makes this continuation stale. It must
-		// then not toast, flip installed flags, close the version view or
-		// release the installing flag of a newer install (E7 — the same
-		// re-check the wizard path keeps).
+		// then not toast, flip installed flags or close the version view; the
+		// token also keeps it from releasing a newer install's flag (E7 —
+		// the same ownership the wizard path keeps).
 		const versionId = selectedVersion.id;
 		const staleAfter = (): boolean =>
 			!open || store.selectedResult !== mod || store.selectedVersion?.id !== versionId;
-		let currentInstall = true;
 		try {
 			const { loader: loaderVal, mcVersion: versionVal } = browseTarget();
 			const installContext = installContextFor(loaderVal, versionVal);
@@ -425,7 +436,6 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 				visited
 			);
 			if (staleAfter()) {
-				currentInstall = false;
 				return;
 			}
 			const currentTarget = browseTarget();
@@ -453,7 +463,6 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 				unresolvedCount: unresolved.length
 			});
 			if (staleAfter()) {
-				currentInstall = false;
 				return;
 			}
 			// Unresolved dependencies become outcome rows, never a silent skip (E9).
@@ -474,7 +483,6 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			}
 		} catch (err) {
 			if (staleAfter()) {
-				currentInstall = false;
 				return;
 			}
 			console.error('Failed to install mod:', err);
@@ -482,9 +490,10 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 				(err instanceof Error ? err.message : undefined) || 'Installation request failed'
 			);
 		} finally {
-			// Only the live invocation may release the region: a stale one must
-			// not clear installing while a newer install is still in flight.
-			if (currentInstall) store.endInstall();
+			// Only the invocation that began this region may release it: a
+			// stale one must not clear installing while a newer install is in
+			// flight.
+			store.endInstall(installToken);
 		}
 	}
 
@@ -523,7 +532,10 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			}
 			if (rebuildFilters) {
 				activeFilters = buildDefaultFilters();
-				if (open) store.openDialog();
+				// Filter-aware, not openDialog(): the target's defaults are only
+				// the starting chips; a manual search must survive a target key
+				// change that keeps the dialog open (idx 30).
+				if (open) searchMods();
 			}
 		});
 	});
@@ -533,7 +545,10 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		if (open && !wasOpen) {
 			wasOpen = true;
 			untrack(() => {
-				store.openDialog();
+				// Reopen with the visible filter chips: store.openDialog() would
+				// re-run the target defaults and drop a custom loader/version/side
+				// chip the operator added before closing (idx 30).
+				searchMods();
 			});
 		} else if (!open && wasOpen) {
 			wasOpen = false;

@@ -21,12 +21,15 @@ export interface MapSize {
 	height: number;
 }
 
+/** A tile-path dimension segment: a plain identifier validated server-side too. */
+export type NativeDimension = string;
+
 export interface NativeManifest {
 	tileBlocks: typeof TILE_BLOCKS;
 	dimension: 'overworld';
 	spawn: MapPoint | null;
 	/** Saved vanilla dimensions this world offers tiles for, overworld first. */
-	dimensions: string[];
+	dimensions: NativeDimension[];
 }
 
 export type NativeMapFailure = 'busy' | 'changed' | 'unsupported' | 'unavailable' | 'access';
@@ -71,6 +74,35 @@ const NATIVE_DIMENSION_LABELS: Record<string, string> = {
 
 export function nativeDimensionLabel(dimension: string): string {
 	return NATIVE_DIMENSION_LABELS[dimension] ?? dimension;
+}
+
+/**
+ * A native map serves only the dimensions its manifest lists. An unavailable
+ * or unknown deep link falls back to the Overworld instead of requesting an
+ * asset path the session does not offer.
+ */
+export function resolveNativeDimension(
+	requested: string | null | undefined,
+	dimensions: readonly string[]
+): NativeDimension {
+	return typeof requested === 'string' && dimensions.includes(requested) ? requested : 'overworld';
+}
+
+/**
+ * Read the URL `dimension` parameter as a native-map request. Nether and End
+ * are the served non-Overworld dimensions; an absent or unknown value asks for
+ * the default Overworld map.
+ */
+export function parseNativeDimensionParam(value: string | null | undefined): NativeDimension {
+	return value === 'nether' || value === 'end' ? value : 'overworld';
+}
+
+/**
+ * The URL value for a selected dimension. The Overworld is the default and
+ * needs no parameter, so switching back to it drops the stale dimension.
+ */
+export function nativeDimensionParam(dimension: NativeDimension): string | null {
+	return dimension === 'overworld' ? null : dimension;
 }
 
 /**
@@ -206,7 +238,8 @@ export async function loadNativeManifest(
 	const response = await request(root + 'native/manifest.json', signal);
 	if (!response.ok) return { status: failure(response) };
 	if (mediaType(response) !== 'application/json') return { status: 'unavailable' };
-	const manifest: Partial<NativeManifest> | null = await response.json();
+	const manifest: (Partial<Omit<NativeManifest, 'dimensions'>> & { dimensions?: unknown }) | null =
+		await response.json();
 	if (
 		manifest?.tileBlocks !== TILE_BLOCKS ||
 		manifest.dimension !== 'overworld' ||

@@ -19,16 +19,16 @@ sources:
 # Choice
 
 Render observations from Java Anvil files with the owning server's confined
-read accessor. The core takes an authorized caller's canonical level directory,
-serves the vanilla Overworld, Nether and End dimension spans without exposing
-a route or authorization, and leaves the finite worker pool, cache and delivery
-policy to the caller.
+read accessor. The core takes an authorized caller's canonical level directory
+and serves the vanilla Overworld, Nether and End dimension spans without a route
+or authorization; the caller owns the worker pool, cache and delivery policy.
 
 # Alternatives
 
 A game-side plugin or external renderer would require an installation on each
 server. A textured block renderer would also need broader format coverage and
-a game asset source. Direct Anvil block reads distinguish common map materials.
+a game asset source. Reading surface blocks directly from Anvil lets the map
+distinguish common materials using an original palette.
 
 # Consequences
 

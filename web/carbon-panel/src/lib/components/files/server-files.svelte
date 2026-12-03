@@ -106,6 +106,10 @@ one at https://mozilla.org/MPL/2.0/.
 
 	let hasLoaded = false;
 	let previousServerId: string;
+	// A listing can resolve after the user switched servers. Only the newest
+	// request for the still-selected server may touch the tree or the loading
+	// flag, so a slow response cannot overwrite another server's view.
+	let requestNumber = 0;
 
 	// --- Derived ---
 	let flatFiles = $derived.by(() => {
@@ -172,6 +176,8 @@ one at https://mozilla.org/MPL/2.0/.
 	$effect(() => {
 		if (server.id !== previousServerId) {
 			previousServerId = server.id;
+			// Invalidate anything in flight for the previous server.
+			requestNumber += 1;
 			stopExtractionPoll();
 			extracting = false;
 			files = [];
@@ -197,20 +203,32 @@ one at https://mozilla.org/MPL/2.0/.
 
 	// --- Data loading ---
 	async function loadFiles() {
+		const serverId = server.id;
+		const request = ++requestNumber;
+		const isCurrent = () => request === requestNumber && server.id === serverId;
 		try {
 			loading = true;
-			const response = await rpcClient.file.listFiles({
-				serverId: server.id,
-				path: '',
-				tree: true
-			});
+			const response = await rpcClient.file.listFiles(
+				{
+					serverId,
+					path: '',
+					tree: true
+				},
+				// A listing for a server the operator already left must not reach
+				// the global interceptor toast or loading indicator. The catch
+				// below reports current failures once; stale ones stay silent.
+				silentCallOptions
+			);
+			if (!isCurrent()) return;
 			files = response.files;
 		} catch (error) {
-			if (!wasRpcErrorToasted(error)) {
+			// An obsolete request must not toast or clear the current view, and the
+			// interceptor may already have surfaced this failure.
+			if (isCurrent() && !wasRpcErrorToasted(error)) {
 				toast.error('Failed to load files');
 			}
 		} finally {
-			loading = false;
+			if (isCurrent()) loading = false;
 		}
 	}
 
@@ -845,9 +863,13 @@ one at https://mozilla.org/MPL/2.0/.
 
 <ServerTabPanel title="Files" description="Browse and edit files in the server container">
 	{#snippet actions()}
+		<!-- The label span is hidden below the sm breakpoint, so each action
+		     keeps a stable accessible name and hover title at every width. -->
 		<CarbonButton
 			kind="secondary"
 			size="sm"
+			aria-label="New File"
+			title="New File"
 			onclick={() => {
 				dialogTargetPath = '';
 				newItemName = '';
@@ -860,6 +882,8 @@ one at https://mozilla.org/MPL/2.0/.
 		<CarbonButton
 			kind="secondary"
 			size="sm"
+			aria-label="New Folder"
+			title="New Folder"
 			onclick={() => {
 				dialogTargetPath = '';
 				newItemName = '';
@@ -869,7 +893,13 @@ one at https://mozilla.org/MPL/2.0/.
 			<FolderPlus class="h-3.5 w-3.5" />
 			<span class="hidden sm:inline">New Folder</span>
 		</CarbonButton>
-		<CarbonButton kind="secondary" size="sm" onclick={() => triggerUpload('')}>
+		<CarbonButton
+			kind="secondary"
+			size="sm"
+			aria-label="Upload"
+			title="Upload"
+			onclick={() => triggerUpload('')}
+		>
 			<Upload class="h-3.5 w-3.5" />
 			<span class="hidden sm:inline">Upload</span>
 		</CarbonButton>

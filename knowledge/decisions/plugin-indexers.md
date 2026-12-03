@@ -30,6 +30,10 @@ sources:
 - Search merges Hangar with Modrinth `project_type:plugin` results; every
   result keeps its own source label. Hangar slugs are globally unique and
   resolve through the bare project page.
+- Modrinth plugin search sends a Modrinth loader facet, not the panel loader
+  name: Folia maps to `folia`, and every Paper-API-compatible loader (Paper,
+  Purpur, Spigot, Bukkit, Pufferfish, Glowstone) maps to `paper`. Requesting a
+  server-software facet Modrinth does not publish would return no plugins.
 - Version lookup routes an explicit recognized provider directly to that
   provider. Automatic Hangar-to-Modrinth fallback runs only when the request
   omitted the provider, so a slug collision cannot replace the selected

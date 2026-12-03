@@ -52,4 +52,8 @@ Server Configuration and global Server Defaults share the category/search editor
 The root Sonner wrapper gives notifications one bottom-right stack with
 theme tokens, status icons, safe-area insets, and a keyboard-reachable dismiss control.
 
+A control whose label a breakpoint hides keeps `aria-label` and a matching
+`title`; a name CSS truncates keeps its full DOM text and exposes it through
+`title`.
+
 See [ADR 0009](../../docs/adr/0009-shared-design-system.md).

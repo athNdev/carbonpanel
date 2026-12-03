@@ -29,6 +29,7 @@ func TestNativeTileAssetUsesCanonicalCoordinates(t *testing.T) {
 		"native/overworld/000/01.png", "native/overworld/+1/-0.png",
 		"native/overworld/2147483648/0.png", "native/overworld/0/1.jpg",
 		"native/overworld/-0/0.png", "native/overworld/1e3/0.png",
+		"native/end/-0/0.png", "native/end/0/1/2.png", "native/the_end/0/0.png",
 		"native/DIM-1/0/0.png", "native/overworld%2f/0/0.png",
 		"native//0/0.png", "native/0/0.png",
 	} {

@@ -44,6 +44,7 @@ let createModuleCalls = 0;
 let scopedPermission = false;
 let fleetCalls = 0;
 let scopedCalls = 0;
+let statusCalls = 0;
 let sessionKey = "fixture-key";
 let sessionExpiresAt;
 let issueShortSession = false;
@@ -170,6 +171,7 @@ try {
       return readDenied || scopedPermission ? denied() : reply({ targets: [target, otherTarget] });
     }
     if (method === "GetWorldViewStatus") {
+      statusCalls += 1;
       if (!payload.worldRef) scopedCalls += 1;
       if (holdStatus && payload.serverId === "srv-1") {
         const pending = holdStatus;
@@ -492,7 +494,7 @@ try {
     // any map RPC: the permission alone gates the surface.
     worldViewRead = false;
     const baselineFleet = fleetCalls;
-    const baselineScoped = scopedCalls;
+    const baselineStatusCalls = statusCalls;
     await page.goto(base + "/servers/srv-1?tab=world");
     await page
       .getByText("Opening a map requires World View read access on this server.")
@@ -503,7 +505,7 @@ try {
     await page.getByText("No world-view access", { exact: true }).first().waitFor({ timeout: 30000 });
     assert.equal(await page.getByRole("region", { name: /World map/i }).count(), 0);
     assert.equal(fleetCalls, baselineFleet, "a world_view/read-denied user fires no fleet RPC");
-    assert.equal(scopedCalls, baselineScoped, "a world_view/read-denied user fires no status RPC");
+    assert.equal(statusCalls, baselineStatusCalls, "a world_view/read-denied user fires no status RPC");
     worldViewRead = true;
   });
   results.push("world_view/read-denied users get the lock empty-state on the World tab and dialog with no map RPCs");

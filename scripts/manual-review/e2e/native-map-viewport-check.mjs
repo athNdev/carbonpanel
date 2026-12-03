@@ -65,14 +65,21 @@ function fixtureTile(tileX, tileZ) {
 }
 
 async function runPackagedWorldView(browser) {
-  const child = spawn(process.execPath, [path.join(web, "test/a11y-routes/serve.mjs")], {
-    stdio: ["ignore", "pipe", "inherit"],
-  });
+  const child = spawn(
+    process.execPath,
+    [path.join(web, "test/a11y-routes/serve.mjs")],
+    {
+      stdio: ["ignore", "pipe", "inherit"],
+    },
+  );
   let context;
   try {
     const origin = await new Promise((resolve, reject) => {
       let output = "";
-      const timer = globalThis.setTimeout(() => reject(new Error("packaged app did not start")), 20000);
+      const timer = globalThis.setTimeout(
+        () => reject(new Error("packaged app did not start")),
+        20000,
+      );
       child.once("exit", (code) => {
         clearTimeout(timer);
         reject(new Error("packaged app server exited: " + code));
@@ -83,13 +90,19 @@ async function runPackagedWorldView(browser) {
       });
       child.stdout.on("data", (chunk) => {
         output += chunk;
-        const address = output.match(/A11Y_ROUTES_URL=(http:\/\/127\.0\.0\.1:\d+\/)/)?.[1];
+        const address = output.match(
+          /A11Y_ROUTES_URL=(http:\/\/127\.0\.0\.1:\d+\/)/,
+        )?.[1];
         if (!address) return;
         clearTimeout(timer);
         resolve(address);
       });
     });
-    const worldRef = { kind: "KIND_SERVER_LOCAL", serverId: "native-server", levelName: "overworld" };
+    const worldRef = {
+      kind: "KIND_SERVER_LOCAL",
+      serverId: "native-server",
+      levelName: "overworld",
+    };
     const native = {
       serverId: worldRef.serverId,
       name: "Fixture native world",
@@ -107,75 +120,192 @@ async function runPackagedWorldView(browser) {
       renderer: { type: "RENDERER_TYPE_BLUEMAP", capabilities: ["map.2d"] },
     };
     let selectedRenderer = native;
+    let qualifyEnd = false;
+    const tileDimensions = new Set();
     let libraryReader = false;
     let serverListFailure;
-    const runningServer = {id: native.serverId, name: native.name, status: "SERVER_STATUS_RUNNING", modLoader: "MOD_LOADER_VANILLA"};
+    const runningServer = {
+      id: native.serverId,
+      name: native.name,
+      status: "SERVER_STATUS_RUNNING",
+      modLoader: "MOD_LOADER_VANILLA",
+    };
     let tileRequests = 0;
     let savingTile;
     let savingTileRetried = false;
     const markerReads = [];
-    const overworldMarker = { serverId: native.serverId, worldRef, dimension: "overworld", x: 18.5, z: -29.25 };
+    const overworldMarker = {
+      serverId: native.serverId,
+      worldRef,
+      dimension: "overworld",
+      x: 18.5,
+      z: -29.25,
+    };
     const overlays = [
-      { ...overworldMarker, id: "waypoint", kind: "waypoint", label: "Village gate" },
-      { ...overworldMarker, id: "private", kind: "marker", label: "Private position", sensitive: true },
-      { ...overworldMarker, id: "player", kind: "player", label: "Player position" },
-      { ...overworldMarker, id: "region", kind: "region", label: "Region boundary" },
-      { ...overworldMarker, id: "nether", kind: "poi", dimension: "nether", label: "Nether location" },
+      {
+        ...overworldMarker,
+        id: "waypoint",
+        kind: "waypoint",
+        label: "Village gate",
+      },
+      {
+        ...overworldMarker,
+        id: "private",
+        kind: "marker",
+        label: "Private position",
+        sensitive: true,
+      },
+      {
+        ...overworldMarker,
+        id: "player",
+        kind: "player",
+        label: "Player position",
+      },
+      {
+        ...overworldMarker,
+        id: "region",
+        kind: "region",
+        label: "Region boundary",
+      },
+      {
+        ...overworldMarker,
+        id: "nether",
+        kind: "poi",
+        dimension: "nether",
+        // Inside the preserved camera (X -128 / Z 92) after a dimension
+        // switch, so the pin itself proves the marker handoff.
+        x: -120,
+        z: 80,
+        label: "Nether location",
+      },
+      {
+        ...overworldMarker,
+        id: "island",
+        kind: "poi",
+        dimension: "end",
+        label: "End island",
+        x: 3,
+        z: 7,
+      },
+      {
+        ...overworldMarker,
+        id: "secret-end",
+        kind: "marker",
+        dimension: "end",
+        label: "Private End position",
+        sensitive: true,
+      },
     ];
     context = await browser.newContext({
-      viewport: { width: 1440, height: 1000 }, reducedMotion: "reduce",
+      viewport: { width: 1440, height: 1000 },
+      reducedMotion: "reduce",
     });
     const page = await context.newPage();
     await page.addInitScript(() => {
       Object.defineProperty(navigator, "clipboard", {
-        value: { writeText: async (value) => { window.__copiedMapLink = value; } },
+        value: {
+          writeText: async (value) => {
+            window.__copiedMapLink = value;
+          },
+        },
       });
     });
     await page.route(/\/carbonpanel\.v1\.[^/]+\/[^/?]+/, async (route) => {
       const method = new URL(route.request().url()).pathname.split("/").at(-1);
       if (method === "ListServers" && serverListFailure) {
-        await route.fulfill({status: serverListFailure === "permission_denied" ? 403 : 503, json:{code: serverListFailure, message: "fixture inventory error"}});
+        await route.fulfill({
+          status: serverListFailure === "permission_denied" ? 403 : 503,
+          json: { code: serverListFailure, message: "fixture inventory error" },
+        });
         return;
       }
       if (method === "ListMapOverlays") {
         const request = route.request().postDataJSON();
         markerReads.push(request);
-        await route.fulfill({ json: { overlays: request.dimension === "overworld" ? overlays : [overlays.at(-1)] } });
+        await route.fulfill({ json: { overlays } });
         return;
       }
       const responses = {
-        GetAuthStatus: {localAuthEnabled: false, oidcEnabled: false, anonymousAccessEnabled: false},
-        GetCurrentUser: { user: {id: "fixture", username: "Fixture"}, permissions: [
-          { resource: "world_view", action: "read", objectId: native.serverId },
-          ...(libraryReader ? [
-            {resource: "servers", action: "read", objectId: "*"},
-            {resource: "worlds", action: "read", objectId: "*"},
-          ] : []),
-        ]},
+        GetAuthStatus: {
+          localAuthEnabled: false,
+          oidcEnabled: false,
+          anonymousAccessEnabled: false,
+        },
+        GetCurrentUser: {
+          user: { id: "fixture", username: "Fixture" },
+          permissions: [
+            {
+              resource: "world_view",
+              action: "read",
+              objectId: native.serverId,
+            },
+            ...(libraryReader
+              ? [
+                  { resource: "servers", action: "read", objectId: "*" },
+                  { resource: "worlds", action: "read", objectId: "*" },
+                ]
+              : []),
+          ],
+        },
         GetWorldViewStatus: { target: selectedRenderer },
         GetWorldViewSession: {
           state: selectedRenderer.rendererState,
           proxyPath: selectedRenderer === native ? session : embedSession,
         },
         ListWorldViewTargets: { targets: [native] },
-        ListCapabilities: {rendererType: native.rendererType, capabilities: [{name: "map.2d", supported: true}]},
-        ListServers: {servers: [runningServer, {...runningServer, id:"stopped", name:"Stopped fixture", status:"SERVER_STATUS_STOPPED"}]},
-        ListBindings: {configuredLevelName:"overworld", bindings:[]},
-        GetServer: {server: runningServer},
+        ListCapabilities: {
+          rendererType: native.rendererType,
+          capabilities: [{ name: "map.2d", supported: true }],
+        },
+        ListServers: {
+          servers: [
+            runningServer,
+            {
+              ...runningServer,
+              id: "stopped",
+              name: "Stopped fixture",
+              status: "SERVER_STATUS_STOPPED",
+            },
+          ],
+        },
+        ListBindings: { configuredLevelName: "overworld", bindings: [] },
+        GetServer: { server: runningServer },
       };
       await route.fulfill({ json: responses[method] ?? {} });
     });
     await page.route("**" + embedSession + "**", (route) =>
-      route.fulfill({ contentType: "text/html", body: "<title>BlueMap fixture</title>" })
+      route.fulfill({
+        contentType: "text/html",
+        body: "<title>BlueMap fixture</title>",
+      }),
     );
     await page.route("**" + session + "**", async (route) => {
       if (route.request().url().endsWith("/native/manifest.json")) {
-        await route.fulfill({json: {tileBlocks: 128, dimension: "overworld", spawn: {x: 12, z: -34}, dimensions: ["overworld", "nether"]}});
+        await route.fulfill({
+          json: {
+            tileBlocks: 128,
+            dimension: "overworld",
+            spawn: { x: 12, z: -34 },
+            dimensions: qualifyEnd
+              ? ["overworld", "nether", "end"]
+              : ["overworld", "nether"],
+          },
+        });
         return;
       }
-      const match = route.request().url().match(/\/native\/([a-z0-9_-]+)\/(-?\d+)\/(-?\d+)\.png$/);
+      const match = route
+        .request()
+        .url()
+        .match(/\/native\/([a-z0-9_-]+)\/(-?\d+)\/(-?\d+)\.png$/);
       assert.ok(match, "packaged map requests one scoped tile");
+      const tileX = Number(match[2]);
+      const tileZ = Number(match[3]);
+      assert.ok(
+        Number.isFinite(tileX) && Number.isFinite(tileZ),
+        "tile coordinates must be finite",
+      );
       tileRequests += 1;
+      tileDimensions.add(match[1]);
       if (!savingTile) {
         savingTile = match[0];
         await route.fulfill({ status: 503, headers: { "Retry-After": "1" } });
@@ -183,23 +313,32 @@ async function runPackagedWorldView(browser) {
       }
       if (match[0] === savingTile) savingTileRetried = true;
       await route.fulfill({
-        body: fixtureTile(Number(match[1]), Number(match[2])),
+        body: fixtureTile(tileX, tileZ),
         contentType: "image/png",
-        headers: { "X-CarbonPanel-Rendered-Chunks": "64", "X-CarbonPanel-Tile-Saved-At": "2026-11-12T12:32:00Z" },
+        headers: {
+          "X-CarbonPanel-Rendered-Chunks": "64",
+          "X-CarbonPanel-Tile-Saved-At": "2026-11-12T12:32:00Z",
+        },
       });
     });
-    const key = "w1." + Buffer.from(JSON.stringify([2, native.serverId, worldRef.levelName, "", ""])).toString("base64url");
-    const completedSave = page.waitForResponse((response) =>
-      savingTile && response.url().endsWith(savingTile) && response.status() === 200
+    const key =
+      "w1." +
+      Buffer.from(
+        JSON.stringify([2, native.serverId, worldRef.levelName, "", ""]),
+      ).toString("base64url");
+    const completedSave = page.waitForResponse(
+      (response) =>
+        savingTile &&
+        response.url().endsWith(savingTile) &&
+        response.status() === 200,
     );
-    // Both the /worlds inventory and the server page's map dialog exist at
-    // this head. This packaged pass enters through the dialog's ?map=<world
-    // key> deep link; the /worlds row and card open paths are covered below.
-    // The world-only grant still renders the map while the World tab behind
-    // it stays denied for worlds/read.
-    await page.goto(origin + "servers/" + native.serverId + "?tab=world&map=" + key + "&dimension=nether");
+    const worldUrl = origin + "worlds/" + native.serverId + "/" + key;
+    await page.goto(worldUrl + "?dimension=end&x=245&z=-560");
     await completedSave;
-    assert.ok(savingTileRetried, "a tile interrupted by a save retries under the same map session");
+    assert.ok(
+      savingTileRetried,
+      "a tile interrupted by a save retries under the same map session",
+    );
     await page.getByRole("heading", { name: "World terrain" }).waitFor();
     const surface = page.getByRole("region", { name: "Map surface" });
     const tile = surface.locator("img").first();
@@ -208,98 +347,349 @@ async function runPackagedWorldView(browser) {
     assert.equal(await tile.evaluate((img) => img.naturalWidth), 128);
     assert.equal(await surface.locator("iframe").count(), 0);
     assert.ok(tileRequests > 0);
-    const gate = surface.getByRole("button", { name: "Waypoint: Village gate", exact: true });
+    await page
+      .getByTestId("native-map-coordinates")
+      .getByText("X: 12 · Z: -34")
+      .waitFor();
+    assert.deepEqual([...tileDimensions], ["overworld"]);
+    assert.ok(markerReads.every(({ dimension }) => dimension === "overworld"));
+    const dimensionSelect = page.getByLabel("Map dimension");
+    await dimensionSelect.waitFor();
+    assert.equal(await dimensionSelect.inputValue(), "overworld");
+    await surface
+      .getByText("The End is unavailable for this save. Showing the Overworld.")
+      .waitFor();
+    results.push(
+      "a legacy manifest rejects an End link without using its coordinates or requesting End assets",
+    );
+    const gate = surface.getByRole("button", {
+      name: "Waypoint: Village gate",
+      exact: true,
+    });
     await gate.click();
-    await surface.getByRole("heading", { name: "Village gate", exact: true }).waitFor();
-    await surface.getByRole("status").getByText("X: 18.5 · Z: -29.25", { exact: true }).waitFor();
-    assert.ok(markerReads.some((request) =>
-      request.serverId === native.serverId && request.worldRef?.levelName === worldRef.levelName && request.dimension === "overworld"
-    ));
-    assert.equal(await page.getByRole("button", { name: "Map markers (1)", exact: true }).count(), 1);
-    assert.equal(await page.getByRole("button", { name: "Show player markers", exact: true }).count(), 0);
-    assert.doesNotMatch(await page.locator("body").innerText(), /Private position|Player position|Region boundary|Nether location/);
-    await page.screenshot({path: path.join(evidence, "packaged-world-view-native.png")});
-    // The "Copy map link" action is no longer rendered at this head (removed
-    // with the map dialog refactor and recorded in src/lib/changelog.md), so
-    // main's copy assertion cannot be restored. The dialog's ?map=<world key>
-    // URL still carries the x/z camera query, so the deep link remains the
-    // way to restore a camera position.
-    await page.goto(origin + "servers/" + native.serverId + "?map=" + key + "&x=-128&z=92");
-    await page.getByTestId("native-map-coordinates").getByText("X: -128 · Z: 92").waitFor();
-    await page.locator('[role=application] img').first().waitFor();
+    await surface
+      .getByRole("heading", { name: "Village gate", exact: true })
+      .waitFor();
+    await surface
+      .getByRole("status")
+      .getByText("X: 18.5 · Z: -29.25", { exact: true })
+      .waitFor();
+    assert.ok(
+      markerReads.some(
+        (request) =>
+          request.serverId === native.serverId &&
+          request.worldRef?.levelName === worldRef.levelName &&
+          request.dimension === "overworld",
+      ),
+    );
+    assert.equal(
+      await page
+        .getByRole("button", { name: "Map markers (1)", exact: true })
+        .count(),
+      1,
+    );
+    assert.equal(
+      await page
+        .getByRole("button", { name: "Show player markers", exact: true })
+        .count(),
+      0,
+    );
+    assert.doesNotMatch(
+      await page.locator("body").innerText(),
+      /Private position|Player position|Region boundary|Nether location/,
+    );
+    await page.screenshot({
+      path: path.join(evidence, "packaged-world-view-native.png"),
+    });
+    await surface
+      .getByRole("button", { name: "Copy map link", exact: true })
+      .click();
+    const copy = new URL(await page.evaluate(() => window.__copiedMapLink));
+    assert.equal(copy.origin, new URL(origin).origin);
+    assert.equal(copy.pathname, "/worlds/" + native.serverId + "/" + key);
+    assert.deepEqual(Object.fromEntries(copy.searchParams), {
+      x: "12",
+      z: "-34",
+    });
+    copy.searchParams.set("x", "-128");
+    copy.searchParams.set("z", "92");
+    await page.goto(copy.href);
+    await page
+      .getByTestId("native-map-coordinates")
+      .getByText("X: -128 · Z: 92")
+      .waitFor();
+    await page.locator("[role=application] img").first().waitFor();
     selectedRenderer = blueMap;
     await surface.locator('iframe[src="' + embedSession + '"]').waitFor();
-    assert.equal(await surface.locator('iframe[src="' + session + '"]').count(), 0);
-    selectedRenderer = native;
-    await page.getByTestId("native-map-coordinates").getByText("X: -128 · Z: 92").waitFor();
-    await page.locator('[role=application] img').first().waitFor();
-    assert.equal(await surface.locator("iframe").count(), 0);
-    results.push("status polling reissues sessions when the rendering mode changes in either direction");
-    results.push("the packaged World View dialog renders native tiles and scoped Overworld markers without an iframe or module");
-    // The native viewport's own dimension switch serves the requested
-    // dimension's tiles under the same map session and keeps the camera;
-    // panel-owned markers stay Overworld-scoped.
-    const netherTile = page.waitForResponse(
-      (response) => response.url().includes("/native/nether/") && response.ok()
+    assert.equal(
+      await surface.locator('iframe[src="' + session + '"]').count(),
+      0,
     );
-    await page.getByRole("combobox", { name: "Dimension", exact: true }).selectOption("nether");
+    selectedRenderer = native;
+    await page
+      .getByTestId("native-map-coordinates")
+      .getByText("X: -128 · Z: 92")
+      .waitFor();
+    await page.locator("[role=application] img").first().waitFor();
+    assert.equal(await surface.locator("iframe").count(), 0);
+    results.push(
+      "status polling reissues sessions when the rendering mode changes in either direction",
+    );
+    results.push(
+      "the packaged World View renders native tiles and scoped Overworld markers without an iframe or module",
+    );
+    // The native viewport's own dimension switch serves the requested
+    // dimension's tiles under the same map session and keeps the camera.
+    const netherTile = page.waitForResponse(
+      (response) => response.url().includes("/native/nether/") && response.ok(),
+    );
+    await page
+      .getByRole("combobox", { name: "Map dimension", exact: true })
+      .selectOption("nether");
     await netherTile;
     assert.equal(
       await page.getByTestId("native-map-coordinates").innerText(),
       "X: -128 · Z: 92",
       "the dimension switch preserves the camera",
     );
-    await surface.getByText("Markers are only placed on the Overworld map.").waitFor();
+    await surface
+      .getByRole("button", {
+        name: "Point of interest: Nether location",
+        exact: true,
+      })
+      .waitFor();
     assert.equal(
-      await surface.getByRole("button", { name: "Waypoint: Village gate", exact: true }).count(),
+      await surface
+        .getByRole("button", { name: "Waypoint: Village gate", exact: true })
+        .count(),
       0,
     );
-    results.push("the native dimension switch serves nether tiles in the same session, keeps the camera, and keeps markers Overworld-scoped");
-    // /worlds still exists at this head; keep main's row/card open-path
-    // checks alongside the dialog and dimension-switch checks above.
+    assert.ok(
+      markerReads.some(
+        (request) =>
+          request.serverId === native.serverId &&
+          request.worldRef?.levelName === worldRef.levelName &&
+          request.dimension === "nether",
+      ),
+      "the overlay list refetches for the Nether dimension",
+    );
+    results.push(
+      "the native dimension switch serves nether tiles in the same session, keeps the camera, and scopes markers to the visible dimension",
+    );
+    qualifyEnd = true;
+    await page.setViewportSize({ width: 360, height: 850 });
+    await page.goto(worldUrl);
+    await dimensionSelect.waitFor();
+    assert.equal(await dimensionSelect.inputValue(), "overworld");
+    await dimensionSelect.focus();
+    await dimensionSelect.press("End");
+    const endPin = surface.getByRole("button", {
+      name: "Point of interest: End island",
+      exact: true,
+    });
+    await endPin.waitFor();
+    const endTile = surface.locator("[role=application] img").first();
+    await endTile.evaluate((img) => img.decode());
+    assert.equal(await endTile.evaluate((img) => img.naturalWidth), 128);
+    assert.equal(await dimensionSelect.inputValue(), "end");
+    assert.equal(
+      await dimensionSelect.evaluate(
+        (element) => document.activeElement === element,
+      ),
+      true,
+    );
+    assert.ok(
+      await page.evaluate(
+        () =>
+          document.documentElement.scrollWidth <=
+          document.documentElement.clientWidth,
+      ),
+      "the qualified dimension selector fits the narrow viewport",
+    );
+    assert.equal(await gate.count(), 0);
+    assert.equal(
+      await surface.getByRole("button", { name: "World spawn" }).count(),
+      0,
+    );
+    assert.doesNotMatch(await surface.innerText(), /Private End position/);
+    assert.ok(tileDimensions.has("end"));
+    assert.ok(
+      markerReads.some(
+        (request) =>
+          request.serverId === native.serverId &&
+          request.worldRef?.levelName === worldRef.levelName &&
+          request.dimension === "end",
+      ),
+    );
+    // The zoom pair is one inline group, so narrow layouts never split
+    // Zoom out from Zoom in or push either control past the viewport.
+    const zoomOut = page.getByRole("button", { name: "Zoom out", exact: true });
+    const zoomIn = page.getByRole("button", { name: "Zoom in", exact: true });
+    const mapSpan = page.getByRole("combobox", {
+      name: "Map span",
+      exact: true,
+    });
+    const outBox = await zoomOut.boundingBox();
+    const inBox = await zoomIn.boundingBox();
+    assert.ok(outBox && inBox, "both zoom controls render at 360");
+    assert.ok(
+      Math.abs(outBox.y - inBox.y) < 1,
+      "Zoom out and Zoom in share a row at 360",
+    );
+    assert.ok(
+      Math.abs(outBox.y + outBox.height - (inBox.y + inBox.height)) < 1,
+      "the zoom pair shares one baseline at 360",
+    );
+    assert.ok(
+      inBox.x >= outBox.x + outBox.width - 1,
+      "Zoom out and Zoom in stay adjacent at 360",
+    );
+    assert.ok(
+      outBox.x >= 0 && inBox.x + inBox.width <= 360,
+      "the zoom pair fits the narrow viewport",
+    );
+    await mapSpan.focus();
+    await mapSpan.press("Tab");
+    assert.equal(
+      await zoomOut.evaluate((element) => element === document.activeElement),
+      true,
+      "Tab reaches Zoom out in order",
+    );
+    assert.equal(
+      await zoomOut.evaluate((element) => element.matches(":focus-visible")),
+      true,
+      "Zoom out shows the keyboard focus ring",
+    );
+    await zoomOut.press("Tab");
+    assert.equal(
+      await zoomIn.evaluate((element) => element === document.activeElement),
+      true,
+      "Zoom in follows Zoom out in keyboard order",
+    );
+    await page.evaluate(() => document.activeElement?.blur());
+    await endPin.click();
+    await surface
+      .getByRole("heading", { name: "End island", exact: true })
+      .waitFor();
+    await surface
+      .getByRole("button", { name: "Copy map link", exact: true })
+      .click();
+    const endCopy = new URL(await page.evaluate(() => window.__copiedMapLink));
+    assert.equal(endCopy.pathname, copy.pathname);
+    assert.deepEqual(Object.fromEntries(endCopy.searchParams), {
+      x: "12",
+      z: "-34",
+      dimension: "end",
+    });
+    await page.screenshot({
+      path: path.join(evidence, "packaged-world-view-end-mobile.png"),
+    });
+    endCopy.searchParams.set("x", "140");
+    endCopy.searchParams.set("z", "-150");
+    await page.goto(endCopy.href);
+    await page
+      .getByTestId("native-map-coordinates")
+      .getByText("X: 140 · Z: -150")
+      .waitFor();
+    await dimensionSelect.selectOption("overworld");
+    await page
+      .getByTestId("native-map-coordinates")
+      .getByText("X: 140 · Z: -150")
+      .waitFor();
+    await gate.waitFor();
+    assert.equal(await endPin.count(), 0);
+    // A selector change replaces the current entry and drops the shared link's
+    // coordinates. Back therefore restores the previous End URL at its spawn,
+    // never the Overworld coordinates under an End dimension.
+    await page.goBack();
+    await page
+      .getByTestId("native-map-coordinates")
+      .getByText("X: 0 · Z: 0")
+      .waitFor();
+    assert.equal(await dimensionSelect.inputValue(), "end");
+    // Reopening the same End link after a cleared selection is a new camera
+    // request, not a consumed repeat.
+    await page.goto(endCopy.href);
+    await page
+      .getByTestId("native-map-coordinates")
+      .getByText("X: 140 · Z: -150")
+      .waitFor();
+    results.push(
+      "a qualified manifest switches terrain and scoped markers on mobile, restores End map links, clears stale coordinates, and keeps one focused adjacent zoom pair that fits 360",
+    );
     for (const width of [360, 1440]) {
-      await page.setViewportSize({width, height: 900});
+      await page.setViewportSize({ width, height: 900 });
       await page.goto(origin + "worlds?server=" + native.serverId);
-      const link = page.getByRole("link", {name:/Open map for Fixture native world/});
+      const link = page.getByRole("link", {
+        name: /Open map for Fixture native world/,
+      });
       const row = link.locator("xpath=ancestor::*[self::tr or self::li][1]");
       const bounds = await row.boundingBox();
       assert.ok(bounds);
-      await page.mouse.click(bounds.x + bounds.width - 8, bounds.y + bounds.height / 2);
-      await page.waitForURL(url => url.pathname.startsWith("/worlds/" + native.serverId + "/"));
+      const expectedWorldPath = "/worlds/" + native.serverId + "/" + key;
+      await page.mouse.click(
+        bounds.x + bounds.width - 8,
+        bounds.y + bounds.height / 2,
+      );
+      await page.waitForURL((url) => url.pathname === expectedWorldPath);
       await page.goBack();
       await link.focus();
       await link.press("Enter");
-      await page.waitForURL(url => url.pathname.startsWith("/worlds/" + native.serverId + "/"));
+      await page.waitForURL((url) => url.pathname === expectedWorldPath);
     }
-    results.push("both desktop rows and mobile cards open through their far edge and keyboard link");
+    results.push(
+      "both desktop rows and mobile cards open through their far edge and keyboard link",
+    );
     libraryReader = true;
     await page.goto(origin + "library");
-    const running = page.getByRole("region", {name:"Running server worlds"});
-    await running.getByText("overworld", {exact:true}).waitFor();
-    await running.getByText("Server-local", {exact:true}).waitFor();
-    await running.getByRole("link", {name:native.name, exact:true}).waitFor();
+    const running = page.getByRole("region", { name: "Running server worlds" });
+    await running.getByText("overworld", { exact: true }).waitFor();
+    await running.getByText("Server-local", { exact: true }).waitFor();
+    await running
+      .getByRole("link", { name: native.name, exact: true })
+      .waitFor();
     assert.doesNotMatch(await running.innerText(), /Stopped fixture/);
-    await page.getByRole("heading", {name:"No saved library revisions yet"}).waitFor();
-    assert.equal(await page.getByRole("link", {name:"Import world"}).count(), 0);
-    await page.getByRole("combobox", {name:"Edition"}).selectOption("bedrock");
+    await page
+      .getByRole("heading", { name: "No saved library revisions yet" })
+      .waitFor();
+    assert.equal(
+      await page.getByRole("link", { name: "Import world" }).count(),
+      0,
+    );
+    await page
+      .getByRole("combobox", { name: "Edition" })
+      .selectOption("bedrock");
     await running.getByText("No running worlds match these filters.").waitFor();
-    await page.getByRole("button", {name:"Reset filters"}).click();
-    await running.getByText("overworld", {exact:true}).waitFor();
-    await page.screenshot({path: path.join(evidence, "packaged-library-running-world.png")});
-    results.push("running worlds appear alongside an empty revision library, honor filters and hide creation from readers");
-    const refreshServers = running.getByRole("button", {name:"Refresh"});
+    await page.getByRole("button", { name: "Reset filters" }).click();
+    await running.getByText("overworld", { exact: true }).waitFor();
+    await page.screenshot({
+      path: path.join(evidence, "packaged-library-running-world.png"),
+    });
+    results.push(
+      "running worlds appear alongside an empty revision library, honor filters and hide creation from readers",
+    );
+    const refreshServers = running.getByRole("button", { name: "Refresh" });
     serverListFailure = "unavailable";
     await refreshServers.click();
-    await running.getByText("Could not refresh the running server list.").waitFor();
-    await running.getByText("overworld", {exact:true}).waitFor();
+    await running
+      .getByText("Could not refresh the running server list.")
+      .waitFor();
+    await running.getByText("overworld", { exact: true }).waitFor();
     serverListFailure = "permission_denied";
     await refreshServers.click();
-    await running.getByText("Running server inventory access was denied.").waitFor();
-    assert.equal(await running.getByRole("link", {name:native.name}).count(), 0);
+    await running
+      .getByText("Running server inventory access was denied.")
+      .waitFor();
+    assert.equal(
+      await running.getByRole("link", { name: native.name }).count(),
+      0,
+    );
     serverListFailure = undefined;
     await refreshServers.click();
-    await running.getByText("overworld", {exact:true}).waitFor();
-    results.push("the library keeps cached worlds on transient failure, hides denied inventory, and recovers after reauthorization");
+    await running.getByText("overworld", { exact: true }).waitFor();
+    results.push(
+      "the library keeps cached worlds on transient failure, hides denied inventory, and recovers after reauthorization",
+    );
   } finally {
     await context?.close();
     child.kill();
@@ -409,7 +799,8 @@ try {
           headers: {
             "X-CarbonPanel-Rendered-Chunks":
               scenario === "partial" ? "31" : "64",
-            "X-CarbonPanel-Provisional-Chunks": scenario === "partial" ? "12" : "0",
+            "X-CarbonPanel-Provisional-Chunks":
+              scenario === "partial" ? "12" : "0",
             "X-CarbonPanel-Tile-Saved-At": "2026-11-12T12:32:00Z",
           },
           body: savedTile(x, z),
@@ -424,8 +815,10 @@ try {
   }
 
   const saved = "All visible chunks have terrain.";
-  const partial = "Blank areas have no readable terrain yet. The map checks for new saves automatically.";
-  const empty = "Explore this area in Minecraft. The map checks for new saves automatically.";
+  const partial =
+    "Blank areas have no readable terrain yet. The map checks for new saves automatically.";
+  const empty =
+    "Explore this area in Minecraft. The map checks for new saves automatically.";
   const fromMap = (page) =>
     page.getByRole("application", { name: "Survival map" });
   const coordinates = (page) => page.getByTestId("native-map-coordinates");
@@ -459,21 +852,33 @@ try {
           "at most two tile fetches",
         );
         const map = fromMap(page);
-        const saveTime = page.locator("p").filter({hasText: "Latest chunk save in this view"}).locator("time");
-        assert.equal(await saveTime.getAttribute("datetime"), "2026-11-12T12:32:00Z");
-        await text(page, "Faded terrain shows saved heights from chunks still generating.").waitFor();
+        const saveTime = page
+          .locator("p")
+          .filter({ hasText: "Latest chunk save in this view" })
+          .locator("time");
+        assert.equal(
+          await saveTime.getAttribute("datetime"),
+          "2026-11-12T12:32:00Z",
+        );
+        await text(
+          page,
+          "Faded terrain shows saved heights from chunks still generating.",
+        ).waitFor();
         const span = page.getByRole("combobox", { name: "Map span" });
         await span.selectOption("1024");
         await text(page, partial).waitFor();
-        assert.ok(await map.locator(".tile").count() > 8);
-        assert.ok(await map.locator(".tile").count() <= 81);
+        assert.ok((await map.locator(".tile").count()) > 8);
+        assert.ok((await map.locator(".tile").count()) <= 81);
         await span.selectOption("auto");
         assert.equal(
           await map.evaluate((element) => getComputedStyle(element).position),
           "relative",
         );
         assert.equal(
-          await map.locator(".tile").first().evaluate((element) => getComputedStyle(element).position),
+          await map
+            .locator(".tile")
+            .first()
+            .evaluate((element) => getComputedStyle(element).position),
           "absolute",
           "compiled design-system utilities must position terrain tiles",
         );
@@ -683,13 +1088,28 @@ try {
     await distantTile;
     await text(travelPage, empty).waitFor();
     assert.equal(await fromMap(travelPage).locator("img").count(), 0);
-    await travelPage.getByRole("link", { name: /pregenerate this area from the server console/ }).waitFor();
-    await travelPage.screenshot({ path: path.join(evidence, "distant-blank-360.png"), animations: "disabled" });
+    await travelPage
+      .getByRole("link", {
+        name: /pregenerate this area from the server console/,
+      })
+      .waitFor();
+    await travelPage.screenshot({
+      path: path.join(evidence, "distant-blank-360.png"),
+      animations: "disabled",
+    });
     scenario = "saved";
     await travelPage.clock.fastForward(31_000);
-    await fromMap(travelPage).locator("img").first().waitFor({ timeout: 5_000 });
-    assert.equal(await coordinates(travelPage).innerText(), "X: 24800 · Z: -18600");
-    results.push("a distant empty viewport rechecks saved terrain without resetting the camera");
+    await fromMap(travelPage)
+      .locator("img")
+      .first()
+      .waitFor({ timeout: 5_000 });
+    assert.equal(
+      await coordinates(travelPage).innerText(),
+      "X: 24800 · Z: -18600",
+    );
+    results.push(
+      "a distant empty viewport rechecks saved terrain without resetting the camera",
+    );
     await travelPage.close();
 
     const page = await context.newPage();

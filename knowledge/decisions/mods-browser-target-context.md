@@ -8,6 +8,7 @@ code_refs:
   - web/carbon-panel/src/lib/mods/mods-browser-store.svelte.ts
   - web/carbon-panel/src/lib/components/mod-browser-dialog.svelte
   - web/carbon-panel/src/lib/mods/mods-browser-store.test.ts
+  - internal/rpc/handlers/mod_search.go
   - scripts/review/wizard-datapack-upload-check.mjs
 sources:
   - title: Mods UI unification plan
@@ -17,14 +18,24 @@ sources:
 # Choice
 
 - The dialog's opening catalog request uses the target's loader, Minecraft
-  version and `side`. A create-server wizard target therefore sends
-  `side=server` on the first request even though its `serverId` is empty; the
-  backend only defaults the side when a saved server ID exists.
-- Plugin loaders (the Bukkit/Paper family served by Hangar) omit the side
-  filter and the default `side:` chip, because that provider has no
-  client/server sides. Other mod loaders keep the server-compatible default.
+  version and compatible-side context. For a saved server, `internal/rpc/handlers/mod_search.go`
+  defaults an empty `side` to `server`, so plugin browsing still filters
+  unsupported results even though the plugin-loader dialog sends no side field.
+- Only plugin-loader targets omit the wire `side` filter and the default
+  `side:` chip. Plugin loaders (the Bukkit/Paper family served by Hangar) have
+  no client/server sides; every other loader keeps the server-compatible
+  default, including an empty-serverId wizard target. `defaultSide()` in
+  `mod-browser-dialog.svelte:193-195` keys the choice on
+  `isPluginLoader(gameLoader)`, and `:507-512` passes it through `setTarget`;
+  the store forwards `filters?.side ?? target.side` at
+  `mods-browser-store.svelte.ts:179`. `mods-browser-store.test.ts:567-588`
+  pins the wizard request to `side: 'server'` for a non-plugin loader.
 - An explicit manual search always overrides the target default, including
   removing a filter.
+- Reopening the dialog, and a target sync that keeps it open, run that same
+  filter-aware search instead of re-running the target defaults, so a custom
+  `loader:`/`version:`/`side:` chip survives close/reopen. A target identity
+  change still rebuilds the default chips before searching.
 - The shared store owns this context; hosts pass it through `setTarget` rather
   than duplicating wizard-specific search code.
 
@@ -38,6 +49,8 @@ or filtered searches keep their own request context.
 # Verification
 
 `mods-browser-store.test.ts` covers the first wizard request, a side-less
-provider and an explicit manual override. The checked-in Create Server browser
-harness asserts the opening `searchMods` payload and the queued release/version
-state without weakening its selectors.
+provider and an explicit manual override. `mod-browser-dialog.dom.test.ts`
+mounts the dialog, adds a custom loader chip, closes and reopens it, and
+asserts the search port received that loader. The checked-in Create Server
+browser harness asserts the opening `searchMods` payload and the queued
+release/version state without weakening its selectors.

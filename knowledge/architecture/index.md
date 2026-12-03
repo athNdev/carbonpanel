@@ -5,6 +5,7 @@
 ## Concepts
 
 - [Admin action audits](admin-action-audits.md) — Which administrative mutations write bounded activity rows, and where the source-backed coverage inventory lives.
+- [Files tab listing fence](files-listing-fence.md) — The Files tab fences ListFiles by request and selection so a discarded failure cannot toast or clear the active view.
 - [Host-native private daemon mode](host-native-runtime.md) — Mode-specific Linux runtime that owns a private Docker socket, roots and network; it consumes the shared node-control contract and never falls back to a host engine.
 - [Host-native private daemon mode — Rule](host-native-runtime-rule.md) — internal/noderuntime/native is the HOST-NATIVE LINUX PRIVATE DAEMON mode for
 - [Host-native private daemon mode — Rule (part 2)](host-native-runtime-rule-2.md) — issue-certificate-first atomic consume, controller-derived TLS topology
@@ -16,6 +17,7 @@
 - [Map viewing â€” Invariants (part 2)](world-viewing-invariants-2.md) — (no host allocation/publication), read-only /app/world bind of the canonical
 - [Map viewing â€” Read next](world-viewing-read-next.md) — Fail-closed authorization
 - [Map viewing — Rule](world-viewing-rule.md) — WorldViewService observes worlds; it does not own them. A WorldRef
+- [Map viewing — Rule (part 2)](world-viewing-rule-2.md) — Managed BlueMap install and private discovery share one node eligibility
 - [MCP tool gateway](mcp-server.md) — A stdio gateway exposes bounded, fail-closed operator workflows through generated Connect clients and a shared coverage drift gate.
 - [MCP tool gateway — Read next](mcp-server-read-next.md) — Fail-closed authorization
 - [MCP tool gateway — Rule](mcp-server-rule.md) — cmd/carbonpanel-mcp speaks MCP over stdio. It calls the controller only

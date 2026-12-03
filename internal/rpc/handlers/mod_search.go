@@ -30,6 +30,7 @@ import (
 	"github.com/athNdev/carbon-panel/internal/rbac"
 	"github.com/athNdev/carbon-panel/internal/storageworker"
 	"github.com/athNdev/carbon-panel/pkg/logger"
+	"github.com/athNdev/carbon-panel/pkg/utils"
 )
 
 type SearchModResult struct {
@@ -164,6 +165,74 @@ type ModOnlineOptions struct {
 	HTTPClient                                        *http.Client
 	ModrinthBaseURL, CurseForgeBaseURL, HangarBaseURL string
 	StorageResolver                                   *nodestorage.Resolver
+	// ProviderEgressProxyURL is the explicit operator opt-in for routing this
+	// manager's provider traffic (Modrinth, Hangar, CurseForge browse and
+	// plugin/mod downloads) through an HTTP(S) proxy. Empty preserves the
+	// historical provider client exactly, including its HTTP_PROXY and
+	// HTTPS_PROXY environment behaviour. An injected HTTPClient always wins
+	// over both the default and the proxy.
+	ProviderEgressProxyURL string
+}
+
+// providerHTTPTimeout is the browse and install timeout the manager has always
+// used for provider requests.
+const providerHTTPTimeout = 20 * time.Second
+
+// providerBaseClient is the historical direct provider client used when no
+// proxy opt-in is configured. It deliberately leaves Transport nil so it keeps
+// using http.DefaultTransport, and therefore the pre-existing timeout and
+// HTTP_PROXY/HTTPS_PROXY environment behaviour, for deployments that already
+// rely on an environment proxy. The explicit opt-in below is the only path that
+// routes provider traffic through the destination-validating proxy client.
+func providerBaseClient(timeout time.Duration) *http.Client {
+	return &http.Client{Timeout: timeout}
+}
+
+// providerEgressPolicyFor builds the fixed provider allowlist used by the
+// opt-in proxy client. Known public provider API/download hosts cover the
+// defaults, and every configured provider origin is appended so an alternate or
+// self-hosted endpoint keeps working. Private dials are permitted only when a
+// configured origin is itself private, mirroring minecraft.DownloadAllowsPrivate.
+func providerEgressPolicyFor(origins ...string) utils.EgressPolicy {
+	hosts := minecraft.ProviderDownloadHosts("")
+	seen := make(map[string]struct{}, len(hosts))
+	for _, host := range hosts {
+		seen[host] = struct{}{}
+	}
+	allowPrivate := false
+	for _, origin := range origins {
+		origin = strings.TrimSpace(origin)
+		if origin == "" {
+			continue
+		}
+		if minecraft.DownloadAllowsPrivate(origin) {
+			allowPrivate = true
+		}
+		for _, host := range minecraft.ProviderDownloadHosts(origin) {
+			if _, ok := seen[host]; ok {
+				continue
+			}
+			seen[host] = struct{}{}
+			hosts = append(hosts, host)
+		}
+	}
+	return utils.ProviderEgressPolicy(allowPrivate, hosts...)
+}
+
+// newProviderEgressClient builds the explicit-proxy variant of the provider
+// client. Every destination still passes the provider EgressPolicy before the
+// proxy endpoint is returned to the transport.
+func newProviderEgressClient(timeout time.Duration, proxyURL string, origins ...string) (*http.Client, error) {
+	return utils.NewSafeHTTPClientForEgressViaProxy(timeout, providerEgressPolicyFor(origins...), proxyURL)
+}
+
+// providerEgressErrorTransport fails every request with the construction error.
+// When an operator opted into a proxy that cannot be built, provider traffic
+// fails closed instead of silently reverting to direct egress.
+type providerEgressErrorTransport struct{ err error }
+
+func (t providerEgressErrorTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	return nil, t.err
 }
 
 func NewModOnlineManager(store *storage.Store, log *logger.Logger, authManager *auth.Manager, enforcer *rbac.Enforcer, options ...ModOnlineOptions) *ModOnlineManager {
@@ -173,7 +242,22 @@ func NewModOnlineManager(store *storage.Store, log *logger.Logger, authManager *
 	}
 	client := option.HTTPClient
 	if client == nil {
-		client = &http.Client{Timeout: 20 * time.Second}
+		client = providerBaseClient(providerHTTPTimeout)
+		if proxyURL := strings.TrimSpace(option.ProviderEgressProxyURL); proxyURL != "" {
+			proxyClient, err := newProviderEgressClient(providerHTTPTimeout, proxyURL,
+				option.ModrinthBaseURL, option.CurseForgeBaseURL, option.HangarBaseURL)
+			if err != nil {
+				// The error never contains the raw proxy URL, which may carry
+				// credentials. Refuse provider requests rather than bypass the
+				// operator's explicit proxy with direct egress.
+				if log != nil {
+					log.Error("provider egress proxy is unusable; provider requests fail closed: %v", err)
+				}
+				client = &http.Client{Timeout: providerHTTPTimeout, Transport: providerEgressErrorTransport{err: err}}
+			} else {
+				client = proxyClient
+			}
+		}
 	}
 	return &ModOnlineManager{
 		store:             store,
@@ -281,6 +365,21 @@ func pluginLoader(loader string) bool {
 	return minecraft.GetModLoaderInfo(storage.ModLoader(loader)).ModsDirectory == "plugins"
 }
 
+// modrinthPluginLoader maps a normalized plugin-loader name to the Modrinth
+// loader facet used for plugin search. Modrinth lists plugin projects under
+// their Bukkit/Paper loader, so Paper-API-compatible server software such as
+// Pufferfish, Glowstone, Purpur, Spigot and Bukkit must ask for the same
+// "paper" facet as Paper; a server-software-specific facet (for example
+// "pufferfish") matches no projects and would hide plugins the hardcoded-paper
+// baseline returned. Folia is a first-class Modrinth loader, so it keeps its
+// own facet.
+func modrinthPluginLoader(loader string) string {
+	if strings.EqualFold(strings.TrimSpace(loader), "folia") {
+		return "folia"
+	}
+	return "paper"
+}
+
 func (m *ModOnlineManager) handleSearch(w http.ResponseWriter, r *http.Request, server *storage.Server) {
 	results, err := m.Search(r.Context(), server, ModSearchParams{
 		Query:     r.URL.Query().Get("query"),
@@ -359,8 +458,8 @@ func (m *ModOnlineManager) Search(ctx context.Context, server *storage.Server, p
 			}
 			return r.Slug
 		},
-			m.searchHangar(ctx, ua, p.Query, mcVersion, installedMods),
-			m.searchModrinthType(ctx, token, ua, "plugin", p.Query, "paper", mcVersion, installedMods),
+			m.searchHangar(ctx, ua, p.Query, loader, mcVersion, installedMods),
+			m.searchModrinthType(ctx, token, ua, "plugin", p.Query, modrinthPluginLoader(loader), mcVersion, installedMods),
 		)
 	} else {
 		// Modrinth
@@ -396,9 +495,10 @@ func (m *ModOnlineManager) searchModrinth(ctx context.Context, token, ua, query,
 	return m.searchModrinthType(ctx, token, ua, "mod", query, loader, mcVersion, installed)
 }
 
-// searchModrinthType narrows Modrinth to a project type. The plugin path uses
-// "plugin" (with the paper facet) so Paper-family servers do not wade through
-// fabric/forge mods; the default mod path is unchanged.
+// searchModrinthType narrows Modrinth to a project type. The plugin path passes
+// project type "plugin" with a Paper-family loader facet normalized by
+// modrinthPluginLoader, so Paper-family servers do not wade through
+// fabric/forge mods; the default mod path passes the mod loader unchanged.
 func (m *ModOnlineManager) searchModrinthType(ctx context.Context, token, ua, projectType, query, loader, mcVersion string, installed map[string]bool) []SearchModResult {
 	if loader == "vanilla" {
 		loader = ""
@@ -429,11 +529,11 @@ func (m *ModOnlineManager) searchModrinthType(ctx context.Context, token, ua, pr
 	return results
 }
 
-// searchHangar queries the plugin indexers for the Paper-family loader.
-// Failures degrade to an empty page so one provider error never blanks the
-// whole search, matching the Modrinth/CurseForge behavior.
-func (m *ModOnlineManager) searchHangar(ctx context.Context, ua, query, mcVersion string, installed map[string]bool) []SearchModResult {
-	pluginResults, err := m.hangarIndexer(ua).SearchPlugins(ctx, query, mcVersion, 25)
+// searchHangar queries the Hangar plugin indexer for the requested plugin
+// platform. Failures degrade to an empty page so one provider error never
+// blanks the whole search, matching the Modrinth/CurseForge behavior.
+func (m *ModOnlineManager) searchHangar(ctx context.Context, ua, query, platform, mcVersion string, installed map[string]bool) []SearchModResult {
+	pluginResults, err := m.hangarIndexer(ua).SearchPlugins(ctx, query, mcVersion, platform, 25)
 	if err != nil {
 		m.log.Warn("hangar plugin search failed: %v", err)
 		return []SearchModResult{}
@@ -456,16 +556,12 @@ func (m *ModOnlineManager) searchHangar(ctx context.Context, ua, query, mcVersio
 	return results
 }
 
-// hangarIndexer builds the Hangar plugin indexer. An explicit base URL
-// (self-hosted proxies, tests) wins over the registry factory.
+// hangarIndexer builds the Hangar plugin indexer on the manager's provider
+// client so the opt-in egress proxy, redirect policy, configured User-Agent
+// and transport cover both the default and custom-base Hangar paths. An
+// explicit base URL (self-hosted proxies, tests) still wins.
 func (m *ModOnlineManager) hangarIndexer(ua string) indexers.PluginIndexer {
-	if m.hangarBaseURL != "" {
-		return hangar.NewClientWithOptions(nil, hangar.Options{BaseURL: m.hangarBaseURL, UserAgent: ua, HTTPClient: m.httpClient})
-	}
-	if idx, err := indexers.NewPluginIndexer("hangar", "", nil); err == nil {
-		return idx
-	}
-	return hangar.NewClient(nil)
+	return hangar.NewClientWithOptions(nil, hangar.Options{BaseURL: m.hangarBaseURL, UserAgent: ua, HTTPClient: m.httpClient})
 }
 
 // jarNameMatchesSlug reports whether any installed jar name contains the
@@ -589,13 +685,13 @@ func (m *ModOnlineManager) Versions(ctx context.Context, server *storage.Server,
 	if explicitProvider {
 		switch platform {
 		case "hangar":
-			return m.hangarVersions(ctx, ua, slug, mcVersion)
+			return m.hangarVersions(ctx, ua, slug, loader, mcVersion)
 		case "modrinth":
 			return m.modrinthVersions(ctx, token, ua, slug, loader, mcVersion)
 		}
 	}
 	if pluginLoader(loader) {
-		versions, browseErr := m.hangarVersions(ctx, ua, slug, mcVersion)
+		versions, browseErr := m.hangarVersions(ctx, ua, slug, loader, mcVersion)
 		if browseErr == nil && len(versions) > 0 {
 			return versions, nil
 		}
@@ -680,8 +776,8 @@ func (m *ModOnlineManager) modrinthVersions(ctx context.Context, token, ua, slug
 // hangarVersions resolves a plugin's versions through the Hangar plugin index
 // and maps them onto the browse version items. An empty author is fine: the
 // client resolves the project namespace from the slug.
-func (m *ModOnlineManager) hangarVersions(ctx context.Context, ua, slug, mcVersion string) ([]ModVersionItem, *ModBrowseError) {
-	pluginVersions, err := m.hangarIndexer(ua).PluginVersions(ctx, "", slug, mcVersion)
+func (m *ModOnlineManager) hangarVersions(ctx context.Context, ua, slug, platform, mcVersion string) ([]ModVersionItem, *ModBrowseError) {
+	pluginVersions, err := m.hangarIndexer(ua).PluginVersions(ctx, "", slug, mcVersion, platform)
 	if err != nil {
 		var providerErr *indexers.IndexerError
 		if errors.As(err, &providerErr) && providerErr.StatusCode != 0 {
