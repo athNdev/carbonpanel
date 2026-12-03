@@ -124,6 +124,12 @@ async function runPackagedWorldView(browser) {
     const tileDimensions = new Set();
     let libraryReader = false;
     let serverListFailure;
+    // Disposable library-binding transport controls: the packaged route is
+    // driven through a deliberately held read and a refused read rather than
+    // a real WorldService.
+    let bindingMode = "bound";
+    let bindingArrived;
+    let bindingGate;
     const runningServer = {
       id: native.serverId,
       name: native.name,
@@ -225,6 +231,27 @@ async function runPackagedWorldView(browser) {
         await route.fulfill({ json: { overlays } });
         return;
       }
+      if (method === "ListBindings") {
+        const mode = bindingMode;
+        if (mode === "hold") {
+          bindingArrived?.();
+          await bindingGate;
+        }
+        if (mode === "refuse") {
+          await route.fulfill({
+            status: 403,
+            json: {
+              code: "permission_denied",
+              message: "fixture library binding refusal",
+            },
+          });
+          return;
+        }
+        await route.fulfill({
+          json: { configuredLevelName: "overworld", bindings: [] },
+        });
+        return;
+      }
       const responses = {
         GetAuthStatus: {
           localAuthEnabled: false,
@@ -282,7 +309,6 @@ async function runPackagedWorldView(browser) {
             },
           ],
         },
-        ListBindings: { configuredLevelName: "overworld", bindings: [] },
         GetServer: { server: runningServer },
       };
       await route.fulfill({ json: responses[method] ?? {} });
@@ -655,6 +681,16 @@ async function runPackagedWorldView(browser) {
       "both desktop rows and mobile cards open through their far edge and keyboard link",
     );
     libraryReader = true;
+    // Hold the first binding read so the in-flight row can be observed before
+    // the disposable transport answers.
+    let releaseBindingRead;
+    const bindingReadStarted = new Promise((resolve) => {
+      bindingArrived = resolve;
+    });
+    bindingGate = new Promise((resolve) => {
+      releaseBindingRead = resolve;
+    });
+    bindingMode = "hold";
     // Stale camera and layer parameters must not survive a closed world map.
     await page.goto(
       origin + "library?dimension=overworld&x=5&z=6&layer=poi",
@@ -662,11 +698,32 @@ async function runPackagedWorldView(browser) {
     const running = page.getByRole("complementary", {
       name: "Running server worlds",
     });
-    await running.getByText("overworld", { exact: true }).waitFor();
-    await running.getByText("Server-local", { exact: true }).waitFor();
     await running
       .getByRole("link", { name: native.name, exact: true })
       .waitFor();
+    await Promise.race([
+      bindingReadStarted,
+      setTimeout(5_000).then(() => {
+        throw new Error("a library binding read did not start");
+      }),
+    ]);
+    const pendingMap = running.getByTestId("running-world-map-pending");
+    await pendingMap.waitFor();
+    assert.equal(
+      (await pendingMap.innerText()).trim(),
+      "Loading map...",
+      "an in-flight binding read must show the pending map copy",
+    );
+    await running.getByText("Reading", { exact: true }).waitFor();
+    assert.equal(
+      await running.getByRole("button", { name: /^View map for / }).count(),
+      0,
+      "no map action may appear before the binding read resolves",
+    );
+    bindingMode = "bound";
+    releaseBindingRead();
+    await running.getByText("overworld", { exact: true }).waitFor();
+    await running.getByText("Server-local", { exact: true }).waitFor();
     assert.doesNotMatch(await running.innerText(), /Stopped fixture/);
     await page
       .getByRole("link", { name: "Fixture saved world", exact: true })
@@ -745,6 +802,27 @@ async function runPackagedWorldView(browser) {
     await running.getByText("overworld", { exact: true }).waitFor();
     results.push(
       "the library keeps cached worlds on transient failure, hides denied inventory, and recovers after reauthorization",
+    );
+    bindingMode = "refuse";
+    await refreshServers.click();
+    await running.getByText("Unavailable", { exact: true }).waitFor();
+    await running.getByText("Map unavailable", { exact: true }).waitFor();
+    assert.equal(
+      await running.getByRole("button", { name: /^View map for / }).count(),
+      0,
+      "a refused binding read must not offer a map action",
+    );
+    bindingMode = "bound";
+    await refreshServers.click();
+    await running.getByText("Server-local", { exact: true }).waitFor();
+    await running
+      .getByRole("button", {
+        name: "View map for Fixture native world, overworld",
+        exact: true,
+      })
+      .waitFor();
+    results.push(
+      "a held library binding read exposes Loading map..., a refused read exposes Unavailable/Map unavailable, and a later read restores the map action",
     );
   } finally {
     await context?.close();

@@ -594,7 +594,8 @@ async function seedPackagedRoutes(page, state, authMode) {
 				]
 			});
 		}
-		if (method === 'ListWorldEntries') return reply({ entries: WORLD_ENTRIES });
+		if (method === 'ListWorldEntries')
+			return reply({ entries: state.worldEntries === 'empty' ? [] : WORLD_ENTRIES });
 		if (method === 'ListBindings')
 			return reply({
 				configuredLevelName: 'seed-world',
@@ -1597,6 +1598,36 @@ async function runPackagedRouteJourney(browser, base, theme = 'light') {
 		}
 
 		await page.setViewportSize({ width: 1440, height: 900 });
+		await check(`route /library ${theme}: empty saved revisions state is exposed without a stale table`, async () => {
+			state.worldEntries = 'empty';
+			try {
+				await page.goto(root + '/library', { waitUntil: 'domcontentloaded' });
+				await page.getByRole('heading', { name: 'No saved library revisions yet' }).waitFor();
+				await page
+					.getByText('Import a world or create a revision from a configuration.', {
+						exact: true
+					})
+					.waitFor();
+				assert.equal(
+					await page.getByRole('table').count(),
+					0,
+					'the empty state must not leave a stale revisions table'
+				);
+				assert.equal(
+					await page.getByRole('link', { name: 'Seeded Overworld', exact: true }).count(),
+					0,
+					'the empty state must not render a stale revision row'
+				);
+				assert.equal(
+					await page.getByRole('textbox', { name: 'Search saved revisions' }).count(),
+					0,
+					'the empty state must not render stale revision filters'
+				);
+				return { empty: true };
+			} finally {
+				state.worldEntries = undefined;
+			}
+		});
 		await check(`route /servers ${theme}: empty state is exposed`, async () => {
 			state.servers = 'empty';
 			await page.goto(root + '/servers', { waitUntil: 'domcontentloaded' });
