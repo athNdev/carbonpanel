@@ -247,7 +247,7 @@
 						target="_blank"
 						rel="noopener noreferrer"
 					>
-						Provider page <ExternalLink class="ml-1.5 size-3.5" aria-hidden="true" />
+						Provider page <ExternalLink class="size-3.5" aria-hidden="true" />
 					</CarbonButton>
 				{/if}
 				<CarbonButton kind="primary" size="sm" onclick={() => pack && onUse(pack)}>

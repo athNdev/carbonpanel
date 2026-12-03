@@ -137,6 +137,15 @@ type ModSearchParams struct {
 	Query, Platform, Loader, MCVersion, Side string
 }
 
+// ModSearchOutcome is a browse page plus any provider failures that made it
+// partial. An empty Warnings slice is the normal result: every provider that
+// was asked answered. A non-empty slice means the page is incomplete coverage
+// and must not be presented as "no matching mods".
+type ModSearchOutcome struct {
+	Results  []SearchModResult
+	Warnings []string
+}
+
 // ModVersionParams are the raw version-lookup filters.
 type ModVersionParams struct {
 	Platform, Loader, MCVersion string
@@ -178,14 +187,15 @@ type ModOnlineOptions struct {
 // used for provider requests.
 const providerHTTPTimeout = 20 * time.Second
 
-// providerBaseClient is the historical direct provider client used when no
-// proxy opt-in is configured. It deliberately leaves Transport nil so it keeps
-// using http.DefaultTransport, and therefore the pre-existing timeout and
-// HTTP_PROXY/HTTPS_PROXY environment behaviour, for deployments that already
-// rely on an environment proxy. The explicit opt-in below is the only path that
-// routes provider traffic through the destination-validating proxy client.
+// providerBaseClient is the direct provider client used when no proxy opt-in
+// is configured. It keeps the historical request timeout and the
+// HTTP_PROXY/HTTPS_PROXY environment behaviour, but it resolves provider hosts
+// itself and tries every address (IPv4 first) so a resolved but unreachable
+// IPv6 address cannot prevent a working IPv4 connection. The explicit opt-in
+// below remains the only path that routes provider traffic through the
+// destination-validating proxy client.
 func providerBaseClient(timeout time.Duration) *http.Client {
-	return &http.Client{Timeout: timeout}
+	return &http.Client{Timeout: timeout, Transport: utils.NewFamilyFallbackTransport()}
 }
 
 // providerEgressPolicyFor builds the fixed provider allowlist used by the
@@ -381,7 +391,7 @@ func modrinthPluginLoader(loader string) string {
 }
 
 func (m *ModOnlineManager) handleSearch(w http.ResponseWriter, r *http.Request, server *storage.Server) {
-	results, err := m.Search(r.Context(), server, ModSearchParams{
+	outcome, err := m.Search(r.Context(), server, ModSearchParams{
 		Query:     r.URL.Query().Get("query"),
 		Platform:  r.URL.Query().Get("platform"),
 		Loader:    r.URL.Query().Get("loader"),
@@ -392,16 +402,24 @@ func (m *ModOnlineManager) handleSearch(w http.ResponseWriter, r *http.Request, 
 		writeModBrowseError(w, err)
 		return
 	}
+	warnings := outcome.Warnings
+	if warnings == nil {
+		warnings = []string{}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"results": results,
-		"count":   len(results),
+		"results":  outcome.Results,
+		"count":    len(outcome.Results),
+		"warnings": warnings,
 	})
 }
 
 // Search is the shared mod browse operation. Both the legacy JSON adapter and
 // the generated ModBrowseService call it; provider selection, credential
 // resolution and side filtering live here so the two transports cannot drift.
-func (m *ModOnlineManager) Search(ctx context.Context, server *storage.Server, p ModSearchParams) ([]SearchModResult, error) {
+// A provider outage is never collapsed into an empty successful page: partial
+// coverage returns results plus warnings, and a total outage returns a
+// redacted unavailable error.
+func (m *ModOnlineManager) Search(ctx context.Context, server *storage.Server, p ModSearchParams) (ModSearchOutcome, error) {
 	platform := strings.ToLower(p.Platform)
 	if platform == "" {
 		platform = "modrinth"
@@ -424,7 +442,7 @@ func (m *ModOnlineManager) Search(ctx context.Context, server *storage.Server, p
 
 	globalSettings, _, _ := m.store.GetGlobalSettings(ctx)
 
-	var results []SearchModResult
+	var outcome ModSearchOutcome
 
 	if platform == "curseforge" {
 		apiKey := ""
@@ -436,7 +454,13 @@ func (m *ModOnlineManager) Search(ctx context.Context, server *storage.Server, p
 		if apiKey == "" && globalSettings != nil && globalSettings.CFAPIKey != nil {
 			apiKey = *globalSettings.CFAPIKey
 		}
-		results = m.searchCurseForge(ctx, apiKey, p.Query, loader, mcVersion, installedMods)
+		results, err := m.searchCurseForge(ctx, apiKey, p.Query, loader, mcVersion, installedMods)
+		if err != nil {
+			return ModSearchOutcome{}, modProviderUnavailable([]string{
+				indexers.ProviderFailureSummary("curseforge", err),
+			})
+		}
+		outcome.Results = results
 	} else if pluginLoader(loader) {
 		// Plugin-capable loaders browse plugin sources: Hangar (the native
 		// Bukkit/Paper index) merged with Modrinth's plugin catalog. Both
@@ -452,15 +476,26 @@ func (m *ModOnlineManager) Search(ctx context.Context, server *storage.Server, p
 				ua = *globalSettings.ModrinthUserAgent
 			}
 		}
-		results = indexers.MergeLabeledResults(func(r SearchModResult) string {
+		var pages [][]SearchModResult
+		if results, err := m.searchHangar(ctx, ua, p.Query, loader, mcVersion, installedMods); err != nil {
+			outcome.Warnings = append(outcome.Warnings, indexers.ProviderFailureSummary("hangar", err))
+		} else {
+			pages = append(pages, results)
+		}
+		if results, err := m.searchModrinthType(ctx, token, ua, "plugin", p.Query, modrinthPluginLoader(loader), mcVersion, installedMods); err != nil {
+			outcome.Warnings = append(outcome.Warnings, indexers.ProviderFailureSummary("modrinth", err))
+		} else {
+			pages = append(pages, results)
+		}
+		if len(pages) == 0 {
+			return ModSearchOutcome{}, modProviderUnavailable(outcome.Warnings)
+		}
+		outcome.Results = indexers.MergeLabeledResults(func(r SearchModResult) string {
 			if r.Title != "" {
 				return r.Title
 			}
 			return r.Slug
-		},
-			m.searchHangar(ctx, ua, p.Query, loader, mcVersion, installedMods),
-			m.searchModrinthType(ctx, token, ua, "plugin", p.Query, modrinthPluginLoader(loader), mcVersion, installedMods),
-		)
+		}, pages...)
 	} else {
 		// Modrinth
 		token := ""
@@ -473,25 +508,41 @@ func (m *ModOnlineManager) Search(ctx context.Context, server *storage.Server, p
 				ua = *globalSettings.ModrinthUserAgent
 			}
 		}
-		results = m.searchModrinth(ctx, token, ua, p.Query, loader, mcVersion, installedMods)
+		results, err := m.searchModrinth(ctx, token, ua, p.Query, loader, mcVersion, installedMods)
+		if err != nil {
+			return ModSearchOutcome{}, modProviderUnavailable([]string{
+				indexers.ProviderFailureSummary("modrinth", err),
+			})
+		}
+		outcome.Results = results
 	}
 
 	// Apply side filter if requested (e.g. side=server)
 	if side == "server" {
 		var serverResults []SearchModResult
-		for _, res := range results {
+		for _, res := range outcome.Results {
 			if res.ServerSide == "unsupported" {
 				continue
 			}
 			serverResults = append(serverResults, res)
 		}
-		results = serverResults
+		outcome.Results = serverResults
 	}
 
-	return results, nil
+	return outcome, nil
 }
 
-func (m *ModOnlineManager) searchModrinth(ctx context.Context, token, ua, query, loader, mcVersion string, installed map[string]bool) []SearchModResult {
+// modProviderUnavailable builds the redacted total-outage error. Provider
+// summaries contain only names, classified kinds and HTTP statuses; no search
+// term, URL, credential or response body reaches the response.
+func modProviderUnavailable(warnings []string) *ModBrowseError {
+	return &ModBrowseError{
+		Status:  http.StatusBadGateway,
+		Message: fmt.Sprintf("%s no mod provider responded (%s)", indexers.ProviderSearchUnavailablePrefix, strings.Join(warnings, "; ")),
+	}
+}
+
+func (m *ModOnlineManager) searchModrinth(ctx context.Context, token, ua, query, loader, mcVersion string, installed map[string]bool) ([]SearchModResult, error) {
 	return m.searchModrinthType(ctx, token, ua, "mod", query, loader, mcVersion, installed)
 }
 
@@ -499,14 +550,14 @@ func (m *ModOnlineManager) searchModrinth(ctx context.Context, token, ua, query,
 // project type "plugin" with a Paper-family loader facet normalized by
 // modrinthPluginLoader, so Paper-family servers do not wade through
 // fabric/forge mods; the default mod path passes the mod loader unchanged.
-func (m *ModOnlineManager) searchModrinthType(ctx context.Context, token, ua, projectType, query, loader, mcVersion string, installed map[string]bool) []SearchModResult {
+func (m *ModOnlineManager) searchModrinthType(ctx context.Context, token, ua, projectType, query, loader, mcVersion string, installed map[string]bool) ([]SearchModResult, error) {
 	if loader == "vanilla" {
 		loader = ""
 	}
 	provider := m.modrinthClient(token, ua)
 	mrResp, err := provider.Search(ctx, modrinth.SearchOptions{ProjectType: projectType, Query: query, Loader: loader, GameVersion: mcVersion, Limit: 25})
 	if err != nil {
-		return []SearchModResult{}
+		return nil, err
 	}
 	var results []SearchModResult
 	for _, hit := range mrResp.Hits {
@@ -526,17 +577,19 @@ func (m *ModOnlineManager) searchModrinthType(ctx context.Context, token, ua, pr
 		})
 	}
 
-	return results
+	return results, nil
 }
 
 // searchHangar queries the Hangar plugin indexer for the requested plugin
-// platform. Failures degrade to an empty page so one provider error never
-// blanks the whole search, matching the Modrinth/CurseForge behavior.
-func (m *ModOnlineManager) searchHangar(ctx context.Context, ua, query, platform, mcVersion string, installed map[string]bool) []SearchModResult {
+// platform. It returns the provider error instead of an empty page so callers
+// can distinguish "no plugins matched" from "Hangar is down".
+func (m *ModOnlineManager) searchHangar(ctx context.Context, ua, query, platform, mcVersion string, installed map[string]bool) ([]SearchModResult, error) {
 	pluginResults, err := m.hangarIndexer(ua).SearchPlugins(ctx, query, mcVersion, platform, 25)
 	if err != nil {
-		m.log.Warn("hangar plugin search failed: %v", err)
-		return []SearchModResult{}
+		if m.log != nil {
+			m.log.Warn("%s", indexers.ProviderFailureSummary("hangar", err))
+		}
+		return nil, err
 	}
 	results := make([]SearchModResult, 0, len(pluginResults))
 	for _, p := range pluginResults {
@@ -553,7 +606,7 @@ func (m *ModOnlineManager) searchHangar(ctx context.Context, ua, query, platform
 			Installed:   jarNameMatchesSlug(installed, p.Slug),
 		})
 	}
-	return results
+	return results, nil
 }
 
 // hangarIndexer builds the Hangar plugin indexer on the manager's provider
@@ -577,16 +630,31 @@ func jarNameMatchesSlug(installed map[string]bool, slug string) bool {
 	return false
 }
 
-func (m *ModOnlineManager) searchCurseForge(ctx context.Context, apiKey, query, loader, mcVersion string, installed map[string]bool) []SearchModResult {
+func (m *ModOnlineManager) searchCurseForge(ctx context.Context, apiKey, query, loader, mcVersion string, installed map[string]bool) ([]SearchModResult, error) {
 	provider := m.curseForgeClient(apiKey)
 	options := fuego.SearchOptions{ClassID: 6, Query: query, GameVersion: mcVersion, ModLoader: curseForgeLoader(loader), PageSize: 25}
 	response, err := provider.Search(ctx, options)
-	if (err != nil || len(response.Data) == 0) && mcVersion != "" && ctx.Err() == nil {
+	if err != nil {
+		if mcVersion == "" || ctx.Err() != nil {
+			return nil, err
+		}
+		// The required version-filtered request failed. The unfiltered retry
+		// is a fallback for that failure, so it must also fail before the
+		// browse reports a provider outage.
 		options.GameVersion = ""
 		response, err = provider.Search(ctx, options)
-	}
-	if err != nil {
-		return []SearchModResult{}
+		if err != nil {
+			return nil, err
+		}
+	} else if len(response.Data) == 0 && mcVersion != "" && ctx.Err() == nil {
+		// The filtered request succeeded with no matches. The unfiltered
+		// retry only widens the page; if it fails, keep the valid empty
+		// success instead of turning the optional retry into an outage.
+		options.GameVersion = ""
+		retryResponse, retryErr := provider.Search(ctx, options)
+		if retryErr == nil {
+			response = retryResponse
+		}
 	}
 
 	var results []SearchModResult
@@ -614,7 +682,7 @@ func (m *ModOnlineManager) searchCurseForge(ctx context.Context, apiKey, query, 
 		})
 	}
 
-	return results
+	return results, nil
 }
 
 func (m *ModOnlineManager) handleVersions(w http.ResponseWriter, r *http.Request, server *storage.Server, slug string) {

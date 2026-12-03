@@ -341,7 +341,7 @@ one at https://mozilla.org/MPL/2.0/.
 				size="sm"
 				onclick={toggleJsonMode}
 				{disabled}
-				class="h-8 gap-2"
+				class="h-8"
 			>
 				<Code class="h-3 w-3" />
 				{jsonMode ? 'Visual Editor' : 'JSON Editor'}
@@ -398,7 +398,7 @@ one at https://mozilla.org/MPL/2.0/.
 								size="sm"
 								onclick={addEnvVar}
 								{disabled}
-								class="h-7 gap-1 text-xs"
+								class="h-7 text-xs"
 							>
 								<Plus class="h-3 w-3" />
 								Add Variable
@@ -456,7 +456,7 @@ one at https://mozilla.org/MPL/2.0/.
 								size="sm"
 								onclick={addVolume}
 								{disabled}
-								class="h-7 gap-1 text-xs"
+								class="h-7 text-xs"
 							>
 								<Plus class="h-3 w-3" />
 								Add Volume
@@ -727,7 +727,7 @@ one at https://mozilla.org/MPL/2.0/.
 								size="sm"
 								onclick={addLabel}
 								{disabled}
-								class="h-7 gap-1 text-xs"
+								class="h-7 text-xs"
 							>
 								<Plus class="h-3 w-3" />
 								Add Label

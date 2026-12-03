@@ -395,7 +395,13 @@ type famUpdateConfigArgs struct {
 	ServerID string            `json:"server_id" jsonschema:"exact server id"`
 	Updates  map[string]string `json:"updates" jsonschema:"at most 16 bounded key/value updates"`
 	Stage    bool              `json:"stage,omitempty" jsonschema:"record the diff without recreating the container"`
-	Confirm  bool              `json:"confirm,omitempty" jsonschema:"must be true to change config"`
+	// ExpectedBatchID and ExpectedBatchRevision pin the open batch the caller
+	// reviewed. Omit both to join the batch as read at call time; the store still
+	// refuses a batch that moves between that read and the stage. A revision
+	// without its batch id fails closed.
+	ExpectedBatchID       string `json:"expected_batch_id,omitempty" jsonschema:"reviewed open batch id; required with expected_batch_revision"`
+	ExpectedBatchRevision *int64 `json:"expected_batch_revision,omitempty" jsonschema:"reviewed open batch revision; omit to join the current batch"`
+	Confirm               bool   `json:"confirm,omitempty" jsonschema:"must be true to change config"`
 }
 
 func (a famUpdateConfigArgs) Confirmation() bool { return a.Confirm }
@@ -844,9 +850,29 @@ func RegisterFamilyServerTools(s *sdkmcp.Server, c *FamilyServerClients) {
 				return nil, err
 			}
 		}
-		res, err := cl.Config.UpdateServerConfig(ctx, connect.NewRequest(&v1.UpdateServerConfigRequest{
+		if in.ExpectedBatchRevision != nil && *in.ExpectedBatchRevision < 0 {
+			return nil, famErr("update_server_config", "expected_batch_revision", "must not be negative")
+		}
+		if err := famOptID("update_server_config", "expected_batch_id", in.ExpectedBatchID); err != nil {
+			return nil, err
+		}
+		req := &v1.UpdateServerConfigRequest{
 			ServerId: in.ServerID, Updates: in.Updates, Stage: in.Stage,
-		}))
+		}
+		if in.Stage {
+			target, err := resolveStageBatch(ctx, cl.Config, in.ServerID,
+				stageBatchRequest{Window: v1.ConfigApplyWindow_CONFIG_APPLY_WINDOW_UNSPECIFIED},
+				in.ExpectedBatchID, in.ExpectedBatchRevision)
+			if err != nil {
+				return nil, err
+			}
+			req.Window = target.Window
+			req.ApplyAtUnix = target.ApplyAtUnix
+			req.IdleMinutes = target.IdleMinutes
+			req.ExpectedBatchId = target.ExpectedBatchID
+			req.ExpectedBatchRevision = target.ExpectedRevision
+		}
+		res, err := cl.Config.UpdateServerConfig(ctx, connect.NewRequest(req))
 		if err != nil {
 			return nil, err
 		}
@@ -867,7 +893,14 @@ func RegisterFamilyServerTools(s *sdkmcp.Server, c *FamilyServerClients) {
 		if err := famOptID("discard_update_batch", "item_id", in.ItemID); err != nil {
 			return nil, err
 		}
-		return invoke(ctx, cl.Config.DiscardUpdateBatch, v1.DiscardUpdateBatchRequest{ServerId: in.ServerID, ItemId: in.ItemID})
+		batchID, revision, err := resolveDiscardBatch(ctx, cl.Config, in.ServerID)
+		if err != nil {
+			return nil, err
+		}
+		return invoke(ctx, cl.Config.DiscardUpdateBatch, v1.DiscardUpdateBatchRequest{
+			ServerId: in.ServerID, ItemId: in.ItemID,
+			ExpectedBatchId: batchID, ExpectedBatchRevision: revision,
+		})
 	})
 	addFamilyTool(s, "get_global_settings", c, func(ctx context.Context, cl *FamilyServerClients, _ emptyArgs) (any, error) {
 		res, err := cl.Config.GetGlobalSettings(ctx, connect.NewRequest(&v1.GetGlobalSettingsRequest{}))

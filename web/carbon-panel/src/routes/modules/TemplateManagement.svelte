@@ -118,7 +118,7 @@ one at https://mozilla.org/MPL/2.0/.
 				disabled={loading}
 				title="Refresh templates"
 			>
-				<RefreshCw class={`mr-1.5 h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+				<RefreshCw class={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
 				Refresh
 			</CarbonButton>
 
@@ -128,7 +128,7 @@ one at https://mozilla.org/MPL/2.0/.
 				class="rounded-none"
 				onclick={() => (createDialogOpen = true)}
 			>
-				<Plus class="mr-1.5 h-4 w-4" />
+				<Plus class="h-4 w-4" />
 				Create Template
 			</CarbonButton>
 		</div>
@@ -178,7 +178,7 @@ one at https://mozilla.org/MPL/2.0/.
 					</p>
 					<div class="mt-4">
 						<CarbonButton size="sm" class="rounded-none" onclick={() => (createDialogOpen = true)}>
-							<Plus class="mr-1.5 h-4 w-4" />
+							<Plus class="h-4 w-4" />
 							Create Template
 						</CarbonButton>
 					</div>

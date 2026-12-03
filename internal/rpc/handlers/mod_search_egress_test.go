@@ -87,7 +87,10 @@ func TestProviderRequestsUseConfiguredEgressProxy(t *testing.T) {
 		ProviderEgressProxyURL: proxy.URL,
 	})
 
-	results := manager.searchModrinthType(context.Background(), "", "CarbonTest/1.0", "mod", "sodium", "", "", nil)
+	results, err := manager.searchModrinthType(context.Background(), "", "CarbonTest/1.0", "mod", "sodium", "", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(results) != 1 || results[0].Slug != "sodium" {
 		t.Fatalf("provider response was not returned through the proxy: %+v", results)
 	}
@@ -114,7 +117,10 @@ func TestHangarRequestsUseConfiguredEgressProxy(t *testing.T) {
 		ProviderEgressProxyURL: proxy.URL,
 	})
 
-	results := manager.searchHangar(context.Background(), "CarbonTest/1.0", "via", "paper", "1.21.1", nil)
+	results, err := manager.searchHangar(context.Background(), "CarbonTest/1.0", "via", "paper", "1.21.1", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(results) != 1 || results[0].Slug != "ViaVersion" {
 		t.Fatalf("Hangar response was not returned through the proxy: %+v", results)
 	}
@@ -137,7 +143,10 @@ func TestProviderProxyRefusesLoopbackDestinationBeforeConnecting(t *testing.T) {
 		ProviderEgressProxyURL: proxy.URL,
 	})
 
-	results := manager.searchModrinthType(context.Background(), "", "CarbonTest/1.0", "mod", "sodium", "", "", nil)
+	results, err := manager.searchModrinthType(context.Background(), "", "CarbonTest/1.0", "mod", "sodium", "", "", nil)
+	if err == nil {
+		t.Fatal("loopback destination was not rejected")
+	}
 	if len(results) != 0 {
 		t.Fatalf("loopback destination returned provider results: %+v", results)
 	}
@@ -149,16 +158,28 @@ func TestProviderProxyRefusesLoopbackDestinationBeforeConnecting(t *testing.T) {
 	}
 }
 
-// TestProviderClientWithoutOptInKeepsHistoricalTransport pins the compatibility
-// contract: with no provider_egress_proxy_url the manager keeps the historical
-// client, whose nil Transport is http.DefaultTransport and therefore still
-// honours HTTP_PROXY/HTTPS_PROXY exactly as it did before the opt-in existed.
-func TestProviderClientWithoutOptInKeepsHistoricalTransport(t *testing.T) {
+// TestProviderClientWithoutOptInKeepsEnvironmentProxyAndFallback pins the
+// compatibility contract: with no provider_egress_proxy_url the manager keeps
+// the historical timeout and HTTP_PROXY/HTTPS_PROXY support, while its direct
+// transport now resolves targets with address-family fallback so an
+// unreachable IPv6 address cannot hide a working IPv4 one. The environment
+// proxy behaviour itself is exercised in pkg/utils.
+func TestProviderClientWithoutOptInKeepsEnvironmentProxyAndFallback(t *testing.T) {
 	manager := NewModOnlineManager(nil, logger.New(), nil, nil, ModOnlineOptions{
 		ModrinthBaseURL: "https://api.modrinth.com/v2",
 	})
-	if manager.httpClient.Transport != nil {
-		t.Fatalf("default provider transport = %T, want nil (http.DefaultTransport, preserving environment proxy behaviour)", manager.httpClient.Transport)
+	if manager.httpClient.Timeout != providerHTTPTimeout {
+		t.Fatalf("provider timeout = %v, want %v", manager.httpClient.Timeout, providerHTTPTimeout)
+	}
+	transport, ok := manager.httpClient.Transport.(*http.Transport)
+	if !ok || transport == nil {
+		t.Fatalf("default provider transport = %T, want *http.Transport with fallback dialing", manager.httpClient.Transport)
+	}
+	if transport.Proxy == nil {
+		t.Fatal("default provider transport lost HTTP_PROXY/HTTPS_PROXY environment support")
+	}
+	if transport.DialContext == nil {
+		t.Fatal("default provider transport has no family-fallback dialer")
 	}
 }
 
@@ -206,7 +227,10 @@ func TestInvalidProviderProxyFailsClosed(t *testing.T) {
 		t.Fatalf("invalid proxy opened %d proxy connections", got)
 	}
 
-	results := manager.searchModrinthType(context.Background(), "", "CarbonTest/1.0", "mod", "sodium", "", "", nil)
+	results, err := manager.searchModrinthType(context.Background(), "", "CarbonTest/1.0", "mod", "sodium", "", "", nil)
+	if err == nil {
+		t.Fatal("invalid proxy did not fail closed")
+	}
 	if len(results) != 0 {
 		t.Fatalf("invalid proxy produced provider results: %+v", results)
 	}

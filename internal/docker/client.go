@@ -313,9 +313,11 @@ func fetchDockerImages() ([]DockerImageTag, error) {
 	}
 	dockerCache.mu.RUnlock()
 
-	// Fetch new manifest
+	// Fetch new manifest. Resolve the host with address-family fallback so a
+	// resolved but unreachable IPv6 address cannot block a working IPv4 route.
 	client := &http.Client{
-		Timeout: 10 * time.Second,
+		Timeout:   10 * time.Second,
+		Transport: utils.NewFamilyFallbackTransport(),
 	}
 
 	resp, err := client.Get(dockerImagesURL)

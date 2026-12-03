@@ -138,7 +138,15 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 			const focusable = Array.from(
 				modalElement.querySelectorAll<HTMLElement>(focusableSelectors)
-			).filter((el) => el.offsetParent !== null || el.offsetWidth > 0 || el.offsetHeight > 0);
+			).filter(
+				(el) =>
+					// A collapsed CarbonAccordionItem keeps its descendants laid out
+					// (grid-rows-[0fr] with overflow hidden) but marks them inert.
+					// They are not tab stops, so excluding the inert ancestor keeps
+					// the first/last boundary on controls the user can actually reach.
+					!el.closest('[inert]') &&
+					(el.offsetParent !== null || el.offsetWidth > 0 || el.offsetHeight > 0)
+			);
 
 			if (focusable.length === 0) {
 				event.preventDefault();

@@ -335,6 +335,13 @@ func Preview(schema *ConfigSchema, values map[string]string, preset string) (*Dr
 	}
 
 	preview := &DraftPreview{Summary: "No changes."}
+	// The generator emits Java level.dat NBT and Java level folders. A draft
+	// for another edition cannot be applied, so preview reports the explicit
+	// supported-edition limit instead of implying the draft is createable.
+	if edition := strings.ToLower(strings.TrimSpace(schema.Edition)); edition != "" && edition != "java" {
+		preview.ValidationErrors = append(preview.ValidationErrors,
+			fmt.Sprintf("edition %q is not supported for world creation; only Java worlds can be generated from a configuration draft", schema.Edition))
+	}
 	keys := make([]string, 0, len(merged))
 	for k := range merged {
 		keys = append(keys, k)

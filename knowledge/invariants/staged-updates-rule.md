@@ -4,8 +4,8 @@ title: "Staged server updates — Rule"
 description: "A server has one open update batch. Staging adds to that batch. It must not"
 status: stable
 owners: [oss-runtime]
-code_refs: [internal/db/staged_config.go, internal/db/staged_content.go, internal/rpc/services/stage_content.go, internal/rpc/services/mod.go, internal/rpc/services/datapack.go, internal/staging, internal/rpc/services/update_batch.go, internal/scheduler/scheduler.go, web/carbon-panel/src/lib/components/server-configuration.svelte, web/carbon-panel/src/lib/components/server-tasks.svelte]
-verified: { by: agent:opencode, at: 2026-12-02 }
+code_refs: [internal/db/staged_config.go, internal/db/staged_content.go, internal/rpc/services/stage_content.go, internal/rpc/services/mod.go, internal/rpc/services/datapack.go, internal/rpc/services/update_batch.go, internal/staging, internal/scheduler/scheduler.go, web/carbon-panel/src/lib/stores/scheduled-batch.ts, web/carbon-panel/src/lib/components/ScheduleChangesDialog.svelte, web/carbon-panel/src/lib/components/carbon/CarbonFloatingActionBar.svelte, web/carbon-panel/src/lib/components/server-ui/ScheduledChanges.svelte]
+verified: { by: agent:opencode, at: 2026-12-04 }
 sources:
   - title: Parent concept
     resource: staged-updates.md
@@ -32,29 +32,29 @@ successful rollback or finalized publication cleans that directory; staging and
 direct commit also refuse targets inside it, including case and separator
 aliases. See [storage recovery](../../docs/storage-streaming.md).
 
-Publishing a due batch is journaled and first takes the server's exclusive data-path publication
-claim. A next-restart commit from start, restart or scheduled restart/deep-sleep holds that claim
-for its whole commit, so an export or direct write already owning the path refuses it and the
-batch stays staged. Module mutations stay admitted because publication may recreate a module.
-Future timestamps and unfinished idle stretches stay staged over an incidental restart; idle needs
-the freeze/deep-sleep provider, stores its start time on the batch and a joining player clears it.
-Deep sleep commits onto the stopped server without a JVM start; running is saved and restarted
-once, frozen stops and starts for real. A failed publish restores previous files and config,
-leaves the batch open with rows staged; retries reconcile rolled-back configs. A live config field
-that moved after staging stops the publish before any write. The background publish and scheduled
-restart decide each staged module recreate on the content they commit, before writing live files,
-config or module rows; the decision reads, it does not write. A host-extension module without a
-matching persisted approval is refused, audited and left staged with its batch open; StartServer
-and RestartServer instead require the caller's named-profile grant, not a persisted marker. File
-and module-row rollback run detached; config revert and staged-row bookkeeping use the request
-context.
+Publishing a due batch is journaled and first takes the server's exclusive data-path publication claim.
+A next-restart commit from start, restart or scheduled restart/deep-sleep holds that claim for its whole
+commit, so an export or direct write already owning the path refuses it and the batch stays staged. A
+caller failure after the commit has the undo re-acquire that claim; a refusal reports the writer, rewrites
+no live byte and stays recoverable for retry. Module mutations stay admitted because publication may
+recreate a module. Future timestamps and unfinished idle stretches stay staged over an incidental restart;
+idle needs the freeze/deep-sleep provider, stores its start time on the batch and a joining player clears it.
+Deep sleep commits onto the stopped server without a JVM start; running is saved and restarted once, frozen
+stops and starts for real. A failed publish restores previous files and config, leaves the batch open with
+rows staged; retries reconcile rolled-back configs. A live config field that moved after staging stops the
+publish before any write. The background publish and scheduled restart decide each staged module recreate on
+the content they commit, before writing live files, config or module rows; the decision reads, it does not
+write. A host-extension module without a matching persisted approval is refused, audited and left staged
+with its batch open; StartServer and RestartServer instead require the caller's named-profile grant, not a
+persisted marker. File and module-row rollback run detached; config revert and staged-row bookkeeping use the
+request context.
 
 A modpack task can join that batch. The fetched tree is copied into staging and the live pack stays
 as it is until the window, which commits the pack with any staged config, mods, and datapacks. A
 module config or container-spec change can join the same batch; its live row stays until the
 window, which recreates the module container when the spec changed and does not start a
-deep-sleeping server. A legacy cron row stays alone; it refuses shared content, config, or timed
-windows and other changes until applied or discarded.
+deep-sleeping server. A legacy cron row stays alone; it refuses shared content, config, or timed windows and other changes until applied or discarded.
 
-The server configuration screen reads that open batch. An admin chooses next
-restart (or a UTC/idle window), can discard one item or all, and Apply now restarts.
+The server configuration screen reads that open batch through a shared store. An admin chooses next restart (or a UTC/idle window), discards one item or all,
+and Apply now restarts. Scheduling waits for a settled read and disables triggers during retry; overview adds, reviews, edits and deletes, and focus
+returns to a visible 2px anchor.

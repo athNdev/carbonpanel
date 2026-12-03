@@ -80,7 +80,7 @@ func (s *ModBrowseService) SearchMods(ctx context.Context, req *connect.Request[
 		return nil, err
 	}
 	msg := req.Msg
-	results, opErr := s.manager.Search(ctx, server, handlers.ModSearchParams{
+	outcome, opErr := s.manager.Search(ctx, server, handlers.ModSearchParams{
 		Query:     msg.Query,
 		Platform:  msg.Platform,
 		Loader:    msg.Loader,
@@ -90,8 +90,8 @@ func (s *ModBrowseService) SearchMods(ctx context.Context, req *connect.Request[
 	if opErr != nil {
 		return nil, modBrowseConnectError(opErr)
 	}
-	out := make([]*v1.BrowseModResult, 0, len(results))
-	for _, r := range results {
+	out := make([]*v1.BrowseModResult, 0, len(outcome.Results))
+	for _, r := range outcome.Results {
 		out = append(out, &v1.BrowseModResult{
 			Id:          r.ID,
 			Slug:        r.Slug,
@@ -107,7 +107,11 @@ func (s *ModBrowseService) SearchMods(ctx context.Context, req *connect.Request[
 			Installed:   r.Installed,
 		})
 	}
-	return connect.NewResponse(&v1.SearchModsResponse{Results: out, Count: int32(len(out))}), nil
+	return connect.NewResponse(&v1.SearchModsResponse{
+		Results:  out,
+		Count:    int32(len(out)),
+		Warnings: outcome.Warnings,
+	}), nil
 }
 
 // GetModVersions lists installable versions of one project.

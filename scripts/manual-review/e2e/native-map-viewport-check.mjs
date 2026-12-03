@@ -124,6 +124,12 @@ async function runPackagedWorldView(browser) {
     const tileDimensions = new Set();
     let libraryReader = false;
     let serverListFailure;
+    // Disposable library-binding transport controls: the packaged route is
+    // driven through a deliberately held read and a refused read rather than
+    // a real WorldService.
+    let bindingMode = "bound";
+    let bindingArrived;
+    let bindingGate;
     const runningServer = {
       id: native.serverId,
       name: native.name,
@@ -225,6 +231,27 @@ async function runPackagedWorldView(browser) {
         await route.fulfill({ json: { overlays } });
         return;
       }
+      if (method === "ListBindings") {
+        const mode = bindingMode;
+        if (mode === "hold") {
+          bindingArrived?.();
+          await bindingGate;
+        }
+        if (mode === "refuse") {
+          await route.fulfill({
+            status: 403,
+            json: {
+              code: "permission_denied",
+              message: "fixture library binding refusal",
+            },
+          });
+          return;
+        }
+        await route.fulfill({
+          json: { configuredLevelName: "overworld", bindings: [] },
+        });
+        return;
+      }
       const responses = {
         GetAuthStatus: {
           localAuthEnabled: false,
@@ -253,6 +280,20 @@ async function runPackagedWorldView(browser) {
           proxyPath: selectedRenderer === native ? session : embedSession,
         },
         ListWorldViewTargets: { targets: [native] },
+        ListWorldEntries: {
+          entries: [
+            {
+              id: "wld-fixture",
+              name: "Fixture saved world",
+              edition: "java",
+              family: "overworld",
+              currentRevisionId: "rev-fixture-1",
+              revisionCount: 1,
+              createdAt: "2026-01-02T03:04:05Z",
+              updatedAt: "2026-01-02T03:04:05Z",
+            },
+          ],
+        },
         ListCapabilities: {
           rendererType: native.rendererType,
           capabilities: [{ name: "map.2d", supported: true }],
@@ -268,7 +309,6 @@ async function runPackagedWorldView(browser) {
             },
           ],
         },
-        ListBindings: { configuredLevelName: "overworld", bindings: [] },
         GetServer: { server: runningServer },
       };
       await route.fulfill({ json: responses[method] ?? {} });
@@ -641,38 +681,188 @@ async function runPackagedWorldView(browser) {
       "both desktop rows and mobile cards open through their far edge and keyboard link",
     );
     libraryReader = true;
-    await page.goto(origin + "library");
-    const running = page.getByRole("region", { name: "Running server worlds" });
-    await running.getByText("overworld", { exact: true }).waitFor();
-    await running.getByText("Server-local", { exact: true }).waitFor();
+    // Hold the first binding read so the in-flight row can be observed before
+    // the disposable transport answers.
+    let releaseBindingRead;
+    const bindingReadStarted = new Promise((resolve) => {
+      bindingArrived = resolve;
+    });
+    bindingGate = new Promise((resolve) => {
+      releaseBindingRead = resolve;
+    });
+    bindingMode = "hold";
+    // Stale camera and layer parameters must not survive a closed world map.
+    await page.goto(
+      origin + "library?dimension=overworld&x=5&z=6&layer=poi",
+    );
+    const running = page.getByRole("complementary", {
+      name: "Running server worlds",
+    });
     await running
       .getByRole("link", { name: native.name, exact: true })
       .waitFor();
+    await Promise.race([
+      bindingReadStarted,
+      setTimeout(5_000).then(() => {
+        throw new Error("a library binding read did not start");
+      }),
+    ]);
+    const pendingMap = running.getByTestId("running-world-map-pending");
+    await pendingMap.waitFor();
+    assert.equal(
+      (await pendingMap.innerText()).trim(),
+      "Loading map...",
+      "an in-flight binding read must show the pending map copy",
+    );
+    await running.getByText("Reading", { exact: true }).waitFor();
+    assert.equal(
+      await running.getByRole("button", { name: /^View map for / }).count(),
+      0,
+      "no map action may appear before the binding read resolves",
+    );
+    bindingMode = "bound";
+    releaseBindingRead();
+    await running.getByText("overworld", { exact: true }).waitFor();
+    await running.getByText("Server-local", { exact: true }).waitFor();
     assert.doesNotMatch(await running.innerText(), /Stopped fixture/);
     await page
-      .getByRole("heading", { name: "No saved library revisions yet" })
+      .getByRole("link", { name: "Fixture saved world", exact: true })
       .waitFor();
     assert.equal(
       await page.getByRole("link", { name: "Import world" }).count(),
       0,
     );
+    // The edition control narrows saved revisions only; the live list stays.
     await page
-      .getByRole("combobox", { name: "Edition" })
+      .getByRole("combobox", { name: "Filter revisions by edition" })
       .selectOption("bedrock");
-    await running.getByText("No running worlds match these filters.").waitFor();
-    await page.getByRole("button", { name: "Reset filters" }).click();
+    await page.getByText("No matching revisions").waitFor();
     await running.getByText("overworld", { exact: true }).waitFor();
+    await page
+      .getByRole("button", { name: "Clear revision filters", exact: true })
+      .click();
+    await page
+      .getByRole("link", { name: "Fixture saved world", exact: true })
+      .waitFor();
+    const mapTrigger = running.getByRole("button", {
+      name: "View map for Fixture native world, overworld",
+      exact: true,
+    });
+    // Force the renderer-backed embed so the dialog contains a real iframe.
+    selectedRenderer = blueMap;
+    await mapTrigger.press("Enter");
+    const mapDialog = page.getByRole("dialog", {
+      name: "World View",
+      exact: true,
+    });
+    await mapDialog.waitFor();
+    const mapFrame = mapDialog.locator('iframe[src="' + embedSession + '"]');
+    await mapFrame.waitFor();
+    const focusBoundary = await mapDialog.evaluate((element) => {
+      const focusable = [
+        ...element.querySelectorAll(
+          'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ),
+      ].filter(
+        (item) =>
+          item.offsetParent !== null ||
+          item.offsetWidth > 0 ||
+          item.offsetHeight > 0,
+      );
+      const frame = element.querySelector("iframe");
+      return {
+        tabIndex: frame?.getAttribute("tabindex"),
+        tabbable: focusable.includes(frame),
+      };
+    });
+    assert.equal(
+      focusBoundary.tabIndex,
+      "-1",
+      "the renderer iframe must not join the dialog tab order",
+    );
+    assert.equal(
+      focusBoundary.tabbable,
+      false,
+      "the renderer iframe must be excluded from the modal focus trap",
+    );
+    await mapDialog
+      .getByRole("button", { name: "Close modal", exact: true })
+      .focus();
+    await page.keyboard.press("Shift+Tab");
+    assert.equal(
+      await mapDialog.evaluate((element) => {
+        if (element.contains(document.activeElement) === false) return false;
+        const focusable = [
+          ...element.querySelectorAll(
+            'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+          ),
+        ].filter(
+          (item) =>
+            item.offsetParent !== null ||
+            item.offsetWidth > 0 ||
+            item.offsetHeight > 0,
+        );
+        return (
+          document.activeElement === focusable.at(-1) &&
+          document.activeElement?.tagName !== "IFRAME"
+        );
+      }),
+      true,
+      "Shift+Tab wraps inside the dialog instead of entering the iframe",
+    );
+    await page.keyboard.press("Tab");
+    assert.equal(
+      await mapDialog.evaluate((element) => {
+        const focusable = [
+          ...element.querySelectorAll(
+            'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+          ),
+        ].filter(
+          (item) =>
+            item.offsetParent !== null ||
+            item.offsetWidth > 0 ||
+            item.offsetHeight > 0,
+        );
+        return (
+          document.activeElement === focusable[0] &&
+          document.activeElement?.tagName !== "IFRAME"
+        );
+      }),
+      true,
+      "Tab wraps to the first dialog control without visiting the iframe",
+    );
+    await page.waitForFunction(() =>
+      Boolean(document.activeElement?.closest('[role="dialog"]')),
+    );
+    await page.keyboard.press("Escape");
+    await mapDialog.waitFor({ state: "hidden" });
+    await page.waitForURL((url) => !url.searchParams.has("map"));
+    const closed = new URL(page.url());
+    for (const key of ["map", "dimension", "x", "z", "layer"]) {
+      assert.equal(
+        closed.searchParams.has(key),
+        false,
+        `${key} must not survive closing the library map (${closed.href})`,
+      );
+    }
+    assert.equal(
+      await mapTrigger.evaluate((button) => document.activeElement === button),
+      true,
+      "closing the library map must restore focus to its trigger",
+    );
     await page.screenshot({
       path: path.join(evidence, "packaged-library-running-world.png"),
     });
     results.push(
-      "running worlds appear alongside an empty revision library, honor filters and hide creation from readers",
+      "running worlds appear beside a populated revision library, edition filtering only narrows revisions, the map closes cleanly and readers cannot create",
     );
-    const refreshServers = running.getByRole("button", { name: "Refresh" });
+    const refreshServers = running.getByRole("button", {
+      name: "Refresh running server worlds",
+    });
     serverListFailure = "unavailable";
     await refreshServers.click();
     await running
-      .getByText("Could not refresh the running server list.")
+      .getByText("Could not refresh running server worlds.")
       .waitFor();
     await running.getByText("overworld", { exact: true }).waitFor();
     serverListFailure = "permission_denied";
@@ -689,6 +879,27 @@ async function runPackagedWorldView(browser) {
     await running.getByText("overworld", { exact: true }).waitFor();
     results.push(
       "the library keeps cached worlds on transient failure, hides denied inventory, and recovers after reauthorization",
+    );
+    bindingMode = "refuse";
+    await refreshServers.click();
+    await running.getByText("Unavailable", { exact: true }).waitFor();
+    await running.getByText("Map unavailable", { exact: true }).waitFor();
+    assert.equal(
+      await running.getByRole("button", { name: /^View map for / }).count(),
+      0,
+      "a refused binding read must not offer a map action",
+    );
+    bindingMode = "bound";
+    await refreshServers.click();
+    await running.getByText("Server-local", { exact: true }).waitFor();
+    await running
+      .getByRole("button", {
+        name: "View map for Fixture native world, overworld",
+        exact: true,
+      })
+      .waitFor();
+    results.push(
+      "a held library binding read exposes Loading map..., a refused read exposes Unavailable/Map unavailable, and a later read restores the map action",
     );
   } finally {
     await context?.close();

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
+import { isPluginLoader } from '$lib/mods/loader-directories';
 import { ModLoader } from '$lib/proto/carbonpanel/v1/common_pb';
 import type { GetModVersionsRequest, ModVersion } from '$lib/proto/carbonpanel/v1/mod_browse_pb';
 
@@ -28,6 +29,20 @@ export interface QueuedServerMod {
 
 export function supportsWizardMods(loader: ModLoader): boolean {
 	return [ModLoader.FABRIC, ModLoader.FORGE, ModLoader.NEOFORGE, ModLoader.QUILT].includes(loader);
+}
+
+/** Why the Geyser module cannot attach its Floodgate jar to this loader. */
+export const geyserFloodgateRequirement =
+	'Requires a plugin-capable server (Bukkit, Spigot, Paper, Purpur, Pufferfish, or Folia) for the Floodgate plugin.';
+
+/**
+ * The Geyser module installs Floodgate as a plugin, so it needs more than
+ * Paper/Spigot/Purpur: Pufferfish and Folia are Paper-family plugin loaders
+ * too. Reuse the shared plugin-capability predicate so the gate cannot drift
+ * from the loader table the install path uses.
+ */
+export function supportsGeyserPlugin(loader: ModLoader): boolean {
+	return isPluginLoader(loader);
 }
 
 type ModTarget = Pick<GetModVersionsRequest, 'loader' | 'mcVersion'>;

@@ -310,11 +310,15 @@ func (x *SearchDatapacksRequest) GetLimit() int32 {
 
 // SearchDatapacksResponse is a page of datapack search results.
 type SearchDatapacksResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Datapacks     []*Datapack            `protobuf:"bytes,1,rep,name=datapacks,proto3" json:"datapacks,omitempty"`
-	TotalCount    int32                  `protobuf:"varint,2,opt,name=total_count,json=totalCount,proto3" json:"total_count,omitempty"`
-	PageSize      int32                  `protobuf:"varint,3,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
-	Offset        int32                  `protobuf:"varint,4,opt,name=offset,proto3" json:"offset,omitempty"`
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	Datapacks  []*Datapack            `protobuf:"bytes,1,rep,name=datapacks,proto3" json:"datapacks,omitempty"`
+	TotalCount int32                  `protobuf:"varint,2,opt,name=total_count,json=totalCount,proto3" json:"total_count,omitempty"`
+	PageSize   int32                  `protobuf:"varint,3,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
+	Offset     int32                  `protobuf:"varint,4,opt,name=offset,proto3" json:"offset,omitempty"`
+	// Providers that failed while other providers still answered. Empty means
+	// every configured provider responded; a non-empty list means the results
+	// above are partial coverage, not an empty catalog.
+	Warnings      []string `protobuf:"bytes,5,rep,name=warnings,proto3" json:"warnings,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -375,6 +379,13 @@ func (x *SearchDatapacksResponse) GetOffset() int32 {
 		return x.Offset
 	}
 	return 0
+}
+
+func (x *SearchDatapacksResponse) GetWarnings() []string {
+	if x != nil {
+		return x.Warnings
+	}
+	return nil
 }
 
 // InstallDatapackRequest installs a datapack from an index into the world.
@@ -858,13 +869,14 @@ const file_carbonpanel_v1_datapack_proto_rawDesc = "" +
 	"\fgame_version\x18\x02 \x01(\tR\vgameVersion\x12\x18\n" +
 	"\aindexer\x18\x03 \x01(\tR\aindexer\x12\x16\n" +
 	"\x06offset\x18\x04 \x01(\x05R\x06offset\x12\x14\n" +
-	"\x05limit\x18\x05 \x01(\x05R\x05limit\"\xa7\x01\n" +
+	"\x05limit\x18\x05 \x01(\x05R\x05limit\"\xc3\x01\n" +
 	"\x17SearchDatapacksResponse\x126\n" +
 	"\tdatapacks\x18\x01 \x03(\v2\x18.carbonpanel.v1.DatapackR\tdatapacks\x12\x1f\n" +
 	"\vtotal_count\x18\x02 \x01(\x05R\n" +
 	"totalCount\x12\x1b\n" +
 	"\tpage_size\x18\x03 \x01(\x05R\bpageSize\x12\x16\n" +
-	"\x06offset\x18\x04 \x01(\x05R\x06offset\"\xc6\x01\n" +
+	"\x06offset\x18\x04 \x01(\x05R\x06offset\x12\x1a\n" +
+	"\bwarnings\x18\x05 \x03(\tR\bwarnings\"\xc6\x01\n" +
 	"\x16InstallDatapackRequest\x12\x1b\n" +
 	"\tserver_id\x18\x01 \x01(\tR\bserverId\x12\x1f\n" +
 	"\vdatapack_id\x18\x02 \x01(\tR\n" +
