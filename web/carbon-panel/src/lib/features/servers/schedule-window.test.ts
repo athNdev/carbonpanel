@@ -22,6 +22,14 @@ test('an at-time draft without a chosen instant asks for a time instead of showi
 	);
 });
 
+test('an empty at-time input stays empty so the placeholder can ask for a time', () => {
+	assert.equal(localDateTimeValue(0), '');
+	assert.equal(
+		scheduleWindowLabel({ choice: 'at_time', applyAtUnix: 0, idleMinutes: 0 }),
+		'Choose a time'
+	);
+});
+
 test('stored windows map back to the dialog draft without inventing a timestamp', () => {
 	assert.deepEqual(draftFromStoredWindow('at_time', 0, 0), {
 		choice: 'at_time',

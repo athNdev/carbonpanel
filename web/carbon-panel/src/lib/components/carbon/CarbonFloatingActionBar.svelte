@@ -21,6 +21,7 @@
 	import { CalendarClock, Loader2, Save, Undo2 } from '@lucide/svelte';
 	import { toast } from 'svelte-sonner';
 	import { motionDuration } from '../../motion';
+	import { wasRpcErrorToasted } from '$lib/api/rpc-client';
 	import { dirtySectionEntries, dirtySectionShakeTick } from '../../stores/dirty-sections.svelte';
 	import {
 		loadScheduledBatch,
@@ -29,6 +30,7 @@
 	} from '../../stores/scheduled-batch';
 	import ScheduleChangesDialog from '../ScheduleChangesDialog.svelte';
 	import type { ScheduleWindowDraft } from '../../features/servers/schedule-window';
+	import { inlineRpcMessage } from '$lib/api/rpc-error';
 
 	interface Props {
 		/** Identity of the server whose sections are registered; save-all is bound to it. */
@@ -235,6 +237,7 @@
 		}
 		if (pendingBatch) throw new Error('A scheduled batch is already open. Review it in Overview.');
 		if (!serverId) throw new Error('Choose a server before scheduling changes.');
+		let attemptedStage = false;
 		try {
 			// The dialog is long-lived: another surface can open a batch while it
 			// is up. Re-read immediately before staging and refuse rather than
@@ -254,6 +257,7 @@
 			const entries = schedulable.filter((entry) => entry.isDirty() && !entry.saving());
 			if (entries.length === 0) throw new Error('No unsaved changes can be scheduled.');
 			for (const entry of entries) {
+				attemptedStage = true;
 				await entry.schedule!(window, reviewed.revision, reviewed.batchId, { silent: true });
 			}
 			if (serverId) await refreshScheduledBatch(serverId);
@@ -264,8 +268,13 @@
 			toast.success('Changes scheduled');
 			announcement = 'Changes scheduled. They wait for the chosen window.';
 		} catch (error) {
+			// The dialog owns the inline copy. A silent stage leaves the error
+			// untagged, so toast once here; an interceptor toast stays the only
+			// one. Local pre-stage refusals keep their inline-only contract.
+			const message = inlineRpcMessage(error, 'Could not schedule the changes');
+			if (attemptedStage && !wasRpcErrorToasted(error)) toast.error(message);
 			if (serverId) await refreshScheduledBatch(serverId).catch(() => {});
-			throw error;
+			throw new Error(message, { cause: error });
 		}
 	}
 </script>

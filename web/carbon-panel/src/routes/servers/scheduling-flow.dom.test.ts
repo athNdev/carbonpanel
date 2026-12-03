@@ -736,6 +736,14 @@ test('a concurrent window retarget refuses a stale add and refreshes the store',
 			'the interceptor toast is not duplicated by the local add handler'
 		);
 		assert.match(failureToasts[0], /changed since it was reviewed/, 'the refusal explains itself');
+		const inline = overviewTarget.querySelector('[data-testid="scheduled-refusal"]');
+		assert.ok(inline, 'Overview shows the stale add refusal inline');
+		assert.match(inline.textContent ?? '', /changed since it was reviewed/);
+		assert.equal(
+			overviewTarget.querySelectorAll('[role="alert"]').length,
+			1,
+			'Overview shows exactly one inline refusal'
+		);
 		assert.match(
 			overviewTarget.textContent ?? '',
 			/After 5 idle minutes/,
@@ -874,6 +882,9 @@ test('a replacement batch at revision zero refuses a stale add', async () => {
 		const failures = toasts.filter((entry) => entry.startsWith('error:'));
 		assert.equal(failures.length, 1, 'the refusal is reported once');
 		assert.match(failures[0], /changed since it was reviewed/);
+		const inline = overviewTarget.querySelector('[data-testid="scheduled-refusal"]');
+		assert.ok(inline, 'Overview shows the replacement-batch refusal inline');
+		assert.match(inline.textContent ?? '', /changed since it was reviewed/);
 	} finally {
 		unmount(overviewUi);
 		configUi.$destroy();
@@ -884,7 +895,7 @@ test('a replacement batch at revision zero refuses a stale add', async () => {
 
 test('a stale delete refusal refreshes the replacement batch and reports once', async () => {
 	let refused = false;
-	let current = {
+	const current = {
 		open: true,
 		batchId: 'batch-A',
 		window: ConfigApplyWindow.NEXT_RESTART,
@@ -900,11 +911,16 @@ test('a stale delete refusal refreshes the replacement batch and reports once', 
 		applyAtUnix: 0n,
 		idleMinutes: 9,
 		revision: 2n,
-		items: [{ id: 'item-B', kind: 'config', action: 'update', summary: 'config: motd (replacement)' }]
+		items: [
+			{ id: 'item-B', kind: 'config', action: 'update', summary: 'config: motd (replacement)' }
+		]
 	};
 	const configClient = {
 		getServerConfig: async () => ({ categories: config('live') }),
-		getUpdateBatch: async () => ({ ...(refused ? replacement : current), items: [...(refused ? replacement : current).items] }),
+		getUpdateBatch: async () => ({
+			...(refused ? replacement : current),
+			items: [...(refused ? replacement : current).items]
+		}),
 		updateServerConfig: async () => ({ categories: config('live') }),
 		discardUpdateBatch: async () => {
 			refused = true;
@@ -956,7 +972,7 @@ test('a stale delete refusal refreshes the replacement batch and reports once', 
 	}
 });
 
-test('edit-schedule refusal stays inline instead of duplicating a toast', async () => {
+test('edit-schedule refusal shows one inline error and one toast', async () => {
 	const configClient = {
 		getServerConfig: async () => ({ categories: config('live') }),
 		getUpdateBatch: async () => ({
@@ -969,7 +985,9 @@ test('edit-schedule refusal stays inline instead of duplicating a toast', async 
 			items: [{ id: 'item-A', kind: 'config', action: 'update', summary: 'config: motd (A)' }]
 		}),
 		updateServerConfig: async (_request: Record<string, unknown>, options?: unknown) => {
-			const refusal = new Error('The scheduled batch changed since it was reviewed.');
+			const refusal = new Error(
+				'[failed_precondition] The scheduled batch changed since it was reviewed.'
+			);
 			if (!hasSilentHeader(options)) toasts.push(`error:${refusal.message}`);
 			throw refusal;
 		},
@@ -994,25 +1012,30 @@ test('edit-schedule refusal stays inline instead of duplicating a toast', async 
 		await flush(140);
 
 		const alert = editDialog.querySelector('[role="alert"]');
-		assert.ok(alert, 'the dialog owns the refusal message');
+		assert.ok(alert, 'the dialog owns the inline refusal');
 		assert.match(alert.textContent ?? '', /changed since it was reviewed/);
-		assert.deepEqual(
-			toasts.filter((entry) => entry.startsWith('error:')),
-			[],
-			'the dialog failure is not also toasted'
+		assert.doesNotMatch(
+			alert.textContent ?? '',
+			/\[failed_precondition\]/,
+			'the inline copy strips the transport prefix'
 		);
+		const failures = toasts.filter((entry) => entry.startsWith('error:'));
+		assert.equal(failures.length, 1, 'the silent refusal raises exactly one toast');
+		assert.doesNotMatch(failures[0], /\[failed_precondition\]/);
 	} finally {
 		unmount(overviewUi);
 		overviewTarget.remove();
 	}
 });
 
-test('initial scheduling refusal stays inline instead of duplicating a toast', async () => {
+test('initial scheduling refusal shows one inline error and one toast', async () => {
 	const configClient = {
 		getServerConfig: async () => ({ categories: config('live') }),
 		getUpdateBatch: async () => closedBatch(),
 		updateServerConfig: async (_request: Record<string, unknown>, options?: unknown) => {
-			const refusal = new Error('The scheduled batch changed since it was reviewed.');
+			const refusal = new Error(
+				'[failed_precondition] The scheduled batch changed since it was reviewed.'
+			);
 			if (!hasSilentHeader(options)) toasts.push(`error:${refusal.message}`);
 			throw refusal;
 		},
@@ -1045,13 +1068,16 @@ test('initial scheduling refusal stays inline instead of duplicating a toast', a
 		await flush(160);
 
 		const alert = scheduleDialog.querySelector('[role="alert"]');
-		assert.ok(alert, 'the dialog owns the refusal message');
+		assert.ok(alert, 'the dialog owns the inline refusal');
 		assert.match(alert.textContent ?? '', /changed since it was reviewed/);
-		assert.deepEqual(
-			toasts.filter((entry) => entry.startsWith('error:')),
-			[],
-			'the initial schedule failure is not also toasted'
+		assert.doesNotMatch(
+			alert.textContent ?? '',
+			/\[failed_precondition\]/,
+			'the inline copy strips the transport prefix'
 		);
+		const failures = toasts.filter((entry) => entry.startsWith('error:'));
+		assert.equal(failures.length, 1, 'the silent refusal raises exactly one toast');
+		assert.doesNotMatch(failures[0], /\[failed_precondition\]/);
 	} finally {
 		unmount(barUi);
 		configUi.$destroy();

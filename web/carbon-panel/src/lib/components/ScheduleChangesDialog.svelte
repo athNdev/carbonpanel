@@ -7,6 +7,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 <script lang="ts">
 	import { CarbonButton, CarbonModal, CarbonTag } from '$lib/components/carbon';
+	import { inlineRpcMessage } from '$lib/api/rpc-error';
 	import {
 		DEFAULT_IDLE_MINUTES,
 		localDateTimeValue,
@@ -100,10 +101,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			await onsubmit(draft);
 			open = false;
 		} catch (error) {
-			errorMessage =
-				error instanceof Error && error.message
-					? error.message
-					: 'The schedule could not be saved.';
+			errorMessage = inlineRpcMessage(error, 'The schedule could not be saved.');
 		} finally {
 			submitting = false;
 		}
@@ -168,6 +166,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 					<input
 						id={`${prefix}-apply-at`}
 						type="datetime-local"
+						placeholder="Choose a time"
 						bind:value={applyAtLocal}
 						required
 					/>

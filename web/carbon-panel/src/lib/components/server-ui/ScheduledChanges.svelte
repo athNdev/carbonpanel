@@ -142,6 +142,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		const entry = configurationEntry;
 		if (!entry?.schedule || adding) return;
 		adding = true;
+		refusal = '';
 		try {
 			// Join the batch the operator reviewed. A concurrent window edit or a
 			// replacement batch is refused instead of silently retargeting this
@@ -151,13 +152,12 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			toast.success('Unsaved configuration changes added to the scheduled batch');
 		} catch (error) {
 			// Show the authoritative window after a refusal; the stale local
-			// copy must not keep offering the old schedule.
+			// copy must not keep offering the old schedule. The interceptor
+			// owns the single toast, while Overview owns the inline copy.
+			const message = inlineRpcMessage(error, 'Could not add the unsaved configuration changes');
+			refusal = message;
+			if (!wasRpcErrorToasted(error)) toast.error(message);
 			await refreshScheduledBatch(serverId).catch(() => {});
-			// The RPC interceptor already toasted this failure. Showing the
-			// local fallback too would duplicate the same message.
-			if (!wasRpcErrorToasted(error)) {
-				toast.error(inlineRpcMessage(error, 'Could not add the unsaved configuration changes'));
-			}
 		} finally {
 			adding = false;
 			focusTarget?.focus();
@@ -165,16 +165,17 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	}
 
 	async function saveSchedule(window: ScheduleWindowDraft) {
+		refusal = '';
 		try {
 			await rescheduleScheduledBatch(serverId, window, batch.batchId, batch.revision);
 			toast.success('Schedule updated');
 		} catch (error) {
-			// A stale revision or a legacy cron row is a refusal, not a silent
-			// overwrite. The store already refreshed so the operator sees the
-			// authoritative window.
-			throw new Error(inlineRpcMessage(error, 'The schedule could not be updated'), {
-				cause: error
-			});
+			// The edit dialog owns the inline refusal. The silent RPC leaves
+			// this error untagged, so raise exactly one toast here; a tagged
+			// interceptor failure must not be toasted a second time.
+			const message = inlineRpcMessage(error, 'The schedule could not be updated');
+			if (!wasRpcErrorToasted(error)) toast.error(message);
+			throw new Error(message, { cause: error });
 		}
 	}
 </script>

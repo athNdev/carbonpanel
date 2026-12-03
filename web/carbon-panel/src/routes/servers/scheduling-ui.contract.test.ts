@@ -25,6 +25,7 @@ test('the schedule dialog is a Carbon modal with one labelled decision', () => {
 		assert.ok(dialog.includes(label), `${label} is an offered window`);
 	}
 	assert.match(dialog, /type="datetime-local"/);
+	assert.match(dialog, /type="datetime-local"[\s\S]*?placeholder="Choose a time"/);
 	assert.match(dialog, /Saved as UTC/);
 	assert.match(dialog, /role="alert"/);
 	assert.match(dialog, /role="status"|aria-live="polite"/);
