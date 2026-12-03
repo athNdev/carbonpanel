@@ -248,7 +248,6 @@ one at https://mozilla.org/MPL/2.0/.
 			<CarbonButton
 				kind="primary"
 				size="sm"
-				class="gap-2"
 				onclick={() => saveRouting(false)}
 				disabled={!hasChanges || saving || !!hostnameError}
 			>
@@ -401,7 +400,6 @@ one at https://mozilla.org/MPL/2.0/.
 							<CarbonButton
 								kind="primary"
 								size="md"
-								class="gap-2"
 								onclick={() => saveRouting(false)}
 								disabled={!hasChanges || saving || !!hostnameError}
 							>

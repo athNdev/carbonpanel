@@ -463,7 +463,7 @@ one at https://mozilla.org/MPL/2.0/.
 	<CarbonPageHeader title="Modpacks" description="Browse, import and manage modpack packages">
 		{#snippet actions()}
 			<CarbonButton kind="primary" size="md" onclick={() => (showImportModal = true)}>
-				<Upload class="mr-1.5 h-4 w-4" />
+				<Upload class="h-4 w-4" />
 				Import modpack
 			</CarbonButton>
 
@@ -473,7 +473,7 @@ one at https://mozilla.org/MPL/2.0/.
 				class="whitespace-nowrap"
 				onclick={() => goto(resolve('/modpacks/studio'))}
 			>
-				<Boxes class="mr-1.5 h-4 w-4" />
+				<Boxes class="h-4 w-4" />
 				Modpack Studio
 			</CarbonButton>
 
@@ -483,7 +483,7 @@ one at https://mozilla.org/MPL/2.0/.
 				class="whitespace-nowrap"
 				onclick={() => (showManifestInspector = true)}
 			>
-				<FileSearch class="mr-1.5 h-4 w-4" />
+				<FileSearch class="h-4 w-4" />
 				Inspect manifest
 			</CarbonButton>
 		{/snippet}
@@ -517,7 +517,7 @@ one at https://mozilla.org/MPL/2.0/.
 					class="h-7 text-xs"
 					href={resolve('/settings?tab=api-keys')}
 				>
-					<Settings class="mr-1 h-3.5 w-3.5" />
+					<Settings class="h-3.5 w-3.5" />
 					Custom API key
 				</CarbonButton>
 			</div>
@@ -595,7 +595,7 @@ one at https://mozilla.org/MPL/2.0/.
 				<div class="flex flex-wrap items-center justify-between gap-2 pt-1">
 					<div class="flex items-center gap-2">
 						<CarbonButton kind="tertiary" size="sm" onclick={syncModpacks} disabled={syncing}>
-							<RefreshCw class={`mr-1.5 h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
+							<RefreshCw class={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
 							Sync from {indexerName}
 						</CarbonButton>
 					</div>
@@ -876,7 +876,7 @@ one at https://mozilla.org/MPL/2.0/.
 						</p>
 					</div>
 					<CarbonButton kind="primary" size="md" onclick={chooseZipFile} disabled={uploading}>
-						<Upload class="mr-2 h-4 w-4" />
+						<Upload class="h-4 w-4" />
 						{uploading ? 'Importing…' : 'Choose ZIP file'}
 					</CarbonButton>
 				</section>
@@ -969,10 +969,10 @@ one at https://mozilla.org/MPL/2.0/.
 							disabled={importingRemote || !remoteUrl.trim()}
 						>
 							{#if importingRemote}
-								<Loader2 class="mr-2 h-4 w-4 animate-spin" />
+								<Loader2 class="h-4 w-4 animate-spin" />
 								Downloading and importing…
 							{:else}
-								<Download class="mr-2 h-4 w-4" />
+								<Download class="h-4 w-4" />
 								Import modpack
 							{/if}
 						</CarbonButton>

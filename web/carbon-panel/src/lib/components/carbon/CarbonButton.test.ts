@@ -77,6 +77,42 @@ test('an enabled link button retains its destination', () => {
 	}
 });
 
+test('button and link variants share the logical icon-to-label gap token', () => {
+	// Callers must not recreate this with mr-*/ml-* or a local gap. The token
+	// also spaces the loading spinner and trailing icons because they are
+	// direct flex children too.
+	for (const props of [{}, { href: '/destination' }]) {
+		const ui = mountButton(props);
+		try {
+			const control = props.href ? ui.anchor : ui.button;
+			assert.ok(control, 'Expected the selected variant to render');
+			assert.ok(
+				control.className.includes('gap-[var(--carbon-button-icon-gap)]'),
+				'both variants must use the same shared icon gap token'
+			);
+			assert.ok(
+				control.className.includes('[&[aria-busy=true]>svg:first-of-type]:hidden'),
+				'loading must hide a leading icon instead of showing it beside the spinner'
+			);
+		} finally {
+			ui.unmount();
+		}
+	}
+});
+
+test('an icon-only control keeps its square box', () => {
+	const ui = mountButton({ iconOnly: true, 'aria-label': 'Refresh' });
+	try {
+		assert.ok(ui.button, 'Expected a rendered button');
+		assert.ok(ui.button.className.includes('!justify-center'));
+		assert.ok(ui.button.className.includes('!p-0'));
+		assert.match(ui.button.className, /!h-\[var\(--carbon-control-md\)\]/);
+		assert.match(ui.button.className, /!w-\[var\(--carbon-control-md\)\]/);
+	} finally {
+		ui.unmount();
+	}
+});
+
 test('a loading button renders the arc spinner, not a square border loader', () => {
 	const ui = mountButton({ loading: true });
 	try {

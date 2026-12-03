@@ -353,7 +353,7 @@ one at https://mozilla.org/MPL/2.0/.
 						showCreateInviteDialog = true;
 					}}
 				>
-					<TicketPlus class="mr-2 h-4 w-4" />
+					<TicketPlus class="h-4 w-4" />
 					Create Invite
 				</CarbonButton>
 				<CarbonButton
@@ -362,7 +362,7 @@ one at https://mozilla.org/MPL/2.0/.
 						showCreateDialog = true;
 					}}
 				>
-					<UserPlus class="mr-2 h-4 w-4" />
+					<UserPlus class="h-4 w-4" />
 					Add User
 				</CarbonButton>
 			{/if}
@@ -698,7 +698,7 @@ one at https://mozilla.org/MPL/2.0/.
 										onclick={() => toggleRole(newUserForm, role.name)}
 									>
 										{#if newUserForm.roles.includes(role.name)}
-											<Check class="mr-1 h-3 w-3" />
+											<Check class="h-3 w-3" />
 										{/if}
 										{role.name}
 									</CarbonButton>
@@ -716,7 +716,7 @@ one at https://mozilla.org/MPL/2.0/.
 					>
 						Cancel
 					</CarbonButton>
-					<CarbonButton onclick={createUser} class="h-11 gap-2 px-8">
+					<CarbonButton onclick={createUser} class="h-11 px-8">
 						<UserPlus class="h-4 w-4" />
 						Create User
 					</CarbonButton>
@@ -846,7 +846,7 @@ one at https://mozilla.org/MPL/2.0/.
 											onclick={() => toggleRole(editUserForm, role.name)}
 										>
 											{#if editUserForm.roles.includes(role.name)}
-												<Check class="mr-1 h-3 w-3" />
+												<Check class="h-3 w-3" />
 											{/if}
 											{role.name}
 										</CarbonButton>
@@ -886,7 +886,7 @@ one at https://mozilla.org/MPL/2.0/.
 					<CarbonButton kind="tertiary" onclick={() => (showEditDialog = false)} class="h-11 px-6">
 						Cancel
 					</CarbonButton>
-					<CarbonButton onclick={updateUser} class="h-11 gap-2 px-8">
+					<CarbonButton onclick={updateUser} class="h-11 px-8">
 						<Save class="h-4 w-4" />
 						Save Changes
 					</CarbonButton>
@@ -998,7 +998,7 @@ one at https://mozilla.org/MPL/2.0/.
 										disabled={creatingInvite}
 									>
 										{#if newInviteForm.roles.includes(role)}
-											<Check class="mr-1 h-3 w-3" />
+											<Check class="h-3 w-3" />
 										{/if}
 										{role}
 									</CarbonButton>
@@ -1085,7 +1085,7 @@ one at https://mozilla.org/MPL/2.0/.
 					>
 						Cancel
 					</CarbonButton>
-					<CarbonButton onclick={createInvite} disabled={creatingInvite} class="h-11 gap-2 px-8">
+					<CarbonButton onclick={createInvite} disabled={creatingInvite} class="h-11 px-8">
 						{#if creatingInvite}
 							<Loader2 class="h-4 w-4 animate-spin" />
 							Creating…

@@ -3158,7 +3158,7 @@ one at https://mozilla.org/MPL/2.0/.
 						<CarbonButton
 							kind="secondary"
 							size="md"
-							class="gap-2 whitespace-nowrap"
+							class="whitespace-nowrap"
 							disabled={loading || Boolean(archiveSubmission)}
 							onclick={prevStep}
 						>
@@ -3171,7 +3171,7 @@ one at https://mozilla.org/MPL/2.0/.
 						<CarbonButton
 							kind="primary"
 							size="md"
-							class="gap-2 whitespace-nowrap"
+							class="whitespace-nowrap"
 							disabled={loading || Boolean(archiveSubmission)}
 							onclick={nextStep}
 						>
@@ -3183,7 +3183,7 @@ one at https://mozilla.org/MPL/2.0/.
 							type="submit"
 							kind="primary"
 							size="md"
-							class="gap-2 whitespace-nowrap"
+							class="whitespace-nowrap"
 							disabled={loading ||
 								loadingVersions ||
 								loadingModpackVersions ||
