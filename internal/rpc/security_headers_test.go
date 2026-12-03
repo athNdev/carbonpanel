@@ -3,7 +3,6 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-
 // Merged in the MINE-172 integration: this file existed independently on
 // both lines of development, so the union of both test sets is kept.
 

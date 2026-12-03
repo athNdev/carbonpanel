@@ -32,6 +32,10 @@ sources:
 - Generic container recovery keeps this kind's lock. Startup reconciliation
   reviews the batch, not the container, and advances the row only after the rows
   are discarded and leftover staged bytes are removed.
+- A discarded batch must not own a retained publication or applied-row evidence:
+  the RPC refuses that whole-batch discard before it journals, and startup
+  reconciliation refuses the same batches and never closes a sealed or published
+  batch after an allowed item discard, keeping the lock, rows and undo tree for review.
 - A journal row written before the target existed is reconciled only when the
   server has no staged content or config left; recovery never guesses that a
   still-staged row was meant to vanish. The operation stays locked and goes to
@@ -39,19 +43,16 @@ sources:
 - A recorded batch target is checked against the operation's server before any
   row or byte is discarded, so a corrupt payload cannot touch another server's
   batch.
-- `-operations resolve` refuses an active `discard-update-batch` operation
-  unless `-force` is given. Resolve only clears the lock, so releasing a discard
-  without `-force` could leave staged rows or bytes that startup reconciliation
-  never finishes. The refusal names the operation and server and directs the
-  operator to restart the panel so startup reconciliation runs, or to pass
-  `-force` to release without reconciling.
-- A discarded content row that still has a non-empty `stage_path` is the durable
-  marker for a byte removal that failed after the row replacement. Startup
-  sweeps every such row across all batches and servers, bounded to one run, and
-  removes only `.carbon-panel/staged/<row>` through the row server's accessor. A
-  missing directory is success; a failure is logged and left for the next
-  startup. After a successful removal the row clears `stage_path` but keeps its
-  discarded status, so later startups do not rescan it.
+- `-operations resolve` refuses an active `discard-update-batch` unless `-force`
+  is given: resolve only clears the lock, so staged rows or bytes could remain
+  unreconciled. The refusal names the operation and server and directs the
+  operator to restart the panel so startup recovery runs, or to pass `-force`.
+- A discarded content row with a non-empty `stage_path` marks a byte removal that
+  failed after the row replacement. Startup sweeps every such row across all
+  batches and servers, bounded to one run, removes only `.carbon-panel/staged/<row>`
+  through the row server's accessor, treats a missing directory as success and
+  logs a failure for the next startup. Success clears `stage_path`, keeps the
+  discarded status, and later startups skip the row.
 
 # Read next
 

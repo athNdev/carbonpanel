@@ -19,6 +19,7 @@ import (
 	"testing"
 
 	"github.com/athNdev/carbon-panel/internal/config"
+	"github.com/athNdev/carbon-panel/internal/datawrite"
 	"github.com/athNdev/carbon-panel/internal/db"
 	"github.com/athNdev/carbon-panel/internal/indexers"
 	"github.com/athNdev/carbon-panel/internal/indexers/fuego"
@@ -403,12 +404,17 @@ func TestModOnlineManager_ExplicitModrinthVersionsSkipHangarFallback(t *testing.
 	assert.Zero(t, hangarCalls.Load(), "an explicit Modrinth selection must not query Hangar")
 }
 
+// TestModOnlineManager_InstallWritesToPluginsDirectory proves the REST install
+// entry point takes the shared data-write gate before touching the node's data
+// directory, and writes plugin jars for the paper loader family.
 func TestModOnlineManager_InstallWritesToPluginsDirectory(t *testing.T) {
 	log := logger.New()
-	store, _, dataRoot := newModSearchStore(t)
+	store, server, dataRoot := newModSearchStore(t)
 
 	jarBytes := []byte("fake-plugin-jar-contents")
-	mockCDN := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	var downloads atomic.Int32
+	mockCDN := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		downloads.Add(1)
 		_, _ = w.Write(jarBytes)
 	}))
 	t.Cleanup(mockCDN.Close)
@@ -421,6 +427,19 @@ func TestModOnlineManager_InstallWritesToPluginsDirectory(t *testing.T) {
 		{Name: "evil", FileName: "../escape.jar", DownloadURL: mockCDN.URL + "/escape.jar"},
 	}})
 	require.NoError(t, err)
+
+	// A reviewed candidate publication holds the exclusive gate. The REST
+	// entry point must refuse before downloading or creating the directory.
+	owned, err := datawrite.AcquireExclusive(context.Background(), server.ID)
+	require.NoError(t, err)
+	t.Cleanup(owned.Release)
+	blocked := httptest.NewRecorder()
+	manager.ServeHTTP(blocked, httptest.NewRequest(http.MethodPost, "/api/v1/servers/srv-paper/mods/install", bytes.NewReader(body)))
+	require.Equal(t, http.StatusConflict, blocked.Code, blocked.Body.String())
+	require.Contains(t, blocked.Body.String(), datawrite.ErrExclusiveHeld.Error())
+	require.Zero(t, downloads.Load())
+	require.NoDirExists(t, filepath.Join(dataRoot, "plugins"))
+	owned.Release()
 
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/servers/srv-paper/mods/install", bytes.NewReader(body))
 	rec := httptest.NewRecorder()

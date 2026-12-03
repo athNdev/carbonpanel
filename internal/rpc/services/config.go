@@ -126,6 +126,12 @@ func (s *ConfigService) UpdateServerConfig(ctx context.Context, req *connect.Req
 		return nil, connect.NewError(connect.CodeNotFound, errors.New("server not found"))
 	}
 
+	releaseWrite, err := beginDataWrite(server.ID)
+	if err != nil {
+		return nil, err
+	}
+	defer releaseWrite()
+
 	// Get existing config
 	config, err := s.store.GetServerConfig(ctx, msg.ServerId)
 	if err != nil {
@@ -150,6 +156,9 @@ func (s *ConfigService) UpdateServerConfig(ctx context.Context, req *connect.Req
 	// Save updated config
 	if err := s.store.SaveServerConfig(ctx, config); err != nil {
 		s.log.Error("Failed to save server config: %v", err)
+		if errors.Is(err, storage.ErrStagedModVersionChange) {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, err)
+		}
 		return nil, connect.NewError(connect.CodeInternal, errors.New("failed to save server configuration"))
 	}
 

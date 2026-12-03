@@ -127,8 +127,8 @@ func TestNextRestartCommitDoesNotInterleaveWithDirectDataWrite(t *testing.T) {
 	write, err := module.TryBeginServerDataWrite(server.ID)
 	require.NoError(t, err)
 
-	undo, err := CommitNextRestartFiles(ctx, store, server, nil, nil)
-	require.Nil(t, undo)
+	commit, err := CommitNextRestartFiles(ctx, store, server, nil, nil)
+	require.Nil(t, commit)
 	require.ErrorIs(t, err, module.ErrServerDataWrite)
 
 	body, err := os.ReadFile(filepath.Join(data, "keep.txt"))
@@ -144,13 +144,13 @@ func TestNextRestartCommitDoesNotInterleaveWithDirectDataWrite(t *testing.T) {
 
 	// The same commit proceeds once the direct write has released the path.
 	write.Release()
-	undo, err = CommitNextRestartFiles(ctx, store, server, nil, nil)
+	commit, err = CommitNextRestartFiles(ctx, store, server, nil, nil)
 	require.NoError(t, err)
-	require.NotNil(t, undo)
+	require.NotNil(t, commit)
 	body, err = os.ReadFile(filepath.Join(data, "keep.txt"))
 	require.NoError(t, err)
 	require.Equal(t, "new", string(body))
-	undo()
+	require.NoError(t, commit.Undo())
 	body, err = os.ReadFile(filepath.Join(data, "keep.txt"))
 	require.NoError(t, err)
 	require.Equal(t, "old", string(body))
@@ -158,7 +158,8 @@ func TestNextRestartCommitDoesNotInterleaveWithDirectDataWrite(t *testing.T) {
 
 // The claim has to cover the whole next-restart commit, including the staged
 // module preflight, so a direct panel write is refused while the commit runs.
-// It must also be released on the success path: a later direct write proceeds.
+// The returned handle keeps it until Undo or Finish, so a later direct write
+// proceeds only once the caller has resolved the commit.
 func TestNextRestartCommitOwnsDataPathUntilItReturns(t *testing.T) {
 	ctx := context.Background()
 	store, data := newStageStore(t)
@@ -178,7 +179,7 @@ func TestNextRestartCommitOwnsDataPathUntilItReturns(t *testing.T) {
 	require.NoError(t, err)
 
 	var writeErr error
-	undo, err := CommitNextRestartFiles(ctx, store, server, func(context.Context, string) error {
+	commit, err := CommitNextRestartFiles(ctx, store, server, func(context.Context, string) error {
 		return nil
 	}, func(_ context.Context, moduleID string) error {
 		require.Equal(t, "mod-next-restart", moduleID)
@@ -186,13 +187,15 @@ func TestNextRestartCommitOwnsDataPathUntilItReturns(t *testing.T) {
 		return nil
 	})
 	require.NoError(t, err)
-	require.NotNil(t, undo)
+	require.NotNil(t, commit)
 	require.ErrorIs(t, writeErr, module.ErrStagedPublication)
 
+	_, err = module.TryBeginServerDataWrite(server.ID)
+	require.ErrorIs(t, err, module.ErrStagedPublication, "the handle keeps the claim until Undo or Finish")
+	commit.Finish()
 	write, err := module.TryBeginServerDataWrite(server.ID)
-	require.NoError(t, err, "the commit must release its claim on the success path")
+	require.NoError(t, err, "Finish releases the claim on the success path")
 	write.Release()
-	undo()
 }
 
 // A failure after CommitNextRestartFiles has taken the data-path claim must
@@ -221,7 +224,7 @@ func TestNextRestartCommitReleasesDataPathOnPreflightDenial(t *testing.T) {
 
 	denial := errors.New("host-extension approval is missing")
 	var held error
-	undo, err := CommitNextRestartFiles(ctx, store, server, func(context.Context, string) error {
+	commit, err := CommitNextRestartFiles(ctx, store, server, func(context.Context, string) error {
 		t.Fatal("a preflight denial must stop before the recreate callback")
 		return nil
 	}, func(_ context.Context, moduleID string) error {
@@ -229,7 +232,7 @@ func TestNextRestartCommitReleasesDataPathOnPreflightDenial(t *testing.T) {
 		_, held = module.TryBeginServerDataWrite(server.ID)
 		return denial
 	})
-	require.Nil(t, undo)
+	require.Nil(t, commit)
 	require.ErrorIs(t, err, denial)
 	require.ErrorIs(t, held, module.ErrStagedPublication, "the preflight runs while the commit holds the claim")
 

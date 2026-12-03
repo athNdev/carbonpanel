@@ -128,9 +128,8 @@ func TestApplyBatchConfigReadFailureAfterModuleRecreateRetainsEarlierModule(t *t
 		Status: storage.StatusStopped, ContainerID: "original", DataPath: t.TempDir(),
 	}
 	require.NoError(t, store.CreateServer(ctx, server))
-	// Stage the config before the content: admission refuses a conflicting
-	// window once the open batch has reviewed content, and this fixture only
-	// needs both rows in one at-time batch.
+	// Open the reviewed batch with its timed window first: admission refuses a
+	// conflicting window once the batch holds reviewed content.
 	when := time.Now().Add(-time.Minute).UTC()
 	_, err := store.StageServerConfigUpdate(ctx, server.ID, map[string]any{"motd": "staged"}, storage.UpdateWindowAtTime, &when, 0)
 	require.NoError(t, err)
@@ -309,9 +308,8 @@ func TestApplyBatchDefiniteServerRecreateFailureAfterModuleRecreateIsUncertain(t
 		Status: storage.StatusStopped, ContainerID: "original", DataPath: t.TempDir(),
 	}
 	require.NoError(t, store.CreateServer(ctx, server))
-	// Stage the config before the content: admission refuses a conflicting
-	// window once the open batch has reviewed content, and this fixture only
-	// needs both rows in one at-time batch.
+	// Open the reviewed batch with its timed window first: admission refuses a
+	// conflicting window once the batch holds reviewed content.
 	when := time.Now().Add(-time.Minute).UTC()
 	_, err := store.StageServerConfigUpdate(ctx, server.ID, map[string]any{"motd": "staged"}, storage.UpdateWindowAtTime, &when, 0)
 	require.NoError(t, err)

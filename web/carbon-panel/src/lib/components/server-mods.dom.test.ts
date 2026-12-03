@@ -65,11 +65,13 @@ mock.module('$lib/utils/chunked-upload', () => ({
 
 const { rpcClient } = await import('$lib/api/rpc-client');
 const originalModClient = rpcClient.mod;
+const originalTaskClient = { ...rpcClient.task };
 afterEach(() => {
 	errorToasts.length = 0;
 	successToasts.length = 0;
 	(rpcClient as unknown as { mod: typeof originalModClient }).mod = originalModClient;
 	uploadFileImpl = async (file) => ({ sessionId: `session-${file.name}` });
+	Object.assign(rpcClient.task, originalTaskClient);
 });
 const { ModSchema } = await import('$lib/proto/carbonpanel/v1/mod_pb');
 const { ModLoader, ServerSchema, ServerStatus } =
@@ -180,6 +182,13 @@ const server = create(ServerSchema, {
 });
 
 function mountUi() {
+	// The tab loads the per-server mod-update policy on mount. This test covers
+	// the mod call sites, so the policy seam answers "no policy configured"
+	// explicitly instead of letting the real client fail and add a policy toast.
+	Object.assign(rpcClient.task, {
+		listTasks: async () => ({ tasks: [] }),
+		listTaskExecutions: async () => ({ executions: [] })
+	});
 	const target = document.createElement('div');
 	document.body.appendChild(target);
 	const instance = mount(ServerMods as never, { target, props: { server, active: true } });
@@ -208,6 +217,28 @@ test('the installed row exposes the status cell used by the narrow card grid', a
 		const status = ui.target.querySelector('td.mods-status-cell');
 		assert.ok(status, 'the status cell carries the narrow-grid marker');
 		assert.match(status?.textContent ?? '', /Active/);
+	} finally {
+		ui.unmount();
+	}
+});
+
+test('a completed update check announces its summary from one live region', async () => {
+	stubModClient();
+	const ui = mountUi();
+	try {
+		await flush();
+		const check = ui.target.querySelector(
+			'button[aria-label="Check for updates"]'
+		) as HTMLButtonElement | null;
+		assert.ok(check, 'the check trigger is present');
+		check.click();
+		await flush();
+		// The summarizer counts the single installed file with no preview state.
+		const summary = 'Checked 1 installed file.';
+		const announcing = [...ui.target.querySelectorAll('[role="status"]')].filter((node) =>
+			(node.textContent ?? '').includes(summary)
+		);
+		assert.equal(announcing.length, 1, 'the check summary is announced exactly once');
 	} finally {
 		ui.unmount();
 	}
@@ -359,7 +390,9 @@ test('a failed update check keeps the installed rows and reports on the strip (i
 			/Couldn't load installed mods/,
 			'a check failure must not replace the list with the load-error state'
 		);
-		const status = ui.target.querySelector('[role="status"]');
+		// #687 adds a separate persistent selection-notice live region ahead of
+		// the update strip; both are role=status, so target the strip element.
+		const status = ui.target.querySelector('div[role="status"]');
 		assert.ok(status, 'the status strip renders');
 		assert.match(
 			status.textContent ?? '',

@@ -15,16 +15,13 @@ review_after: 2027-01-28
 # Parts
 
 - [Staged server updates — Rule](staged-updates-rule.md) — A server has one open update batch. Staging adds to that batch. It must not
+- [Staged server updates — Publication](staged-updates-publication.md) — A due staged batch publishes through the journal; recovery and retry semantics preserve live data.
 
 # Discard outcome
 
-Discard holds the per-server operation lease and replaces its batch rows before
-it deletes any staged byte: content and config rows become discarded and the
-batch closes in one transaction, then the staged directories are removed. A
-crash can therefore leave only unreferenced bytes, never a staged delete row that
-a later apply would publish. The journal kind `discard-update-batch` records the
-batch or item target, generic container observation keeps its lock, and startup
-reconciliation finishes that target before releasing the lease.
+Discard holds the shared data-write and per-server operation leases. It replaces its batch rows (content and config discarded, batch closed)
+before deleting any staged byte, so a crash leaves only unreferenced bytes, never a staged delete row that a later apply would publish.
+Kind `discard-update-batch` records the target; startup reconciliation finishes it, sealed/published or applied-row batches are refused, and journal contention is reported as aborted.
 
 # Publisher outcome
 

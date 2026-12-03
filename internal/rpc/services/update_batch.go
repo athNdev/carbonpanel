@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"sort"
 	"strings"
 
@@ -49,10 +50,10 @@ func (s *ConfigService) GetUpdateBatch(ctx context.Context, req *connect.Request
 }
 
 // DiscardUpdateBatch drops one staged item, or the whole batch when no item is named.
-// The discard holds the per-server operation lease. Its journal row records the
-// target so a crash leaves a reconcilable batch: the rows are replaced before
-// any staged byte is deleted, and startup finishes the discard before releasing
-// the lock.
+// The discard holds the shared data-write lease and the per-server operation
+// lease. Its journal row records the target so a crash leaves a reconcilable
+// batch: the rows are replaced before any staged byte is deleted, and startup
+// finishes the discard before releasing the lock.
 func (s *ConfigService) DiscardUpdateBatch(ctx context.Context, req *connect.Request[v1.DiscardUpdateBatchRequest]) (*connect.Response[v1.DiscardUpdateBatchResponse], error) {
 	server, err := s.store.GetServer(ctx, req.Msg.GetServerId())
 	if err != nil {
@@ -77,10 +78,26 @@ func (s *ConfigService) discardOpenBatch(ctx context.Context, server *storage.Se
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
-	if batch == nil {
-		return connect.NewResponse(&v1.DiscardUpdateBatchResponse{}), nil
+	payload := ""
+	if batch != nil {
+		// Refuse before taking the journal: a retained publication or applied
+		// row must not leave a discard operation behind for startup recovery to
+		// repeat. The in-mutation check still covers a batch that seals between
+		// this read and the lease.
+		if err := s.refuseRetainedDiscard(ctx, batch.ID); err != nil {
+			return nil, err
+		}
+		payload = operation.DiscardBatchPayload(batch.ID)
 	}
-	if err := s.runDiscard(ctx, server, operation.DiscardBatchPayload(batch.ID), func() error {
+	// The lease and journal are taken even when no batch is open: a staged
+	// publication or mod-update staging window that owns the server must refuse
+	// the discard instead of letting it no-op through the middle of a write.
+	// Without a batch there is no target to recover, so an empty payload keeps
+	// startup reconciliation on its conservative no-target path.
+	if err := s.runDiscard(ctx, server, payload, func() error {
+		if batch == nil {
+			return nil
+		}
 		return s.discardWholeBatch(ctx, server, batch.ID)
 	}); err != nil {
 		return nil, err
@@ -90,16 +107,32 @@ func (s *ConfigService) discardOpenBatch(ctx context.Context, server *storage.Se
 
 // runDiscard journals one discard and maps its result to the RPC. The target is
 // recorded in the journal payload, not inferred later from the batch.
+// The shared data-write lease keeps a discard from interleaving with a
+// mod-update staging window, which owns the same lease while it prepares the
+// batch and writes its rows.
 func (s *ConfigService) runDiscard(ctx context.Context, server *storage.Server, payload string, discard func() error) error {
-	_, err := operation.RunJournaledOutcome(ctx, s.store, s.log, server, operation.KindDiscardBatch, "", payload, func(context.Context) (bool, error) {
+	releaseWrite, err := beginDataWrite(server.ID)
+	if err != nil {
+		return err
+	}
+	defer releaseWrite()
+	_, err = operation.RunJournaledOutcome(ctx, s.store, s.log, server, operation.KindDiscardBatch, "", payload, func(context.Context) (bool, error) {
 		return false, discard()
 	})
 	if err == nil {
 		return nil
 	}
+	// Keep the typed refusal from the inner operation (for example a
+	// missing item or wrong server) instead of flattening it to Internal.
 	var refusal *connect.Error
 	if errors.As(err, &refusal) {
 		return refusal
+	}
+	// A concurrent staging or publication owns the server journal. The
+	// discard did not run, so retrying after it finishes is valid.
+	if errors.Is(err, storage.ErrActiveOperation) || errors.Is(err, operation.ErrInProgress) {
+		return connect.NewError(connect.CodeAborted,
+			fmt.Errorf("discard refused while another operation owns the server: %w", err))
 	}
 	return connect.NewError(connect.CodeInternal, err)
 }
@@ -141,10 +174,35 @@ func (s *ConfigService) batchItems(ctx context.Context, batchID string) ([]*v1.S
 // it before removing any staged byte. A crash after the replacement leaves only
 // unreferenced bytes, which startup reconciliation removes.
 func (s *ConfigService) discardWholeBatch(ctx context.Context, server *storage.Server, batchID string) error {
+	if err := s.refuseRetainedDiscard(ctx, batchID); err != nil {
+		return err
+	}
 	if err := s.store.DiscardUpdateBatchState(ctx, batchID); err != nil {
 		return err
 	}
 	return s.removeDiscardedBatchBytes(ctx, server, batchID)
+}
+
+// refuseRetainedDiscard keeps a batch that still owns an acknowledged or
+// unresolved publication open. Closing it would orphan its recovery tree and
+// the applied rows that prove cleanup is owed, so the lifecycle retry must
+// resolve it first. The check runs before any row or byte mutation.
+func (s *ConfigService) refuseRetainedDiscard(ctx context.Context, batchID string) error {
+	batch, err := s.store.GetUpdateBatch(ctx, batchID)
+	if err != nil {
+		return connect.NewError(connect.CodeInternal, err)
+	}
+	if batch.SealedAt != nil || batch.PublishedAt != nil {
+		return connect.NewError(connect.CodeFailedPrecondition, errors.New("this update batch has a retained publication; retry the server start or restart before discarding it"))
+	}
+	applied, err := s.store.CountBatchContentByStatus(ctx, batch.ID, storage.StagedStatusApplied)
+	if err != nil {
+		return connect.NewError(connect.CodeInternal, err)
+	}
+	if applied > 0 {
+		return connect.NewError(connect.CodeFailedPrecondition, errors.New("this update batch has published content awaiting finalization; retry the server start or restart before discarding it"))
+	}
+	return nil
 }
 
 func (s *ConfigService) removeDiscardedBatchBytes(ctx context.Context, server *storage.Server, batchID string) error {
@@ -206,6 +264,19 @@ func (s *ConfigService) closeBatchIfEmpty(ctx context.Context, serverID string) 
 		return err
 	}
 	if len(content) > 0 || len(configs) > 0 {
+		return nil
+	}
+	// Discarding the last staged row must not close a batch that still owns a
+	// retained publication or applied content recovery. Keep it open so the
+	// next lifecycle retry can finalize it without losing the undo tree.
+	if batch.SealedAt != nil || batch.PublishedAt != nil {
+		return nil
+	}
+	applied, err := s.store.CountBatchContentByStatus(ctx, batch.ID, storage.StagedStatusApplied)
+	if err != nil {
+		return err
+	}
+	if applied > 0 {
 		return nil
 	}
 	return s.store.CloseUpdateBatch(ctx, batch.ID, storage.UpdateBatchDiscarded)

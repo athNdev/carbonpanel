@@ -3,7 +3,6 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-
 package handlers
 
 import (
@@ -17,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/athNdev/carbon-panel/internal/config"
+	"github.com/athNdev/carbon-panel/internal/datawrite"
 	storage "github.com/athNdev/carbon-panel/internal/db"
 	"github.com/athNdev/carbon-panel/pkg/logger"
 	"github.com/stretchr/testify/assert"
@@ -141,4 +141,44 @@ func TestStagedConfigHandler_Lifecycle(t *testing.T) {
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	assert.Equal(t, http.StatusOK, rec.Code)
+}
+
+// TestStagedConfigStageWriteAdmission pins the data-write gate's error mapping
+// for staging. An unusable server ID is a client error, while a publication
+// that already owns the path stays a retryable conflict instead of becoming a
+// validation failure.
+func TestStagedConfigStageWriteAdmission(t *testing.T) {
+	ctx := context.Background()
+	store := setupTestStore(t)
+	authMgr, policyEnforcer := testNoAuthPolicy(t)
+	h := NewStagedConfigHandler(store, logger.New(), authMgr, policyEnforcer)
+
+	stageBody := `{"changes":{"motd":"gate-admission"},"apply_mode":"on_restart"}`
+
+	t.Run("empty or whitespace server id is a bad request", func(t *testing.T) {
+		// ServeHTTP cannot route an empty path segment, but the generated
+		// StagedConfigService passes its request body server_id to the same
+		// operations, so the handler's error mapping must not report the
+		// gate's plain invalid-ID error as publication contention.
+		for _, serverID := range []string{"", "   ", "\t\n"} {
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/staged-config/x/staged", bytes.NewBufferString(stageBody))
+			h.handleStage(rec, req, serverID)
+			assert.Equal(t, http.StatusBadRequest, rec.Code, "server ID %q", serverID)
+			assert.Contains(t, rec.Body.String(), "requires a server ID", "server ID %q", serverID)
+		}
+	})
+
+	t.Run("held publication gate is a conflict", func(t *testing.T) {
+		const serverID = "srv-stage-gate-held"
+		lease, err := datawrite.AcquireExclusive(ctx, serverID)
+		require.NoError(t, err)
+		defer lease.Release()
+
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/staged-config/"+serverID+"/staged", bytes.NewBufferString(stageBody))
+		h.ServeHTTP(rec, req)
+		assert.Equal(t, http.StatusConflict, rec.Code)
+		assert.Contains(t, rec.Body.String(), datawrite.ErrExclusiveHeld.Error())
+	})
 }

@@ -107,6 +107,11 @@ func reconcileDiscard(ctx context.Context, store *storage.Store, op storage.Serv
 		if batch.ServerID != server.ID {
 			return fmt.Errorf("update batch %s is not on server %s", id, server.ID)
 		}
+		if reason, err := retainedBatchReason(ctx, store, batch); err != nil {
+			return err
+		} else if reason != "" {
+			return fmt.Errorf("refusing to discard retained update batch: %s", reason)
+		}
 		if err := store.DiscardUpdateBatchState(ctx, id); err != nil {
 			return err
 		}
@@ -202,9 +207,45 @@ func removeStagedRows(ctx context.Context, store *storage.Store, server *storage
 	return nil
 }
 
+// retainedBatchReason names the durable evidence that makes closing a batch
+// unsafe: a sealed or acknowledged publication still owns its recovery tree,
+// and applied content rows still prove cleanup is owed. An empty reason means
+// the batch owns no retained evidence and may be discarded.
+func retainedBatchReason(ctx context.Context, store *storage.Store, batch *storage.ServerUpdateBatch) (string, error) {
+	if batch == nil {
+		return "", nil
+	}
+	if batch.SealedAt != nil || batch.PublishedAt != nil {
+		return fmt.Sprintf("update batch %s still owns a retained publication", batch.ID), nil
+	}
+	applied, err := store.CountBatchContentByStatus(ctx, batch.ID, storage.StagedStatusApplied)
+	if err != nil {
+		return "", err
+	}
+	if applied > 0 {
+		return fmt.Sprintf("update batch %s still owns %d applied content row(s) awaiting cleanup", batch.ID, applied), nil
+	}
+	return "", nil
+}
+
 func closeDiscardedBatchIfEmpty(ctx context.Context, store *storage.Store, batchID string) error {
 	if batchID == "" {
 		return nil
+	}
+	batch, err := store.GetUpdateBatch(ctx, batchID)
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil
+		}
+		return err
+	}
+	// Recovery must not close a batch that still owns a retained publication
+	// tree or applied-row cleanup evidence, even when the allowed item discard
+	// emptied it. Keep the lock and report the batch for review instead.
+	if reason, err := retainedBatchReason(ctx, store, batch); err != nil {
+		return err
+	} else if reason != "" {
+		return fmt.Errorf("refusing to close retained update batch: %s", reason)
 	}
 	content, err := store.ListBatchContent(ctx, batchID)
 	if err != nil {

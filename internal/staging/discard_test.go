@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	storage "github.com/athNdev/carbon-panel/internal/db"
 	"github.com/athNdev/carbon-panel/internal/nodestorage"
@@ -176,4 +177,162 @@ func TestRecoverInterruptedDiscardRefusesForeignBatch(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(owner.DataPath, filepath.FromSlash(stagePath))); err != nil {
 		t.Fatalf("foreign batch's staged bytes were removed: %v", err)
 	}
+}
+
+// sealRetainedBatch marks a batch as a retained publication and writes its undo
+// tree, the state recovery must never close over.
+func sealRetainedBatch(t *testing.T, store *storage.Store, data, batchID string) string {
+	t.Helper()
+	now := time.Now().UTC()
+	require.NoError(t, store.DB().Model(&storage.ServerUpdateBatch{}).Where("id = ?", batchID).
+		Updates(map[string]any{"sealed_at": now, "published_at": now}).Error)
+	undo := filepath.Join(data, ".carbon-panel", "undo", batchID)
+	require.NoError(t, os.MkdirAll(undo, 0o755))
+	manifest := filepath.Join(undo, "manifest.json")
+	require.NoError(t, os.WriteFile(manifest, []byte("retained"), 0o644))
+	return manifest
+}
+
+func requireDiscardInReview(t *testing.T, ctx context.Context, store *storage.Store, opID, cause string) {
+	t.Helper()
+	active, err := store.GetServerOperation(ctx, opID)
+	require.NoError(t, err)
+	require.NotNil(t, active.ActiveServer, "recovery must keep the discard lock")
+	require.Equal(t, storage.ServerOperationPrepared, active.Phase)
+	require.Contains(t, active.LastError, cause)
+}
+
+// TestRecoverInterruptedDiscardRefusesRetainedBatchTarget simulates a crash
+// after a whole-batch discard journal row was inserted but before the retained
+// refusal ran. Startup recovery must not close the sealed batch or remove its
+// undo tree; it keeps the lock and reports the batch for review.
+func TestRecoverInterruptedDiscardRefusesRetainedBatchTarget(t *testing.T) {
+	ctx := context.Background()
+	store, data := newStageStore(t)
+	server := &storage.Server{ID: "discard-retained-batch", Name: "discard-retained-batch", DataPath: data, Status: storage.StatusStopped}
+	require.NoError(t, store.CreateServer(ctx, server))
+	row, err := store.AddStagedContent(ctx, &storage.StagedContentChange{
+		ServerID:   server.ID,
+		Kind:       storage.StagedKindFile,
+		Action:     storage.StagedActionDelete,
+		TargetPath: "live.txt",
+		FileName:   "live.txt",
+	})
+	require.NoError(t, err)
+	manifest := sealRetainedBatch(t, store, data, row.BatchID)
+	op, _, err := store.BeginServerOperation(ctx, server.ID, server.NodeID, server.ContainerID,
+		"discard-retained-batch", operation.KindDiscardBatch, operation.DiscardBatchPayload(row.BatchID))
+	require.NoError(t, err)
+
+	summary, err := RecoverInterruptedDiscards(ctx, store, nil)
+	require.NoError(t, err)
+	require.Equal(t, 1, summary.Scanned)
+	require.Zero(t, summary.Reconciled)
+	require.Equal(t, 1, summary.NeedsReview)
+
+	batch, err := store.GetUpdateBatch(ctx, row.BatchID)
+	require.NoError(t, err)
+	require.Equal(t, storage.UpdateBatchOpen, batch.Status)
+	require.NotNil(t, batch.SealedAt)
+	require.NotNil(t, batch.PublishedAt)
+	staged, err := store.GetStagedContent(ctx, row.ID)
+	require.NoError(t, err)
+	require.Equal(t, storage.StagedStatusStaged, staged.Status, "retained rows must not be replaced")
+	require.FileExists(t, manifest, "retained undo evidence must survive recovery")
+	requireDiscardInReview(t, ctx, store, op.ID, "retained")
+}
+
+// TestRecoverInterruptedDiscardItemKeepsRetainedBatchOpen simulates a crash
+// during an allowed item discard on a sealed batch that still has another row.
+// The item discard is applied, but recovery must leave the batch open and
+// report review instead of closing the sealed publication.
+func TestRecoverInterruptedDiscardItemKeepsRetainedBatchOpen(t *testing.T) {
+	ctx := context.Background()
+	store, data := newStageStore(t)
+	server := &storage.Server{ID: "discard-retained-item", Name: "discard-retained-item", DataPath: data, Status: storage.StatusStopped}
+	require.NoError(t, store.CreateServer(ctx, server))
+	discardRow, err := store.AddStagedContent(ctx, &storage.StagedContentChange{
+		ServerID:   server.ID,
+		Kind:       storage.StagedKindFile,
+		Action:     storage.StagedActionDelete,
+		TargetPath: "one.txt",
+		FileName:   "one.txt",
+	})
+	require.NoError(t, err)
+	remaining, err := store.AddStagedContent(ctx, &storage.StagedContentChange{
+		ServerID:   server.ID,
+		Kind:       storage.StagedKindFile,
+		Action:     storage.StagedActionDelete,
+		TargetPath: "two.txt",
+		FileName:   "two.txt",
+	})
+	require.NoError(t, err)
+	require.Equal(t, discardRow.BatchID, remaining.BatchID)
+	manifest := sealRetainedBatch(t, store, data, discardRow.BatchID)
+	op, _, err := store.BeginServerOperation(ctx, server.ID, server.NodeID, server.ContainerID,
+		"discard-retained-item", operation.KindDiscardBatch, operation.DiscardItemPayload(discardRow.ID))
+	require.NoError(t, err)
+
+	summary, err := RecoverInterruptedDiscards(ctx, store, nil)
+	require.NoError(t, err)
+	require.Equal(t, 1, summary.Scanned)
+	require.Zero(t, summary.Reconciled)
+	require.Equal(t, 1, summary.NeedsReview)
+
+	discarded, err := store.GetStagedContent(ctx, discardRow.ID)
+	require.NoError(t, err)
+	require.Equal(t, storage.StagedStatusDiscarded, discarded.Status, "the allowed item discard still applies")
+	staged, err := store.GetStagedContent(ctx, remaining.ID)
+	require.NoError(t, err)
+	require.Equal(t, storage.StagedStatusStaged, staged.Status)
+	batch, err := store.GetUpdateBatch(ctx, discardRow.BatchID)
+	require.NoError(t, err)
+	require.Equal(t, storage.UpdateBatchOpen, batch.Status)
+	require.NotNil(t, batch.SealedAt)
+	require.FileExists(t, manifest, "the sealed batch's undo evidence must survive recovery")
+	requireDiscardInReview(t, ctx, store, op.ID, "retained")
+}
+
+// TestRecoverInterruptedDiscardClosesUnretainedWholeBatch is the control: a
+// normal whole-batch discard without retained evidence still completes and
+// releases the lock.
+func TestRecoverInterruptedDiscardClosesUnretainedWholeBatch(t *testing.T) {
+	ctx := context.Background()
+	store, data := newStageStore(t)
+	server := &storage.Server{ID: "discard-unretained-batch", Name: "discard-unretained-batch", DataPath: data, Status: storage.StatusStopped}
+	require.NoError(t, store.CreateServer(ctx, server))
+	row, err := store.AddStagedContent(ctx, &storage.StagedContentChange{
+		ServerID:   server.ID,
+		Kind:       storage.StagedKindFile,
+		Action:     storage.StagedActionDelete,
+		TargetPath: "live.txt",
+		FileName:   "live.txt",
+	})
+	require.NoError(t, err)
+	op, _, err := store.BeginServerOperation(ctx, server.ID, server.NodeID, server.ContainerID,
+		"discard-unretained-batch", operation.KindDiscardBatch, operation.DiscardBatchPayload(row.BatchID))
+	require.NoError(t, err)
+
+	summary, err := RecoverInterruptedDiscards(ctx, store, nil)
+	require.NoError(t, err)
+	require.Equal(t, 1, summary.Scanned)
+	require.Equal(t, 1, summary.Reconciled)
+	require.Zero(t, summary.NeedsReview)
+
+	discarded, err := store.GetStagedContent(ctx, row.ID)
+	require.NoError(t, err)
+	require.Equal(t, storage.StagedStatusDiscarded, discarded.Status)
+	batch, err := store.GetUpdateBatch(ctx, row.BatchID)
+	require.NoError(t, err)
+	require.Equal(t, storage.UpdateBatchDiscarded, batch.Status)
+	open, err := store.OpenUpdateBatch(ctx, server.ID)
+	require.NoError(t, err)
+	require.Nil(t, open, "the discarded batch must be closed")
+	finished, err := store.GetServerOperation(ctx, op.ID)
+	require.NoError(t, err)
+	require.Equal(t, storage.ServerOperationComplete, finished.Phase)
+	require.Nil(t, finished.ActiveServer)
+	active, err := store.ListActiveServerOperations(ctx)
+	require.NoError(t, err)
+	require.Empty(t, active)
 }

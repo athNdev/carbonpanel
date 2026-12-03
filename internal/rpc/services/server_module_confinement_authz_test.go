@@ -58,8 +58,23 @@ func newStagedModuleConfinementFixture(t *testing.T, hostExtension bool) *staged
 	svc.docker, svc.pool = client, nil
 	ensureLocalTestNode(t, store, "test-node")
 
+	serverID := "staged-module-server"
+	moduleID := "staged-module"
+	templateID := "staged-module-template"
+	// The data-write gate and a retained publication recovery lease are
+	// process-wide and keyed by server ID. A deliberately failed publication in
+	// one subtest keeps its server's lease until a retry consumes it, so each
+	// fixture takes a distinct ID instead of borrowing the previous subtest's
+	// held path.
+	if name := strings.NewReplacer("/", "-", " ", "-").Replace(t.Name()); name != "" {
+		suffix := "-" + name
+		serverID += suffix
+		moduleID += suffix
+		templateID += suffix
+	}
+
 	server := &storage.Server{
-		ID: "staged-module-server", Name: "Staged module", NodeID: "test-node",
+		ID: serverID, Name: "Staged module", NodeID: "test-node",
 		Status: storage.StatusStopped, DataPath: t.TempDir(),
 	}
 	if err := store.CreateServer(ctx, server); err != nil {
@@ -73,14 +88,14 @@ func newStagedModuleConfinementFixture(t *testing.T, hostExtension bool) *staged
 		metadata = hostExtensionMetadata()
 	}
 	template := &storage.ModuleTemplate{
-		ID: "staged-module-template", Name: "Staged template", DockerImage: "alpine:latest",
+		ID: templateID, Name: "Staged template", DockerImage: "alpine:latest",
 		Metadata: metadata,
 	}
 	if err := store.CreateModuleTemplate(ctx, template); err != nil {
 		t.Fatalf("CreateModuleTemplate: %v", err)
 	}
 	mod := &storage.Module{
-		ID: "staged-module", Name: "extension", ServerID: server.ID, TemplateID: template.ID,
+		ID: moduleID, Name: "extension", ServerID: server.ID, TemplateID: template.ID,
 		NodeID: server.NodeID, Status: storage.ModuleStatusStopped,
 		ContainerID: "module-container", Memory: 256,
 	}
