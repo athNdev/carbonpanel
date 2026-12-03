@@ -624,7 +624,7 @@ async function focusLabel(page) {
   });
 }
 
-async function openExportWithKeyboard(page, label) {
+async function openServerActionsMenu(page, label) {
   const menu = page.getByTestId("server-actions-menu");
   await menu.focus();
   await page.keyboard.press("Enter");
@@ -635,6 +635,11 @@ async function openExportWithKeyboard(page, label) {
     "menuitem",
     `${label}: Export archive is a server action menu item`,
   );
+  return { menu, item };
+}
+
+async function openExportWithKeyboard(page, label) {
+  const { menu, item } = await openServerActionsMenu(page, label);
   evidence.keyboard.push(`${label}: Enter opened the server action menu`);
   await item.focus();
   await page.keyboard.press("Enter");
@@ -642,6 +647,13 @@ async function openExportWithKeyboard(page, label) {
     `${label}: Enter opened the export modal from the server action menu`,
   );
   await page.getByTestId("archive-export-panel").waitFor();
+  // Selecting an item must dismiss the menu; leaving it open would keep a
+  // second focus scope behind the modal.
+  assert.equal(
+    await menu.getAttribute("aria-expanded"),
+    "false",
+    `${label}: the server action menu must close after selecting Export archive`,
+  );
   await page.waitForFunction(
     () => document.activeElement?.getAttribute("aria-label") === "Close modal",
   );
@@ -812,6 +824,21 @@ async function exerciseDetail(page, view) {
     page.getByTestId("server-actions-menu"),
     `detail ${view.name}: Server action menu trigger`,
   );
+  if (view.width === 390) {
+    // Extra narrow-width evidence for the disclosure itself: the menu that now
+    // owns Export must fit without clipping at 390 before the modal opens.
+    const menuLabel = `detail ${view.name} actions menu`;
+    await openServerActionsMenu(page, menuLabel);
+    await captureState(page, {
+      route: "/servers/[id]",
+      state: "actions-menu-open",
+      view,
+      target: page.getByRole("menu"),
+    });
+    await page.keyboard.press("Escape");
+    await page.getByRole("menu").waitFor({ state: "hidden" });
+    evidence.keyboard.push(`${menuLabel}: Escape closed the server action menu`);
+  }
   await openExportWithKeyboard(page, `detail ${view.name}`);
   await captureState(page, {
     route: "/servers/[id]",

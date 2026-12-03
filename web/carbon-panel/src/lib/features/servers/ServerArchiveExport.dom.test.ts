@@ -680,6 +680,11 @@ test('the server action menu opens the export dialog outside the menu and return
 			null,
 			'the menu path must not also render the old header button'
 		);
+		assert.equal(
+			trigger.getAttribute('aria-expanded'),
+			'false',
+			'selecting Export closes the server action menu'
+		);
 
 		window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
 		await flush();

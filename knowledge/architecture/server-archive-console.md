@@ -22,10 +22,10 @@ sources:
 
 # Rules
 
-- The server detail console offers ZIP and tar.gz export from the server action
-  menu with stopped-server consistency only and never stops a live server. Mount
-  the dialog beside the menu and return focus to its trigger; disclose included
-  credentials before download and do not claim to detect secrets in plugin files.
+- The server detail console exports ZIP or tar.gz from the server action menu with
+  stopped-server consistency only and never stops a live server. Mount the dialog
+  beside the menu and return focus to its trigger; disclose that third-party plugin
+  and mod files are included and can contain credentials, with no secret detection.
 - Keep the export panel import-free so it renders in isolation, and reproduce
   CarbonButton's `--carbon-control-md` (40 px) geometry for its actions instead
   of hand-rolled padding; the control list is pinned by

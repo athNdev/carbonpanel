@@ -573,7 +573,6 @@ one at https://mozilla.org/MPL/2.0/.
 		<ServerArchiveExport
 			bind:this={archiveExport}
 			{server}
-			disabled={actionLoading}
 			showTrigger={false}
 			restoreFocusTo={serverActionsTrigger}
 		/>

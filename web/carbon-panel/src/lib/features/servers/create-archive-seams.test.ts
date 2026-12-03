@@ -342,6 +342,31 @@ test('the operator export control lives in the server action menu', () => {
 			detail.includes('restoreFocusTo={serverActionsTrigger}'),
 		'the dialog must sit beside the menu and return focus to the menu trigger'
 	);
+	const exportUsage = /<ServerArchiveExport[\s\S]*?\/>/.exec(detail)?.[0] ?? '';
+	assert.doesNotMatch(
+		exportUsage,
+		/\bdisabled=/,
+		'a trigger-less export dialog must not take the dead disabled prop'
+	);
+	const boundTargets = [...detail.matchAll(/bind:this=\{([A-Za-z_$][\w$]*)\}/g)].map(
+		(match) => match[1]
+	);
+	const restoreTargets = [...detail.matchAll(/restoreFocusTo=\{([A-Za-z_$][\w$]*)\}/g)].map(
+		(match) => match[1]
+	);
+	assert.ok(
+		boundTargets.includes('archiveExport'),
+		'the route must bind the export dialog instance used by the menu item'
+	);
+	assert.deepEqual(
+		restoreTargets,
+		['serverActionsTrigger'],
+		'the dialog must restore focus to the menu trigger variable'
+	);
+	assert.ok(
+		boundTargets.includes(restoreTargets[0]),
+		'the restore target must be an element this route actually binds'
+	);
 	assert.ok(
 		container.includes('export function show()') &&
 			container.includes('restoreFocusTo = null') &&
