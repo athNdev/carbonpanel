@@ -48,6 +48,7 @@ func TestUpdateBatchWindowEditsTheReviewedBatch(t *testing.T) {
 		UpdateBatchWindow:     true,
 		Window:                v1.ConfigApplyWindow_CONFIG_APPLY_WINDOW_IDLE,
 		IdleMinutes:           idle,
+		ExpectedBatchId:       before.Msg.GetBatchId(),
 		ExpectedBatchRevision: before.Msg.GetRevision(),
 	}))
 	require.NoError(t, err)
@@ -62,6 +63,7 @@ func TestUpdateBatchWindowEditsTheReviewedBatch(t *testing.T) {
 		ServerId:              server.ID,
 		UpdateBatchWindow:     true,
 		Window:                v1.ConfigApplyWindow_CONFIG_APPLY_WINDOW_NEXT_RESTART,
+		ExpectedBatchId:       reviewed.Msg.GetBatchId(),
 		ExpectedBatchRevision: reviewed.Msg.GetRevision(),
 	}))
 	require.NoError(t, err)
@@ -71,6 +73,7 @@ func TestUpdateBatchWindowEditsTheReviewedBatch(t *testing.T) {
 		UpdateBatchWindow:     true,
 		Window:                v1.ConfigApplyWindow_CONFIG_APPLY_WINDOW_IDLE,
 		IdleMinutes:           idle,
+		ExpectedBatchId:       reviewed.Msg.GetBatchId(),
 		ExpectedBatchRevision: reviewed.Msg.GetRevision(),
 	}))
 	require.Error(t, err, "a stale revision cannot overwrite a concurrent schedule edit")
@@ -89,12 +92,14 @@ func TestStageConfigRefusesStaleAddAfterConcurrentWindowRetarget(t *testing.T) {
 		Updates:               map[string]string{"motd": "first"},
 		Stage:                 true,
 		Window:                v1.ConfigApplyWindow_CONFIG_APPLY_WINDOW_NEXT_RESTART,
+		ExpectedBatchId:       "",
 		ExpectedBatchRevision: 0,
 	}))
 	require.NoError(t, err)
 	reviewed, err := svc.GetUpdateBatch(ctx, connect.NewRequest(&v1.GetUpdateBatchRequest{ServerId: server.ID}))
 	require.NoError(t, err)
 	require.True(t, reviewed.Msg.GetOpen())
+	expectedBatchID := reviewed.Msg.GetBatchId()
 	expectedRevision := reviewed.Msg.GetRevision()
 
 	// A second editor retargets the same batch to idle while this form still
@@ -105,6 +110,7 @@ func TestStageConfigRefusesStaleAddAfterConcurrentWindowRetarget(t *testing.T) {
 		UpdateBatchWindow:     true,
 		Window:                v1.ConfigApplyWindow_CONFIG_APPLY_WINDOW_IDLE,
 		IdleMinutes:           idle,
+		ExpectedBatchId:       expectedBatchID,
 		ExpectedBatchRevision: expectedRevision,
 	}))
 	require.NoError(t, err)
@@ -115,6 +121,7 @@ func TestStageConfigRefusesStaleAddAfterConcurrentWindowRetarget(t *testing.T) {
 		Updates:               map[string]string{"difficulty": "hard"},
 		Stage:                 true,
 		Window:                v1.ConfigApplyWindow_CONFIG_APPLY_WINDOW_NEXT_RESTART,
+		ExpectedBatchId:       expectedBatchID,
 		ExpectedBatchRevision: expectedRevision,
 	}))
 	require.Error(t, err)
@@ -133,6 +140,7 @@ func TestStageConfigRefusesStaleAddAfterConcurrentWindowRetarget(t *testing.T) {
 		Updates:               map[string]string{"difficulty": "hard"},
 		Stage:                 true,
 		Window:                v1.ConfigApplyWindow_CONFIG_APPLY_WINDOW_NEXT_RESTART,
+		ExpectedBatchId:       afterRefusal.Msg.GetBatchId(),
 		ExpectedBatchRevision: afterRefusal.Msg.GetRevision(),
 	}))
 	require.Error(t, err)
@@ -145,6 +153,7 @@ func TestStageConfigRefusesStaleAddAfterConcurrentWindowRetarget(t *testing.T) {
 		Stage:                 true,
 		Window:                v1.ConfigApplyWindow_CONFIG_APPLY_WINDOW_IDLE,
 		IdleMinutes:           idle,
+		ExpectedBatchId:       afterRefusal.Msg.GetBatchId(),
 		ExpectedBatchRevision: afterRefusal.Msg.GetRevision(),
 	}))
 	require.NoError(t, err)
@@ -173,6 +182,7 @@ func TestGetUpdateBatchMarksLegacyCronAndRefusesRetarget(t *testing.T) {
 		ServerId:          server.ID,
 		UpdateBatchWindow: true,
 		Window:            v1.ConfigApplyWindow_CONFIG_APPLY_WINDOW_NEXT_RESTART,
+		ExpectedBatchId:   got.Msg.GetBatchId(),
 	}))
 	require.Error(t, err)
 	require.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
@@ -201,8 +211,10 @@ func TestUpdateBatchListsAndDiscardsWithoutTouchingLiveFiles(t *testing.T) {
 	require.Len(t, got.Msg.GetItems(), 2)
 
 	_, err = svc.DiscardUpdateBatch(ctx, connect.NewRequest(&v1.DiscardUpdateBatchRequest{
-		ServerId: server.ID,
-		ItemId:   content.ID,
+		ServerId:              server.ID,
+		ItemId:                content.ID,
+		ExpectedBatchId:       got.Msg.GetBatchId(),
+		ExpectedBatchRevision: got.Msg.GetRevision(),
 	}))
 	require.NoError(t, err)
 	body, err := os.ReadFile(filepath.Join(data, "keep.txt"))
@@ -211,8 +223,10 @@ func TestUpdateBatchListsAndDiscardsWithoutTouchingLiveFiles(t *testing.T) {
 	require.Empty(t, stagedFiles(t, data))
 
 	_, err = svc.DiscardUpdateBatch(ctx, connect.NewRequest(&v1.DiscardUpdateBatchRequest{
-		ServerId: server.ID,
-		ItemId:   staged.ID,
+		ServerId:              server.ID,
+		ItemId:                staged.ID,
+		ExpectedBatchId:       got.Msg.GetBatchId(),
+		ExpectedBatchRevision: got.Msg.GetRevision(),
 	}))
 	require.NoError(t, err)
 	after, err := svc.GetUpdateBatch(ctx, connect.NewRequest(&v1.GetUpdateBatchRequest{ServerId: server.ID}))
@@ -236,4 +250,139 @@ func TestUpdateBatchListsAndDiscardsWithoutTouchingLiveFiles(t *testing.T) {
 	}
 	require.Equal(t, 2, discards)
 	require.Empty(t, stagedFiles(t, data))
+}
+
+func TestStaleBatchIdentityCannotRetargetOrDeleteReplacement(t *testing.T) {
+	ctx := context.Background()
+	svc, store := setupConfigTestService(t)
+	server := &storage.Server{ID: "batch-replacement", Name: "batch-replacement", Status: storage.StatusStopped}
+	require.NoError(t, store.CreateServer(ctx, server))
+	require.NoError(t, store.DB().Create(&storage.ServerConfig{ID: server.ID, ServerID: server.ID}).Error)
+
+	stage := func(value string, expectedBatchID string, expectedRevision int64) {
+		t.Helper()
+		_, err := svc.UpdateServerConfig(ctx, connect.NewRequest(&v1.UpdateServerConfigRequest{
+			ServerId:              server.ID,
+			Updates:               map[string]string{"motd": value},
+			Stage:                 true,
+			Window:                v1.ConfigApplyWindow_CONFIG_APPLY_WINDOW_NEXT_RESTART,
+			ExpectedBatchId:       expectedBatchID,
+			ExpectedBatchRevision: expectedRevision,
+		}))
+		require.NoError(t, err)
+	}
+	read := func() *v1.GetUpdateBatchResponse {
+		t.Helper()
+		got, err := svc.GetUpdateBatch(ctx, connect.NewRequest(&v1.GetUpdateBatchRequest{ServerId: server.ID}))
+		require.NoError(t, err)
+		return got.Msg
+	}
+
+	// Read batch A at revision zero, then replace it with a different batch B
+	// that also starts at revision zero.
+	stage("A", "", 0)
+	old := read()
+	require.NotEmpty(t, old.GetBatchId())
+	require.Zero(t, old.GetRevision())
+	require.Len(t, old.GetItems(), 1)
+
+	_, err := svc.DiscardUpdateBatch(ctx, connect.NewRequest(&v1.DiscardUpdateBatchRequest{
+		ServerId:              server.ID,
+		ExpectedBatchId:       old.GetBatchId(),
+		ExpectedBatchRevision: old.GetRevision(),
+	}))
+	require.NoError(t, err)
+
+	stage("B", "", 0)
+	replacement := read()
+	require.NotEmpty(t, replacement.GetBatchId())
+	require.NotEqual(t, old.GetBatchId(), replacement.GetBatchId())
+	require.Zero(t, replacement.GetRevision(), "the replacement is the revision-zero case")
+	require.Equal(t, v1.ConfigApplyWindow_CONFIG_APPLY_WINDOW_NEXT_RESTART, replacement.GetWindow())
+	require.Len(t, replacement.GetItems(), 1)
+	oldItemID := old.GetItems()[0].GetId()
+
+	// A stale whole-batch delete must not delete B.
+	_, err = svc.DiscardUpdateBatch(ctx, connect.NewRequest(&v1.DiscardUpdateBatchRequest{
+		ServerId:              server.ID,
+		ExpectedBatchId:       old.GetBatchId(),
+		ExpectedBatchRevision: old.GetRevision(),
+	}))
+	require.Error(t, err)
+	require.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
+
+	// A stale item delete must not reach B either.
+	_, err = svc.DiscardUpdateBatch(ctx, connect.NewRequest(&v1.DiscardUpdateBatchRequest{
+		ServerId:              server.ID,
+		ItemId:                oldItemID,
+		ExpectedBatchId:       old.GetBatchId(),
+		ExpectedBatchRevision: old.GetRevision(),
+	}))
+	require.Error(t, err)
+	require.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
+
+	// A stale add must not join B or move its window.
+	_, err = svc.UpdateServerConfig(ctx, connect.NewRequest(&v1.UpdateServerConfigRequest{
+		ServerId:              server.ID,
+		Updates:               map[string]string{"difficulty": "hard"},
+		Stage:                 true,
+		Window:                v1.ConfigApplyWindow_CONFIG_APPLY_WINDOW_NEXT_RESTART,
+		ExpectedBatchId:       old.GetBatchId(),
+		ExpectedBatchRevision: old.GetRevision(),
+	}))
+	require.Error(t, err)
+	require.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
+
+	// A stale window edit must not retarget B even though both revisions are
+	// zero.
+	_, err = svc.UpdateServerConfig(ctx, connect.NewRequest(&v1.UpdateServerConfigRequest{
+		ServerId:              server.ID,
+		UpdateBatchWindow:     true,
+		Window:                v1.ConfigApplyWindow_CONFIG_APPLY_WINDOW_IDLE,
+		IdleMinutes:           9,
+		ExpectedBatchId:       old.GetBatchId(),
+		ExpectedBatchRevision: old.GetRevision(),
+	}))
+	require.Error(t, err)
+	require.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
+
+	// Missing identity fails closed while B is open instead of acting on
+	// whatever batch happens to be current.
+	_, err = svc.UpdateServerConfig(ctx, connect.NewRequest(&v1.UpdateServerConfigRequest{
+		ServerId:              server.ID,
+		Updates:               map[string]string{"difficulty": "hard"},
+		Stage:                 true,
+		Window:                v1.ConfigApplyWindow_CONFIG_APPLY_WINDOW_NEXT_RESTART,
+		ExpectedBatchId:       "",
+		ExpectedBatchRevision: 0,
+	}))
+	require.Error(t, err)
+	require.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
+
+	_, err = svc.UpdateServerConfig(ctx, connect.NewRequest(&v1.UpdateServerConfigRequest{
+		ServerId:              server.ID,
+		UpdateBatchWindow:     true,
+		Window:                v1.ConfigApplyWindow_CONFIG_APPLY_WINDOW_IDLE,
+		IdleMinutes:           9,
+		ExpectedBatchId:       "",
+		ExpectedBatchRevision: 0,
+	}))
+	require.Error(t, err)
+	require.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
+
+	_, err = svc.DiscardUpdateBatch(ctx, connect.NewRequest(&v1.DiscardUpdateBatchRequest{
+		ServerId:              server.ID,
+		ExpectedBatchId:       "",
+		ExpectedBatchRevision: 0,
+	}))
+	require.Error(t, err)
+	require.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
+
+	after := read()
+	require.Equal(t, replacement.GetBatchId(), after.GetBatchId(), "B is unchanged")
+	require.Equal(t, replacement.GetRevision(), after.GetRevision())
+	require.Equal(t, v1.ConfigApplyWindow_CONFIG_APPLY_WINDOW_NEXT_RESTART, after.GetWindow())
+	require.Zero(t, after.GetIdleMinutes())
+	require.Len(t, after.GetItems(), 1, "no stale delete or add touched B")
+	require.Equal(t, replacement.GetItems()[0].GetId(), after.GetItems()[0].GetId())
 }

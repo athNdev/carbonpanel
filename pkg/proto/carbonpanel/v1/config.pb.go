@@ -374,8 +374,13 @@ type UpdateServerConfigRequest struct {
 	// to join the reviewed open batch; a stale revision or a different window is
 	// refused and the caller refreshes the batch instead.
 	ExpectedBatchRevision int64 `protobuf:"varint,8,opt,name=expected_batch_revision,json=expectedBatchRevision,proto3" json:"expected_batch_revision,omitempty"`
-	unknownFields         protoimpl.UnknownFields
-	sizeCache             protoimpl.SizeCache
+	// Reviewed batch id from GetUpdateBatchResponse. Empty means the caller
+	// reviewed no open batch; staging then fails if one appeared. update_batch_window
+	// always requires the id, so a stale form cannot retarget a replacement batch
+	// whose revision also happens to be zero.
+	ExpectedBatchId string `protobuf:"bytes,9,opt,name=expected_batch_id,json=expectedBatchId,proto3" json:"expected_batch_id,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *UpdateServerConfigRequest) Reset() {
@@ -462,6 +467,13 @@ func (x *UpdateServerConfigRequest) GetExpectedBatchRevision() int64 {
 		return x.ExpectedBatchRevision
 	}
 	return 0
+}
+
+func (x *UpdateServerConfigRequest) GetExpectedBatchId() string {
+	if x != nil {
+		return x.ExpectedBatchId
+	}
+	return ""
 }
 
 // Updated server settings
@@ -916,7 +928,9 @@ type GetUpdateBatchResponse struct {
 	Revision int64 `protobuf:"varint,6,opt,name=revision,proto3" json:"revision,omitempty"`
 	// True when the open batch is owned by a legacy independent cron row. Such
 	// a row must be applied or discarded before the window can be changed.
-	LegacyCron    bool `protobuf:"varint,7,opt,name=legacy_cron,json=legacyCron,proto3" json:"legacy_cron,omitempty"`
+	LegacyCron bool `protobuf:"varint,7,opt,name=legacy_cron,json=legacyCron,proto3" json:"legacy_cron,omitempty"`
+	// Identity of the open batch. Empty when no batch is open.
+	BatchId       string `protobuf:"bytes,8,opt,name=batch_id,json=batchId,proto3" json:"batch_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1000,14 +1014,26 @@ func (x *GetUpdateBatchResponse) GetLegacyCron() bool {
 	return false
 }
 
+func (x *GetUpdateBatchResponse) GetBatchId() string {
+	if x != nil {
+		return x.BatchId
+	}
+	return ""
+}
+
 // Drop one staged item, or the whole batch when item_id is empty.
 type DiscardUpdateBatchRequest struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	ServerId string                 `protobuf:"bytes,1,opt,name=server_id,json=serverId,proto3" json:"server_id,omitempty"`
 	// Empty discards the whole open batch.
-	ItemId        string `protobuf:"bytes,2,opt,name=item_id,json=itemId,proto3" json:"item_id,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	ItemId string `protobuf:"bytes,2,opt,name=item_id,json=itemId,proto3" json:"item_id,omitempty"`
+	// The batch the operator reviewed. Discard checks this id and revision in the
+	// same transaction as the row replacement, so a stale Overview cannot delete
+	// a replacement batch. Empty is refused when a batch is open.
+	ExpectedBatchId       string `protobuf:"bytes,3,opt,name=expected_batch_id,json=expectedBatchId,proto3" json:"expected_batch_id,omitempty"`
+	ExpectedBatchRevision int64  `protobuf:"varint,4,opt,name=expected_batch_revision,json=expectedBatchRevision,proto3" json:"expected_batch_revision,omitempty"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
 }
 
 func (x *DiscardUpdateBatchRequest) Reset() {
@@ -1052,6 +1078,20 @@ func (x *DiscardUpdateBatchRequest) GetItemId() string {
 		return x.ItemId
 	}
 	return ""
+}
+
+func (x *DiscardUpdateBatchRequest) GetExpectedBatchId() string {
+	if x != nil {
+		return x.ExpectedBatchId
+	}
+	return ""
+}
+
+func (x *DiscardUpdateBatchRequest) GetExpectedBatchRevision() int64 {
+	if x != nil {
+		return x.ExpectedBatchRevision
+	}
+	return 0
 }
 
 // Empty after the item or batch is discarded.
@@ -1238,7 +1278,7 @@ const file_carbonpanel_v1_config_proto_rawDesc = "" +
 	"\x17GetServerConfigResponse\x12>\n" +
 	"\n" +
 	"categories\x18\x01 \x03(\v2\x1e.carbonpanel.v1.ConfigCategoryR\n" +
-	"categories\"\xc6\x03\n" +
+	"categories\"\xf2\x03\n" +
 	"\x19UpdateServerConfigRequest\x12\x1b\n" +
 	"\tserver_id\x18\x01 \x01(\tR\bserverId\x12P\n" +
 	"\aupdates\x18\x02 \x03(\v26.carbonpanel.v1.UpdateServerConfigRequest.UpdatesEntryR\aupdates\x12\x14\n" +
@@ -1247,7 +1287,8 @@ const file_carbonpanel_v1_config_proto_rawDesc = "" +
 	"\rapply_at_unix\x18\x05 \x01(\x03R\vapplyAtUnix\x12!\n" +
 	"\fidle_minutes\x18\x06 \x01(\x05R\vidleMinutes\x12.\n" +
 	"\x13update_batch_window\x18\a \x01(\bR\x11updateBatchWindow\x126\n" +
-	"\x17expected_batch_revision\x18\b \x01(\x03R\x15expectedBatchRevision\x1a:\n" +
+	"\x17expected_batch_revision\x18\b \x01(\x03R\x15expectedBatchRevision\x12*\n" +
+	"\x11expected_batch_id\x18\t \x01(\tR\x0fexpectedBatchId\x1a:\n" +
 	"\fUpdatesEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"t\n" +
@@ -1281,7 +1322,7 @@ const file_carbonpanel_v1_config_proto_rawDesc = "" +
 	"\x06action\x18\x03 \x01(\tR\x06action\x12\x18\n" +
 	"\asummary\x18\x04 \x01(\tR\asummary\"4\n" +
 	"\x15GetUpdateBatchRequest\x12\x1b\n" +
-	"\tserver_id\x18\x01 \x01(\tR\bserverId\"\xa3\x02\n" +
+	"\tserver_id\x18\x01 \x01(\tR\bserverId\"\xbe\x02\n" +
 	"\x16GetUpdateBatchResponse\x12\x12\n" +
 	"\x04open\x18\x01 \x01(\bR\x04open\x129\n" +
 	"\x06window\x18\x02 \x01(\x0e2!.carbonpanel.v1.ConfigApplyWindowR\x06window\x12\"\n" +
@@ -1290,10 +1331,13 @@ const file_carbonpanel_v1_config_proto_rawDesc = "" +
 	"\x05items\x18\x05 \x03(\v2 .carbonpanel.v1.StagedUpdateItemR\x05items\x12\x1a\n" +
 	"\brevision\x18\x06 \x01(\x03R\brevision\x12\x1f\n" +
 	"\vlegacy_cron\x18\a \x01(\bR\n" +
-	"legacyCron\"Q\n" +
+	"legacyCron\x12\x19\n" +
+	"\bbatch_id\x18\b \x01(\tR\abatchId\"\xb5\x01\n" +
 	"\x19DiscardUpdateBatchRequest\x12\x1b\n" +
 	"\tserver_id\x18\x01 \x01(\tR\bserverId\x12\x17\n" +
-	"\aitem_id\x18\x02 \x01(\tR\x06itemId\"\x1c\n" +
+	"\aitem_id\x18\x02 \x01(\tR\x06itemId\x12*\n" +
+	"\x11expected_batch_id\x18\x03 \x01(\tR\x0fexpectedBatchId\x126\n" +
+	"\x17expected_batch_revision\x18\x04 \x01(\x03R\x15expectedBatchRevision\"\x1c\n" +
 	"\x1aDiscardUpdateBatchResponse\"p\n" +
 	"\x1aValidateProviderKeyRequest\x12\x1a\n" +
 	"\bprovider\x18\x01 \x01(\tR\bprovider\x12\x17\n" +

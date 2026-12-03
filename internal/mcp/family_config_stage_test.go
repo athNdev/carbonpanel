@@ -88,6 +88,7 @@ func seedRevisionOneBatch(t *testing.T, svc *services.ConfigService, store *stor
 		Stage:                 true,
 		Window:                v1.ConfigApplyWindow_CONFIG_APPLY_WINDOW_AT_TIME,
 		ApplyAtUnix:           when.Unix(),
+		ExpectedBatchId:       "",
 		ExpectedBatchRevision: 0,
 	})); err != nil {
 		t.Fatalf("seed staged config: %v", err)
@@ -99,6 +100,15 @@ func seedRevisionOneBatch(t *testing.T, svc *services.ConfigService, store *stor
 	if batch == nil || batch.Revision != 1 {
 		t.Fatalf("seeded batch = %+v, want revision 1", batch)
 	}
+}
+
+func openBatchIdentity(t *testing.T, store *storage.Store, serverID string) (string, int64) {
+	t.Helper()
+	batch, err := store.OpenUpdateBatch(context.Background(), serverID)
+	if err != nil || batch == nil {
+		t.Fatalf("OpenUpdateBatch: %v", err)
+	}
+	return batch.ID, batch.Revision
 }
 
 // assertTimedBatch keeps both regression tests on the same authoritative batch
@@ -145,12 +155,14 @@ func TestMCPStageRefusesStaleReviewedRevision(t *testing.T) {
 		t.Run(surface, func(t *testing.T) {
 			svc, store, serverID, ts := newMCPStageFixture(t)
 			seedRevisionOneBatch(t, svc, store, serverID)
+			batchID, _ := openBatchIdentity(t, store, serverID)
 			session := newMCPStageSession(t, surface, ts.URL)
 
 			out := callTool(t, session, "update_server_config", map[string]any{
 				"server_id":               serverID,
 				"updates":                 map[string]string{"difficulty": "hard"},
 				"stage":                   true,
+				"expected_batch_id":       batchID,
 				"expected_batch_revision": 0,
 				"confirm":                 true,
 			})
@@ -160,6 +172,34 @@ func TestMCPStageRefusesStaleReviewedRevision(t *testing.T) {
 			}
 			if !strings.Contains(te.Message, "changed since it was reviewed") {
 				t.Fatalf("stale stage message = %q, want an explicit batch conflict", te.Message)
+			}
+
+			got, err := svc.GetUpdateBatch(context.Background(), connect.NewRequest(&v1.GetUpdateBatchRequest{ServerId: serverID}))
+			if err != nil {
+				t.Fatalf("GetUpdateBatch after refusal: %v", err)
+			}
+			assertTimedBatch(t, got.Msg, 1)
+		})
+	}
+}
+
+func TestMCPExplicitRevisionWithoutBatchIdentityFailsClosed(t *testing.T) {
+	for _, surface := range []string{"family_server", "family_admin"} {
+		t.Run(surface, func(t *testing.T) {
+			svc, store, serverID, ts := newMCPStageFixture(t)
+			seedRevisionOneBatch(t, svc, store, serverID)
+			session := newMCPStageSession(t, surface, ts.URL)
+
+			out := callTool(t, session, "update_server_config", map[string]any{
+				"server_id":               serverID,
+				"updates":                 map[string]string{"difficulty": "hard"},
+				"stage":                   true,
+				"expected_batch_revision": 1,
+				"confirm":                 true,
+			})
+			te := assertStructuredError(t, out, "update_server_config", ErrKindUpstream)
+			if te.Code != connect.CodeInvalidArgument.String() {
+				t.Fatalf("missing identity code = %q, want %q (%s)", te.Code, connect.CodeInvalidArgument.String(), te.Message)
 			}
 
 			got, err := svc.GetUpdateBatch(context.Background(), connect.NewRequest(&v1.GetUpdateBatchRequest{ServerId: serverID}))

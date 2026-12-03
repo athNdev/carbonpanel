@@ -639,7 +639,7 @@ func TestUpdateOpenBatchWindowRetargetsItemsAndChecksRevision(t *testing.T) {
 	require.Zero(t, batch.Revision, "a legacy batch starts at revision zero")
 	when := time.Now().UTC().Add(2 * time.Hour).Truncate(time.Second)
 
-	updated, err := store.UpdateOpenBatchWindow(ctx, serverID, UpdateWindowAtTime, &when, 0, batch.Revision)
+	updated, err := store.UpdateOpenBatchWindow(ctx, serverID, batch.ID, UpdateWindowAtTime, &when, 0, batch.Revision)
 	require.NoError(t, err)
 	require.Equal(t, string(UpdateWindowAtTime), updated.Window)
 	require.NotNil(t, updated.ApplyAt)
@@ -654,12 +654,12 @@ func TestUpdateOpenBatchWindowRetargetsItemsAndChecksRevision(t *testing.T) {
 	require.NotNil(t, rows[0].ApplyAt)
 	require.True(t, rows[0].ApplyAt.Equal(when))
 
-	second, err := store.UpdateOpenBatchWindow(ctx, serverID, UpdateWindowIdle, nil, 10, reviewedRevision)
+	second, err := store.UpdateOpenBatchWindow(ctx, serverID, batch.ID, UpdateWindowIdle, nil, 10, reviewedRevision)
 	require.NoError(t, err)
 	require.EqualValues(t, 2, second.Revision)
 
 	// A stale reviewer revision cannot overwrite the newer window.
-	_, err = store.UpdateOpenBatchWindow(ctx, serverID, UpdateWindowNextRestart, nil, 0, reviewedRevision)
+	_, err = store.UpdateOpenBatchWindow(ctx, serverID, batch.ID, UpdateWindowNextRestart, nil, 0, reviewedRevision)
 	require.ErrorIs(t, err, ErrUpdateBatchConflict)
 	current, err := store.OpenUpdateBatch(ctx, serverID)
 	require.NoError(t, err)
@@ -679,12 +679,12 @@ func TestUpdateOpenBatchWindowEnforcesRevisionZeroForTwoEditors(t *testing.T) {
 	// Both editors reviewed revision zero. The first edit must be allowed and
 	// the second, still carrying zero, must be refused rather than skipping the
 	// optimistic check.
-	first, err := store.UpdateOpenBatchWindow(ctx, serverID, UpdateWindowIdle, nil, 10, 0)
+	first, err := store.UpdateOpenBatchWindow(ctx, serverID, batch.ID, UpdateWindowIdle, nil, 10, 0)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, first.Revision)
 
 	when := time.Now().UTC().Add(time.Hour).Truncate(time.Second)
-	_, err = store.UpdateOpenBatchWindow(ctx, serverID, UpdateWindowAtTime, &when, 0, 0)
+	_, err = store.UpdateOpenBatchWindow(ctx, serverID, batch.ID, UpdateWindowAtTime, &when, 0, 0)
 	require.ErrorIs(t, err, ErrUpdateBatchConflict)
 
 	current, err := store.OpenUpdateBatch(ctx, serverID)
@@ -700,15 +700,15 @@ func TestUpdateOpenBatchWindowRefusesLegacyCronAndMissingBatch(t *testing.T) {
 	store := newStagedTestStore(t, serverID)
 	_, err := store.StageConfigChange(ctx, serverID, map[string]any{"motd": "cron"}, StagedApplyScheduled, "0 3 * * *")
 	require.NoError(t, err)
-	when := time.Now().UTC().Add(time.Hour)
-	_, err = store.UpdateOpenBatchWindow(ctx, serverID, UpdateWindowAtTime, &when, 0, 0)
-	require.ErrorIs(t, err, ErrUpdateBatchConflict, "a legacy cron row owns its own trigger")
 	batch, err := store.OpenUpdateBatch(ctx, serverID)
 	require.NoError(t, err)
+	when := time.Now().UTC().Add(time.Hour)
+	_, err = store.UpdateOpenBatchWindow(ctx, serverID, batch.ID, UpdateWindowAtTime, &when, 0, 0)
+	require.ErrorIs(t, err, ErrUpdateBatchConflict, "a legacy cron row owns its own trigger")
 	require.Equal(t, string(StagedApplyScheduled), batch.Window)
 
 	// Emptying the group leaves no open batch and the schedule edit is refused.
-	_, err = store.UpdateOpenBatchWindow(ctx, "srv-no-batch", UpdateWindowNextRestart, nil, 0, 0)
+	_, err = store.UpdateOpenBatchWindow(ctx, "srv-no-batch", "missing-batch", UpdateWindowNextRestart, nil, 0, 0)
 	require.ErrorIs(t, err, ErrNoOpenUpdateBatch)
 }
 

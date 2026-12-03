@@ -139,7 +139,7 @@ var FamilyAdminDescriptors = []FamilyAdminDescriptor{
 	{Family: "config", Tool: "get_global_settings", Procedure: "/carbonpanel.v1.ConfigService/GetGlobalSettings", Service: "carbonpanel.v1.ConfigService", Method: "GetGlobalSettings", Client: "NewConfigServiceClient", Scope: "settings/read", ReadOnly: true, Class: ClassSafe, BoundedArgs: "no arguments; password/key values redacted", Description: "Read system-wide defaults with password and credential values redacted. settings/read only."},
 	{Family: "config", Tool: "update_global_settings", Procedure: "/carbonpanel.v1.ConfigService/UpdateGlobalSettings", Service: "carbonpanel.v1.ConfigService", Method: "UpdateGlobalSettings", Client: "NewConfigServiceClient", Scope: "settings/update", ReadOnly: false, Confirm: true, Class: ClassReview, BoundedArgs: "updates<=64 keys of <=128 chars and <=512 chars each; confirm=true", Description: "Update bounded system-wide default values. Confirm-gated; settings/update ACL only."},
 	{Family: "config", Tool: "get_server_config", Procedure: "/carbonpanel.v1.ConfigService/GetServerConfig", Service: "carbonpanel.v1.ConfigService", Method: "GetServerConfig", Client: "NewConfigServiceClient", Scope: "server_config/read[server_id]", ReadOnly: true, Class: ClassSafe, BoundedArgs: "server_id 1-128 chars; password/key values redacted", Description: "Read one server's categorized environment settings. Read-only; credential values are redacted."},
-	{Family: "config", Tool: "update_server_config", Procedure: "/carbonpanel.v1.ConfigService/UpdateServerConfig", Service: "carbonpanel.v1.ConfigService", Method: "UpdateServerConfig", Client: "NewConfigServiceClient", Scope: "server_config/update[server_id]", ReadOnly: false, Confirm: true, Class: ClassReview, BoundedArgs: "server_id 1-128, updates<=64 keys/values, stage recommended, window from enum, apply_at_unix/idle_minutes bounded, expected_batch_revision optional; confirm=true", Description: "Update one server's environment settings. Confirm-gated; stage=true records a diff without recreating the container and joins the reviewed or currently read batch revision."},
+	{Family: "config", Tool: "update_server_config", Procedure: "/carbonpanel.v1.ConfigService/UpdateServerConfig", Service: "carbonpanel.v1.ConfigService", Method: "UpdateServerConfig", Client: "NewConfigServiceClient", Scope: "server_config/update[server_id]", ReadOnly: false, Confirm: true, Class: ClassReview, BoundedArgs: "server_id 1-128, updates<=64 keys/values, stage recommended, window from enum, apply_at_unix/idle_minutes bounded, expected_batch_id/expected_batch_revision optional together; confirm=true", Description: "Update one server's environment settings. Confirm-gated; stage=true records a diff without recreating the container and joins the reviewed or currently read batch id and revision."},
 	{Family: "config", Tool: "get_update_batch", Procedure: "/carbonpanel.v1.ConfigService/GetUpdateBatch", Service: "carbonpanel.v1.ConfigService", Method: "GetUpdateBatch", Client: "NewConfigServiceClient", Scope: "server_config/read[server_id]", ReadOnly: true, Class: ClassSafe, BoundedArgs: "server_id 1-128 chars", Description: "Read one server's open staged config batch. Read-only."},
 	{Family: "config", Tool: "discard_update_batch", Procedure: "/carbonpanel.v1.ConfigService/DiscardUpdateBatch", Service: "carbonpanel.v1.ConfigService", Method: "DiscardUpdateBatch", Client: "NewConfigServiceClient", Scope: "server_config/update[server_id]", ReadOnly: false, Confirm: true, Class: ClassReview, BoundedArgs: "server_id 1-128, item_id<=128 (empty discards whole batch); confirm=true", Description: "Discard one staged item or the whole open batch. Confirm-gated."},
 	{Family: "config", Procedure: "/carbonpanel.v1.ConfigService/SyncGlobalSettingsToServers", Service: "carbonpanel.v1.ConfigService", Method: "SyncGlobalSettingsToServers", Client: "NewConfigServiceClient", Scope: "settings/update", Class: ClassExclude, Reason: "bulk operator maintenance across all servers", SourceReason: "internal/rpc/services/config.go:214-260 lists every server at :222 and rewrites each server config at :231-259; a bounded per-server alternative exists", Equivalent: "update_global_settings followed by confirm-gated update_server_config on an explicit server_id", Description: "Excluded: intentionally operator-only bulk propagation."},
@@ -471,9 +471,11 @@ type adminServerConfigUpdateArgs struct {
 	Window      string            `json:"window,omitempty" jsonschema:"ConfigApplyWindow enum name"`
 	ApplyAtUnix int64             `json:"apply_at_unix,omitempty" jsonschema:"UTC unix seconds, required for AT_TIME"`
 	IdleMinutes int32             `json:"idle_minutes,omitempty" jsonschema:"idle minutes, 1 to 10080, required for IDLE"`
-	// ExpectedBatchRevision pins the open batch revision the caller reviewed.
-	// Omit it to join the batch as read at call time; the store still refuses
-	// a batch that moves between that read and the stage.
+	// ExpectedBatchID and ExpectedBatchRevision pin the open batch the caller
+	// reviewed. Omit both to join the batch as read at call time; the store still
+	// refuses a batch that moves between that read and the stage. A revision
+	// without its batch id fails closed.
+	ExpectedBatchID       string `json:"expected_batch_id,omitempty" jsonschema:"reviewed open batch id; required with expected_batch_revision"`
 	ExpectedBatchRevision *int64 `json:"expected_batch_revision,omitempty" jsonschema:"reviewed open batch revision; omit to join the current batch"`
 	Confirm               bool   `json:"confirm,omitempty" jsonschema:"must be true to update server config"`
 }
@@ -1025,6 +1027,9 @@ func RegisterFamilyAdminTools(s *sdkmcp.Server, c *FamilyAdminClients) {
 		if in.ExpectedBatchRevision != nil && *in.ExpectedBatchRevision < 0 {
 			return nil, invalidArgument("update_server_config", "expected_batch_revision", "must not be negative")
 		}
+		if err := optionalID("update_server_config", "expected_batch_id", in.ExpectedBatchID); err != nil {
+			return nil, err
+		}
 		req := v1.UpdateServerConfigRequest{
 			ServerId: in.ServerID, Updates: in.Updates, Stage: in.Stage, Window: window,
 			ApplyAtUnix: in.ApplyAtUnix, IdleMinutes: in.IdleMinutes,
@@ -1032,13 +1037,14 @@ func RegisterFamilyAdminTools(s *sdkmcp.Server, c *FamilyAdminClients) {
 		if in.Stage {
 			target, err := resolveStageBatch(ctx, cl.Config, in.ServerID, stageBatchRequest{
 				Window: window, ApplyAtUnix: in.ApplyAtUnix, IdleMinutes: in.IdleMinutes,
-			}, in.ExpectedBatchRevision)
+			}, in.ExpectedBatchID, in.ExpectedBatchRevision)
 			if err != nil {
 				return nil, err
 			}
 			req.Window = target.Window
 			req.ApplyAtUnix = target.ApplyAtUnix
 			req.IdleMinutes = target.IdleMinutes
+			req.ExpectedBatchId = target.ExpectedBatchID
 			req.ExpectedBatchRevision = target.ExpectedRevision
 		}
 		return invokeFamilyAdmin(ctx, cl.Config.UpdateServerConfig, req)
@@ -1056,8 +1062,13 @@ func RegisterFamilyAdminTools(s *sdkmcp.Server, c *FamilyAdminClients) {
 		if err := optionalID("discard_update_batch", "item_id", in.ItemID); err != nil {
 			return nil, err
 		}
+		batchID, revision, err := resolveDiscardBatch(ctx, cl.Config, in.ServerID)
+		if err != nil {
+			return nil, err
+		}
 		return invokeFamilyAdmin(ctx, cl.Config.DiscardUpdateBatch, v1.DiscardUpdateBatchRequest{
 			ServerId: in.ServerID, ItemId: in.ItemID,
+			ExpectedBatchId: batchID, ExpectedBatchRevision: revision,
 		})
 	})
 }

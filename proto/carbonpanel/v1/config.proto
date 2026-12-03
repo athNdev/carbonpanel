@@ -97,6 +97,11 @@ message UpdateServerConfigRequest {
   // to join the reviewed open batch; a stale revision or a different window is
   // refused and the caller refreshes the batch instead.
   int64 expected_batch_revision = 8;
+  // Reviewed batch id from GetUpdateBatchResponse. Empty means the caller
+  // reviewed no open batch; staging then fails if one appeared. update_batch_window
+  // always requires the id, so a stale form cannot retarget a replacement batch
+  // whose revision also happens to be zero.
+  string expected_batch_id = 9;
 }
 
 // Updated server settings
@@ -162,6 +167,8 @@ message GetUpdateBatchResponse {
   // True when the open batch is owned by a legacy independent cron row. Such
   // a row must be applied or discarded before the window can be changed.
   bool legacy_cron = 7;
+  // Identity of the open batch. Empty when no batch is open.
+  string batch_id = 8;
 }
 
 // Drop one staged item, or the whole batch when item_id is empty.
@@ -169,6 +176,11 @@ message DiscardUpdateBatchRequest {
   string server_id = 1;
   // Empty discards the whole open batch.
   string item_id = 2;
+  // The batch the operator reviewed. Discard checks this id and revision in the
+  // same transaction as the row replacement, so a stale Overview cannot delete
+  // a replacement batch. Empty is refused when a batch is open.
+  string expected_batch_id = 3;
+  int64 expected_batch_revision = 4;
 }
 
 // Empty after the item or batch is discarded.

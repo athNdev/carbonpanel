@@ -152,19 +152,20 @@ func (s *Store) StageConfigChange(ctx context.Context, serverID string, changes 
 // StageServerConfigUpdateExpectingRevision; TestUnfencedStageServerConfigUpdate
 // RemainsTestOnly fails if a non-test file calls this method.
 func (s *Store) StageServerConfigUpdate(ctx context.Context, serverID string, changes map[string]any, window UpdateWindow, applyAt *time.Time, idleMinutes int) (*StagedConfigChange, error) {
-	return s.stageServerConfigUpdate(ctx, serverID, changes, window, applyAt, idleMinutes, nil)
+	return s.stageServerConfigUpdate(ctx, serverID, changes, window, applyAt, idleMinutes, nil, nil)
 }
 
 // StageServerConfigUpdateExpectingRevision adds a config diff to the server's
 // one open batch only when that batch is still the one the caller reviewed.
-// A stale revision or a different window is refused instead of retargeting the
-// batch, so a form built from an older read cannot silently move a concurrent
-// editor's apply window.
-func (s *Store) StageServerConfigUpdateExpectingRevision(ctx context.Context, serverID string, changes map[string]any, window UpdateWindow, applyAt *time.Time, idleMinutes int, expectedRevision int64) (*StagedConfigChange, error) {
-	return s.stageServerConfigUpdate(ctx, serverID, changes, window, applyAt, idleMinutes, &expectedRevision)
+// The batch id and revision are checked together: a replacement batch whose
+// revision also happens to be zero is refused instead of being retargeted. An
+// empty expected batch id means the caller reviewed no open batch, so a batch
+// that appeared before the stage is refused too.
+func (s *Store) StageServerConfigUpdateExpectingRevision(ctx context.Context, serverID string, changes map[string]any, window UpdateWindow, applyAt *time.Time, idleMinutes int, expectedBatchID string, expectedRevision int64) (*StagedConfigChange, error) {
+	return s.stageServerConfigUpdate(ctx, serverID, changes, window, applyAt, idleMinutes, &expectedBatchID, &expectedRevision)
 }
 
-func (s *Store) stageServerConfigUpdate(ctx context.Context, serverID string, changes map[string]any, window UpdateWindow, applyAt *time.Time, idleMinutes int, expectedRevision *int64) (*StagedConfigChange, error) {
+func (s *Store) stageServerConfigUpdate(ctx context.Context, serverID string, changes map[string]any, window UpdateWindow, applyAt *time.Time, idleMinutes int, expectedBatchID *string, expectedRevision *int64) (*StagedConfigChange, error) {
 	mode, err := modeForWindow(window, applyAt, idleMinutes)
 	if err != nil {
 		return nil, err
@@ -176,8 +177,31 @@ func (s *Store) stageServerConfigUpdate(ctx context.Context, serverID string, ch
 		Window:           window,
 		SetBatchWindow:   true,
 		JoinOnly:         expectedRevision != nil,
+		ExpectedBatchID:  expectedBatchID,
 		ExpectedRevision: expectedRevision,
 	})
+}
+
+// checkReviewedBatch compares the open batch with the identity the caller
+// reviewed. It runs after ensureOpenBatch's write, in the same transaction, so
+// a replacement or retarget cannot slip between the check and the stage.
+func checkReviewedBatch(batch *ServerUpdateBatch, created bool, expectedBatchID string, expectedRevision *int64) error {
+	if expectedBatchID == "" {
+		if !created {
+			return fmt.Errorf("%w: an open batch appeared since it was reviewed", ErrUpdateBatchConflict)
+		}
+		if expectedRevision != nil && *expectedRevision != 0 {
+			return fmt.Errorf("%w: no open batch was reviewed", ErrUpdateBatchConflict)
+		}
+		return nil
+	}
+	if created || batch.ID != expectedBatchID {
+		return fmt.Errorf("%w: batch %s is not the reviewed batch %s", ErrUpdateBatchConflict, batch.ID, expectedBatchID)
+	}
+	if expectedRevision != nil && batch.Revision != *expectedRevision {
+		return fmt.Errorf("%w: batch %s changed since it was reviewed", ErrUpdateBatchConflict, batch.ID)
+	}
+	return nil
 }
 
 type stageConfigOptions struct {
@@ -190,6 +214,9 @@ type stageConfigOptions struct {
 	// JoinOnly refuses a window mismatch instead of retargeting an existing
 	// batch. It is used when a caller is adding to a batch it reviewed.
 	JoinOnly bool
+	// ExpectedBatchID is the reviewed batch identity. nil skips the fence; an
+	// empty value expects no open batch.
+	ExpectedBatchID *string
 	// ExpectedRevision is the reviewed batch revision; nil skips the check.
 	ExpectedRevision *int64
 }
@@ -263,7 +290,11 @@ func (s *Store) stageConfigChange(ctx context.Context, serverID string, changes 
 		if err != nil {
 			return err
 		}
-		if opts.ExpectedRevision != nil && batch.Revision != *opts.ExpectedRevision {
+		if opts.ExpectedBatchID != nil {
+			if err := checkReviewedBatch(batch, created, *opts.ExpectedBatchID, opts.ExpectedRevision); err != nil {
+				return err
+			}
+		} else if opts.ExpectedRevision != nil && batch.Revision != *opts.ExpectedRevision {
 			return fmt.Errorf("%w: batch %s changed since it was reviewed", ErrUpdateBatchConflict, batch.ID)
 		}
 		if err := requireBatchAdmission(tx, serverID); err != nil {
