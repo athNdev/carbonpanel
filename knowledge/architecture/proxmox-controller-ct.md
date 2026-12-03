@@ -23,3 +23,8 @@ lives in `/usr/share/carbon-panel`. First boot is
 retrying on failure, and delegating all existing-state decisions to the
 bundled installer. No host socket, privileged CT, baked identity or secret is
 shipped. Publication is an artifact-only `controller-ct-v*` draft prerelease.
+The same verified archive, checksum and receipt are also mirrored as a generic
+OCI artifact under dedicated `carbonpanel-controller-ct` packages in GHCR and
+Docker Hub, at one immutable `controller-ct-v*` tag. That mirror never writes a
+Carbon Panel product tag or alias, and its anonymous pull is part of release
+qualification.

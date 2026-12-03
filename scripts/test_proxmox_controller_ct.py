@@ -138,10 +138,17 @@ class ArchiveTests(unittest.TestCase):
 
     def test_archive_success(self):
         out = self._archive()
-        result = ct.verify_archive(out["archive"], out["checksum"])
+        result = ct.verify_archive(out["archive"], out["checksum"],
+                                   expected_version="controller-ct-v1.0.0")
         self.assertEqual(result["status"], "PASS")
         self.assertTrue(result["fixture"])
         self.assertIn("@sha256:", result["image"])
+        with self.assertRaises(ct.CtError):
+            ct.verify_archive(out["archive"], out["checksum"],
+                              expected_version="controller-ct-v2.0.0")
+        with self.assertRaises(ct.CtError):
+            ct.verify_archive(out["archive"], out["checksum"],
+                              expected_version="v1.0.0")
 
     def test_checksum_and_layout_refusals(self):
         out = self._archive()

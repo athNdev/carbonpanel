@@ -402,7 +402,8 @@ def verify_unit(unit_text):
             raise CtError("first-boot unit contains unsafe setting: " + bad)
 
 
-def verify_archive(archive_path, checksum_path, manifest=None, require_real=False):
+def verify_archive(archive_path, checksum_path, manifest=None, require_real=False,
+                   expected_version=None):
     m = manifest or load_manifest()
     members, ownership, seen, links = archive_members(archive_path, checksum_path)
     # Proxmox imports the tar root as the container rootfs: ./etc ./usr ./sbin.
@@ -430,6 +431,11 @@ def verify_archive(archive_path, checksum_path, manifest=None, require_real=Fals
         raise CtError("unexpected archive metadata schema")
     if metadata.get("version_domain") != "controller-ct-v":
         raise CtError("archive version domain mismatch")
+    if expected_version is not None:
+        if VERSION.fullmatch(expected_version or "") is None:
+            raise CtError("expected archive version must use the controller-ct-v domain")
+        if metadata.get("version") != expected_version:
+            raise CtError("archive embedded version does not match the dispatched version")
     image = members[IMAGE_PIN].decode().strip()
     if image != m["controller"]["image"]:
         raise CtError("baked controller image is not the verified digest pin")
@@ -765,6 +771,7 @@ def build_parser():
     v.add_argument("--archive", required=True)
     v.add_argument("--checksum", required=True)
     v.add_argument("--require-real", action="store_true", help="refuse fixture receipts (write/publication path)")
+    v.add_argument("--expected-version", help="require this exact embedded controller-ct-v version")
     f = sub.add_parser("check-firstboot", help="inert first-boot success/refusal/idempotence fixture")
     g = sub.add_parser("publish-gate", help="guarded publication decision (never publishes)")
     g.add_argument("--event", required=True)
@@ -795,7 +802,9 @@ def main(argv=None):
             print(json.dumps(make_archive(args.staging, args.out, args.version, m), sort_keys=True))
         elif args.command == "verify-archive":
             print(json.dumps(verify_archive(args.archive, args.checksum, m,
-                                            require_real=args.require_real), sort_keys=True))
+                                            require_real=args.require_real,
+                                            expected_version=args.expected_version),
+                             sort_keys=True))
         elif args.command == "check-firstboot":
             print(json.dumps(run_firstboot_fixture(
                 FIRSTBOOT / "carbon-panel-ct-firstboot.sh",

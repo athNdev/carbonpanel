@@ -49,12 +49,45 @@ artifact.
 Publication is a separate `controller-ct-v*` release from exact `main` only,
 gated on the live main API SHA, successful exact-commit main CI, `publish=true`,
 and re-verification of the same-run artifact digest with `--require-real`. The
-write job first creates a **draft** with the archive, its `.sha256` and the
-package receipt, then checks each attached asset's exact name and GitHub digest;
-only after that verification does it publish the release as a **prerelease**
-with `latest=false`. Before coordinator approval the release may exist only as
-a draft; no public prerelease is created automatically. It never updates
-product releases, aliases or images.
+same write path first mirrors the exact archive, `.sha256` and package receipt
+to the dedicated OCI packages below, then creates a **draft** with those same
+three files, checks each attached asset's exact name and GitHub digest, and only
+then publishes the release as a **prerelease** with `latest=false`. Before
+coordinator approval the release may exist only as a draft; no public
+prerelease is created automatically. It never updates product releases, aliases
+or images.
+
+### OCI mirror
+
+The CT template is also a generic OCI artifact, not a container image. It uses
+dedicated packages and exactly one immutable version tag; no `latest`, `stable`
+or Carbon Panel product tag is written:
+
+```
+ghcr.io/athndev/carbonpanel-controller-ct:controller-ct-vX.Y.Z
+docker.io/atharvnaphade/carbonpanel-controller-ct:controller-ct-vX.Y.Z
+```
+
+The artifact layers are the same three verified files attached to the release:
+`carbonpanel-controller-ct.tar.zst` (`application/vnd.carbonpanel.controller-ct.rootfs.v1.tar+zstd`),
+its `.sha256` (`text/plain`) and `package-receipt.json`
+(`application/vnd.carbonpanel.controller-ct.package-receipt.v1+json`). The OCI
+config and manifest annotations bind the source commit, controller digest,
+version and all three layer digests. Push, pull-by-digest byte equality and an
+anonymous pull are verified before the draft release is exposed.
+
+Pull the template and verify the downloaded bytes against the release checksum:
+
+```
+oras pull ghcr.io/athndev/carbonpanel-controller-ct:controller-ct-vX.Y.Z
+sha256sum -c carbonpanel-controller-ct.tar.zst.sha256
+```
+
+The first GHCR package created for a personal account is private by default.
+GitHub exposes no API to change package visibility; an owner must set
+**Package settings -> Change visibility -> Public** once (after the first
+push). The workflow refuses to proceed while that package is private and its
+anonymous pull check fails closed until the one-time visibility change is made.
 
 ## Receipt
 
