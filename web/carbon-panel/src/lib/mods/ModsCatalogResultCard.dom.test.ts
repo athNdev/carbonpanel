@@ -69,6 +69,18 @@ test('the action group takes its own full-width row below sm', () => {
 		assert.ok(actionGroup, 'the action group is the trailing tile child');
 		assert.ok(actionGroup.classList.contains('w-full'), 'a narrow card gives actions the full row');
 		assert.ok(actionGroup.classList.contains('sm:w-auto'), 'desktop keeps the inline action row');
+		assert.ok(
+			actionGroup.classList.contains('flex-wrap'),
+			'the three actions wrap inside their own row instead of crossing the card edge'
+		);
+		assert.ok(
+			actionGroup.classList.contains('sm:flex-nowrap'),
+			'the desktop action row stays on one line'
+		);
+		assert.ok(
+			actionGroup.classList.contains('gap-1.5'),
+			'wrapped action rows keep the intended gap on both axes'
+		);
 		assert.equal(
 			actionGroup.querySelectorAll('button').length,
 			3,

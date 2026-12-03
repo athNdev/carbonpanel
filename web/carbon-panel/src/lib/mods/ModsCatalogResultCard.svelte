@@ -132,7 +132,7 @@ SPDX-License-Identifier: MPL-2.0
 		</div>
 	</div>
 
-	<div class="flex w-full shrink-0 items-center gap-1.5 sm:w-auto">
+	<div class="flex w-full shrink-0 flex-wrap items-center gap-1.5 sm:w-auto sm:flex-nowrap">
 		{@render actions?.()}
 		{#if !actions && onselect}
 			<CarbonButton size="sm" loading={busy} disabled={busy} onclick={onselect}>
