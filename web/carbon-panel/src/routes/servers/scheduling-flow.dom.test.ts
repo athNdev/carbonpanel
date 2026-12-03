@@ -668,6 +668,14 @@ test('a stale removal refreshes the replacement batch, reports once and keeps th
 		assert.match(cardTarget.textContent ?? '', /After 9 idle minutes/);
 		assert.match(review.textContent ?? '', /config: motd \(replacement\)/);
 		assert.doesNotMatch(review.textContent ?? '', /config: motd \(A\)/);
+		// The replacement window, not the discarded batch's window, is the one
+		// this still-open editor now offers to change.
+		const replacementWindow = review.querySelector<HTMLInputElement>(
+			'input[type="radio"][value="idle"]'
+		);
+		assert.equal(replacementWindow?.checked, true);
+		assert.equal(review.querySelector<HTMLInputElement>('input[type="number"]')?.value, '9');
+		assert.match(review.textContent ?? '', /After 9 idle minutes/);
 	} finally {
 		unmount(cardUi);
 		cardTarget.remove();

@@ -38,9 +38,9 @@ hides the card, but the open dialog stays to state the empty result; closing it
 puts focus on the visible telemetry heading. A batch that is still open returns
 focus to the Review trigger.
 
-Window edits reuse the existing batch id and revision fence. A stale removal is
-refused, refreshed to the replacement batch (or the empty state), and reported
-once inline. A legacy cron batch can be reviewed and removed but not re-windowed.
+Window edits reuse the batch id and revision fence. A stale removal is refused,
+refreshed to the replacement (or empty state), and reported inline; an open editor
+re-seeds rows and window. A legacy cron batch can only be reviewed and removed.
 # Alternatives rejected
 
 - Keeping the previous full Overview list and actions duplicated the same batch

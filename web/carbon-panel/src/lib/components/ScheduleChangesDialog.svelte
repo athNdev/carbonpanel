@@ -35,6 +35,8 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		items?: ReviewItem[];
 		/** A legacy cron batch keeps its window; only review and removal apply. */
 		legacy?: boolean;
+		/** Identity of the reviewed batch; a replacement re-seeds the window. */
+		batchId?: string;
 		/** Initial choice when editing an open batch. */
 		initial?: ScheduleWindowDraft;
 		/** Stable element to regain focus after success or cancel. */
@@ -51,6 +53,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		itemCount = 0,
 		items = [],
 		legacy = false,
+		batchId = '',
 		initial,
 		restoreFocusTo = null,
 		onsubmit,
@@ -69,6 +72,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	let confirmBatchDelete = $state(false);
 	let errorMessage = $state('');
 	let wasOpen = false;
+	let lastBatchId = '';
 	let reviewHeading = $state<HTMLElement | null>(null);
 	let emptyNotice = $state<HTMLElement | null>(null);
 	let errorAlert = $state<HTMLElement | null>(null);
@@ -79,11 +83,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	let busy = $derived(submitting || removing !== null);
 
 	function reset() {
-		const next = initial;
-		choice = next?.choice ?? 'next_restart';
-		applyAtLocal = next?.choice === 'at_time' ? localDateTimeValue(next.applyAtUnix) : '';
-		idleMinutes =
-			next?.choice === 'idle' && next.idleMinutes > 0 ? next.idleMinutes : DEFAULT_IDLE_MINUTES;
+		seedWindow();
 		errorMessage = '';
 		submitting = false;
 		removing = null;
@@ -91,8 +91,30 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		confirmBatchDelete = false;
 	}
 
+	function seedWindow() {
+		const next = initial;
+		choice = next?.choice ?? 'next_restart';
+		applyAtLocal = next?.choice === 'at_time' ? localDateTimeValue(next.applyAtUnix) : '';
+		idleMinutes =
+			next?.choice === 'idle' && next.idleMinutes > 0 ? next.idleMinutes : DEFAULT_IDLE_MINUTES;
+	}
+
 	$effect(() => {
-		if (open && !wasOpen) reset();
+		if (open && !wasOpen) {
+			reset();
+			lastBatchId = batchId;
+		} else if (open && batchId !== lastBatchId) {
+			// A stale removal can reveal a replacement batch while this dialog is
+			// open. The rows already come from the new read; re-seed the window too
+			// so the editor never presents the discarded batch's window as current.
+			lastBatchId = batchId;
+			seedWindow();
+			errorMessage = '';
+			pendingRemoveId = null;
+			confirmBatchDelete = false;
+		} else if (!open) {
+			lastBatchId = batchId;
+		}
 		wasOpen = open;
 	});
 

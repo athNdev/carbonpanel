@@ -138,6 +138,11 @@ test('the card keeps its dialog mounted when the last item closes the batch', ()
 		'the dialog is outside the active card conditional'
 	);
 	assert.match(card, /onclose=\{handleEditClose\}/);
+	assert.match(
+		card,
+		/batchId=\{batch\.batchId\}/,
+		'a replacement batch re-seeds the window editor'
+	);
 	assert.match(card, /if \(!active\) restoreFocusFallback\?\.focus\(\)/);
 	assert.match(card, /expectedBatchRevision: BigInt\(batch\.revision\)/);
 });
