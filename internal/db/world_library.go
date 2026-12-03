@@ -189,6 +189,16 @@ func (s *Store) ListWorldRevisions(ctx context.Context, entryID string) ([]World
 	return revisions, err
 }
 
+// CountWorldRevisions reports how many immutable revisions an entry retains.
+// It is the authoritative value for WorldEntry.revision_count.
+func (s *Store) CountWorldRevisions(ctx context.Context, entryID string) (int32, error) {
+	var count int64
+	if err := s.db.WithContext(ctx).Model(&WorldRevision{}).Where("world_entry_id = ?", entryID).Count(&count).Error; err != nil {
+		return 0, err
+	}
+	return int32(count), nil
+}
+
 // CreateWorldBinding stores a binding. A second writable binding to the same
 // revision is refused, as is a stale server-level binding.
 func (s *Store) CreateWorldBinding(ctx context.Context, binding *WorldBinding) error {

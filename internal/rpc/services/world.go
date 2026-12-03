@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"connectrpc.com/connect"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -126,7 +127,11 @@ func (s *WorldService) ListWorldEntries(ctx context.Context, req *connect.Reques
 	}
 	out := &v1.ListWorldEntriesResponse{}
 	for _, e := range entries {
-		out.Entries = append(out.Entries, worldEntryProto(e))
+		entry, err := s.entryProto(ctx, e)
+		if err != nil {
+			return nil, connect.NewError(connect.CodeInternal, errors.New("failed to count library revisions"))
+		}
+		out.Entries = append(out.Entries, entry)
 	}
 	return connect.NewResponse(out), nil
 }
@@ -137,7 +142,11 @@ func (s *WorldService) GetWorldEntry(ctx context.Context, req *connect.Request[v
 	if err != nil {
 		return nil, notFoundOrInternal(err, "world entry not found")
 	}
-	return connect.NewResponse(&v1.GetWorldEntryResponse{Entry: worldEntryProto(*entry)}), nil
+	proto, err := s.entryProto(ctx, *entry)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, errors.New("failed to count library revisions"))
+	}
+	return connect.NewResponse(&v1.GetWorldEntryResponse{Entry: proto}), nil
 }
 
 // ListRevisions returns immutable revisions of an entry.
@@ -268,6 +277,7 @@ func (s *WorldService) CheckCompatibility(ctx context.Context, req *connect.Requ
 	targetMC := requestedMC
 	edition := "java"
 	loader := ""
+	onlineMode := true
 	if msg.GetServerId() != "" {
 		server, err := s.store.GetServer(ctx, msg.GetServerId())
 		if err != nil {
@@ -291,9 +301,13 @@ func (s *WorldService) CheckCompatibility(ctx context.Context, req *connect.Requ
 	// does not require a configured level (proto allows either target form).
 	var levelName string
 	if msg.GetServerId() != "" {
-		levelName, err = authoritativeLevelName(ctx, s.store, msg.GetServerId())
-		if err != nil {
-			return nil, err
+		cfg, cfgErr := authoritativeWorldConfig(ctx, s.store, msg.GetServerId())
+		if cfgErr != nil {
+			return nil, cfgErr
+		}
+		levelName = worldview.ActualLevelName(cfg)
+		if cfg.OnlineMode != nil {
+			onlineMode = *cfg.OnlineMode
 		}
 	} else if requestedMC == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument,
@@ -310,7 +324,7 @@ func (s *WorldService) CheckCompatibility(ctx context.Context, req *connect.Requ
 	}
 	report, err := s.compat.Check(ctx, archivePath, worldlib.Target{
 		ServerID: msg.GetServerId(), MCVersion: targetMC, Edition: edition,
-		ModLoader: loader, DataVersion: revision.DataVersion,
+		ModLoader: loader, OnlineMode: onlineMode, LevelName: levelName,
 	})
 	if err != nil {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, err)
@@ -396,6 +410,12 @@ func (s *WorldService) UnbindWorld(ctx context.Context, req *connect.Request[v1.
 	}
 	removed, err := s.binder.Unbind(ctx, req.Msg.GetServerId(), req.Msg.GetLevelName(), req.Msg.GetRequestId())
 	if err != nil {
+		if errors.Is(err, storage.ErrServerNotFound) {
+			return nil, connect.NewError(connect.CodeNotFound, errors.New("server not found"))
+		}
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, connect.NewError(connect.CodeNotFound, errors.New("no active world binding"))
+		}
 		return nil, worldError(err)
 	}
 	requestID := strings.TrimSpace(req.Msg.GetRequestId())
@@ -464,7 +484,18 @@ func (s *WorldService) CreateWorldFromConfig(ctx context.Context, req *connect.R
 	if strings.TrimSpace(msg.GetName()) == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("world name is required"))
 	}
-	schema := worldlib.BuildSchema(msg.GetEdition(), msg.GetMcVersion(), msg.GetModLoader().String(), msg.GetDataVersion())
+	edition := strings.ToLower(strings.TrimSpace(msg.GetEdition()))
+	if edition == "" {
+		edition = "java"
+	}
+	// The generator writes Java level.dat NBT and Java level folders. Refuse a
+	// non-Java draft explicitly instead of storing a Java archive under a
+	// Bedrock (or unknown) edition label that preview and bind would contradict.
+	if edition != "java" {
+		return nil, connect.NewError(connect.CodeInvalidArgument,
+			fmt.Errorf("edition %q is not supported for world creation; only Java worlds can be generated from a configuration draft", msg.GetEdition()))
+	}
+	schema := worldlib.BuildSchema(edition, msg.GetMcVersion(), msg.GetModLoader().String(), msg.GetDataVersion())
 	preview, err := worldlib.Preview(schema, msg.GetValues(), msg.GetPreset())
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
@@ -481,6 +512,7 @@ func (s *WorldService) CreateWorldFromConfig(ctx context.Context, req *connect.R
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
 	}
+	now := time.Now().UTC()
 	sha := sha256Hex(archive)
 	revisionID := worldlib.RevisionID(sha)
 	entryID := worldlib.NewEntryID(uuid.NewString())
@@ -490,12 +522,26 @@ func (s *WorldService) CreateWorldFromConfig(ctx context.Context, req *connect.R
 	}
 	provenance, err := storage.EncodeWorldProvenance(storage.WorldProvenance{
 		Platform: "panel", Operator: operatorName(ctx), FileID: requestID,
+		License: msg.GetLicenseAttestation(), SHA256: sha,
 	})
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("provenance could not be encoded"))
 	}
 	if existing, err := s.store.GetWorldRevision(ctx, revisionID); err == nil {
-		return connect.NewResponse(&v1.CreateWorldFromConfigResponse{Revision: s.revisionProto(ctx, *existing)}), nil
+		// The same generated bytes already have an immutable revision. Return
+		// its entry too so a retry navigates to the existing library identity
+		// instead of reporting a successful create with no entry.
+		entry, entryErr := s.store.GetWorldEntry(ctx, existing.WorldEntryID)
+		if entryErr != nil {
+			return nil, connect.NewError(connect.CodeInternal, errors.New("failed to load the existing library entry"))
+		}
+		proto, protoErr := s.entryProto(ctx, *entry)
+		if protoErr != nil {
+			return nil, connect.NewError(connect.CodeInternal, errors.New("failed to count library revisions"))
+		}
+		return connect.NewResponse(&v1.CreateWorldFromConfigResponse{
+			Revision: s.revisionProto(ctx, *existing), Entry: proto,
+		}), nil
 	} else if !isRecordNotFound(err) {
 		return nil, connect.NewError(connect.CodeInternal, errors.New("failed to check revision"))
 	}
@@ -503,7 +549,10 @@ func (s *WorldService) CreateWorldFromConfig(ctx context.Context, req *connect.R
 	if err := os.WriteFile(archivePath, archive, 0o644); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, errors.New("failed to store revision"))
 	}
-	entry := &storage.WorldEntry{ID: entryID, Name: msg.GetName(), Edition: msg.GetEdition(), Family: "overworld", CurrentRevisionID: revisionID}
+	entry := &storage.WorldEntry{
+		ID: entryID, Name: msg.GetName(), Edition: edition, Family: "overworld",
+		CurrentRevisionID: revisionID, CreatedAt: now, UpdatedAt: now,
+	}
 	if err := s.store.CreateWorldEntry(ctx, entry); err != nil {
 		_ = os.Remove(archivePath)
 		return nil, connect.NewError(connect.CodeInternal, errors.New("failed to create library entry"))
@@ -513,12 +562,21 @@ func (s *WorldService) CreateWorldFromConfig(ctx context.Context, req *connect.R
 		EntryCount: 3, MCVersion: msg.GetMcVersion(), DataVersion: msg.GetDataVersion(),
 		ModLoader: msg.GetModLoader().String(), Provenance: provenance,
 		LicenseAttestation: msg.GetLicenseAttestation(), CreatedBy: operatorName(ctx),
-		NodeID: "", StoragePath: archivePath,
+		NodeID: "", StoragePath: archivePath, CreatedAt: now,
 	}
 	if err := s.store.PutWorldRevision(ctx, revision); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+		// Do not leave a library identity or an archive that names no revision.
+		detached, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_ = s.store.DB().WithContext(detached).Where("id = ?", entry.ID).Delete(&storage.WorldEntry{}).Error
+		cancel()
+		_ = os.Remove(archivePath)
+		return nil, connect.NewError(connect.CodeInternal, errors.New("failed to store revision"))
 	}
-	return connect.NewResponse(&v1.CreateWorldFromConfigResponse{Revision: s.revisionProto(ctx, *revision), Entry: worldEntryProto(*entry)}), nil
+	proto, err := s.entryProto(ctx, *entry)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, errors.New("failed to count library revisions"))
+	}
+	return connect.NewResponse(&v1.CreateWorldFromConfigResponse{Revision: s.revisionProto(ctx, *revision), Entry: proto}), nil
 }
 
 // SearchWorldArtifacts searches axis (a) content artifacts only. A modpack or
@@ -572,12 +630,16 @@ func (s *WorldService) GetProviderCapabilities(ctx context.Context, req *connect
 	return connect.NewResponse(out), nil
 }
 
-func worldEntryProto(e storage.WorldEntry) *v1.WorldEntry {
+func (s *WorldService) entryProto(ctx context.Context, e storage.WorldEntry) (*v1.WorldEntry, error) {
+	count, err := s.store.CountWorldRevisions(ctx, e.ID)
+	if err != nil {
+		return nil, err
+	}
 	return &v1.WorldEntry{
 		Id: e.ID, Name: e.Name, Edition: e.Edition, Family: e.Family,
-		CurrentRevisionId: e.CurrentRevisionID,
-		CreatedAt:         timestamppb.New(e.CreatedAt), UpdatedAt: timestamppb.New(e.UpdatedAt),
-	}
+		CurrentRevisionId: e.CurrentRevisionID, RevisionCount: count,
+		CreatedAt: timestamppb.New(e.CreatedAt), UpdatedAt: timestamppb.New(e.UpdatedAt),
+	}, nil
 }
 
 func (s *WorldService) revisionProto(ctx context.Context, r storage.WorldRevision) *v1.WorldRevision {
@@ -698,25 +760,24 @@ func notFoundOrInternal(err error, message string) error {
 	return connect.NewError(connect.CodeInternal, errors.New(message))
 }
 
-// authoritativeLevelName is the single target-level policy for preview and
-// bind. A missing config or unknown level fails closed instead of silently
-// disabling target-family checks.
-func authoritativeLevelName(ctx context.Context, store *storage.Store, serverID string) (string, error) {
+// authoritativeWorldConfig is the single target-configuration policy for
+// preview and bind. A missing config or unknown level fails closed instead of
+// silently disabling target-family or identity checks.
+func authoritativeWorldConfig(ctx context.Context, store *storage.Store, serverID string) (*storage.ServerConfig, error) {
 	if strings.TrimSpace(serverID) == "" {
-		return "", connect.NewError(connect.CodeInvalidArgument, errors.New("server_id is required"))
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("server_id is required"))
 	}
 	cfg, err := store.GetServerConfig(ctx, serverID)
 	if errors.Is(err, storage.ErrServerConfigNotFound) || (err == nil && cfg == nil) {
-		return "", worldError(storage.ErrServerConfigNotFound)
+		return nil, worldError(storage.ErrServerConfigNotFound)
 	}
 	if err != nil {
-		return "", notFoundOrInternal(err, "server world configuration not found")
+		return nil, notFoundOrInternal(err, "server world configuration not found")
 	}
-	level := worldview.ActualLevelName(cfg)
-	if level == "" {
-		return "", connect.NewError(connect.CodeFailedPrecondition, errors.New("server actual level name is unknown"))
+	if worldview.ActualLevelName(cfg) == "" {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("server actual level name is unknown"))
 	}
-	return level, nil
+	return cfg, nil
 }
 
 func worldError(err error) error {
