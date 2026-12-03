@@ -259,7 +259,8 @@ func TestModOnlineManager_PaperServerSearchMergesPluginSources(t *testing.T) {
 	}
 
 	// A merged duplicate keeps the plugin-native (hangar) entry only.
-	hangarOnly := manager.searchHangar(req.Context(), "", "via", "paper", "1.21.1", map[string]bool{})
+	hangarOnly, hangarErr := manager.searchHangar(req.Context(), "", "via", "paper", "1.21.1", map[string]bool{})
+	require.NoError(t, hangarErr)
 	modrinthOnly := []SearchModResult{{Slug: "ViaVersion", Title: "ViaVersion", Platform: "modrinth"}}
 	merged := indexers.MergeLabeledResults(func(r SearchModResult) string {
 		if r.Title != "" {
@@ -701,4 +702,112 @@ func TestModOnlineManager_HangarDefaultPathUsesConfiguredUAAndHTTPClient(t *test
 	assert.Empty(t, results)
 	assert.Equal(t, "CarbonPanel/test-ua", gotUA)
 	assert.Equal(t, "hangar.papermc.io", gotHost, "default path should target Hangar's default host")
+}
+
+// Provider search outcomes are explicit. A total outage must be a typed error,
+// never an empty successful page; a partial outage keeps the surviving results
+// and names the provider that failed without echoing the query or body.
+func TestModOnlineManager_ProviderSearchOutcomes(t *testing.T) {
+	t.Run("total failure is unavailable, not empty success", func(t *testing.T) {
+		store, server, _ := newModSearchStore(t)
+		provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Error(w, "SECRET_PROVIDER_BODY", http.StatusServiceUnavailable)
+		}))
+		t.Cleanup(provider.Close)
+
+		authMgr, policyEnforcer := testNoAuthPolicy(t)
+		manager := NewModOnlineManager(store, logger.New(), authMgr, policyEnforcer, ModOnlineOptions{
+			ModrinthBaseURL: provider.URL,
+		})
+
+		outcome, err := manager.Search(context.Background(), server, ModSearchParams{
+			Platform: "modrinth", Query: "needle-query", Loader: "fabric",
+		})
+		require.Error(t, err, "a provider outage must not look like zero matches")
+		assert.Empty(t, outcome.Results)
+
+		var browseErr *ModBrowseError
+		require.ErrorAs(t, err, &browseErr)
+		assert.Equal(t, http.StatusBadGateway, browseErr.Status)
+		assert.Contains(t, browseErr.Message, indexers.ProviderSearchUnavailablePrefix)
+		assert.Contains(t, browseErr.Message, "modrinth")
+		assert.NotContains(t, browseErr.Message, "needle-query")
+		assert.NotContains(t, browseErr.Message, "SECRET_PROVIDER_BODY")
+		assert.NotContains(t, browseErr.Message, provider.URL)
+
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/servers/srv-paper/mods/search?platform=modrinth&loader=fabric&query=needle-query", nil)
+		rec := httptest.NewRecorder()
+		manager.ServeHTTP(rec, req)
+		require.Equal(t, http.StatusBadGateway, rec.Code)
+		assert.NotContains(t, rec.Body.String(), "needle-query")
+		assert.NotContains(t, rec.Body.String(), "SECRET_PROVIDER_BODY")
+	})
+
+	t.Run("partial failure keeps results and warns", func(t *testing.T) {
+		store, server, _ := newModSearchStore(t)
+		hangar := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Error(w, "SECRET_HANGAR_BODY", http.StatusInternalServerError)
+		}))
+		t.Cleanup(hangar.Close)
+
+		modrinth := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte(`{"hits":[{"project_id":"paper-hit","slug":"paper-hit","title":"Paper Hit","description":"ok","categories":["paper"],"client_side":"optional","server_side":"required","downloads":10,"icon_url":""}],"offset":0,"limit":25,"total_hits":1}`))
+		}))
+		t.Cleanup(modrinth.Close)
+
+		authMgr, policyEnforcer := testNoAuthPolicy(t)
+		manager := NewModOnlineManager(store, logger.New(), authMgr, policyEnforcer, ModOnlineOptions{
+			HangarBaseURL:   hangar.URL,
+			ModrinthBaseURL: modrinth.URL,
+		})
+
+		outcome, err := manager.Search(context.Background(), server, ModSearchParams{
+			Query: "needle-query", Loader: "paper",
+		})
+		require.NoError(t, err)
+		require.Len(t, outcome.Results, 1)
+		assert.Equal(t, "paper-hit", outcome.Results[0].Slug)
+		require.Len(t, outcome.Warnings, 1)
+		assert.Contains(t, outcome.Warnings[0], "hangar")
+		assert.Contains(t, outcome.Warnings[0], "API error")
+		assert.NotContains(t, outcome.Warnings[0], "needle-query")
+		assert.NotContains(t, outcome.Warnings[0], "SECRET_HANGAR_BODY")
+		assert.NotContains(t, outcome.Warnings[0], hangar.URL)
+
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/servers/srv-paper/mods/search?loader=paper&query=needle-query", nil)
+		rec := httptest.NewRecorder()
+		manager.ServeHTTP(rec, req)
+		require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
+		var payload struct {
+			Warnings []string `json:"warnings"`
+		}
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &payload))
+		require.Len(t, payload.Warnings, 1)
+		assert.Contains(t, payload.Warnings[0], "hangar")
+	})
+
+	t.Run("true empty success stays empty without warnings", func(t *testing.T) {
+		store, server, _ := newModSearchStore(t)
+		hangar := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte(`{"pagination":{"count":0,"limit":25,"offset":0},"result":[]}`))
+		}))
+		t.Cleanup(hangar.Close)
+		modrinth := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte(`{"hits":[],"offset":0,"limit":25,"total_hits":0}`))
+		}))
+		t.Cleanup(modrinth.Close)
+
+		authMgr, policyEnforcer := testNoAuthPolicy(t)
+		manager := NewModOnlineManager(store, logger.New(), authMgr, policyEnforcer, ModOnlineOptions{
+			HangarBaseURL:   hangar.URL,
+			ModrinthBaseURL: modrinth.URL,
+		})
+
+		outcome, err := manager.Search(context.Background(), server, ModSearchParams{
+			Query: "nothing", Loader: "paper",
+		})
+		require.NoError(t, err)
+		assert.Empty(t, outcome.Results)
+		assert.Empty(t, outcome.Warnings)
+	})
 }

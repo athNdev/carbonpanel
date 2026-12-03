@@ -429,10 +429,10 @@ one at https://mozilla.org/MPL/2.0/.
 									class="w-full justify-center rounded-none"
 								>
 									{#if saving}
-										<Loader2 class="mr-2 h-4 w-4 animate-spin" />
+										<Loader2 class="h-4 w-4 animate-spin" />
 										Updating password…
 									{:else}
-										<Key class="mr-2 h-4 w-4" />
+										<Key class="h-4 w-4" />
 										Update password
 									{/if}
 								</CarbonButton>
@@ -457,7 +457,7 @@ one at https://mozilla.org/MPL/2.0/.
 		<!-- API Tokens Table in Carbon Tile -->
 		{#snippet tokenToolbar()}
 			<CarbonButton size="sm" class="rounded-none" onclick={() => (showCreateTokenDialog = true)}>
-				<Plus class="mr-1.5 h-3.5 w-3.5" />
+				<Plus class="h-3.5 w-3.5" />
 				Create token
 			</CarbonButton>
 		{/snippet}
@@ -637,10 +637,10 @@ one at https://mozilla.org/MPL/2.0/.
 			<div class="flex items-center justify-end gap-3 border-t border-border pt-4">
 				<CarbonButton kind="secondary" onclick={copyToken} class="rounded-none">
 					{#if copied}
-						<Check class="mr-2 h-4 w-4" />
+						<Check class="h-4 w-4" />
 						Copied
 					{:else}
-						<Copy class="mr-2 h-4 w-4" />
+						<Copy class="h-4 w-4" />
 						Copy token
 					{/if}
 				</CarbonButton>
@@ -700,10 +700,10 @@ one at https://mozilla.org/MPL/2.0/.
 					class="rounded-none"
 				>
 					{#if creatingToken}
-						<Loader2 class="mr-2 h-4 w-4 animate-spin" />
+						<Loader2 class="h-4 w-4 animate-spin" />
 						Creating…
 					{:else}
-						<KeyRound class="mr-2 h-4 w-4" />
+						<KeyRound class="h-4 w-4" />
 						Create token
 					{/if}
 				</CarbonButton>

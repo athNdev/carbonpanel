@@ -833,6 +833,8 @@ func dbModLoaderToProto(loader storage.ModLoader) v1.ModLoader {
 		return v1.ModLoader_MOD_LOADER_BUKKIT
 	case storage.ModLoaderPurpur:
 		return v1.ModLoader_MOD_LOADER_PURPUR
+	case storage.ModLoaderPufferfish:
+		return v1.ModLoader_MOD_LOADER_PUFFERFISH
 	case storage.ModLoaderSpongeVanilla:
 		return v1.ModLoader_MOD_LOADER_SPONGE_VANILLA
 	case storage.ModLoaderMohist:
@@ -873,6 +875,8 @@ func protoModLoaderToDB(loader v1.ModLoader) storage.ModLoader {
 		return storage.ModLoaderBukkit
 	case v1.ModLoader_MOD_LOADER_PURPUR:
 		return storage.ModLoaderPurpur
+	case v1.ModLoader_MOD_LOADER_PUFFERFISH:
+		return storage.ModLoaderPufferfish
 	case v1.ModLoader_MOD_LOADER_SPONGE_VANILLA:
 		return storage.ModLoaderSpongeVanilla
 	case v1.ModLoader_MOD_LOADER_MOHIST:
@@ -2758,14 +2762,11 @@ func (s *ServerService) StartServer(ctx context.Context, req *connect.Request[v1
 		return nil, stagedContentError(fileErr)
 	}
 	contentReady := undoFiles != nil
-	if undoFiles == nil {
-		undoFiles = func() {}
-	}
 	appliedStaged, err := scheduler.ApplyOnRestartStagedConfigRecords(ctx, s.store, server.ID)
 	if err != nil {
-		undoFiles()
+		undoErr := s.rollbackStagedFiles(undoFiles, server.ID, "start config apply")
 		s.log.Error("Failed to apply staged config changes on start for server %s: %v", server.ID, err)
-		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to apply staged config changes: %w", err))
+		return nil, connect.NewError(connect.CodeInternal, errors.Join(fmt.Errorf("failed to apply staged config changes: %w", err), undoErr))
 	}
 	n := len(appliedStaged)
 	if n > 0 {
@@ -2773,8 +2774,8 @@ func (s *ServerService) StartServer(ctx context.Context, req *connect.Request[v1
 	}
 	pendingRecreate, err := scheduler.HasPendingRestartStagedConfigRecreate(ctx, s.store, server.ID, server.LastStarted)
 	if err != nil {
-		undoFiles()
-		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to check staged config recovery: %w", err))
+		undoErr := s.rollbackStagedFiles(undoFiles, server.ID, "start pending check")
+		return nil, connect.NewError(connect.CodeInternal, errors.Join(fmt.Errorf("failed to check staged config recovery: %w", err), undoErr))
 	}
 	needsStagedRecreate := n > 0 || pendingRecreate || contentReady
 	stagedContainerStarted := false
@@ -2810,6 +2811,7 @@ func (s *ServerService) StartServer(ctx context.Context, req *connect.Request[v1
 				ServerID: server.ID,
 			})
 		}
+		undoFiles.Finish()
 		return connect.NewResponse(&v1.StartServerResponse{Status: "running"}), nil
 	}
 
@@ -2825,7 +2827,7 @@ func (s *ServerService) StartServer(ctx context.Context, req *connect.Request[v1
 			if errors.As(recreateErr, &outcomeErr) && outcomeErr.Operation == nil {
 				return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("container recreated but its ID could not be saved: %w", recreateErr))
 			}
-			undoFiles()
+			undoErr := s.rollbackStagedFiles(undoFiles, server.ID, "start recreate")
 			for _, rec := range appliedStaged {
 				if _, rbErr := s.store.RollbackStagedConfigChange(ctx, rec.ID); rbErr != nil {
 					s.log.Error("Failed to auto-rollback staged config %s after start recreate error: %v", rec.ID, rbErr)
@@ -2833,13 +2835,13 @@ func (s *ServerService) StartServer(ctx context.Context, req *connect.Request[v1
 					s.log.Warn("Auto-rolled back staged config %s due to start recreate failure", rec.ID)
 				}
 			}
-			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to recreate server with staged configuration: %w", recreateErr))
+			return nil, connect.NewError(connect.CodeInternal, errors.Join(fmt.Errorf("failed to recreate server with staged configuration: %w", recreateErr), undoErr))
 		}
 		if !result.WasRunning {
 			if err := serverruntime.Start(ctx, s.store, dockerCli, server); err != nil {
 				server.Status = storage.StatusError
 				_ = s.store.UpdateServer(ctx, server)
-				undoFiles()
+				undoErr := s.rollbackStagedFiles(undoFiles, server.ID, "start")
 				for _, rec := range appliedStaged {
 					if _, rbErr := s.store.RollbackStagedConfigChange(ctx, rec.ID); rbErr != nil {
 						s.log.Error("Failed to auto-rollback staged config %s after start error: %v", rec.ID, rbErr)
@@ -2847,7 +2849,7 @@ func (s *ServerService) StartServer(ctx context.Context, req *connect.Request[v1
 						s.log.Warn("Auto-rolled back staged config %s due to start failure", rec.ID)
 					}
 				}
-				return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to start recreated server: %w", err))
+				return nil, connect.NewError(connect.CodeInternal, errors.Join(fmt.Errorf("failed to start recreated server: %w", err), undoErr))
 			}
 		}
 		stagedContainerStarted = true
@@ -2977,9 +2979,21 @@ func (s *ServerService) StartServer(ctx context.Context, req *connect.Request[v1
 	// Audit trail (MINE-141): never break the op on audit failure.
 	s.auditPower(ctx, req.Peer().Addr, activity.EventServerStart, server.ID, requestID)
 
+	undoFiles.Finish()
 	return connect.NewResponse(&v1.StartServerResponse{
 		Status: "starting",
 	}), nil
+}
+
+// rollbackStagedFiles runs the caller-side rollback for a committed next-restart
+// batch. The rollback takes the data-path publication claim itself, so a direct
+// panel write or archive export refuses it and the batch stays recoverable.
+func (s *ServerService) rollbackStagedFiles(undo *staging.NextRestartUndo, serverID, operation string) error {
+	err := undo.Undo()
+	if err != nil && s.log != nil {
+		s.log.Error("Failed to roll back staged content after %s failure on server %s: %v", operation, serverID, err)
+	}
+	return err
 }
 
 // rollbackPausedResume keeps the persisted PAUSED intent aligned with Docker
@@ -3307,14 +3321,11 @@ func (s *ServerService) RestartServer(ctx context.Context, req *connect.Request[
 		s.log.Error("Failed to apply staged content on restart for server %s: %v", server.ID, fileErr)
 		return nil, stagedContentError(fileErr)
 	}
-	if undoFiles == nil {
-		undoFiles = func() {}
-	}
 	appliedStaged, err := scheduler.ApplyOnRestartStagedConfigRecords(ctx, s.store, server.ID)
 	if err != nil {
-		undoFiles()
+		undoErr := s.rollbackStagedFiles(undoFiles, server.ID, "restart config apply")
 		s.log.Error("Failed to apply staged config changes on restart for server %s: %v", server.ID, err)
-		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to apply staged config changes: %w", err))
+		return nil, connect.NewError(connect.CodeInternal, errors.Join(fmt.Errorf("failed to apply staged config changes: %w", err), undoErr))
 	}
 	stagedApplied := len(appliedStaged)
 	// If server is in deep sleep, release direct knock listener before starting
@@ -3330,8 +3341,8 @@ func (s *ServerService) RestartServer(ctx context.Context, req *connect.Request[
 
 	pendingRecreate, err := scheduler.HasPendingRestartStagedConfigRecreate(ctx, s.store, server.ID, server.LastStarted)
 	if err != nil {
-		undoFiles()
-		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to check staged config recovery: %w", err))
+		undoErr := s.rollbackStagedFiles(undoFiles, server.ID, "restart pending check")
+		return nil, connect.NewError(connect.CodeInternal, errors.Join(fmt.Errorf("failed to check staged config recovery: %w", err), undoErr))
 	}
 
 	// If staged config changes were applied and container exists, recreate it with new config
@@ -3347,7 +3358,7 @@ func (s *ServerService) RestartServer(ctx context.Context, req *connect.Request[
 			if errors.As(err, &outcomeErr) && outcomeErr.Operation == nil {
 				return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("container recreated but its ID could not be saved: %w", err))
 			}
-			undoFiles()
+			undoErr := s.rollbackStagedFiles(undoFiles, server.ID, "restart recreate")
 			for _, rec := range appliedStaged {
 				if _, rbErr := s.store.RollbackStagedConfigChange(ctx, rec.ID); rbErr != nil {
 					s.log.Error("Failed to auto-rollback staged config %s after restart recreate error: %v", rec.ID, rbErr)
@@ -3355,7 +3366,7 @@ func (s *ServerService) RestartServer(ctx context.Context, req *connect.Request[
 					s.log.Warn("Auto-rolled back staged config %s due to restart recreate failure", rec.ID)
 				}
 			}
-			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to recreate server with staged configuration: %w", err))
+			return nil, connect.NewError(connect.CodeInternal, errors.Join(fmt.Errorf("failed to recreate server with staged configuration: %w", err), undoErr))
 		}
 		if !result.WasRunning {
 			if err := s.runJournaledMutation(ctx, server, "restart_start", requestID, func() error {
@@ -3363,7 +3374,7 @@ func (s *ServerService) RestartServer(ctx context.Context, req *connect.Request[
 			}); err != nil {
 				server.Status = storage.StatusError
 				_ = s.store.UpdateServer(ctx, server)
-				undoFiles()
+				undoErr := s.rollbackStagedFiles(undoFiles, server.ID, "restart")
 				for _, rec := range appliedStaged {
 					if _, rbErr := s.store.RollbackStagedConfigChange(ctx, rec.ID); rbErr != nil {
 						s.log.Error("Failed to auto-rollback staged config %s after restart start error: %v", rec.ID, rbErr)
@@ -3371,7 +3382,7 @@ func (s *ServerService) RestartServer(ctx context.Context, req *connect.Request[
 						s.log.Warn("Auto-rolled back staged config %s due to restart start failure", rec.ID)
 					}
 				}
-				return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to start recreated server: %w", err))
+				return nil, connect.NewError(connect.CodeInternal, errors.Join(fmt.Errorf("failed to start recreated server: %w", err), undoErr))
 			}
 		}
 		now := time.Now()
@@ -3390,6 +3401,7 @@ func (s *ServerService) RestartServer(ctx context.Context, req *connect.Request[
 			})
 		}
 		s.auditPower(ctx, req.Peer().Addr, activity.EventServerRestart, server.ID, requestID)
+		undoFiles.Finish()
 		return connect.NewResponse(&v1.RestartServerResponse{Status: "starting"}), nil
 	}
 	// If container doesn't exist, create it and start it
@@ -3466,6 +3478,7 @@ func (s *ServerService) RestartServer(ctx context.Context, req *connect.Request[
 			}
 		}
 
+		undoFiles.Finish()
 		return connect.NewResponse(&v1.RestartServerResponse{
 			Status: "starting",
 		}), nil
@@ -3516,6 +3529,7 @@ func (s *ServerService) RestartServer(ctx context.Context, req *connect.Request[
 						s.log.Error("Failed to update proxy route on restart: %v", err)
 					}
 				}
+				undoFiles.Finish()
 				return connect.NewResponse(&v1.RestartServerResponse{
 					Status: "starting",
 				}), nil
@@ -3562,6 +3576,7 @@ func (s *ServerService) RestartServer(ctx context.Context, req *connect.Request[
 
 	s.auditPower(ctx, req.Peer().Addr, activity.EventServerRestart, server.ID, requestID)
 
+	undoFiles.Finish()
 	return connect.NewResponse(&v1.RestartServerResponse{
 		Status: "restarting",
 	}), nil

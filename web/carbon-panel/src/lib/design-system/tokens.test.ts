@@ -81,6 +81,12 @@ for (const selector of ["[data-carbon-theme='light']", "[data-carbon-theme='dark
 	});
 }
 
+test('button icon spacing is one logical token', () => {
+	// CarbonButton consumes this for every direct child, so call sites do not
+	// add physical mr-*/ml-* utilities or a second gap.
+	assert.match(css, /--carbon-button-icon-gap:\s*var\(--carbon-space-2\)\s*;/);
+});
+
 test('the dark default yields to the explicit light theme', () => {
 	// The default must not outrank [data-carbon-theme='light']: equal
 	// specificity would let source order decide, and the dark block comes

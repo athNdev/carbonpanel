@@ -13,6 +13,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	import { Card, CardContent } from '$lib/components/ui/card';
 	import { Search, Loader2, AlertTriangle, Package } from '@lucide/svelte';
 	import { rpcClient } from '$lib/api/rpc-client';
+	import { formatRpcError } from '$lib/api/rpc-error';
 	import { createRequestSequence } from '$lib/utils/request-sequence';
 
 	export interface DatapackSearchResult {
@@ -45,6 +46,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	let searching = $state(false);
 	let searched = $state(false);
 	let error = $state('');
+	let warnings = $state<string[]>([]);
 
 	// E21: the same stale-response race as the mods catalog searches — a slow
 	// earlier response must never overwrite newer results.
@@ -53,6 +55,11 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	export async function search() {
 		searching = true;
 		error = '';
+		warnings = [];
+		// Clear the previous catalog state up front: a later total outage must
+		// show only the retryable error, never the old empty copy or stale rows.
+		results = [];
+		searched = false;
 		const seq = searchSequence.next();
 		try {
 			const res = await rpcClient.datapack.searchDatapacks({
@@ -73,10 +80,12 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 				downloadCount: Number(d.downloadCount),
 				gameVersions: d.gameVersions ?? []
 			}));
+			warnings = res.warnings ?? [];
 			searched = true;
 		} catch (e) {
 			if (!searchSequence.isCurrent(seq)) return;
-			error = e instanceof Error ? e.message : 'Datapack search failed';
+			warnings = [];
+			error = formatRpcError(e, 'Datapack search failed. Try again.');
 		} finally {
 			if (searchSequence.isCurrent(seq)) searching = false;
 		}
@@ -108,12 +117,33 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		</CarbonButton>
 	</div>
 
+	{#if warnings.length > 0}
+		<div
+			class="flex items-start gap-2 border border-warning/60 bg-warning/10 p-3 text-sm text-warning-text"
+			role="status"
+		>
+			<AlertTriangle class="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+			<div class="min-w-0 space-y-1">
+				<p class="font-medium">Some providers are unavailable; results may be incomplete.</p>
+				<ul class="list-disc space-y-0.5 pl-4 text-xs">
+					{#each warnings as warning (warning)}
+						<li>{warning}</li>
+					{/each}
+				</ul>
+			</div>
+		</div>
+	{/if}
+
 	{#if error}
 		<div
 			class="flex items-start gap-2 border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive-text"
+			role="alert"
 		>
-			<AlertTriangle class="mt-0.5 h-4 w-4 shrink-0" />
-			<span>{error}</span>
+			<AlertTriangle class="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+			<div class="flex min-w-0 flex-1 items-start justify-between gap-3">
+				<span class="min-w-0">{error}</span>
+				<CarbonButton onclick={search} class="shrink-0 rounded-none">Retry</CarbonButton>
+			</div>
 		</div>
 	{/if}
 
@@ -154,7 +184,11 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			</Card>
 		{:else}
 			{#if searched && !searching}
-				<p class="py-8 text-center text-sm text-muted-foreground">No datapacks found.</p>
+				<p class="py-8 text-center text-sm text-muted-foreground">
+					{warnings.length > 0
+						? 'No datapacks found from the providers that responded.'
+						: 'No datapacks found.'}
+				</p>
 			{:else if !searching}
 				<p class="py-8 text-center text-sm text-muted-foreground">{emptyHint}</p>
 			{/if}

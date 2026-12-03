@@ -25,7 +25,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: python3 -m unittest scripts.test_release scripts.test_docs_publication_gate scripts.test_go_mod_download scripts.test_runtime_artifacts scripts.test_ct_oci_mirror
+        with:
+          # The historical-version proposal validates exact tag objects and
+          # ancestry against the recorded origin/main base; a shallow checkout
+          # has neither the tags nor the history. PR merge refs do not fetch
+          # tags by default even with full history, so request them explicitly.
+          fetch-depth: 0
+          fetch-tags: true
+      - run: python3 -m unittest scripts.test_release scripts.test_docs_publication_gate scripts.test_go_mod_download scripts.test_runtime_artifacts scripts.test_historical_version_proposal scripts.test_ct_oci_mirror
       - run: python3 -m unittest scripts.test_validate_mcp_server_json
       # Offline only: this PR test never authenticates or writes Docker Hub.
       - run: python3 -m unittest scripts.test_dockerhub_description scripts.test_version_bump_channels scripts.test_dockerhub_publication_guard
