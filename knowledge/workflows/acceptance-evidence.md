@@ -52,8 +52,9 @@ sources:
   author/reviewer independence. Do not claim separation until a distinct reviewer
   actor exists.
 - The validator checks form, not truth or freshness: a well-formed http(s) URL
-  must follow the `Completion Evidence:` marker. Non-blank text between them is
-  not covered; verifier and drift audit cover SHA, CI, deploy and live linkage.
+  (durable by policy) must be the next non-whitespace content after the
+  `Completion Evidence:` marker. Non-blank text between them is not covered;
+  verifier and drift audit cover SHA, CI, deploy and live linkage.
 - Public documentation delivery (OSS-409 deploy run 44522728666) is already
   independently verified; do not re-litigate it or gate it again.
 - Do not transition canonical tracker issues from this lane; the QA proof uses a

@@ -52,7 +52,8 @@ named job and a build-only run all fail closed. Optional jobs may be skipped;
 no job may fail, be cancelled or time out.
 
 The offline validator also refuses a receipt that cannot name an exact run: PR,
-CI, build and deploy identifiers must be positive; merge evidence must include a
+CI, build and deploy identifiers must be positive where the receipt's tier
+requires them; merge evidence must include a
 full head SHA; a `LIVE-VERIFIED` receipt's contract and evidence live URL, status
 and `checked_at` must agree; and a capture must be a non-empty regular file under
 `docs/acceptance/evidence/`. A zero run id, an absolute/out-of-tree capture path,
