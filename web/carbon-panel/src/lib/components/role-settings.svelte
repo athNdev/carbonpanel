@@ -90,6 +90,16 @@ one at https://mozilla.org/MPL/2.0/.
 	});
 	let roleNameError = $state('');
 
+	function resetCreateForm() {
+		newRoleForm = { name: '', description: '', isDefault: false };
+		roleNameError = '';
+	}
+
+	function closeCreateDialog() {
+		showCreateDialog = false;
+		resetCreateForm();
+	}
+
 	const navItems: { id: PermSection; label: string; icon: typeof Shield }[] = [
 		{ id: 'global', label: 'Global Permissions', icon: Shield },
 		{ id: 'scoped', label: 'Scoped Permissions', icon: Target }
@@ -182,7 +192,7 @@ one at https://mozilla.org/MPL/2.0/.
 
 			toast.success('Role created');
 			showCreateDialog = false;
-			newRoleForm = { name: '', description: '', isDefault: false };
+			resetCreateForm();
 			await loadRoles();
 		} catch (error: unknown) {
 			toast.error(error instanceof Error ? error.message : 'Failed to create role');
@@ -432,7 +442,13 @@ one at https://mozilla.org/MPL/2.0/.
 								{#if canDelete}
 									<TableCell class="text-right whitespace-nowrap">
 										{#if !role.isSystem}
-											<CarbonButton size="sm" kind="tertiary" onclick={() => deleteRole(role)}>
+											<CarbonButton
+												size="sm"
+												kind="tertiary"
+												onclick={() => deleteRole(role)}
+												aria-label={`Delete role ${role.name}`}
+												title="Delete role"
+											>
 												<Trash2 class="h-4 w-4" />
 											</CarbonButton>
 										{/if}
@@ -448,8 +464,14 @@ one at https://mozilla.org/MPL/2.0/.
 </div>
 
 <!-- Create Role Dialog -->
-<Dialog open={showCreateDialog} onOpenChange={(open) => (showCreateDialog = open)}>
-	<DialogContent>
+<Dialog
+	open={showCreateDialog}
+	onOpenChange={(open) => {
+		if (!open) resetCreateForm();
+		showCreateDialog = open;
+	}}
+>
+	<DialogContent class="max-h-[calc(100dvh-2rem)] overflow-y-auto">
 		<DialogHeader>
 			<DialogTitle>Create New Role</DialogTitle>
 			<DialogDescription>Create a custom role with specific permissions.</DialogDescription>
@@ -484,7 +506,7 @@ one at https://mozilla.org/MPL/2.0/.
 		</div>
 
 		<DialogFooter>
-			<CarbonButton kind="tertiary" onclick={() => (showCreateDialog = false)}>Cancel</CarbonButton>
+			<CarbonButton kind="tertiary" onclick={closeCreateDialog}>Cancel</CarbonButton>
 			<CarbonButton onclick={createRole}>Create role</CarbonButton>
 		</DialogFooter>
 	</DialogContent>
@@ -496,14 +518,18 @@ one at https://mozilla.org/MPL/2.0/.
 		class="flex h-[85vh]! w-[95vw]! max-w-6xl! flex-col gap-0! overflow-hidden p-0!"
 		showCloseButton={false}
 	>
-		<div class="flex h-full">
-			<!-- Sidebar -->
-			<div class="flex w-full flex-col border-r bg-muted/30 md:w-64">
+		<div class="flex h-full min-h-0 flex-col md:flex-row">
+			<!-- Sidebar: full-width compact bar below md, fixed column from md up -->
+			<div
+				class="flex w-full shrink-0 flex-col border-b bg-muted/30 md:w-64 md:border-r md:border-b-0"
+			>
 				<!-- Sidebar Header -->
-				<div class="border-b p-6">
+				<div class="border-b p-3 md:p-6">
 					<div class="flex items-center gap-3">
-						<div class="flex h-12 w-12 items-center justify-center rounded-xl bg-primary/10">
-							<KeyRound class="h-6 w-6 text-primary" />
+						<div
+							class="flex h-8 w-8 items-center justify-center rounded-xl bg-primary/10 md:h-12 md:w-12"
+						>
+							<KeyRound class="h-4 w-4 text-primary md:h-6 md:w-6" />
 						</div>
 						<div class="min-w-0 flex-1">
 							<h3 class="truncate font-semibold">{editingRole?.name}</h3>
@@ -514,19 +540,19 @@ one at https://mozilla.org/MPL/2.0/.
 					</div>
 				</div>
 
-				<!-- Navigation -->
-				<nav class="flex-1 space-y-1 p-4">
+				<!-- Navigation: horizontal below md, vertical list from md up -->
+				<nav class="flex gap-1 overflow-x-auto p-2 md:block md:flex-1 md:space-y-1 md:p-4">
 					{#each navItems as item (item.id)}
 						{@const Icon = item.icon}
 						<button
 							onclick={() => (activeSection = item.id)}
-							class="flex w-full items-center gap-3 rounded-lg px-4 py-3 text-left transition-colors {activeSection ===
+							class="flex min-w-0 flex-1 items-center justify-center gap-2 rounded-lg px-3 py-2 text-left transition-colors md:w-full md:flex-none md:justify-start md:gap-3 md:px-4 md:py-3 {activeSection ===
 							item.id
 								? 'bg-primary text-primary-foreground'
 								: 'text-muted-foreground hover:bg-muted hover:text-foreground'}"
 						>
-							<Icon class="h-5 w-5" />
-							<span class="flex-1 font-medium">{item.label}</span>
+							<Icon class="hidden h-5 w-5 md:block" />
+							<span class="min-w-0 truncate font-medium md:flex-1">{item.label}</span>
 							{#if item.id === 'global'}
 								<span class="text-xs opacity-75">{totalPermCount}</span>
 							{:else if item.id === 'scoped'}
@@ -536,8 +562,8 @@ one at https://mozilla.org/MPL/2.0/.
 					{/each}
 				</nav>
 
-				<!-- Sidebar Footer -->
-				<div class="border-t p-4">
+				<!-- Sidebar Footer: explanatory copy is desktop-only to keep the matrix reachable on phones -->
+				<div class="hidden border-t p-4 md:block">
 					<div class="rounded-lg bg-muted/50 p-4">
 						<p class="mb-1 text-sm font-medium">Permission Model</p>
 						<p class="text-xs text-muted-foreground">
@@ -549,16 +575,18 @@ one at https://mozilla.org/MPL/2.0/.
 			</div>
 
 			<!-- Main Content -->
-			<div class="flex min-w-0 flex-1 flex-col">
+			<div class="flex min-h-0 min-w-0 flex-1 flex-col">
 				<!-- Content Header -->
-				<div class="flex items-center justify-between border-b bg-muted/30 px-8 py-6">
+				<div
+					class="flex items-center justify-between gap-3 border-b bg-muted/30 px-4 py-4 md:px-8 md:py-6"
+				>
 					<div>
-						<h2 class="text-2xl font-semibold tracking-tight">
+						<h2 class="text-xl font-semibold tracking-tight md:text-2xl">
 							{#if activeSection === 'global'}Global Permissions
 							{:else}Scoped Permissions
 							{/if}
 						</h2>
-						<p class="mt-1 text-muted-foreground">
+						<p class="mt-1 text-sm text-muted-foreground md:text-base">
 							{#if activeSection === 'global'}Toggle access to resources and their actions
 							{:else}Grant access to specific objects instead of all objects of a type
 							{/if}
@@ -569,14 +597,16 @@ one at https://mozilla.org/MPL/2.0/.
 						size="sm"
 						iconOnly
 						onclick={() => (showPermissionsDialog = false)}
-						class="h-10 w-10"
+						aria-label="Close permissions editor"
+						title="Close"
+						class="h-10 w-10 shrink-0"
 					>
 						<X class="h-5 w-5" />
 					</CarbonButton>
 				</div>
 
 				<!-- Scrollable Content Area -->
-				<div class="flex-1 overflow-y-auto p-8">
+				<div class="min-h-0 flex-1 overflow-y-auto p-4 md:p-8">
 					{#if activeSection === 'global'}
 						<!-- Global Permissions Matrix -->
 						<div class="overflow-x-auto rounded-lg border">
@@ -780,7 +810,9 @@ one at https://mozilla.org/MPL/2.0/.
 				</div>
 
 				<!-- Footer -->
-				<div class="flex items-center justify-end gap-3 border-t bg-muted/30 px-8 py-5">
+				<div
+					class="flex flex-wrap items-center justify-end gap-3 border-t bg-muted/30 px-4 py-4 md:px-8 md:py-5"
+				>
 					<CarbonButton
 						kind="tertiary"
 						onclick={() => (showPermissionsDialog = false)}
