@@ -634,12 +634,27 @@ func (m *ModOnlineManager) searchCurseForge(ctx context.Context, apiKey, query, 
 	provider := m.curseForgeClient(apiKey)
 	options := fuego.SearchOptions{ClassID: 6, Query: query, GameVersion: mcVersion, ModLoader: curseForgeLoader(loader), PageSize: 25}
 	response, err := provider.Search(ctx, options)
-	if (err != nil || len(response.Data) == 0) && mcVersion != "" && ctx.Err() == nil {
+	if err != nil {
+		if mcVersion == "" || ctx.Err() != nil {
+			return nil, err
+		}
+		// The required version-filtered request failed. The unfiltered retry
+		// is a fallback for that failure, so it must also fail before the
+		// browse reports a provider outage.
 		options.GameVersion = ""
 		response, err = provider.Search(ctx, options)
-	}
-	if err != nil {
-		return nil, err
+		if err != nil {
+			return nil, err
+		}
+	} else if len(response.Data) == 0 && mcVersion != "" && ctx.Err() == nil {
+		// The filtered request succeeded with no matches. The unfiltered
+		// retry only widens the page; if it fails, keep the valid empty
+		// success instead of turning the optional retry into an outage.
+		options.GameVersion = ""
+		retryResponse, retryErr := provider.Search(ctx, options)
+		if retryErr == nil {
+			response = retryResponse
+		}
 	}
 
 	var results []SearchModResult
