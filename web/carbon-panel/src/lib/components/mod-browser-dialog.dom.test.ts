@@ -5,51 +5,13 @@
 // with the active filter chips instead of the target defaults (idx 30).
 import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 // @ts-expect-error -- Bun supplies this test-only module; the app tsconfig omits Bun types.
 import { mock } from 'bun:test';
-import { compileModule } from 'svelte/compiler';
-import { transformWithOxc } from 'vite';
 import '../../../test/dom-setup.mjs';
 
-// The DOM harness compiles .svelte files only. The dialog's store lives in a
-// `.svelte.ts` runes module the plain Bun loader cannot evaluate, so extend
-// the harness with the module compiler (same registration pattern as the
-// floating action bar test, disjoint file filter).
-interface BunTestBuilder {
-	onLoad: (
-		options: { filter: RegExp },
-		callback: (args: { path: string }) => Promise<{ contents: string; loader: string } | undefined>
-	) => void;
-}
-
-(
-	globalThis as {
-		Bun?: { plugin: (plugin: { name: string; setup: (build: BunTestBuilder) => void }) => void };
-	}
-).Bun?.plugin({
-	name: 'svelte-runes-module-test',
-	setup(build) {
-		build.onLoad({ filter: /\.svelte\.(ts|js)$/ }, async (args) => {
-			const source = readFileSync(args.path, 'utf8');
-			const stripped = args.path.endsWith('.ts')
-				? (
-						await transformWithOxc(source, args.path, {
-							lang: 'ts',
-							target: 'esnext',
-							typescript: { onlyRemoveTypeImports: true }
-						})
-					).code
-				: source;
-			const { js } = compileModule(stripped, {
-				filename: args.path,
-				generate: 'client',
-				dev: true
-			});
-			return { contents: js.code, loader: 'js' };
-		});
-	}
-});
+// The shared DOM harness compiles `.svelte` components and `.svelte.ts` runes
+// modules, so the dialog's store evaluates with real `$state` whichever test
+// file Bun discovers first.
 
 mock.module('$app/navigation', () => ({
 	goto: () => Promise.resolve(),

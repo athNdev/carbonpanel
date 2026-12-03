@@ -40,8 +40,11 @@ const { mount, unmount } = await import('svelte');
 const { create } = await import('@bufbuild/protobuf');
 
 // The browser dialog has its own seams; this test covers the tab's listing,
-// toggle and delete call sites.
-mock.module('$lib/components/mod-browser-dialog.svelte', () => ({ default: () => null }));
+// toggle and delete call sites. Do not replace that module here: Bun's
+// `mock.module` registry is process-global across test files, so a null dialog
+// registered by this file can reach a later-discovered dialog DOM test and
+// silently zero its searches and result rows. The tab mounts the real dialog
+// closed (`browserDialogOpen` starts false) and none of these tests open it.
 
 // Upload batches are driven file by file so a test can let two overlap.
 type UploadOptions = {
