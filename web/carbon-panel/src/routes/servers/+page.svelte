@@ -22,6 +22,7 @@ one at https://mozilla.org/MPL/2.0/.
 		serverStatusTone as getStatusTagType
 	} from '$lib/features/servers/presentation';
 	import { formatRpcError } from '$lib/api/rpc-error';
+	import { reportServerActionFailure } from '$lib/features/servers/action-failure';
 	import { toast } from 'svelte-sonner';
 	import {
 		Plus,
@@ -128,9 +129,7 @@ one at https://mozilla.org/MPL/2.0/.
 				`${action === 'recreate' ? 'Recreating' : action === 'stop' ? 'Stopping' : action === 'restart' ? 'Restarting' : 'Starting'} ${server.name}…`
 			);
 		} catch (error) {
-			toast.error(
-				`Failed to ${action} server: ${error instanceof Error ? error.message : 'Unknown error'}`
-			);
+			reportServerActionFailure(action, error);
 		} finally {
 			loading = false;
 		}
@@ -165,9 +164,7 @@ one at https://mozilla.org/MPL/2.0/.
 						: `Deleted ${server.name}`
 			);
 		} catch (error) {
-			toast.error(
-				`Failed to ${disposition === 'export' ? 'export' : 'delete'} server: ${error instanceof Error ? error.message : 'Unknown error'}`
-			);
+			reportServerActionFailure(disposition === 'export' ? 'export' : 'delete', error);
 		} finally {
 			loading = false;
 			pendingDelete = null;
