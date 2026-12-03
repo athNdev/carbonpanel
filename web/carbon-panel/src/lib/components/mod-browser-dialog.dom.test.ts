@@ -491,7 +491,6 @@ test('opening a result replaces the heading with the selected project title', as
 	}
 });
 
-
 test('a total provider outage shows an honest retryable state', async () => {
 	let searches = 0;
 	stubModBrowseOverrides({
