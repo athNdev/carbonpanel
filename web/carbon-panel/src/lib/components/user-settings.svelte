@@ -411,7 +411,10 @@ one at https://mozilla.org/MPL/2.0/.
 				</div>
 			</CarbonTile>
 		{:else}
-			<CarbonDataTable>
+			<!-- min-w-0 lets the 1fr grid track shrink below the table's min-content
+			     width so CarbonDataTable's own overflow-x-auto scroller owns the
+			     horizontal overflow instead of the page. -->
+			<CarbonDataTable class="min-w-0">
 				{#snippet header()}
 					<tr>
 						<th scope="col" class="px-3 py-2">Username</th>
