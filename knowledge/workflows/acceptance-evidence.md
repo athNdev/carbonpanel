@@ -30,9 +30,11 @@ sources:
    transitions stay unrestricted.
 2. Before proposing a Done candidate, add it to the acceptance-evidence contract
    with PR, exact merge SHA, CI run id and public/live evidence as its surface
-   requires, and add the matching evidence artifact.
-3. Run `go run ./cmd/acceptance-evidence validate`. Missing, stale, skipped or
-   unrecorded-exception evidence fails closed.
+   requires, and add the matching evidence artifact. Use the README surface
+   profiles; never lower docs/browser/package/live work to `internal` or `build`.
+3. Run `go run ./cmd/acceptance-evidence validate`. Missing, stale, skipped,
+   non-positive, blank-deploy, contract/evidence-mismatch or empty/out-of-tree
+   evidence fails closed.
 4. Let the scheduled drift job verify the PR merge SHA, CI run, trusted commit
    ancestry, and the named deploy workflow and job against GitHub. It uses only
    the built-in token.
@@ -42,18 +44,16 @@ sources:
 # Rules
 
 - GitHub Actions cannot gate, read or undo a Jira transition. The workflow is a
-  `record-auditor` over opt-in contract candidates and a real reference run, not
-  a Jira gate; the native workflow is authoritative. An empty candidate set is a
-  failure, never a successful no-op. Freshness applies to `proposed` closures; a
-  `recorded` historical observable stays valid and the weekly audit rechecks
-  immutable GitHub facts, never the age of a past URL check.
+  `record-auditor` over opt-in candidates and a real reference run; the native
+  workflow is authoritative. An empty candidate set is a failure, never a no-op.
+  Freshness applies to `proposed`; a `recorded` observable stays valid while the
+  weekly audit rechecks immutable GitHub facts, not the age of a past URL check.
 - OSS has one human actor, so the native role condition does not prove
   author/reviewer independence. Do not claim separation until a distinct reviewer
   actor exists.
-- The evidence validator checks form, not truth or freshness: a well-formed
-  http(s) URL (durable by policy) must be the next non-whitespace content after
-  the `Completion Evidence:` marker. Non-blank text between them is not covered
-  by these docs; verifier and drift audit cover SHA, CI, deploy, live linkage.
+- The validator checks form, not truth or freshness: a well-formed http(s) URL
+  (durable by policy) must be the next non-whitespace content after the marker;
+  intervening non-blank text is not covered by the form check alone.
 - Public documentation delivery (OSS-409 deploy run 44522728666) is already
   independently verified; do not re-litigate it or gate it again.
 - Do not transition canonical tracker issues from this lane; the QA proof uses a

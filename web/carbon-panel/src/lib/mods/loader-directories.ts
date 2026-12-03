@@ -12,6 +12,7 @@ const PLUGIN_LOADERS = new Set<ModLoader>([
 	ModLoader.SPIGOT,
 	ModLoader.PAPER,
 	ModLoader.PURPUR,
+	ModLoader.PUFFERFISH,
 	ModLoader.FOLIA
 ]);
 

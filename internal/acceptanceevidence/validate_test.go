@@ -239,6 +239,7 @@ func TestEmptyCandidatesFailClosed(t *testing.T) {
 
 func TestStaleLiveEvidenceForProposedClosure(t *testing.T) {
 	c, ev, root := fixture(t)
+	c.Candidates[0].Live.CheckedAt = "2026-11-01T00:00:00Z"
 	ev.Live.CheckedAt = "2026-11-01T00:00:00Z"
 	r := validateFixture(t, c, ev, root)
 	if r.Passed || !hasFailure(r, "proposed live evidence is stale") {
@@ -322,6 +323,115 @@ func TestDeployEvidenceURLMustBeDurableWhenPresent(t *testing.T) {
 	r := validateFixture(t, c, ev, root)
 	if r.Passed || !hasFailure(r, "deploy evidence URL") {
 		t.Fatalf("expected deploy evidence URL durability failure, got %v", r.Failures)
+	}
+}
+
+func TestReceiptRunIdentifiersMustBePositive(t *testing.T) {
+	c, ev, root := fixture(t)
+	c.Candidates[0].PR.Number = 0
+	ev.Merge.PR = 0
+	r := validateFixture(t, c, ev, root)
+	if r.Passed || !hasFailure(r, "PR number must be positive") {
+		t.Fatalf("expected PR number failure, got %v", r.Failures)
+	}
+
+	c, ev, root = fixture(t)
+	c.Candidates[0].CIRunID = 0
+	ev.CI.RunID = 0
+	r = validateFixture(t, c, ev, root)
+	if r.Passed || !hasFailure(r, "CI run id must be positive") {
+		t.Fatalf("expected CI run id failure, got %v", r.Failures)
+	}
+
+	c, ev, root = fixture(t)
+	c.Candidates[0].Deploy.RunID = 0
+	ev.Deploy.RunID = 0
+	r = validateFixture(t, c, ev, root)
+	if r.Passed || !hasFailure(r, "deploy run id must be positive") {
+		t.Fatalf("expected deploy run id failure, got %v", r.Failures)
+	}
+}
+
+func TestBuildRunIDMustBePositive(t *testing.T) {
+	c, ev, root := fixture(t)
+	c.Candidates[0].AcceptanceSurface = SurfaceBuild
+	c.Candidates[0].Tier = TierBuildOnly
+	ev.Build.RunID = 0
+	r := validateFixture(t, c, ev, root)
+	if r.Passed || !hasFailure(r, "build run id must be positive") {
+		t.Fatalf("expected build run id failure, got %v", r.Failures)
+	}
+}
+
+func TestLiveReceiptMustMatchContract(t *testing.T) {
+	c, ev, root := fixture(t)
+	c.Candidates[0].Live.HTTPStatus = 500
+	r := validateFixture(t, c, ev, root)
+	if r.Passed || !hasFailure(r, "does not match contract status") {
+		t.Fatalf("expected live status mismatch failure, got %v", r.Failures)
+	}
+
+	c, ev, root = fixture(t)
+	c.Candidates[0].Live.CheckedAt = "2026-11-18T00:00:00Z"
+	r = validateFixture(t, c, ev, root)
+	if r.Passed || !hasFailure(r, "does not match contract checked_at") {
+		t.Fatalf("expected live checked_at mismatch failure, got %v", r.Failures)
+	}
+}
+
+func TestLiveRequiresNamedDeployWorkflow(t *testing.T) {
+	c, ev, root := fixture(t)
+	c.Candidates[0].Deploy.Workflow = ""
+	ev.Deploy.Workflow = ""
+	r := validateFixture(t, c, ev, root)
+	if r.Passed || !hasFailure(r, "named deploy workflow") {
+		t.Fatalf("expected missing deploy workflow failure, got %v", r.Failures)
+	}
+}
+
+func TestMergeHeadSHAMustBeFullCommit(t *testing.T) {
+	c, ev, root := fixture(t)
+	ev.Merge.HeadSHA = "not-a-sha"
+	r := validateFixture(t, c, ev, root)
+	if r.Passed || !hasFailure(r, "merge head SHA") {
+		t.Fatalf("expected merge head SHA failure, got %v", r.Failures)
+	}
+}
+
+func TestCaptureEvidenceMustBeRealAndInTree(t *testing.T) {
+	c, ev, root := fixture(t)
+	capturePath := filepath.Join(root, "docs", "acceptance", "evidence", "OSS-999-live.txt")
+	if err := os.WriteFile(capturePath, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r := validateFixture(t, c, ev, root)
+	if r.Passed || !hasFailure(r, "file is empty") {
+		t.Fatalf("expected empty capture failure, got %v", r.Failures)
+	}
+
+	c, ev, root = fixture(t)
+	ev.Live.Evidence = "go.mod"
+	r = validateFixture(t, c, ev, root)
+	if r.Passed || !hasFailure(r, "path must be under docs/acceptance/evidence") {
+		t.Fatalf("expected out-of-tree capture failure, got %v", r.Failures)
+	}
+
+	c, ev, root = fixture(t)
+	ev.Live.Evidence = capturePath
+	r = validateFixture(t, c, ev, root)
+	if r.Passed || !hasFailure(r, "repository-relative") {
+		t.Fatalf("expected absolute capture failure, got %v", r.Failures)
+	}
+
+	c, ev, root = fixture(t)
+	dirPath := filepath.Join(root, "docs", "acceptance", "evidence", "OSS-999-dir")
+	if err := os.MkdirAll(dirPath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ev.Live.Evidence = "docs/acceptance/evidence/OSS-999-dir"
+	r = validateFixture(t, c, ev, root)
+	if r.Passed || !hasFailure(r, "not a regular file") {
+		t.Fatalf("expected directory capture failure, got %v", r.Failures)
 	}
 }
 

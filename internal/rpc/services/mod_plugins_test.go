@@ -8,6 +8,7 @@ package services
 import (
 	"archive/zip"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -62,6 +63,67 @@ func TestValidatePluginJar(t *testing.T) {
 	require.Error(t, ValidatePluginJar(filepath.Join(dir, "notajar.zip"), storage.ModLoaderPaper), "extension check")
 	require.Error(t, ValidatePluginJar(plain, storage.ModLoaderPaper), "zip check")
 	require.Error(t, ValidatePluginJar(mod, storage.ModLoaderPaper), "mod jar is not a plugin")
+}
+
+// TestValidatePluginJarDoesNotLeakStagingPath pins the refusal for an
+// unreadable jar: the message is stable and carries no staging path or
+// filename, while the underlying archive cause stays inspectable for
+// server-side logs.
+func TestValidatePluginJarDoesNotLeakStagingPath(t *testing.T) {
+	dir := t.TempDir()
+	corrupt := filepath.Join(dir, "corrupt-plugin.jar")
+	require.NoError(t, os.WriteFile(corrupt, []byte("not a zip archive"), 0o644))
+
+	err := ValidatePluginJar(corrupt, storage.ModLoaderPaper)
+	require.Error(t, err)
+	require.Equal(t, "plugin jar could not be read", err.Error())
+	require.NotContains(t, err.Error(), dir)
+	require.NotContains(t, err.Error(), filepath.Base(corrupt))
+
+	cause := errors.Unwrap(err)
+	require.Error(t, cause, "the archive cause must be preserved for diagnostics")
+	require.Contains(t, cause.Error(), "open mod jar")
+}
+
+// TestValidatePluginJarLoaderAware locks the loader-specific plugin contract:
+// paper-plugin.yml is accepted only by Paper and its forks, plugin.yml works
+// on every Bukkit/Paper-family loader, and a mod jar or a plugin jar on a mod
+// loader is refused.
+func TestValidatePluginJarLoaderAware(t *testing.T) {
+	dir := t.TempDir()
+
+	plugin := filepath.Join(dir, "pluginyml.jar")
+	writePluginJar(t, plugin, map[string]string{"plugin.yml": "name: PluginYML\n"})
+
+	paperOnly := filepath.Join(dir, "paperonly.jar")
+	writePluginJar(t, paperOnly, map[string]string{"paper-plugin.yml": "name: PaperOnly\n"})
+
+	mod := filepath.Join(dir, "fabricmod.jar")
+	writePluginJar(t, mod, map[string]string{"fabric.mod.json": `{"environment": "*"}`})
+
+	cases := []struct {
+		name   string
+		jar    string
+		loader storage.ModLoader
+		wantOK bool
+	}{
+		{"paper-only on Paper", paperOnly, storage.ModLoaderPaper, true},
+		{"paper-only on Spigot", paperOnly, storage.ModLoaderSpigot, false},
+		{"plugin.yml on Spigot", plugin, storage.ModLoaderSpigot, true},
+		{"mod jar on Paper", mod, storage.ModLoaderPaper, false},
+		{"plugin jar on Fabric", plugin, storage.ModLoaderFabric, false},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := ValidatePluginJar(tc.jar, tc.loader)
+			if tc.wantOK {
+				require.NoError(t, err)
+			} else {
+				require.Error(t, err)
+			}
+		})
+	}
 }
 
 func TestPluginDirectoryFollowsLoaderTable(t *testing.T) {

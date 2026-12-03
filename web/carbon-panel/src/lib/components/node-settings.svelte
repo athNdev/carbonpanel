@@ -573,7 +573,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 				<CarbonButton
 					kind="secondary"
 					size="md"
-					class="justify-center gap-2"
+					class="justify-center"
 					onclick={handleAutoDetect}
 					disabled={loading || scanning}
 					title="Scan local network interfaces for active Docker daemons"
@@ -584,7 +584,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 				<CarbonButton
 					kind="secondary"
 					size="md"
-					class="justify-center gap-2"
+					class="justify-center"
 					onclick={loadNodes}
 					disabled={loading}
 				>
@@ -594,7 +594,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 				<CarbonButton
 					kind="primary"
 					size="md"
-					class="justify-center gap-2"
+					class="justify-center"
 					data-node-add
 					onclick={() => (showAddDialog = true)}
 				>
@@ -672,7 +672,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 					<CarbonButton
 						kind="tertiary"
 						size="md"
-						class="justify-center gap-2"
+						class="justify-center"
 						onclick={handleAutoDetect}
 						disabled={scanning}
 					>
@@ -682,7 +682,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 					<CarbonButton
 						kind="primary"
 						size="md"
-						class="justify-center gap-2"
+						class="justify-center"
 						onclick={() => (showAddDialog = true)}
 					>
 						<Plus class="h-4 w-4" />
@@ -866,7 +866,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 						<CarbonButton
 							kind="ghost"
 							size="md"
-							class="justify-center gap-2"
+							class="justify-center"
 							onclick={() => handlePingNode(node.id)}
 							disabled={pingingNodeId === node.id}
 							title="Ping {node.name}"
@@ -941,12 +941,12 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 						disabled={d.alreadyRegistered || addingDaemonHost !== null}
 					>
 						{#if addingDaemonHost === d.host}
-							<Loader2 class="mr-2 h-4 w-4 animate-spin" />
+							<Loader2 class="h-4 w-4 animate-spin" />
 							Adding…
 						{:else if d.alreadyRegistered}
 							Added
 						{:else}
-							<Plus class="mr-2 h-4 w-4" />
+							<Plus class="h-4 w-4" />
 							Add
 						{/if}
 					</CarbonButton>
@@ -1159,7 +1159,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 				disabled={isSaving || newMemoryError !== '' || newServersError !== ''}
 			>
 				{#if isSaving}
-					<Loader2 class="mr-2 h-4 w-4 animate-spin" />
+					<Loader2 class="h-4 w-4 animate-spin" />
 					Adding…
 				{:else}
 					Add node
@@ -1428,7 +1428,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 					hasTlsReplacementErrors(tlsErrors)}
 			>
 				{#if isSaving}
-					<Loader2 class="mr-2 h-4 w-4 animate-spin" />
+					<Loader2 class="h-4 w-4 animate-spin" />
 					Saving…
 				{:else}
 					Save changes

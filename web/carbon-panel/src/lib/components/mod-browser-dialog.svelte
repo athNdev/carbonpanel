@@ -1014,7 +1014,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 							{#if store.installing}
 								{onQueue ? 'Checking dependencies…' : `Installing to ${contentDirectory}/…`}
 							{:else}
-								<Download class="mr-2 h-4 w-4" />
+								<Download class="h-4 w-4" />
 								{installLabel}
 							{/if}
 						</CarbonButton>
