@@ -148,11 +148,15 @@ var ProcedurePermissions = map[string]ProcedurePermission{
 	"/carbonpanel.v1.ModService/GetFabricOptimizationStack":     {Resource: ResourceMods, Action: ActionRead, ObjectIDField: "server_id"},
 	"/carbonpanel.v1.ModService/InstallFabricOptimizationStack": {Resource: ResourceMods, Action: ActionUpdate, ObjectIDField: "server_id"},
 
-	// ModBrowseService mirrors the legacy /api/v1/servers/{id}/mods/* adapter:
-	// mods/read for browse and version lookup, mods/create for install. The
-	// legacy handler enforced these actions against the global "*" object;
-	// keeping no ObjectIDField preserves that exact scope and lets Studio's
-	// explicit "none" server browse mode through the same permission check.
+	// ModBrowseService uses the same mods/read (browse, versions) and
+	// mods/create (install) actions as the legacy /api/v1/servers/{id}/mods/*
+	// adapter, but not the same object scope: the adapter authorizes the server
+	// in the path (with "none"/empty meaning "*"), while these entries keep the
+	// global "*" object. A custom per-server grant therefore passes the legacy
+	// route and fails here; Studio's "none" browse mode relies on this global
+	// scope. The divergence is tracked in
+	// docs/plans/oss337-rest-proto-acceptance.md (M1) and needs an explicit
+	// scope decision before either side changes.
 	"/carbonpanel.v1.ModBrowseService/SearchMods":     {Resource: ResourceMods, Action: ActionRead},
 	"/carbonpanel.v1.ModBrowseService/GetModVersions": {Resource: ResourceMods, Action: ActionRead},
 	"/carbonpanel.v1.ModBrowseService/InstallMods":    {Resource: ResourceMods, Action: ActionCreate},
