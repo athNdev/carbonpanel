@@ -57,6 +57,7 @@ config.yaml
 !.vscode/*.code-snippets
 
 # Build output, dependencies, and local caches.
+.carbonpanel-local/
 /build/
 /carbon-panel
 /carbon-panel.exe

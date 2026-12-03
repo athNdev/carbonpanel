@@ -307,7 +307,7 @@ h1 span {
   min-height: var(--carbon-control-md);
   align-items: center;
   justify-content: center;
-  gap: 0.6rem;
+  gap: var(--carbon-button-icon-gap);
   padding: 0.6rem 1rem;
   border: 1px solid transparent;
   cursor: pointer;

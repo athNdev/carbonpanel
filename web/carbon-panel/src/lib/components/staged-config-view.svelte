@@ -229,7 +229,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			{/if}
 		</div>
 		<CarbonButton size="sm" class="rounded-none" onclick={stageChange} disabled={staging}>
-			<Plus class="mr-1.5 h-3.5 w-3.5" />
+			<Plus class="h-3.5 w-3.5" />
 			{staging ? 'Staging...' : 'Stage change'}
 		</CarbonButton>
 	</div>
@@ -269,7 +269,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 								onclick={() => applyNow(change.id)}
 								disabled={applyingId === change.id}
 							>
-								<Rocket class="mr-1 h-3 w-3" />
+								<Rocket class="h-3 w-3" />
 								Apply now
 							</CarbonButton>
 							<CarbonButton

@@ -20,6 +20,8 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		cancelLabel?: string;
 		danger?: boolean;
 		confirming?: boolean;
+		/** Stable element to regain focus after confirm or cancel. */
+		restoreFocusTo?: HTMLElement | null;
 		onconfirm?: () => void | Promise<void>;
 		onclose?: () => void;
 	}
@@ -33,6 +35,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		cancelLabel = 'Cancel',
 		danger = false,
 		confirming = false,
+		restoreFocusTo = null,
 		onconfirm,
 		onclose
 	}: Props = $props();
@@ -43,7 +46,15 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	}
 </script>
 
-<CarbonModal bind:open {title} description={message} hasFooter={false} size="sm" {onclose}>
+<CarbonModal
+	bind:open
+	{title}
+	description={message}
+	hasFooter={false}
+	size="sm"
+	{restoreFocusTo}
+	{onclose}
+>
 	{#if details}
 		<div
 			class="rounded-none border border-border bg-background p-3 font-mono text-xs text-muted-foreground"

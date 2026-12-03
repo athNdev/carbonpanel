@@ -680,6 +680,27 @@ one at https://mozilla.org/MPL/2.0/.
 	}
 
 	/*
+		A data region that genuinely needs sideways scrolling at narrow widths.
+		Unlike .scroll-strip, it keeps a visible bar so the overflow is
+		discoverable, and callers add tabindex/focus-ring so a keyboard user can
+		reach and scroll it. It never widens the page itself.
+	*/
+	.scroll-region {
+		overflow-x: auto;
+		scrollbar-width: thin;
+		scrollbar-color: var(--border) transparent;
+	}
+	.scroll-region::-webkit-scrollbar {
+		height: 8px;
+	}
+	.scroll-region::-webkit-scrollbar-track {
+		background: transparent;
+	}
+	.scroll-region::-webkit-scrollbar-thumb {
+		background: var(--border);
+	}
+
+	/*
 		Nested horizontal panes (tables, code, activity) must not grow a bar
 		when sidebar collapse or a route change makes them overflow. A bar
 		changes pane height and can feed a vertical scrollbar on an ancestor.
@@ -830,6 +851,19 @@ one at https://mozilla.org/MPL/2.0/.
  * narrow-width table safety net above turns a table into a block scroller; undo
  * that here so a long cell can never hide columns behind a second scroll. */
 .operation-journal-table {
+	display: table;
+	overflow: visible;
+}
+
+/*
+ * The same safety net would turn these into block scrollers. The library's
+ * fixed column shares only apply to a real table box, and a scroll-region
+ * wrapper must remain the single scroll owner; otherwise the table catches
+ * the overflow itself and the wrapper's visible bar and keyboard focus do
+ * nothing.
+ */
+.library-revisions-table,
+.scroll-region > table {
 	display: table;
 	overflow: visible;
 }

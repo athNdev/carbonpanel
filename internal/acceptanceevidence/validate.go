@@ -105,6 +105,42 @@ func validDurableURL(raw string) bool {
 	return u.Host != ""
 }
 
+// validateCaptureEvidence keeps a CAPTURE-ONLY/CAPTURE-ONLY-plus receipt from
+// naming an empty, directory, absolute or out-of-tree path. The contract
+// promises a real capture under docs/acceptance/evidence; existence alone is
+// not enough because a one-byte placeholder (or an unrelated system file) is
+// not an observation.
+func validateCaptureEvidence(root, raw string) error {
+	cleaned := strings.TrimSpace(raw)
+	if cleaned == "" {
+		return fmt.Errorf("path is empty")
+	}
+	if filepath.IsAbs(cleaned) {
+		return fmt.Errorf("path must be repository-relative")
+	}
+	rel := filepath.Clean(filepath.FromSlash(cleaned))
+	evidenceRoot := filepath.Join("docs", "acceptance", "evidence")
+	if rel != evidenceRoot && !strings.HasPrefix(rel, evidenceRoot+string(filepath.Separator)) {
+		return fmt.Errorf("path must be under %s", filepath.ToSlash(evidenceRoot))
+	}
+	full := filepath.Join(root, rel)
+	escaped, err := filepath.Rel(root, full)
+	if err != nil || escaped == ".." || strings.HasPrefix(escaped, ".."+string(filepath.Separator)) {
+		return fmt.Errorf("path escapes the repository root")
+	}
+	info, err := os.Stat(full)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("not a regular file")
+	}
+	if info.Size() == 0 {
+		return fmt.Errorf("file is empty")
+	}
+	return nil
+}
+
 func validateCandidate(r *Report, c Contract, cand Candidate, root string, now time.Time, seen map[string]bool) {
 	prefix := cand.IssueKey
 	if prefix == "" {
@@ -121,6 +157,9 @@ func validateCandidate(r *Report, c Contract, cand Candidate, root string, now t
 		fail("duplicate candidate")
 	}
 	seen[cand.IssueKey] = true
+	if cand.PR.Number <= 0 {
+		fail("PR number must be positive")
+	}
 
 	// Missing state defaults to the strict proposed path; a historical record
 	// must opt in explicitly so a stale live claim cannot hide in the contract.
@@ -187,6 +226,9 @@ func validateCandidate(r *Report, c Contract, cand Candidate, root string, now t
 	if !validSHA(ev.Merge.MergeSHA) || normalizeSHA(ev.Merge.MergeSHA) != normalizeSHA(cand.PR.MergeSHA) {
 		fail("merge SHA is stale or invalid: artifact %q vs contract %q", ev.Merge.MergeSHA, cand.PR.MergeSHA)
 	}
+	if !validSHA(ev.Merge.HeadSHA) {
+		fail("merge head SHA %q is not a full commit SHA", ev.Merge.HeadSHA)
+	}
 	if ev.Merge.Author == "" {
 		fail("merge author is empty; independence cannot be established")
 	} else if strings.EqualFold(ev.Merge.Author, cand.Verifier) {
@@ -196,6 +238,9 @@ func validateCandidate(r *Report, c Contract, cand Candidate, root string, now t
 	// CI evidence is required from CI-GREEN upward. It may run on the PR merge
 	// SHA or on an explicitly recorded trusted descendant.
 	if rank >= TierCIGreen.Rank() {
+		if cand.CIRunID <= 0 {
+			fail("CI run id must be positive")
+		}
 		if ev.CI.RunID != cand.CIRunID {
 			fail("CI run id %d does not match contract run id %d", ev.CI.RunID, cand.CIRunID)
 		}
@@ -210,22 +255,21 @@ func validateCandidate(r *Report, c Contract, cand Candidate, root string, now t
 	if rank >= TierBuildOnly.Rank() {
 		if ev.Build == nil {
 			fail("tier %s requires build evidence", cand.Tier)
-		} else if ev.Build.Conclusion != "success" {
-			fail("build conclusion is %q, want success", ev.Build.Conclusion)
+		} else {
+			if ev.Build.RunID <= 0 {
+				fail("build run id must be positive")
+			}
+			if ev.Build.Conclusion != "success" {
+				fail("build conclusion is %q, want success", ev.Build.Conclusion)
+			}
 		}
 	}
 
 	if rank >= TierCaptureOnly.Rank() {
 		if ev.Live == nil || ev.Live.Evidence == "" {
 			fail("tier %s requires a captured evidence artifact", cand.Tier)
-		} else {
-			evidenceFile := ev.Live.Evidence
-			if !filepath.IsAbs(evidenceFile) {
-				evidenceFile = filepath.Join(root, filepath.FromSlash(evidenceFile))
-			}
-			if _, err := os.Stat(evidenceFile); err != nil {
-				fail("captured evidence file %s is missing: %v", ev.Live.Evidence, err)
-			}
+		} else if err := validateCaptureEvidence(root, ev.Live.Evidence); err != nil {
+			fail("captured evidence file %s is unusable: %v", ev.Live.Evidence, err)
 		}
 	}
 
@@ -239,6 +283,9 @@ func validateCandidate(r *Report, c Contract, cand Candidate, root string, now t
 			if cand.Deploy == nil {
 				fail("contract has no deploy reference for tier %s", cand.Tier)
 			} else {
+				if cand.Deploy.RunID <= 0 {
+					fail("deploy run id must be positive")
+				}
 				if ev.Deploy.RunID != cand.Deploy.RunID {
 					fail("deploy run id %d does not match contract run id %d", ev.Deploy.RunID, cand.Deploy.RunID)
 				}
@@ -254,8 +301,9 @@ func validateCandidate(r *Report, c Contract, cand Candidate, root string, now t
 		if cand.Live == nil || !validDurableURL(cand.Live.URL) {
 			fail("LIVE-VERIFIED requires a durable http(s) live URL in the contract")
 		}
-		if cand.Deploy == nil || cand.Deploy.Job == "" || cand.Deploy.RevisionSHA == "" {
-			fail("LIVE-VERIFIED requires a named deploy job and an exact revision SHA")
+		if cand.Deploy == nil || strings.TrimSpace(cand.Deploy.Workflow) == "" ||
+			cand.Deploy.Job == "" || cand.Deploy.RevisionSHA == "" {
+			fail("LIVE-VERIFIED requires a named deploy workflow, job and exact revision SHA")
 		} else if ev.Deploy != nil {
 			if !isAcceptedRevision(cand, cand.Deploy.RevisionSHA) {
 				fail("deploy revision SHA %q is neither the merge SHA nor a recorded trusted descendant", cand.Deploy.RevisionSHA)
@@ -270,8 +318,25 @@ func validateCandidate(r *Report, c Contract, cand Candidate, root string, now t
 			if !validDurableURL(ev.Live.URL) {
 				fail("live evidence URL %q is not a durable http(s) URL", ev.Live.URL)
 			}
-			if cand.Live == nil || ev.Live.URL != cand.Live.URL {
+			if cand.Live == nil {
 				fail("live URL does not match contract URL")
+			} else {
+				if ev.Live.URL != cand.Live.URL {
+					fail("live URL does not match contract URL")
+				}
+				if ev.Live.HTTPStatus != cand.Live.HTTPStatus {
+					fail("live HTTP status %d does not match contract status %d", ev.Live.HTTPStatus, cand.Live.HTTPStatus)
+				}
+				if ev.Live.CheckedAt != cand.Live.CheckedAt {
+					if cand.ClosureState == ClosureRecorded {
+						// A recorded historical observable must remain exactly the
+						// one verified at closure; a later refresh must update both
+						// fields.
+						fail("recorded live observable changed; refresh the contract and evidence together")
+					} else {
+						fail("live checked_at does not match contract checked_at")
+					}
+				}
 			}
 			if ev.Live.HTTPStatus < 200 || ev.Live.HTTPStatus > 399 {
 				fail("live HTTP status %d is not a success/redirect", ev.Live.HTTPStatus)
@@ -286,10 +351,6 @@ func validateCandidate(r *Report, c Contract, cand Candidate, root string, now t
 				if now.Sub(checkedAt) > time.Duration(c.Gate.MaxEvidenceAgeDays)*24*time.Hour {
 					fail("proposed live evidence is stale (checked_at %s exceeds %d days)", ev.Live.CheckedAt, c.Gate.MaxEvidenceAgeDays)
 				}
-			} else if cand.Live == nil || ev.Live.CheckedAt != cand.Live.CheckedAt {
-				// A recorded historical observable must remain exactly the one
-				// verified at closure; a later refresh must update both fields.
-				fail("recorded live observable changed; refresh the contract and evidence together")
 			}
 		}
 	}

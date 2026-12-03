@@ -12,6 +12,7 @@ sources:
 # Read next
 
 - [World Library ADR](../../docs/adr/0016-world-library-identity-and-binding.md)
+- [Compatibility targets](world-library-compatibility.md)
 - [Operation journal](operation-journal.md)
 - [Node resolution](node-resolution.md)
 - [Data safety](../invariants/data-safety.md)

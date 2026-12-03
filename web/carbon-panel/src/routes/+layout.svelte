@@ -106,7 +106,10 @@ one at https://mozilla.org/MPL/2.0/.
 		if (
 			page.url.pathname === '/login' ||
 			auth.isLoading ||
-			auth.firstUserSetup ||
+			// Only an unauthenticated first-user setup resets inventory. A stale
+			// setup flag on an authenticated session must not discard the list
+			// refresh that the route change just started.
+			(auth.firstUserSetup && !auth.isAuthenticated) ||
 			((auth.localAuthEnabled || auth.oidcEnabled) &&
 				!auth.isAuthenticated &&
 				!auth.anonymousAccessEnabled)

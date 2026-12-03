@@ -20,6 +20,12 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		class?: string;
 		/** Prefix for tab/panel element IDs; enables aria-controls wiring. */
 		idPrefix?: string;
+		/**
+		 * Wrap tabs instead of scrolling them off-screen at narrow widths. The
+		 * moving underline is omitted because it only describes a single row;
+		 * the selected tab keeps its background and weight.
+		 */
+		wrap?: boolean;
 		onselect?: (id: string) => void;
 	}
 
@@ -28,6 +34,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		selectedTab = $bindable(tabs[0]?.id || ''),
 		class: className = '',
 		idPrefix,
+		wrap = false,
 		onselect
 	}: Props = $props();
 
@@ -127,7 +134,9 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	aria-label="Sections"
 	onkeydown={handleTablistKeydown}
 	data-carbon-tabs
-	class="scroll-strip relative flex items-center border-b border-border bg-background font-sans {className}"
+	class="scroll-strip relative flex items-center border-b border-border bg-background font-sans {wrap
+		? 'flex-wrap'
+		: ''} {className}"
 >
 	{#each tabs as tab (tab.id)}
 		<button
@@ -153,7 +162,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			{/if}
 		</button>
 	{/each}
-	{#if indicatorWidth > 0}
+	{#if indicatorWidth > 0 && !wrap}
 		<!-- GPU-only motion: translateX + scaleX on a 1px base avoids transitioning
 		     the layout `width` property, which is what made tab switches janky. -->
 		<div

@@ -167,7 +167,21 @@ test('settings and configuration register and keep their existing save semantics
 
 	assert.match(configuration, /id: 'configuration'/);
 	assert.match(configuration, /label: 'Server Configuration'/);
-	assert.match(configuration, /save: \(\) => runStage\(true, true\)/, 'bar save keeps staging');
+	assert.match(
+		configuration,
+		/save: \(\) => runPersist\(\{ stage: false \}, true\)/,
+		'bar save applies immediately'
+	);
+	assert.match(
+		configuration,
+		/schedule: \(window, expectedRevision, expectedBatchId, options\) =>\s*runPersist\(/,
+		'scheduling stages only this section on the reviewed batch and window'
+	);
+	assert.match(
+		configuration,
+		/expectedBatchId: stageUpdate \? \(options\.expectedBatchId \?\? ''\)/
+	);
+	assert.match(configuration, /options\.silent \? silentCallOptions : undefined/);
 	assert.match(configuration, /undo: handleReset/, 'Reset maps to the undo affordance');
 	assert.match(configuration, /unregister\('configuration'\)/);
 	assert.match(

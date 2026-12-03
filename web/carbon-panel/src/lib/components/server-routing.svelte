@@ -45,6 +45,11 @@ one at https://mozilla.org/MPL/2.0/.
 	let hostnameError = $state('');
 	let initialized = $state(false);
 	let previousServerId = $state(server.id);
+	// Read and save ownership: a completion for the previous server must not
+	// repaint or clear the state of the server the panel now shows.
+	let routingRead = 0;
+	let routesRead = 0;
+	let saveAttempt = 0;
 
 	onMount(() => {
 		if (server && !initialized) {
@@ -80,9 +85,12 @@ one at https://mozilla.org/MPL/2.0/.
 	});
 
 	async function loadRoutingInfo(preserveDirty = false) {
+		const requestedId = server.id;
+		const generation = ++routingRead;
 		try {
 			loading = true;
-			const response = await rpcClient.proxy.getServerRouting({ serverId: server.id });
+			const response = await rpcClient.proxy.getServerRouting({ serverId: requestedId });
+			if (server.id !== requestedId || generation !== routingRead) return;
 			routingInfo = response;
 			const next = response.proxyHostname || '';
 			if (preserveDirty && hostname !== originalHostname) {
@@ -94,15 +102,18 @@ one at https://mozilla.org/MPL/2.0/.
 				originalHostname = next;
 			}
 		} catch (_e) {
+			if (server.id !== requestedId || generation !== routingRead) return;
 			toast.error('Failed to load routing information');
 		} finally {
-			loading = false;
+			if (server.id === requestedId && generation === routingRead) loading = false;
 		}
 	}
 
 	async function loadAllRoutes() {
+		const generation = ++routesRead;
 		try {
 			const response = await rpcClient.proxy.getProxyRoutes({});
+			if (generation !== routesRead) return;
 			allRoutes = response.routes;
 		} catch (_e) {
 			// Not critical
@@ -155,10 +166,11 @@ one at https://mozilla.org/MPL/2.0/.
 
 		const sent = hostname;
 		const savedServerId = server.id;
+		const attempt = ++saveAttempt;
 		saving = true;
 		try {
 			await rpcClient.proxy.updateServerRouting({
-				serverId: server.id,
+				serverId: savedServerId,
 				proxyHostname: sent
 			});
 			// The operator may have moved to another server while the request
@@ -173,6 +185,9 @@ one at https://mozilla.org/MPL/2.0/.
 			await loadRoutingInfo(hostname !== sent);
 			await loadAllRoutes();
 		} catch (error: unknown) {
+			// A stale failure belongs to the previous server: it must not write
+			// this server's field error or toast against it.
+			if (server.id !== savedServerId) return;
 			if (error instanceof Error && error.message.includes('Conflict')) {
 				hostnameError = 'Hostname already in use by another server';
 			} else {
@@ -182,7 +197,8 @@ one at https://mozilla.org/MPL/2.0/.
 				throw error instanceof Error ? error : new Error('Failed to save routing configuration');
 			}
 		} finally {
-			saving = false;
+			// A stale completion must not clear a newer save's in-flight state.
+			if (attempt === saveAttempt) saving = false;
 		}
 	}
 
@@ -248,7 +264,6 @@ one at https://mozilla.org/MPL/2.0/.
 			<CarbonButton
 				kind="primary"
 				size="sm"
-				class="gap-2"
 				onclick={() => saveRouting(false)}
 				disabled={!hasChanges || saving || !!hostnameError}
 			>
@@ -401,7 +416,6 @@ one at https://mozilla.org/MPL/2.0/.
 							<CarbonButton
 								kind="primary"
 								size="md"
-								class="gap-2"
 								onclick={() => saveRouting(false)}
 								disabled={!hasChanges || saving || !!hostnameError}
 							>

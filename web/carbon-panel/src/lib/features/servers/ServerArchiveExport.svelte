@@ -32,9 +32,13 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	interface Props {
 		server: Server;
 		disabled?: boolean;
+		/** Render the standalone header button. The server action menu owns its own trigger. */
+		showTrigger?: boolean;
+		/** Element that regains focus when the dialog closes. */
+		restoreFocusTo?: HTMLElement | null;
 	}
 
-	let { server, disabled = false }: Props = $props();
+	let { server, disabled = false, showTrigger = true, restoreFocusTo = null }: Props = $props();
 
 	type Phase = 'idle' | 'preparing' | 'ready' | 'error';
 
@@ -74,7 +78,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		downloading = false;
 	}
 
-	function show() {
+	export function show() {
 		reset();
 		open = true;
 	}
@@ -158,17 +162,20 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	}
 </script>
 
-<CarbonButton
-	kind="tertiary"
-	size="md"
-	{disabled}
-	onclick={show}
-	aria-label="Export server archive"
-	data-testid="server-export-archive"
->
-	<Archive class="h-4 w-4" aria-hidden="true" />
-	Export archive
-</CarbonButton>
+{#if showTrigger}
+	<CarbonButton
+		kind="tertiary"
+		size="md"
+		class="gap-2"
+		{disabled}
+		onclick={show}
+		aria-label="Export server archive"
+		data-testid="server-export-archive"
+	>
+		<Archive class="h-4 w-4" aria-hidden="true" />
+		Export archive
+	</CarbonButton>
+{/if}
 
 <CarbonModal
 	bind:open
@@ -176,6 +183,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	description="Portable ZIP or tar.gz with stopped-server consistency"
 	size="lg"
 	hasFooter={false}
+	{restoreFocusTo}
 	onclose={reset}
 >
 	<ArchiveExportPanel

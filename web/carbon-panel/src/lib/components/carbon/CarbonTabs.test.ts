@@ -45,6 +45,21 @@ test('tabs do not shrink or wrap, so the bar height cannot change', () => {
 	}
 });
 
+test('opt-in wrap keeps every tab in view at narrow widths', () => {
+	// A single-row strip can scroll a late tab into view, but at rest the
+	// remaining tabs are clipped. Callers that cannot afford that opt into
+	// wrapping; the moving underline is omitted because it only describes one
+	// row, while the selected tab keeps its background and weight.
+	const html = render(Tabs, { props: { tabs, selectedTab: 'tab-0', wrap: true } }).body;
+	const strip = classListOf(html, 'div').find((classes: string[]) =>
+		classes.includes('scroll-strip')
+	);
+	assert.ok(strip, 'The tab list must use the scroll-strip utility');
+	assert.ok(strip.includes('flex-wrap'), 'wrap must let tabs flow onto more rows');
+	assert.doesNotMatch(html, /pointer-events-none absolute bottom-0/, 'no single-row underline');
+	assert.match(source, /indicatorWidth > 0 && !wrap/, 'wrapped rows must not reuse one underline');
+});
+
 test('the selection indicator paints above the active tab background', () => {
 	// The active tab carries an opaque background over the full strip height,
 	// including the 2px zone where the indicator lives (backgrounds paint

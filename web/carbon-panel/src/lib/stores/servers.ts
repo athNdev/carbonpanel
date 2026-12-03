@@ -11,19 +11,70 @@ import type { Server } from '$lib/proto/carbonpanel/v1/common_pb';
 import { ServerStatus } from '$lib/proto/carbonpanel/v1/common_pb';
 import { rpcClient, silentCallOptions } from '$lib/api/rpc-client';
 import { create } from '@bufbuild/protobuf';
+import { Code, ConnectError } from '@connectrpc/connect';
 import { ListServersRequestSchema } from '$lib/proto/carbonpanel/v1/server_pb';
 
 import { createServerActions } from '$lib/features/servers/actions';
 import { createServerInventory } from '$lib/features/servers/inventory.svelte';
 
+// The server bounds its live Docker status refresh at 5s and its default HTTP
+// write_timeout is 15s. The client deadline sits at 20s so the server's own
+// timeout, or a slow but valid response, still surfaces before the client
+// synthesizes one; only a request that never settles reaches this deadline.
+export const LIST_SERVERS_TIMEOUT_MS = 20_000;
+
+/**
+ * Run one request against a bounded deadline. The synthetic DeadlineExceeded
+ * wins the race before the abort releases the transport, so callers see one
+ * error rather than a cancellation. Exported for the deterministic deadline
+ * regression; production passes LIST_SERVERS_TIMEOUT_MS.
+ */
+export async function withDeadline<T>(
+	run: (signal: AbortSignal) => Promise<T>,
+	timeoutMs: number
+): Promise<T> {
+	const controller = new AbortController();
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	try {
+		return await Promise.race([
+			run(controller.signal),
+			new Promise<never>((_, reject) => {
+				timer = setTimeout(() => {
+					reject(
+						new ConnectError(
+							'ListServers did not settle before the deadline.',
+							Code.DeadlineExceeded
+						)
+					);
+					controller.abort();
+				}, timeoutMs);
+			})
+		]);
+	} finally {
+		if (timer !== undefined) clearTimeout(timer);
+	}
+}
+
+async function listServers(fullStats: boolean) {
+	// Always silent: the inventory owns the failure surface, and both the
+	// servers page and the dashboard render its error/Retry state. The
+	// interceptor still logs out on Unauthenticated before it considers
+	// silence, and PermissionDenied still lands in listAccessDenied.
+	// Navigating away does not stop this shared list refresh; the inventory's
+	// sequence fences discard stale writes when it settles.
+	const response = await withDeadline(
+		(signal) =>
+			rpcClient.server.listServers(create(ListServersRequestSchema, { fullStats }), {
+				...silentCallOptions,
+				signal
+			}),
+		LIST_SERVERS_TIMEOUT_MS
+	);
+	return response.servers;
+}
+
 export const serverInventory = createServerInventory({
-	async list(fullStats, silent) {
-		const response = await rpcClient.server.listServers(
-			create(ListServersRequestSchema, { fullStats }),
-			silent ? silentCallOptions : undefined
-		);
-		return response.servers;
-	},
+	list: listServers,
 	async detail(id, silent) {
 		const response = await rpcClient.server.getServer(
 			{ id },
@@ -41,7 +92,8 @@ export const serverActions = createServerActions(
 // Compatibility surface for existing consumers; all writes share generations.
 export const serversStore = {
 	subscribe: serverInventory.subscribe,
-	fetchServers: (silent = false) => serverInventory.refresh(false, silent),
+	fetchServers: (silent = false, supersede = false) =>
+		serverInventory.refresh(false, silent, supersede),
 	updateServer: serverInventory.upsert,
 	addServer: serverInventory.upsert,
 	removeServer: serverInventory.remove,

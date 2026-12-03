@@ -59,9 +59,22 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		 * as a tooltip instead of sending an RPC that must fail.
 		 */
 		unavailableReason?: string;
+		/**
+		 * A host that already explains the denied permissions for the whole
+		 * action group can suppress this control's own repeated note. The
+		 * button still disables; the explanation remains visible once.
+		 */
+		showPermissionNote?: boolean;
 	}
 
-	let { serverId, targets, action, onDone, unavailableReason = '' }: Props = $props();
+	let {
+		serverId,
+		targets,
+		action,
+		onDone,
+		unavailableReason = '',
+		showPermissionNote = true
+	}: Props = $props();
 
 	const unavailable = $derived(unavailableReason.trim() !== '');
 
@@ -281,7 +294,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 </script>
 
 <div class="space-y-2 font-sans">
-	{#if !canAct}
+	{#if !canAct && showPermissionNote}
 		<p class="text-xs text-warning-text" role="note">
 			You can't {actionLabel(action).toLowerCase()} players on this server.
 		</p>

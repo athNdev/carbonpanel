@@ -18,6 +18,7 @@
  */
 
 import { derived, get, writable } from 'svelte/store';
+import type { ScheduleWindowDraft } from '$lib/features/servers/schedule-window';
 
 export interface DirtySectionEntry {
 	/** Stable id — doubles as the server-view tab id so bar chips can deep-link. */
@@ -32,6 +33,21 @@ export interface DirtySectionEntry {
 	readonly undo: () => void;
 	/** True while the section's save request is in flight. */
 	readonly saving: () => boolean;
+	/**
+	 * Optional: stage this section's current edits on an apply window without
+	 * applying them. Only sections whose writes the batch can carry (currently
+	 * Server Configuration) register it. expectedBatchId and expectedRevision are
+	 * the open batch the caller reviewed; a stale one is refused instead of
+	 * retargeting the batch. silent keeps a dialog-owned failure inline.
+	 */
+	readonly schedule?: (
+		window: ScheduleWindowDraft,
+		expectedRevision?: number,
+		expectedBatchId?: string,
+		options?: { silent?: boolean }
+	) => Promise<void>;
+	/** False when the section has no eligible edits to add to a batch. */
+	readonly scheduleReady?: () => boolean;
 }
 
 interface RegistryState {

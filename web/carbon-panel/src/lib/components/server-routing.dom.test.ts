@@ -17,7 +17,10 @@ mock.module('$app/navigation', () => ({
 	invalidateAll: () => Promise.resolve(),
 	onNavigate: () => {},
 	beforeNavigate: () => {},
-	afterNavigate: () => {}
+	afterNavigate: () => {},
+	pushState: () => {},
+	replaceState: () => {},
+	preloadData: () => Promise.resolve()
 }));
 mock.module('$app/paths', () => ({
 	resolve: (path: string) => path,
@@ -440,5 +443,134 @@ test('the hostname field is focusable, error-described and ordered before the ac
 		]);
 	} finally {
 		view.destroy();
+	}
+});
+
+test('a routing read that resolves after a server switch does not repaint the new server', async () => {
+	const pendingA = deferred<ReturnType<typeof routingInfo>>();
+	(rpcClient as unknown as { proxy: Record<string, unknown> }).proxy = {
+		getServerRouting: (request: { serverId: string }) => {
+			if (request.serverId === server.id) return pendingA.promise;
+			return Promise.resolve(routingInfo('b.example.com'));
+		},
+		getProxyRoutes: async () => ({ routes: [] }),
+		updateServerRouting: async () => {}
+	};
+
+	const target = document.createElement('div');
+	document.body.appendChild(target);
+	const ui = createClassComponent({
+		component: ServerRouting as never,
+		target,
+		props: { server, active: true }
+	});
+
+	try {
+		await flush(0);
+
+		// The operator moves to B while A's read is still in flight.
+		ui.$set({ server: otherServer });
+		await flush();
+		assert.equal(hostnameInput(target).value, 'b.example.com');
+
+		pendingA.resolve(routingInfo('a-stale.example.com'));
+		await flush();
+
+		assert.equal(
+			hostnameInput(target).value,
+			'b.example.com',
+			"server A's stale read must not repaint server B's hostname"
+		);
+		assert.equal(
+			saveButton(target).disabled,
+			true,
+			"server A's stale read must not mark server B dirty"
+		);
+	} finally {
+		pendingA.resolve(routingInfo('a-stale.example.com'));
+		await flush(0);
+		ui.$destroy();
+		target.remove();
+	}
+});
+
+test('a stale routing save cannot clear a newer save or write its conflict onto the new server', async () => {
+	const updates = new Map<string, Deferred<void>>();
+	const hostnames: Record<string, string> = {
+		'srv-1': 'a.example.com',
+		'srv-2': 'b.example.com'
+	};
+	(rpcClient as unknown as { proxy: Record<string, unknown> }).proxy = {
+		getServerRouting: async (request: { serverId: string }) =>
+			routingInfo(hostnames[request.serverId] ?? ''),
+		getProxyRoutes: async () => ({ routes: [] }),
+		updateServerRouting: (request: { serverId: string; proxyHostname: string }) => {
+			const pending = deferred<void>();
+			updates.set(request.serverId, pending);
+			return pending.promise.then(() => {
+				hostnames[request.serverId] = request.proxyHostname;
+			});
+		}
+	};
+
+	const target = document.createElement('div');
+	document.body.appendChild(target);
+	const ui = createClassComponent({
+		component: ServerRouting as never,
+		target,
+		props: { server, active: true }
+	});
+
+	try {
+		await flush();
+		typeInto(hostnameInput(target), 'a-edited.example.com');
+		await flush(10);
+		saveButton(target).click();
+		await flush(10);
+		assert.ok(updates.has(server.id), 'server A sent its own save');
+
+		// The operator moves to B and starts a newer save while A is in flight.
+		ui.$set({ server: otherServer });
+		await flush();
+		typeInto(hostnameInput(target), 'b-edited.example.com');
+		await flush(10);
+		saveButton(target).click();
+		await flush(10);
+		assert.ok(updates.has(otherServer.id), 'server B sent its own save');
+
+		updates.get(server.id)?.reject(new Error('Conflict: hostname already used'));
+		await flush();
+
+		assert.equal(
+			hostnameInput(target).value,
+			'b-edited.example.com',
+			"server A's failure must not replace server B's edited hostname"
+		);
+		assert.equal(
+			hostnameInput(target).getAttribute('aria-invalid'),
+			null,
+			"server A's conflict must not mark server B's field invalid"
+		);
+		assert.doesNotMatch(
+			target.textContent ?? '',
+			/Hostname already in use by another server/,
+			"server A's conflict must not surface as server B's error"
+		);
+		assert.equal(
+			saveButton(target).disabled,
+			true,
+			"server A's stale completion must not clear server B's in-flight save"
+		);
+
+		updates.get(otherServer.id)?.resolve();
+		await flush();
+		assert.equal(hostnameInput(target).value, 'b-edited.example.com');
+		assert.equal(saveButton(target).disabled, true, 'server B saved and is clean');
+	} finally {
+		updates.get(server.id)?.resolve();
+		updates.get(otherServer.id)?.resolve();
+		await flush(0);
+		ui.$destroy();
+		target.remove();
 	}
 });

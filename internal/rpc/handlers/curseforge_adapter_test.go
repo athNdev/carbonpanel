@@ -34,7 +34,10 @@ func TestCurseForgeBrowseSharesFallbackAndCallerFilters(t *testing.T) {
 				}
 				return jsonResp(200, map[string]any{"data": []map[string]any{{"id": 12, "slug": "test-mod", "name": "Test", "downloadCount": 123, "authors": []map[string]string{{"name": "Author"}}}}}), nil
 			})}})
-			results := m.searchCurseForge(context.Background(), "fixture-key", "test & query", "fabric", "1.21.1", map[string]bool{"test-mod.jar": true})
+			results, err := m.searchCurseForge(context.Background(), "fixture-key", "test & query", "fabric", "1.21.1", map[string]bool{"test-mod.jar": true})
+			if err != nil {
+				t.Fatal(err)
+			}
 			if len(results) != 1 || results[0].ID != "12" || !results[0].Installed || results[0].Author != "Author" || results[0].Downloads != 123 || calls != 2 {
 				t.Fatalf("results=%+v calls=%d", results, calls)
 			}
@@ -68,13 +71,85 @@ func TestCurseForgeBrowseRelaxesOnlyVersionAndStopsOnCancellation(t *testing.T) 
 				}
 				return jsonResp(200, map[string]any{"data": []map[string]any{{"id": 12}}}), nil
 			})}})
-			results := m.searchCurseForge(ctx, "", "test", "forge", "1.21.1", nil)
+			results, err := m.searchCurseForge(ctx, "", "test", "forge", "1.21.1", nil)
 			if cancelled {
-				if calls != 1 || len(results) != 0 {
-					t.Fatalf("cancelled calls=%d results=%+v", calls, results)
+				if calls != 1 || len(results) != 0 || err == nil {
+					t.Fatalf("cancelled calls=%d results=%+v err=%v", calls, results, err)
 				}
-			} else if calls != 2 || len(results) != 1 {
-				t.Fatalf("calls=%d results=%+v", calls, results)
+			} else if err != nil || calls != 2 || len(results) != 1 {
+				t.Fatalf("calls=%d results=%+v err=%v", calls, results, err)
+			}
+		})
+	}
+}
+
+func TestCurseForgeBrowseKeepsEmptySuccessWhenOptionalRetryFails(t *testing.T) {
+	// Use the keyless endpoint so each logical browse request is exactly one
+	// HTTP request; the official-to-keyless fallback has its own coverage.
+	tests := []struct {
+		name       string
+		filtered   func() *http.Response
+		unfiltered func() *http.Response
+		wantErr    bool
+		wantIDs    []string
+	}{
+		{
+			name:       "empty filtered success survives unfiltered retry failure",
+			filtered:   func() *http.Response { return jsonResp(http.StatusOK, map[string]any{"data": []any{}}) },
+			unfiltered: func() *http.Response { return jsonResp(http.StatusServiceUnavailable, map[string]any{}) },
+		},
+		{
+			name:       "filtered and unfiltered failures report an error",
+			filtered:   func() *http.Response { return jsonResp(http.StatusInternalServerError, map[string]any{}) },
+			unfiltered: func() *http.Response { return jsonResp(http.StatusServiceUnavailable, map[string]any{}) },
+			wantErr:    true,
+		},
+		{
+			name:     "unfiltered retry rows replace a filtered failure",
+			filtered: func() *http.Response { return jsonResp(http.StatusInternalServerError, map[string]any{}) },
+			unfiltered: func() *http.Response {
+				return jsonResp(http.StatusOK, map[string]any{"data": []map[string]any{{"id": 4242, "slug": "retried", "name": "Retried"}}})
+			},
+			wantIDs: []string{"4242"},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			manager := NewModOnlineManager(nil, logger.New(), nil, nil, ModOnlineOptions{
+				CurseForgeBaseURL: "https://api.curse.tools/v1/cf",
+				HTTPClient: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+					calls++
+					if r.URL.Query().Get("gameVersion") == "1.21.1" {
+						return tc.filtered(), nil
+					}
+					return tc.unfiltered(), nil
+				})},
+			})
+			results, err := manager.searchCurseForge(context.Background(), "", "query", "fabric", "1.21.1", nil)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatal("expected an error when both the filtered and unfiltered requests fail")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			var ids []string
+			for _, result := range results {
+				ids = append(ids, result.ID)
+			}
+			if len(ids) != len(tc.wantIDs) {
+				t.Fatalf("ids=%v want %v", ids, tc.wantIDs)
+			}
+			for i := range ids {
+				if ids[i] != tc.wantIDs[i] {
+					t.Fatalf("ids=%v want %v", ids, tc.wantIDs)
+				}
+			}
+			if calls != 2 {
+				t.Fatalf("calls=%d want 2", calls)
 			}
 		})
 	}

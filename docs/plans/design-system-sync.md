@@ -254,17 +254,16 @@ considered and rejected: four surfaces re-implementing the same anatomy is exact
 
 ### 4.4 Badge/tag semantics for mod states
 
-The palette is fully tokenized (11 tones, contrast-tested). The semantic mapping already exists in
-`lib/mod-update-ui.ts` (historical; removed by the PR #729 split, see the split note above): update
-states → `green` (available), `gray` (current, unknown_source), `yellow` (review_required), `red`
-(unavailable); staged outcomes → `green` (staged), `yellow` (refused_*), `red` (error). Labels always
-spell the state ("Refused: checksum mismatch"), so color is never the sole carrier. The retained
-read-only preview renders its state and reason as text and has no staged outcomes.
+The palette is fully tokenized (11 tones, contrast-tested). The pre-split semantic mapping in
+`lib/mod-update-ui.ts` (removed by the PR #729 split, see the split note above) put update states at
+`green` (available), `gray` (current, unknown_source), `yellow` (review_required), `red`
+(unavailable), and staged outcomes at `green` (staged), `yellow` (refused_*), `red` (error). Labels
+always spell the state ("Refused: checksum mismatch"), so color is never the sole carrier. The
+retained read-only preview renders its state and reason as text and has no staged outcomes.
 
-Gaps: (1) the mapping lives in a mods-specific module while other surfaces (datapacks, deploy
-dialog, module states) re-derive tones ad hoc; (2) `updateStateClass()` in the same file emits a
-*second*, divergent chip idiom (raw `border-success bg-success/10` classes) that should be deleted
-in favor of `updateStateTagType()`; (3) the docs page never states the semantic tone assignments.
+Gaps: (1) the retained status presentation is still mods-specific while other surfaces (datapacks,
+deploy dialog, module states) re-derive tones ad hoc; (2) the docs page never states the semantic
+tone assignments.
 Plan: add a "Status tags" spec block to the `#components` section (or under `#patterns`):
 green = available/healthy/staged, yellow = attention/refused-review, red = failed/error,
 gray = neutral/current/unknown, blue = informational, cyan/teal = count/selection accents, purple/
@@ -273,8 +272,7 @@ the PR #729 split; the retained read-only #680 preview reports state through
 `internal/rpc/services/mod_update_preview.go` and is summarized by
 `summarizeModUpdateCheck()` in `web/carbon-panel/src/lib/utils/mod-update-summary.ts`. Enable/Disabled
 chips move to CarbonTag gray/green with the state
-in the label ("Active"/"Disabled" already do this). *(The `mod-update-ui.ts` mapping was removed by
-the PR #729 split; use the retained `summarizeModUpdateCheck()` summary instead.)*
+in the label ("Active"/"Disabled" already do this).
 
 ### 4.5 Empty, error and loading states
 
@@ -325,14 +323,14 @@ strings (e.g. server-mods "No mods installed" vs mod-browser "No matching mods f
 | --- | --- | --- | --- |
 | 1 | `docs/design-system/index.html` | Resolved at this head: `c-spinner` and `c-floating-action-bar` are documented and `python scripts/test_design_system_page.py` passes | Keep sections/counts in sync with `index.ts` (§3) |
 | 2 | `src/lib/components/fragments/ServerLifecycleActions.svelte` | Hardcoded hexes: `bg-[#8a3ffc]`/`hover:bg-[#6929c4]` (purple accent), `hover:bg-[#ba1b23]` (danger hover), `bg-[#198038]`/`hover:bg-[#0e6027]` (success), `hover:bg-[#d2a106]` (warning hover); raw bespoke buttons instead of CarbonButton; `Loader2` spinners | Rebuild on CarbonButton kinds + tokens (add a purple "deepsleep" accent decision to the tag/attention palette or use `--chart-4` token); re-run `bun run build:homepage` |
-| 3 | `src/lib/components/server-mods.svelte` | Bespoke rows + chips; `p-3.5`/`gap-3.5` off-scale; icon-only actions without `aria-label`; hand-rolled empty/loading; dual idiom with `updateStateClass` | Adopt CarbonResultCard + CarbonTag mapping + CarbonEmptyState + token spacing (§4.3–4.5) |
+| 3 | `src/lib/components/server-mods.svelte` | Bespoke rows + chips; `p-3.5`/`gap-3.5` off-scale; icon-only actions without `aria-label`; hand-rolled empty/loading | Adopt CarbonResultCard + CarbonTag mapping + CarbonEmptyState + token spacing (§4.3–4.5) |
 | 4 | `src/lib/components/mod-browser-dialog.svelte` | bits-UI Dialog/Input/Badge/Tabs/Card/Alert alongside CarbonButton/CarbonTag; dead `rounded-lg`; `Loader2` ×4; hand-rolled empty/error | Migrate shell to CarbonModal, badges to CarbonTag, states to Carbon* (§4.3); keep bits-UI only where Carbon has no equivalent until a dedicated migration item exists |
 | 5 | `src/lib/components/server-configuration.svelte` | bits-UI Input/Label/Switch + Carbon mix; inline unsaved-changes counter | Unify onto the action bar; field migration can ride the quality pass only where the file is already touched |
 | 6 | `src/lib/components/server-ui/ServerModules.svelte` | `Loader2` ×5 | CarbonSpinner / loading props |
 | 7 | `routes/modpacks/studio/[id]/+page.svelte` | `Loader2` ×8 (one inside a CarbonButton — use the `loading` prop); `text-amber-500` icon (non-token color) | `loading` props; token color (e.g. `text-warning-text` or accent) |
 | 8 | `routes/modpacks/studio/+page.svelte`, `export-dialog.svelte` | `Loader2` ×3 | Same |
 | 9 | `routes/servers/new/+page.svelte` | `Loader2` ×1 (otherwise clean — no hex, no rounded) | Same |
-| 10 | `src/lib/mod-update-ui.ts` | `updateStateClass()` second chip idiom | Delete in favor of `updateStateTagType()` (historical: file and helpers removed by the PR #729 split; no executable mapping remains) |
+| 10 | `src/lib/mod-update-ui.ts` | `updateStateClass()` second chip idiom (historical) | No action: file and helpers were removed by the PR #729 split; no executable mapping remains |
 | 11 | `src/lib/components/scroll-to-top.svelte` | Fixed surface without safe-area insets; raw `z-50` | Apply the documented safe-area pattern + `--carbon-z-action-bar`-adjacent token |
 | 12 | `src/lib/components/server-console.svelte`, `server-ui/ModuleLogsDialog.svelte` | Literal terminal fg/bg hexes (`#161616/#ffffff/#f4f4f4`, `#e8e8e8/#000000`) | Map to `--background`/`--foreground` (+documented terminal exception only if contrast requires) |
 | 13 | Systemic | 92 `Loader2`/`RefreshCw animate-spin` occurrences vs CarbonSpinner | Migrate at least every touched surface; add the "no raw Loader2" rule to docs |
@@ -465,7 +463,7 @@ change → verify surfaces) make splitting them churn-prone. Sequencing keeps la
    any new export.
 4. **Phase 3 — surface adoption and drift fixes on touched files.** Unified mods UI (server-mods →
    ResultCard/ActionBar/tag mapping; mod-browser → CarbonModal/CarbonTag/states; studio + datapack
-   browser follow), `updateStateClass` deletion (historical; removed by the PR #729 split), server
+   browser follow), `mod-update-ui.ts` removal (already done by the PR #729 split), server
    view sections get the action bar, worldview
    loading-pattern notes, Loader2→CarbonSpinner/`loading` props on touched surfaces (§5 rows 2–9,
    10, 12, 13-touched-only), ServerLifecycleActions token rebuild + `bun run build:homepage`.

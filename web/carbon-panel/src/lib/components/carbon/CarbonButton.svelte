@@ -37,8 +37,16 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		...restProps
 	}: Props = $props();
 
+	// `gap` spaces flex items in logical order. It applies equally to a leading
+	// icon, the loading spinner, a trailing icon, and any direct label node, so
+	// callers never add mr-*/ml-* or a local gap to reproduce icon spacing.
+	// While loading, the first direct SVG is hidden so the spinner replaces a
+	// leading icon instead of sitting beside it. An icon-only button becomes a
+	// spinner in the same square; a label with a trailing icon keeps that icon
+	// if another direct SVG precedes it. Icon-only buttons otherwise have one
+	// flex item, so the gap has no effect.
 	const baseClasses =
-		'inline-flex items-center justify-center whitespace-nowrap font-sans text-sm font-normal tracking-[0.16px] transition-[color,background-color,border-color,transform] motion-press focus-ring cursor-pointer disabled:cursor-not-allowed disabled:opacity-50 select-none [&_svg]:shrink-0';
+		'inline-flex items-center justify-center gap-[var(--carbon-button-icon-gap)] whitespace-nowrap font-sans text-sm font-normal tracking-[0.16px] transition-[color,background-color,border-color,transform] motion-press focus-ring cursor-pointer disabled:cursor-not-allowed disabled:opacity-50 select-none [&_svg]:shrink-0 [&[aria-busy=true]>svg:first-of-type]:hidden';
 
 	const sizeClasses = {
 		sm: 'h-[var(--carbon-control-sm)] px-3 text-xs',

@@ -305,6 +305,15 @@ export const LOGIN_SELECTORS = Object.freeze({
   password: 'input[data-testid="auth-login-password"]',
 });
 
+// Export lives in the server actions overflow menu on /servers/[id], not in
+// the page header. The menu must be opened first; the item only exists inside
+// its role=menu content.
+export const DETAIL_SELECTORS = Object.freeze({
+  actionsMenu: "server-actions-menu",
+  exportAction: "server-export-archive",
+  exportPanel: "archive-export-panel",
+});
+
 async function login(page, base, credentials, timeouts) {
   await page.goto(`${base}/login`, { waitUntil: "domcontentloaded" });
   const username = page.locator(LOGIN_SELECTORS.username);
@@ -320,17 +329,32 @@ async function openDetail(page, plan) {
   await page.goto(`${plan.base}/servers/${encodeURIComponent(plan.source.serverId)}`, {
     waitUntil: "domcontentloaded",
   });
-  await page.getByTestId("server-export-archive").waitFor({ timeout: plan.timeouts.routeMs });
+  await page
+    .getByTestId(DETAIL_SELECTORS.actionsMenu)
+    .waitFor({ timeout: plan.timeouts.routeMs });
 }
 
-async function openExportModal(page) {
-  await page.getByTestId("server-export-archive").click();
-  await page.getByTestId("archive-export-panel").waitFor({ timeout: 15_000 });
+async function openExportModal(page, plan) {
+  const menu = page.getByTestId(DETAIL_SELECTORS.actionsMenu);
+  await menu.focus();
+  await page.keyboard.press("Enter");
+  const item = page.getByTestId(DETAIL_SELECTORS.exportAction);
+  await item.waitFor({ timeout: plan.timeouts.routeMs });
+  assert.equal(
+    await item.getAttribute("role"),
+    "menuitem",
+    "Export archive must be a server action menu item",
+  );
+  await item.focus();
+  await page.keyboard.press("Enter");
+  await page
+    .getByTestId(DETAIL_SELECTORS.exportPanel)
+    .waitFor({ timeout: 15_000 });
 }
 
 async function refusalPhase(page, plan, outDir, record) {
   await openDetail(page, plan);
-  await openExportModal(page);
+  await openExportModal(page, plan);
 
   const warning = page.getByTestId("archive-export-running");
   await warning.waitFor({ timeout: 15_000 });
@@ -368,7 +392,7 @@ async function refusalPhase(page, plan, outDir, record) {
   );
 
   await page.keyboard.press("Escape");
-  await page.getByTestId("archive-export-panel").waitFor({ state: "hidden" });
+  await page.getByTestId(DETAIL_SELECTORS.exportPanel).waitFor({ state: "hidden" });
 
   record.refusal = {
     warningVisible,
@@ -444,7 +468,7 @@ async function downloadPrepared(page, plan, entry, outDir, record) {
   const bytes = await fs.readFile(target);
   assert.ok(bytes.byteLength > 0, `${entry.format}: the download must carry bytes`);
 
-  await page.getByTestId("archive-export-panel").waitFor({ state: "hidden" });
+  await page.getByTestId(DETAIL_SELECTORS.exportPanel).waitFor({ state: "hidden" });
   const recordEntry = {
     format: entry.format,
     file,
@@ -462,7 +486,7 @@ async function downloadPrepared(page, plan, entry, outDir, record) {
 async function exportPhase(page, plan, outDir, record) {
   for (const entry of plan.exports) {
     await openDetail(page, plan);
-    await openExportModal(page);
+    await openExportModal(page, plan);
     await prepareExport(page, plan, entry);
 
     if (entry.format === "zip") {
