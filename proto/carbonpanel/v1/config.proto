@@ -91,9 +91,11 @@ message UpdateServerConfigRequest {
   // be empty. It refuses when no batch is open or a legacy cron row owns the
   // batch.
   bool update_batch_window = 7;
-  // Optional optimistic revision from GetUpdateBatchResponse. Zero skips the
-  // check. A stale revision is refused so a schedule edit cannot overwrite a
-  // concurrent change.
+  // Reviewed batch revision from GetUpdateBatchResponse. update_batch_window
+  // always enforces it, including zero for a legacy batch, so the first
+  // optimistic window edit cannot overwrite a concurrent change. stage uses it
+  // to join the reviewed open batch; a stale revision or a different window is
+  // refused and the caller refreshes the batch instead.
   int64 expected_batch_revision = 8;
 }
 

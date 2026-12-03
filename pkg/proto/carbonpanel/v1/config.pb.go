@@ -368,9 +368,11 @@ type UpdateServerConfigRequest struct {
 	// be empty. It refuses when no batch is open or a legacy cron row owns the
 	// batch.
 	UpdateBatchWindow bool `protobuf:"varint,7,opt,name=update_batch_window,json=updateBatchWindow,proto3" json:"update_batch_window,omitempty"`
-	// Optional optimistic revision from GetUpdateBatchResponse. Zero skips the
-	// check. A stale revision is refused so a schedule edit cannot overwrite a
-	// concurrent change.
+	// Reviewed batch revision from GetUpdateBatchResponse. update_batch_window
+	// always enforces it, including zero for a legacy batch, so the first
+	// optimistic window edit cannot overwrite a concurrent change. stage uses it
+	// to join the reviewed open batch; a stale revision or a different window is
+	// refused and the caller refreshes the batch instead.
 	ExpectedBatchRevision int64 `protobuf:"varint,8,opt,name=expected_batch_revision,json=expectedBatchRevision,proto3" json:"expected_batch_revision,omitempty"`
 	unknownFields         protoimpl.UnknownFields
 	sizeCache             protoimpl.SizeCache

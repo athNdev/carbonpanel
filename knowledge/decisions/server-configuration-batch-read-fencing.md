@@ -24,10 +24,15 @@ read sets the batch, its window, revision, and items, so a closed batch cannot
 leave an earlier window or item list behind.
 
 A server-id change resets the view to an empty batch for the new id before its
-read settles. Staging, immediate save, window edit, item or batch delete, and
-adding unsaved edits all refresh that same state. Window edits carry the revision
-the operator reviewed; a stale revision is refused and refreshed instead of
-overwriting a concurrent stage.
+read settles. The bar offers scheduling only after a successful read reports no
+open batch, and a failed read renders a visible retry instead of offering
+scheduling. Staging, immediate save, window edit, item or batch delete, and
+adding unsaved edits all refresh that same state. Window edits always carry the
+revision the operator reviewed, including zero for a legacy batch. Adds carry
+that revision and join only the reviewed window; a stale revision or a
+differently windowed add is refused and refreshed instead of retargeting a
+concurrent stage. Dialog success, cancel, and trigger-removing deletes restore
+focus to a persistent Overview or bar anchor.
 
 # Consequences
 

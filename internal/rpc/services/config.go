@@ -376,7 +376,7 @@ func (s *ConfigService) stageServerConfig(ctx context.Context, config *storage.S
 	if len(updates) == 0 {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("no differences vs current config"))
 	}
-	if _, err := s.store.StageServerConfigUpdate(ctx, msg.ServerId, updates, window, applyAt, idleMinutes); err != nil {
+	if _, err := s.store.StageServerConfigUpdateExpectingRevision(ctx, msg.ServerId, updates, window, applyAt, idleMinutes, msg.GetExpectedBatchRevision()); err != nil {
 		return nil, connect.NewError(stageErrorCode(err), err)
 	}
 	categories, err := buildConfigCategories(config)

@@ -38,7 +38,7 @@ func (s *Store) AddStagedContent(ctx context.Context, row *StagedContentChange) 
 		return nil, fmt.Errorf("unknown staged content action %q", row.Action)
 	}
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		batch, err := ensureOpenBatch(tx, row.ServerID, UpdateWindowNextRestart)
+		batch, _, err := ensureOpenBatch(tx, row.ServerID, UpdateWindowNextRestart)
 		if err != nil {
 			return err
 		}
@@ -220,22 +220,25 @@ var ErrNoOpenUpdateBatch = errors.New("no open update batch")
 
 // ensureOpenBatch starts with a write so admission reads and subsequent writes
 // share the same SQLite writer transaction, even when the batch already exists.
-func ensureOpenBatch(tx *gorm.DB, serverID string, window UpdateWindow) (*ServerUpdateBatch, error) {
+// created reports whether this call inserted the batch, so a join can tell a
+// brand-new batch (whose full window is about to be set) from an existing one.
+func ensureOpenBatch(tx *gorm.DB, serverID string, window UpdateWindow) (*ServerUpdateBatch, bool, error) {
 	batch := ServerUpdateBatch{
 		ID: uuid.NewString(), ServerID: serverID, OpenKey: &serverID,
 		Window: string(window), Status: UpdateBatchOpen,
 	}
-	if err := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "open_key"}}, DoNothing: true}).Create(&batch).Error; err != nil {
-		return nil, err
+	res := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "open_key"}}, DoNothing: true}).Create(&batch)
+	if res.Error != nil {
+		return nil, false, res.Error
 	}
 	open, err := openUpdateBatch(tx, serverID)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if open == nil {
-		return nil, fmt.Errorf("%w: could not find the open batch for server %s", ErrUpdateBatchConflict, serverID)
+		return nil, false, fmt.Errorf("%w: could not find the open batch for server %s", ErrUpdateBatchConflict, serverID)
 	}
-	return open, nil
+	return open, res.RowsAffected == 1, nil
 }
 
 // requireBatchAdmission runs after the transaction's first write, so checking
@@ -358,9 +361,10 @@ func setBatchWindow(tx *gorm.DB, batch *ServerUpdateBatch, window UpdateWindow, 
 }
 
 // UpdateOpenBatchWindow changes the one open batch's apply window without
-// applying, discarding, or adding a config diff. ExpectedRevision zero skips
-// the optimistic check; a non-zero stale revision is refused. A legacy cron
-// row owns its own trigger, so retargeting that batch is refused.
+// applying, discarding, or adding a config diff. The caller's revision is
+// always enforced, including zero for a legacy batch, so the first optimistic
+// window edit cannot overwrite a concurrent change. A legacy cron row owns its
+// own trigger, so retargeting that batch is refused.
 func (s *Store) UpdateOpenBatchWindow(ctx context.Context, serverID string, window UpdateWindow, applyAt *time.Time, idleMinutes int, expectedRevision int64) (*ServerUpdateBatch, error) {
 	mode, err := modeForWindow(window, applyAt, idleMinutes)
 	if err != nil {
@@ -378,7 +382,7 @@ func (s *Store) UpdateOpenBatchWindow(ctx context.Context, serverID string, wind
 		if err := requireBatchAdmission(tx, serverID); err != nil {
 			return err
 		}
-		if expectedRevision != 0 && batch.Revision != expectedRevision {
+		if batch.Revision != expectedRevision {
 			return fmt.Errorf("%w: batch %s changed since it was reviewed", ErrUpdateBatchConflict, batch.ID)
 		}
 		cron, err := hasBatchCronConfig(tx, batch.ID)

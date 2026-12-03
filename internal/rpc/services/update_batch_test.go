@@ -77,6 +77,83 @@ func TestUpdateBatchWindowEditsTheReviewedBatch(t *testing.T) {
 	require.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
 }
 
+func TestStageConfigRefusesStaleAddAfterConcurrentWindowRetarget(t *testing.T) {
+	ctx := context.Background()
+	svc, store := setupConfigTestService(t)
+	server := &storage.Server{ID: "batch-stale-add", Name: "batch-stale-add", Status: storage.StatusStopped}
+	require.NoError(t, store.CreateServer(ctx, server))
+	require.NoError(t, store.DB().Create(&storage.ServerConfig{ID: server.ID, ServerID: server.ID}).Error)
+
+	_, err := svc.UpdateServerConfig(ctx, connect.NewRequest(&v1.UpdateServerConfigRequest{
+		ServerId:              server.ID,
+		Updates:               map[string]string{"motd": "first"},
+		Stage:                 true,
+		Window:                v1.ConfigApplyWindow_CONFIG_APPLY_WINDOW_NEXT_RESTART,
+		ExpectedBatchRevision: 0,
+	}))
+	require.NoError(t, err)
+	reviewed, err := svc.GetUpdateBatch(ctx, connect.NewRequest(&v1.GetUpdateBatchRequest{ServerId: server.ID}))
+	require.NoError(t, err)
+	require.True(t, reviewed.Msg.GetOpen())
+	expectedRevision := reviewed.Msg.GetRevision()
+
+	// A second editor retargets the same batch to idle while this form still
+	// holds the old window and revision.
+	idle := int32(8)
+	_, err = svc.UpdateServerConfig(ctx, connect.NewRequest(&v1.UpdateServerConfigRequest{
+		ServerId:              server.ID,
+		UpdateBatchWindow:     true,
+		Window:                v1.ConfigApplyWindow_CONFIG_APPLY_WINDOW_IDLE,
+		IdleMinutes:           idle,
+		ExpectedBatchRevision: expectedRevision,
+	}))
+	require.NoError(t, err)
+
+	// The stale add is refused and does not silently retarget the batch.
+	_, err = svc.UpdateServerConfig(ctx, connect.NewRequest(&v1.UpdateServerConfigRequest{
+		ServerId:              server.ID,
+		Updates:               map[string]string{"difficulty": "hard"},
+		Stage:                 true,
+		Window:                v1.ConfigApplyWindow_CONFIG_APPLY_WINDOW_NEXT_RESTART,
+		ExpectedBatchRevision: expectedRevision,
+	}))
+	require.Error(t, err)
+	require.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
+
+	afterRefusal, err := svc.GetUpdateBatch(ctx, connect.NewRequest(&v1.GetUpdateBatchRequest{ServerId: server.ID}))
+	require.NoError(t, err)
+	require.Equal(t, v1.ConfigApplyWindow_CONFIG_APPLY_WINDOW_IDLE, afterRefusal.Msg.GetWindow())
+	require.EqualValues(t, 8, afterRefusal.Msg.GetIdleMinutes())
+	require.Len(t, afterRefusal.Msg.GetItems(), 1, "the refused add joined nothing")
+
+	// A fresh revision that still carries the old window is refused by the
+	// join-only check instead of retargeting the reviewed batch.
+	_, err = svc.UpdateServerConfig(ctx, connect.NewRequest(&v1.UpdateServerConfigRequest{
+		ServerId:              server.ID,
+		Updates:               map[string]string{"difficulty": "hard"},
+		Stage:                 true,
+		Window:                v1.ConfigApplyWindow_CONFIG_APPLY_WINDOW_NEXT_RESTART,
+		ExpectedBatchRevision: afterRefusal.Msg.GetRevision(),
+	}))
+	require.Error(t, err)
+	require.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
+
+	// Joining the authoritative window with the reviewed revision succeeds.
+	_, err = svc.UpdateServerConfig(ctx, connect.NewRequest(&v1.UpdateServerConfigRequest{
+		ServerId:              server.ID,
+		Updates:               map[string]string{"difficulty": "hard"},
+		Stage:                 true,
+		Window:                v1.ConfigApplyWindow_CONFIG_APPLY_WINDOW_IDLE,
+		IdleMinutes:           idle,
+		ExpectedBatchRevision: afterRefusal.Msg.GetRevision(),
+	}))
+	require.NoError(t, err)
+	joined, err := svc.GetUpdateBatch(ctx, connect.NewRequest(&v1.GetUpdateBatchRequest{ServerId: server.ID}))
+	require.NoError(t, err)
+	require.Len(t, joined.Msg.GetItems(), 2)
+	require.Equal(t, v1.ConfigApplyWindow_CONFIG_APPLY_WINDOW_IDLE, joined.Msg.GetWindow())
+}
+
 func TestGetUpdateBatchMarksLegacyCronAndRefusesRetarget(t *testing.T) {
 	ctx := context.Background()
 	svc, store := setupConfigTestService(t)

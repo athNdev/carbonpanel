@@ -147,16 +147,31 @@ func (s *Store) StageConfigChange(ctx context.Context, serverID string, changes 
 // and sets that batch's apply window. Other staged rows in the batch adopt
 // the same window. The live config and the container are left unchanged.
 func (s *Store) StageServerConfigUpdate(ctx context.Context, serverID string, changes map[string]any, window UpdateWindow, applyAt *time.Time, idleMinutes int) (*StagedConfigChange, error) {
+	return s.stageServerConfigUpdate(ctx, serverID, changes, window, applyAt, idleMinutes, nil)
+}
+
+// StageServerConfigUpdateExpectingRevision adds a config diff to the server's
+// one open batch only when that batch is still the one the caller reviewed.
+// A stale revision or a different window is refused instead of retargeting the
+// batch, so a form built from an older read cannot silently move a concurrent
+// editor's apply window.
+func (s *Store) StageServerConfigUpdateExpectingRevision(ctx context.Context, serverID string, changes map[string]any, window UpdateWindow, applyAt *time.Time, idleMinutes int, expectedRevision int64) (*StagedConfigChange, error) {
+	return s.stageServerConfigUpdate(ctx, serverID, changes, window, applyAt, idleMinutes, &expectedRevision)
+}
+
+func (s *Store) stageServerConfigUpdate(ctx context.Context, serverID string, changes map[string]any, window UpdateWindow, applyAt *time.Time, idleMinutes int, expectedRevision *int64) (*StagedConfigChange, error) {
 	mode, err := modeForWindow(window, applyAt, idleMinutes)
 	if err != nil {
 		return nil, err
 	}
 	return s.stageConfigChange(ctx, serverID, changes, stageConfigOptions{
-		Mode:           mode,
-		ApplyAt:        applyAt,
-		IdleMinutes:    idleMinutes,
-		Window:         window,
-		SetBatchWindow: true,
+		Mode:             mode,
+		ApplyAt:          applyAt,
+		IdleMinutes:      idleMinutes,
+		Window:           window,
+		SetBatchWindow:   true,
+		JoinOnly:         expectedRevision != nil,
+		ExpectedRevision: expectedRevision,
 	})
 }
 
@@ -167,6 +182,11 @@ type stageConfigOptions struct {
 	IdleMinutes    int
 	Window         UpdateWindow
 	SetBatchWindow bool
+	// JoinOnly refuses a window mismatch instead of retargeting an existing
+	// batch. It is used when a caller is adding to a batch it reviewed.
+	JoinOnly bool
+	// ExpectedRevision is the reviewed batch revision; nil skips the check.
+	ExpectedRevision *int64
 }
 
 func modeForWindow(window UpdateWindow, applyAt *time.Time, idleMinutes int) (StagedApplyMode, error) {
@@ -234,9 +254,12 @@ func (s *Store) stageConfigChange(ctx context.Context, serverID string, changes 
 		Status:      StagedStatusStaged,
 	}
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		batch, err := ensureOpenBatch(tx, serverID, window)
+		batch, created, err := ensureOpenBatch(tx, serverID, window)
 		if err != nil {
 			return err
+		}
+		if opts.ExpectedRevision != nil && batch.Revision != *opts.ExpectedRevision {
+			return fmt.Errorf("%w: batch %s changed since it was reviewed", ErrUpdateBatchConflict, batch.ID)
 		}
 		if err := requireBatchAdmission(tx, serverID); err != nil {
 			return err
@@ -343,6 +366,9 @@ func (s *Store) stageConfigChange(ctx context.Context, serverID string, changes 
 				return fmt.Errorf("%w: open batch %s has an independently scheduled config row; apply or discard that config before staging another change", ErrUpdateBatchConflict, batch.ID)
 			}
 			if !batchWindowMatches(batch, window, opts.ApplyAt, opts.IdleMinutes) {
+				if opts.JoinOnly && !created {
+					return batchWindowConflict(batch, window, opts.ApplyAt, opts.IdleMinutes)
+				}
 				if content {
 					return batchWindowConflict(batch, window, opts.ApplyAt, opts.IdleMinutes)
 				}

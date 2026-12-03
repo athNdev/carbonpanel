@@ -219,9 +219,11 @@ export type UpdateServerConfigRequest = Message<'carbonpanel.v1.UpdateServerConf
 	updateBatchWindow: boolean;
 
 	/**
-	 * Optional optimistic revision from GetUpdateBatchResponse. Zero skips the
-	 * check. A stale revision is refused so a schedule edit cannot overwrite a
-	 * concurrent change.
+	 * Reviewed batch revision from GetUpdateBatchResponse. update_batch_window
+	 * always enforces it, including zero for a legacy batch, so the first
+	 * optimistic window edit cannot overwrite a concurrent change. stage uses it
+	 * to join the reviewed open batch; a stale revision or a different window is
+	 * refused and the caller refreshes the batch instead.
 	 *
 	 * @generated from field: int64 expected_batch_revision = 8;
 	 */

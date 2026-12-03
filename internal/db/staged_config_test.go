@@ -666,6 +666,34 @@ func TestUpdateOpenBatchWindowRetargetsItemsAndChecksRevision(t *testing.T) {
 	require.Equal(t, string(UpdateWindowIdle), current.Window, "the refused edit did not move the window")
 }
 
+func TestUpdateOpenBatchWindowEnforcesRevisionZeroForTwoEditors(t *testing.T) {
+	ctx := context.Background()
+	const serverID = "srv-reschedule-zero"
+	store := newStagedTestStore(t, serverID)
+	_, err := store.StageServerConfigUpdate(ctx, serverID, map[string]any{"motd": "later"}, UpdateWindowNextRestart, nil, 0)
+	require.NoError(t, err)
+	batch, err := store.OpenUpdateBatch(ctx, serverID)
+	require.NoError(t, err)
+	require.Zero(t, batch.Revision, "a legacy batch starts at revision zero")
+
+	// Both editors reviewed revision zero. The first edit must be allowed and
+	// the second, still carrying zero, must be refused rather than skipping the
+	// optimistic check.
+	first, err := store.UpdateOpenBatchWindow(ctx, serverID, UpdateWindowIdle, nil, 10, 0)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, first.Revision)
+
+	when := time.Now().UTC().Add(time.Hour).Truncate(time.Second)
+	_, err = store.UpdateOpenBatchWindow(ctx, serverID, UpdateWindowAtTime, &when, 0, 0)
+	require.ErrorIs(t, err, ErrUpdateBatchConflict)
+
+	current, err := store.OpenUpdateBatch(ctx, serverID)
+	require.NoError(t, err)
+	require.Equal(t, string(UpdateWindowIdle), current.Window, "the stale editor did not overwrite the window")
+	require.Equal(t, 10, current.IdleMinutes)
+	require.EqualValues(t, 1, current.Revision)
+}
+
 func TestUpdateOpenBatchWindowRefusesLegacyCronAndMissingBatch(t *testing.T) {
 	ctx := context.Background()
 	const serverID = "srv-reschedule-legacy"
