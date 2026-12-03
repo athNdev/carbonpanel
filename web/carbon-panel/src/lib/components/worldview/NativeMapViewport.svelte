@@ -132,7 +132,6 @@
 	let live = $state(true);
 	let now = $state(Date.now());
 	let positionedPath: string | undefined;
-	let positionedDimension: NativeDimension | undefined;
 	let drag: { pointer: number; x: number; y: number; center: MapPoint } | undefined;
 	const emptyTiles = new Map<string, TileResult>();
 
@@ -298,7 +297,6 @@
 			appliedLinkKey = null;
 		}
 		positionedPath = path;
-		positionedDimension = active;
 	});
 
 	// The tile loader is keyed on the session path and the active dimension;
