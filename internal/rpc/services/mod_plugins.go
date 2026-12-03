@@ -31,6 +31,18 @@ func PluginDirectory(ctx context.Context, store *storage.Store, server *storage.
 	return minecraft.GetModsPath(root, server.ModLoader), nil
 }
 
+// pluginJarReadError is the stable, path-free refusal returned when the jar
+// inspector cannot open the upload. The message reaches the user, so it must
+// not name the staging file; the cause (which does) stays available through
+// Unwrap for callers that log server-side diagnostics.
+type pluginJarReadError struct {
+	cause error
+}
+
+func (e *pluginJarReadError) Error() string { return "plugin jar could not be read" }
+
+func (e *pluginJarReadError) Unwrap() error { return e.cause }
+
 // ValidatePluginJar checks that an uploaded jar is installable as a plugin on
 // the server's loader, mirroring the ImportUploadedMod guards for mods: the
 // loader must declare "plugins" as its content directory (the same rule the
@@ -51,7 +63,7 @@ func ValidatePluginJar(jarPath string, loader storage.ModLoader) error {
 	}
 	side, err := minecraft.InspectModSideForLoader(jarPath, loader)
 	if err != nil {
-		return fmt.Errorf("inspect plugin jar: %w", err)
+		return &pluginJarReadError{cause: err}
 	}
 	if side != minecraft.SidePlugin {
 		return fmt.Errorf("not a recognised plugin for %s: the jar has no plugin descriptor this loader accepts", info.DisplayName)

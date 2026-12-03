@@ -8,6 +8,7 @@ package services
 import (
 	"archive/zip"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -62,6 +63,26 @@ func TestValidatePluginJar(t *testing.T) {
 	require.Error(t, ValidatePluginJar(filepath.Join(dir, "notajar.zip"), storage.ModLoaderPaper), "extension check")
 	require.Error(t, ValidatePluginJar(plain, storage.ModLoaderPaper), "zip check")
 	require.Error(t, ValidatePluginJar(mod, storage.ModLoaderPaper), "mod jar is not a plugin")
+}
+
+// TestValidatePluginJarDoesNotLeakStagingPath pins the refusal for an
+// unreadable jar: the message is stable and carries no staging path or
+// filename, while the underlying archive cause stays inspectable for
+// server-side logs.
+func TestValidatePluginJarDoesNotLeakStagingPath(t *testing.T) {
+	dir := t.TempDir()
+	corrupt := filepath.Join(dir, "corrupt-plugin.jar")
+	require.NoError(t, os.WriteFile(corrupt, []byte("not a zip archive"), 0o644))
+
+	err := ValidatePluginJar(corrupt, storage.ModLoaderPaper)
+	require.Error(t, err)
+	require.Equal(t, "plugin jar could not be read", err.Error())
+	require.NotContains(t, err.Error(), dir)
+	require.NotContains(t, err.Error(), filepath.Base(corrupt))
+
+	cause := errors.Unwrap(err)
+	require.Error(t, cause, "the archive cause must be preserved for diagnostics")
+	require.Contains(t, cause.Error(), "open mod jar")
 }
 
 // TestValidatePluginJarLoaderAware locks the loader-specific plugin contract:

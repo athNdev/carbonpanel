@@ -67,6 +67,26 @@ func TestImportUploadedModPluginGate(t *testing.T) {
 		requireTempAndSessionCleaned(t, um, session, tempPath)
 	})
 
+	t.Run("corrupt jar is refused without leaking the staging path", func(t *testing.T) {
+		svc, server, um := newService(t, "plugin-gate-corrupt", storage.ModLoaderPaper)
+		session := uploadSession(t, um, "corrupt.jar", []byte("not a zip archive"))
+		tempPath, _, err := um.GetTempPathFor(session, uploadOwnerID(ctx))
+		require.NoError(t, err)
+
+		_, err = svc.ImportUploadedMod(ctx, connect.NewRequest(&v1.ImportUploadedModRequest{
+			ServerId:        server.ID,
+			UploadSessionId: session,
+			Stage:           true,
+		}))
+		require.Error(t, err)
+		require.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
+		require.Contains(t, err.Error(), "plugin jar could not be read")
+		require.NotContains(t, err.Error(), tempPath)
+		require.NotContains(t, err.Error(), "corrupt.jar")
+		require.Empty(t, stagedFiles(t, server.DataPath), "refused upload must not stage bytes")
+		requireTempAndSessionCleaned(t, um, session, tempPath)
+	})
+
 	t.Run("paper-only jar is refused on Spigot", func(t *testing.T) {
 		svc, server, um := newService(t, "plugin-gate-spigot", storage.ModLoaderSpigot)
 		jar := zipArchiveBytes(t, map[string]string{"paper-plugin.yml": "name: PaperOnly\n"})

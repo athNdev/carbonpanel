@@ -22,7 +22,9 @@ one at https://mozilla.org/MPL/2.0/.
 	import ModBrowserDialog from '$lib/components/mod-browser-dialog.svelte';
 	import ModsCatalogResultCard from '$lib/mods/ModsCatalogResultCard.svelte';
 	import {
+		geyserFloodgateRequirement,
 		mergeWizardModFiles,
+		supportsGeyserPlugin,
 		supportsWizardMods,
 		type QueuedServerMod
 	} from '$lib/features/servers/create-content';
@@ -608,10 +610,9 @@ one at https://mozilla.org/MPL/2.0/.
 		}
 		if (
 			template.id === 'builtin-geyser' &&
-			(selectedModpack ||
-				![ModLoader.PAPER, ModLoader.SPIGOT, ModLoader.PURPUR].includes(formData.modLoader))
+			(selectedModpack || !supportsGeyserPlugin(formData.modLoader))
 		) {
-			return 'Requires Paper, Spigot, or Purpur for the Floodgate plugin.';
+			return geyserFloodgateRequirement;
 		}
 		return '';
 	}
