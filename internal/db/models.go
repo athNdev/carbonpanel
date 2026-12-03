@@ -599,8 +599,11 @@ type ServerUpdateBatch struct {
 	IdleMinutes int        `json:"idle_minutes,omitempty" gorm:"column:idle_minutes"`
 	IdleSince   *time.Time `json:"idle_since,omitempty" gorm:"column:idle_since"`
 	Status      string     `json:"status" gorm:"not null;index"`
-	CreatedAt   time.Time  `json:"created_at" gorm:"autoCreateTime"`
-	UpdatedAt   time.Time  `json:"updated_at" gorm:"autoUpdateTime"`
+	// Revision increments when the batch window changes. It is the optimistic
+	// token for schedule edits; legacy rows start at zero.
+	Revision  int64     `json:"revision" gorm:"not null;default:0;column:revision"`
+	CreatedAt time.Time `json:"created_at" gorm:"autoCreateTime"`
+	UpdatedAt time.Time `json:"updated_at" gorm:"autoUpdateTime"`
 }
 
 // Staged content kinds and actions. Bytes for install and replace live under

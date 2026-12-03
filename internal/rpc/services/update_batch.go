@@ -32,7 +32,20 @@ func (s *ConfigService) GetUpdateBatch(ctx context.Context, req *connect.Request
 	if batch == nil {
 		return connect.NewResponse(&v1.GetUpdateBatchResponse{}), nil
 	}
+	resp, err := s.batchResponse(ctx, batch)
+	if err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(resp), nil
+}
+
+// batchResponse is the single projection shared by reads and schedule edits.
+func (s *ConfigService) batchResponse(ctx context.Context, batch *storage.ServerUpdateBatch) (*v1.GetUpdateBatchResponse, error) {
 	items, err := s.batchItems(ctx, batch.ID)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	legacyCron, err := s.store.HasBatchCronConfig(ctx, batch.ID)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
@@ -41,11 +54,13 @@ func (s *ConfigService) GetUpdateBatch(ctx context.Context, req *connect.Request
 		Window:      protoApplyWindow(batch.Window),
 		IdleMinutes: int32(batch.IdleMinutes),
 		Items:       items,
+		Revision:    batch.Revision,
+		LegacyCron:  legacyCron || batch.Window == string(storage.StagedApplyScheduled),
 	}
 	if batch.ApplyAt != nil {
 		resp.ApplyAtUnix = batch.ApplyAt.Unix()
 	}
-	return connect.NewResponse(resp), nil
+	return resp, nil
 }
 
 // DiscardUpdateBatch drops one staged item, or the whole batch when no item is named.

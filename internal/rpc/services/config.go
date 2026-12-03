@@ -137,6 +137,10 @@ func (s *ConfigService) UpdateServerConfig(ctx context.Context, req *connect.Req
 		}
 	}
 
+	if msg.GetUpdateBatchWindow() {
+		return s.updateBatchWindow(ctx, config, msg)
+	}
+
 	if msg.GetStage() {
 		return s.stageServerConfig(ctx, config, msg)
 	}
@@ -324,6 +328,30 @@ func (s *ConfigService) ValidateProviderKey(ctx context.Context, req *connect.Re
 	}), nil
 }
 
+// updateBatchWindow retargets the server's one open batch. It never writes a
+// config value or touches Docker; an empty batch with no pending item is
+// refused by the store so the UI cannot invent a schedule.
+func (s *ConfigService) updateBatchWindow(ctx context.Context, config *storage.ServerConfig, msg *v1.UpdateServerConfigRequest) (*connect.Response[v1.UpdateServerConfigResponse], error) {
+	if len(msg.GetUpdates()) != 0 {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("a schedule edit cannot carry config updates"))
+	}
+	window, applyAt, idleMinutes, err := configStageWindow(msg)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
+	if _, err := s.store.UpdateOpenBatchWindow(ctx, msg.ServerId, window, applyAt, idleMinutes, msg.GetExpectedBatchRevision()); err != nil {
+		return nil, connect.NewError(stageErrorCode(err), err)
+	}
+	categories, err := buildConfigCategories(config)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, errors.New("failed to format configuration"))
+	}
+	return connect.NewResponse(&v1.UpdateServerConfigResponse{
+		Categories: categories,
+		Staged:     true,
+	}), nil
+}
+
 func (s *ConfigService) stageServerConfig(ctx context.Context, config *storage.ServerConfig, msg *v1.UpdateServerConfigRequest) (*connect.Response[v1.UpdateServerConfigResponse], error) {
 	window, applyAt, idleMinutes, err := configStageWindow(msg)
 	if err != nil {
@@ -362,7 +390,7 @@ func (s *ConfigService) stageServerConfig(ctx context.Context, config *storage.S
 }
 
 func stageErrorCode(err error) connect.Code {
-	if errors.Is(err, storage.ErrUpdateBatchConflict) {
+	if errors.Is(err, storage.ErrUpdateBatchConflict) || errors.Is(err, storage.ErrNoOpenUpdateBatch) {
 		return connect.CodeFailedPrecondition
 	}
 	if strings.Contains(err.Error(), "server not found") {

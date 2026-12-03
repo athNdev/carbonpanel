@@ -19,6 +19,88 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestUpdateBatchWindowEditsTheReviewedBatch(t *testing.T) {
+	ctx := context.Background()
+	svc, store := setupConfigTestService(t)
+	server := &storage.Server{ID: "batch-window", Name: "batch-window", Status: storage.StatusStopped}
+	require.NoError(t, store.CreateServer(ctx, server))
+	require.NoError(t, store.DB().Create(&storage.ServerConfig{ID: server.ID, ServerID: server.ID}).Error)
+
+	when := time.Now().UTC().Add(time.Hour).Truncate(time.Second)
+	_, err := store.StageServerConfigUpdate(ctx, server.ID, map[string]any{"motd": "later"}, storage.UpdateWindowAtTime, &when, 0)
+	require.NoError(t, err)
+
+	before, err := svc.GetUpdateBatch(ctx, connect.NewRequest(&v1.GetUpdateBatchRequest{ServerId: server.ID}))
+	require.NoError(t, err)
+	require.True(t, before.Msg.GetOpen())
+
+	_, err = svc.UpdateServerConfig(ctx, connect.NewRequest(&v1.UpdateServerConfigRequest{
+		ServerId:          server.ID,
+		Updates:           map[string]string{"motd": "must-not-be-written"},
+		UpdateBatchWindow: true,
+		Window:            v1.ConfigApplyWindow_CONFIG_APPLY_WINDOW_NEXT_RESTART,
+	}))
+	require.Error(t, err, "a schedule edit cannot smuggle config values")
+
+	idle := int32(10)
+	_, err = svc.UpdateServerConfig(ctx, connect.NewRequest(&v1.UpdateServerConfigRequest{
+		ServerId:              server.ID,
+		UpdateBatchWindow:     true,
+		Window:                v1.ConfigApplyWindow_CONFIG_APPLY_WINDOW_IDLE,
+		IdleMinutes:           idle,
+		ExpectedBatchRevision: before.Msg.GetRevision(),
+	}))
+	require.NoError(t, err)
+	reviewed, err := svc.GetUpdateBatch(ctx, connect.NewRequest(&v1.GetUpdateBatchRequest{ServerId: server.ID}))
+	require.NoError(t, err)
+	require.Equal(t, v1.ConfigApplyWindow_CONFIG_APPLY_WINDOW_IDLE, reviewed.Msg.GetWindow())
+	require.EqualValues(t, 10, reviewed.Msg.GetIdleMinutes())
+	require.Len(t, reviewed.Msg.GetItems(), 1, "the reviewed item survives the schedule edit")
+	require.EqualValues(t, 2, reviewed.Msg.GetRevision())
+
+	_, err = svc.UpdateServerConfig(ctx, connect.NewRequest(&v1.UpdateServerConfigRequest{
+		ServerId:              server.ID,
+		UpdateBatchWindow:     true,
+		Window:                v1.ConfigApplyWindow_CONFIG_APPLY_WINDOW_NEXT_RESTART,
+		ExpectedBatchRevision: reviewed.Msg.GetRevision(),
+	}))
+	require.NoError(t, err)
+
+	_, err = svc.UpdateServerConfig(ctx, connect.NewRequest(&v1.UpdateServerConfigRequest{
+		ServerId:              server.ID,
+		UpdateBatchWindow:     true,
+		Window:                v1.ConfigApplyWindow_CONFIG_APPLY_WINDOW_IDLE,
+		IdleMinutes:           idle,
+		ExpectedBatchRevision: reviewed.Msg.GetRevision(),
+	}))
+	require.Error(t, err, "a stale revision cannot overwrite a concurrent schedule edit")
+	require.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
+}
+
+func TestGetUpdateBatchMarksLegacyCronAndRefusesRetarget(t *testing.T) {
+	ctx := context.Background()
+	svc, store := setupConfigTestService(t)
+	server := &storage.Server{ID: "batch-legacy", Name: "batch-legacy", Status: storage.StatusStopped}
+	require.NoError(t, store.CreateServer(ctx, server))
+	require.NoError(t, store.DB().Create(&storage.ServerConfig{ID: server.ID, ServerID: server.ID}).Error)
+
+	_, err := store.StageConfigChange(ctx, server.ID, map[string]any{"motd": "cron"}, storage.StagedApplyScheduled, "0 3 * * *")
+	require.NoError(t, err)
+
+	got, err := svc.GetUpdateBatch(ctx, connect.NewRequest(&v1.GetUpdateBatchRequest{ServerId: server.ID}))
+	require.NoError(t, err)
+	require.True(t, got.Msg.GetOpen())
+	require.True(t, got.Msg.GetLegacyCron())
+
+	_, err = svc.UpdateServerConfig(ctx, connect.NewRequest(&v1.UpdateServerConfigRequest{
+		ServerId:          server.ID,
+		UpdateBatchWindow: true,
+		Window:            v1.ConfigApplyWindow_CONFIG_APPLY_WINDOW_NEXT_RESTART,
+	}))
+	require.Error(t, err)
+	require.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
+}
+
 func TestUpdateBatchListsAndDiscardsWithoutTouchingLiveFiles(t *testing.T) {
 	ctx := context.Background()
 	svc, store := setupConfigTestService(t)

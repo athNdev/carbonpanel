@@ -362,9 +362,18 @@ type UpdateServerConfigRequest struct {
 	// UTC unix seconds. Required when window is AT_TIME.
 	ApplyAtUnix int64 `protobuf:"varint,5,opt,name=apply_at_unix,json=applyAtUnix,proto3" json:"apply_at_unix,omitempty"`
 	// Required when window is IDLE.
-	IdleMinutes   int32 `protobuf:"varint,6,opt,name=idle_minutes,json=idleMinutes,proto3" json:"idle_minutes,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	IdleMinutes int32 `protobuf:"varint,6,opt,name=idle_minutes,json=idleMinutes,proto3" json:"idle_minutes,omitempty"`
+	// update_batch_window changes the apply window of the server's one open
+	// batch without applying, discarding, or adding a config diff. updates must
+	// be empty. It refuses when no batch is open or a legacy cron row owns the
+	// batch.
+	UpdateBatchWindow bool `protobuf:"varint,7,opt,name=update_batch_window,json=updateBatchWindow,proto3" json:"update_batch_window,omitempty"`
+	// Optional optimistic revision from GetUpdateBatchResponse. Zero skips the
+	// check. A stale revision is refused so a schedule edit cannot overwrite a
+	// concurrent change.
+	ExpectedBatchRevision int64 `protobuf:"varint,8,opt,name=expected_batch_revision,json=expectedBatchRevision,proto3" json:"expected_batch_revision,omitempty"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
 }
 
 func (x *UpdateServerConfigRequest) Reset() {
@@ -435,6 +444,20 @@ func (x *UpdateServerConfigRequest) GetApplyAtUnix() int64 {
 func (x *UpdateServerConfigRequest) GetIdleMinutes() int32 {
 	if x != nil {
 		return x.IdleMinutes
+	}
+	return 0
+}
+
+func (x *UpdateServerConfigRequest) GetUpdateBatchWindow() bool {
+	if x != nil {
+		return x.UpdateBatchWindow
+	}
+	return false
+}
+
+func (x *UpdateServerConfigRequest) GetExpectedBatchRevision() int64 {
+	if x != nil {
+		return x.ExpectedBatchRevision
 	}
 	return 0
 }
@@ -884,9 +907,14 @@ type GetUpdateBatchResponse struct {
 	Open   bool                   `protobuf:"varint,1,opt,name=open,proto3" json:"open,omitempty"`
 	Window ConfigApplyWindow      `protobuf:"varint,2,opt,name=window,proto3,enum=carbonpanel.v1.ConfigApplyWindow" json:"window,omitempty"`
 	// UTC unix seconds. Zero when the window is not a timestamp.
-	ApplyAtUnix   int64               `protobuf:"varint,3,opt,name=apply_at_unix,json=applyAtUnix,proto3" json:"apply_at_unix,omitempty"`
-	IdleMinutes   int32               `protobuf:"varint,4,opt,name=idle_minutes,json=idleMinutes,proto3" json:"idle_minutes,omitempty"`
-	Items         []*StagedUpdateItem `protobuf:"bytes,5,rep,name=items,proto3" json:"items,omitempty"`
+	ApplyAtUnix int64               `protobuf:"varint,3,opt,name=apply_at_unix,json=applyAtUnix,proto3" json:"apply_at_unix,omitempty"`
+	IdleMinutes int32               `protobuf:"varint,4,opt,name=idle_minutes,json=idleMinutes,proto3" json:"idle_minutes,omitempty"`
+	Items       []*StagedUpdateItem `protobuf:"bytes,5,rep,name=items,proto3" json:"items,omitempty"`
+	// Opaque monotonically increasing revision for optimistic schedule edits.
+	Revision int64 `protobuf:"varint,6,opt,name=revision,proto3" json:"revision,omitempty"`
+	// True when the open batch is owned by a legacy independent cron row. Such
+	// a row must be applied or discarded before the window can be changed.
+	LegacyCron    bool `protobuf:"varint,7,opt,name=legacy_cron,json=legacyCron,proto3" json:"legacy_cron,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -954,6 +982,20 @@ func (x *GetUpdateBatchResponse) GetItems() []*StagedUpdateItem {
 		return x.Items
 	}
 	return nil
+}
+
+func (x *GetUpdateBatchResponse) GetRevision() int64 {
+	if x != nil {
+		return x.Revision
+	}
+	return 0
+}
+
+func (x *GetUpdateBatchResponse) GetLegacyCron() bool {
+	if x != nil {
+		return x.LegacyCron
+	}
+	return false
 }
 
 // Drop one staged item, or the whole batch when item_id is empty.
@@ -1194,14 +1236,16 @@ const file_carbonpanel_v1_config_proto_rawDesc = "" +
 	"\x17GetServerConfigResponse\x12>\n" +
 	"\n" +
 	"categories\x18\x01 \x03(\v2\x1e.carbonpanel.v1.ConfigCategoryR\n" +
-	"categories\"\xde\x02\n" +
+	"categories\"\xc6\x03\n" +
 	"\x19UpdateServerConfigRequest\x12\x1b\n" +
 	"\tserver_id\x18\x01 \x01(\tR\bserverId\x12P\n" +
 	"\aupdates\x18\x02 \x03(\v26.carbonpanel.v1.UpdateServerConfigRequest.UpdatesEntryR\aupdates\x12\x14\n" +
 	"\x05stage\x18\x03 \x01(\bR\x05stage\x129\n" +
 	"\x06window\x18\x04 \x01(\x0e2!.carbonpanel.v1.ConfigApplyWindowR\x06window\x12\"\n" +
 	"\rapply_at_unix\x18\x05 \x01(\x03R\vapplyAtUnix\x12!\n" +
-	"\fidle_minutes\x18\x06 \x01(\x05R\vidleMinutes\x1a:\n" +
+	"\fidle_minutes\x18\x06 \x01(\x05R\vidleMinutes\x12.\n" +
+	"\x13update_batch_window\x18\a \x01(\bR\x11updateBatchWindow\x126\n" +
+	"\x17expected_batch_revision\x18\b \x01(\x03R\x15expectedBatchRevision\x1a:\n" +
 	"\fUpdatesEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"t\n" +
@@ -1235,13 +1279,16 @@ const file_carbonpanel_v1_config_proto_rawDesc = "" +
 	"\x06action\x18\x03 \x01(\tR\x06action\x12\x18\n" +
 	"\asummary\x18\x04 \x01(\tR\asummary\"4\n" +
 	"\x15GetUpdateBatchRequest\x12\x1b\n" +
-	"\tserver_id\x18\x01 \x01(\tR\bserverId\"\xe6\x01\n" +
+	"\tserver_id\x18\x01 \x01(\tR\bserverId\"\xa3\x02\n" +
 	"\x16GetUpdateBatchResponse\x12\x12\n" +
 	"\x04open\x18\x01 \x01(\bR\x04open\x129\n" +
 	"\x06window\x18\x02 \x01(\x0e2!.carbonpanel.v1.ConfigApplyWindowR\x06window\x12\"\n" +
 	"\rapply_at_unix\x18\x03 \x01(\x03R\vapplyAtUnix\x12!\n" +
 	"\fidle_minutes\x18\x04 \x01(\x05R\vidleMinutes\x126\n" +
-	"\x05items\x18\x05 \x03(\v2 .carbonpanel.v1.StagedUpdateItemR\x05items\"Q\n" +
+	"\x05items\x18\x05 \x03(\v2 .carbonpanel.v1.StagedUpdateItemR\x05items\x12\x1a\n" +
+	"\brevision\x18\x06 \x01(\x03R\brevision\x12\x1f\n" +
+	"\vlegacy_cron\x18\a \x01(\bR\n" +
+	"legacyCron\"Q\n" +
 	"\x19DiscardUpdateBatchRequest\x12\x1b\n" +
 	"\tserver_id\x18\x01 \x01(\tR\bserverId\x12\x17\n" +
 	"\aitem_id\x18\x02 \x01(\tR\x06itemId\"\x1c\n" +

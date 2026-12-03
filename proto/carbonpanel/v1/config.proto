@@ -86,6 +86,15 @@ message UpdateServerConfigRequest {
   int64 apply_at_unix = 5;
   // Required when window is IDLE.
   int32 idle_minutes = 6;
+  // update_batch_window changes the apply window of the server's one open
+  // batch without applying, discarding, or adding a config diff. updates must
+  // be empty. It refuses when no batch is open or a legacy cron row owns the
+  // batch.
+  bool update_batch_window = 7;
+  // Optional optimistic revision from GetUpdateBatchResponse. Zero skips the
+  // check. A stale revision is refused so a schedule edit cannot overwrite a
+  // concurrent change.
+  int64 expected_batch_revision = 8;
 }
 
 // Updated server settings
@@ -146,6 +155,11 @@ message GetUpdateBatchResponse {
   int64 apply_at_unix = 3;
   int32 idle_minutes = 4;
   repeated StagedUpdateItem items = 5;
+  // Opaque monotonically increasing revision for optimistic schedule edits.
+  int64 revision = 6;
+  // True when the open batch is owned by a legacy independent cron row. Such
+  // a row must be applied or discarded before the window can be changed.
+  bool legacy_cron = 7;
 }
 
 // Drop one staged item, or the whole batch when item_id is empty.

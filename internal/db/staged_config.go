@@ -104,6 +104,20 @@ func ServerConfigToMap(cfg *ServerConfig) (map[string]any, error) {
 	return out, nil
 }
 
+// batchConfigRows returns the non-cron config rows waiting in one batch in the
+// order they will apply, so a new edit can merge with the row that owns a key.
+func batchConfigRows(tx *gorm.DB, batchID string) ([]StagedConfigChange, error) {
+	var rows []StagedConfigChange
+	if err := tx.Where("batch_id = ? AND status = ? AND apply_mode <> ?",
+		batchID, StagedStatusStaged, StagedApplyScheduled).
+		Order("created_at asc").
+		Order("rowid asc").
+		Find(&rows).Error; err != nil {
+		return nil, fmt.Errorf("failed to read staged config batch: %w", err)
+	}
+	return rows, nil
+}
+
 func validateStagedConfigFields(config *ServerConfig, changes map[string]any) error {
 	allowed, err := ServerConfigToMap(config)
 	if err != nil {
@@ -243,25 +257,58 @@ func (s *Store) stageConfigChange(ctx context.Context, serverID string, changes 
 			return err
 		}
 
-		diff := DiffMaps(current, changes)
-		if len(diff) == 0 {
-			return fmt.Errorf("no differences vs current config")
-		}
-		payload, err := json.Marshal(diff)
+		// A second edit to the same batch must not add a duplicate row for a
+		// key the batch already carries: deleting the older row would leave the
+		// newer row expecting a value that never lands. Merge into the newest
+		// staged row that owns the key; keys the batch does not carry yet get
+		// one new row based on the live value.
+		rows, err := batchConfigRows(tx, batch.ID)
 		if err != nil {
 			return err
 		}
-		baseSnap := make(map[string]any, len(diff))
-		for key := range diff {
-			if value, ok := current[key]; ok {
-				baseSnap[key] = value
-			} else {
-				baseSnap[key] = nil
+		payloads := make([]map[string]any, len(rows))
+		latestByKey := map[string]int{}
+		for i := range rows {
+			if strings.TrimSpace(rows[i].Payload) == "" {
+				// A legacy placeholder row carries no diff; leave it out of the
+				// merge instead of failing every later stage in the batch.
+				payloads[i] = map[string]any{}
+				continue
+			}
+			var payload map[string]any
+			if err := json.Unmarshal([]byte(rows[i].Payload), &payload); err != nil {
+				return fmt.Errorf("staged payload is corrupt: %w", err)
+			}
+			payloads[i] = payload
+			for key := range payload {
+				latestByKey[key] = i
 			}
 		}
-		basePayload, err := json.Marshal(baseSnap)
-		if err != nil {
-			return err
+		rowUpdates := map[int]map[string]any{}
+		newDiff := map[string]any{}
+		for key, value := range changes {
+			if index, ok := latestByKey[key]; ok {
+				currentValue, present := payloads[index][key]
+				if !present || !reflect.DeepEqual(currentValue, value) {
+					if rowUpdates[index] == nil {
+						rowUpdates[index] = map[string]any{}
+					}
+					rowUpdates[index][key] = value
+				}
+				continue
+			}
+			if currentValue, ok := current[key]; ok && reflect.DeepEqual(currentValue, value) {
+				continue
+			}
+			newDiff[key] = value
+		}
+		if len(rowUpdates) == 0 && len(newDiff) == 0 {
+			if len(rows) == 0 {
+				return fmt.Errorf("no differences vs current config")
+			}
+			// Every requested value is already staged. This is an idempotent
+			// add, not an error, and it must not create a duplicate row.
+			staged = &rows[len(rows)-1]
 		}
 
 		content, err := hasBatchContent(tx, batch.ID)
@@ -313,10 +360,54 @@ func (s *Store) stageConfigChange(ctx context.Context, serverID string, changes 
 				}
 			}
 		}
-		staged.BatchID = batch.ID
-		staged.Payload = string(payload)
-		staged.BasePayload = string(basePayload)
-		return tx.Create(staged).Error
+		for index, update := range rowUpdates {
+			payloads[index] = MergeMaps(payloads[index], update)
+			payload, err := json.Marshal(payloads[index])
+			if err != nil {
+				return err
+			}
+			if err := tx.Model(&StagedConfigChange{}).
+				Where("id = ? AND status = ?", rows[index].ID, StagedStatusStaged).
+				Update("payload", string(payload)).Error; err != nil {
+				return err
+			}
+			rows[index].Payload = string(payload)
+			staged = &rows[index]
+		}
+		if len(newDiff) > 0 {
+			payload, err := json.Marshal(newDiff)
+			if err != nil {
+				return err
+			}
+			baseSnap := make(map[string]any, len(newDiff))
+			for key := range newDiff {
+				if value, ok := current[key]; ok {
+					baseSnap[key] = value
+				} else {
+					baseSnap[key] = nil
+				}
+			}
+			basePayload, err := json.Marshal(baseSnap)
+			if err != nil {
+				return err
+			}
+			staged = &StagedConfigChange{
+				ID:          uuid.New().String(),
+				ServerID:    serverID,
+				ApplyMode:   mode,
+				CronExpr:    cronExpr,
+				ApplyAt:     opts.ApplyAt,
+				IdleMinutes: opts.IdleMinutes,
+				Status:      StagedStatusStaged,
+				BatchID:     batch.ID,
+				Payload:     string(payload),
+				BasePayload: string(basePayload),
+			}
+			if err := tx.Create(staged).Error; err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, err
@@ -397,6 +488,7 @@ func (s *Store) ListBatchConfig(ctx context.Context, batchID string) ([]*StagedC
 	err := s.db.WithContext(ctx).
 		Where("batch_id = ? AND status = ?", batchID, StagedStatusStaged).
 		Order("created_at asc").
+		Order("rowid asc").
 		Find(&rows).Error
 	return rows, err
 }

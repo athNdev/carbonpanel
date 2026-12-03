@@ -214,6 +214,10 @@ func openUpdateBatch(tx *gorm.DB, serverID string) (*ServerUpdateBatch, error) {
 // ErrUpdateBatchConflict signals a batch cannot admit the requested stage.
 var ErrUpdateBatchConflict = errors.New("staged update batch conflict")
 
+// ErrNoOpenUpdateBatch reports a schedule edit when the server has no staged
+// batch left to retarget.
+var ErrNoOpenUpdateBatch = errors.New("no open update batch")
+
 // ensureOpenBatch starts with a write so admission reads and subsequent writes
 // share the same SQLite writer transaction, even when the batch already exists.
 func ensureOpenBatch(tx *gorm.DB, serverID string, window UpdateWindow) (*ServerUpdateBatch, error) {
@@ -261,6 +265,12 @@ func hasBatchConfig(tx *gorm.DB, batchID string) (bool, error) {
 	err := tx.Model(&StagedConfigChange{}).
 		Where("batch_id = ? AND status = ?", batchID, StagedStatusStaged).Count(&count).Error
 	return count > 0, err
+}
+
+// HasBatchCronConfig reports whether a legacy independently scheduled cron
+// row still owns the batch. The UI must not present it as a normal window.
+func (s *Store) HasBatchCronConfig(ctx context.Context, batchID string) (bool, error) {
+	return hasBatchCronConfig(s.db.WithContext(ctx), batchID)
 }
 
 func hasBatchCronConfig(tx *gorm.DB, batchID string) (bool, error) {
@@ -313,7 +323,11 @@ func (s *Store) SetBatchIdleSince(ctx context.Context, id string, since *time.Ti
 func setBatchWindow(tx *gorm.DB, batch *ServerUpdateBatch, window UpdateWindow, mode StagedApplyMode, applyAt *time.Time, idleMinutes int) error {
 	changed := !batchWindowMatches(batch, window, applyAt, idleMinutes)
 	if batch.Window != string(window) || changed {
-		updates := map[string]any{"window": string(window), "apply_at": applyAt, "idle_minutes": idleMinutes}
+		updates := map[string]any{
+			"window": string(window), "apply_at": applyAt, "idle_minutes": idleMinutes,
+			"revision":   gorm.Expr("revision + 1"),
+			"updated_at": time.Now(),
+		}
 		if changed {
 			updates["idle_since"] = nil
 		}
@@ -341,6 +355,48 @@ func setBatchWindow(tx *gorm.DB, batch *ServerUpdateBatch, window UpdateWindow, 
 	return tx.Model(&StagedConfigChange{}).Where("id IN ?", stale).Updates(map[string]any{
 		"apply_mode": string(mode), "apply_at": applyAt, "idle_minutes": idleMinutes,
 	}).Error
+}
+
+// UpdateOpenBatchWindow changes the one open batch's apply window without
+// applying, discarding, or adding a config diff. ExpectedRevision zero skips
+// the optimistic check; a non-zero stale revision is refused. A legacy cron
+// row owns its own trigger, so retargeting that batch is refused.
+func (s *Store) UpdateOpenBatchWindow(ctx context.Context, serverID string, window UpdateWindow, applyAt *time.Time, idleMinutes int, expectedRevision int64) (*ServerUpdateBatch, error) {
+	mode, err := modeForWindow(window, applyAt, idleMinutes)
+	if err != nil {
+		return nil, err
+	}
+	var out ServerUpdateBatch
+	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		batch, err := openUpdateBatch(tx, serverID)
+		if err != nil {
+			return err
+		}
+		if batch == nil {
+			return fmt.Errorf("%w: server %s", ErrNoOpenUpdateBatch, serverID)
+		}
+		if err := requireBatchAdmission(tx, serverID); err != nil {
+			return err
+		}
+		if expectedRevision != 0 && batch.Revision != expectedRevision {
+			return fmt.Errorf("%w: batch %s changed since it was reviewed", ErrUpdateBatchConflict, batch.ID)
+		}
+		cron, err := hasBatchCronConfig(tx, batch.ID)
+		if err != nil {
+			return err
+		}
+		if cron {
+			return fmt.Errorf("%w: batch %s has an independently scheduled legacy config row; apply or discard it before changing the window", ErrUpdateBatchConflict, batch.ID)
+		}
+		if err := setBatchWindow(tx, batch, window, mode, applyAt, idleMinutes); err != nil {
+			return err
+		}
+		return tx.Where("id = ?", batch.ID).First(&out).Error
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &out, nil
 }
 
 // CloseUpdateBatch finishes the open batch so another one can be recorded.
