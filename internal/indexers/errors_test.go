@@ -3,7 +3,6 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-
 package indexers
 
 import (
@@ -106,5 +105,28 @@ func TestNewDecodeError(t *testing.T) {
 	err := NewDecodeError("i", "https://x", cause)
 	if err.Kind != ErrDecode || !errors.Is(err, cause) {
 		t.Errorf("decode = %+v", err)
+	}
+}
+
+func TestProviderFailureSummaryIsRedacted(t *testing.T) {
+	err := &IndexerError{
+		Kind:       ErrAPI,
+		Indexer:    "curseforge",
+		StatusCode: 503,
+		URL:        "https://provider.invalid/search?query=needle-query",
+		Body:       "SECRET_PROVIDER_BODY",
+		Err:        errors.New("SECRET_CAUSE"),
+	}
+	got := ProviderFailureSummary("curseforge", err)
+	if got != "curseforge: API error, status 503" {
+		t.Fatalf("summary = %q", got)
+	}
+	for _, leak := range []string{"needle-query", "SECRET_PROVIDER_BODY", "SECRET_CAUSE", "provider.invalid"} {
+		if strings.Contains(got, leak) {
+			t.Fatalf("summary leaked %q: %q", leak, got)
+		}
+	}
+	if got := ProviderFailureSummary("", errors.New("SECRET_CAUSE")); got != "provider: request failed" {
+		t.Fatalf("plain summary = %q", got)
 	}
 }

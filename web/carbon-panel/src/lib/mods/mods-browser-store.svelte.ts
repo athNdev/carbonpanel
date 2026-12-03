@@ -101,7 +101,9 @@ export interface CatalogSearchRequest {
 
 /** Transport seam injected by the host component (rpcClient in production). */
 export interface ModsBrowserPorts {
-	search(request: CatalogSearchRequest): Promise<{ results: ModsCatalogResult[] }>;
+	search(
+		request: CatalogSearchRequest
+	): Promise<{ results: ModsCatalogResult[]; warnings?: string[] }>;
 	versions(request: {
 		serverId: string;
 		project: string;
@@ -138,6 +140,7 @@ export function createModsBrowserStore(ports: ModsBrowserPorts) {
 	let searching = $state(false);
 	let results = $state<ModsCatalogResult[]>([]);
 	let searchError = $state('');
+	let searchWarnings = $state<string[]>([]);
 
 	// Region: detail
 	let selectedResult = $state<ModsCatalogResult | null>(null);
@@ -174,6 +177,7 @@ export function createModsBrowserStore(ports: ModsBrowserPorts) {
 		const seq = searchSequence.next();
 		searching = true;
 		searchError = '';
+		searchWarnings = [];
 		results = [];
 		try {
 			const response = await ports.search({
@@ -186,6 +190,7 @@ export function createModsBrowserStore(ports: ModsBrowserPorts) {
 			});
 			if (!searchSequence.isCurrent(seq)) return;
 			results = response.results;
+			searchWarnings = response.warnings ?? [];
 		} catch (error) {
 			if (!searchSequence.isCurrent(seq)) return;
 			searchError =
@@ -262,6 +267,9 @@ export function createModsBrowserStore(ports: ModsBrowserPorts) {
 		get searchError() {
 			return searchError;
 		},
+		get searchWarnings() {
+			return searchWarnings;
+		},
 		get selectedResult() {
 			return selectedResult;
 		},
@@ -311,6 +319,7 @@ export function createModsBrowserStore(ports: ModsBrowserPorts) {
 			platform = 'modrinth';
 			results = [];
 			searchError = '';
+			searchWarnings = [];
 			searching = false;
 			selectedResult = null;
 			loadingVersions = false;

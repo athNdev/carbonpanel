@@ -24,3 +24,15 @@ test('keeps actionable validation messages and hides internal details', () => {
 		'fallback'
 	);
 });
+
+test('preserves the redacted provider-outage message but not generic internal text', () => {
+	const message =
+		'provider search unavailable: no mod provider responded (modrinth: network error)';
+	assert.equal(formatRpcError(new ConnectError(message, Code.Unavailable), 'fallback'), message);
+	assert.equal(formatRpcError(new ConnectError(message, Code.Internal), 'fallback'), message);
+	assert.equal(
+		formatRpcError(new ConnectError('provider failed: SECRET', Code.Internal), 'fallback'),
+		'fallback',
+		'only the server-owned marker keeps its message'
+	);
+});
