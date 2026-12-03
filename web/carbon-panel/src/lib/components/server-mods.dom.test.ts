@@ -28,10 +28,11 @@ mock.module('$app/state', () => ({
 }));
 
 const errorToasts: string[] = [];
+const successToasts: string[] = [];
 mock.module('svelte-sonner', () => ({
 	toast: {
 		error: (message: unknown) => errorToasts.push(String(message)),
-		success: () => {},
+		success: (message: unknown) => successToasts.push(String(message)),
 		info: () => {}
 	}
 }));
@@ -66,6 +67,7 @@ const { rpcClient } = await import('$lib/api/rpc-client');
 const originalModClient = rpcClient.mod;
 afterEach(() => {
 	errorToasts.length = 0;
+	successToasts.length = 0;
 	(rpcClient as unknown as { mod: typeof originalModClient }).mod = originalModClient;
 	uploadFileImpl = async (file) => ({ sessionId: `session-${file.name}` });
 });
@@ -98,12 +100,37 @@ function deferred<T>(): Deferred<T> {
 	return { promise, resolve, reject };
 }
 
-/** Drive the hidden file input the way the Upload button does. */
+/**
+ * Drive the hidden file input the way the Upload button does. `files` is a live
+ * view of `value`, as in a browser: clearing the input also empties the
+ * FileList a stale batch still holds a reference to (OSS-807).
+ */
 function selectFiles(target: HTMLElement, names: string[]): void {
 	const input = target.querySelector<HTMLInputElement>('input[type="file"]');
 	assert.ok(input, 'the upload control renders a file input');
 	const files = names.map((name) => new File(['jar'], name, { type: 'application/java-archive' }));
-	Object.defineProperty(input, 'files', { value: files, configurable: true });
+	let value = '';
+	// A browser keeps one FileList per selection and empties that same object
+	// when the input is cleared, so a handler that captured it sees length 0.
+	const liveFiles = {
+		...files,
+		get length() {
+			return value === '' ? 0 : files.length;
+		},
+		item: (index: number) => (value === '' ? null : (files[index] ?? null))
+	};
+	Object.defineProperty(input, 'files', {
+		configurable: true,
+		get: () => liveFiles as unknown as FileList
+	});
+	Object.defineProperty(input, 'value', {
+		configurable: true,
+		get: () => value,
+		set: (next: string) => {
+			value = next;
+		}
+	});
+	value = `C:\\fakepath\\${names[0]}`;
 	input.dispatchEvent(new Event('change', { bubbles: true }));
 }
 
@@ -290,6 +317,14 @@ test('finishing an older upload batch leaves the newer batch intact (idx 34)', a
 			imports,
 			['b1.jar', 'b2.jar'],
 			'the stale batch imports nothing and the newer batch imports every file'
+		);
+		// A's finally cleared the file input after B had selected its files.
+		// The winning batch must still report its own snapshot, not the now
+		// empty live FileList, and the stale batch must stay silent (OSS-807).
+		assert.deepEqual(
+			successToasts,
+			['Staged 2 mod(s) for the next apply window'],
+			'only the winning batch toasts, with the count it actually staged'
 		);
 	} finally {
 		ui.unmount();
