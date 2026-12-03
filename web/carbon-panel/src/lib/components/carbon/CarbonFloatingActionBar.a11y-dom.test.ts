@@ -7,7 +7,30 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { compileModule } from 'svelte/compiler';
 import { transformWithOxc } from 'vite';
+// @ts-expect-error -- Bun supplies this test-only module; the app tsconfig omits Bun types.
+import { mock } from 'bun:test';
 import '../../../../test/dom-setup.mjs';
+
+// The bar reads the shared scheduled-batch store, whose RPC client imports
+// auth/navigation modules. The route harness supplies the same stubs.
+mock.module('$app/navigation', () => ({
+	goto: () => Promise.resolve(),
+	invalidateAll: () => Promise.resolve(),
+	onNavigate: () => {},
+	beforeNavigate: () => {},
+	afterNavigate: () => {},
+	pushState: () => {},
+	replaceState: () => {},
+	preloadData: () => Promise.resolve()
+}));
+mock.module('$app/paths', () => ({
+	resolve: (path: string) => path,
+	asset: (path: string) => path
+}));
+mock.module('$app/env', () => ({ browser: true }));
+mock.module('$app/state', () => ({
+	page: { url: new URL('http://localhost/'), params: {}, data: {} }
+}));
 
 // The DOM harness above compiles .svelte files only. The bar also pulls in
 // svelte-sonner, whose toast state lives in a `.svelte.js` runes module the
@@ -56,6 +79,20 @@ const { createClassComponent } = await import('svelte/legacy');
 const { toast } = await import('svelte-sonner');
 const { default: CarbonFloatingActionBar } = await import('./CarbonFloatingActionBar.svelte');
 const { dirtySections } = await import('../../stores/dirty-sections.svelte');
+const { rpcClient } = await import('$lib/api/rpc-client');
+(rpcClient as unknown as { config: Record<string, unknown> }).config = {
+	getUpdateBatch: async () => ({
+		open: false,
+		batchId: '',
+		window: 0,
+		applyAtUnix: 0n,
+		idleMinutes: 0,
+		revision: 0n,
+		items: []
+	}),
+	updateServerConfig: async () => ({ categories: [] }),
+	discardUpdateBatch: async () => ({})
+};
 
 const flush = async (ms = 80) => {
 	await new Promise((resolve) => setTimeout(resolve, ms));
@@ -429,6 +466,59 @@ test('a refusal moves focus to the bar, and focus inside it is kept', async () =
 			findButton(barElement(), 'Server Settings'),
 			'focus inside the bar is not stolen'
 		);
+	} finally {
+		dirtySections.unregister('overview');
+		ui.unmount();
+	}
+});
+
+test('focusing the skip anchor never reflows and a following click still lands', async () => {
+	makeSection('overview', 'Server Settings');
+	const selected: string[] = [];
+	const ui = mountUi(CarbonFloatingActionBar, {
+		onSelectSection: (id: string) => selected.push(id)
+	});
+	try {
+		await flush(0);
+		const anchor = document.querySelector<HTMLElement>('[data-schedule-focus-anchor="bar"]');
+		const chip = findButton(barElement(), 'Server Settings');
+		assert.ok(anchor, 'the persistent focus anchor is mounted');
+		assert.ok(chip, 'the chip is mounted');
+
+		const idle = getComputedStyle(anchor);
+		const chipBox = chip.getBoundingClientRect().toJSON();
+		assert.equal(idle.position, 'fixed', 'the idle anchor is out of flow');
+		assert.equal(idle.pointerEvents, 'none', 'the idle anchor cannot intercept clicks');
+
+		anchor.focus();
+		await flush(20);
+		// Happy DOM caches the computed style from the idle read above; toggling a
+		// class forces the same recalc a browser performs on focus.
+		anchor.classList.toggle('focus-style-refresh');
+		anchor.classList.toggle('focus-style-refresh');
+		const focused = getComputedStyle(anchor);
+		assert.equal(document.activeElement, anchor, 'the anchor receives programmatic focus');
+		assert.equal(focused.position, 'fixed', 'focus keeps the anchor out of flow');
+		assert.equal(focused.display, idle.display, 'focus does not change the flow mode');
+		assert.equal(focused.pointerEvents, 'none', 'the focused anchor still cannot swallow a click');
+		assert.notEqual(focused.clipPath, 'inset(50%)', 'the focused anchor is not clipped');
+		assert.ok(parseFloat(focused.minHeight) > 1, 'the focused anchor has a visible box');
+		assert.equal(focused.outlineStyle, 'solid', 'the focused anchor is still visibly ringed');
+		assert.deepEqual(
+			chip.getBoundingClientRect().toJSON(),
+			chipBox,
+			'focusing the anchor leaves the surrounding control in place'
+		);
+
+		// A pointer sequence on the next control must reach it, not the anchor.
+		const pointer = (type: string) =>
+			typeof PointerEvent === 'function'
+				? new PointerEvent(type, { bubbles: true })
+				: new MouseEvent(type, { bubbles: true });
+		chip.dispatchEvent(pointer('pointerdown'));
+		chip.dispatchEvent(pointer('pointerup'));
+		chip.click();
+		assert.deepEqual(selected, ['overview'], 'the following click lands on the chip');
 	} finally {
 		dirtySections.unregister('overview');
 		ui.unmount();

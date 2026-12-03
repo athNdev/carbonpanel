@@ -533,6 +533,10 @@ async function seedPackagedRoutes(page, state, authMode) {
 				return reply({ versions: [{ id: '1.21.1', type: 'release' }], latest: '1.21.1' });
 			if (method === 'GetModLoaders') return reply({ modloaders: [] });
 		}
+		// The scheduled-changes bar needs a settled read with no open batch
+		// before it offers the schedule dialog.
+		if (method === 'GetUpdateBatch')
+			return reply({ open: false, batchId: '', revision: 0, items: [] });
 		if (method === 'ListFiles') {
 			state.fileListings = (state.fileListings ?? 0) + 1;
 			return reply({ files: [] });
@@ -2088,12 +2092,19 @@ async function runNarrowSettingsJourney(browser, base) {
 						assert.equal(new URL(page.url()).hash, '');
 						await tab.click();
 						await port.fill('25568');
-						await search.fill('');
-						await page.getByRole('button', { name: 'Unsaved (1)' }).click();
-						assert.equal(await page.locator('[data-field]').count(), 1);
+						const unsavedBar = page.getByRole('group', { name: 'Unsaved changes' });
+						await unsavedBar.waitFor();
+						const sectionChip = unsavedBar.getByRole('button', {
+							name: 'Server Configuration',
+							exact: true
+						});
+						await sectionChip.waitFor();
 						await assertHorizontallyVisible(port);
-						await page.getByRole('button', { name: 'Stage', exact: true }).click();
-						await page.getByText('Configuration staged', { exact: true }).waitFor();
+						await unsavedBar.getByRole('button', { name: 'Schedule changes' }).click();
+						const scheduleDialog = page.getByRole('dialog', { name: 'Schedule changes' });
+						await scheduleDialog.waitFor();
+						await scheduleDialog.getByRole('button', { name: 'Schedule changes' }).click();
+						await page.getByText('Changes scheduled', { exact: true }).waitFor();
 						assert.equal(state.configRequest.stage, true);
 						assert.equal(state.configRequest.serverId, 'srv-1');
 						assert.deepEqual(state.configRequest.updates, { port: '25568' });

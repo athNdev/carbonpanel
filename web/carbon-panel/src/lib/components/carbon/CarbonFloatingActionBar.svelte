@@ -14,29 +14,45 @@
 -->
 
 <script lang="ts">
+	import { onMount } from 'svelte';
+	import { get } from 'svelte/store';
 	import { fly } from 'svelte/transition';
 	import { cubicOut } from 'svelte/easing';
-	import { Loader2, Save, Undo2 } from '@lucide/svelte';
+	import { CalendarClock, Loader2, Save, Undo2 } from '@lucide/svelte';
 	import { toast } from 'svelte-sonner';
 	import { motionDuration } from '../../motion';
+	import { wasRpcErrorToasted } from '$lib/api/rpc-client';
 	import { dirtySectionEntries, dirtySectionShakeTick } from '../../stores/dirty-sections.svelte';
+	import {
+		loadScheduledBatch,
+		refreshScheduledBatch,
+		scheduledBatch
+	} from '../../stores/scheduled-batch';
+	import ScheduleChangesDialog from '../ScheduleChangesDialog.svelte';
+	import type { ScheduleWindowDraft } from '../../features/servers/schedule-window';
+	import { inlineRpcMessage } from '$lib/api/rpc-error';
 
 	interface Props {
 		/** Identity of the server whose sections are registered; save-all is bound to it. */
 		serverId?: string;
 		/** Deep-link a dirty section chip to its server-view tab. */
 		onSelectSection?: (id: string) => void;
+		/** Optional stable element; defaults to this bar's own anchor. */
+		restoreFocusTo?: HTMLElement | null;
 	}
 
-	let { serverId, onSelectSection }: Props = $props();
+	let { serverId, onSelectSection, restoreFocusTo = null }: Props = $props();
 
 	/** Two carbon-shake cycles at --motion-slow (300ms each). */
 	const shakeMs = 600;
 
 	let savingAll = $state(false);
+	let scheduleOpen = $state(false);
 	let shaking = $state(false);
 	let announcement = $state('');
 	let barHost = $state<HTMLDivElement | null>(null);
+	let focusAnchor = $state<HTMLElement | null>(null);
+	let focusTarget = $derived(restoreFocusTo ?? focusAnchor);
 
 	// Reading isDirty()/saving() inside a $derived tracks each section's own
 	// Svelte 5 state through the registered closure, so the bar follows edits
@@ -45,6 +61,25 @@
 	const dirtyCount = $derived(dirtyList.length);
 	/** A section whose save request is in flight must not be double-submitted or undone. */
 	const anySaving = $derived(dirtyList.some((entry) => entry.saving()));
+	const batch = $derived($scheduledBatch);
+	const batchLoaded = $derived(batch.serverId === serverId && batch.loaded);
+	const batchLoading = $derived(batch.serverId === serverId && batch.loading);
+	const batchError = $derived(batchLoaded && !!batch.error);
+	const pendingBatch = $derived(batch.serverId === serverId && batch.open);
+	const schedulable = $derived(
+		dirtyList.filter((entry) => entry.schedule && entry.scheduleReady?.() !== false)
+	);
+
+	onMount(() => {
+		if (serverId) void loadScheduledBatch(serverId);
+	});
+
+	let previousServerId = '';
+	$effect(() => {
+		if (!serverId || serverId === previousServerId) return;
+		previousServerId = serverId;
+		void loadScheduledBatch(serverId);
+	});
 
 	// Announce the bar appearing or changing so screen readers follow it.
 	$effect(() => {
@@ -185,7 +220,75 @@
 		toast.success(message);
 		announcement = message;
 	}
+
+	/**
+	 * Stage only the sections that registered a schedule closure. Other dirty
+	 * sections are deliberately left untouched, so their edits neither join the
+	 * batch nor get discarded. The dialog owns refusal messages.
+	 */
+	async function scheduleAll(window: ScheduleWindowDraft) {
+		// A retry clears the visible error before its replacement read settles.
+		// Treat that window as unknown state, not as a closed batch.
+		if (batchLoading || !batchLoaded) {
+			throw new Error('Wait for the scheduled changes to finish loading.');
+		}
+		if (batchError) {
+			throw new Error('Retry the scheduled changes read before scheduling.');
+		}
+		if (pendingBatch) throw new Error('A scheduled batch is already open. Review it in Overview.');
+		if (!serverId) throw new Error('Choose a server before scheduling changes.');
+		let attemptedStage = false;
+		try {
+			// The dialog is long-lived: another surface can open a batch while it
+			// is up. Re-read immediately before staging and refuse rather than
+			// joining a batch this operator never reviewed. The backend also
+			// refuses an empty reviewed batch id if one appears after this read.
+			await refreshScheduledBatch(serverId);
+			const reviewed = get(scheduledBatch);
+			if (reviewed.serverId !== serverId || !reviewed.loaded || reviewed.loading) {
+				throw new Error('Wait for the scheduled changes to finish loading.');
+			}
+			if (reviewed.error) {
+				throw new Error('Retry the scheduled changes read before scheduling.');
+			}
+			if (reviewed.open) {
+				throw new Error('A scheduled batch is already open. Review it in Overview.');
+			}
+			const entries = schedulable.filter((entry) => entry.isDirty() && !entry.saving());
+			if (entries.length === 0) throw new Error('No unsaved changes can be scheduled.');
+			for (const entry of entries) {
+				attemptedStage = true;
+				await entry.schedule!(window, reviewed.revision, reviewed.batchId, { silent: true });
+			}
+			if (serverId) await refreshScheduledBatch(serverId);
+			// Staging makes the sections clean, which removes the bar and the
+			// dialog trigger. Land focus on the persistent visible anchor instead.
+			// No preventScroll: the anchor must be brought on-screen.
+			focusTarget?.focus();
+			toast.success('Changes scheduled');
+			announcement = 'Changes scheduled. They wait for the chosen window.';
+		} catch (error) {
+			// The dialog owns the inline copy. A silent stage leaves the error
+			// untagged, so toast once here; an interceptor toast stays the only
+			// one. Local pre-stage refusals keep their inline-only contract.
+			const message = inlineRpcMessage(error, 'Could not schedule the changes');
+			if (attemptedStage && !wasRpcErrorToasted(error)) toast.error(message);
+			if (serverId) await refreshScheduledBatch(serverId).catch(() => {});
+			throw new Error(message, { cause: error });
+		}
+	}
 </script>
+
+<!-- The bar and its dialog disappear when staging cleans the last dirty section.
+     Keep a stable focus target outside that conditional so success, cancel and
+     delete cannot drop focus to the document body. The target is a skip-style
+     control: clipped while idle, but a real on-screen 2px ring when focused. -->
+<span
+	bind:this={focusAnchor}
+	tabindex="-1"
+	class="schedule-focus-anchor"
+	data-schedule-focus-anchor="bar">Unsaved changes</span
+>
 
 {#if dirtyCount > 0}
 	<div
@@ -226,24 +329,63 @@
 						</button>
 					{/each}
 				</div>
-				<div class="flex items-center gap-2 sm:ml-auto">
+				{#if batchError}
+					<div
+						role="alert"
+						class="flex min-w-0 flex-wrap items-center gap-2 border-l-2 border-destructive bg-card px-2.5 py-1.5 text-xs text-destructive-text"
+					>
+						<span class="min-w-0 [overflow-wrap:anywhere]"
+							>Could not read scheduled changes. {batch.error}</span
+						>
+						<button
+							type="button"
+							class="focus-ring min-h-8 border border-border bg-background px-2 font-sans text-xs text-foreground hover:bg-accent"
+							onclick={() => serverId && void loadScheduledBatch(serverId)}>Retry</button
+						>
+					</div>
+				{/if}
+				<div class="flex flex-wrap items-center gap-2 sm:ml-auto">
+					{#if batchLoaded && !batchLoading && !batchError && !pendingBatch && schedulable.length > 0}
+						<button
+							type="button"
+							class="focus-ring inline-flex min-h-10 cursor-pointer items-center gap-1.5 border border-border bg-card px-3 font-sans text-xs text-foreground transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-8"
+							disabled={savingAll || anySaving}
+							title="Stage these changes and choose when they apply"
+							onclick={() => (scheduleOpen = true)}
+						>
+							<CalendarClock class="h-3.5 w-3.5" aria-hidden="true" />
+							<span>Schedule changes</span>
+						</button>
+					{/if}
 					<button
 						type="button"
 						class="focus-ring inline-flex min-h-10 cursor-pointer items-center gap-1.5 border border-border bg-card px-3 font-sans text-xs text-foreground transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-8"
 						disabled={savingAll || anySaving}
 						title={anySaving
 							? 'Wait for the save in flight to finish before undoing'
-							: 'Revert to the saved values'}
+							: pendingBatch
+								? 'Discard the unsaved edits; the scheduled batch stays as it is'
+								: 'Revert to the saved values'}
 						onclick={undoAll}
 					>
 						<Undo2 class="h-3.5 w-3.5" aria-hidden="true" />
-						<span>{dirtyCount > 1 ? 'Undo all' : 'Undo'}</span>
+						<span
+							>{pendingBatch
+								? dirtyCount > 1
+									? 'Discard all'
+									: 'Discard'
+								: dirtyCount > 1
+									? 'Undo all'
+									: 'Undo'}</span
+						>
 					</button>
 					<button
 						type="button"
 						class="focus-ring inline-flex min-h-10 cursor-pointer items-center gap-1.5 bg-primary px-3 font-sans text-xs text-primary-foreground transition-colors hover:bg-[var(--button-primary-hover)] disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-8"
 						disabled={savingAll}
-						title="Save the unsaved changes"
+						title={pendingBatch
+							? 'Save and apply these edits now; the scheduled batch is not published'
+							: 'Save the unsaved changes'}
 						onclick={saveAll}
 					>
 						{#if savingAll}
@@ -251,10 +393,62 @@
 						{:else}
 							<Save class="h-3.5 w-3.5" aria-hidden="true" />
 						{/if}
-						<span>{dirtyCount > 1 ? 'Save all' : 'Save'}</span>
+						<span
+							>{pendingBatch
+								? dirtyCount > 1
+									? 'Apply all now'
+									: 'Apply now'
+								: dirtyCount > 1
+									? 'Save all'
+									: 'Save'}</span
+						>
 					</button>
 				</div>
 			</div>
 		</div>
 	</div>
+	<ScheduleChangesDialog
+		bind:open={scheduleOpen}
+		restoreFocusTo={focusTarget}
+		onsubmit={scheduleAll}
+	/>
 {/if}
+
+<style>
+	:global(.schedule-focus-anchor) {
+		position: fixed;
+		/* Clear the 48px fixed app header. The focus outline is 2px wide with a
+		   2px offset, so the box starts 8px below the header to keep the whole
+		   ring visible at both viewport widths. */
+		top: 3.5rem;
+		left: 0.5rem;
+		z-index: 60;
+		width: 1px;
+		height: 1px;
+		padding: 0;
+		margin: 0;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
+		border: 0;
+		pointer-events: none;
+	}
+	:global(.schedule-focus-anchor:focus),
+	:global(.schedule-focus-anchor:focus-visible) {
+		width: auto;
+		height: auto;
+		min-width: 1px;
+		min-height: 1.5rem;
+		padding: 0.125rem 0.375rem;
+		overflow: visible;
+		clip-path: none;
+		white-space: nowrap;
+		border: 1px solid var(--border);
+		background: var(--card);
+		color: var(--foreground);
+		font-size: 0.75rem;
+		outline: 2px solid;
+		outline-color: var(--ring, currentColor);
+		outline-offset: 2px;
+	}
+</style>

@@ -586,6 +586,132 @@ func TestStageConfigRetargetRollsBackOnInsertFailure(t *testing.T) {
 	require.Equal(t, rows, afterRows)
 }
 
+func TestStageServerConfigUpdateOverlappingKeysMergesInsteadOfDuplicating(t *testing.T) {
+	ctx := context.Background()
+	const serverID = "srv-overlap"
+	store := newStagedTestStore(t, serverID)
+	first, err := store.StageServerConfigUpdate(ctx, serverID, map[string]any{"motd": "first"}, UpdateWindowNextRestart, nil, 0)
+	require.NoError(t, err)
+	second, err := store.StageServerConfigUpdate(ctx, serverID, map[string]any{"motd": "second"}, UpdateWindowNextRestart, nil, 0)
+	require.NoError(t, err)
+	require.Equal(t, first.BatchID, second.BatchID)
+	require.Equal(t, first.ID, second.ID, "a repeated key updates the row that owns it")
+
+	rows, err := store.ListBatchConfig(ctx, first.BatchID)
+	require.NoError(t, err)
+	require.Len(t, rows, 1, "the batch holds one row for one key")
+	require.JSONEq(t, `{"motd":"second"}`, rows[0].Payload)
+	require.JSONEq(t, `{"motd":"original"}`, rows[0].BasePayload,
+		"the merged row still expects the untouched live value")
+
+	_, err = store.ApplyStagedConfigChange(ctx, rows[0].ID)
+	require.NoError(t, err)
+	live, err := store.GetServerConfig(ctx, serverID)
+	require.NoError(t, err)
+	require.NotNil(t, live.MOTD)
+	require.Equal(t, "second", *live.MOTD)
+}
+
+func TestStageServerConfigUpdateAlreadyStagedValueIsIdempotent(t *testing.T) {
+	ctx := context.Background()
+	const serverID = "srv-already-staged"
+	store := newStagedTestStore(t, serverID)
+	first, err := store.StageServerConfigUpdate(ctx, serverID, map[string]any{"motd": "staged"}, UpdateWindowNextRestart, nil, 0)
+	require.NoError(t, err)
+	// The form reloads the live value and the operator re-adds the value the
+	// batch already carries. That must not create a duplicate row or bounce.
+	repeated, err := store.StageServerConfigUpdate(ctx, serverID, map[string]any{"motd": "staged"}, UpdateWindowNextRestart, nil, 0)
+	require.NoError(t, err)
+	require.Equal(t, first.ID, repeated.ID)
+	rows, err := store.ListBatchConfig(ctx, first.BatchID)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+}
+
+func TestUpdateOpenBatchWindowRetargetsItemsAndChecksRevision(t *testing.T) {
+	ctx := context.Background()
+	const serverID = "srv-reschedule"
+	store := newStagedTestStore(t, serverID)
+	first, err := store.StageServerConfigUpdate(ctx, serverID, map[string]any{"motd": "later"}, UpdateWindowNextRestart, nil, 0)
+	require.NoError(t, err)
+	batch, err := store.OpenUpdateBatch(ctx, serverID)
+	require.NoError(t, err)
+	require.Zero(t, batch.Revision, "a legacy batch starts at revision zero")
+	when := time.Now().UTC().Add(2 * time.Hour).Truncate(time.Second)
+
+	updated, err := store.UpdateOpenBatchWindow(ctx, serverID, batch.ID, UpdateWindowAtTime, &when, 0, batch.Revision)
+	require.NoError(t, err)
+	require.Equal(t, string(UpdateWindowAtTime), updated.Window)
+	require.NotNil(t, updated.ApplyAt)
+	require.True(t, updated.ApplyAt.Equal(when))
+	require.EqualValues(t, 1, updated.Revision)
+	reviewedRevision := updated.Revision
+
+	rows, err := store.ListBatchConfig(ctx, first.BatchID)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.Equal(t, StagedApplyAtTime, rows[0].ApplyMode)
+	require.NotNil(t, rows[0].ApplyAt)
+	require.True(t, rows[0].ApplyAt.Equal(when))
+
+	second, err := store.UpdateOpenBatchWindow(ctx, serverID, batch.ID, UpdateWindowIdle, nil, 10, reviewedRevision)
+	require.NoError(t, err)
+	require.EqualValues(t, 2, second.Revision)
+
+	// A stale reviewer revision cannot overwrite the newer window.
+	_, err = store.UpdateOpenBatchWindow(ctx, serverID, batch.ID, UpdateWindowNextRestart, nil, 0, reviewedRevision)
+	require.ErrorIs(t, err, ErrUpdateBatchConflict)
+	current, err := store.OpenUpdateBatch(ctx, serverID)
+	require.NoError(t, err)
+	require.Equal(t, string(UpdateWindowIdle), current.Window, "the refused edit did not move the window")
+}
+
+func TestUpdateOpenBatchWindowEnforcesRevisionZeroForTwoEditors(t *testing.T) {
+	ctx := context.Background()
+	const serverID = "srv-reschedule-zero"
+	store := newStagedTestStore(t, serverID)
+	_, err := store.StageServerConfigUpdate(ctx, serverID, map[string]any{"motd": "later"}, UpdateWindowNextRestart, nil, 0)
+	require.NoError(t, err)
+	batch, err := store.OpenUpdateBatch(ctx, serverID)
+	require.NoError(t, err)
+	require.Zero(t, batch.Revision, "a legacy batch starts at revision zero")
+
+	// Both editors reviewed revision zero. The first edit must be allowed and
+	// the second, still carrying zero, must be refused rather than skipping the
+	// optimistic check.
+	first, err := store.UpdateOpenBatchWindow(ctx, serverID, batch.ID, UpdateWindowIdle, nil, 10, 0)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, first.Revision)
+
+	when := time.Now().UTC().Add(time.Hour).Truncate(time.Second)
+	_, err = store.UpdateOpenBatchWindow(ctx, serverID, batch.ID, UpdateWindowAtTime, &when, 0, 0)
+	require.ErrorIs(t, err, ErrUpdateBatchConflict)
+
+	current, err := store.OpenUpdateBatch(ctx, serverID)
+	require.NoError(t, err)
+	require.Equal(t, string(UpdateWindowIdle), current.Window, "the stale editor did not overwrite the window")
+	require.Equal(t, 10, current.IdleMinutes)
+	require.EqualValues(t, 1, current.Revision)
+}
+
+func TestUpdateOpenBatchWindowRefusesLegacyCronAndMissingBatch(t *testing.T) {
+	ctx := context.Background()
+	const serverID = "srv-reschedule-legacy"
+	store := newStagedTestStore(t, serverID)
+	_, err := store.StageConfigChange(ctx, serverID, map[string]any{"motd": "cron"}, StagedApplyScheduled, "0 3 * * *")
+	require.NoError(t, err)
+	batch, err := store.OpenUpdateBatch(ctx, serverID)
+	require.NoError(t, err)
+	when := time.Now().UTC().Add(time.Hour)
+	_, err = store.UpdateOpenBatchWindow(ctx, serverID, batch.ID, UpdateWindowAtTime, &when, 0, 0)
+	require.ErrorIs(t, err, ErrUpdateBatchConflict, "a legacy cron row owns its own trigger")
+	require.Equal(t, string(StagedApplyScheduled), batch.Window)
+
+	// Emptying the group leaves no open batch and the schedule edit is refused.
+	_, err = store.UpdateOpenBatchWindow(ctx, "srv-no-batch", "missing-batch", UpdateWindowNextRestart, nil, 0, 0)
+	require.ErrorIs(t, err, ErrNoOpenUpdateBatch)
+}
+
 func TestConcurrentCronAdmissionCannotJoinTimedModBatch(t *testing.T) {
 	ctx := context.Background()
 	const serverID = "srv-cron-race"
