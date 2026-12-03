@@ -23,39 +23,33 @@ sources:
 # Choice
 
 One inventory owns hydration, list errors, in-flight read deduplication and
-refresh subscriptions. Request sequences protect newer server observations;
-local mutations invalidate older reads, and removed IDs remain tombstoned until
-an account reset. Account generations also isolate pending action outcomes.
-Matching refresh subscriptions share a timer and release it on the last close.
-Login/logout clears inventory and invalidates pending reads before another
-account can populate it. RPC interception also captures the auth session
-revision: an older account's delayed authentication error cannot log out or
-toast in a newer session. Login, logout, permission hydration and validation
-completions verify their session before changing account state. Recovery
-advances the revision before resetting identity; superseded registration
-cannot automatically log in over a newer account. A settled list without
-hydration, or one that never settles past the ListServers deadline, shows the
-visible retry rather than permanent skeletons. ListServers uses silent call
-options because the inventory owns its failure surface (the page card,
-dashboard card and Retry); Unauthenticated still logs out before the
-interceptor considers silence, and PermissionDenied still records
-listAccessDenied. Views retain confirmation, copy and navigation.
+refresh subscriptions. Request sequences protect newer observations; local
+mutations invalidate older reads, and removed IDs stay tombstoned until an
+account reset; matching refresh subscriptions share and release one timer.
+Login/logout clears inventory and pending reads before another account can
+populate it. RPC interception captures the auth session revision, so a
+delayed error from an older account cannot log out or toast in a newer
+session; login, logout, permission hydration and validation verify the
+session before changing account state, and recovery advances the revision
+before resetting identity. A settled list without hydration, or one that
+never settles past the ListServers deadline, shows the visible retry rather
+than permanent skeletons. ListServers is silent because the inventory owns
+its failure surface; Unauthenticated still logs out and PermissionDenied still
+records listAccessDenied. Views keep confirmation, copy and navigation.
 
-ListServers and GetServer currently both apply cached metrics and use the same
-complete Server conversion. A newer complete response is authoritative even
-when its fields are zero, false or empty: preserving truthy values would revive
-stale join/player evidence. Older list/detail completions cannot replace newer
-observations. A complete list also establishes absence, fencing older detail
-requests even for IDs not already cached. A later fresh read can discover a
-server again; explicit deletion tombstones last until account reset. A future sparse response requires an explicit field contract.
+ListServers and GetServer share cached metrics and one complete Server
+conversion. A newer complete response is authoritative even when fields are
+zero, false or empty; truthy merges would revive stale evidence. Older
+completions cannot replace newer observations, a complete list establishes
+absence and fences older detail reads, and deletion tombstones last until an
+account reset. A future sparse response needs an explicit field contract.
 
-Shared actions construct generated RPC payloads and own in-flight idempotency.
-Delete, keep-data and detach retain different flags; export only creates a
-world download and never deletes inventory. Recreate has no backend request ID
-field, so the frontend deduplicates its in-flight call. Notifications and the
-actual download stay in the view. ERROR is red and UNHEALTHY is yellow in the
-shared presentation policy.
-The detail page separates runtime status from player freshness. Only a playable reading confirms the player count, including zero. The runtime card animates its background once per status change and stays static under either reduced-motion preference.
+Shared actions construct RPC payloads and own in-flight idempotency; delete,
+keep-data and detach keep different flags, and export only creates a world
+download. Recreate deduplicates because the backend has no request id. ERROR
+is red and UNHEALTHY yellow. Detail separates runtime status from player
+freshness: only a playable reading confirms the count, including zero; the
+runtime card animates once per status change and stays static under reduced motion.
 
 # Verification
 
