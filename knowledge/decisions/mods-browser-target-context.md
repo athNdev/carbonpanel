@@ -7,6 +7,7 @@ owners: [oss-runtime]
 code_refs:
   - web/carbon-panel/src/lib/mods/mods-browser-store.svelte.ts
   - web/carbon-panel/src/lib/components/mod-browser-dialog.svelte
+  - web/carbon-panel/src/lib/components/mod-browser-dialog.dom.test.ts
   - web/carbon-panel/src/lib/mods/mods-browser-store.test.ts
   - internal/rpc/handlers/mod_search.go
   - scripts/review/wizard-datapack-upload-check.mjs
@@ -32,6 +33,11 @@ sources:
   pins the wizard request to `side: 'server'` for a non-plugin loader.
 - An explicit manual search always overrides the target default, including
   removing a filter.
+- The browser heading uses the same `contentDirectoryFor(gameLoader)` result as
+  the install destination: plugin targets use plugin wording
+  ("Browse compatible plugins" / "Browse & Install Online Plugins") and install
+  to `plugins/`; mod targets keep "Mods" wording and `mods/`; a selected
+  project keeps its own title.
 - The shared store owns this context; hosts pass it through `setTarget` rather
   than duplicating wizard-specific search code.
 
