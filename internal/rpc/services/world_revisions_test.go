@@ -3,6 +3,7 @@ package services
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -434,5 +435,86 @@ func TestCreateWorldFromConfigRecordsTimestampsAndProvenance(t *testing.T) {
 	}
 	if prov.License != "Panel-generated world owned by the operator" {
 		t.Fatalf("provenance license = %q", prov.License)
+	}
+}
+
+// TestCreateWorldFromConfigSameSHALoserKeepsWinnerArchive models the concurrent
+// create race without a scheduler: the stored revision keeps the winner's
+// content-addressed archive path but has a synthetic, non-content-addressed id,
+// so the deterministic pre-check misses and the next identical create reaches
+// PutWorldRevision with the same SHA. The failed insert must re-query by hash,
+// keep the shared archive, and return the existing entry instead of deleting
+// bytes the winner's immutable revision still references.
+func TestCreateWorldFromConfigSameSHALoserKeepsWinnerArchive(t *testing.T) {
+	ctx := context.Background()
+	store := newWorldRPCStore(t)
+	libraryRoot := t.TempDir()
+	svc := newWorldRPCService(t, store, libraryRoot, &worldTestLifecycle{})
+	req := func(requestID string) *v1.CreateWorldFromConfigRequest {
+		return &v1.CreateWorldFromConfigRequest{
+			Name: "Racing world", Edition: "java", McVersion: "1.21.1",
+			ModLoader: v1.ModLoader_MOD_LOADER_VANILLA, DataVersion: "3955",
+			Values: map[string]string{"level-name": "world"}, RequestId: requestID,
+		}
+	}
+
+	first, err := svc.CreateWorldFromConfig(ctx, connect.NewRequest(req("create-race-winner")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	winnerEntryID := first.Msg.GetEntry().GetId()
+	winnerRevisionID := first.Msg.GetRevision().GetId()
+	if winnerEntryID == "" || winnerRevisionID == "" {
+		t.Fatalf("winner creation incomplete: %+v", first.Msg)
+	}
+
+	// Synthetic same-SHA conflict: same bytes and same storage path, different
+	// revision id so the deterministic revision-id pre-check cannot see it.
+	syntheticID := "rev_synthetic_same_sha_winner"
+	if syntheticID == winnerRevisionID {
+		t.Fatal("synthetic revision id collides with the content-addressed id")
+	}
+	updated := store.DB().Model(&storage.WorldRevision{}).Where("id = ?", winnerRevisionID).Update("id", syntheticID)
+	if updated.Error != nil || updated.RowsAffected != 1 {
+		t.Fatalf("synthetic revision update = %v rows=%d", updated.Error, updated.RowsAffected)
+	}
+	updated = store.DB().Model(&storage.WorldEntry{}).Where("id = ?", winnerEntryID).Update("current_revision_id", syntheticID)
+	if updated.Error != nil || updated.RowsAffected != 1 {
+		t.Fatalf("synthetic entry update = %v rows=%d", updated.Error, updated.RowsAffected)
+	}
+
+	winner, err := store.GetWorldRevision(ctx, syntheticID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	archivePath := winner.StoragePath
+	winnerSHA := sha256Hex(readFileBytes(t, archivePath))
+
+	// Two retries prove the loser never removes the archive and always returns
+	// a usable entry tied to the existing revision.
+	for attempt := 1; attempt <= 2; attempt++ {
+		res, err := svc.CreateWorldFromConfig(ctx, connect.NewRequest(req(fmt.Sprintf("create-race-loser-%d", attempt))))
+		if err != nil {
+			t.Fatalf("attempt %d: %v", attempt, err)
+		}
+		if got := res.Msg.GetEntry().GetId(); got != winnerEntryID {
+			t.Fatalf("attempt %d entry = %q, want winner %q", attempt, got, winnerEntryID)
+		}
+		if got := res.Msg.GetRevision().GetId(); got != syntheticID {
+			t.Fatalf("attempt %d revision = %q, want existing %q", attempt, got, syntheticID)
+		}
+		if _, err := store.GetWorldEntry(ctx, winnerEntryID); err != nil {
+			t.Fatalf("attempt %d returned an unusable entry: %v", attempt, err)
+		}
+		if got := sha256Hex(readFileBytes(t, archivePath)); got != winnerSHA {
+			t.Fatalf("attempt %d archive = %s, want existing %s", attempt, got, winnerSHA)
+		}
+	}
+
+	var entries, revisions int64
+	store.DB().Model(&storage.WorldEntry{}).Count(&entries)
+	store.DB().Model(&storage.WorldRevision{}).Count(&revisions)
+	if entries != 1 || revisions != 1 {
+		t.Fatalf("race left entries=%d revisions=%d, want 1 and 1", entries, revisions)
 	}
 }

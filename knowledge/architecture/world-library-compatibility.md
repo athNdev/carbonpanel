@@ -11,10 +11,12 @@ sources:
 ---
 # Compatibility targets
 
-- Preview and bind derive the target data version from the target server's
-  Minecraft version. The revision's own `DataVersion` describes the source
-  world and is never used as a target override, so a downgrade is reported and
-  blocked instead of hidden.
+- Compatibility preview derives the target data version from an explicit
+  `target_mc_version` when the caller supplies one; otherwise a server-scoped
+  request uses the target server's Minecraft version. Bind always uses the
+  target server's version. The revision's own `DataVersion` describes the
+  source world and is never used as a target override, so a downgrade is
+  reported and blocked instead of hidden.
 - Server-scoped preview and bind inspect the configured level family, including
   split dimension siblings and in-family `DIM-1`/`DIM1` data. A version-only
   multi-family preview without a configured level stays unknown rather than

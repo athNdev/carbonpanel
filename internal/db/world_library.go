@@ -182,6 +182,18 @@ func (s *Store) GetWorldRevision(ctx context.Context, id string) (*WorldRevision
 	return &revision, nil
 }
 
+// GetWorldRevisionBySHA256 returns the immutable revision that owns a content
+// hash. Content is content-addressed, so a concurrent identical create may
+// have won the insert under a different revision id; a failed insert must look
+// the winner up by hash before treating the archive as unreferenced.
+func (s *Store) GetWorldRevisionBySHA256(ctx context.Context, sha256Hex string) (*WorldRevision, error) {
+	var revision WorldRevision
+	if err := s.db.WithContext(ctx).Where("sha256 = ?", sha256Hex).First(&revision).Error; err != nil {
+		return nil, err
+	}
+	return &revision, nil
+}
+
 // ListWorldRevisions returns every revision of one library entry.
 func (s *Store) ListWorldRevisions(ctx context.Context, entryID string) ([]WorldRevision, error) {
 	var revisions []WorldRevision
