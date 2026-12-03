@@ -12,6 +12,7 @@
 import { GlobalRegistrator } from '@happy-dom/global-registrator';
 import { compile, compileModule } from 'svelte/compiler';
 import { readFileSync } from 'node:fs';
+import { transformWithOxc } from 'vite';
 
 if (!GlobalRegistrator.isRegistered) {
 	GlobalRegistrator.register();
@@ -107,11 +108,31 @@ Bun.plugin({
 			});
 			return { contents: js.code, loader: 'js' };
 		});
-		// Runes modules (.svelte.js) carry reactive state for stores the DOM tests
-		// mount; they need Svelte's module transform, not the component transform.
+		// Runes modules (.svelte.js/.svelte.ts) carry reactive state for stores the
+		// DOM tests mount; they need Svelte's module transform, not the component
+		// transform. Registered in the shared harness so any DOM test file can
+		// mount a component that owns a runes store, whichever file Bun loads
+		// first. The TypeScript variant is stripped with the same oxc transform
+		// Vite uses before Svelte compiles the runes.
 		build.onLoad({ filter: /\.svelte\.js$/ }, async (args) => {
 			const source = readFileSync(args.path, 'utf8');
 			const { js } = compileModule(source, {
+				filename: args.path,
+				generate: 'client',
+				dev: true
+			});
+			return { contents: js.code, loader: 'js' };
+		});
+		build.onLoad({ filter: /\.svelte\.ts$/ }, async (args) => {
+			const source = readFileSync(args.path, 'utf8');
+			const stripped = (
+				await transformWithOxc(source, args.path, {
+					lang: 'ts',
+					target: 'esnext',
+					typescript: { onlyRemoveTypeImports: true }
+				})
+			).code;
+			const { js } = compileModule(stripped, {
 				filename: args.path,
 				generate: 'client',
 				dev: true

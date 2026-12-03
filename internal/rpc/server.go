@@ -231,7 +231,10 @@ func NewServer(
 		wsHub:            wsHub,
 		startedAt:        time.Now(),
 	}
-	s.modBrowseManager = handlers.NewModOnlineManager(s.store, s.log, s.authManager, s.enforcer, handlers.ModOnlineOptions{StorageResolver: s.storageResolver})
+	s.modBrowseManager = handlers.NewModOnlineManager(s.store, s.log, s.authManager, s.enforcer, handlers.ModOnlineOptions{
+		StorageResolver:        s.storageResolver,
+		ProviderEgressProxyURL: cfg.ProviderEgressProxyURL,
+	})
 	s.stagedConfigOps = handlers.NewStagedConfigOperations(s.store)
 	packwizDir := filepath.Join(cfg.Storage.DataDir, "packwiz")
 	s.packwizOps = handlers.NewPackwizOperations(packwiz.NewManager(packwizDir, log))

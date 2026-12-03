@@ -154,6 +154,21 @@ upload:
 security:
   allow_private_archive_egress: false
 
+# Explicit opt-in HTTP(S) proxy for the ModOnlineManager provider clients:
+# Modrinth/Hangar/CurseForge browse and plugin/mod downloads. Leave empty to
+# keep the historical direct provider client, which still honours
+# HTTP_PROXY/HTTPS_PROXY exactly as it did before this key existed. When set,
+# those clients use only this endpoint and do not consult the environment proxy
+# variables. The URL may contain proxy credentials and is never logged. Only
+# this endpoint is exempt from the dial guard; every destination still passes
+# the provider egress policy. The proxy resolves each destination again, so use
+# a proxy and resolver that return stable addresses for the same hostname.
+# Other provider-adjacent clients (Fabric optimization lookup, packwiz,
+# loader metadata, datapack downloads) are not routed by this key yet; see
+# ADR 0043.
+# Environment: CARBONPANEL_PROVIDER_EGRESS_PROXY_URL
+provider_egress_proxy_url: ""
+
 # Module configuration
 module:
   enabled: true
