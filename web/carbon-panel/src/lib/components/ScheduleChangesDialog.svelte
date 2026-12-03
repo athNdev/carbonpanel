@@ -368,11 +368,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 				This batch was recorded with an independent legacy cron trigger. Review or delete it before
 				changing the window or adding unsaved changes.
 			</div>
-		{:else if reviewEmpty}
-			<div class="schedule-empty-actions">
-				<CarbonButton kind="secondary" size="lg" class="flex-1" onclick={close}>Close</CarbonButton>
-			</div>
-		{:else}
+		{:else if !reviewEmpty}
 			<form
 				onsubmit={(event) => {
 					event.preventDefault();
@@ -622,9 +618,6 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		font-size: 0.8125rem;
 		line-height: 1.55;
 		color: var(--muted-foreground);
-	}
-	.schedule-empty-actions {
-		display: flex;
 	}
 	form {
 		display: grid;
