@@ -109,7 +109,16 @@ func crashDiscardWholeBatch(t *testing.T, svc *ConfigService, serverID string) {
 			t.Fatal("discard completed without reaching the injected crash")
 		}
 	}()
-	_, _ = svc.DiscardUpdateBatch(context.Background(), connect.NewRequest(&v1.DiscardUpdateBatchRequest{ServerId: serverID}))
+	ctx := context.Background()
+	batch, err := svc.store.OpenUpdateBatch(ctx, serverID)
+	if err != nil || batch == nil {
+		t.Fatalf("read open batch: %v", err)
+	}
+	_, _ = svc.DiscardUpdateBatch(ctx, connect.NewRequest(&v1.DiscardUpdateBatchRequest{
+		ServerId:              serverID,
+		ExpectedBatchId:       batch.ID,
+		ExpectedBatchRevision: batch.Revision,
+	}))
 }
 
 func requireDiscardRowsDiscarded(t *testing.T, ctx context.Context, store *storage.Store, ids ...string) {

@@ -104,6 +104,20 @@ func ServerConfigToMap(cfg *ServerConfig) (map[string]any, error) {
 	return out, nil
 }
 
+// batchConfigRows returns the non-cron config rows waiting in one batch in the
+// order they will apply, so a new edit can merge with the row that owns a key.
+func batchConfigRows(tx *gorm.DB, batchID string) ([]StagedConfigChange, error) {
+	var rows []StagedConfigChange
+	if err := tx.Where("batch_id = ? AND status = ? AND apply_mode <> ?",
+		batchID, StagedStatusStaged, StagedApplyScheduled).
+		Order("created_at asc").
+		Order("rowid asc").
+		Find(&rows).Error; err != nil {
+		return nil, fmt.Errorf("failed to read staged config batch: %w", err)
+	}
+	return rows, nil
+}
+
 func validateStagedConfigFields(config *ServerConfig, changes map[string]any) error {
 	allowed, err := ServerConfigToMap(config)
 	if err != nil {
@@ -132,18 +146,62 @@ func (s *Store) StageConfigChange(ctx context.Context, serverID string, changes 
 // StageServerConfigUpdate records a config diff on the server's one open batch
 // and sets that batch's apply window. Other staged rows in the batch adopt
 // the same window. The live config and the container are left unchanged.
+//
+// This is the unfenced test seam: it retargets an existing batch without a
+// reviewed revision. Production callers must use
+// StageServerConfigUpdateExpectingRevision; TestUnfencedStageServerConfigUpdate
+// RemainsTestOnly fails if a non-test file calls this method.
 func (s *Store) StageServerConfigUpdate(ctx context.Context, serverID string, changes map[string]any, window UpdateWindow, applyAt *time.Time, idleMinutes int) (*StagedConfigChange, error) {
+	return s.stageServerConfigUpdate(ctx, serverID, changes, window, applyAt, idleMinutes, nil, nil)
+}
+
+// StageServerConfigUpdateExpectingRevision adds a config diff to the server's
+// one open batch only when that batch is still the one the caller reviewed.
+// The batch id and revision are checked together: a replacement batch whose
+// revision also happens to be zero is refused instead of being retargeted. An
+// empty expected batch id means the caller reviewed no open batch, so a batch
+// that appeared before the stage is refused too.
+func (s *Store) StageServerConfigUpdateExpectingRevision(ctx context.Context, serverID string, changes map[string]any, window UpdateWindow, applyAt *time.Time, idleMinutes int, expectedBatchID string, expectedRevision int64) (*StagedConfigChange, error) {
+	return s.stageServerConfigUpdate(ctx, serverID, changes, window, applyAt, idleMinutes, &expectedBatchID, &expectedRevision)
+}
+
+func (s *Store) stageServerConfigUpdate(ctx context.Context, serverID string, changes map[string]any, window UpdateWindow, applyAt *time.Time, idleMinutes int, expectedBatchID *string, expectedRevision *int64) (*StagedConfigChange, error) {
 	mode, err := modeForWindow(window, applyAt, idleMinutes)
 	if err != nil {
 		return nil, err
 	}
 	return s.stageConfigChange(ctx, serverID, changes, stageConfigOptions{
-		Mode:           mode,
-		ApplyAt:        applyAt,
-		IdleMinutes:    idleMinutes,
-		Window:         window,
-		SetBatchWindow: true,
+		Mode:             mode,
+		ApplyAt:          applyAt,
+		IdleMinutes:      idleMinutes,
+		Window:           window,
+		SetBatchWindow:   true,
+		JoinOnly:         expectedRevision != nil,
+		ExpectedBatchID:  expectedBatchID,
+		ExpectedRevision: expectedRevision,
 	})
+}
+
+// checkReviewedBatch compares the open batch with the identity the caller
+// reviewed. It runs after ensureOpenBatch's write, in the same transaction, so
+// a replacement or retarget cannot slip between the check and the stage.
+func checkReviewedBatch(batch *ServerUpdateBatch, created bool, expectedBatchID string, expectedRevision *int64) error {
+	if expectedBatchID == "" {
+		if !created {
+			return fmt.Errorf("%w: an open batch appeared since it was reviewed", ErrUpdateBatchConflict)
+		}
+		if expectedRevision != nil && *expectedRevision != 0 {
+			return fmt.Errorf("%w: no open batch was reviewed", ErrUpdateBatchConflict)
+		}
+		return nil
+	}
+	if created || batch.ID != expectedBatchID {
+		return fmt.Errorf("%w: batch %s is not the reviewed batch %s", ErrUpdateBatchConflict, batch.ID, expectedBatchID)
+	}
+	if expectedRevision != nil && batch.Revision != *expectedRevision {
+		return fmt.Errorf("%w: batch %s changed since it was reviewed", ErrUpdateBatchConflict, batch.ID)
+	}
+	return nil
 }
 
 type stageConfigOptions struct {
@@ -153,6 +211,14 @@ type stageConfigOptions struct {
 	IdleMinutes    int
 	Window         UpdateWindow
 	SetBatchWindow bool
+	// JoinOnly refuses a window mismatch instead of retargeting an existing
+	// batch. It is used when a caller is adding to a batch it reviewed.
+	JoinOnly bool
+	// ExpectedBatchID is the reviewed batch identity. nil skips the fence; an
+	// empty value expects no open batch.
+	ExpectedBatchID *string
+	// ExpectedRevision is the reviewed batch revision; nil skips the check.
+	ExpectedRevision *int64
 }
 
 func modeForWindow(window UpdateWindow, applyAt *time.Time, idleMinutes int) (StagedApplyMode, error) {
@@ -220,9 +286,16 @@ func (s *Store) stageConfigChange(ctx context.Context, serverID string, changes 
 		Status:      StagedStatusStaged,
 	}
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		batch, err := ensureOpenBatch(tx, serverID, window)
+		batch, created, err := ensureOpenBatch(tx, serverID, window)
 		if err != nil {
 			return err
+		}
+		if opts.ExpectedBatchID != nil {
+			if err := checkReviewedBatch(batch, created, *opts.ExpectedBatchID, opts.ExpectedRevision); err != nil {
+				return err
+			}
+		} else if opts.ExpectedRevision != nil && batch.Revision != *opts.ExpectedRevision {
+			return fmt.Errorf("%w: batch %s changed since it was reviewed", ErrUpdateBatchConflict, batch.ID)
 		}
 		if err := requireBatchAdmission(tx, serverID); err != nil {
 			return err
@@ -243,25 +316,58 @@ func (s *Store) stageConfigChange(ctx context.Context, serverID string, changes 
 			return err
 		}
 
-		diff := DiffMaps(current, changes)
-		if len(diff) == 0 {
-			return fmt.Errorf("no differences vs current config")
-		}
-		payload, err := json.Marshal(diff)
+		// A second edit to the same batch must not add a duplicate row for a
+		// key the batch already carries: deleting the older row would leave the
+		// newer row expecting a value that never lands. Merge into the newest
+		// staged row that owns the key; keys the batch does not carry yet get
+		// one new row based on the live value.
+		rows, err := batchConfigRows(tx, batch.ID)
 		if err != nil {
 			return err
 		}
-		baseSnap := make(map[string]any, len(diff))
-		for key := range diff {
-			if value, ok := current[key]; ok {
-				baseSnap[key] = value
-			} else {
-				baseSnap[key] = nil
+		payloads := make([]map[string]any, len(rows))
+		latestByKey := map[string]int{}
+		for i := range rows {
+			if strings.TrimSpace(rows[i].Payload) == "" {
+				// A legacy placeholder row carries no diff; leave it out of the
+				// merge instead of failing every later stage in the batch.
+				payloads[i] = map[string]any{}
+				continue
+			}
+			var payload map[string]any
+			if err := json.Unmarshal([]byte(rows[i].Payload), &payload); err != nil {
+				return fmt.Errorf("staged payload is corrupt: %w", err)
+			}
+			payloads[i] = payload
+			for key := range payload {
+				latestByKey[key] = i
 			}
 		}
-		basePayload, err := json.Marshal(baseSnap)
-		if err != nil {
-			return err
+		rowUpdates := map[int]map[string]any{}
+		newDiff := map[string]any{}
+		for key, value := range changes {
+			if index, ok := latestByKey[key]; ok {
+				currentValue, present := payloads[index][key]
+				if !present || !reflect.DeepEqual(currentValue, value) {
+					if rowUpdates[index] == nil {
+						rowUpdates[index] = map[string]any{}
+					}
+					rowUpdates[index][key] = value
+				}
+				continue
+			}
+			if currentValue, ok := current[key]; ok && reflect.DeepEqual(currentValue, value) {
+				continue
+			}
+			newDiff[key] = value
+		}
+		if len(rowUpdates) == 0 && len(newDiff) == 0 {
+			if len(rows) == 0 {
+				return fmt.Errorf("no differences vs current config")
+			}
+			// Every requested value is already staged. This is an idempotent
+			// add, not an error, and it must not create a duplicate row.
+			staged = &rows[len(rows)-1]
 		}
 
 		content, err := hasBatchContent(tx, batch.ID)
@@ -296,6 +402,9 @@ func (s *Store) stageConfigChange(ctx context.Context, serverID string, changes 
 				return fmt.Errorf("%w: open batch %s has an independently scheduled config row; apply or discard that config before staging another change", ErrUpdateBatchConflict, batch.ID)
 			}
 			if !batchWindowMatches(batch, window, opts.ApplyAt, opts.IdleMinutes) {
+				if opts.JoinOnly && !created {
+					return batchWindowConflict(batch, window, opts.ApplyAt, opts.IdleMinutes)
+				}
 				if content {
 					return batchWindowConflict(batch, window, opts.ApplyAt, opts.IdleMinutes)
 				}
@@ -313,10 +422,54 @@ func (s *Store) stageConfigChange(ctx context.Context, serverID string, changes 
 				}
 			}
 		}
-		staged.BatchID = batch.ID
-		staged.Payload = string(payload)
-		staged.BasePayload = string(basePayload)
-		return tx.Create(staged).Error
+		for index, update := range rowUpdates {
+			payloads[index] = MergeMaps(payloads[index], update)
+			payload, err := json.Marshal(payloads[index])
+			if err != nil {
+				return err
+			}
+			if err := tx.Model(&StagedConfigChange{}).
+				Where("id = ? AND status = ?", rows[index].ID, StagedStatusStaged).
+				Update("payload", string(payload)).Error; err != nil {
+				return err
+			}
+			rows[index].Payload = string(payload)
+			staged = &rows[index]
+		}
+		if len(newDiff) > 0 {
+			payload, err := json.Marshal(newDiff)
+			if err != nil {
+				return err
+			}
+			baseSnap := make(map[string]any, len(newDiff))
+			for key := range newDiff {
+				if value, ok := current[key]; ok {
+					baseSnap[key] = value
+				} else {
+					baseSnap[key] = nil
+				}
+			}
+			basePayload, err := json.Marshal(baseSnap)
+			if err != nil {
+				return err
+			}
+			staged = &StagedConfigChange{
+				ID:          uuid.New().String(),
+				ServerID:    serverID,
+				ApplyMode:   mode,
+				CronExpr:    cronExpr,
+				ApplyAt:     opts.ApplyAt,
+				IdleMinutes: opts.IdleMinutes,
+				Status:      StagedStatusStaged,
+				BatchID:     batch.ID,
+				Payload:     string(payload),
+				BasePayload: string(basePayload),
+			}
+			if err := tx.Create(staged).Error; err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, err
@@ -397,6 +550,7 @@ func (s *Store) ListBatchConfig(ctx context.Context, batchID string) ([]*StagedC
 	err := s.db.WithContext(ctx).
 		Where("batch_id = ? AND status = ?", batchID, StagedStatusStaged).
 		Order("created_at asc").
+		Order("rowid asc").
 		Find(&rows).Error
 	return rows, err
 }

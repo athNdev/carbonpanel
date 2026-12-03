@@ -9,10 +9,9 @@ one at https://mozilla.org/MPL/2.0/.
 -->
 
 <script lang="ts">
-	import UpdateBatch from '$lib/components/fragments/UpdateBatch.svelte';
 	import { onMount, tick, untrack } from 'svelte';
 	import { SvelteMap, SvelteSet, SvelteURL } from 'svelte/reactivity';
-	import { rpcClient } from '$lib/api/rpc-client';
+	import { rpcClient, silentCallOptions } from '$lib/api/rpc-client';
 	import { Input } from '$lib/components/ui/input';
 	import { Label } from '$lib/components/ui/label';
 	import { Switch } from '$lib/components/ui/switch';
@@ -21,6 +20,11 @@ one at https://mozilla.org/MPL/2.0/.
 	import { Save, RefreshCw, Loader2, Link, Send, ChevronRight, Wand2 } from '@lucide/svelte';
 	import { copyToClipboard } from '$lib/utils/clipboard';
 	import { dirtySections } from '$lib/stores/dirty-sections.svelte';
+	import {
+		loadScheduledBatch,
+		refreshScheduledBatch,
+		scheduledBatch
+	} from '$lib/stores/scheduled-batch';
 	import { rebaselineConfigAfterSave } from '$lib/components/server-configuration-save';
 	import { CarbonButton, CarbonSearch, CarbonSelect, CarbonSpinner } from '$lib/components/carbon';
 	import ServerTabPanel from '$lib/components/server-ui/ServerTabPanel.svelte';
@@ -30,6 +34,7 @@ one at https://mozilla.org/MPL/2.0/.
 		type ConfigCategory,
 		type ConfigProperty
 	} from '$lib/proto/carbonpanel/v1/config_pb';
+	import type { ScheduleWindowDraft } from '$lib/features/servers/schedule-window';
 
 	interface Props {
 		server?: Server;
@@ -45,11 +50,6 @@ one at https://mozilla.org/MPL/2.0/.
 	let loading = $state(false);
 	let saving = $state(false);
 	let syncing = $state(false);
-	let applyWindow = $state<'next' | 'time' | 'idle'>('next');
-	let applyAtLocal = $state('');
-	let idleMinutes = $state(15);
-	let batchOpen = $state(false);
-	let batchItems = $state<Array<{ id: string; kind: string; action: string; summary: string }>>([]);
 	let categories = $state<ConfigCategory[]>([]);
 	let activeCategory = $state('all');
 	let search = $state('');
@@ -185,61 +185,15 @@ one at https://mozilla.org/MPL/2.0/.
 	});
 
 	let hasChanges = $derived(modifiedFields.size > 0);
+	let pendingBatch = $derived($scheduledBatch.serverId === server?.id && $scheduledBatch.open);
 
 	// Initialize URL hash handling
 	onMount(() => {
 		checkUrlHash();
-		void loadBatch();
+		if (server) void loadScheduledBatch(server.id);
 		window.addEventListener('hashchange', checkUrlHash);
 		return () => window.removeEventListener('hashchange', checkUrlHash);
 	});
-
-	// A save starts a fresh batch read. An older read that resolves later must
-	// not replace the window the operator just stored, and a read started for a
-	// previous server must not paint into the current server's panel.
-	function formatApplyAt(unix: bigint | number): string {
-		const when = new Date(Number(unix) * 1000);
-		const pad = (n: number) => String(n).padStart(2, '0');
-		return `${when.getFullYear()}-${pad(when.getMonth() + 1)}-${pad(when.getDate())}T${pad(when.getHours())}:${pad(when.getMinutes())}`;
-	}
-
-	let batchRead = 0;
-	async function loadBatch() {
-		if (!server) return;
-		const requestedId = server.id;
-		const generation = ++batchRead;
-		try {
-			const batch = await rpcClient.config.getUpdateBatch({ serverId: requestedId });
-			if (generation !== batchRead || server?.id !== requestedId) return;
-			batchOpen = batch.open;
-			batchItems = batch.items ?? [];
-			// The newest read is authoritative: a closed or unspecified batch
-			// resets the window instead of leaving a previously applied one.
-			applyWindow =
-				batch.window === ConfigApplyWindow.AT_TIME
-					? 'time'
-					: batch.window === ConfigApplyWindow.IDLE
-						? 'idle'
-						: 'next';
-			idleMinutes = batch.idleMinutes > 0 ? batch.idleMinutes : 15;
-			applyAtLocal = batch.applyAtUnix ? formatApplyAt(batch.applyAtUnix) : '';
-		} catch (error) {
-			if (generation !== batchRead || server?.id !== requestedId) return;
-			console.error(error);
-		}
-	}
-
-	async function discardStaged(itemId: string) {
-		if (!server) return;
-		try {
-			await rpcClient.config.discardUpdateBatch({ serverId: server.id, itemId });
-			await loadBatch();
-			toast.success(itemId ? 'Staged item discarded' : 'Staged batch discarded');
-		} catch (error) {
-			toast.error('Failed to discard the staged update');
-			console.error(error);
-		}
-	}
 
 	// React to config prop changes (for global settings)
 	let previousConfig = $state<ConfigCategory[] | undefined>(undefined);
@@ -262,16 +216,8 @@ one at https://mozilla.org/MPL/2.0/.
 				search = '';
 				changesOnly = false;
 				activeCategory = 'all';
-				// The window belongs to the server that was read. Drop the
-				// previous server's applied window before this server's read
-				// settles so it cannot be shown or re-saved here.
-				applyWindow = 'next';
-				applyAtLocal = '';
-				idleMinutes = 15;
-				batchOpen = false;
-				batchItems = [];
 				loadServerConfig();
-				void loadBatch();
+				void loadScheduledBatch(server!.id);
 			});
 		}
 	});
@@ -357,26 +303,30 @@ one at https://mozilla.org/MPL/2.0/.
 		currentEnabled = new SvelteSet(next.currentEnabled);
 	}
 
+	function windowValue(window: ScheduleWindowDraft): ConfigApplyWindow {
+		if (window.choice === 'at_time') return ConfigApplyWindow.AT_TIME;
+		if (window.choice === 'idle') return ConfigApplyWindow.IDLE;
+		return ConfigApplyWindow.NEXT_RESTART;
+	}
+
 	/**
-	 * Shared save core: validates, persists and refreshes. Throws on failure —
-	 * the callers own the toasts so the section buttons and the floating bar
-	 * keep identical feedback.
+	 * Shared save core: validates, persists and refreshes. A schedule call
+	 * carries the window chosen in the dialog; an immediate save never does.
+	 * Throws on failure — callers own the toasts so the section buttons, the
+	 * schedule dialog and the floating bar keep identical feedback.
 	 */
-	async function stageChanges(stage: boolean): Promise<boolean> {
+	async function persistChanges(options: {
+		stage: boolean;
+		window?: ScheduleWindowDraft;
+		expectedRevision?: number;
+		expectedBatchId?: string;
+		silent?: boolean;
+	}): Promise<boolean> {
 		if (!hasChanges) throw new ConfigurationSaveError('No changes to save');
-		const stageUpdate = !!server && stage;
-		if (stageUpdate && applyWindow === 'time' && !applyAtLocal) {
-			throw new ConfigurationSaveError('Choose when the batch should apply');
+		const stageUpdate = !!server && options.stage;
+		if (stageUpdate && !options.window) {
+			throw new ConfigurationSaveError('Choose when the scheduled changes should apply');
 		}
-		if (stageUpdate && applyWindow === 'idle' && idleMinutes < 1) {
-			throw new ConfigurationSaveError('Idle minutes must be at least 1');
-		}
-		const windowValue =
-			applyWindow === 'time'
-				? ConfigApplyWindow.AT_TIME
-				: applyWindow === 'idle'
-					? ConfigApplyWindow.IDLE
-					: ConfigApplyWindow.NEXT_RESTART;
 		const updates: Record<string, string> = {};
 
 		for (const key of modifiedFields) {
@@ -391,83 +341,109 @@ one at https://mozilla.org/MPL/2.0/.
 		if (onSave) {
 			await onSave(updates);
 			return true;
-		} else if (server) {
-			const savedServerId = server.id;
-			const sent = { ...updates };
-			const response = await rpcClient.config.updateServerConfig({
+		}
+		if (!server) return false;
+
+		const savedServerId = server.id;
+		const sent = { ...updates };
+		const response = await rpcClient.config.updateServerConfig(
+			{
 				serverId: savedServerId,
 				updates,
 				stage: stageUpdate,
-				window: stageUpdate ? windowValue : ConfigApplyWindow.UNSPECIFIED,
+				window:
+					stageUpdate && options.window
+						? windowValue(options.window)
+						: ConfigApplyWindow.UNSPECIFIED,
 				applyAtUnix:
-					stageUpdate && applyWindow === 'time'
-						? BigInt(Math.floor(new Date(applyAtLocal).getTime() / 1000))
+					stageUpdate && options.window?.choice === 'at_time'
+						? BigInt(options.window.applyAtUnix)
 						: 0n,
-				idleMinutes: stageUpdate && applyWindow === 'idle' ? idleMinutes : 0
-			});
-			// The operator may have moved to another server while the request
-			// ran: its response and baseline belong to the server that sent it.
-			if (server?.id !== savedServerId) return false;
-			// Capture the form as the user sees it only after the request
-			// resolves: anything typed while it was in flight is still live
-			// here, and the response refresh must not drop it.
-			const inFlightValues = new SvelteMap(currentValues);
-			const inFlightEnabled = new SvelteSet(currentEnabled);
-			processConfig(response.categories);
-			rebaselineAfterSave(sent, inFlightValues, inFlightEnabled);
-			await loadBatch();
-			return true;
-		}
-		return false;
+				idleMinutes:
+					stageUpdate && options.window?.choice === 'idle' ? options.window.idleMinutes : 0,
+				expectedBatchId: stageUpdate ? (options.expectedBatchId ?? '') : '',
+				expectedBatchRevision: stageUpdate ? BigInt(options.expectedRevision ?? 0) : 0n
+			},
+			options.silent ? silentCallOptions : undefined
+		);
+		// The operator may have moved to another server while the request
+		// ran: its response and baseline belong to the server that sent it.
+		if (server?.id !== savedServerId) return false;
+		// Capture the form as the user sees it only after the request
+		// resolves: anything typed while it was in flight is still live
+		// here, and the response refresh must not drop it.
+		const inFlightValues = new SvelteMap(currentValues);
+		const inFlightEnabled = new SvelteSet(currentEnabled);
+		processConfig(response.categories);
+		rebaselineAfterSave(sent, inFlightValues, inFlightEnabled);
+		await refreshScheduledBatch(savedServerId);
+		return true;
 	}
 
-	function toastStageFailure(stage: boolean, error: unknown): string {
+	function toastSaveFailure(stage: boolean, error: unknown): string {
 		const stageUpdate = !!server && stage;
 		if (error instanceof ConfigurationSaveError) {
 			toast.error(error.message);
 		} else {
-			toast.error(stageUpdate ? 'Failed to stage configuration' : 'Failed to save configuration');
+			toast.error(
+				stageUpdate ? 'Failed to schedule configuration' : 'Failed to save configuration'
+			);
 			console.error(error);
 		}
 		return error instanceof Error ? error.message : 'Unknown error';
 	}
 
 	/**
-	 * One save path for the section buttons and the floating action bar
-	 * (OSS-464): identical toasts; `rethrow` lets the bar aggregate failures
-	 * while the buttons keep swallowing them. On failure the loaded snapshot is
-	 * untouched, so the section stays dirty.
+	 * One persistence path for the section buttons, the schedule dialog and
+	 * the floating action bar. `announce` stays false when another surface
+	 * (the dialog or the bar) owns the success message.
 	 */
-	async function runStage(stage: boolean, rethrow: boolean): Promise<void> {
-		const stageUpdate = !!server && stage;
+	async function runPersist(
+		options: {
+			stage: boolean;
+			window?: ScheduleWindowDraft;
+			expectedRevision?: number;
+			expectedBatchId?: string;
+			silent?: boolean;
+			announce?: boolean;
+		},
+		rethrow: boolean
+	): Promise<void> {
 		saving = true;
 		try {
-			const applied = await stageChanges(stage);
+			const applied = await persistChanges(options);
 			if (!applied) return;
-			toast.success(stageUpdate ? 'Configuration staged' : 'Configuration saved');
-			if (stageUpdate) {
-				const when =
-					applyWindow === 'time'
-						? 'at the chosen time'
-						: applyWindow === 'idle'
-							? `after ${idleMinutes} idle minutes`
-							: 'on the next restart';
-				toast.info(`The server was not restarted. These changes apply ${when}.`);
+			if (options.announce === false) return;
+			if (options.stage) {
+				toast.success('Configuration scheduled');
+				toast.info('The server was not restarted. These changes wait for the chosen window.');
+			} else {
+				toast.success('Configuration saved');
+				if (pendingBatch) {
+					toast.info(
+						'Applied now. Scheduled changes that touch the same settings may be refused when they apply.'
+					);
+				}
 			}
 		} catch (error) {
-			const reason = toastStageFailure(stage, error);
-			if (rethrow) throw error instanceof Error ? error : new Error(reason);
+			if (options.announce !== false) {
+				const reason = toastSaveFailure(options.stage, error);
+				if (rethrow) throw error instanceof Error ? error : new Error(reason);
+			} else if (!(error instanceof ConfigurationSaveError)) {
+				console.error(error);
+			}
+			if (rethrow) throw error instanceof Error ? error : new Error('Save failed');
 		} finally {
 			saving = false;
 		}
 	}
 
-	async function handleSave(stage = true) {
+	async function handleApplyNow() {
 		if (!hasChanges) {
 			toast.info('No changes to save');
 			return;
 		}
-		await runStage(stage, false);
+		await runPersist({ stage: false }, false);
 	}
 
 	async function handleSyncToAllServers(opsAndWhitelistOnly: boolean) {
@@ -497,8 +473,9 @@ one at https://mozilla.org/MPL/2.0/.
 	// OSS-464: registered only for a server's configuration — the global
 	// defaults page passes no server and is not part of the server-view bar.
 	// Reset maps to the bar's undo affordance (revert to the loaded snapshot,
-	// client-side only), and the bar's save keeps the staged (Stage button)
-	// semantics. Closures keep the reactivity: the bar's $derived tracks
+	// client-side only), the bar's save is an immediate apply, and the optional
+	// schedule closure stages only this section so unrelated dirty sections
+	// stay dirty. Closures keep the reactivity: the bar's $derived tracks
 	// hasChanges/isSaving through them.
 	onMount(() => {
 		if (!server) return;
@@ -506,9 +483,22 @@ one at https://mozilla.org/MPL/2.0/.
 			id: 'configuration',
 			label: 'Server Configuration',
 			isDirty: () => hasChanges,
-			save: () => runStage(true, true),
+			save: () => runPersist({ stage: false }, true),
 			undo: handleReset,
-			saving: () => isSaving
+			saving: () => isSaving,
+			scheduleReady: () => hasChanges && !isSaving,
+			schedule: (window, expectedRevision, expectedBatchId, options) =>
+				runPersist(
+					{
+						stage: true,
+						window,
+						expectedRevision,
+						expectedBatchId,
+						silent: options?.silent,
+						announce: false
+					},
+					true
+				)
 		});
 		return () => dirtySections.unregister('configuration');
 	});
@@ -681,26 +671,28 @@ one at https://mozilla.org/MPL/2.0/.
 			<CarbonButton
 				kind="secondary"
 				size="sm"
-				onclick={() => handleSave(false)}
+				onclick={() => void handleApplyNow()}
 				disabled={loading || isSaving || !hasChanges}
-				title="Save these values and restart the container"
+				title="Save these values and restart the container now"
 			>
 				<span>Apply now</span>
 			</CarbonButton>
+		{:else}
+			<CarbonButton
+				kind="primary"
+				size="sm"
+				class="gap-1.5"
+				onclick={() => void runPersist({ stage: false }, false)}
+				disabled={loading || isSaving || !hasChanges}
+			>
+				{#if isSaving}
+					<Loader2 class="h-3.5 w-3.5 animate-spin" />
+				{:else}
+					<Save class="h-3.5 w-3.5" />
+				{/if}
+				<span>Save</span>
+			</CarbonButton>
 		{/if}
-		<CarbonButton
-			kind="primary"
-			size="sm"
-			onclick={() => handleSave(true)}
-			disabled={loading || isSaving || !hasChanges}
-		>
-			{#if isSaving}
-				<Loader2 class="h-3.5 w-3.5 animate-spin" />
-			{:else}
-				<Save class="h-3.5 w-3.5" />
-			{/if}
-			<span>{server ? 'Stage' : 'Save'}</span>
-		</CarbonButton>
 	{/snippet}
 	{#snippet toolbar()}
 		{#if filteredCategories.length}
@@ -889,17 +881,6 @@ one at https://mozilla.org/MPL/2.0/.
 					{/each}
 				</section>
 			{/each}
-
-			{#if server}
-				<UpdateBatch
-					bind:applyWindow
-					bind:applyAtLocal
-					bind:idleMinutes
-					{batchOpen}
-					{batchItems}
-					{discardStaged}
-				/>
-			{/if}
 		{/if}
 	</div>
 </ServerTabPanel>
