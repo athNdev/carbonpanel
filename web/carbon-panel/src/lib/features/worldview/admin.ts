@@ -25,17 +25,49 @@ export interface AdminRequest {
 const DENIED =
 	'Your account lacks the servers/command permission for this server. Ask an administrator for access; a map session cannot grant it.';
 
+/** Vanilla dimensions a saved map can select and a teleport can name. */
+export type AdminDimension = 'overworld' | 'nether' | 'end';
+
+/** Command selector for the dimensions that are not the implicit default. */
+const EXECUTE_DIMENSION: Record<AdminDimension, string | null> = {
+	overworld: null,
+	nether: 'minecraft:the_nether',
+	end: 'minecraft:the_end'
+};
+
+const DIMENSION_PLACE: Record<AdminDimension, string> = {
+	overworld: '',
+	nether: ' in the Nether',
+	end: ' in the End'
+};
+
+/**
+ * Read a selected dimension as a teleport target. Omitted keeps the historical
+ * Overworld behavior; an explicit null or unknown value is not a safe target
+ * and is refused instead of silently teleporting in the player's dimension.
+ */
+export function parseAdminDimension(value: string | null | undefined): AdminDimension | null {
+	if (value === undefined) return 'overworld';
+	if (value === null) return null;
+	const normalized = value.trim().toLowerCase();
+	return normalized === 'overworld' || normalized === 'nether' || normalized === 'end'
+		? normalized
+		: null;
+}
+
 /**
  * Build the separated Administration action set. Permission is checked against
- * the concrete server id; the world-view grant is never consulted here.
+ * the concrete server id; the world-view grant is never consulted here. The
+ * selected map dimension only affects the consequence copy, never permission.
  */
-export function adminActions(canCommandServer: boolean): AdminAction[] {
+export function adminActions(canCommandServer: boolean, dimension?: string | null): AdminAction[] {
+	const target = parseAdminDimension(dimension);
+	const place = target ? DIMENSION_PLACE[target] : '';
 	return [
 		{
 			id: 'teleport',
 			label: 'Teleport player to marker',
-			consequence:
-				'Moves your in-game player to the selected X/Z on this server. Other players are not moved.',
+			consequence: `Moves your in-game player to the selected X/Z${place} on this server. Other players are not moved.`,
 			allowed: canCommandServer,
 			deniedReason: DENIED
 		},
@@ -62,17 +94,24 @@ export function adminActions(canCommandServer: boolean): AdminAction[] {
 export function buildAdminRequest(
 	action: AdminAction,
 	serverId: string,
-	position: { x: number; z: number } | null
+	position: { x: number; z: number } | null,
+	dimension?: string | null
 ): AdminRequest | null {
 	if (!action.allowed || !serverId) return null;
 	switch (action.id) {
-		case 'teleport':
+		case 'teleport': {
 			if (!position || !Number.isFinite(position.x) || !Number.isFinite(position.z)) return null;
+			const target = parseAdminDimension(dimension);
+			if (!target) return null;
 			// '~' keeps the player's current height; no Y value is fabricated.
-			return {
-				serverId,
-				command: `/execute at @s run tp @s ${position.x} ~ ${position.z}`
-			};
+			// Name the dimension so a shared End/Nether link does not teleport
+			// to those coordinates in whatever dimension the player stands in.
+			const selector = EXECUTE_DIMENSION[target];
+			const command = selector
+				? `/execute in ${selector} run tp @s ${position.x} ~ ${position.z}`
+				: `/execute at @s run tp @s ${position.x} ~ ${position.z}`;
+			return { serverId, command };
+		}
 		case 'save-world':
 			return { serverId, command: 'save-all flush' };
 		case 'pause-autosave':

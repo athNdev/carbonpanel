@@ -14,7 +14,6 @@ import (
 	"image/draw"
 	"image/png"
 	"io"
-	"math/bits"
 	"os"
 	"path/filepath"
 	"testing"
@@ -38,9 +37,10 @@ func chunkData(x, z, version int32, status string) []byte {
 	return chunkDataInSpan(x, z, version, status, worldlib.JavaOverworldSpan)
 }
 
-// chunkDataInSpan builds one chunk NBT for the given dimension span. Heights
-// use distinct horizontal and vertical gradients that fit every vanilla span.
-func chunkDataInSpan(x, z, version int32, status string, span worldlib.JavaDimensionSpan) []byte {
+// chunkDataWithSurface builds one chunk NBT with an explicit section floor
+// and nine-bit heightmap values, matching both the 384-block Overworld and
+// 256-block End storage spans.
+func chunkDataWithSurface(x, z, version, minSection int32, status string, height func(int) uint64) []byte {
 	var b bytes.Buffer
 	write := func(v any) { _ = binary.Write(&b, binary.BigEndian, v) }
 	str := func(s string) {
@@ -55,7 +55,7 @@ func chunkDataInSpan(x, z, version int32, status string, span worldlib.JavaDimen
 	for _, field := range []struct {
 		name  string
 		value int32
-	}{{"DataVersion", version}, {"xPos", x}, {"yPos", int32(span.MinY / 16)}, {"zPos", z}} {
+	}{{"DataVersion", version}, {"xPos", x}, {"yPos", minSection}, {"zPos", z}} {
 		tag(3, field.name)
 		write(field.value)
 	}
@@ -63,14 +63,9 @@ func chunkDataInSpan(x, z, version int32, status string, span worldlib.JavaDimen
 	str(status)
 	tag(10, "Heightmaps")
 	tag(12, "WORLD_SURFACE")
-	heightSpan := span.MaxY - span.MinY + 1
-	bits := bits.Len(uint(heightSpan))
-	perLong := 64 / bits
-	packed := make([]uint64, (256+perLong-1)/perLong)
+	var packed [37]uint64
 	for i := range 256 {
-		// The stored height is one above the highest block relative to MinY.
-		height := uint64(1 + (i%16)*3 + (i/16)*5)
-		packed[i/perLong] |= height << ((i % perLong) * bits)
+		packed[i/7] |= height(i) << ((i % 7) * 9)
 	}
 	write(int32(len(packed)))
 	for _, value := range packed {
@@ -78,6 +73,14 @@ func chunkDataInSpan(x, z, version int32, status string, span worldlib.JavaDimen
 	}
 	b.Write([]byte{0, 0})
 	return b.Bytes()
+}
+
+// chunkDataInSpan builds one chunk NBT for the given dimension span. Heights
+// use distinct horizontal and vertical gradients that fit every vanilla span.
+func chunkDataInSpan(x, z, version int32, status string, span worldlib.JavaDimensionSpan) []byte {
+	return chunkDataWithSurface(x, z, version, int32(span.MinY/16), status, func(i int) uint64 {
+		return uint64(1 + (i%16)*3 + (i/16)*5)
+	})
 }
 
 func regionData(t *testing.T, chunks ...savedChunk) []byte {
@@ -181,6 +184,101 @@ func TestRenderOverworldTileFromConfinedRegion(t *testing.T) {
 	after, err := os.ReadFile(file)
 	if err != nil || !bytes.Equal(original, after) {
 		t.Fatalf("region changed after render: %v", err)
+	}
+}
+
+func TestRenderVanillaEndTileUsesConfinedDimensionAndExactProfile(t *testing.T) {
+	const level = "fixture_world"
+	const regionName = "r.-1.-1.mca"
+	overworld := regionData(t, savedChunk{31, 31, chunkData(-1, -1, 4554, "full"), 2, testSave})
+	overworldPath, store := regionStore(t, regionName, overworld)
+	ctx := context.Background()
+	coord := TileCoord{X: -1, Z: -1}
+
+	tile, err := RenderOverworldTile(ctx, store, level, coord)
+	if err != nil || tile.RenderedChunks != 1 {
+		t.Fatalf("control Overworld rendered=%d: %v", tile.RenderedChunks, err)
+	}
+	if _, err = RenderVanillaEndTile(ctx, store, level, coord); !errors.Is(err, ErrTerrainMissing) {
+		t.Fatalf("missing End must not use the Overworld region: %v", err)
+	}
+
+	chunk := chunkDataWithSurface(-1, -1, 4554, 0, "minecraft:full", func(i int) uint64 {
+		switch i {
+		case 0:
+			return 0
+		case 1:
+			return 1
+		default:
+			return 256
+		}
+	})
+	surface, err := worldlib.ParseJavaEndChunkSurface(chunk)
+	if err != nil || surface.Heights[0] != -1 || surface.Heights[1] != 0 || surface.Heights[2] != 255 {
+		t.Fatalf("End surface starts %v, error %v", surface.Heights[:3], err)
+	}
+	if _, err = worldlib.ParseJavaChunkSurface(chunk); !errors.Is(err, worldlib.ErrJavaChunkUnsupported) {
+		t.Fatalf("the Overworld profile accepted an End chunk: %v", err)
+	}
+
+	endDirectory := filepath.Join(filepath.Dir(filepath.Dir(overworldPath)), "DIM1", "region")
+	if err := os.MkdirAll(endDirectory, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	endPath := filepath.Join(endDirectory, regionName)
+	end := regionData(t, savedChunk{31, 31, chunk, 2, testSave})
+	if err := os.WriteFile(endPath, end, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tile, err = RenderVanillaEndTile(ctx, store, level, coord)
+	if err != nil || tile.RenderedChunks != 1 || tile.MissingChunks != 63 {
+		t.Fatalf("End rendered=%d missing=%d: %v", tile.RenderedChunks, tile.MissingChunks, err)
+	}
+	if want := time.Unix(testSave, 0).UTC(); !tile.NewestSavedAt.Equal(want) {
+		t.Fatalf("End save time = %s, want %s", tile.NewestSavedAt, want)
+	}
+	img, err := png.Decode(bytes.NewReader(tile.PNG))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, pixel := range []struct {
+		x, z  int
+		alpha uint32
+	}{{111, 112, 0}, {112, 112, 0}, {113, 112, 0xffff}, {114, 112, 0xffff}} {
+		_, _, _, alpha := img.At(pixel.x, pixel.z).RGBA()
+		if alpha != pixel.alpha {
+			t.Fatalf("End pixel (%d, %d) alpha = %d, want %d", pixel.x, pixel.z, alpha, pixel.alpha)
+		}
+	}
+	for _, save := range []struct {
+		path string
+		want []byte
+	}{{overworldPath, overworld}, {endPath, end}} {
+		got, err := os.ReadFile(save.path)
+		if err != nil || !bytes.Equal(got, save.want) {
+			t.Fatalf("terrain read altered source %s: %v", save.path, err)
+		}
+	}
+}
+
+func TestJavaEndSurfaceRefusesUnqualifiedFormats(t *testing.T) {
+	for _, tt := range []struct {
+		name                string
+		version, minSection int32
+		height              uint64
+		want                error
+	}{
+		{"older End", 4553, 0, 64, worldlib.ErrJavaChunkUnsupported},
+		{"newer End", 4555, 0, 64, worldlib.ErrJavaChunkUnsupported},
+		{"Overworld section floor", 4554, -4, 64, worldlib.ErrJavaChunkUnsupported},
+		{"above End maximum", 4554, 0, 257, nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			raw := chunkDataWithSurface(0, 0, tt.version, tt.minSection, "full", func(int) uint64 { return tt.height })
+			if _, err := worldlib.ParseJavaEndChunkSurface(raw); err == nil || (tt.want != nil && !errors.Is(err, tt.want)) {
+				t.Fatalf("End metadata outside the profile was accepted: %v", err)
+			}
+		})
 	}
 }
 
@@ -390,6 +488,42 @@ func TestRenderOverworldTileBoundsAggregateWork(t *testing.T) {
 	if !errors.Is(err, ErrTileBudget) || len(tile.PNG) > 0 {
 		t.Fatalf("expected aggregate limit, got %v with %d bytes", err, len(tile.PNG))
 	}
+}
+
+// TestRenderVanillaEndTileGameSave optionally qualifies the saved End of a
+// disposable save generated by the real game. It never writes to the save.
+func TestRenderVanillaEndTileGameSave(t *testing.T) {
+	root, level := os.Getenv("CARBON_TERRAIN_END_FIXTURE_ROOT"), os.Getenv("CARBON_TERRAIN_END_FIXTURE_LEVEL")
+	if root == "" || level == "" {
+		t.Skip("real End qualification requires CARBON_TERRAIN_END_FIXTURE_ROOT and CARBON_TERRAIN_END_FIXTURE_LEVEL")
+	}
+	store, err := nodestorage.NewLocal(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+
+	chunks, timestamps := 0, 0
+	for z := -1; z <= 1; z++ {
+		for x := -1; x <= 1; x++ {
+			tile, err := RenderVanillaEndTile(t.Context(), store, level, TileCoord{X: x, Z: z})
+			if errors.Is(err, ErrTerrainMissing) {
+				continue
+			}
+			if err != nil {
+				t.Fatalf("End tile (%d, %d): %v", x, z, err)
+			}
+			if tile.UnreadableChunks != 0 || tile.UnsupportedChunks != 0 {
+				t.Fatalf("End tile (%d, %d) unreadable=%d unsupported=%d", x, z, tile.UnreadableChunks, tile.UnsupportedChunks)
+			}
+			chunks += tile.RenderedChunks
+			timestamps += tile.TimestampedChunks
+		}
+	}
+	if chunks == 0 || timestamps != chunks {
+		t.Fatalf("real End save yielded %d chunks with %d timestamps", chunks, timestamps)
+	}
+	t.Logf("qualified %d saved End chunks with %d timestamps", chunks, timestamps)
 }
 
 // TestRenderOverworldTileGameSave optionally qualifies a disposable save

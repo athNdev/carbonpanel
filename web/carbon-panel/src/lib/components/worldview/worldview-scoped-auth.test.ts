@@ -80,7 +80,10 @@ test('map admin actions stay separated, confirmed, and user-scoped', () => {
 		source,
 		/let canCommand = \$derived\(checkPermission\(auth\.permissions, 'servers', 'command', serverId\)\);/
 	);
-	assert.match(source, /let adminActionList = \$derived\(adminActions\(canCommand\)\);/);
+	assert.match(
+		source,
+		/let adminActionList = \$derived\(adminActions\(canCommand, adminDimension\)\);/
+	);
 	assert.ok(source.includes('<CarbonConfirm'), 'admin actions require explicit confirmation UI');
 	assert.ok(
 		source.includes('requestAdmin(action)'),

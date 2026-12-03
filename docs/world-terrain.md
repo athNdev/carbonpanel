@@ -30,6 +30,16 @@ so the Nether map looks under the roof: each column renders the first saved
 terrain block below it, and a column that holds only roof bedrock and air
 stays transparent.
 
+The End additionally uses a qualified profile for controller-local Vanilla
+Java 1.21.9 saves (DataVersion 4554) with the built-in generator and End biome
+source, the vanilla datapack, and a saved `DIM1/region/` directory. The map
+keeps the Overworld as the default. For a qualified save, choose **The End**
+under **Map dimension**. The End uses the same material and elevation palette
+and starts at X 0, Z 0. If End storage is unavailable, the map can still show
+the Overworld from the current save. Missing terrain is transparent. LZ4,
+unsupported versions, nonstandard world heights, custom End generators, and
+Bedrock are outside the qualified End profile.
+
 Each request reads one 128 × 128 block tile at one pixel per block. X increases
 right and Z increases down. It reads at most 64 selected chunks from a single
 region through the owning server's confined file accessor. Compressed chunk
@@ -50,9 +60,9 @@ map reads only saved terrain data. **Map span** sets the longer edge of the
 viewport from 32 to 1,024 blocks. **Auto** opens at 256 blocks and expands to
 512 when every tile in the initial view has complete coverage. The span sets how
 much fits on screen. Pan or use **Jump** to reach any valid world coordinate.
-When the world has saved Nether or End terrain, a **Dimension** selector lists
-the offered dimensions; each dimension keeps its own terrain view and its own
-region folder.
+When the world has saved Nether or End terrain, a **Map dimension** selector
+lists the offered dimensions; each dimension keeps its own terrain view and its
+own region folder. The End is offered only for a qualified save.
 The map loads the visible area with up to two concurrent requests and rechecks
 visible gaps every 30 seconds. **Live updates** (on by default) also
 revalidates complete tiles: every 60 seconds the map asks whether the backing
@@ -73,7 +83,7 @@ the largest continuous patch when it covers most of the sample. Otherwise it
 trims empty outer margins and leaves unsaved gaps transparent.
 Check the tile's saved time and coverage
 when terrain is still being generated or saved. Use **Copy map link** to
-share the current coordinates with someone who can read the same world.
+share the current coordinates and dimension with someone who can read the same world.
 Ordinary save churn retries the affected tile in place. In a large server
 list, Carbon Panel may check the save format when you open the world. An
 unsupported save reports the format limit before opening the map.
@@ -84,9 +94,10 @@ The server's canonical level, current node generation, World Library revision
 and last restore operation scope each key. Restoring a backup invalidates open
 map keys even when the level folder name stays the same. The native renderer
 accepts only canonical coordinate tile requests under the served dimension
-prefixes, and permits two concurrent renders in the controller. A busy
-request can be retried. The server supplies only a rendered tile, not a raw
-region file. Viewing uses no runtime module, game assets or external services.
+prefixes, and permits two concurrent renders in the controller. The manifest
+lists the dimensions allowed for the save. A busy request can be retried. The
+server supplies only a rendered tile, not a raw region file. Viewing uses no
+runtime module, game assets or external services.
 
 ## Qualification
 
@@ -101,6 +112,13 @@ chunk count and color diversity. It does not require a running server. Run it
 once per release before trusting a raised DataVersion ceiling: the ceiling
 itself is the fail-closed guard, and any chunk whose layout does not match a
 known dimension span stays unsupported.
+
+Set `CARBON_TERRAIN_END_FIXTURE_ROOT` and `CARBON_TERRAIN_END_FIXTURE_LEVEL`
+for a disposable game-generated 1.21.9 End save. Use
+`go test ./internal/worldterrain -run TestRenderVanillaEndTileGameSave -v`
+to qualify its saved chunks and
+`go test ./internal/rpc -run TestNativeWorldViewEndThroughScopedProxy -v`
+to qualify the authenticated route.
 
 - [Mojang's Java 1.18 release notes](https://feedback.minecraft.net/hc/en-us/articles/4415128577293-Minecraft-Java-Edition-1-18)
 - [PrismarineJS Anvil format implementation](https://github.com/PrismarineJS/prismarine-provider-anvil)

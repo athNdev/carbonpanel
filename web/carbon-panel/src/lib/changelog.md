@@ -14,6 +14,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The server map renders the Nether and the End alongside the Overworld, understands current save formats (including LZ4-compressed regions), and refreshes while Minecraft saves. A dimension picker keeps the camera in place, and the viewport states how old the visible save is.
 - Unsaved edits across the server view collect into one floating bar that names the changed sections and saves or undoes them together. Start, Restart and Force Recreate are refused with a shake and a toast until those edits are saved.
 - Mods and plugins share one browsing experience: the same search bar, result card and install-outcome list in the server view, the create-server add-ons step and the modpack studio, with dependency planning, per-row progress and a confirmed batch remove.
+- World View opens saved terrain and markers in The End for qualified controller-local Vanilla Java 1.21.9 saves. Shared map links reopen the selected dimension.
 
 ### Changed
 
@@ -34,7 +35,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The player overview describes a registered identity with no observation as unknown, instead of calling it known offline while the timeline says it was never observed. Its presence tag reads "Never observed" when there is no observation at all.
 - A full-body skin preview now maps HD 128x64 legacy and 128x128 slim atlases without sampling outside the texture, so an unavailable 96x96 placeholder no longer renders as a garbled portrait.
 - Refreshing a skin now refreshes the cached full texture as well as the face, best-effort, so the full-body preview does not keep the previous atlas for the rest of its cache lifetime.
-- The map's "Copy map link" and the legacy standalone World View tab are removed; the map lives in the server's World tab and the library links there.
+- The legacy standalone World View tab is removed; the map lives in the server's World tab and the library links there, and the map's shared link carries the selected dimension.
 - Switching between server tabs no longer discards edits typed in the Overview or Configuration tab.
 - The sign-in page no longer shows a replacement character where an ellipsis belongs, and the detach and delete dialogs describe the same outcome on both the server list and the server detail page.
 - Nether maps render the terrain below the bedrock roof instead of a blank tile that claimed to be complete, and toggling the map's live updates no longer reloads every visible tile.

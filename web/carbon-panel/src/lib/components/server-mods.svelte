@@ -138,12 +138,17 @@ one at https://mozilla.org/MPL/2.0/.
 			}
 		} catch (error) {
 			if (isCurrent()) {
-				// E1: record the failure so the error state renders instead of the
-				// empty state, with a retry affordance.
-				loadError = checkUpdates
-					? 'The update check failed. The installed list was not refreshed.'
-					: 'Failed to read the installed mods from the server.';
-				if (checkUpdates && ownsStatus()) updateStatus = 'Update check failed. Try again.';
+				if (checkUpdates) {
+					// A failed check does not invalidate the rows already on
+					// screen: keep the list and report the failure on the status
+					// strip instead of replacing it with the load-error state
+					// (idx 44).
+					if (ownsStatus()) updateStatus = 'Update check failed. Try again.';
+				} else {
+					// E1: record the failure so the error state renders instead of
+					// the empty state, with a retry affordance.
+					loadError = 'Failed to read the installed mods from the server.';
+				}
 				// E2: the interceptor already toasted the formatted RPC error.
 				if (!wasRpcErrorToasted(error))
 					toast.error(checkUpdates ? 'Failed to check for updates' : 'Failed to load mods');
@@ -157,8 +162,11 @@ one at https://mozilla.org/MPL/2.0/.
 
 	async function handleFileSelect(event: Event) {
 		const input = event.target as HTMLInputElement;
-		const fileList = input.files;
-		if (!fileList || fileList.length === 0) return;
+		// Snapshot the selection: `input.files` is a live FileList that a stale
+		// batch's `input.value = ''` empties, so the winning batch would
+		// otherwise toast a count of 0 after every file was staged (OSS-807).
+		const files = Array.from(input.files ?? []);
+		if (files.length === 0) return;
 
 		// E4: the upload is bound to the server it was started on. A server
 		// switch aborts it and the import re-checks the target before running.
@@ -172,7 +180,7 @@ one at https://mozilla.org/MPL/2.0/.
 		uploading = true;
 
 		try {
-			for (const file of Array.from(fileList)) {
+			for (const file of files) {
 				if (batchController.signal.aborted) break;
 				currentUploadFilename = file.name;
 				uploadProgress = null;
@@ -184,7 +192,11 @@ one at https://mozilla.org/MPL/2.0/.
 					signal: batchController.signal
 				});
 
-				if (server.id !== targetServerId || uploadAbortController === null) {
+				// Ownership is by controller identity: a newer batch on the same
+				// server replaced the shared controller, so this stale loop must
+				// stop instead of importing into the new batch's session.
+				if (uploadAbortController !== batchController) break;
+				if (server.id !== targetServerId) {
 					toast.info(`Server changed — upload of ${file.name} was discarded`);
 					continue;
 				}
@@ -196,8 +208,12 @@ one at https://mozilla.org/MPL/2.0/.
 				});
 				if (server.id !== targetServerId || batchController.signal.aborted) break;
 			}
-			if (server.id === targetServerId && !batchController.signal.aborted) {
-				toast.success(`Staged ${fileList.length} mod(s) for the next apply window`);
+			if (
+				server.id === targetServerId &&
+				!batchController.signal.aborted &&
+				uploadAbortController === batchController
+			) {
+				toast.success(`Staged ${files.length} mod(s) for the next apply window`);
 				await loadMods();
 			}
 		} catch (error: unknown) {
@@ -207,10 +223,15 @@ one at https://mozilla.org/MPL/2.0/.
 				toast.error('Failed to upload mod');
 			}
 		} finally {
-			uploading = false;
-			uploadProgress = null;
-			currentUploadFilename = '';
-			uploadAbortController = null;
+			// Only the batch that still owns the shared controller may normalize
+			// the upload UI: a stale batch finishing after a newer one started
+			// must not null the newer controller or hide its progress (idx 34).
+			if (uploadAbortController === batchController) {
+				uploading = false;
+				uploadProgress = null;
+				currentUploadFilename = '';
+				uploadAbortController = null;
+			}
 			input.value = '';
 		}
 	}

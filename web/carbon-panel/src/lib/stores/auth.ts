@@ -236,6 +236,14 @@ function createAuthStore() {
 			update((state) => ({ ...state, token, canLinkOidc: false }));
 		},
 
+		/**
+		 * Replace the whole store with a captured snapshot. Callers use this to
+		 * undo a provisional auth check without signing the session out.
+		 */
+		restoreState(state: AuthState) {
+			set(state);
+		},
+
 		async changePassword(oldPassword: string, newPassword: string) {
 			try {
 				const request = create(ChangePasswordRequestSchema, {

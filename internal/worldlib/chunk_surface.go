@@ -18,6 +18,9 @@ const (
 	maxChunkNBTValues = 32_768
 	firstModernJava   = 2860 // Java 1.18
 	lastSupportedJava = 5023 // Java 26.3
+	// java1219DataVersion is Java 1.21.9, the only release whose End
+	// dimension is qualified for native rendering.
+	java1219DataVersion = 4554
 )
 
 // LastSupportedJavaDataVersion is the highest chunk DataVersion accepted by
@@ -112,12 +115,19 @@ func SupportsJavaOverworldDataVersion(version int64) bool {
 	return version >= firstModernJava && version <= lastSupportedJava
 }
 
+// SupportsJavaEndDataVersion reports the End save-version qualification. The
+// native End renderer is qualified only for Java 1.21.9 saves; other releases
+// keep the honest unsupported state until their End format is verified.
+func SupportsJavaEndDataVersion(version int64) bool {
+	return version == java1219DataVersion
+}
+
 // ParseJavaChunkSurface reads saved terrain heights and surface blocks from
 // one decompressed modern Java Overworld chunk. It shares the World Library's
 // bounded NBT decoder. The Overworld has no bedrock roof: a bedrock
 // WORLD_SURFACE is the column's visible surface.
 func ParseJavaChunkSurface(raw []byte) (JavaChunkSurface, error) {
-	return ParseJavaChunkSurfaceInSpan(raw, JavaOverworldSpan, false)
+	return parseJavaChunkSurface(raw, JavaOverworldSpan, false, firstModernJava, lastSupportedJava)
 }
 
 // ParseJavaChunkSurfaceInSpan reads saved terrain heights and surface blocks
@@ -128,6 +138,18 @@ func ParseJavaChunkSurface(raw []byte) (JavaChunkSurface, error) {
 // surface becomes the first terrain block under the roof, and a column that
 // holds only roof bedrock and air keeps no surface.
 func ParseJavaChunkSurfaceInSpan(raw []byte, span JavaDimensionSpan, surfaceUnderRoof bool) (JavaChunkSurface, error) {
+	return parseJavaChunkSurface(raw, span, surfaceUnderRoof, firstModernJava, lastSupportedJava)
+}
+
+// ParseJavaEndChunkSurface reads the standard-height Java 1.21.9 End profile.
+// It pins both the dimension span and the save version: an End chunk from any
+// other release is refused rather than misrendered. The caller owns the
+// dimension's storage identity.
+func ParseJavaEndChunkSurface(raw []byte) (JavaChunkSurface, error) {
+	return parseJavaChunkSurface(raw, JavaEndSpan, false, java1219DataVersion, java1219DataVersion)
+}
+
+func parseJavaChunkSurface(raw []byte, span JavaDimensionSpan, surfaceUnderRoof bool, minDataVersion, maxDataVersion int32) (JavaChunkSurface, error) {
 	var surface JavaChunkSurface
 	layout, err := span.layout()
 	if err != nil {
@@ -145,7 +167,7 @@ func ParseJavaChunkSurfaceInSpan(raw []byte, span JavaDimensionSpan, surfaceUnde
 		return surface, errors.New("trailing bytes in Java chunk NBT")
 	}
 	version, ok := root["DataVersion"].(int32)
-	if !ok || !SupportsJavaOverworldDataVersion(int64(version)) {
+	if !ok || version < minDataVersion || version > maxDataVersion {
 		return surface, ErrJavaChunkUnsupported
 	}
 	status, ok := root["Status"].(string)

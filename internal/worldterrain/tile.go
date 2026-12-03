@@ -85,11 +85,25 @@ func RenderOverworldTile(ctx context.Context, store ReadStorage, level string, c
 	return RenderDimensionTile(ctx, store, level, Overworld, coord)
 }
 
+// RenderVanillaEndTile reads one tile from the qualified Java 1.21.9 Vanilla
+// End. It pins the End dimension span and save version, so a chunk from any
+// other release is refused rather than misrendered. The caller must still
+// check the level's version and authorize the canonical save.
+func RenderVanillaEndTile(ctx context.Context, store ReadStorage, level string, coord TileCoord) (Tile, error) {
+	return renderDimensionTile(ctx, store, level, End, worldlib.ParseJavaEndChunkSurface, coord)
+}
+
 // RenderDimensionTile reads one region of the named saved dimension through
 // the owning server's confined storage. Dimensions outside the vanilla set
 // are refused; their saves would need game-generated fixtures before they
 // can be trusted.
 func RenderDimensionTile(ctx context.Context, store ReadStorage, level string, dimension Dimension, coord TileCoord) (Tile, error) {
+	return renderDimensionTile(ctx, store, level, dimension, nil, coord)
+}
+
+// renderDimensionTile shares the tile pipeline. A non-nil decode pins the
+// dimension's chunk profile; nil uses the dimension span's general parser.
+func renderDimensionTile(ctx context.Context, store ReadStorage, level string, dimension Dimension, decode func([]byte) (worldlib.JavaChunkSurface, error), coord TileCoord) (Tile, error) {
 	var tile Tile
 	if !dimension.valid() {
 		return tile, ErrTileLevel
@@ -156,7 +170,7 @@ func RenderDimensionTile(ctx context.Context, store ReadStorage, level string, d
 				tile.MissingChunks++
 				continue
 			}
-			chunk, err := readSurfaceInSpan(ctx, source, entry, &budget, dimension.Span, dimension.SurfaceUnderRoof)
+			chunk, err := readSurfaceInSpan(ctx, source, entry, &budget, dimension.Span, dimension.SurfaceUnderRoof, decode)
 			if ctx.Err() != nil {
 				return Tile{}, ctx.Err()
 			}
@@ -357,6 +371,14 @@ func surfaceColor(block string, waterDepth, height, shade int, gradient []elevat
 		shade /= 5
 	case name == "lava":
 		base = [3]int{237, 106, 38}
+	case name == "end_stone" || name == "end_stone_bricks":
+		base = [3]int{219, 222, 158}
+	case name == "obsidian" || name == "crying_obsidian":
+		base = [3]int{33, 27, 46}
+	case name == "purpur_block" || name == "purpur_pillar" || name == "purpur_stairs" || name == "purpur_slab":
+		base = [3]int{169, 125, 169}
+	case name == "chorus_plant" || name == "chorus_flower":
+		base = [3]int{93, 66, 93}
 	case name == "snow" || name == "snow_block" || name == "powder_snow":
 		base = [3]int{231, 238, 234}
 	case name == "ice" || name == "packed_ice" || name == "blue_ice":

@@ -144,8 +144,15 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	);
 
 	// Raw versions are kept beside the mapped ones: the wizard solver consumes
-	// the generated proto messages, not the render mapping.
+	// the generated proto messages, not the render mapping. Version lookups can
+	// overlap (BACK does not cancel the port request, it only invalidates the
+	// store sequence), so entries are merged per id and keyed by the lookup
+	// that produced them: a stale response that resolves last can add ids but
+	// must never overwrite or clear the newer selection's raw version (idx 29).
 	let rawVersionsById: Record<string, RpcModVersion> = {};
+	let rawVersionLookup = 0;
+	// Local lookup-ownership bookkeeping; the template never reads it.
+	const rawVersionLookupById: Record<string, number> = {};
 
 	const ports: ModsBrowserPorts = {
 		search: async (request) => {
@@ -163,6 +170,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			return { results: response.results.map(toCatalogResult) };
 		},
 		versions: async (request) => {
+			const lookup = ++rawVersionLookup;
 			const response = await rpcClient.modBrowse.getModVersions(
 				{
 					serverId: request.serverId,
@@ -173,8 +181,12 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 				},
 				silentCallOptions
 			);
-			rawVersionsById = {};
-			for (const version of response.versions) rawVersionsById[version.id] = version;
+			for (const version of response.versions) {
+				// A newer lookup already produced this id; keep its message.
+				if ((rawVersionLookupById[version.id] ?? 0) > lookup) continue;
+				rawVersionLookupById[version.id] = lookup;
+				rawVersionsById[version.id] = version;
+			}
 			return { versions: response.versions.map(toCatalogVersion) };
 		},
 		install: async (request) => {
@@ -532,7 +544,10 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			}
 			if (rebuildFilters) {
 				activeFilters = buildDefaultFilters();
-				if (open) store.openDialog();
+				// Filter-aware, not openDialog(): the target's defaults are only
+				// the starting chips; a manual search must survive a target key
+				// change that keeps the dialog open (idx 30).
+				if (open) searchMods();
 			}
 		});
 	});
@@ -542,7 +557,10 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		if (open && !wasOpen) {
 			wasOpen = true;
 			untrack(() => {
-				store.openDialog();
+				// Reopen with the visible filter chips: store.openDialog() would
+				// re-run the target defaults and drop a custom loader/version/side
+				// chip the operator added before closing (idx 30).
+				searchMods();
 			});
 		} else if (!open && wasOpen) {
 			wasOpen = false;

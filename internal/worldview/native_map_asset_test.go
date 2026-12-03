@@ -137,7 +137,7 @@ func TestNativeAssetServesDimensionsAndFreshnessFixture(t *testing.T) {
 		if mutate != nil {
 			mutate(request)
 		}
-		native.serveAsset(recorder, request, server, scope, asset)
+		native.serveAsset(recorder, request, server, scope, asset, &Resolver{})
 		return recorder
 	}
 
