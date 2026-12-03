@@ -10,18 +10,30 @@ import '../../../../test/dom-setup.mjs';
 
 const session = '/api/v1/worldview/map/session_test/';
 const originalFetch = globalThis.fetch;
+// Each renewed session path serves its own manifest, so a test can keep this
+// viewport mounted while the terrain it serves changes.
+const manifests = new Map<string, { dimensions: string[]; spawn: MapPoint | null }>();
 
 function serveManifest(
 	dimensions: string[],
-	spawn: { x: number; z: number } | null = { x: 12, z: -34 }
+	spawn: { x: number; z: number } | null = { x: 12, z: -34 },
+	path = session
 ) {
+	manifests.set(path, { dimensions, spawn });
 	globalThis.fetch = (async (input: RequestInfo | URL) => {
-		if (String(input) === session + 'native/manifest.json')
-			return new Response(
-				JSON.stringify({ tileBlocks: 128, dimension: 'overworld', spawn, dimensions }),
-				{ headers: { 'content-type': 'application/json' } }
-			);
-		return new Response(null, { status: 404 });
+		const url = String(input);
+		const suffix = 'native/manifest.json';
+		const entry = manifests.get(url.endsWith(suffix) ? url.slice(0, -suffix.length) : '');
+		if (!entry) return new Response(null, { status: 404 });
+		return new Response(
+			JSON.stringify({
+				tileBlocks: 128,
+				dimension: 'overworld',
+				spawn: entry.spawn,
+				dimensions: entry.dimensions
+			}),
+			{ headers: { 'content-type': 'application/json' } }
+		);
 	}) as typeof fetch;
 }
 
@@ -46,6 +58,7 @@ interface MapPoint {
 
 interface HostApi {
 	setRequest(dimension: string, point: MapPoint | null): void;
+	setProxyPath(path: string): void;
 	changes(): string[];
 	links(): Array<{ point: MapPoint; dimension: string }>;
 }
@@ -225,6 +238,72 @@ test('an initial unavailable End link falls back to the Overworld spawn', async 
 			ui.target.textContent ?? '',
 			/The End is unavailable for this save\. Showing the Overworld\./
 		);
+	} finally {
+		ui.close();
+		globalThis.fetch = originalFetch;
+	}
+});
+
+test('a pending End link is applied once when the session starts serving it', async () => {
+	const endSession = '/api/v1/worldview/map/session_end/';
+	const refreshedSession = '/api/v1/worldview/map/session_refreshed/';
+	const ui = await open(['overworld']);
+	try {
+		ui.host.setRequest('end', { x: 245, z: -560 });
+		await flush(80);
+		assert.equal(coordinates(ui.target), 'X: 12 · Z: -34', 'the unavailable link falls back');
+
+		// The viewport stays mounted; its refreshed manifest now serves the End.
+		serveManifest(['overworld', 'end'], { x: 12, z: -34 }, endSession);
+		ui.host.setProxyPath(endSession);
+		await flush(120);
+		assert.match(ui.target.textContent ?? '', /The End · Saved terrain/);
+		assert.equal(
+			coordinates(ui.target),
+			'X: 245 · Z: -560',
+			'the pending End link is applied when the End becomes served'
+		);
+
+		// A genuinely new coordinate pair is not suppressed by the consumed key.
+		ui.host.setRequest('end', { x: 300, z: -400 });
+		await flush(60);
+		assert.equal(coordinates(ui.target), 'X: 300 · Z: -400', 'a new End link still moves');
+
+		// The link is spent: a manual pan then a later refresh leave the camera alone.
+		await pan(ui.target, 500, 500);
+		assert.equal(coordinates(ui.target), 'X: 500 · Z: 500');
+		serveManifest(['overworld', 'end'], { x: 12, z: -34 }, refreshedSession);
+		ui.host.setProxyPath(refreshedSession);
+		await flush(120);
+		assert.equal(
+			coordinates(ui.target),
+			'X: 500 · Z: 500',
+			'the applied link is not replayed by a later manifest'
+		);
+	} finally {
+		ui.close();
+		globalThis.fetch = originalFetch;
+	}
+});
+
+test('a manual pan cancels a pending unavailable End link', async () => {
+	const endSession = '/api/v1/worldview/map/session_end_panned/';
+	const ui = await open(['overworld']);
+	try {
+		ui.host.setRequest('end', { x: 245, z: -560 });
+		await flush(80);
+		assert.equal(coordinates(ui.target), 'X: 12 · Z: -34');
+
+		await pan(ui.target, 500, 500);
+		serveManifest(['overworld', 'end'], { x: 12, z: -34 }, endSession);
+		ui.host.setProxyPath(endSession);
+		await flush(120);
+		assert.equal(
+			coordinates(ui.target),
+			'X: 500 · Z: 500',
+			'a deferred jump never moves a user who has taken control'
+		);
+		assert.match(ui.target.textContent ?? '', /The End · Saved terrain/);
 	} finally {
 		ui.close();
 		globalThis.fetch = originalFetch;

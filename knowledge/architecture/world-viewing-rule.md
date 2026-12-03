@@ -44,7 +44,11 @@ outside the current session, dimension or viewport. It identifies empty and
 partial saves. Shared links carry coordinates and require the recipient’s
 scoped read permission. The readonly map shows non-sensitive markers,
 waypoints and points of interest for the selected dimension from scoped
-ListMapOverlays results. The marker list centers offscreen points.
+ListMapOverlays results. The marker list centers offscreen points. A link
+whose dimension is not served falls back to the served spawn and is applied
+once when a refreshed manifest starts serving it; manual navigation keeps the
+camera. Administrative teleport names the selected dimension, so a shared End
+or Nether link never teleports in the player’s current dimension.
 
 Renderer traffic stays same-origin with short-lived keys and an AuthStore session
 cookie renewed before each map session. Each asset read rechecks the server’s

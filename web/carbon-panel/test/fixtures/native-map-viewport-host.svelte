@@ -7,19 +7,27 @@
 	// test can deliver a deep link or a selector change and read the result.
 	let {
 		initialDimension = undefined,
-		initialLocation = null
+		initialLocation = null,
+		initialProxyPath = '/api/v1/worldview/map/session_test/'
 	}: {
 		initialDimension?: NativeDimension;
 		initialLocation?: MapPoint | null;
+		initialProxyPath?: string;
 	} = $props();
 	let requestedDimension = $state<NativeDimension | undefined>(initialDimension);
 	let location = $state<MapPoint | null>(initialLocation ? { ...initialLocation } : null);
+	let proxyPath = $state(initialProxyPath);
 	const dimensionChanges: NativeDimension[] = [];
 	const copiedLinks: Array<{ point: MapPoint; dimension: NativeDimension }> = [];
 
 	export function setRequest(dimension: NativeDimension, point: MapPoint | null) {
 		requestedDimension = dimension;
 		location = point ? { ...point } : null;
+	}
+
+	// A renewed map session keeps this viewport mounted but changes its manifest.
+	export function setProxyPath(path: string) {
+		proxyPath = path;
 	}
 
 	export function changes(): NativeDimension[] {
@@ -32,7 +40,7 @@
 </script>
 
 <NativeMapViewport
-	proxyPath="/api/v1/worldview/map/session_test/"
+	{proxyPath}
 	title="Test terrain"
 	preservePositionOnRenewal
 	{location}

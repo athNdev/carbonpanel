@@ -82,6 +82,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	import {
 		adminActions,
 		buildAdminRequest,
+		parseAdminDimension,
 		type AdminAction,
 		type AdminRequest
 	} from '$lib/features/worldview/admin';
@@ -252,6 +253,12 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	);
 	let overlayDimension = $derived(
 		view === 'saved' ? nativeDimension : rendererControlsAvailable ? dimension : null
+	);
+	// Teleport must name the dimension it means. A settled saved map reports the
+	// dimension it actually serves; otherwise the URL-backed selection is the
+	// intent, so authorized commands stay available when no manifest has loaded.
+	let adminDimension = $derived<string | null>(
+		view === 'saved' && nativeDimension ? nativeDimension : dimension
 	);
 	let nativeMarkers = $derived(nativeDimension ? nativeMapMarkers(overlays, nativeDimension) : []);
 	let x = $derived(parseNumber(page.url.searchParams.get('x')));
@@ -666,7 +673,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	}
 
 	// Administration is separated from viewing and uses the existing command RPC.
-	let adminActionList = $derived(adminActions(canCommand));
+	let adminActionList = $derived(adminActions(canCommand, adminDimension));
 	let confirmAdminOpen = $state(false);
 	let pendingAdmin = $state<{
 		action: AdminAction;
@@ -680,9 +687,12 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	function requestAdmin(action: AdminAction) {
 		if (!action.allowed) return;
 		const position = x === null || z === null ? null : { x, z };
-		const request = buildAdminRequest(action, serverId, position);
+		const request = buildAdminRequest(action, serverId, position, adminDimension);
 		if (!request) {
-			adminError = 'Set both map coordinates before teleporting.';
+			adminError =
+				action.id === 'teleport' && position && !parseAdminDimension(adminDimension)
+					? 'The selected map dimension cannot be teleported to. Choose Overworld, Nether, or End.'
+					: 'Set both map coordinates before teleporting.';
 			return;
 		}
 		adminScope = scopeGuard();

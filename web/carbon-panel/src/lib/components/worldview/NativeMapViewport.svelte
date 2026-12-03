@@ -126,6 +126,11 @@
 	// A deep link is consumed once per dimension and coordinate pair. Clearing
 	// the link releases it so the same URL positions the map again later.
 	let appliedLinkKey: string | null = null;
+	// A link whose dimension this manifest does not serve falls back to the
+	// served spawn, but its coordinates stay pending: a later manifest may
+	// start serving that dimension, and the link is then applied once. Manual
+	// navigation clears it so the map never jumps after the user takes over.
+	let pendingLinkKey: string | null = null;
 	// Live keeps complete tiles revalidating against the region file mtime;
 	// off is the classic behavior (manual refresh only). Live is the default:
 	// the map reads the server's live world directory.
@@ -264,23 +269,25 @@
 		if (initial) {
 			// A deep link carries coordinates for the dimension it names. When
 			// the manifest falls back, those coordinates would point at the
-			// wrong terrain, so use the served dimension's spawn instead.
+			// wrong terrain, so use the served dimension's spawn instead and
+			// keep the link pending for a manifest that serves it later.
 			const position = nextLocation ?? spawn ?? { x: 0, z: 0 };
 			moveTo(position.x, position.z);
-			appliedLinkKey = nextLocation
-				? linkKey(active, nextLocation)
-				: unavailableLink
-					? linkKey(requested, point)
-					: null;
+			const deferredKey = unavailableLink ? linkKey(requested, point) : null;
+			appliedLinkKey = nextLocation ? linkKey(active, nextLocation) : deferredKey;
+			pendingLinkKey = deferredKey;
 			zoom = initialZoom;
 			spanChoice = 'auto';
 			selectedMarkerId = '';
 			markerTrigger = undefined;
 		} else if (nextLocation) {
 			const key = linkKey(active, nextLocation);
-			if (appliedLinkKey !== key) {
+			// Move for a new link, and also for a pending one whose dimension
+			// this manifest now serves: it fell back to the spawn before.
+			if (appliedLinkKey !== key || pendingLinkKey === key) {
 				moveTo(nextLocation.x, nextLocation.z);
 				appliedLinkKey = key;
+				pendingLinkKey = null;
 			}
 		} else if (unavailableLink) {
 			// The requested dimension is not served. Move to the served spawn
@@ -290,11 +297,13 @@
 				const position = spawn ?? { x: 0, z: 0 };
 				moveTo(position.x, position.z);
 				appliedLinkKey = key;
+				pendingLinkKey = key;
 			}
 		} else {
 			// A cleared link releases its coordinates: reopening the same URL
 			// must be able to position the map again after the user pans.
 			appliedLinkKey = null;
+			pendingLinkKey = null;
 		}
 		positionedPath = path;
 	});
@@ -398,6 +407,22 @@
 		copyNote = '';
 	}
 
+	/**
+	 * Manual navigation wins over a pending link: once the user pans, jumps or
+	 * picks a marker, a later manifest must not move the camera out from under
+	 * them. The link stays consumed for this coordinate pair, so re-delivering
+	 * the same one does not re-apply it either.
+	 */
+	function userMoveTo(x: number, z: number) {
+		pendingLinkKey = null;
+		moveTo(x, z);
+	}
+
+	function moveToSpawn() {
+		if (!spawn) return;
+		userMoveTo(spawn.x, spawn.z);
+	}
+
 	function changeZoom(direction: number) {
 		zoom = Math.min(maximumZoom, Math.max(0, zoom + direction));
 		spanChoice = String(MAP_SPANS[zoom]);
@@ -434,7 +459,7 @@
 		const invalid = 'Enter a whole number from −30,000,000 to 29,999,999.';
 		coordinateError = { x: x === null ? invalid : '', z: z === null ? invalid : '' };
 		if (x === null || z === null) return;
-		moveTo(x, z);
+		userMoveTo(x, z);
 	}
 
 	async function copyCoordinates() {
@@ -463,16 +488,16 @@
 		const step = Math.max(4, Math.round(48 / scale));
 		switch (event.key) {
 			case 'ArrowLeft':
-				moveTo(center.x - step, center.z);
+				userMoveTo(center.x - step, center.z);
 				break;
 			case 'ArrowRight':
-				moveTo(center.x + step, center.z);
+				userMoveTo(center.x + step, center.z);
 				break;
 			case 'ArrowUp':
-				moveTo(center.x, center.z - step);
+				userMoveTo(center.x, center.z - step);
 				break;
 			case 'ArrowDown':
-				moveTo(center.x, center.z + step);
+				userMoveTo(center.x, center.z + step);
 				break;
 			case '+':
 			case '=':
@@ -498,7 +523,7 @@
 
 	function continuePan(event: PointerEvent) {
 		if (drag?.pointer !== event.pointerId) return;
-		moveTo(
+		userMoveTo(
 			drag.center.x - (event.clientX - drag.x) / scale,
 			drag.center.z - (event.clientY - drag.y) / scale
 		);
@@ -529,7 +554,7 @@
 	function focusMarker(marker: NativeMapMarker, event: MouseEvent) {
 		showMarkers = true;
 		selectMarker(marker.id, event);
-		moveTo(marker.x, marker.z);
+		userMoveTo(marker.x, marker.z);
 		viewport?.focus();
 	}
 
@@ -606,12 +631,7 @@
 					</CarbonButton>
 				</div>
 				{#if spawn}
-					<CarbonButton
-						kind="tertiary"
-						size="md"
-						class="gap-2"
-						onclick={() => spawn && moveTo(spawn.x, spawn.z)}
-					>
+					<CarbonButton kind="tertiary" size="md" class="gap-2" onclick={moveToSpawn}>
 						<Crosshair class="h-4 w-4" aria-hidden="true" />
 						<span>World spawn</span>
 					</CarbonButton>
