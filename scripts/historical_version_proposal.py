@@ -183,10 +183,16 @@ def _catalog_kind_matches(object_kind, catalog_kind):
 
 
 def _check_removed_identity(entry, state, record, root, base, errors):
-    """Compare a removed entry's recorded provenance with live tag/catalog data."""
+    """Compare a removed entry's canonical provenance with live tag/catalog data.
+
+    The canonical remote identity is authoritative and is always compared with
+    the provenance catalog. A clean checkout resolves the ref to that identity.
+    If the live ref instead matches the separately recorded worker-local anomaly,
+    the anomaly must match it exactly; an undocumented divergence fails closed.
+    """
     tag = entry.get("tag")
     identity = entry.get("identity") or {}
-    canonical = entry.get("canonical_identity")
+    anomaly = entry.get("local_anomaly")
     for field in ("object", "object_kind", "peeled_commit", "ancestor_of_base",
                   "classification", "provenance"):
         _check(isinstance(identity.get(field), (str, bool))
@@ -194,51 +200,61 @@ def _check_removed_identity(entry, state, record, root, base, errors):
                f"removed entry {tag} identity needs {field}", errors)
     _check(state.get("exists") is True,
            f"removed entry {tag} tag does not exist", errors)
-    _check(identity.get("object") == state.get("object"),
-           f"removed entry {tag} tag object changed", errors)
-    _check(identity.get("object_kind") == state.get("kind"),
-           f"removed entry {tag} tag object kind changed", errors)
-    _check(identity.get("peeled_commit") == state.get("peeled_commit"),
-           f"removed entry {tag} peeled commit changed", errors)
-    _check(identity.get("ancestor_of_base") == state.get("ancestor_of_base"),
-           f"removed entry {tag} recorded ancestry does not match the audit base",
-           errors)
+
+    # The canonical remote identity is the source of truth and must agree with
+    # the recorded provenance catalog and the audited ancestry.
     _check(identity.get("classification") == record.get("classification"),
            f"removed entry {tag} source classification changed", errors)
     _check(identity.get("provenance") == record.get("provenance"),
            f"removed entry {tag} source provenance changed", errors)
-
-    if canonical is None:
-        _check(identity.get("object") == record.get("object"),
-               f"removed entry {tag} catalog object changed", errors)
-        _check(identity.get("peeled_commit") == record.get("peeled_commit"),
-               f"removed entry {tag} catalog peel changed", errors)
-        _check(_catalog_kind_matches(identity.get("object_kind"),
-                                    record.get("kind")),
-               f"removed entry {tag} catalog kind changed", errors)
-        return
-
-    # A diverged local ref is only acceptable when the canonical remote identity
-    # is recorded separately and still carries positive ancestry.
-    for field in ("object", "object_kind", "peeled_commit", "ancestor_of_base",
-                  "classification", "provenance"):
-        _check(isinstance(canonical.get(field), (str, bool))
-               and canonical.get(field) not in ("", None),
-               f"removed entry {tag} canonical identity needs {field}", errors)
-    _check(canonical.get("object") == record.get("object"),
+    _check(identity.get("object") == record.get("object"),
            f"removed entry {tag} canonical catalog object changed", errors)
-    _check(canonical.get("peeled_commit") == record.get("peeled_commit"),
+    _check(identity.get("peeled_commit") == record.get("peeled_commit"),
            f"removed entry {tag} canonical catalog peel changed", errors)
-    _check(_catalog_kind_matches(canonical.get("object_kind"),
+    _check(_catalog_kind_matches(identity.get("object_kind"),
                                 record.get("kind")),
            f"removed entry {tag} canonical catalog kind changed", errors)
-    _check(canonical.get("classification") == record.get("classification"),
-           f"removed entry {tag} canonical source classification changed", errors)
-    _check(canonical.get("provenance") == record.get("provenance"),
-           f"removed entry {tag} canonical source provenance changed", errors)
-    actual = _is_ancestor(root, canonical.get("peeled_commit"), base)
-    _check(canonical.get("ancestor_of_base") == actual,
+    actual = _is_ancestor(root, identity.get("peeled_commit"), base)
+    _check(identity.get("ancestor_of_base") == actual,
            f"removed entry {tag} canonical ancestry does not match the audit base",
+           errors)
+
+    if (state.get("object") == identity.get("object")
+            and state.get("kind") == identity.get("object_kind")
+            and state.get("peeled_commit") == identity.get("peeled_commit")
+            and state.get("ancestor_of_base") == identity.get("ancestor_of_base")):
+        return
+
+    _check(anomaly is not None,
+           f"removed entry {tag} live tag diverges from the canonical identity "
+           "without a recorded local anomaly", errors)
+    if anomaly is None:
+        _check(state.get("object") == identity.get("object"),
+               f"removed entry {tag} tag object changed", errors)
+        _check(state.get("kind") == identity.get("object_kind"),
+               f"removed entry {tag} tag object kind changed", errors)
+        _check(state.get("peeled_commit") == identity.get("peeled_commit"),
+               f"removed entry {tag} peeled commit changed", errors)
+        _check(state.get("ancestor_of_base") == identity.get("ancestor_of_base"),
+               f"removed entry {tag} recorded ancestry does not match the audit base",
+               errors)
+        return
+    for field in ("object", "object_kind", "peeled_commit", "ancestor_of_base"):
+        _check(isinstance(anomaly.get(field), (str, bool))
+               and anomaly.get(field) not in ("", None),
+               f"removed entry {tag} local anomaly needs {field}", errors)
+    _check(anomaly.get("object") == state.get("object"),
+           f"removed entry {tag} local anomaly tag object changed", errors)
+    _check(anomaly.get("object_kind") == state.get("kind"),
+           f"removed entry {tag} local anomaly tag object kind changed", errors)
+    _check(anomaly.get("peeled_commit") == state.get("peeled_commit"),
+           f"removed entry {tag} local anomaly peeled commit changed", errors)
+    _check(anomaly.get("ancestor_of_base") == state.get("ancestor_of_base"),
+           f"removed entry {tag} local anomaly recorded ancestry does not match "
+           "the audit base", errors)
+    anomaly_actual = _is_ancestor(root, anomaly.get("peeled_commit"), base)
+    _check(anomaly.get("ancestor_of_base") == anomaly_actual,
+           f"removed entry {tag} local anomaly ancestry does not match the audit base",
            errors)
 
 
@@ -263,8 +279,8 @@ def validate(proposal, root=ROOT, tags=None, catalog=None, contract=None,
                    "ancestry base must be on origin/main", errors)
     tags = tags if tags is not None else {name: tag_state(root, name, base) for name in (
         "v1.0.40", "v3.0.0-alpha.1", "carbonpanel-v2.0.0",
-        "carbonpanel-v2.0.1", "carbonpanel-v2.1.0", *EXPECTED_REMOVED,
-        *FORBIDDEN_TAGS)}
+        "carbonpanel-v2.0.1", "carbonpanel-v2.1.0", "v2.2.0",
+        "carbonpanel-v2.2.0", *EXPECTED_REMOVED, *FORBIDDEN_TAGS)}
     catalog = catalog if catalog is not None else json.loads(_read(root, CATALOG_PATH))
     contract = contract if contract is not None else json.loads(_read(root, CONTRACT_PATH))
     index = index if index is not None else json.loads(_read(root, INDEX_PATH))
@@ -382,10 +398,13 @@ def validate(proposal, root=ROOT, tags=None, catalog=None, contract=None,
                    "2.2.0 must stay the Unreleased candidate", errors)
             _check(entry.get("artifact_identity") is None,
                    "2.2.0 must not claim a released artifact identity", errors)
-            _check(not tags.get("carbonpanel-v2.2.0", {}).get("exists"),
-                   "carbonpanel-v2.2.0 must not exist while the candidate is Unreleased", errors)
-            _check(not tag_state(root, "v2.2.0", base).get("exists"),
-                   "v2.2.0 must not exist while the candidate is Unreleased", errors)
+            for candidate in ("v2.2.0", "carbonpanel-v2.2.0"):
+                candidate_state = tags.get(candidate)
+                if candidate_state is None:
+                    candidate_state = tag_state(root, candidate, base)
+                _check(not candidate_state.get("exists"),
+                       f"{candidate} must not exist while the candidate is "
+                       "Unreleased", errors)
             changelog = _read(root, CHANGELOG_PATH)
             _check("## [Unreleased]" in changelog,
                    "CHANGELOG must still carry the Unreleased heading", errors)
@@ -514,6 +533,9 @@ def validate(proposal, root=ROOT, tags=None, catalog=None, contract=None,
            "CT controller commit must remain the tracked stable commit", errors)
     _check(DIGEST.fullmatch(str(c.get("ghcr_digest", ""))) is not None,
            "CT controller GHCR digest must be a sha256 digest", errors)
+    _check(c.get("ghcr_digest") == index.get("stable", {}).get("digest"),
+           "CT controller GHCR digest must equal the version index stable digest",
+           errors)
 
     return errors
 
@@ -532,6 +554,7 @@ def audit(root=ROOT):
     tags = {}
     for name in ("v1.0.40", "v3.0.0-alpha.1", "carbonpanel-v2.0.0",
                  "carbonpanel-v2.0.1", "carbonpanel-v2.1.0",
+                 "v2.2.0", "carbonpanel-v2.2.0",
                  "v1.0.38", "v3.0.0-beta.4", "v2.0.15", "v3.0.0-beta.3",
                  *FORBIDDEN_TAGS):
         tags[name] = tag_state(root, name, base)
@@ -682,7 +705,16 @@ def audit(root=ROOT):
 
 def preflight_status(root, proposal, tags, catalog, contract, index, ct_manifest):
     """Evaluate only local evidence; live registry/release checks stay external."""
+    errors = validate(proposal, root, tags=tags, catalog=catalog,
+                      contract=contract, index=index, ct_manifest=ct_manifest)
     checks = []
+    validation_check = {
+        "check": "proposal validates against recorded provenance",
+        "ok": not errors,
+    }
+    if errors:
+        validation_check["detail"] = "; ".join(errors)
+    checks.append(validation_check)
     identities = {
         item.get("name"): item
         for item in proposal.get("forbidden_public_identities", [])

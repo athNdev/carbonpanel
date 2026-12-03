@@ -88,24 +88,23 @@
       "display": "1.0.38",
       "tag": "v1.0.38",
       "identity": {
-        "object": "68ce7f95f264a60a2d50835b47e0f96e71dad131",
-        "object_kind": "tag",
-        "peeled_commit": "ea2f97313dd73352bec03df503030b1782abc20c",
-        "ancestor_of_base": false,
-        "classification": "carbonpanel-source-only",
-        "provenance": "origin-only"
-      },
-      "canonical_identity": {
         "object": "fed0ca10b6ca2c78645f3003b6bbe75a313ffd2b",
         "object_kind": "commit",
         "peeled_commit": "fed0ca10b6ca2c78645f3003b6bbe75a313ffd2b",
         "ancestor_of_base": true,
         "classification": "carbonpanel-source-only",
         "provenance": "origin-only",
-        "note": "Authoritative remote object recorded in docs/release-history.json; the local annotated ref is retained and never overwritten."
+        "note": "Canonical remote tag identity recorded in docs/release-history.json. This is the source of truth for validation; a clean checkout resolves refs/tags/v1.0.38 to this lightweight object."
       },
-      "reason": "The local annotated tag peels to a commit that is not an ancestor of main, while the authoritative remote object differs. It is not a Carbon Panel release.",
-      "attribution": "Retained in docs/release-history.json as carbonpanel-source-only with origin-only provenance and the local/remote ancestry discrepancy recorded."
+      "local_anomaly": {
+        "object": "68ce7f95f264a60a2d50835b47e0f96e71dad131",
+        "object_kind": "tag",
+        "peeled_commit": "ea2f97313dd73352bec03df503030b1782abc20c",
+        "ancestor_of_base": false,
+        "note": "Worker-local annotated ref observed on 2026-12-03 for an UNKNOWN reason. Retained as evidence and never overwritten; it is not the canonical identity."
+      },
+      "reason": "The canonical remote v1.0.38 is a lightweight source-only tag at fed0ca10…, an ancestor of main, and is not a Carbon Panel release. A worker-local annotated ref peeled to ea2f9731…, which is not an ancestor; that anomaly is recorded separately and is never treated as the identity.",
+      "attribution": "Retained in docs/release-history.json as carbonpanel-source-only with origin-only provenance and the canonical-remote/local-anomaly discrepancy recorded."
     },
     {
       "display": "3.0.0-beta.4",

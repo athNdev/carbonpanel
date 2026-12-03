@@ -33,6 +33,7 @@ def all_tags(base=None):
     base = base or proposal_base()
     names = ("v1.0.40", "v3.0.0-alpha.1", "carbonpanel-v2.0.0",
              "carbonpanel-v2.0.1", "carbonpanel-v2.1.0",
+             "v2.2.0", "carbonpanel-v2.2.0",
              "v1.0.38", "v3.0.0-beta.4", "v2.0.15", "v3.0.0-beta.3",
              "v1.0.0", "carbonpanel-v1.0.0", "v2.0.0-preview.1",
              "carbonpanel-v2.0.0-preview.1")
@@ -155,29 +156,35 @@ class HistoricalVersionReplacementTests(unittest.TestCase):
             ("peeled_commit", STABLE_COMMIT, "peeled commit changed"),
         )
         for tag in proposal_tool.EXPECTED_REMOVED:
+            # v1.0.38 has two permissible live shapes (canonical identity or the
+            # recorded anomaly), so assert only that a mutation is rejected.
+            exact = tag != "v1.0.38"
+
+            def assert_rejected(errors, message):
+                if exact:
+                    self.assertTrue(any(message in item and tag in item
+                                        for item in errors), errors)
+                else:
+                    self.assertTrue(any(tag in item for item in errors), errors)
+
             for field, value, message in mutations:
                 with self.subTest(tag=tag, field=field):
                     tags = copy.deepcopy(self.tags)
                     tags[tag] = dict(tags[tag], **{field: value})
-                    errors = self.validate(tags=tags)
-                    self.assertTrue(any(message in item and tag in item
-                                        for item in errors), errors)
+                    assert_rejected(self.validate(tags=tags), message)
             with self.subTest(tag=tag, field="kind"):
                 tags = copy.deepcopy(self.tags)
                 tags[tag] = dict(
                     tags[tag],
                     kind="commit" if tags[tag]["kind"] == "tag" else "tag")
-                errors = self.validate(tags=tags)
-                self.assertTrue(any("tag object kind changed" in item and tag in item
-                                    for item in errors), errors)
+                assert_rejected(self.validate(tags=tags), "tag object kind changed")
             with self.subTest(tag=tag, field="ancestor_of_base"):
                 tags = copy.deepcopy(self.tags)
                 tags[tag] = dict(
                     tags[tag],
                     ancestor_of_base=not tags[tag]["ancestor_of_base"])
-                errors = self.validate(tags=tags)
-                self.assertTrue(any("recorded ancestry does not match" in item
-                                    and tag in item for item in errors), errors)
+                assert_rejected(self.validate(tags=tags),
+                                "recorded ancestry does not match")
 
     def test_removed_source_identity_mutations_are_rejected(self):
         mutations = (
@@ -205,6 +212,14 @@ class HistoricalVersionReplacementTests(unittest.TestCase):
                 self.assertTrue(any(tag in item for item in errors), errors)
 
     def test_removed_canonical_v1038_identity_and_ancestry_are_validated(self):
+        identity = self.removed("v1.0.38")["identity"]
+        anomaly = self.removed("v1.0.38")["local_anomaly"]
+        self.assertEqual(identity["object"], CANONICAL_V1038_COMMIT)
+        self.assertEqual(identity["peeled_commit"], CANONICAL_V1038_COMMIT)
+        self.assertTrue(identity["ancestor_of_base"])
+        self.assertEqual(anomaly["object"], "68ce7f95f264a60a2d50835b47e0f96e71dad131")
+        self.assertEqual(anomaly["peeled_commit"], LOCAL_V1038_COMMIT)
+        self.assertFalse(anomaly["ancestor_of_base"])
         self.assertTrue(proposal_tool._is_ancestor(
             ROOT, CANONICAL_V1038_COMMIT, self.base))
         self.assertFalse(proposal_tool._is_ancestor(
@@ -213,17 +228,50 @@ class HistoricalVersionReplacementTests(unittest.TestCase):
             ROOT, self.removed("v2.0.15")["identity"]["peeled_commit"], self.base))
 
         proposal = copy.deepcopy(self.proposal)
-        self.removed_in(proposal, "v1.0.38")["canonical_identity"][
+        self.removed_in(proposal, "v1.0.38")["identity"][
             "ancestor_of_base"] = False
         errors = self.validate(proposal=proposal)
         self.assertTrue(any("canonical ancestry does not match" in item
                             for item in errors), errors)
 
         proposal = copy.deepcopy(self.proposal)
-        self.removed_in(proposal, "v1.0.38")["canonical_identity"][
+        self.removed_in(proposal, "v1.0.38")["identity"][
             "object"] = LOCAL_V1038_COMMIT
         errors = self.validate(proposal=proposal)
         self.assertTrue(any("canonical catalog object changed" in item
+                            for item in errors), errors)
+
+    def test_clean_checkout_resolves_to_canonical_v1038_identity(self):
+        tags = copy.deepcopy(self.tags)
+        tags["v1.0.38"] = {
+            "name": "v1.0.38", "exists": True,
+            "object": CANONICAL_V1038_COMMIT, "kind": "commit",
+            "peeled_commit": CANONICAL_V1038_COMMIT,
+            "ancestor_of_base": True,
+            "commit_date": "2026-10-20T04:43:32+00:00",
+        }
+        self.assertEqual(self.validate(tags=tags), [])
+
+    def test_undocumented_local_v1038_divergence_is_rejected(self):
+        anomaly = self.removed("v1.0.38")["local_anomaly"]
+        tags = copy.deepcopy(self.tags)
+        tags["v1.0.38"] = {
+            "name": "v1.0.38", "exists": True,
+            "object": anomaly["object"], "kind": anomaly["object_kind"],
+            "peeled_commit": anomaly["peeled_commit"],
+            "ancestor_of_base": anomaly["ancestor_of_base"],
+        }
+        proposal = copy.deepcopy(self.proposal)
+        del self.removed_in(proposal, "v1.0.38")["local_anomaly"]
+        errors = self.validate(proposal=proposal, tags=tags)
+        self.assertTrue(any("without a recorded local anomaly" in item
+                            for item in errors), errors)
+
+        proposal = copy.deepcopy(self.proposal)
+        self.removed_in(proposal, "v1.0.38")["local_anomaly"][
+            "peeled_commit"] = CANONICAL_V1038_COMMIT
+        errors = self.validate(proposal=proposal, tags=tags)
+        self.assertTrue(any("local anomaly peeled commit changed" in item
                             for item in errors), errors)
 
     def removed_in(self, proposal, tag):
@@ -301,11 +349,16 @@ class HistoricalVersionReplacementTests(unittest.TestCase):
 
         ct_manifest = copy.deepcopy(self.ct_manifest)
         ct_manifest["controller"]["ghcr_digest"] = "sha256:" + "0" * 64
+        errors = self.validate(ct_manifest=ct_manifest)
+        self.assertTrue(any("GHCR digest must equal the version index" in item
+                            for item in errors), errors)
         preflight = proposal_tool.preflight_status(
             ROOT, self.proposal, self.tags, self.catalog, self.contract,
             self.index, ct_manifest)
         checks = {item["check"]: item for item in preflight["checks"]}
         self.assertFalse(checks["CT manifest agrees with version index"]["ok"])
+        self.assertFalse(checks[
+            "proposal validates against recorded provenance"]["ok"])
         self.assertFalse(preflight["ready"])
 
     def test_audit_records_ancestry_assets_registries_and_ct_dependency(self):
@@ -313,9 +366,17 @@ class HistoricalVersionReplacementTests(unittest.TestCase):
         self.assertEqual(report["validation_errors"], [])
         self.assertEqual(report["ancestry_base"]["commit"], self.base)
         ancestry = report["tag_ancestry"]
-        self.assertFalse(ancestry["v1.0.38"]["ancestor_of_base"])
-        self.assertEqual(ancestry["v1.0.38"]["peeled_commit"],
-                         LOCAL_V1038_COMMIT)
+        # A clean checkout resolves v1.0.38 to the canonical identity; this
+        # worker's checkout carries the documented local anomaly instead.
+        v1038 = self.removed("v1.0.38")
+        live = ancestry["v1.0.38"]
+        if live["object"] == v1038["identity"]["object"]:
+            expected = v1038["identity"]
+        else:
+            expected = v1038["local_anomaly"]
+            self.assertEqual(live["object"], expected["object"])
+        self.assertEqual(live["peeled_commit"], expected["peeled_commit"])
+        self.assertEqual(live["ancestor_of_base"], expected["ancestor_of_base"])
         self.assertFalse(ancestry["v2.0.15"]["ancestor_of_base"])
         self.assertFalse(ancestry["v3.0.0-beta.3"]["ancestor_of_base"])
         self.assertTrue(ancestry["v3.0.0-beta.4"]["ancestor_of_base"])
@@ -346,6 +407,35 @@ class HistoricalVersionReplacementTests(unittest.TestCase):
         self.assertFalse(checks["replacement artifacts recorded"]["ok"])
         self.assertFalse(checks[
             "authenticated release assets and both registry indexes verified"]["ok"])
+
+    def test_existing_220_tags_are_detected(self):
+        for name in ("v2.2.0", "carbonpanel-v2.2.0"):
+            with self.subTest(tag=name):
+                tags = copy.deepcopy(self.tags)
+                tags[name] = {
+                    "name": name, "exists": True, "object": "a" * 40,
+                    "kind": "commit", "peeled_commit": "a" * 40,
+                    "ancestor_of_base": True,
+                }
+                errors = self.validate(tags=tags)
+                self.assertTrue(any(name in item and "must not exist" in item
+                                    for item in errors), errors)
+
+    def test_preflight_is_not_ready_on_validation_errors(self):
+        proposal = copy.deepcopy(self.proposal)
+        proposal["publication"]["published"] = True
+        preflight = proposal_tool.preflight_status(
+            ROOT, proposal, self.tags, self.catalog, self.contract,
+            self.index, self.ct_manifest)
+        checks = {item["check"]: item for item in preflight["checks"]}
+        self.assertFalse(checks[
+            "proposal validates against recorded provenance"]["ok"])
+        self.assertIn("publication.published",
+                      checks["proposal validates against recorded provenance"]["detail"])
+        # External verification still fails closed.
+        self.assertFalse(checks[
+            "authenticated release assets and both registry indexes verified"]["ok"])
+        self.assertFalse(preflight["ready"])
 
     def test_cli_audit_exit_zero_is_not_publication_ready(self):
         def run(command):

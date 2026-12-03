@@ -35,14 +35,15 @@ artifact set exists.
 ## Removed from the public Carbon Panel timeline
 
 These four entries disappear from the public timeline. They remain in the
-provenance catalog with their original repositories and references. The exact
-tag object, peeled commit, ancestry and catalog classification/provenance for
-each entry are recorded in the JSON and validated; duplicate displays, duplicate
-tags and any fifth removed entry are rejected.
+provenance catalog with their original repositories and references. The
+canonical remote identity (object, peeled commit, ancestry and catalog
+classification/provenance) of each entry is recorded in the JSON and validated;
+duplicate displays, duplicate tags and any fifth removed entry are rejected. A
+clean checkout resolves each ref to that canonical identity.
 
 | Removed display | Tag | Evidence | Retained attribution |
 | --- | --- | --- | --- |
-| `1.0.38` | `v1.0.38` | Local annotated tag `68ce7f95…` peels to `ea2f9731…`, which is **not** an ancestor of the audit base; the authoritative remote object is `fed0ca10…` (an ancestor). | `carbonpanel-source-only`, origin-only, ancestry discrepancy recorded. |
+| `1.0.38` | `v1.0.38` | Canonical remote identity: lightweight object `fed0ca10…` (an ancestor of the audit base). A worker-local annotated ref `68ce7f95…` peels to `ea2f9731…` (not an ancestor); it is retained as separate anomaly evidence, never as the identity. | `carbonpanel-source-only`, origin-only, canonical/local discrepancy recorded. |
 | `3.0.0-beta.4` | `v3.0.0-beta.4` | Origin annotated `e1fa3679…` peels to `896ea7a1…` (an ancestor); upstream `discohaus/discopanel` uses lightweight `a550598d…` for the same name. Origin has no release. | `upstream-name-collision`; upstream assets stay attributed upstream. |
 | `2.0.15` | `v2.0.15` | Inherited upstream commit `ba7eb27c…`; not an ancestor of the audit base; no Carbon Panel release. | `upstream-identical`, upstream repository named. |
 | `3.0.0-beta.3` | `v3.0.0-beta.3` | Inherited upstream commit `d212d112…`; not an ancestor of the audit base; no Carbon Panel release. | `upstream-identical`, upstream repository named. |
@@ -53,9 +54,12 @@ must never be moved, retargeted or used as the `1.0.0` download identity.
 
 ## Audit evidence
 
-All facts below are read-only from the checkout at the audited `HEAD`. Ancestry is
-evaluated against the recorded audit base `origin/main` = `388ca544…`, never a
-transient `HEAD`, and the base must still be on `origin/main`. Registry and
+All facts below are read-only from the checkout at the audited `HEAD`. The
+canonical remote tag identity is the source of truth; the worker-local `v1.0.38`
+anomaly is recorded only as evidence and must match the live ref exactly if it is
+present. Ancestry is evaluated against the recorded audit base `origin/main` =
+`388ca544…`, never a transient `HEAD`, and the base must still be on
+`origin/main`. Registry and
 GitHub asset facts are the recorded inventory in
 [`release-history.json`](../release-history.json); this worker made **no live
 registry or release query**.
@@ -69,8 +73,8 @@ registry or release query**.
 | `carbonpanel-v2.0.0` | annotated `e5de7def…` | `69ddb46d…` | yes |
 | `carbonpanel-v2.0.1` | lightweight | `46d2cbc7…` | yes |
 | `carbonpanel-v2.1.0` | lightweight | `7b17d06d…` | yes |
-| `v1.0.38` (local) | annotated `68ce7f95…` | `ea2f9731…` | **no** |
-| `v1.0.38` (remote/canonical) | lightweight | `fed0ca10…` | yes |
+| `v1.0.38` (canonical identity) | lightweight | `fed0ca10…` | yes |
+| `v1.0.38` (worker-local anomaly, evidence only) | annotated `68ce7f95…` | `ea2f9731…` | **no** |
 | `v3.0.0-beta.4` | annotated `e1fa3679…` | `896ea7a1…` | yes |
 | `v2.0.15` | lightweight | `ba7eb27c…` | **no** |
 | `v3.0.0-beta.3` | lightweight | `d212d112…` | **no** |
@@ -219,8 +223,10 @@ verification succeeds. This worker never publishes.
 - exactly four unique removed displays and tags stay in the provenance catalog
   with attribution, and each recorded object, peel, ancestry and source
   classification/provenance still matches live Git and catalog data;
-- the canonical `v1.0.38` object `fed0ca10…` is an ancestor of the audit base
-  while the local `ea2f9731…` ref is not;
+- the canonical `v1.0.38` identity `fed0ca10…` is an ancestor of the audit base
+  and is always compared with the provenance catalog; if the live ref instead
+  matches the recorded worker-local anomaly (`68ce7f95…` / `ea2f9731…`), that
+  anomaly must match exactly, and any undocumented divergence fails closed;
 - the inherited `v1.0.0` tag exists at object `c92a9d68…` / commit `33b5bb5d…`
   and is never treated as an alias;
 - ancestry is measured against the recorded `origin/main` base, not `HEAD`;
