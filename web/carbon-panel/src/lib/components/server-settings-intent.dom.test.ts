@@ -153,6 +153,7 @@ function installBase(batch: Record<string, unknown> = closedBatch()) {
 		getModLoaders: async () => ({
 			modloaders: [
 				{ name: 'fabric', displayName: 'Fabric' },
+				{ name: 'forge', displayName: 'Forge' },
 				{ name: 'vanilla', displayName: 'Vanilla' }
 			]
 		}),
@@ -351,6 +352,67 @@ test('an active runtime edit schedules Next restart through the typed fixture', 
 		assert.equal(stages[0].options.expectedRevision, 0);
 		assert.equal(updates.length, 0, 'scheduling never calls the immediate endpoint');
 		assert.equal(dialog('Schedule changes'), undefined);
+	} finally {
+		ui.destroy();
+	}
+});
+
+test('a loader family change schedules an explicit pin clear through the typed fixture', async () => {
+	const updates = installBase();
+	const stages = installStageFixture();
+	const pinnedServer = create(ServerSchema, {
+		id: 'srv-loader-family',
+		name: 'loader family',
+		description: '',
+		port: 25565,
+		maxPlayers: 20,
+		memory: 4096,
+		modLoader: ModLoader.FABRIC,
+		mcVersion: '1.21.1',
+		loaderVersion: '0.16.5',
+		dockerImage: 'image:one',
+		status: ServerStatus.RUNNING
+	});
+	const ui = mountBoth(pinnedServer);
+	try {
+		await flush();
+		const pin = control<HTMLSelectElement>(ui.settingsTarget, 'loader_version');
+		assert.equal(pin.value, '0.16.5', 'the loaded Fabric pin starts selected');
+
+		change(control<HTMLSelectElement>(ui.settingsTarget, 'mod_loader'), 'forge');
+		await flush(120);
+		assert.equal(
+			control<HTMLSelectElement>(ui.settingsTarget, 'loader_version').value,
+			'__latest__',
+			'the Overview form drops the old family pin'
+		);
+
+		const schedule = button(ui.settingsTarget, 'Schedule changes');
+		assert.ok(schedule, 'the runtime loader change is schedulable');
+		schedule.click();
+		await flush(120);
+		const scheduleDialog = dialog('Schedule changes');
+		assert.ok(scheduleDialog);
+		button(scheduleDialog, 'Schedule changes')!.click();
+		await flush(160);
+
+		assert.equal(stages.length, 1);
+		assert.deepEqual(stages[0].intent.changes, [
+			{
+				field: 'modLoader',
+				label: 'Mod Loader',
+				value: 'forge',
+				original: 'fabric'
+			},
+			{
+				field: 'loaderVersion',
+				label: 'Loader Version',
+				value: '',
+				original: '0.16.5'
+			}
+		]);
+		assert.equal(stages[0].intent.includesRuntime, true);
+		assert.equal(updates.length, 0, 'scheduling never calls the immediate endpoint');
 	} finally {
 		ui.destroy();
 	}

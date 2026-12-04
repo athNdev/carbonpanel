@@ -670,6 +670,61 @@ test('a pinned Loader Version stays visible and is not cleared by an unrelated s
 	}
 });
 
+test('changing the loader family clears the pin and does not restore it when switching back', async () => {
+	installOptions(['0.17.0', '0.16.5', 'latest']);
+	const updates: Array<Record<string, unknown>> = [];
+	(rpcClient as unknown as { server: Record<string, unknown> }).server = {
+		updateServer: async (request: Record<string, unknown>) => {
+			updates.push(request);
+			return {};
+		}
+	};
+
+	const pinnedServer = create(ServerSchema, {
+		id: 'srv-pinned-family',
+		name: 'pinned-family',
+		status: ServerStatus.STOPPED,
+		modLoader: ModLoader.FABRIC,
+		mcVersion: '1.21.1',
+		loaderVersion: '0.16.4',
+		dockerImage: 'image:one'
+	});
+
+	const ui = mountUi(pinnedServer);
+	try {
+		await flush(120);
+		const loader = control<HTMLSelectElement>(ui.target, 'mod_loader');
+		const pin = control<HTMLSelectElement>(ui.target, 'loader_version');
+		assert.equal(pin.value, '0.16.4', 'the loaded Fabric pin starts selected');
+
+		change(loader, 'forge');
+		await flush(120);
+		assert.equal(pin.value, '__latest__', 'a destination-family switch drops the Fabric pin');
+
+		change(loader, 'fabric');
+		await flush(120);
+		assert.equal(pin.value, '__latest__', 'switching back does not silently restore the old pin');
+		assert.equal(pin.selectedOptions[0]?.textContent?.trim(), 'Latest (recommended)');
+
+		change(loader, 'forge');
+		await flush(120);
+		type(control(ui.target, 'name'), 'pinned-family-renamed');
+		await flush(10);
+		saveButton(ui.target).click();
+		await flush();
+
+		assert.equal(updates.length, 1, 'the form sends exactly one update');
+		assert.equal(updates[0].modLoader, 'forge');
+		assert.equal(
+			updates[0].loaderVersion,
+			'',
+			'the family change carries an explicit pin clear rather than omitting it'
+		);
+	} finally {
+		ui.destroy();
+	}
+});
+
 test('a configured Mod Loader stays visible and is preserved by an unrelated save', async () => {
 	installOptions();
 	const updates: Array<Record<string, unknown>> = [];

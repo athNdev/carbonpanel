@@ -1142,7 +1142,9 @@ type UpdateServerRequest struct {
 	IdleTimeoutMinutes      *int32            `protobuf:"varint,18,opt,name=idle_timeout_minutes,json=idleTimeoutMinutes,proto3,oneof" json:"idle_timeout_minutes,omitempty"`
 	AutoDeepSleep           *bool             `protobuf:"varint,19,opt,name=auto_deep_sleep,json=autoDeepSleep,proto3,oneof" json:"auto_deep_sleep,omitempty"`
 	DeepSleepTimeoutMinutes *int32            `protobuf:"varint,20,opt,name=deep_sleep_timeout_minutes,json=deepSleepTimeoutMinutes,proto3,oneof" json:"deep_sleep_timeout_minutes,omitempty"`
-	// Change the pinned mod loader version. Ignored when empty.
+	// Change the pinned mod loader version. An explicit empty value clears the
+	// pin. When omitted, a loader family change clears the old family's pin and
+	// an unchanged loader preserves it.
 	LoaderVersion *string `protobuf:"bytes,21,opt,name=loader_version,json=loaderVersion,proto3,oneof" json:"loader_version,omitempty"`
 	// Explicitly clear the stored Description. Existing callers that send an
 	// empty description keep the historical "not supplied" meaning; this flag
@@ -1397,8 +1399,9 @@ func (x *UpdateServerResponse) GetServer() *Server {
 // ServerRuntimePatch is a typed patch of Server-owned runtime fields. It is
 // deliberately separate from ServerConfig payload keys and uses field presence:
 // an absent field is not supplied, while an explicit empty loader_version
-// clears the pin. A patch that only carries name is display metadata and must
-// not request a container recreation.
+// clears the pin. A patch that changes mod_loader without supplying
+// loader_version clears the old family's pin. A patch that only carries name is
+// display metadata and must not request a container recreation.
 type ServerRuntimePatch struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Name          *string                `protobuf:"bytes,1,opt,name=name,proto3,oneof" json:"name,omitempty"`

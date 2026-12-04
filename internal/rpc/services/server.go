@@ -2123,20 +2123,21 @@ func (s *ServerService) UpdateServer(ctx context.Context, req *connect.Request[v
 			s.log.Error("Failed to update server config memory: %v", err)
 		}
 	}
-	if msg.ModLoader != "" {
-		newLoader := destinationModLoader
-		if newLoader != originalModLoader {
-			server.ModLoader = newLoader
-			server.TPSCommand = minecraft.GetTPSCommand(server.ModLoader)
-			needsRecreation = true
-		}
+	loaderChanged := msg.ModLoader != "" && destinationModLoader != originalModLoader
+	if loaderChanged {
+		server.ModLoader = destinationModLoader
+		server.TPSCommand = minecraft.GetTPSCommand(server.ModLoader)
+		needsRecreation = true
 	}
 	if msg.McVersion != "" && msg.McVersion != originalMCVersion {
 		server.MCVersion = msg.McVersion
 		needsRecreation = true
 	}
-	if msg.LoaderVersion != nil {
-		loaderVersion, err := validateLoaderVersion(server.ModLoader, *msg.LoaderVersion)
+	if msg.LoaderVersion != nil || loaderChanged {
+		// A pin belongs to the loader family that produced it. An explicit value
+		// replaces it; otherwise a loader change clears it and an unchanged
+		// loader still preserves the stored pin.
+		loaderVersion, err := loaderPinForUpdate(originalModLoader, server.LoaderVersion, destinationModLoader, msg.LoaderVersion)
 		if err != nil {
 			return nil, connect.NewError(connect.CodeInvalidArgument, err)
 		}
@@ -2595,22 +2596,14 @@ func (s *ServerService) runtimePatchFromProto(ctx context.Context, server *stora
 		destination.ModLoader = parseModLoaderString(loader)
 		out[storage.RuntimeFieldModLoader] = string(destination.ModLoader)
 	}
-	effectiveLoader := destination.ModLoader
-	effectivePin := server.LoaderVersion
 	if patch.LoaderVersion != nil {
-		pin := *patch.LoaderVersion
-		normalized, err := validateLoaderVersion(effectiveLoader, pin)
-		if err != nil {
-			return nil, connect.NewError(connect.CodeInvalidArgument, err)
-		}
-		out[storage.RuntimeFieldLoaderVersion] = normalized
-	} else if patch.ModLoader != nil {
-		// A loader change must not leave a pin the destination loader cannot
-		// take. Require the caller to make the clear explicit.
-		if _, err := validateLoaderVersion(effectiveLoader, effectivePin); err != nil {
-			return nil, connect.NewError(connect.CodeInvalidArgument,
-				fmt.Errorf("changing the loader requires an explicit loader_version clear: %w", err))
-		}
+		// A staged patch can sit on an open batch that already changes the
+		// loader, so the live loader is not the destination to validate
+		// against. Record the supplied pin and let the staging transaction
+		// resolve the batch's effective loader. An omitted pin is likewise
+		// resolved there: it clears only when the effective family changes and
+		// otherwise preserves the pin the reviewed batch already carries.
+		out[storage.RuntimeFieldLoaderVersion] = strings.TrimSpace(patch.GetLoaderVersion())
 	}
 	if patch.DockerImage != nil {
 		image := strings.TrimSpace(patch.GetDockerImage())

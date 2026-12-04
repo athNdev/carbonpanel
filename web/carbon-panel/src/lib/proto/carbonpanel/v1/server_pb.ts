@@ -583,7 +583,9 @@ export type UpdateServerRequest = Message<'carbonpanel.v1.UpdateServerRequest'> 
 	deepSleepTimeoutMinutes?: number | undefined;
 
 	/**
-	 * Change the pinned mod loader version. Ignored when empty.
+	 * Change the pinned mod loader version. An explicit empty value clears the
+	 * pin. When omitted, a loader family change clears the old family's pin and
+	 * an unchanged loader preserves it.
 	 *
 	 * @generated from field: optional string loader_version = 21;
 	 */
@@ -642,8 +644,9 @@ export const UpdateServerResponseSchema: GenMessage<UpdateServerResponse> =
  * ServerRuntimePatch is a typed patch of Server-owned runtime fields. It is
  * deliberately separate from ServerConfig payload keys and uses field presence:
  * an absent field is not supplied, while an explicit empty loader_version
- * clears the pin. A patch that only carries name is display metadata and must
- * not request a container recreation.
+ * clears the pin. A patch that changes mod_loader without supplying
+ * loader_version clears the old family's pin. A patch that only carries name is
+ * display metadata and must not request a container recreation.
  *
  * @generated from message carbonpanel.v1.ServerRuntimePatch
  */

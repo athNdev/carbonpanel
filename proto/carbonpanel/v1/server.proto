@@ -189,7 +189,9 @@ message UpdateServerRequest {
   optional int32 idle_timeout_minutes = 18;
   optional bool auto_deep_sleep = 19;
   optional int32 deep_sleep_timeout_minutes = 20;
-  // Change the pinned mod loader version. Ignored when empty.
+  // Change the pinned mod loader version. An explicit empty value clears the
+  // pin. When omitted, a loader family change clears the old family's pin and
+  // an unchanged loader preserves it.
   optional string loader_version = 21;
   // Explicitly clear the stored Description. Existing callers that send an
   // empty description keep the historical "not supplied" meaning; this flag
@@ -211,8 +213,9 @@ message UpdateServerResponse {
 // ServerRuntimePatch is a typed patch of Server-owned runtime fields. It is
 // deliberately separate from ServerConfig payload keys and uses field presence:
 // an absent field is not supplied, while an explicit empty loader_version
-// clears the pin. A patch that only carries name is display metadata and must
-// not request a container recreation.
+// clears the pin. A patch that changes mod_loader without supplying
+// loader_version clears the old family's pin. A patch that only carries name is
+// display metadata and must not request a container recreation.
 message ServerRuntimePatch {
   optional string name = 1;
   optional string mc_version = 2;

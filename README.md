@@ -61,6 +61,10 @@ or compatible remote Docker nodes, all through one panel.
 
 [![Live server console with filtered startup logs and command controls](https://raw.githubusercontent.com/athNdev/carbonpanel/showcase-assets/assets/showcase/showcase-server-detail.png)](https://github.com/athNdev/carbonpanel/blob/showcase-assets/assets/showcase/showcase-server-detail.png)
 
+Export a stopped server as a portable ZIP or tar.gz archive, with the prepared filename, size and credential disclosure shown before you download.
+
+[![Export server archive dialog in dark mode for the stopped review-creative server, with ZIP and tar.gz format choices, stopped-server consistency, the prepared archive filename and size, and the credential disclosure](https://raw.githubusercontent.com/athNdev/carbonpanel/showcase-assets/assets/showcase/showcase-server-archive.png)](https://github.com/athNdev/carbonpanel/blob/showcase-assets/assets/showcase/showcase-server-archive.png)
+
 ### Worlds, kept as revisions.
 
 Keep a world snapshot as an immutable library revision, then review its
@@ -90,6 +94,8 @@ auditable action.
 Prepare compatible configuration and content changes in one batch. Review
 them together, then choose the next restart, a scheduled time or an idle window.
 Staging leaves the live files alone; applying to a running server includes a restart.
+
+[![Server Configuration in dark mode with a staged MOTD edit and the shared Schedule changes dialog offering Next restart, When empty and Pick a time, with the unchanged live-server statement](https://raw.githubusercontent.com/athNdev/carbonpanel/showcase-assets/assets/showcase/showcase-schedule-dialog.png)](https://github.com/athNdev/carbonpanel/blob/showcase-assets/assets/showcase/showcase-schedule-dialog.png)
 
 [Read the update guide ↗](https://carbonpanel.dev/docs/guides/staged-updates/)
 

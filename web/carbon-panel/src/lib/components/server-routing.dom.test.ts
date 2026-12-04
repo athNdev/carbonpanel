@@ -526,6 +526,55 @@ test('a proxy-mode switch keeps its stop reason in the tab header and describes 
 	}
 });
 
+test('the in-header stop reason is scrolled fully above the floating bar', async () => {
+	installProxy({ hostname: 'alpha.example.com' });
+	const bar = document.createElement('div');
+	bar.setAttribute('data-carbon-floating-action-bar', 'true');
+	bar.getBoundingClientRect = () =>
+		({ top: 638, bottom: 718, left: 0, right: 390, width: 390, height: 80 }) as DOMRect;
+	document.body.appendChild(bar);
+
+	const originalRect = HTMLElement.prototype.getBoundingClientRect;
+	HTMLElement.prototype.getBoundingClientRect = function getBoundingClientRect() {
+		if (this instanceof HTMLElement && this.id === 'routing-save-reason') {
+			return {
+				top: 619,
+				bottom: 659,
+				left: 16,
+				right: 374,
+				width: 358,
+				height: 40
+			} as DOMRect;
+		}
+		return originalRect.call(this);
+	};
+	const scrollCalls: Array<[number, number]> = [];
+	const originalScrollBy = window.scrollBy;
+	window.scrollBy = ((x: number, y: number) => {
+		scrollCalls.push([x, y]);
+	}) as typeof window.scrollBy;
+
+	const view = mountUi(runningServer);
+	try {
+		await flush();
+		const input = hostnameInput(view.target);
+		typeInto(input, '');
+		await flush();
+
+		const reason = view.target.querySelector('#routing-save-reason');
+		assert.ok(reason, 'the running-server refusal is in the tab header');
+		assert.ok(
+			scrollCalls.some(([x, y]) => x === 0 && y === 29),
+			'the page scrolls the 21px-covered reason plus the 8px gap above the bar'
+		);
+	} finally {
+		HTMLElement.prototype.getBoundingClientRect = originalRect;
+		window.scrollBy = originalScrollBy;
+		view.destroy();
+		bar.remove();
+	}
+});
+
 test('clearing a saved hostname shows the server-name default instead of echoing the saved value', async () => {
 	installProxy({ hostname: 'alpha.example.com' });
 	const view = mountUi(runningServer);
@@ -888,14 +937,16 @@ test('a duplicate route list that arrives after typing blocks save and shows the
 
 test('an active hostname-only rename stays savable when the route list arrives late', async () => {
 	const requests: UpdateRequest[] = [];
+	let current = 'alpha.example.com';
 	const routes = deferred<{
 		routes: Array<{ hostname: string; serverId: string; active: boolean }>;
 	}>();
 	(rpcClient as unknown as { proxy: Record<string, unknown> }).proxy = {
-		getServerRouting: async () => routingInfo('alpha.example.com'),
+		getServerRouting: async () => routingInfo(current),
 		getProxyRoutes: () => routes.promise,
 		updateServerRouting: async (request: UpdateRequest) => {
 			requests.push({ ...request });
+			current = request.proxyHostname;
 		}
 	};
 	const view = mountUi(runningServer);
@@ -934,6 +985,11 @@ test('an active hostname-only rename stays savable when the route list arrives l
 		assert.deepEqual(requests, [
 			{ serverId: 'srv-1', proxyHostname: 'renamed.example.com', requireStopped: true }
 		]);
+		assert.equal(
+			hostnameInput(view.target).value,
+			'renamed.example.com',
+			'the saved hostname survives the post-save refresh'
+		);
 		assert.equal(routing.isDirty(), false);
 	} finally {
 		routes.resolve({ routes: [] });
@@ -944,12 +1000,14 @@ test('an active hostname-only rename stays savable when the route list arrives l
 test('a delayed conflict for a submitted hostname does not block a newer draft', async () => {
 	const updates = [deferred<void>(), deferred<void>()];
 	const requests: UpdateRequest[] = [];
+	let current = 'alpha.example.com';
 	(rpcClient as unknown as { proxy: Record<string, unknown> }).proxy = {
-		getServerRouting: async () => routingInfo('alpha.example.com'),
+		getServerRouting: async () => routingInfo(current),
 		getProxyRoutes: async () => ({ routes: [] }),
-		updateServerRouting: (request: UpdateRequest) => {
+		updateServerRouting: async (request: UpdateRequest) => {
 			requests.push({ ...request });
-			return updates[requests.length - 1].promise;
+			await updates[requests.length - 1].promise;
+			current = request.proxyHostname;
 		}
 	};
 	const view = mountUi(runningServer);
@@ -1009,6 +1067,11 @@ test('a delayed conflict for a submitted hostname does not block a newer draft',
 		updates[1].resolve();
 		await flush();
 		assert.equal(routing.isDirty(), false, 'the newer draft saves cleanly');
+		assert.equal(
+			hostnameInput(view.target).value,
+			'second.example.com',
+			'the saved hostname survives the post-save refresh'
+		);
 		assert.deepEqual(successToasts, ['Routing configuration saved']);
 	} finally {
 		updates[0].resolve();

@@ -268,14 +268,15 @@ one at https://mozilla.org/MPL/2.0/.
 	const loaderTakesVersion = $derived(modLoaderTakesVersion(formData.modLoader));
 
 	/**
-	 * A loader without a build pin hides the control. Carry the explicit empty
-	 * value so staging clears the stored pin instead of omitting it and making
-	 * OSS-510 refuse the inconsistent loader/pin pair.
+	 * A loader build pin belongs to the loader family that produced it. Clear it
+	 * on every family change (not only when the destination cannot pin) so the
+	 * form carries an explicit clear or a deliberate replacement. Switching back
+	 * leaves it cleared instead of silently restoring the old family's build.
 	 */
 	function handleModLoaderChange(event: Event) {
 		const loader = (event.currentTarget as HTMLSelectElement).value;
+		if (loader !== formData.modLoader) formData.loaderVersion = '';
 		formData.modLoader = loader;
-		if (!modLoaderTakesVersion(loader)) formData.loaderVersion = '';
 	}
 
 	$effect(() => {
@@ -717,7 +718,7 @@ one at https://mozilla.org/MPL/2.0/.
 	}
 </script>
 
-<div class="h-full space-y-6 overflow-y-auto p-4">
+<div class="server-settings-body h-full space-y-6 overflow-y-auto p-4">
 	{#if !editPlan.cachedStopped}
 		<div
 			role="alert"
@@ -1204,6 +1205,11 @@ one at https://mozilla.org/MPL/2.0/.
 			{saveBlockedReason}
 		</p>
 	{/if}
+	<div
+		class="server-settings-bar-clearance"
+		data-server-settings-bar-clearance
+		aria-hidden="true"
+	></div>
 </div>
 <CarbonConfirm
 	bind:open={confirmOpen}
@@ -1213,3 +1219,19 @@ one at https://mozilla.org/MPL/2.0/.
 	onconfirm={confirmMigrate}
 	onclose={() => (pendingMigrate = null)}
 />
+
+<style>
+	/*
+	 * Overview owns its own scrollport inside the tab panel body. Reserve the
+	 * floating bar's published height here too, so focusing Memory or another
+	 * late field scrolls it clear instead of leaving it behind the bar. The
+	 * surrounding ServerTabPanel also opts into the shared reserve contract.
+	 */
+	.server-settings-body {
+		scroll-padding-bottom: calc(var(--carbon-floating-bar-clearance, 0px) + var(--carbon-space-4));
+	}
+
+	.server-settings-bar-clearance {
+		block-size: calc(var(--carbon-floating-bar-clearance, 0px) + var(--carbon-space-4));
+	}
+</style>

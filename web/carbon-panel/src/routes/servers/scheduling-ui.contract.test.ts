@@ -15,6 +15,9 @@ const card = read('../../lib/components/server-ui/ScheduledChanges.svelte');
 const bar = read('../../lib/components/carbon/CarbonFloatingActionBar.svelte');
 const toaster = read('../../lib/components/ui/sonner/sonner.svelte');
 const configuration = read('../../lib/components/server-configuration.svelte');
+const routing = read('../../lib/components/server-routing.svelte');
+const settings = read('../../lib/components/server-settings.svelte');
+const serverTabPanel = read('../../lib/components/server-ui/ServerTabPanel.svelte');
 const route = read('./[id]/+page.svelte');
 
 test('the schedule dialog is a Carbon modal with one labelled decision', () => {
@@ -219,7 +222,7 @@ test('toasts lift above the floating bar at every width', () => {
 	);
 });
 
-test('the floating bar focus anchor stays below the fixed header', () => {
+test('the floating bar focus anchor clears the page heading and the bar', () => {
 	const source = bar;
 	const idle = /:global\(\.schedule-focus-anchor\)\s*\{([^}]*)\}/.exec(source)?.[1] ?? '';
 	const focused =
@@ -227,10 +230,81 @@ test('the floating bar focus anchor stays below the fixed header', () => {
 			source
 		)?.[1] ?? '';
 	assert.match(idle, /position:\s*fixed/);
-	assert.match(idle, /top:\s*3\.5rem/);
+	assert.match(
+		idle,
+		/bottom:\s*calc\(var\(--carbon-floating-bar-clearance, 0px\) \+ 0\.75rem\)/,
+		'the focused chip sits in the gap above the bar instead of over the heading'
+	);
+	assert.doesNotMatch(
+		idle,
+		/top:\s*3\.5rem/,
+		'the anchor no longer starts inside the page heading'
+	);
 	assert.match(idle, /pointer-events:\s*none/);
 	assert.match(focused, /clip-path:\s*none/);
 	assert.match(focused, /outline:\s*2px solid/);
+});
+
+test('server-detail forms reserve the floating bar clearance', () => {
+	assert.match(serverTabPanel, /reserveFloatingBar\?: boolean/);
+	assert.match(
+		serverTabPanel,
+		/scroll-padding-bottom: calc\(\s*var\(--carbon-floating-bar-clearance, 0px\) \+ var\(--carbon-space-4\)\s*\)/s,
+		'the form body scrollport reserves the published bar height'
+	);
+	assert.match(
+		serverTabPanel,
+		/data-server-tab-bar-clearance/,
+		'a real trailing spacer extends the form scroll extent'
+	);
+	assert.match(
+		serverTabPanel,
+		/block-size: calc\(var\(--carbon-floating-bar-clearance, 0px\) \+ var\(--carbon-space-4\)\)/,
+		'the spacer and scroll padding use the same Carbon token'
+	);
+
+	assert.match(
+		route,
+		/<ServerTabPanel[\s\S]*?title="Server Settings"[\s\S]*?reserveFloatingBar/,
+		'Overview opts into the shared clearance contract'
+	);
+	assert.match(
+		route,
+		/data-server-detail-bar-clearance/,
+		'the page reserves bar height after its tab content'
+	);
+	assert.match(
+		route,
+		/scroll-padding-bottom: calc\(\s*var\(--carbon-floating-bar-clearance, 0px\) \+ var\(--carbon-space-4\)/s,
+		'main reserves the bar height for into-view scrolling'
+	);
+
+	assert.match(settings, /class="server-settings-body/, 'Overview owns a named scrollport');
+	assert.match(settings, /data-server-settings-bar-clearance/);
+	assert.match(
+		settings,
+		/scroll-padding-bottom: calc\(\s*var\(--carbon-floating-bar-clearance, 0px\) \+ var\(--carbon-space-4\)/s,
+		'Overview reserves the bar height inside its own scroller'
+	);
+
+	assert.match(routing, /reserveFloatingBar/);
+	assert.match(routing, /data-routing-save-reason|routing-save-reason/);
+	assert.match(
+		routing,
+		/revealAboveFloatingBar/,
+		'the in-header refusal reason is scrolled clear of the bar'
+	);
+	assert.match(
+		routing,
+		/revealBlockedReason/,
+		'the header reason has its own reveal path, outside the field scrollport'
+	);
+
+	assert.match(
+		configuration,
+		/reserveFloatingBar/,
+		'Configuration opts into the shared clearance contract'
+	);
 });
 
 test('configuration delegates scheduling to the shared bar without inline batch UI', () => {
