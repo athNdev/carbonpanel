@@ -203,7 +203,7 @@ test('settings and configuration register and keep their existing save semantics
 	assert.match(configuration, /label: 'Server Configuration'/);
 	assert.match(
 		configuration,
-		/save: \(\) => runPersist\(\{ stage: false \}, true\)/,
+		/save: async \(\) => \{\s*await runPersist\(\{ stage: false \}, true\);/,
 		'bar save applies immediately'
 	);
 	assert.match(

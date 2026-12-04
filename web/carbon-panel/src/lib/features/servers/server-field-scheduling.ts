@@ -53,7 +53,7 @@ export interface ServerFieldSchedulingAdapter {
 	stage(
 		intent: ServerScheduleIntent,
 		options: ServerFieldStageOptions
-	): Promise<ServerFieldStageResult>;
+	): Promise<ServerFieldStageResult | void>;
 }
 
 /** A refusal the UI can show verbatim; it is not an RPC failure. */
@@ -194,7 +194,7 @@ function applyChange(patch: ServerRuntimePatch, change: ScheduledServerFieldChan
 
 const defaultAdapter: ServerFieldSchedulingAdapter = {
 	available: true,
-	async stage(intent, options): Promise<ServerFieldStageResult> {
+	async stage(intent, options): Promise<ServerFieldStageResult | void> {
 		if (intent.changes.length === 0) {
 			throw new ServerFieldStageError('No server settings changes can be scheduled.');
 		}
@@ -218,9 +218,15 @@ const defaultAdapter: ServerFieldSchedulingAdapter = {
 			throw new ServerFieldStageError(runtimeStageErrorMessage(error), { cause: error });
 		}
 		const batch = response.batch;
+		if (!batch) {
+			// A mixed-version server can acknowledge the stage without returning
+			// the batch. Do not invent a closed batch or a replacement identity:
+			// the caller keeps the reviewed identity it already sent.
+			return;
+		}
 		return {
-			batchId: batch?.batchId ?? options.expectedBatchId ?? '',
-			revision: Number(batch?.revision ?? 0n)
+			batchId: batch.batchId ?? '',
+			revision: Number(batch.revision ?? 0n)
 		};
 	}
 };

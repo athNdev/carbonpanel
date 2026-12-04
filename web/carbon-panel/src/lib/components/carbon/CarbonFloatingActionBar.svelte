@@ -39,6 +39,10 @@
 	} from '../../stores/scheduled-batch';
 	import ScheduleChangesDialog from '../ScheduleChangesDialog.svelte';
 	import {
+		acknowledgeStageIdentity,
+		type ScheduledStageReceipt
+	} from '../../features/servers/schedule-stage-identity';
+	import {
 		draftFromStoredWindow,
 		type ScheduleWindowDraft
 	} from '../../features/servers/schedule-window';
@@ -385,6 +389,9 @@
 	 * batch nor get discarded. The dialog owns refusal messages.
 	 */
 	async function scheduleAll(window: ScheduleWindowDraft) {
+		if (savingAll || addingToBatch || anySaving) {
+			throw new Error('Wait for the save in flight to finish before scheduling.');
+		}
 		// A retry clears the visible error before its replacement read settles.
 		// Treat that window as unknown state, not as a closed batch.
 		if (batchLoading || !batchLoaded) {
@@ -427,9 +434,34 @@
 			if (entries.length === 0) throw new Error('No unsaved changes can be scheduled.');
 			claimed = entries;
 			claimSections(claimed);
-			for (const entry of entries) {
+			const batchServerId = serverId;
+			// Start from the reviewed identity. Each successful stage returns the
+			// exact batch it committed, so the next section joins that batch even
+			// when the first section created it. Never take this identity from a
+			// later read that another surface could have retargeted.
+			let identity: ScheduledStageReceipt = {
+				batchId: reviewed.batchId,
+				revision: reviewed.revision
+			};
+			for (let index = 0; index < entries.length; index += 1) {
+				if (serverId !== batchServerId) {
+					throw new Error('The server changed. Review the current schedule and try again.');
+				}
+				const entry = entries[index];
 				attemptedStage = true;
-				await entry.schedule!(window, reviewed.revision, reviewed.batchId, { silent: true });
+				const receipt = await entry.schedule!(window, identity.revision, identity.batchId, {
+					silent: true
+				});
+				if (serverId !== batchServerId) {
+					throw new Error('The server changed. Review the current schedule and try again.');
+				}
+				identity = acknowledgeStageIdentity({
+					current: identity,
+					receipt,
+					moreRemaining: entries
+						.slice(index + 1)
+						.some((candidate) => candidate.isDirty() && !candidate.saving())
+				});
 			}
 			if (serverId) await refreshScheduledBatch(serverId);
 			// Staging makes the sections clean, which removes the bar and the
@@ -463,8 +495,6 @@
 		const batchServerId = serverId;
 		if (!batchServerId || batchLoading || !batchLoaded || batchError) return;
 		if (!pendingBatch || batchLegacy) return;
-		const expectedBatchId = batch.batchId;
-		const expectedRevision = batch.revision;
 		const expectedWindow = batch.window;
 		const window = draftFromStoredWindow(batch.window, batch.applyAtUnix, batch.idleMinutes);
 		const entries = schedulable.filter((entry) => entry.isDirty() && !entry.saving());
@@ -482,14 +512,34 @@
 		let appendFailed = false;
 		try {
 			let staged = 0;
-			for (const entry of entries) {
+			// The reviewed batch stays the target. A successful mutation may
+			// acknowledge its successor revision, which is the only reason to
+			// advance; a foreign batch id is refused below.
+			let identity: ScheduledStageReceipt = {
+				batchId: batch.batchId,
+				revision: batch.revision
+			};
+			for (let index = 0; index < entries.length; index += 1) {
 				if (serverId !== batchServerId) {
 					throw new Error('The server changed. Review the current schedule and try again.');
 				}
 				// A section saved by another surface while this run is in flight
 				// has nothing left to append; skip it instead of failing the add.
+				const entry = entries[index];
 				if (!entry.isDirty() || entry.saving()) continue;
-				await entry.schedule!(window, expectedRevision, expectedBatchId, { silent: true });
+				const receipt = await entry.schedule!(window, identity.revision, identity.batchId, {
+					silent: true
+				});
+				if (serverId !== batchServerId) {
+					throw new Error('The server changed. Review the current schedule and try again.');
+				}
+				identity = acknowledgeStageIdentity({
+					current: identity,
+					receipt,
+					moreRemaining: entries
+						.slice(index + 1)
+						.some((candidate) => candidate.isDirty() && !candidate.saving())
+				});
 				staged += 1;
 			}
 			if (staged === 0) return;

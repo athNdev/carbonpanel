@@ -185,7 +185,12 @@ test('the floating bar keeps its own immutable scheduling integration', () => {
 		/dirtyList\.filter\(\(entry\) => entry\.schedule && entry\.scheduleReady\?\.\(\) !== false\)/
 	);
 	assert.match(bar, /await refreshScheduledBatch\(serverId\)[\s\S]*?if \(reviewed\.open\)/);
-	assert.match(bar, /entry\.schedule!\(window, reviewed\.revision, reviewed\.batchId/);
+	assert.match(
+		bar,
+		/entry\.schedule!\(window, identity\.revision, identity\.batchId/,
+		'each stage joins the identity the previous mutation acknowledged'
+	);
+	assert.match(bar, /acknowledgeStageIdentity\(\{/);
 });
 
 test('toasts lift above the floating bar at every width', () => {

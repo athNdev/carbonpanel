@@ -18,6 +18,7 @@
  */
 
 import { derived, get, writable } from 'svelte/store';
+import type { ScheduledStageReceipt } from '$lib/features/servers/schedule-stage-identity';
 import type { ScheduleWindowDraft } from '$lib/features/servers/schedule-window';
 
 /**
@@ -66,14 +67,16 @@ export interface DirtySectionEntry {
 	 * applying them. Only sections whose writes the batch can carry register it.
 	 * expectedBatchId and expectedRevision are the open batch the caller
 	 * reviewed; a stale one is refused instead of retargeting the batch. silent
-	 * keeps a dialog-owned failure inline.
+	 * keeps a dialog-owned failure inline. A successful stage returns the batch
+	 * identity it committed so the caller can stage the next section on the same
+	 * batch without an unscoped read.
 	 */
 	readonly schedule?: (
 		window: ScheduleWindowDraft,
 		expectedRevision?: number,
 		expectedBatchId?: string,
 		options?: { silent?: boolean }
-	) => Promise<void>;
+	) => Promise<ScheduledStageReceipt | void>;
 	/** False when the section has no eligible edits to add to a batch. */
 	readonly scheduleReady?: () => boolean;
 	/**

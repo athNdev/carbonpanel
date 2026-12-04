@@ -646,7 +646,7 @@ one at https://mozilla.org/MPL/2.0/.
 				if (invalid) throw new Error(invalid);
 				const savedServerId = server.id;
 				const sent = snapshotForm(formData);
-				await capability.stage(intent, {
+				const receipt = await capability.stage(intent, {
 					window,
 					expectedBatchId: expectedBatchId ?? '',
 					expectedRevision: expectedRevision ?? 0,
@@ -657,6 +657,7 @@ one at https://mozilla.org/MPL/2.0/.
 				baseline = applyScheduleToBaseline(baseline, sent, intent);
 				if (!options?.silent) toast.success('Server settings scheduled');
 				onUpdate?.();
+				return receipt;
 			}
 		});
 		return () => dirtySections.unregister('overview');

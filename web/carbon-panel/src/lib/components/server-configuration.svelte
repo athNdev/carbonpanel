@@ -46,6 +46,7 @@ one at https://mozilla.org/MPL/2.0/.
 		type ConfigCategory,
 		type ConfigProperty
 	} from '$lib/proto/carbonpanel/v1/config_pb';
+	import type { ScheduledStageReceipt } from '$lib/features/servers/schedule-stage-identity';
 	import type { ScheduleWindowDraft } from '$lib/features/servers/schedule-window';
 
 	interface Props {
@@ -353,7 +354,7 @@ one at https://mozilla.org/MPL/2.0/.
 		expectedRevision?: number;
 		expectedBatchId?: string;
 		silent?: boolean;
-	}): Promise<boolean> {
+	}): Promise<{ applied: boolean; receipt?: ScheduledStageReceipt }> {
 		if (!hasChanges) throw new ConfigurationSaveError('No changes to save');
 		const stageUpdate = !!server && options.stage;
 		if (server && !stageUpdate && !confirmedStopped) {
@@ -377,9 +378,9 @@ one at https://mozilla.org/MPL/2.0/.
 
 		if (onSave) {
 			await onSave(updates);
-			return true;
+			return { applied: true };
 		}
-		if (!server) return false;
+		if (!server) return { applied: false };
 
 		const savedServerId = server.id;
 		const sent = { ...updates };
@@ -405,7 +406,7 @@ one at https://mozilla.org/MPL/2.0/.
 		);
 		// The operator may have moved to another server while the request
 		// ran: its response and baseline belong to the server that sent it.
-		if (server?.id !== savedServerId) return false;
+		if (server?.id !== savedServerId) return { applied: false };
 		// Capture the form as the user sees it only after the request
 		// resolves: anything typed while it was in flight is still live
 		// here, and the response refresh must not drop it.
@@ -414,7 +415,19 @@ one at https://mozilla.org/MPL/2.0/.
 		processConfig(response.categories);
 		rebaselineAfterSave(sent, inFlightValues, inFlightEnabled);
 		await refreshScheduledBatch(savedServerId);
-		return true;
+		return {
+			applied: true,
+			// A mixed-version server omits the additive receipt. Leaving it
+			// undefined keeps the reviewed identity instead of inventing a
+			// closed batch; a newer server always returns the committed id.
+			receipt:
+				stageUpdate && response.batchId
+					? {
+							batchId: response.batchId,
+							revision: Number(response.batchRevision ?? 0n)
+						}
+					: undefined
+		};
 	}
 
 	function toastSaveFailure(stage: boolean, error: unknown): string {
@@ -445,23 +458,25 @@ one at https://mozilla.org/MPL/2.0/.
 			announce?: boolean;
 		},
 		rethrow: boolean
-	): Promise<void> {
+	): Promise<ScheduledStageReceipt | undefined> {
 		saving = true;
 		try {
-			const applied = await persistChanges(options);
-			if (!applied) return;
-			if (options.announce === false) return;
-			if (options.stage) {
-				toast.success('Configuration scheduled');
-				toast.info('The server was not restarted. These changes wait for the chosen window.');
-			} else {
-				toast.success('Configuration saved');
-				if (pendingBatch) {
-					toast.info(
-						'Applied now. Scheduled changes that touch the same settings may be refused when they apply.'
-					);
+			const { applied, receipt } = await persistChanges(options);
+			if (!applied) return undefined;
+			if (options.announce !== false) {
+				if (options.stage) {
+					toast.success('Configuration scheduled');
+					toast.info('The server was not restarted. These changes wait for the chosen window.');
+				} else {
+					toast.success('Configuration saved');
+					if (pendingBatch) {
+						toast.info(
+							'Applied now. Scheduled changes that touch the same settings may be refused when they apply.'
+						);
+					}
 				}
 			}
+			return receipt;
 		} catch (error) {
 			if (options.announce !== false) {
 				const reason = toastSaveFailure(options.stage, error);
@@ -470,6 +485,7 @@ one at https://mozilla.org/MPL/2.0/.
 				console.error(error);
 			}
 			if (rethrow) throw error instanceof Error ? error : new Error('Save failed');
+			return undefined;
 		} finally {
 			saving = false;
 		}
@@ -520,7 +536,9 @@ one at https://mozilla.org/MPL/2.0/.
 			id: 'configuration',
 			label: 'Server Configuration',
 			isDirty: () => hasChanges,
-			save: () => runPersist({ stage: false }, true),
+			save: async () => {
+				await runPersist({ stage: false }, true);
+			},
 			undo: handleReset,
 			saving: () => isSaving,
 			// While an instance is active the bar must not offer an immediate
