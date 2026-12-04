@@ -233,7 +233,13 @@ one at https://mozilla.org/MPL/2.0/.
 			if (server.id !== savedServerId) return;
 			const message = inlineRpcMessage(error, 'Failed to save routing configuration');
 			if (message.includes('Conflict') || message.includes('already in use')) {
-				hostnameServerError = 'Hostname already in use by another server';
+				// The refusal belongs to the hostname that was submitted. A newer
+				// draft typed while the RPC ran is a different value: its own input
+				// and the latest route list decide again, so a late AlreadyExists
+				// reply must not leave the Save action blocked behind the old one.
+				if (hostname === sent) {
+					hostnameServerError = 'Hostname already in use by another server';
+				}
 			} else if (!rethrow && !wasRpcErrorToasted(error)) {
 				// The RPC interceptor already surfaced an untagged failure once;
 				// when the bar rethrows, its aggregate message is the single

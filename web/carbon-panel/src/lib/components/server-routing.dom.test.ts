@@ -940,3 +940,138 @@ test('an active hostname-only rename stays savable when the route list arrives l
 		view.destroy();
 	}
 });
+
+test('a delayed conflict for a submitted hostname does not block a newer draft', async () => {
+	const updates = [deferred<void>(), deferred<void>()];
+	const requests: UpdateRequest[] = [];
+	(rpcClient as unknown as { proxy: Record<string, unknown> }).proxy = {
+		getServerRouting: async () => routingInfo('alpha.example.com'),
+		getProxyRoutes: async () => ({ routes: [] }),
+		updateServerRouting: (request: UpdateRequest) => {
+			requests.push({ ...request });
+			return updates[requests.length - 1].promise;
+		}
+	};
+	const view = mountUi(runningServer);
+
+	try {
+		await flush();
+		const routing = get(dirtySectionEntries).find((entry) => entry.id === 'routing');
+		assert.ok(routing);
+		const input = hostnameInput(view.target);
+
+		typeInto(input, 'first.example.com');
+		await flush(10);
+		saveButton(view.target).click();
+		await flush(10);
+		assert.equal(requests.length, 1, 'the first draft was submitted');
+		assert.equal(requests[0].proxyHostname, 'first.example.com');
+
+		// A different, newer draft replaces the one that is still in flight.
+		typeInto(input, 'second.example.com');
+		await flush(10);
+		assert.equal(routing.saveReady?.(), true, 'the newer draft is locally valid');
+
+		// The server refuses only the already-submitted first draft.
+		updates[0].reject(
+			Object.assign(new Error('[already_exists] hostname "first.example.com" is already in use'), {
+				__rpcToasted: true
+			})
+		);
+		await flush();
+
+		assert.equal(input.value, 'second.example.com', 'the newer draft stays visible');
+		assert.equal(
+			input.getAttribute('aria-invalid'),
+			null,
+			'the stale conflict does not invalidate the newer draft'
+		);
+		assert.doesNotMatch(
+			view.target.textContent ?? '',
+			/Hostname already in use by another server/,
+			'the stale conflict does not surface against the newer draft'
+		);
+		assert.equal(routing.saveReady?.(), true, 'the newer draft is still savable');
+		assert.deepEqual(
+			routing.saveEligibility?.(),
+			{ canSave: true, partial: false, reason: '' },
+			'the shared bar sees the newer draft as wholly writable'
+		);
+		for (const button of saveButtons(view.target)) {
+			assert.equal(button.disabled, false, 'the stale conflict does not disable save');
+		}
+
+		saveButton(view.target).click();
+		await flush(10);
+		assert.equal(requests.length, 2, 'the newer draft reaches the RPC');
+		assert.equal(requests[1].proxyHostname, 'second.example.com');
+
+		updates[1].resolve();
+		await flush();
+		assert.equal(routing.isDirty(), false, 'the newer draft saves cleanly');
+		assert.deepEqual(successToasts, ['Routing configuration saved']);
+	} finally {
+		updates[0].resolve();
+		updates[1].resolve();
+		view.destroy();
+	}
+});
+
+test('a conflict refusal for the current draft stays on the field with focus', async () => {
+	const update = deferred<void>();
+	(rpcClient as unknown as { proxy: Record<string, unknown> }).proxy = {
+		getServerRouting: async () => routingInfo('alpha.example.com'),
+		getProxyRoutes: async () => ({ routes: [] }),
+		updateServerRouting: () => update.promise
+	};
+	const view = mountUi(runningServer);
+
+	try {
+		await flush();
+		const routing = get(dirtySectionEntries).find((entry) => entry.id === 'routing');
+		assert.ok(routing);
+		const input = hostnameInput(view.target);
+
+		typeInto(input, 'taken.example.com');
+		await flush(10);
+		input.focus();
+		assert.equal(document.activeElement, input, 'the operator is still in the field');
+		saveButton(view.target).click();
+		await flush(10);
+
+		update.reject(new Error('[already_exists] hostname "taken.example.com" is already in use'));
+		await flush();
+
+		assert.equal(
+			input.value,
+			'taken.example.com',
+			'the refused draft stays live for a retry or undo'
+		);
+		assert.equal(input.getAttribute('aria-invalid'), 'true');
+		assert.equal(
+			input.getAttribute('aria-describedby'),
+			'routing-save-reason',
+			'the field is described by the conflict reason'
+		);
+		const reason = view.target.querySelector('#routing-save-reason');
+		assert.equal(reason?.textContent?.trim(), 'Hostname already in use by another server');
+		assert.ok(reason?.closest('.server-tab-header'), 'the reason stays in the header');
+		assert.equal(document.activeElement, input, 'the refusal does not move focus out of the field');
+		assert.equal(routing.saveReady?.(), false, 'the refused current draft is not savable');
+		assert.deepEqual(
+			routing.saveEligibility?.(),
+			{
+				canSave: false,
+				partial: true,
+				reason: 'Hostname already in use by another server'
+			},
+			'the shared bar labels the current draft as partially blocked'
+		);
+		for (const button of saveButtons(view.target)) {
+			assert.equal(button.disabled, true, 'the current conflict disables every save path');
+		}
+	} finally {
+		update.resolve();
+		view.destroy();
+	}
+});
