@@ -21,7 +21,8 @@ one at https://mozilla.org/MPL/2.0/.
 		CarbonInlineLoading,
 		CarbonConfirm,
 		CarbonErrorState,
-		CarbonPageHeader
+		CarbonPageHeader,
+		CredentialUnavailableNotice
 	} from '$lib/components/carbon';
 	import { toast } from 'svelte-sonner';
 	import {
@@ -392,15 +393,7 @@ one at https://mozilla.org/MPL/2.0/.
 					</div>
 
 					{#if demoMode}
-						<div
-							class="rounded-none border border-dashed border-border bg-background p-4 text-center"
-						>
-							<Key class="mx-auto mb-2 h-6 w-6 text-muted-foreground" />
-							<p class="text-xs text-muted-foreground">
-								Credential changes are not available in the public demo. This visitor uses a
-								synthetic session, so no password, provider, or recovery key is accepted here.
-							</p>
-						</div>
+						<CredentialUnavailableNotice />
 					{:else if user.authProvider === 'local' || !user.authProvider}
 						<div class="pt-2">
 							<h3 class="mb-3 text-sm font-semibold text-foreground">Change password</h3>
