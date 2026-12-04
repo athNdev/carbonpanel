@@ -11,7 +11,6 @@ import (
 	"fmt"
 
 	"connectrpc.com/connect"
-	"google.golang.org/protobuf/proto"
 
 	storage "github.com/athNdev/carbon-panel/internal/db"
 	v1 "github.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1"
@@ -36,10 +35,10 @@ func changedStopOnlyFields(server *storage.Server, msg *v1.UpdateServerRequest) 
 	if msg.GetMemory() > 0 && int(msg.GetMemory()) != server.Memory {
 		changed = append(changed, "memory")
 	}
-	if additionalPortsChanged(server.AdditionalPorts, msg.GetAdditionalPorts()) {
+	if additionalPortsChangedForAdmission(server.AdditionalPorts, msg.GetAdditionalPorts()) {
 		changed = append(changed, "additional ports")
 	}
-	if msg.DockerOverrides != nil && !proto.Equal(msg.DockerOverrides, server.DockerOverrides) {
+	if msg.DockerOverrides != nil && !dockerOverridesEqual(server.DockerOverrides, msg.DockerOverrides) {
 		changed = append(changed, "Docker overrides")
 	}
 	if msg.GetMcVersion() != "" && msg.GetMcVersion() != server.MCVersion {
@@ -57,34 +56,16 @@ func changedStopOnlyFields(server *storage.Server, msg *v1.UpdateServerRequest) 
 	return changed
 }
 
-// additionalPortsChanged compares the whole-form editor's additional-port list
-// with the stored one. The protocol defaults to TCP in the update path, so a
-// stored "tcp" and an omitted protocol are the same publish. Order is part of
-// the request identity here: a reorder still recreates the container.
-func additionalPortsChanged(current, requested []*v1.AdditionalPort) bool {
+// additionalPortsChangedForAdmission treats an empty request list as "not
+// supplied", matching the update path, and otherwise compares only the fields
+// that change the container's published ports. A label-only or reordered edit is
+// therefore immediate while a host/container/protocol/bind change is
+// restart-bound.
+func additionalPortsChangedForAdmission(current, requested []*v1.AdditionalPort) bool {
 	if len(requested) == 0 {
 		return false
 	}
-	if len(current) != len(requested) {
-		return true
-	}
-	for i := range current {
-		if !proto.Equal(normalizeAdditionalPort(current[i]), normalizeAdditionalPort(requested[i])) {
-			return true
-		}
-	}
-	return false
-}
-
-func normalizeAdditionalPort(port *v1.AdditionalPort) *v1.AdditionalPort {
-	if port == nil {
-		return nil
-	}
-	out := proto.Clone(port).(*v1.AdditionalPort)
-	if out.Protocol == "" {
-		out.Protocol = "tcp"
-	}
-	return out
+	return additionalPortRuntimeChanged(current, requested)
 }
 
 // confirmStoppedForRuntimeChange fails closed unless both the stored state and
