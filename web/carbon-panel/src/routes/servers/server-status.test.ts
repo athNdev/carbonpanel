@@ -94,9 +94,9 @@ test('error tile names the recorded failure cause', () => {
 	);
 });
 
-test('runtime mark is a state-shaped aperture, not a gear train', () => {
+test('runtime mark uses a conveyor for every lifecycle state', () => {
 	assert.ok(runtimeStatus.includes('class="runtime-sigil" data-state={sigilState}'));
-	assert.ok(runtimeStatus.includes('class="sigil-brackets"'));
+	assert.ok(runtimeStatus.includes('class="cartons cartons--running"'));
 	for (const state of [
 		'running',
 		'creating',
@@ -119,19 +119,19 @@ test('runtime mark is a state-shaped aperture, not a gear train', () => {
 	);
 });
 
-test('only transitional runtime states carry a looping activity cue', () => {
+test('running and transitional states use conveyor motion with a reduced-motion alternative', () => {
 	assert.match(
 		runtimeStatus,
 		/let busy = \$derived\(\s*\[\s*ServerStatus\.CREATING,\s*ServerStatus\.STARTING,\s*ServerStatus\.RESTARTING,\s*ServerStatus\.STOPPING\s*\]\.includes\(status\)\s*\)/
 	);
-	assert.match(runtimeStatus, /animation: runtime-orbit [^;]+ linear infinite/);
+	assert.match(runtimeStatus, /animation: carton-travel [^;]+ linear infinite/);
 	assert.match(
 		runtimeStatus,
-		/@media \(prefers-reduced-motion: reduce\)[\s\S]*\.sigil-orbit[\s\S]*animation: none/
+		/@media \(prefers-reduced-motion: reduce\)[\s\S]*\.cartons--running[\s\S]*animation: none/
 	);
 	assert.match(
 		runtimeStatus,
-		/:global\(\[data-carbon-motion='reduced'\]\) \.sigil-orbit[\s\S]*animation: none/
+		/:global\(\[data-carbon-motion='reduced'\]\) \.cartons--running[\s\S]*animation: none/
 	);
 });
 
