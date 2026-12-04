@@ -78,6 +78,7 @@ const server = {
 	resourceEnforcement: undefined
 };
 
+const originalStoresModule = { ...(await import('$lib/stores/servers')) };
 const serversStore = writable([server]);
 mock.module('$lib/stores/servers', () => ({
 	serversStore,
@@ -186,6 +187,7 @@ afterEach(async () => {
 });
 
 after(() => {
+	mock.module('$lib/stores/servers', () => originalStoresModule);
 	(rpcClient as unknown as { config: typeof originalConfig }).config = originalConfig;
 	rpcClient.proxy.getProxyStatus = originalProxyGetProxyStatus;
 	rpcClient.node.listNodes = originalNodeListNodes;

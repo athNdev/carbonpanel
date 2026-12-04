@@ -622,7 +622,7 @@ one at https://mozilla.org/MPL/2.0/.
 						>
 							{#if pendingAction}
 								<Loader2 class="h-3.5 w-3.5 animate-spin text-accent-text" aria-hidden="true" />
-								<span>{actionStatusLabels[pendingAction]} — in progress. Please wait.</span>
+								<span>{actionStatusLabels[pendingAction]}…</span>
 							{/if}
 						</p>
 					</div>
