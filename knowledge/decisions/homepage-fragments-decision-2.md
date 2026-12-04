@@ -17,3 +17,8 @@ The build scopes canonical token root selectors to `:host` in a content-hashed
 stylesheet. This supplies the same font, control-size and motion roles inside
 shadow roots without changing the shared source. Do not assume a `:root`
 declaration inside a shadow stylesheet reaches its host.
+
+The homepage's own `styles.css` and `script.js` references use the same
+build-time SHA-256 keying: identical bytes keep the same query and a change
+rewrites only that asset's reference. Do not hand-maintain `?v=` values for
+those files in `landing/index.html`.
