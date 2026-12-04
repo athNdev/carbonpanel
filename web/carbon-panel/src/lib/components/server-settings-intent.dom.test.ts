@@ -430,6 +430,15 @@ test('a rejected stage keeps the runtime draft and reports inline', async () => 
 
 test('without the typed schedule contract the runtime draft fails closed', async () => {
 	const updates = installBase();
+	// Simulate a build that has not published the typed contract (for example a
+	// server older than OSS-510): the exporter stays unavailable and the draft
+	// must never be applied through the immediate path.
+	setServerFieldSchedulingAdapter({
+		available: false,
+		async stage() {
+			throw new Error('Scheduling server runtime changes is not available in this build yet.');
+		}
+	});
 	const ui = mountBoth();
 	try {
 		await flush();

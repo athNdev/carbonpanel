@@ -33,10 +33,9 @@ sources:
   `loader_version` clears a pin. Name-only patches update the display name and
   never request a container recreate. Minecraft version, mod loader, loader pin
   and Docker image are engine fields and use the normal replacement path.
-- The first window is next restart only. Timed, idle, cron and legacy cron
-  batches are refused instead of retargeted. The batch id and revision are the
-  same reviewed fence config uses, and repeated values merge into one runtime
-  item.
+- The first window is next restart only. Timed, idle, cron and legacy batches are
+  refused instead of retargeted. Batch id/revision are the reviewed fence config
+  uses; repeated values merge into one runtime item.
 - Each item stores its touched live values in `base_payload` and its pre-apply
   values in `previous_payload`. Publication compares the base before any live
   file, config or module write; rollback restores only fields still at the staged
@@ -49,10 +48,11 @@ sources:
 
 # Consequences
 
-A runtime change can be scheduled on a running server without touching its
-container. Timed/idle runtime publication is refused explicitly. OSS-509 still
-owns no-op recreation; integration keeps unchanged-value no-op and changed
-stop-only admission together.
+A runtime change schedules without touching the container; timed/idle publication
+is refused. The OSS-511 Overview adapter calls this RPC with optional-field
+presence and the reviewed batch identity; other windows are refused and the draft
+kept. OSS-509 still owns no-op recreation; integration keeps unchanged-value no-op
+and changed stop-only admission together.
 
 # Read next
 
