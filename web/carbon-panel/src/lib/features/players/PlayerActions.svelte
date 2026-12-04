@@ -83,7 +83,6 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	let busy = $state(false);
 	let results = $state<PlayerActionResult[]>([]);
 	let errorMessage = $state<string | null>(null);
-	let outcomeTrace = $state<string>('');
 	let undoMessage = $state<string>('');
 
 	// Reference the store value so this derived permission check is reactive.
@@ -216,7 +215,6 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		errorMessage = null;
 		undoMessage = '';
 		results = [];
-		outcomeTrace = '';
 		const requestId = newRequestId();
 		try {
 			const bulkKind = isBulk ? bulkKindFor(action) : null;
@@ -231,12 +229,10 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 					})
 				);
 				results = response.outcome?.results ?? [];
-				outcomeTrace = 'Per-player results.';
 			} else {
 				const collected: PlayerActionResult[] = [];
 				for (const target of targets) collected.push(await singleResult(target, requestId));
 				results = collected;
-				outcomeTrace = 'Per-player results.';
 			}
 			const failed = results.filter((r) => !r.success);
 			if (failed.length === 0) toast.success(`${actionLabel(action)} completed`);
@@ -358,7 +354,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		{/if}
 
 		{#if results.length > 0}
-			<CarbonDataTable title="Action results" description={outcomeTrace}>
+			<CarbonDataTable title="Action results">
 				{#snippet header()}
 					<tr>
 						<th scope="col" class="px-3 py-2">Player</th>

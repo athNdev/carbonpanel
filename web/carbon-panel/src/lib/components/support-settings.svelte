@@ -117,7 +117,7 @@ one at https://mozilla.org/MPL/2.0/.
 					issueDescription = '';
 					stepsToReproduce = '';
 					toast.success('Support bundle uploaded', {
-						description: 'Save your reference ID for support requests.'
+						description: 'Save the reference ID for support requests.'
 					});
 				} else {
 					toast.error('Failed to upload support bundle', {
@@ -211,12 +211,7 @@ one at https://mozilla.org/MPL/2.0/.
 	<!-- Support Bundle Info -->
 	<CarbonTile class="rounded-none !border-border !bg-card !p-0">
 		<div class="border-b border-border px-5 py-4">
-			<h3 class="font-sans text-base font-semibold text-foreground">
-				What's included in your support bundle?
-			</h3>
-			<p class="mt-1 font-sans text-xs text-muted-foreground">
-				We collect essential diagnostic data to help resolve issues quickly.
-			</p>
+			<h3 class="font-sans text-base font-semibold text-foreground">Support bundle contents</h3>
 		</div>
 
 		<!-- 1px gaps paint the Carbon dividers between cells -->
@@ -375,7 +370,7 @@ one at https://mozilla.org/MPL/2.0/.
 				</h3>
 			</div>
 			<p class="mt-1 font-sans text-xs text-muted-foreground">
-				Optional information to help us respond to your support request.
+				Optional. Used to respond to the support request.
 			</p>
 		</div>
 
@@ -413,7 +408,7 @@ one at https://mozilla.org/MPL/2.0/.
 					<textarea
 						id="description"
 						rows={3}
-						placeholder="Describe the issue you're experiencing…"
+						placeholder="Describe the issue…"
 						bind:value={issueDescription}
 						class="focus-ring w-full resize-none rounded-none border border-border bg-background px-4 py-2 font-sans text-sm text-foreground transition-colors placeholder:text-muted-foreground focus:border-border"
 					></textarea>
@@ -539,9 +534,7 @@ one at https://mozilla.org/MPL/2.0/.
 					</div>
 
 					<div class="border-t border-border pt-3">
-						<p class="font-sans text-xs font-semibold text-foreground">
-							Include this reference ID when:
-						</p>
+						<p class="font-sans text-xs font-semibold text-foreground">Support channels</p>
 						<ul class="mt-1 space-y-1 font-sans text-xs text-muted-foreground">
 							<li>Requesting help in our Discord server</li>
 							<li>Creating an issue on GitHub</li>
@@ -555,7 +548,7 @@ one at https://mozilla.org/MPL/2.0/.
 						rel="noopener noreferrer"
 						class="focus-ring inline-flex items-center gap-1 font-sans text-xs text-accent-text hover:text-accent-text hover:underline"
 					>
-						For more info and links to Discord/GitHub, visit the project site.
+						Discord and GitHub links are on the project site.
 						<ExternalLink class="h-3 w-3" />
 					</a>
 				</div>
@@ -572,9 +565,8 @@ one at https://mozilla.org/MPL/2.0/.
 					Privacy notice
 				</p>
 				<p class="font-sans text-xs leading-relaxed text-muted-foreground">
-					Support bundles contain server configurations, logs, and database information. While we
-					take privacy seriously and handle your data securely, review the bundle contents before
-					uploading if you have sensitive information.
+					Support bundles contain server configurations, logs, and database information. Review the
+					contents before uploading if they include sensitive information.
 				</p>
 			</div>
 		</div>
