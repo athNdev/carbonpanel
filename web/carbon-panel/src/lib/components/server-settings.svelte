@@ -667,11 +667,11 @@ one at https://mozilla.org/MPL/2.0/.
 				The last known status of this server is not stopped; the panel re-checks with the owning
 				node before applying. Name and description save immediately.
 				{#if scheduleCapability.available}
-					Minecraft version, mod loader, loader pin and Docker image can be scheduled for the
-					next restart.
+					Minecraft version, mod loader, loader pin and Docker image can be scheduled for the next
+					restart.
 				{:else}
-					Minecraft version, mod loader, loader pin and Docker image can be scheduled once the
-					typed schedule contract is available in this build.
+					Minecraft version, mod loader, loader pin and Docker image can be scheduled once the typed
+					schedule contract is available in this build.
 				{/if}
 				Ports, memory and max players need a stopped server.
 			</p>

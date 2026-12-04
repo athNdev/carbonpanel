@@ -246,7 +246,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	items={reviewItems}
 	itemCount={items.length}
 	legacy={legacyCron}
-	nextRestartOnly={nextRestartOnly}
+	{nextRestartOnly}
 	batchId={batch.batchId}
 	initial={currentWindow}
 	onremove={removeItem}

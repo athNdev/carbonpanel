@@ -42,7 +42,8 @@ mock.module('svelte-sonner', () => ({
 const { mount, unmount } = await import('svelte');
 const { create } = await import('@bufbuild/protobuf');
 const { rpcClient } = await import('$lib/api/rpc-client');
-const { ServerSchema, ServerStatus, ModLoader } = await import('$lib/proto/carbonpanel/v1/common_pb');
+const { ServerSchema, ServerStatus, ModLoader } =
+	await import('$lib/proto/carbonpanel/v1/common_pb');
 const { NodeSchema, NodeStatus } = await import('$lib/proto/carbonpanel/v1/node_pb');
 const { ConfigApplyWindow } = await import('$lib/proto/carbonpanel/v1/config_pb');
 const { default: ServerSettings } = await import('./server-settings.svelte');
@@ -458,7 +459,7 @@ test('without the typed schedule contract the runtime draft fails closed', async
 		assert.match(ui.settingsTarget.textContent ?? '', /not available in this build yet/);
 		assert.match(
 			ui.settingsTarget.textContent ?? '',
-			/once the\s+typed schedule contract is available in this build/,
+			/once the\s+typed\s+schedule contract is available in this build/,
 			'the notice does not promise a schedule path this build cannot offer'
 		);
 		assert.doesNotMatch(
@@ -552,6 +553,15 @@ test('an engine append to a non-restart batch is refused without writing', async
 
 test('a late typed-schedule adapter install re-enables the footer without remounting', async () => {
 	installBase();
+	// Simulate a build without the typed contract before the section mounts. The
+	// shipped default adapter is the real StageServerRuntimeUpdate wiring, so the
+	// unavailable state has to be installed explicitly.
+	setServerFieldSchedulingAdapter({
+		available: false,
+		async stage() {
+			throw new Error('Scheduling server runtime changes is not available in this build yet.');
+		}
+	});
 	const ui = mountBoth();
 	try {
 		await flush();

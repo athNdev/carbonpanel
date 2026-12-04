@@ -219,10 +219,7 @@ export const serverFieldSchedulingState = {
 };
 
 /** Reactive `available` flag for a cheap template/derived read. */
-export const serverFieldSchedulingAvailable = derived(
-	adapterStore,
-	(current) => current.available
-);
+export const serverFieldSchedulingAvailable = derived(adapterStore, (current) => current.available);
 
 /** The active adapter, read imperatively at request time. */
 export function serverFieldScheduling(): ServerFieldSchedulingAdapter {

@@ -476,9 +476,7 @@ test('a runtime batch review is labelled Runtime and locked to Next restart', as
 			applyAtUnix: 0n,
 			idleMinutes: 0,
 			revision: 2n,
-			items: [
-				{ id: 'runtime-1', kind: 'runtime', action: 'update', summary: 'name: renamed' }
-			]
+			items: [{ id: 'runtime-1', kind: 'runtime', action: 'update', summary: 'name: renamed' }]
 		}),
 		updateServerConfig: async (request: Record<string, unknown>) => {
 			requests.push(request);

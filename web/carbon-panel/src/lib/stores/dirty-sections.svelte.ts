@@ -131,9 +131,7 @@ export const dirtySections = {
 	 * actions while this is true for its id.
 	 */
 	setInFlight(id: string, value: boolean): void {
-		inFlight.update((current) =>
-			current[id] === value ? current : { ...current, [id]: value }
-		);
+		inFlight.update((current) => (current[id] === value ? current : { ...current, [id]: value }));
 	}
 };
 
