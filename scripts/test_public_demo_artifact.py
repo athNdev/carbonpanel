@@ -83,7 +83,13 @@ class PublicDemoArtifactTest(unittest.TestCase):
             "output": str(self.root / "artifact"),
             "source_commit": COMMIT,
             "source_ref": "refs/heads/main",
-            "ci_verified": "true",
+            "ci_workflow": "ci.yml",
+            "ci_run_id": "1234567890",
+            "ci_sha": COMMIT,
+            "ci_event": "push",
+            "ci_ref": "refs/heads/main",
+            "ci_status": "completed",
+            "ci_conclusion": "success",
             "nightly_receipt": str(self.receipt),
             "nightly_url": artifact.DEFAULT_NIGHTLY_URL,
             "captured_at": "2026-12-04T00:00:00Z",
@@ -135,7 +141,15 @@ class PublicDemoArtifactTest(unittest.TestCase):
         self.assertEqual(manifest["build_profile"], artifact.PROFILE)
         self.assertEqual(manifest["build_selection"], artifact.BUILD_SELECTION)
         self.assertEqual(manifest["source"]["commit"], COMMIT)
-        self.assertEqual(manifest["source"]["ci"]["conclusion"], "success")
+        self.assertEqual(manifest["source"]["ci"], {
+            "workflow": "ci.yml",
+            "run_id": "1234567890",
+            "sha": COMMIT,
+            "event": "push",
+            "ref": "refs/heads/main",
+            "status": "completed",
+            "conclusion": "success",
+        })
         self.assertEqual(manifest["nightly_receipt"]["commit"], COMMIT)
         self.assertTrue(manifest["nightly_receipt"]["matches_source"])
         self.assertEqual(manifest["gate_manifest"], {
@@ -273,13 +287,78 @@ class PublicDemoArtifactTest(unittest.TestCase):
             artifact.validate_manifest(self.root / "artifact" / artifact.MANIFEST_NAME,
                                        self.root / "artifact", require_nightly_match=True)
 
-    def test_package_rejects_short_sha_non_main_ref_and_unverified_ci(self):
+    def test_package_rejects_short_sha_and_non_main_ref(self):
         with self.assertRaisesRegex(artifact.ArtifactError, "full 40-hex"):
             artifact.package(self.package_args(source_commit="a" * 7))
         with self.assertRaisesRegex(artifact.ArtifactError, "trusted main ref"):
             artifact.package(self.package_args(source_ref="refs/tags/carbonpanel-v2.1.0"))
-        with self.assertRaisesRegex(artifact.ArtifactError, "verified exact-main CI"):
-            artifact.package(self.package_args(ci_verified="false"))
+
+    def test_package_rejects_missing_or_malformed_ci_identity(self):
+        for field, message in (
+            ("ci_run_id", "run_id must be a positive workflow run id"),
+            ("ci_sha", "sha must be a full 40-hex commit"),
+            ("ci_event", "event must be push"),
+            ("ci_ref", "ref must be refs/heads/main"),
+            ("ci_status", "status must be completed"),
+            ("ci_conclusion", "conclusion must be success"),
+        ):
+            with self.subTest(field=field):
+                with self.assertRaisesRegex(artifact.ArtifactError, message):
+                    artifact.package(self.package_args(**{field: ""}))
+
+    def test_package_rejects_ci_sha_mismatch_and_failed_conclusion(self):
+        with self.assertRaisesRegex(artifact.ArtifactError, "does not match source commit"):
+            artifact.package(self.package_args(ci_sha=OTHER_COMMIT))
+        with self.assertRaisesRegex(artifact.ArtifactError, "conclusion must be success"):
+            artifact.package(self.package_args(ci_conclusion="failure"))
+        with self.assertRaisesRegex(artifact.ArtifactError, "event must be push"):
+            artifact.package(self.package_args(ci_event="pull_request"))
+
+    def test_manifest_read_rejects_tampered_ci_identity(self):
+        artifact.package(self.package_args())
+        manifest_path = self.root / "artifact" / artifact.MANIFEST_NAME
+        manifest = self.manifest()
+        del manifest["source"]["ci"]
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+        with self.assertRaisesRegex(artifact.ArtifactError, "source.ci must be an object"):
+            artifact.validate_manifest(manifest_path, self.root / "artifact")
+
+        manifest["source"]["ci"] = {
+            "workflow": "ci.yml",
+            "event": "push",
+            "branch": "main",
+            "status": "completed",
+            "conclusion": "success",
+        }
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+        with self.assertRaisesRegex(artifact.ArtifactError, "source.ci must contain exactly"):
+            artifact.validate_manifest(manifest_path, self.root / "artifact")
+
+        manifest["source"]["ci"] = {
+            "workflow": "ci.yml",
+            "run_id": "1234567890",
+            "sha": OTHER_COMMIT,
+            "event": "push",
+            "ref": "refs/heads/main",
+            "status": "completed",
+            "conclusion": "success",
+        }
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+        with self.assertRaisesRegex(artifact.ArtifactError, "does not match source commit"):
+            artifact.validate_manifest(manifest_path, self.root / "artifact")
+
+        manifest["source"]["ci"]["sha"] = COMMIT
+        manifest["source"]["ci"]["conclusion"] = "failure"
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+        with self.assertRaisesRegex(artifact.ArtifactError, "conclusion must be success"):
+            artifact.validate_manifest(manifest_path, self.root / "artifact")
+        with self.assertRaisesRegex(artifact.ArtifactError, "conclusion must be success"):
+            artifact.recheck(self.recheck_args(artifact=None))
+        with self.assertRaisesRegex(artifact.ArtifactError, "conclusion must be success"):
+            artifact.archive(argparse.Namespace(
+                artifact=str(self.root / "artifact"),
+                output=str(self.root / "tampered.zip"),
+                receipt=str(self.root / "tampered.json")))
 
     def test_nightly_receipt_parses_index_and_rejects_bad_digest(self):
         receipt = artifact.nightly_receipt(argparse.Namespace(
@@ -392,7 +471,19 @@ class PublicDemoArtifactTest(unittest.TestCase):
         previous.write_text(json.dumps({
             "schema": artifact.SCHEMA,
             "build_profile": artifact.PROFILE,
-            "source": {"commit": OTHER_COMMIT},
+            "source": {
+                "commit": OTHER_COMMIT,
+                "ref": "refs/heads/main",
+                "ci": {
+                    "workflow": "ci.yml",
+                    "run_id": "9876543210",
+                    "sha": OTHER_COMMIT,
+                    "event": "push",
+                    "ref": "refs/heads/main",
+                    "status": "completed",
+                    "conclusion": "success",
+                },
+            },
             "nightly_receipt": {"commit": OTHER_COMMIT, "digest": OTHER_DIGEST},
             "artifact": {"asset_sha256": "sha256:" + "4" * 64},
         }), encoding="utf-8")
@@ -418,10 +509,13 @@ class PublicDemoArtifactTest(unittest.TestCase):
                          "CARBONPANEL_BUILD_PROFILE", "scripts/web-demo-build.sh",
                          "web/carbon-panel/demo-build", "web/carbon-panel/build",
                          "demo-manifest.json", "public-demo-manifest.json",
-                         "scripts/public_demo_artifact.py", "--ci-verified",
+                         "scripts/public_demo_artifact.py", "--ci-run-id",
+                         "--ci-sha", "--ci-event", "--ci-ref", "--ci-status",
+                         "--ci-conclusion", "gh run list",
                          "recheck", "actions/upload-artifact@"):
             self.assertIn(expected, workflow)
         self.assertNotIn("CARBONPANEL_PUBLIC_DEMO", workflow)
+        self.assertNotIn("--ci-verified", workflow)
         for forbidden in ("pages-deploy", "deploy-pages", "upload-pages-artifact",
                           "contents: write", "secrets.", "environment:"):
             self.assertNotIn(forbidden, workflow)

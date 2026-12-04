@@ -52,6 +52,15 @@ REPOSITORY = "https://github.com/athNdev/carbonpanel"
 SHA = re.compile(r"[0-9a-f]{40}")
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 GATE_DIGEST = re.compile(r"[0-9a-f]{64}")
+RUN_ID = re.compile(r"[1-9][0-9]*")
+# Exact-main CI identity recorded in source.ci. Every field is evidence a
+# caller must supply; none is defaulted to a success claim.
+CI_WORKFLOW = "ci.yml"
+CI_EVENT = "push"
+CI_REF = "refs/heads/main"
+CI_STATUS = "completed"
+CI_CONCLUSION = "success"
+CI_FIELDS = ("workflow", "run_id", "sha", "event", "ref", "status", "conclusion")
 # The compiled app is emitted for a root mount. A host may choose its own
 # origin, but it must preserve this empty base and serve the SPA fallback.
 REQUIRED_FILES = ("index.html", "version.json", DEMO_STAMP_NAME, GATE_MANIFEST_NAME)
@@ -312,6 +321,50 @@ def manifest_nightly(manifest):
     return normalized
 
 
+def validate_ci_evidence(ci, source_commit=None):
+    """Require a complete exact-main CI run identity, never a success claim.
+
+    ``source.ci`` must describe the concrete workflow run that qualified the
+    source commit: workflow, run id, the SHA that CI ran on, push event, main
+    ref, completed status and success conclusion. Missing, mismatched or
+    non-success evidence is refused.
+    """
+    require(isinstance(ci, dict), "source.ci must be an object")
+    missing = [name for name in CI_FIELDS if name not in ci]
+    extra = sorted(set(ci) - set(CI_FIELDS))
+    require(not missing and not extra,
+            "source.ci must contain exactly " + ", ".join(CI_FIELDS)
+            + (f" (missing: {', '.join(missing)})" if missing else "")
+            + (f" (unexpected: {', '.join(extra)})" if extra else ""))
+    require(ci.get("workflow") == CI_WORKFLOW, f"source.ci.workflow must be {CI_WORKFLOW}")
+    run_id = ci.get("run_id")
+    require(isinstance(run_id, str) and RUN_ID.fullmatch(run_id),
+            "source.ci.run_id must be a positive workflow run id")
+    sha = ci.get("sha")
+    require(isinstance(sha, str) and SHA.fullmatch(sha),
+            "source.ci.sha must be a full 40-hex commit")
+    if source_commit:
+        require(sha == source_commit,
+                f"source.ci.sha {sha} does not match source commit {source_commit}")
+    require(ci.get("event") == CI_EVENT, f"source.ci.event must be {CI_EVENT}")
+    require(ci.get("ref") == CI_REF, f"source.ci.ref must be {CI_REF}")
+    require(ci.get("status") == CI_STATUS, f"source.ci.status must be {CI_STATUS}")
+    require(ci.get("conclusion") == CI_CONCLUSION,
+            f"source.ci.conclusion must be {CI_CONCLUSION}")
+    return ci
+
+
+def manifest_source(manifest):
+    """Read and validate the source identity shared by every manifest consumer."""
+    source = manifest.get("source")
+    require(isinstance(source, dict), "manifest has no source object")
+    commit = source.get("commit")
+    require(isinstance(commit, str) and SHA.fullmatch(commit), "source commit must be full 40-hex")
+    require(source.get("ref") == CI_REF, "source ref must be the trusted main branch")
+    validate_ci_evidence(source.get("ci"), commit)
+    return source, commit
+
+
 def validate_manifest(manifest_path, artifact, *, expected_source=None,
                       expect_nightly_commit=None, expect_nightly_digest=None,
                       require_nightly_match=False):
@@ -320,14 +373,7 @@ def validate_manifest(manifest_path, artifact, *, expected_source=None,
     manifest = read_manifest(manifest_path)
     require(artifact.is_dir(), f"artifact directory does not exist: {artifact}")
 
-    source = manifest.get("source")
-    require(isinstance(source, dict), "manifest has no source object")
-    commit = source.get("commit")
-    require(isinstance(commit, str) and SHA.fullmatch(commit), "source commit must be full 40-hex")
-    require(source.get("ref") == "refs/heads/main", "source ref must be the trusted main branch")
-    require(source.get("ci") == {"workflow": "ci.yml", "event": "push", "branch": "main",
-                                 "status": "completed", "conclusion": "success"},
-            "source must record exact trusted main push CI")
+    _, commit = manifest_source(manifest)
     if expected_source:
         require(commit == expected_source, f"artifact source {commit} is not expected {expected_source}")
 
@@ -396,9 +442,16 @@ def package(args):
     source_commit = args.source_commit
     require(isinstance(source_commit, str) and SHA.fullmatch(source_commit),
             "source commit must be a full 40-hex SHA")
-    require(args.source_ref == "refs/heads/main", "only the trusted main ref may be packaged")
-    require(args.ci_verified == "true",
-            "package requires a verified exact-main CI result for the source commit")
+    require(args.source_ref == CI_REF, "only the trusted main ref may be packaged")
+    ci = validate_ci_evidence({
+        "workflow": args.ci_workflow,
+        "run_id": args.ci_run_id,
+        "sha": args.ci_sha,
+        "event": args.ci_event,
+        "ref": args.ci_ref,
+        "status": args.ci_status,
+        "conclusion": args.ci_conclusion,
+    }, source_commit)
     site = Path(args.site)
     output = Path(args.output)
     nightly, nightly_source = load_nightly(args.nightly_receipt, args.nightly_url)
@@ -430,8 +483,7 @@ def package(args):
                 "repository": REPOSITORY,
                 "commit": source_commit,
                 "ref": args.source_ref,
-                "ci": {"workflow": "ci.yml", "event": "push", "branch": "main",
-                       "status": "completed", "conclusion": "success"},
+                "ci": ci,
             },
             "nightly_receipt": {
                 **nightly,
@@ -574,9 +626,11 @@ def recheck(args):
     if args.artifact:
         require(Path(args.artifact).is_dir(), f"artifact directory does not exist: {args.artifact}")
     manifest = read_manifest(manifest_path)
+    # The source identity, including structured CI evidence, is validated even
+    # when recheck runs without the artifact bytes.
+    _, candidate_commit = manifest_source(manifest)
     manifest_validation = validate_manifest(
         manifest_path, args.artifact) if args.artifact else None
-    candidate_commit = manifest["source"]["commit"]
     recorded = manifest_nightly(manifest)
     live, live_source = load_nightly(args.nightly_receipt, args.nightly_url)
     checked_at = args.checked_at or utc_now()
@@ -606,7 +660,7 @@ def recheck(args):
     last_good = None
     if args.last_good_manifest:
         previous = read_manifest(args.last_good_manifest)
-        previous_commit = previous["source"]["commit"]
+        _, previous_commit = manifest_source(previous)
         previous_nightly = manifest_nightly(previous)
         last_good = {
             "source_commit": previous_commit,
@@ -699,8 +753,20 @@ def build_parser():
     package_parser.add_argument("--output", required=True)
     package_parser.add_argument("--source-commit", required=True)
     package_parser.add_argument("--source-ref", default="refs/heads/main")
-    package_parser.add_argument("--ci-verified", required=True,
-                                help="The exact-main CI decision, true or false")
+    package_parser.add_argument("--ci-workflow", default=CI_WORKFLOW,
+                                help="Workflow that produced the exact-main CI run")
+    package_parser.add_argument("--ci-run-id", required=True,
+                                help="Exact CI workflow run id observed for the source commit")
+    package_parser.add_argument("--ci-sha", required=True,
+                                help="Full SHA that CI ran on; must equal --source-commit")
+    package_parser.add_argument("--ci-event", required=True,
+                                help="CI event; must be push")
+    package_parser.add_argument("--ci-ref", required=True,
+                                help="CI ref; must be refs/heads/main")
+    package_parser.add_argument("--ci-status", required=True,
+                                help="CI status; must be completed")
+    package_parser.add_argument("--ci-conclusion", required=True,
+                                help="CI conclusion; must be success")
     package_parser.add_argument("--nightly-receipt")
     package_parser.add_argument("--nightly-url", default=DEFAULT_NIGHTLY_URL)
     package_parser.add_argument("--captured-at")

@@ -99,6 +99,41 @@ jobs:
           CI_COMMIT: ${{ steps.pinned.outputs.sha }}
         run: python3 scripts/release.py verify-main-ci --commit "$CI_COMMIT"
 
+      - name: Observe the exact-commit CI run identity
+        id: ci-identity
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CI_COMMIT: ${{ steps.pinned.outputs.sha }}
+        run: |
+          runs=$(gh run list --workflow ci.yml --event push --branch main \
+            --commit "$CI_COMMIT" --limit 1 \
+            --json databaseId,headSha,event,headBranch,status,conclusion)
+          count=$(printf '%s' "$runs" | jq 'length')
+          if [ "$count" != "1" ]; then
+            echo "::error::expected exactly one exact-commit main push CI run, found $count"
+            exit 1
+          fi
+          run_id=$(printf '%s' "$runs" | jq -r '.[0].databaseId')
+          sha=$(printf '%s' "$runs" | jq -r '.[0].headSha')
+          event=$(printf '%s' "$runs" | jq -r '.[0].event')
+          branch=$(printf '%s' "$runs" | jq -r '.[0].headBranch')
+          status=$(printf '%s' "$runs" | jq -r '.[0].status')
+          conclusion=$(printf '%s' "$runs" | jq -r '.[0].conclusion')
+          if [ "$sha" != "$CI_COMMIT" ] || [ "$event" != "push" ] \
+            || [ "$branch" != "main" ] || [ "$status" != "completed" ] \
+            || [ "$conclusion" != "success" ]; then
+            echo "::error::CI identity is not a successful completed main push for $CI_COMMIT"
+            exit 1
+          fi
+          {
+            echo "run_id=$run_id"
+            echo "sha=$sha"
+            echo "event=$event"
+            echo "ref=refs/heads/$branch"
+            echo "status=$status"
+            echo "conclusion=$conclusion"
+          } >> "$GITHUB_OUTPUT"
+
       - name: Set up Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -138,14 +173,25 @@ jobs:
       - name: Package the immutable manifest
         env:
           SOURCE_SHA: ${{ steps.pinned.outputs.sha }}
-          CI_VERIFIED: ${{ steps.ci.outputs.verified }}
+          CI_RUN_ID: ${{ steps.ci-identity.outputs.run_id }}
+          CI_SHA: ${{ steps.ci-identity.outputs.sha }}
+          CI_EVENT: ${{ steps.ci-identity.outputs.event }}
+          CI_REF: ${{ steps.ci-identity.outputs.ref }}
+          CI_STATUS: ${{ steps.ci-identity.outputs.status }}
+          CI_CONCLUSION: ${{ steps.ci-identity.outputs.conclusion }}
         run: |
           python3 scripts/public_demo_artifact.py package \
             --site web/carbon-panel/demo-build \
             --output .public-demo/artifact \
             --source-commit "$SOURCE_SHA" \
             --source-ref refs/heads/main \
-            --ci-verified "$CI_VERIFIED" \
+            --ci-workflow ci.yml \
+            --ci-run-id "$CI_RUN_ID" \
+            --ci-sha "$CI_SHA" \
+            --ci-event "$CI_EVENT" \
+            --ci-ref "$CI_REF" \
+            --ci-status "$CI_STATUS" \
+            --ci-conclusion "$CI_CONCLUSION" \
             --nightly-receipt .public-demo/nightly-receipt.json \
             --captured-at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
             --run-id "$GITHUB_RUN_ID" \
