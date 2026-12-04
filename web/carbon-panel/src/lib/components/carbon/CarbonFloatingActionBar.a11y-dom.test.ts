@@ -956,6 +956,11 @@ test('an open batch offers Add to scheduled batch and appends only eligible edit
 			'one remaining section keeps the Apply now wording'
 		);
 		assert.equal(
+			document.activeElement,
+			document.querySelector('[data-schedule-focus-anchor="bar"]'),
+			'a successful append lands focus on the persistent bar anchor'
+		);
+		assert.equal(
 			batchReadCount,
 			readsBefore + 1,
 			'a successful append refreshes the authoritative batch once'
@@ -971,7 +976,7 @@ test('an open batch offers Add to scheduled batch and appends only eligible edit
 	}
 });
 
-test('Add to scheduled batch stays mounted and busy while the section reports saving', async () => {
+test('a delayed append keeps focus on the action and ignores repeated activation', async () => {
 	setBatch(openBatch({ batchId: 'batch-9', revision: 2n }));
 	const configuration = makeSection('configuration', 'Server Configuration', { schedulable: true });
 	let release: () => void = () => {};
@@ -1020,8 +1025,33 @@ test('Add to scheduled batch stays mounted and busy while the section reports sa
 
 		const busy = findButton(barElement(), 'Add to scheduled batch');
 		assert.ok(busy, 'the action stays mounted while the section reports saving');
-		assert.equal(busy.disabled, true, 'the busy action cannot be submitted twice');
+		assert.equal(busy.disabled, false, 'the append action stays focusable during its own request');
+		assert.equal(
+			busy.getAttribute('aria-disabled'),
+			'true',
+			'the busy action reports aria-disabled instead of the native disabled state'
+		);
 		assert.equal(busy.getAttribute('aria-busy'), 'true', 'the busy action says it is working');
+		assert.equal(
+			document.activeElement,
+			busy,
+			'a delayed append keeps keyboard focus on the action instead of document.body'
+		);
+		assert.equal(configuration.scheduleCalls.length, 1, 'the first activation submits once');
+
+		for (const key of ['Enter', ' ']) {
+			busy.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+			busy.dispatchEvent(new KeyboardEvent('keyup', { key, bubbles: true, cancelable: true }));
+		}
+		// Happy DOM does not synthesize a click from Enter/Space; click the same
+		// control to prove the pending guard rejects the activation a browser
+		// would dispatch.
+		busy.click();
+		assert.equal(
+			configuration.scheduleCalls.length,
+			1,
+			'Enter, Space or click while pending do not issue a second request'
+		);
 
 		release();
 		await flush(150);
