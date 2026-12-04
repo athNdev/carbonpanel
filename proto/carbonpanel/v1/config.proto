@@ -109,6 +109,12 @@ message UpdateServerConfigResponse {
   repeated ConfigCategory categories = 1;
   // staged is true when the diff was recorded and the container was not recreated.
   bool staged = 2;
+  // Identity and revision of the open batch committed by a staging call. Empty
+  // and zero on an immediate save, and omitted by a mixed-version server. A
+  // caller joins this exact acknowledged batch instead of guessing from a later
+  // read; no staged payload is disclosed here.
+  string batch_id = 3;
+  int64 batch_revision = 4;
 }
 
 // Empty global settings request

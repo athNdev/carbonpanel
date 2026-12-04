@@ -463,6 +463,36 @@ func TestStageServerConfigUpdateSharesOneWindow(t *testing.T) {
 	require.Error(t, err)
 }
 
+// TestStageServerConfigUpdateReceiptMatchesCommittedRevision proves the
+// production staging seam returns the batch identity and successor revision
+// its own transaction committed, so the next section can join it without a
+// later read that another surface could retarget.
+func TestStageServerConfigUpdateReceiptMatchesCommittedRevision(t *testing.T) {
+	ctx := context.Background()
+	const serverID = "srv-stage-receipt"
+	store := newStagedTestStore(t, serverID)
+	when := time.Now().Add(time.Hour).UTC().Truncate(time.Second)
+
+	_, receipt, err := store.StageServerConfigUpdateExpectingRevisionReceipt(ctx, serverID,
+		map[string]any{"motd": "first"}, UpdateWindowAtTime, &when, 0, "", 0)
+	require.NoError(t, err)
+	require.NotEmpty(t, receipt.BatchID)
+
+	open, err := store.OpenUpdateBatch(ctx, serverID)
+	require.NoError(t, err)
+	require.NotNil(t, open)
+	assert.Equal(t, open.ID, receipt.BatchID)
+	assert.Equal(t, open.Revision, receipt.Revision)
+	assert.GreaterOrEqual(t, receipt.Revision, int64(1), "the timed window retarget increments the new batch revision")
+
+	second, secondReceipt, err := store.StageServerConfigUpdateExpectingRevisionReceipt(ctx, serverID,
+		map[string]any{"difficulty": "hard"}, UpdateWindowAtTime, &when, 0, receipt.BatchID, receipt.Revision)
+	require.NoError(t, err)
+	assert.Equal(t, receipt.BatchID, second.BatchID)
+	assert.Equal(t, receipt.BatchID, secondReceipt.BatchID)
+	assert.Equal(t, receipt.Revision, secondReceipt.Revision, "joining the reviewed window does not move the revision")
+}
+
 func TestStagedWorldLevelWritesRespectActiveWorldBind(t *testing.T) {
 	for field, value := range map[string]string{"level": "other", "customServerProperties": "level-name=other"} {
 		t.Run(field, func(t *testing.T) {

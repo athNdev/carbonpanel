@@ -268,14 +268,19 @@ func TestUpdateServerConfigStageAppendsToReviewedBatch(t *testing.T) {
 	batch, err := store.OpenUpdateBatch(ctx, serverID)
 	require.NoError(t, err)
 	require.NotNil(t, batch)
+	// The stage response is the receipt the caller joins. It must name the exact
+	// batch and revision the transaction committed, not a later read.
+	assert.Equal(t, batch.ID, res.Msg.GetBatchId())
+	assert.Equal(t, batch.Revision, res.Msg.GetBatchRevision())
+	reviewedBatchID, reviewedRevision := res.Msg.GetBatchId(), res.Msg.GetBatchRevision()
 
 	res, err = svc.UpdateServerConfig(ctx, connect.NewRequest(&v1.UpdateServerConfigRequest{
 		ServerId:              serverID,
 		Updates:               map[string]string{"pvp": "false"},
 		Stage:                 true,
 		Window:                v1.ConfigApplyWindow_CONFIG_APPLY_WINDOW_NEXT_RESTART,
-		ExpectedBatchId:       batch.ID,
-		ExpectedBatchRevision: batch.Revision,
+		ExpectedBatchId:       reviewedBatchID,
+		ExpectedBatchRevision: reviewedRevision,
 	}))
 	require.NoError(t, err)
 	assert.True(t, res.Msg.GetStaged())
