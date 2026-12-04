@@ -304,10 +304,21 @@ export function ensureDemoServerSettings(
 	state: DemoSettingsSessionState,
 	serverId: string
 ): boolean {
-	if (state.serverConfigs.has(serverId)) return true;
-	if (!state.serverExists?.(serverId)) return false;
-	seedServerSettings(state, serverId);
-	return true;
+	const known = state.serverConfigs.has(serverId);
+	if (state.serverExists) {
+		// The fleet owns existence. Consulting it on every access also drops
+		// stale settings/tasks/batches for a server deleted this session.
+		if (!state.serverExists(serverId)) {
+			state.serverConfigs.delete(serverId);
+			state.tasks.delete(serverId);
+			state.batches.delete(serverId);
+			return false;
+		}
+		if (!known) seedServerSettings(state, serverId);
+		return true;
+	}
+	// A standalone session without a runtime resolver only knows its seed.
+	return known;
 }
 
 export function createDemoSettingsSessionState(

@@ -6,8 +6,10 @@
 import { ConfigService } from '$lib/proto/carbonpanel/v1/config_pb';
 import { TaskService } from '$lib/proto/carbonpanel/v1/task_pb';
 import type { PublicDemoRuntime } from '../runtime';
+import { getDemoFleet } from '../fleet/register';
 import { findDemoFleet } from '../fleet/registry';
 import { createSeedModel } from '../fleet/seed';
+import { applyDemoNextRestartBatch } from './config';
 import {
 	createDemoSettingsSession,
 	createDemoSettingsSessionState,
@@ -47,6 +49,12 @@ export function registerPublicDemoSettings(runtime: PublicDemoRuntime): void {
 
 	if (registered.has(runtime)) return;
 	registered.add(runtime);
+	// The fleet start/restart/recreate seam applies only NEXT_RESTART batches;
+	// AT_TIME and IDLE remain staged for their own schedulers. The subscription
+	// outlives reset(), matching the in-place state the handlers close over.
+	getDemoFleet(runtime).onServerRunning(({ serverId }) => {
+		applyDemoNextRestartBatch(session.state, serverId);
+	});
 	runtime.onReset(() => {
 		// Handlers close over this state object, so replace its fields in place
 		// rather than swapping a new object the registered closures cannot see.
