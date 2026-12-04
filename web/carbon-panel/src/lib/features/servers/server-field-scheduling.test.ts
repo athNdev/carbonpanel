@@ -53,6 +53,7 @@ interface StagedRuntimePatch {
 	modLoader?: string;
 	loaderVersion?: string;
 	dockerImage?: string;
+	memory?: number;
 }
 
 interface StageRequest {
@@ -126,7 +127,8 @@ test('maps changed fields onto the typed runtime patch with explicit presence', 
 			[
 				{ field: 'name', value: 'renamed', original: 'alpha' },
 				{ field: 'mcVersion', value: '1.20.6', original: '1.21.1' },
-				{ field: 'dockerImage', value: 'image:two', original: 'image:one' }
+				{ field: 'dockerImage', value: 'image:two', original: 'image:one' },
+				{ field: 'memory', value: '2045', original: '2048' }
 			],
 			true,
 			true
@@ -146,9 +148,40 @@ test('maps changed fields onto the typed runtime patch with explicit presence', 
 	assert.equal(request.patch.name, 'renamed');
 	assert.equal(request.patch.mcVersion, '1.20.6');
 	assert.equal(request.patch.dockerImage, 'image:two');
+	assert.equal(request.patch.memory, 2045, 'the exact requested megabytes travel as a number');
 	assert.equal(request.patch.modLoader, undefined, 'absent fields stay absent');
 	assert.equal(request.patch.loaderVersion, undefined, 'a pin is not sent unless changed');
 	assert.deepEqual(result, { batchId: 'batch-1', revision: 3 });
+});
+
+test('memory outside the positive whole int32 range is refused before the RPC', async () => {
+	for (const value of ['', '0', '-1', '+1', '1.5', '1e3', '2147483648', '9007199254740993']) {
+		const calls = installServerStub();
+		await assert.rejects(
+			() =>
+				serverFieldScheduling().stage(
+					intent([{ field: 'memory', value, original: '2048' }], false, true),
+					nextRestart('', 0)
+				),
+			(error: Error) =>
+				/whole-number Memory \(MB\) value from 1 to 2147483647/i.test(error.message) &&
+				/draft was kept/i.test(error.message)
+		);
+		assert.equal(
+			calls.request.serverId,
+			undefined,
+			`${value === '' ? '<empty>' : value} never reaches the RPC`
+		);
+	}
+});
+
+test('the maximum positive int32 memory value still travels exactly', async () => {
+	const calls = installServerStub();
+	await serverFieldScheduling().stage(
+		intent([{ field: 'memory', value: '2147483647', original: '2048' }], false, true),
+		nextRestart('', 0)
+	);
+	assert.equal(calls.request.patch.memory, 2147483647);
 });
 
 test('a deliberate loader pin clear is sent as a present empty value', async () => {
@@ -229,5 +262,47 @@ test('an incompatible existing window maps to a window-specific refusal', async 
 				nextRestart('batch-2', 4)
 			),
 		(error: Error) => /next restart/i.test(error.message) && /draft was kept/i.test(error.message)
+	);
+});
+
+test('a node capacity refusal names the specific limit and retains the draft', async () => {
+	installServerStub(
+		{},
+		new ConnectError(
+			'node local lacks memory capacity (allocated 2048 MB + requested 4096 MB > limit 4096 MB)',
+			Code.ResourceExhausted
+		)
+	);
+	await assert.rejects(
+		() =>
+			serverFieldScheduling().stage(
+				intent([{ field: 'memory', value: '6144', original: '2048' }], false, true),
+				nextRestart('', 0)
+			),
+		(error: Error) =>
+			/This memory change cannot be scheduled/i.test(error.message) &&
+			/lacks memory capacity/i.test(error.message) &&
+			/draft was kept/i.test(error.message)
+	);
+});
+
+test('an unverifiable node capacity includes the reason and retains the draft', async () => {
+	installServerStub(
+		{},
+		new ConnectError(
+			'cannot verify memory capacity on node local: daemon unavailable',
+			Code.Unavailable
+		)
+	);
+	await assert.rejects(
+		() =>
+			serverFieldScheduling().stage(
+				intent([{ field: 'memory', value: '8192', original: '2048' }], false, true),
+				nextRestart('', 0)
+			),
+		(error: Error) =>
+			/could not verify this change is safe/i.test(error.message) &&
+			/daemon unavailable/i.test(error.message) &&
+			/draft was kept/i.test(error.message)
 	);
 });

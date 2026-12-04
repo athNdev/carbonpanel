@@ -1380,6 +1380,9 @@ type ServerRuntimePatch struct {
 	ModLoader     *string                `protobuf:"bytes,3,opt,name=mod_loader,json=modLoader,proto3,oneof" json:"mod_loader,omitempty"`
 	LoaderVersion *string                `protobuf:"bytes,4,opt,name=loader_version,json=loaderVersion,proto3,oneof" json:"loader_version,omitempty"`
 	DockerImage   *string                `protobuf:"bytes,5,opt,name=docker_image,json=dockerImage,proto3,oneof" json:"docker_image,omitempty"`
+	// Memory is the container allocation in MiB. Presence distinguishes an
+	// explicit value from an absent field; zero or negative is refused.
+	Memory        *int32 `protobuf:"varint,6,opt,name=memory,proto3,oneof" json:"memory,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1447,6 +1450,13 @@ func (x *ServerRuntimePatch) GetDockerImage() string {
 		return *x.DockerImage
 	}
 	return ""
+}
+
+func (x *ServerRuntimePatch) GetMemory() int32 {
+	if x != nil && x.Memory != nil {
+		return *x.Memory
+	}
+	return 0
 }
 
 // StageServerRuntimeUpdateRequest records a runtime patch in the server's one
@@ -3320,7 +3330,7 @@ const file_carbonpanel_v1_server_proto_rawDesc = "" +
 	"\x1b_deep_sleep_timeout_minutesB\x11\n" +
 	"\x0f_loader_version\"F\n" +
 	"\x14UpdateServerResponse\x12.\n" +
-	"\x06server\x18\x01 \x01(\v2\x16.carbonpanel.v1.ServerR\x06server\"\x94\x02\n" +
+	"\x06server\x18\x01 \x01(\v2\x16.carbonpanel.v1.ServerR\x06server\"\xbc\x02\n" +
 	"\x12ServerRuntimePatch\x12\x17\n" +
 	"\x04name\x18\x01 \x01(\tH\x00R\x04name\x88\x01\x01\x12\"\n" +
 	"\n" +
@@ -3328,12 +3338,14 @@ const file_carbonpanel_v1_server_proto_rawDesc = "" +
 	"\n" +
 	"mod_loader\x18\x03 \x01(\tH\x02R\tmodLoader\x88\x01\x01\x12*\n" +
 	"\x0eloader_version\x18\x04 \x01(\tH\x03R\rloaderVersion\x88\x01\x01\x12&\n" +
-	"\fdocker_image\x18\x05 \x01(\tH\x04R\vdockerImage\x88\x01\x01B\a\n" +
+	"\fdocker_image\x18\x05 \x01(\tH\x04R\vdockerImage\x88\x01\x01\x12\x1b\n" +
+	"\x06memory\x18\x06 \x01(\x05H\x05R\x06memory\x88\x01\x01B\a\n" +
 	"\x05_nameB\r\n" +
 	"\v_mc_versionB\r\n" +
 	"\v_mod_loaderB\x11\n" +
 	"\x0f_loader_versionB\x0f\n" +
-	"\r_docker_image\"\xde\x02\n" +
+	"\r_docker_imageB\t\n" +
+	"\a_memory\"\xde\x02\n" +
 	"\x1fStageServerRuntimeUpdateRequest\x12\x1b\n" +
 	"\tserver_id\x18\x01 \x01(\tR\bserverId\x128\n" +
 	"\x05patch\x18\x02 \x01(\v2\".carbonpanel.v1.ServerRuntimePatchR\x05patch\x129\n" +

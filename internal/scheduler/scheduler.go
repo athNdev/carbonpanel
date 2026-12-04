@@ -1027,7 +1027,7 @@ func (s *Scheduler) executeRestartTask(ctx context.Context, server *storage.Serv
 	if err != nil {
 		return "", err
 	}
-	if handled, err := recreateForPendingStagedConfig(ctx, s.store, dockerCli, s.log, server, true, true, s.recreateModule, s.storageResolver); handled {
+	if handled, err := recreateForPendingStagedConfig(ctx, s.store, dockerCli, s.log, server, true, true, s.recreateModule, s.checkNodeMemoryCapacity, s.storageResolver); handled {
 		if err != nil {
 			return "", err
 		}
@@ -1097,7 +1097,7 @@ func (s *Scheduler) executeStartTask(ctx context.Context, server *storage.Server
 	if err != nil {
 		return "", err
 	}
-	if handled, err := recreateForPendingStagedConfig(ctx, s.store, dockerCli, s.log, server, true, true, s.recreateModule, s.storageResolver); handled {
+	if handled, err := recreateForPendingStagedConfig(ctx, s.store, dockerCli, s.log, server, true, true, s.recreateModule, s.checkNodeMemoryCapacity, s.storageResolver); handled {
 		if err != nil {
 			return "", err
 		}
@@ -1151,7 +1151,7 @@ func (s *Scheduler) StartServerForBoot(ctx context.Context, server *storage.Serv
 	if err != nil {
 		return err
 	}
-	if handled, err := recreateForPendingStagedConfig(ctx, s.store, dockerCli, s.log, server, true, true, s.recreateModule, s.storageResolver); handled {
+	if handled, err := recreateForPendingStagedConfig(ctx, s.store, dockerCli, s.log, server, true, true, s.recreateModule, s.checkNodeMemoryCapacity, s.storageResolver); handled {
 		return err
 	}
 
@@ -1244,7 +1244,7 @@ type stagedLifecycleDocker interface {
 // start an old container and advance LastStarted past an applied on-restart
 // change. A replacement ID is persisted even when Docker reports a partial
 // recreate failure, allowing the next attempt to recover from the right object.
-func recreateForPendingStagedConfig(ctx context.Context, store stagedLifecycleStore, dockerClient stagedLifecycleDocker, log *logger.Logger, server *storage.Server, startReplacement, markStarted bool, recreateModule func(context.Context, string) error, resolvers ...*nodestorage.Resolver) (bool, error) {
+func recreateForPendingStagedConfig(ctx context.Context, store stagedLifecycleStore, dockerClient stagedLifecycleDocker, log *logger.Logger, server *storage.Server, startReplacement, markStarted bool, recreateModule func(context.Context, string) error, checkCapacity func(context.Context, *storage.Server) error, resolvers ...*nodestorage.Resolver) (bool, error) {
 	var resolver *nodestorage.Resolver
 	if len(resolvers) > 0 {
 		resolver = resolvers[0]
@@ -1284,6 +1284,14 @@ func recreateForPendingStagedConfig(ctx context.Context, store stagedLifecycleSt
 		if undo != nil {
 			undoFiles = undo
 			contentReady = undo.ContentReady()
+		}
+	}
+	// A staged runtime memory value is now on the live row. Revalidate the
+	// owning node before any container mutation; a refusal compensates the
+	// committed runtime/content and leaves the batch staged for review.
+	if checkCapacity != nil {
+		if err := checkCapacity(ctx, server); err != nil {
+			return true, errors.Join(err, rollback(undoFiles.Undo()))
 		}
 	}
 	appliedRecords, err := ApplyOnRestartStagedConfigRecords(ctx, store, server.ID)
@@ -1395,7 +1403,7 @@ func (s *Scheduler) PrepareDeepSleepWake(ctx context.Context, server *storage.Se
 	if err != nil {
 		return err
 	}
-	handled, err := recreateForPendingStagedConfig(ctx, s.store, dockerCli, s.log, server, false, false, s.recreateModule, s.storageResolver)
+	handled, err := recreateForPendingStagedConfig(ctx, s.store, dockerCli, s.log, server, false, false, s.recreateModule, s.checkNodeMemoryCapacity, s.storageResolver)
 	if err != nil {
 		return err
 	}

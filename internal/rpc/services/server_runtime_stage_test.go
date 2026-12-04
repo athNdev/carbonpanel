@@ -226,10 +226,16 @@ func TestUpdateServerStaleStoppedRefusesRecreateFields(t *testing.T) {
 	}))
 	require.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err), "a cached stopped row must not apply max_players while the container runs")
 
+	_, err = svc.UpdateServer(ctx, connect.NewRequest(&v1.UpdateServerRequest{
+		Id: server.ID, Memory: 4096,
+	}))
+	require.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err), "a cached stopped row must not apply memory while the container runs")
+
 	live, err := store.GetServer(ctx, server.ID)
 	require.NoError(t, err)
 	require.Equal(t, 25565, live.Port)
 	require.Equal(t, 20, live.MaxPlayers)
+	require.Equal(t, 1024, live.Memory)
 }
 
 func TestUpdateServerUnchangedMetadataSucceedsDespiteStaleStopped(t *testing.T) {

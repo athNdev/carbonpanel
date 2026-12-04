@@ -7,9 +7,13 @@ package db
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/athNdev/carbon-panel/pkg/utils"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -135,6 +139,316 @@ func TestStageServerRuntimeUpdateMergesAndApplies(t *testing.T) {
 	assert.Equal(t, "1.21.1", *revertedCfg.Version)
 }
 
+func TestStageServerRuntimeUpdateMemoryRoundTripsAndReverts(t *testing.T) {
+	ctx := context.Background()
+	store := newTestStore(t)
+	t.Cleanup(func() { _ = store.Close() })
+	server := &Server{
+		ID: "runtime-memory", Name: "Runtime Memory", NodeID: "local",
+		Memory: 2048, MCVersion: "1.21.1", ModLoader: ModLoaderFabric, DataPath: t.TempDir(),
+	}
+	require.NoError(t, store.CreateServer(ctx, server))
+	cfg := store.CreateDefaultServerConfig(server.ID)
+	memory := "2048M"
+	cfg.Memory, cfg.MaxMemory, cfg.InitMemory = &memory, nil, nil
+	require.NoError(t, store.SaveServerConfig(ctx, cfg))
+
+	row, err := store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, map[string]any{
+		RuntimeFieldMemory: 2045,
+	}, UpdateWindowNextRestart, nil, 0, "", 0)
+	require.NoError(t, err)
+	require.Equal(t, "Memory: 2045 MB", RuntimePatchSummary(row.Payload))
+
+	live, err := store.GetServer(ctx, server.ID)
+	require.NoError(t, err)
+	require.Equal(t, 2048, live.Memory, "staging must not write the live memory")
+	unchangedCfg, err := store.GetServerConfig(ctx, server.ID)
+	require.NoError(t, err)
+	require.Equal(t, "2048M", *unchangedCfg.Memory, "staging must not rewrite the config mirror")
+
+	applied, updated, err := store.ApplyStagedRuntimeChange(ctx, row.ID)
+	require.NoError(t, err)
+	require.NotNil(t, applied)
+	require.Equal(t, 2045, updated.Memory)
+	want := utils.CalculateMemoryAllocation(2045)
+	updatedCfg, err := store.GetServerConfig(ctx, server.ID)
+	require.NoError(t, err)
+	require.Equal(t, want.MaxMemoryStr, *updatedCfg.MaxMemory)
+	require.Equal(t, want.InitMemoryStr, *updatedCfg.InitMemory)
+	require.Equal(t, want.MaxMemoryStr, *updatedCfg.Memory)
+	assert.Contains(t, applied.PreviousPayload, `"memory":2048`)
+
+	reverted, err := store.RevertStagedRuntimeApplyToStaged(ctx, applied.ID)
+	require.NoError(t, err)
+	require.Equal(t, StagedStatusStaged, reverted.Status)
+	restored, err := store.GetServer(ctx, server.ID)
+	require.NoError(t, err)
+	require.Equal(t, 2048, restored.Memory)
+	restoredCfg, err := store.GetServerConfig(ctx, server.ID)
+	require.NoError(t, err)
+	require.Equal(t, "2048M", *restoredCfg.Memory)
+	assert.Nil(t, restoredCfg.MaxMemory, "compensation restores the formerly nil mirror instead of recalculating it")
+	assert.Nil(t, restoredCfg.InitMemory)
+}
+
+func TestStageServerRuntimeUpdateMemoryRefusesMovedLiveValue(t *testing.T) {
+	ctx := context.Background()
+	store := newTestStore(t)
+	t.Cleanup(func() { _ = store.Close() })
+	server := &Server{
+		ID: "runtime-memory-moved", Name: "Runtime Memory Moved", NodeID: "local",
+		Memory: 2048, MCVersion: "1.21.1", ModLoader: ModLoaderFabric, DataPath: t.TempDir(),
+	}
+	require.NoError(t, store.CreateServer(ctx, server))
+	require.NoError(t, store.SaveServerConfig(ctx, store.CreateDefaultServerConfig(server.ID)))
+
+	row, err := store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, map[string]any{
+		RuntimeFieldMemory: 2045,
+	}, UpdateWindowNextRestart, nil, 0, "", 0)
+	require.NoError(t, err)
+	require.NoError(t, store.UpdateServerFields(ctx, server.ID, map[string]any{"memory": 3000}))
+
+	_, _, err = store.ApplyStagedRuntimeChange(ctx, row.ID)
+	require.ErrorIs(t, err, ErrStagedRuntimeMoved)
+	live, getErr := store.GetServer(ctx, server.ID)
+	require.NoError(t, getErr)
+	require.Equal(t, 3000, live.Memory, "the manual value wins and is never overwritten")
+}
+
+func TestRuntimeMemoryCompensationRestoresCustomConfigMirrors(t *testing.T) {
+	ctx := context.Background()
+	store, server := newRuntimeTestStore(t, "runtime-memory-custom")
+	require.NoError(t, store.UpdateServerFields(ctx, server.ID, map[string]any{"memory": 2048}))
+	server.Memory = 2048
+	cfg, err := store.GetServerConfig(ctx, server.ID)
+	require.NoError(t, err)
+	customMemory, customMax, customInit := "2048M", "5000M", "2500M"
+	cfg.Memory, cfg.MaxMemory, cfg.InitMemory = &customMemory, &customMax, &customInit
+	require.NoError(t, store.SaveServerConfig(ctx, cfg))
+
+	row, err := store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, map[string]any{
+		RuntimeFieldMemory: 2045,
+	}, UpdateWindowNextRestart, nil, 0, "", 0)
+	require.NoError(t, err)
+	applied, _, err := store.ApplyStagedRuntimeChange(ctx, row.ID)
+	require.NoError(t, err)
+	require.NotEmpty(t, applied.ConfigMirrorPayload, "apply records the pre-publication config mirrors")
+
+	var evidence map[string]any
+	require.NoError(t, json.Unmarshal([]byte(applied.ConfigMirrorPayload), &evidence))
+	assert.Equal(t, true, evidence["present"])
+	assert.Equal(t, customMemory, evidence["memory"])
+	assert.Equal(t, customMax, evidence["max_memory"])
+	assert.Equal(t, customInit, evidence["init_memory"])
+
+	appliedCfg, err := store.GetServerConfig(ctx, server.ID)
+	require.NoError(t, err)
+	alloc := utils.CalculateMemoryAllocation(2045)
+	assert.Equal(t, alloc.MaxMemoryStr, *appliedCfg.Memory)
+	assert.Equal(t, alloc.MaxMemoryStr, *appliedCfg.MaxMemory)
+	assert.Equal(t, alloc.InitMemoryStr, *appliedCfg.InitMemory)
+
+	reverted, err := store.RevertStagedRuntimeApplyToStaged(ctx, applied.ID)
+	require.NoError(t, err)
+	assert.Empty(t, reverted.ConfigMirrorPayload, "the transient snapshot is cleared once compensated")
+	restored, err := store.GetServer(ctx, server.ID)
+	require.NoError(t, err)
+	assert.Equal(t, 2048, restored.Memory)
+	restoredCfg, err := store.GetServerConfig(ctx, server.ID)
+	require.NoError(t, err)
+	assert.Equal(t, customMemory, *restoredCfg.Memory, "compensation restores the exact custom value")
+	assert.Equal(t, customMax, *restoredCfg.MaxMemory)
+	assert.Equal(t, customInit, *restoredCfg.InitMemory)
+}
+
+func TestRuntimeMemoryCompensationRestoresFormerlyNilConfigMirrors(t *testing.T) {
+	ctx := context.Background()
+	store, server := newRuntimeTestStore(t, "runtime-memory-nil")
+	require.NoError(t, store.UpdateServerFields(ctx, server.ID, map[string]any{"memory": 2048}))
+	server.Memory = 2048
+	cfg, err := store.GetServerConfig(ctx, server.ID)
+	require.NoError(t, err)
+	cfg.Memory, cfg.MaxMemory, cfg.InitMemory = nil, nil, nil
+	require.NoError(t, store.SaveServerConfig(ctx, cfg))
+
+	row, err := store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, map[string]any{
+		RuntimeFieldMemory: 2045,
+	}, UpdateWindowNextRestart, nil, 0, "", 0)
+	require.NoError(t, err)
+	applied, _, err := store.ApplyStagedRuntimeChange(ctx, row.ID)
+	require.NoError(t, err)
+
+	var evidence map[string]any
+	require.NoError(t, json.Unmarshal([]byte(applied.ConfigMirrorPayload), &evidence))
+	assert.Nil(t, evidence["memory"], "a formerly NULL mirror is serialized distinctly")
+	assert.Nil(t, evidence["max_memory"])
+	assert.Nil(t, evidence["init_memory"])
+
+	appliedCfg, err := store.GetServerConfig(ctx, server.ID)
+	require.NoError(t, err)
+	assert.Nil(t, appliedCfg.Memory, "apply never invents a memory value that was NULL")
+	require.NotNil(t, appliedCfg.MaxMemory)
+	require.NotNil(t, appliedCfg.InitMemory)
+
+	_, err = store.RevertStagedRuntimeApplyToStaged(ctx, applied.ID)
+	require.NoError(t, err)
+	restoredCfg, err := store.GetServerConfig(ctx, server.ID)
+	require.NoError(t, err)
+	assert.Nil(t, restoredCfg.Memory, "compensation restores NULL instead of retaining the applied value")
+	assert.Nil(t, restoredCfg.MaxMemory)
+	assert.Nil(t, restoredCfg.InitMemory)
+}
+
+func TestRuntimeMemoryCompensationLeavesUnrelatedMemoryColumn(t *testing.T) {
+	ctx := context.Background()
+	store, server := newRuntimeTestStore(t, "runtime-memory-unrelated")
+	require.NoError(t, store.UpdateServerFields(ctx, server.ID, map[string]any{"memory": 2048}))
+	server.Memory = 2048
+	cfg, err := store.GetServerConfig(ctx, server.ID)
+	require.NoError(t, err)
+	cfg.Memory, cfg.MaxMemory, cfg.InitMemory = nil, nil, nil
+	require.NoError(t, store.SaveServerConfig(ctx, cfg))
+
+	row, err := store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, map[string]any{
+		RuntimeFieldMemory: 2045,
+	}, UpdateWindowNextRestart, nil, 0, "", 0)
+	require.NoError(t, err)
+	applied, _, err := store.ApplyStagedRuntimeChange(ctx, row.ID)
+	require.NoError(t, err)
+	appliedCfg, err := store.GetServerConfig(ctx, server.ID)
+	require.NoError(t, err)
+	require.Nil(t, appliedCfg.Memory, "apply did not write a NULL memory column")
+
+	// A later writer owns a column publication never changed; compensation
+	// leaves it alone while still restoring the max/init mirrors it did write.
+	require.NoError(t, store.DB().Model(&ServerConfig{}).
+		Where("server_id = ?", server.ID).Update("memory", "4096M").Error)
+	_, err = store.RevertStagedRuntimeApplyToStaged(ctx, applied.ID)
+	require.NoError(t, err)
+	restoredCfg, err := store.GetServerConfig(ctx, server.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "4096M", *restoredCfg.Memory, "an unrelated newer value is preserved")
+	assert.Nil(t, restoredCfg.MaxMemory)
+	assert.Nil(t, restoredCfg.InitMemory)
+}
+
+func TestRuntimeMemoryCompensationPreservesMissingConfigRow(t *testing.T) {
+	ctx := context.Background()
+	store := newTestStore(t)
+	t.Cleanup(func() { _ = store.Close() })
+	server := &Server{
+		ID: "runtime-memory-no-config", Name: "Runtime Memory No Config", NodeID: "local",
+		Memory: 2048, MCVersion: "1.21.1", ModLoader: ModLoaderFabric, DataPath: t.TempDir(),
+	}
+	require.NoError(t, store.CreateServer(ctx, server))
+	require.NoError(t, store.DB().Where("server_id = ?", server.ID).Delete(&ServerConfig{}).Error)
+
+	row, err := store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, map[string]any{
+		RuntimeFieldMemory: 2045,
+	}, UpdateWindowNextRestart, nil, 0, "", 0)
+	require.NoError(t, err)
+	applied, updated, err := store.ApplyStagedRuntimeChange(ctx, row.ID)
+	require.NoError(t, err)
+	assert.Equal(t, 2045, updated.Memory)
+	var evidence map[string]any
+	require.NoError(t, json.Unmarshal([]byte(applied.ConfigMirrorPayload), &evidence))
+	assert.Equal(t, false, evidence["present"], "a missing config row is recorded distinctly")
+	_, err = store.GetServerConfig(ctx, server.ID)
+	require.ErrorIs(t, err, ErrServerConfigNotFound, "apply must not create a config row")
+
+	_, err = store.RevertStagedRuntimeApplyToStaged(ctx, applied.ID)
+	require.NoError(t, err)
+	restored, err := store.GetServer(ctx, server.ID)
+	require.NoError(t, err)
+	assert.Equal(t, 2048, restored.Memory)
+	_, err = store.GetServerConfig(ctx, server.ID)
+	require.ErrorIs(t, err, ErrServerConfigNotFound, "compensation must not create a config row")
+}
+
+func TestRuntimeMemoryCompensationRefusesNewerConfigChangeAndRetries(t *testing.T) {
+	ctx := context.Background()
+	store, server := newRuntimeTestStore(t, "runtime-memory-config-moved")
+	require.NoError(t, store.UpdateServerFields(ctx, server.ID, map[string]any{"memory": 2048}))
+	server.Memory = 2048
+	cfg, err := store.GetServerConfig(ctx, server.ID)
+	require.NoError(t, err)
+	customMemory, customMax, customInit := "2048M", "5000M", "2500M"
+	cfg.Memory, cfg.MaxMemory, cfg.InitMemory = &customMemory, &customMax, &customInit
+	require.NoError(t, store.SaveServerConfig(ctx, cfg))
+
+	row, err := store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, map[string]any{
+		RuntimeFieldMemory: 2045,
+	}, UpdateWindowNextRestart, nil, 0, "", 0)
+	require.NoError(t, err)
+	applied, _, err := store.ApplyStagedRuntimeChange(ctx, row.ID)
+	require.NoError(t, err)
+	alloc := utils.CalculateMemoryAllocation(2045)
+
+	// A later third-party mirror write must win instead of being overwritten
+	// by compensation.
+	require.NoError(t, store.DB().Model(&ServerConfig{}).
+		Where("server_id = ?", server.ID).Update("max_memory", "9999M").Error)
+	_, err = store.RevertStagedRuntimeApplyToStaged(ctx, applied.ID)
+	require.ErrorIs(t, err, ErrStagedRuntimeMoved)
+	live, err := store.GetServer(ctx, server.ID)
+	require.NoError(t, err)
+	assert.Equal(t, 2045, live.Memory, "a refused compensation leaves the applied runtime in place")
+	movedCfg, err := store.GetServerConfig(ctx, server.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "9999M", *movedCfg.MaxMemory)
+	got, err := store.GetStagedRuntimeChange(ctx, applied.ID)
+	require.NoError(t, err)
+	assert.Equal(t, StagedStatusApplied, got.Status)
+	assert.NotEmpty(t, got.ConfigMirrorPayload, "the snapshot survives a refused compensation for retry")
+
+	// Resolving the third-party value back to the applied mirror lets the same
+	// applied row compensate exactly once.
+	require.NoError(t, store.DB().Model(&ServerConfig{}).
+		Where("server_id = ?", server.ID).Update("max_memory", alloc.MaxMemoryStr).Error)
+	_, err = store.RevertStagedRuntimeApplyToStaged(ctx, applied.ID)
+	require.NoError(t, err)
+	restored, err := store.GetServer(ctx, server.ID)
+	require.NoError(t, err)
+	assert.Equal(t, 2048, restored.Memory)
+	restoredCfg, err := store.GetServerConfig(ctx, server.ID)
+	require.NoError(t, err)
+	assert.Equal(t, customMemory, *restoredCfg.Memory)
+	assert.Equal(t, customMax, *restoredCfg.MaxMemory)
+	assert.Equal(t, customInit, *restoredCfg.InitMemory)
+}
+
+func TestRuntimeMemoryCompensationLegacyRowWithoutMirrorEvidence(t *testing.T) {
+	ctx := context.Background()
+	store, server := newRuntimeTestStore(t, "runtime-memory-legacy")
+	require.NoError(t, store.UpdateServerFields(ctx, server.ID, map[string]any{"memory": 2048}))
+	server.Memory = 2048
+	cfg, err := store.GetServerConfig(ctx, server.ID)
+	require.NoError(t, err)
+	cfg.Memory, cfg.MaxMemory, cfg.InitMemory = nil, nil, nil
+	require.NoError(t, store.SaveServerConfig(ctx, cfg))
+
+	row, err := store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, map[string]any{
+		RuntimeFieldMemory: 2045,
+	}, UpdateWindowNextRestart, nil, 0, "", 0)
+	require.NoError(t, err)
+	applied, _, err := store.ApplyStagedRuntimeChange(ctx, row.ID)
+	require.NoError(t, err)
+	require.NoError(t, store.DB().Model(&StagedRuntimeChange{}).
+		Where("id = ?", applied.ID).Update("config_mirror_payload", "").Error)
+
+	_, err = store.RevertStagedRuntimeApplyToStaged(ctx, applied.ID)
+	require.NoError(t, err, "an applied row written before this evidence survives compensation")
+	restored, err := store.GetServer(ctx, server.ID)
+	require.NoError(t, err)
+	assert.Equal(t, 2048, restored.Memory)
+	restoredCfg, err := store.GetServerConfig(ctx, server.ID)
+	require.NoError(t, err)
+	legacy := utils.CalculateMemoryAllocation(2048)
+	assert.Equal(t, legacy.MaxMemoryStr, *restoredCfg.MaxMemory)
+	assert.Equal(t, legacy.InitMemoryStr, *restoredCfg.InitMemory)
+	assert.Nil(t, restoredCfg.Memory)
+}
+
 func TestStageServerRuntimeUpdateRefusesIncompatibleBatchAndStaleFence(t *testing.T) {
 	ctx := context.Background()
 	store, server := newRuntimeTestStore(t, "runtime-fence")
@@ -169,40 +483,121 @@ func TestStageServerRuntimeUpdateRefusesIncompatibleBatchAndStaleFence(t *testin
 
 func TestRuntimeAndConfigMirrorFieldsCannotMixInOneBatch(t *testing.T) {
 	ctx := context.Background()
-	store, server := newRuntimeTestStore(t, "runtime-config-conflict")
+	cases := []struct {
+		name         string
+		runtimeKey   string
+		runtimeValue any
+		configKey    string
+		configValue  any
+	}{
+		{"version", RuntimeFieldMCVersion, "1.21.4", "version", "1.20.6"},
+		{"loader", RuntimeFieldModLoader, string(ModLoaderPaper), "type", "PAPER"},
+		{"memory", RuntimeFieldMemory, 2045, "memory", "4096M"},
+		{"maxMemory", RuntimeFieldMemory, 2045, "maxMemory", "4096M"},
+		{"initMemory", RuntimeFieldMemory, 2045, "initMemory", "1024M"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name+"/runtime-first", func(t *testing.T) {
+			store, server := newRuntimeTestStore(t, "runtime-config-conflict-"+strings.ToLower(tc.name)+"-runtime-first")
+			_, err := store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, map[string]any{
+				tc.runtimeKey: tc.runtimeValue,
+			}, UpdateWindowNextRestart, nil, 0, "", 0)
+			require.NoError(t, err)
 
-	_, err := store.StageServerConfigUpdate(ctx, server.ID, map[string]any{"version": "1.20.6"}, UpdateWindowNextRestart, nil, 0)
-	require.NoError(t, err)
-	batch, err := store.OpenUpdateBatch(ctx, server.ID)
-	require.NoError(t, err)
-	_, err = store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, map[string]any{
-		RuntimeFieldMCVersion: "1.21.4",
-	}, UpdateWindowNextRestart, nil, 0, batch.ID, batch.Revision)
-	require.ErrorIs(t, err, ErrUpdateBatchConflict)
-	require.Contains(t, err.Error(), `config field "version"`)
+			_, err = store.StageServerConfigUpdate(ctx, server.ID, map[string]any{
+				tc.configKey: tc.configValue,
+			}, UpdateWindowNextRestart, nil, 0)
+			require.ErrorIs(t, err, ErrUpdateBatchConflict)
+			require.Contains(t, err.Error(), fmt.Sprintf("runtime field %q", tc.runtimeKey))
+			require.Contains(t, err.Error(), fmt.Sprintf("config field %q", tc.configKey))
 
-	// And the other direction: a runtime engine field already staged refuses a
-	// later config mirror write.
-	require.NoError(t, store.DiscardOpenUpdateBatchExpecting(ctx, server.ID, batch.ID, batch.Revision))
-	_, err = store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, map[string]any{
-		RuntimeFieldMCVersion: "1.21.4",
-	}, UpdateWindowNextRestart, nil, 0, "", 0)
-	require.NoError(t, err)
-	batch, err = store.OpenUpdateBatch(ctx, server.ID)
-	require.NoError(t, err)
-	_, err = store.StageServerConfigUpdate(ctx, server.ID, map[string]any{"version": "1.20.6"}, UpdateWindowNextRestart, nil, 0)
-	require.ErrorIs(t, err, ErrUpdateBatchConflict)
-	require.Contains(t, err.Error(), `runtime field "mc_version"`)
+			batch, err := store.OpenUpdateBatch(ctx, server.ID)
+			require.NoError(t, err)
+			configRows, err := store.ListBatchConfig(ctx, batch.ID)
+			require.NoError(t, err)
+			require.Empty(t, configRows, "a refused config write must not mutate the batch")
+			runtimeRows, err := store.ListBatchRuntime(ctx, batch.ID)
+			require.NoError(t, err)
+			require.Len(t, runtimeRows, 1)
+		})
+		t.Run(tc.name+"/config-first", func(t *testing.T) {
+			store, server := newRuntimeTestStore(t, "runtime-config-conflict-"+strings.ToLower(tc.name)+"-config-first")
+			_, err := store.StageServerConfigUpdate(ctx, server.ID, map[string]any{
+				tc.configKey: tc.configValue,
+			}, UpdateWindowNextRestart, nil, 0)
+			require.NoError(t, err)
+			batch, err := store.OpenUpdateBatch(ctx, server.ID)
+			require.NoError(t, err)
+			require.NotNil(t, batch)
+
+			_, err = store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, map[string]any{
+				tc.runtimeKey: tc.runtimeValue,
+			}, UpdateWindowNextRestart, nil, 0, batch.ID, batch.Revision)
+			require.ErrorIs(t, err, ErrUpdateBatchConflict)
+			require.Contains(t, err.Error(), fmt.Sprintf("config field %q", tc.configKey))
+			require.Contains(t, err.Error(), fmt.Sprintf("runtime field %q", tc.runtimeKey))
+
+			runtimeRows, err := store.ListBatchRuntime(ctx, batch.ID)
+			require.NoError(t, err)
+			require.Empty(t, runtimeRows, "a refused runtime write must not mutate the batch")
+			configRows, err := store.ListBatchConfig(ctx, batch.ID)
+			require.NoError(t, err)
+			require.Len(t, configRows, 1)
+		})
+	}
+}
+
+func TestRuntimeMemoryMirrorAllowsUnrelatedConfigField(t *testing.T) {
+	ctx := context.Background()
+	for _, direction := range []string{"runtime-first", "config-first"} {
+		t.Run(direction, func(t *testing.T) {
+			store, server := newRuntimeTestStore(t, "runtime-config-unrelated-"+direction)
+			if direction == "runtime-first" {
+				_, err := store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, map[string]any{
+					RuntimeFieldMemory: 2045,
+				}, UpdateWindowNextRestart, nil, 0, "", 0)
+				require.NoError(t, err)
+				_, err = store.StageServerConfigUpdate(ctx, server.ID, map[string]any{
+					"motd": "keep me",
+				}, UpdateWindowNextRestart, nil, 0)
+				require.NoError(t, err)
+			} else {
+				_, err := store.StageServerConfigUpdate(ctx, server.ID, map[string]any{
+					"motd": "keep me",
+				}, UpdateWindowNextRestart, nil, 0)
+				require.NoError(t, err)
+				batch, err := store.OpenUpdateBatch(ctx, server.ID)
+				require.NoError(t, err)
+				require.NotNil(t, batch)
+				_, err = store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, map[string]any{
+					RuntimeFieldMemory: 2045,
+				}, UpdateWindowNextRestart, nil, 0, batch.ID, batch.Revision)
+				require.NoError(t, err)
+			}
+
+			batch, err := store.OpenUpdateBatch(ctx, server.ID)
+			require.NoError(t, err)
+			configRows, err := store.ListBatchConfig(ctx, batch.ID)
+			require.NoError(t, err)
+			require.Len(t, configRows, 1)
+			runtimeRows, err := store.ListBatchRuntime(ctx, batch.ID)
+			require.NoError(t, err)
+			require.Len(t, runtimeRows, 1)
+		})
+	}
 
 	// Name-only runtime metadata is not the ServerConfig serverName field.
-	require.NoError(t, store.DiscardOpenUpdateBatchExpecting(ctx, server.ID, batch.ID, batch.Revision))
-	if _, err := store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, map[string]any{
-		RuntimeFieldName: "Named",
-	}, UpdateWindowNextRestart, nil, 0, "", 0); err != nil {
-		t.Fatal(err)
-	}
-	_, err = store.StageServerConfigUpdate(ctx, server.ID, map[string]any{"serverName": "Config Name"}, UpdateWindowNextRestart, nil, 0)
-	require.NoError(t, err)
+	t.Run("name-only-runtime", func(t *testing.T) {
+		store, server := newRuntimeTestStore(t, "runtime-config-unrelated-name")
+		_, err := store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, map[string]any{
+			RuntimeFieldName: "Named",
+		}, UpdateWindowNextRestart, nil, 0, "", 0)
+		require.NoError(t, err)
+		_, err = store.StageServerConfigUpdate(ctx, server.ID, map[string]any{
+			"serverName": "Config Name",
+		}, UpdateWindowNextRestart, nil, 0)
+		require.NoError(t, err)
+	})
 }
 
 func TestApplyStagedRuntimeChangeRefusesMovedField(t *testing.T) {

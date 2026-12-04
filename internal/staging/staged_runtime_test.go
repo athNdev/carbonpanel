@@ -92,6 +92,40 @@ func TestCommitNextRestartRuntimeEngineChangeRequestsRecreate(t *testing.T) {
 	require.Equal(t, "0.16.10", restored.LoaderVersion)
 }
 
+func TestCommitNextRestartRuntimeMemoryRequestsRecreateAndUndoRestores(t *testing.T) {
+	ctx := context.Background()
+	store, data := newStageStore(t)
+	server := runtimeStagingServer(t, store, "runtime-memory", data)
+	require.NoError(t, store.UpdateServerFields(ctx, server.ID, map[string]any{"memory": 2048}))
+	server.Memory = 2048
+	_, err := store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, map[string]any{
+		storage.RuntimeFieldMemory: 2045,
+	}, storage.UpdateWindowNextRestart, nil, 0, "", 0)
+	require.NoError(t, err)
+
+	undo, err := CommitNextRestartFiles(ctx, store, server, nil, nil)
+	require.NoError(t, err)
+	require.NotNil(t, undo)
+	require.True(t, undo.RuntimeRecreate(), "a memory change needs the replacement path")
+	require.Equal(t, 2045, server.Memory, "the caller's server pointer follows the commit")
+
+	live, err := store.GetServer(ctx, server.ID)
+	require.NoError(t, err)
+	require.Equal(t, 2045, live.Memory)
+	cfg, err := store.GetServerConfig(ctx, server.ID)
+	require.NoError(t, err)
+	require.NotNil(t, cfg.MaxMemory)
+	require.NotEmpty(t, *cfg.MaxMemory, "the memory mirror follows the applied value")
+
+	require.NoError(t, undo.Undo())
+	restored, err := store.GetServer(ctx, server.ID)
+	require.NoError(t, err)
+	require.Equal(t, 2048, restored.Memory, "compensation restores the reviewed live memory")
+	rows, err := store.ListStagedRuntimeChanges(ctx, server.ID, storage.StagedStatusStaged)
+	require.NoError(t, err)
+	require.Len(t, rows, 1, "the memory change remains staged for a later retry")
+}
+
 func TestCommitNextRestartRuntimePreflightRefusesMovedFieldBeforeFiles(t *testing.T) {
 	ctx := context.Background()
 	store, data := newStageStore(t)

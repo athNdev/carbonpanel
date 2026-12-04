@@ -9,11 +9,11 @@
  *   (name, description, lifecycle and idle policy), so it is safe to save
  *   immediately while the server is not reported stopped;
  * - stop-only runtime fields that are baked into the container (Minecraft
- *   version, mod loader, loader pin, Docker image), which must be scheduled
- *   while active instead of being applied now;
- * - stop-only fields with no supported scheduling contract (ports, memory,
- *   max players, Docker overrides), which stay as drafts until the operator
- *   stops the server.
+ *   version, mod loader, loader pin, Docker image, memory), which must be
+ *   scheduled while active instead of being applied now;
+ * - stop-only fields with no supported scheduling contract (ports, max
+ *   players, Docker overrides), which stay as drafts until the operator stops
+ *   the server.
  *
  * The classification follows `docs/research/schedulable-operations-matrix.md`
  * and the Stable 2.2 schedule-only design. It deliberately contains no RPC:
@@ -74,7 +74,7 @@ export const SERVER_EDIT_FIELD_RULES: Readonly<Record<ServerEditField, ServerEdi
 	description: { label: 'Description', effect: 'metadata', schedulable: false },
 	port: { label: 'Port', effect: 'stopped-only', schedulable: false },
 	maxPlayers: { label: 'Max Players', effect: 'stopped-only', schedulable: false },
-	memory: { label: 'Memory', effect: 'stopped-only', schedulable: false },
+	memory: { label: 'Memory', effect: 'runtime', schedulable: true },
 	modLoader: { label: 'Mod Loader', effect: 'runtime', schedulable: true },
 	mcVersion: { label: 'Minecraft Version', effect: 'runtime', schedulable: true },
 	loaderVersion: { label: 'Loader Version', effect: 'runtime', schedulable: true },
@@ -98,12 +98,13 @@ export const SERVER_EDIT_FIELD_RULES: Readonly<Record<ServerEditField, ServerEdi
 	dockerOverrides: { label: 'Docker Overrides', effect: 'stopped-only', schedulable: false }
 };
 
-/** The four explicit stop-only inputs from the Stable 2.2 design. */
+/** The explicit stop-only runtime inputs from the Stable 2.2 design. */
 export const SCHEDULABLE_RUNTIME_FIELDS = [
 	'mcVersion',
 	'modLoader',
 	'loaderVersion',
-	'dockerImage'
+	'dockerImage',
+	'memory'
 ] as const satisfies readonly ServerEditField[];
 
 export type SchedulableRuntimeField = (typeof SCHEDULABLE_RUNTIME_FIELDS)[number];
@@ -379,12 +380,62 @@ export function buildServerScheduleIntent(
 }
 
 /**
- * A typed schedule cannot publish an empty display name; refuse it in the
- * editor before the OSS-510 service does. An absent name is fine.
+ * The typed Server patch stores memory in MiB as a proto int32. These bounds
+ * are the complete admissible range, not a recommendation.
+ */
+export const SERVER_MEMORY_MIN_MB = 1;
+export const SERVER_MEMORY_MAX_MB = 2147483647;
+export const SERVER_MEMORY_INPUT_ERROR =
+	'Enter a whole-number Memory (MB) value from 1 to 2147483647 before scheduling.';
+
+export interface ServerMemoryValidation {
+	/** The parsed allocation, or null when the raw draft is inadmissible. */
+	readonly value: number | null;
+	/** Operator-facing reason; empty only when the value is usable. */
+	readonly error: string;
+}
+
+/**
+ * The single parser for the raw Memory (MB) control and the typed patch.
+ *
+ * The wire field is an int32, so an empty, fractional, negative, exponent,
+ * non-numeric or out-of-range draft must never be coerced or truncated into a
+ * different allocation. Accept only a positive base-10 whole number from 1 to
+ * 2147483647; a number is accepted when it is already a safe integer in range.
+ * Callers keep the operator's raw text and show `error` instead of rewriting it.
+ */
+export function validateServerMemoryMb(raw: unknown): ServerMemoryValidation {
+	let value: number;
+	if (typeof raw === 'number') {
+		value = raw;
+	} else if (typeof raw === 'string' && /^\d+$/.test(raw.trim())) {
+		value = Number(raw.trim());
+	} else {
+		return { value: null, error: SERVER_MEMORY_INPUT_ERROR };
+	}
+	if (
+		!Number.isSafeInteger(value) ||
+		value < SERVER_MEMORY_MIN_MB ||
+		value > SERVER_MEMORY_MAX_MB
+	) {
+		return { value: null, error: SERVER_MEMORY_INPUT_ERROR };
+	}
+	return { value, error: '' };
+}
+
+/**
+ * A typed schedule cannot publish an empty display name or a memory draft that
+ * is not a positive whole int32; refuse them in the editor before the typed
+ * service does. An absent name or memory field is fine.
  */
 export function serverScheduleIntentError(intent: ServerScheduleIntent): string {
 	const name = intent.changes.find((change) => change.field === 'name');
 	if (name && name.value.trim() === '') return 'Enter a server name before scheduling.';
+	const memory = intent.changes.find((change) => change.field === 'memory');
+	if (memory) {
+		const error = validateServerMemoryMb(memory.value).error;
+		if (error) return error;
+	}
 	return '';
 }
 

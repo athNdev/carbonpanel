@@ -30,6 +30,7 @@ import {
 	ServerRuntimePatchSchema,
 	StageServerRuntimeUpdateRequestSchema
 } from '$lib/proto/carbonpanel/v1/server_pb';
+import { validateServerMemoryMb } from './server-edit-intent';
 import type { ServerScheduleIntent, ScheduledServerFieldChange } from './server-edit-intent';
 import type { ScheduleWindowDraft } from './schedule-window';
 
@@ -124,6 +125,12 @@ export function runtimeStageErrorMessage(error: unknown): string {
 				return retained(
 					raw ? `The runtime change was rejected: ${raw}.` : 'The runtime change was rejected.'
 				);
+			case Code.ResourceExhausted:
+				return retained(
+					raw
+						? `This memory change cannot be scheduled: ${raw}.`
+						: 'The owning node does not have enough memory for this change.'
+				);
 			case Code.FailedPrecondition:
 				if (windowRelated) {
 					return 'This scheduled batch cannot take runtime changes on its current window. Review the schedule and choose Next restart. Your draft was kept.';
@@ -134,7 +141,11 @@ export function runtimeStageErrorMessage(error: unknown): string {
 			case Code.PermissionDenied:
 				return 'You do not have permission to schedule server runtime changes. Your draft was kept and nothing was staged.';
 			case Code.Unavailable:
-				return 'Carbon Panel could not reach the server. Your draft was kept and nothing was staged.';
+				return retained(
+					raw
+						? `Carbon Panel could not verify this change is safe: ${raw}.`
+						: 'Carbon Panel could not reach the server.'
+				);
 			default:
 				return retained(raw ? cleanRaw(raw) : 'The runtime change could not be staged.');
 		}
@@ -170,6 +181,14 @@ function applyChange(patch: ServerRuntimePatch, change: ScheduledServerFieldChan
 		case 'dockerImage':
 			patch.dockerImage = change.value;
 			break;
+		case 'memory': {
+			// Share the editor's parser here as well: a malformed or out-of-range
+			// draft must never be coerced or wrapped into a different allocation.
+			const memory = validateServerMemoryMb(change.value);
+			if (memory.value === null) throw new ServerFieldStageError(retained(memory.error));
+			patch.memory = memory.value;
+			break;
+		}
 	}
 }
 

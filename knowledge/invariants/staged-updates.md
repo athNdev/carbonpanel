@@ -11,7 +11,6 @@ sources:
 verified: { by: agent:opencode, at: 2026-12-04 }
 review_after: 2027-01-28
 ---
-
 # Parts
 
 - [Staged server updates — Rule](staged-updates-rule.md) — A server has one open update batch. Staging adds to that batch. It must not

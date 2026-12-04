@@ -300,7 +300,7 @@ func TestScheduledRestartStagedModuleDeniedWithoutApproval(t *testing.T) {
 		func(context.Context, string) error {
 			calls++
 			return nil
-		})
+		}, nil)
 	require.True(t, handled)
 	require.Error(t, err)
 	require.True(t, module.IsHostExtensionProvisioningDenied(err))
@@ -366,7 +366,7 @@ func TestScheduledRestartCommitNextRestartFilesUsesRealHostExtensionCheck(t *tes
 		func(context.Context, string) error {
 			recreates++
 			return nil
-		})
+		}, nil)
 	require.True(t, handled)
 	require.Error(t, err)
 	require.True(t, module.IsHostExtensionProvisioningDenied(err))

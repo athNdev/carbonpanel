@@ -10,11 +10,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"reflect"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/athNdev/carbon-panel/pkg/utils"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
@@ -45,7 +47,53 @@ func RuntimePatchFromServer(server *Server) map[string]any {
 		RuntimeFieldModLoader:     string(server.ModLoader),
 		RuntimeFieldLoaderVersion: server.LoaderVersion,
 		RuntimeFieldDockerImage:   server.DockerImage,
+		RuntimeFieldMemory:        server.Memory,
 	}
+}
+
+// runtimePatchInteger converts a runtime numeric value from either a Go integer
+// (fresh RPC patch) or a JSON number (a stored payload read back as float64)
+// into the canonical int the Server row stores.
+func runtimePatchInteger(raw any) (int, bool) {
+	switch value := raw.(type) {
+	case int:
+		return value, true
+	case int32:
+		return int(value), true
+	case int64:
+		if value < math.MinInt32 || value > math.MaxInt32 {
+			return 0, false
+		}
+		return int(value), true
+	case float64:
+		if math.Trunc(value) != value || value < math.MinInt32 || value > math.MaxInt32 {
+			return 0, false
+		}
+		return int(value), true
+	case json.Number:
+		parsed, err := value.Int64()
+		if err != nil || parsed < math.MinInt32 || parsed > math.MaxInt32 {
+			return 0, false
+		}
+		return int(parsed), true
+	default:
+		return 0, false
+	}
+}
+
+// runtimePatchValue normalizes a runtime value for comparison so a memory
+// number stored as JSON does not look different from the live integer.
+func runtimePatchValue(key string, raw any) any {
+	if key == RuntimeFieldMemory {
+		if value, ok := runtimePatchInteger(raw); ok {
+			return value
+		}
+	}
+	return raw
+}
+
+func runtimePatchValuesEqual(key string, left, right any) bool {
+	return reflect.DeepEqual(runtimePatchValue(key, left), runtimePatchValue(key, right))
 }
 
 // ValidateRuntimePatch checks that a patch only names runtime-owned fields and
@@ -72,6 +120,11 @@ func ValidateRuntimePatch(patch map[string]any) error {
 				return fmt.Errorf("%w: loader version must be a string", ErrInvalidRuntimePatch)
 			}
 			_ = value // explicit empty clears the pin
+		case RuntimeFieldMemory:
+			value, ok := runtimePatchInteger(raw)
+			if !ok || value <= 0 {
+				return fmt.Errorf("%w: memory must be a positive integer number of megabytes", ErrInvalidRuntimePatch)
+			}
 		default:
 			return fmt.Errorf("%w: unknown runtime field %q", ErrInvalidRuntimePatch, key)
 		}
@@ -120,25 +173,41 @@ func ApplyRuntimePatchToServer(server *Server, patch map[string]any) error {
 		return err
 	}
 	for key, raw := range patch {
-		value := raw.(string)
 		switch key {
 		case RuntimeFieldName:
-			server.Name = value
+			server.Name = raw.(string)
 		case RuntimeFieldMCVersion:
-			server.MCVersion = value
+			server.MCVersion = raw.(string)
 		case RuntimeFieldModLoader:
-			server.ModLoader = ModLoader(value)
+			server.ModLoader = ModLoader(raw.(string))
 			server.TPSCommand = runtimeTPSCommand(server.ModLoader)
 		case RuntimeFieldLoaderVersion:
-			server.LoaderVersion = value
+			server.LoaderVersion = raw.(string)
 		case RuntimeFieldDockerImage:
-			server.DockerImage = value
+			server.DockerImage = raw.(string)
+		case RuntimeFieldMemory:
+			value, ok := runtimePatchInteger(raw)
+			if !ok {
+				return fmt.Errorf("%w: memory must be a positive integer number of megabytes", ErrInvalidRuntimePatch)
+			}
+			server.Memory = value
 		}
 	}
 	return nil
 }
 
-// RuntimePatchSummary renders the touched field names for a batch item.
+var runtimeFieldLabels = map[string]string{
+	RuntimeFieldName:          "Name",
+	RuntimeFieldMCVersion:     "Minecraft version",
+	RuntimeFieldModLoader:     "Mod loader",
+	RuntimeFieldLoaderVersion: "Loader version",
+	RuntimeFieldDockerImage:   "Docker image",
+	RuntimeFieldMemory:        "Memory",
+}
+
+// RuntimePatchSummary renders the touched field names for a batch item. The
+// memory value carries its exact requested megabytes so the scheduling dialog
+// and Overview review can show a human label instead of a raw payload key.
 func RuntimePatchSummary(payload string) string {
 	var patch map[string]any
 	if err := json.Unmarshal([]byte(payload), &patch); err != nil || len(patch) == 0 {
@@ -149,7 +218,34 @@ func RuntimePatchSummary(payload string) string {
 		keys = append(keys, key)
 	}
 	sort.Strings(keys)
-	return "runtime: " + strings.Join(keys, ", ")
+	parts := make([]string, 0, len(keys))
+	for _, key := range keys {
+		label := runtimeFieldLabels[key]
+		if label == "" {
+			label = key
+		}
+		switch key {
+		case RuntimeFieldLoaderVersion:
+			if value, ok := patch[key].(string); ok && strings.TrimSpace(value) == "" {
+				parts = append(parts, label+": latest")
+				continue
+			}
+			parts = append(parts, label+": "+fmt.Sprint(patch[key]))
+		case RuntimeFieldMemory:
+			if value, ok := runtimePatchInteger(patch[key]); ok {
+				parts = append(parts, fmt.Sprintf("%s: %d MB", label, value))
+				continue
+			}
+			parts = append(parts, label)
+		default:
+			if value, ok := patch[key].(string); ok && strings.TrimSpace(value) != "" {
+				parts = append(parts, label+": "+value)
+				continue
+			}
+			parts = append(parts, label)
+		}
+	}
+	return strings.Join(parts, ", ")
 }
 
 // StageServerRuntimeUpdateExpectingRevision records a typed Server runtime
@@ -250,7 +346,7 @@ func (s *Store) StageServerRuntimeUpdateExpectingRevision(ctx context.Context, s
 					baseValue = current[key]
 					hasBase = true
 				}
-				if hasBase && reflect.DeepEqual(baseValue, value) {
+				if hasBase && runtimePatchValuesEqual(key, baseValue, value) {
 					if rowRemovals[index] == nil {
 						rowRemovals[index] = map[string]bool{}
 					}
@@ -264,7 +360,7 @@ func (s *Store) StageServerRuntimeUpdateExpectingRevision(ctx context.Context, s
 					continue
 				}
 				currentValue, present := payloads[index][key]
-				if !present || !reflect.DeepEqual(currentValue, value) {
+				if !present || !runtimePatchValuesEqual(key, currentValue, value) {
 					if rowUpdates[index] == nil {
 						rowUpdates[index] = map[string]any{}
 					}
@@ -278,7 +374,7 @@ func (s *Store) StageServerRuntimeUpdateExpectingRevision(ctx context.Context, s
 				}
 				continue
 			}
-			if currentValue, ok := current[key]; ok && reflect.DeepEqual(currentValue, value) {
+			if currentValue, ok := current[key]; ok && runtimePatchValuesEqual(key, currentValue, value) {
 				continue
 			}
 			newDiff[key] = value
@@ -431,18 +527,22 @@ func validateRuntimePatchFields(current, patch map[string]any) error {
 	return ValidateRuntimePatch(patch)
 }
 
-// runtimeConfigMirrorKey maps a runtime field onto the ServerConfig key that
-// mirrors it. A batch must not stage both descriptions of the same value: the
-// typed runtime item and a config payload would otherwise have an undeclared
-// precedence at publication.
-func runtimeConfigMirrorKey(runtimeKey string) (string, bool) {
+// runtimeConfigMirrorKeys maps a runtime field onto every ServerConfig key that
+// publication of that field rewrites. A batch must not stage both descriptions
+// of the same value: the typed runtime item and a config payload would
+// otherwise have an undeclared precedence at publication.
+func runtimeConfigMirrorKeys(runtimeKey string) []string {
 	switch runtimeKey {
 	case RuntimeFieldMCVersion:
-		return "version", true
+		return []string{"version"}
 	case RuntimeFieldModLoader:
-		return "type", true
+		return []string{"type"}
+	case RuntimeFieldMemory:
+		// A memory publish rewrites the memory mirror and the derived heap
+		// values together, so all three config descriptions overlap.
+		return []string{"memory", "maxMemory", "initMemory"}
 	default:
-		return "", false
+		return nil
 	}
 }
 
@@ -473,8 +573,10 @@ func runtimePatchConfigConflict(tx *gorm.DB, batchID string, patch map[string]an
 		return err
 	}
 	for runtimeKey := range patch {
-		if configKey, ok := runtimeConfigMirrorKey(runtimeKey); ok && configKeys[configKey] {
-			return fmt.Errorf("%w: batch %s already carries config field %q; apply or discard it before staging runtime field %q", ErrUpdateBatchConflict, batchID, configKey, runtimeKey)
+		for _, configKey := range runtimeConfigMirrorKeys(runtimeKey) {
+			if configKeys[configKey] {
+				return fmt.Errorf("%w: batch %s already carries config field %q; apply or discard it before staging runtime field %q", ErrUpdateBatchConflict, batchID, configKey, runtimeKey)
+			}
 		}
 	}
 	return nil
@@ -503,8 +605,10 @@ func configPatchRuntimeConflict(tx *gorm.DB, batchID string, configKeys []string
 	}
 	for _, configKey := range configKeys {
 		for runtimeKey := range staged {
-			if mirror, ok := runtimeConfigMirrorKey(runtimeKey); ok && mirror == configKey {
-				return fmt.Errorf("%w: batch %s already carries runtime field %q; apply or discard it before staging config field %q", ErrUpdateBatchConflict, batchID, runtimeKey, configKey)
+			for _, mirror := range runtimeConfigMirrorKeys(runtimeKey) {
+				if mirror == configKey {
+					return fmt.Errorf("%w: batch %s already carries runtime field %q; apply or discard it before staging config field %q", ErrUpdateBatchConflict, batchID, runtimeKey, configKey)
+				}
 			}
 		}
 	}
@@ -713,7 +817,7 @@ func runtimeBaseStillMatches(live map[string]any, basePayload string) error {
 		if !ok {
 			have = nil
 		}
-		if !reflect.DeepEqual(have, want) {
+		if !runtimePatchValuesEqual(key, have, want) {
 			return fmt.Errorf("%w: %s", ErrStagedRuntimeMoved, key)
 		}
 	}
@@ -769,6 +873,14 @@ func (s *Store) ApplyStagedRuntimeChange(ctx context.Context, id string) (*Stage
 		if err := tx.Save(&server).Error; err != nil {
 			return fmt.Errorf("failed to save runtime server fields: %w", err)
 		}
+		configMirrorPayload := ""
+		if _, ok := diff[RuntimeFieldMemory]; ok {
+			captured, err := captureRuntimeConfigMirror(tx, server.ID)
+			if err != nil {
+				return err
+			}
+			configMirrorPayload = captured
+		}
 		if err := mirrorRuntimeConfigFields(tx, &server, diff); err != nil {
 			return err
 		}
@@ -778,6 +890,7 @@ func (s *Store) ApplyStagedRuntimeChange(ctx context.Context, id string) (*Stage
 		}
 		now := time.Now()
 		staged.PreviousPayload = string(prevBytes)
+		staged.ConfigMirrorPayload = configMirrorPayload
 		staged.Status = StagedStatusApplied
 		staged.AppliedAt = &now
 		if err := tx.Save(&staged).Error; err != nil {
@@ -793,8 +906,44 @@ func (s *Store) ApplyStagedRuntimeChange(ctx context.Context, id string) (*Stage
 	return applied, result, nil
 }
 
+// runtimeConfigMirrorSnapshot records the ServerConfig memory mirrors exactly
+// as they were before a runtime patch was published. Pointer fields preserve
+// NULL so compensation can restore a formerly nil value instead of inventing
+// one. Present distinguishes an existing row from a server with no config row.
+type runtimeConfigMirrorSnapshot struct {
+	Present    bool    `json:"present"`
+	Memory     *string `json:"memory"`
+	MaxMemory  *string `json:"max_memory"`
+	InitMemory *string `json:"init_memory"`
+}
+
+func captureRuntimeConfigMirror(tx *gorm.DB, serverID string) (string, error) {
+	snapshot := runtimeConfigMirrorSnapshot{}
+	var cfg ServerConfig
+	err := tx.Where("server_id = ?", serverID).First(&cfg).Error
+	switch {
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		// No row existed at apply time. Compensation must not create one.
+	case err != nil:
+		return "", fmt.Errorf("failed to read server config mirror: %w", err)
+	default:
+		snapshot = runtimeConfigMirrorSnapshot{
+			Present:    true,
+			Memory:     cfg.Memory,
+			MaxMemory:  cfg.MaxMemory,
+			InitMemory: cfg.InitMemory,
+		}
+	}
+	payload, err := json.Marshal(snapshot)
+	if err != nil {
+		return "", fmt.Errorf("failed to serialize server config mirror: %w", err)
+	}
+	return string(payload), nil
+}
+
 // mirrorRuntimeConfigFields keeps ServerConfig's synchronized runtime mirrors
-// (Version and Type) consistent with the Server row after a runtime patch.
+// (Version, Type and the derived memory heap values) consistent with the
+// Server row after a runtime patch. Only the fields the patch touched change.
 func mirrorRuntimeConfigFields(tx *gorm.DB, server *Server, diff map[string]any) error {
 	updates := map[string]any{}
 	if _, ok := diff[RuntimeFieldMCVersion]; ok {
@@ -803,15 +952,106 @@ func mirrorRuntimeConfigFields(tx *gorm.DB, server *Server, diff map[string]any)
 	if _, ok := diff[RuntimeFieldModLoader]; ok {
 		updates["type"] = NormalizeModLoaderForType(server.ModLoader)
 	}
+	if _, ok := diff[RuntimeFieldMemory]; ok {
+		alloc := utils.CalculateMemoryAllocation(server.Memory)
+		updates["max_memory"] = alloc.MaxMemoryStr
+		updates["init_memory"] = alloc.InitMemoryStr
+		var cfg ServerConfig
+		if err := tx.Where("server_id = ?", server.ID).First(&cfg).Error; err == nil {
+			if cfg.Memory != nil {
+				updates["memory"] = alloc.MaxMemoryStr
+			}
+		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
+		}
+	}
 	if len(updates) == 0 {
 		return nil
 	}
 	return tx.Model(&ServerConfig{}).Where("server_id = ?", server.ID).Updates(updates).Error
 }
 
+func nullableStringEqual(left, right *string) bool {
+	if left == nil || right == nil {
+		return left == nil && right == nil
+	}
+	return *left == *right
+}
+
+// restoreRuntimeConfigMemoryMirror puts the captured pre-publication memory
+// mirrors back after compensation. Each column still at its applied value is
+// restored; one already at the captured value is skipped, and any other live
+// value refuses instead of overwriting a newer change. Only the three memory
+// columns are updated, and a server that had no config row stays without one.
+func restoreRuntimeConfigMemoryMirror(tx *gorm.DB, serverID string, diff map[string]any, payload string) error {
+	if _, ok := diff[RuntimeFieldMemory]; !ok || strings.TrimSpace(payload) == "" {
+		return nil
+	}
+	var snapshot runtimeConfigMirrorSnapshot
+	if err := json.Unmarshal([]byte(payload), &snapshot); err != nil {
+		return fmt.Errorf("staged runtime config mirror is corrupt: %w", err)
+	}
+	if !snapshot.Present {
+		return nil
+	}
+	requested, ok := runtimePatchInteger(diff[RuntimeFieldMemory])
+	if !ok {
+		return fmt.Errorf("%w: memory must be a positive integer number of megabytes", ErrInvalidRuntimePatch)
+	}
+	alloc := utils.CalculateMemoryAllocation(requested)
+	appliedMemory := (*string)(nil)
+	if snapshot.Memory != nil {
+		appliedMemory = &alloc.MaxMemoryStr
+	}
+	var cfg ServerConfig
+	err := tx.Where("server_id = ?", serverID).First(&cfg).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("failed to read server config mirror: %w", err)
+	}
+	updates := map[string]any{}
+	restore := func(column string, current, previous, applied *string) error {
+		if nullableStringEqual(previous, applied) {
+			// Publication left this column unchanged, so there is nothing to
+			// compensate and a later unrelated value must survive.
+			return nil
+		}
+		switch {
+		case nullableStringEqual(current, applied):
+			if previous == nil {
+				updates[column] = nil
+			} else {
+				updates[column] = *previous
+			}
+		case nullableStringEqual(current, previous):
+			return nil
+		default:
+			return fmt.Errorf("%w: %s", ErrStagedRuntimeMoved, column)
+		}
+		return nil
+	}
+	if err := restore("memory", cfg.Memory, snapshot.Memory, appliedMemory); err != nil {
+		return err
+	}
+	if err := restore("max_memory", cfg.MaxMemory, snapshot.MaxMemory, &alloc.MaxMemoryStr); err != nil {
+		return err
+	}
+	if err := restore("init_memory", cfg.InitMemory, snapshot.InitMemory, &alloc.InitMemoryStr); err != nil {
+		return err
+	}
+	if len(updates) == 0 {
+		return nil
+	}
+	return tx.Model(&ServerConfig{}).Where("server_id = ?", serverID).Updates(updates).Error
+}
+
 // RevertStagedRuntimeApplyToStaged restores a previously applied runtime row
 // and returns it to staged. A field still at the staged value is restored, one
 // already at its recorded base is skipped, and any other live value refuses.
+// Memory compensation also restores the exact pre-publication ServerConfig
+// mirrors instead of recalculating them from the restored Server value.
 func (s *Store) RevertStagedRuntimeApplyToStaged(ctx context.Context, id string) (*StagedRuntimeChange, error) {
 	var reverted *StagedRuntimeChange
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -826,6 +1066,15 @@ func (s *Store) RevertStagedRuntimeApplyToStaged(ctx context.Context, id string)
 		case StagedStatusApplied:
 		default:
 			return fmt.Errorf("staged runtime %s is %s", id, staged.Status)
+		}
+		claim := tx.Model(&StagedRuntimeChange{}).
+			Where("id = ? AND status = ?", id, StagedStatusApplied).
+			UpdateColumn("status", "rolling_back")
+		if claim.Error != nil {
+			return claim.Error
+		}
+		if claim.RowsAffected != 1 {
+			return fmt.Errorf("only applied runtime changes can be reverted")
 		}
 		var diff, previous map[string]any
 		if err := json.Unmarshal([]byte(staged.Payload), &diff); err != nil {
@@ -842,14 +1091,24 @@ func (s *Store) RevertStagedRuntimeApplyToStaged(ctx context.Context, id string)
 		restore := map[string]any{}
 		for key, prev := range previous {
 			current := live[key]
-			if reflect.DeepEqual(current, diff[key]) {
+			if runtimePatchValuesEqual(key, current, diff[key]) {
 				restore[key] = prev
 				continue
 			}
-			if reflect.DeepEqual(current, prev) {
+			if runtimePatchValuesEqual(key, current, prev) {
 				continue
 			}
 			return fmt.Errorf("%w: %s", ErrStagedRuntimeMoved, key)
+		}
+		mirrorRestore := restore
+		hasConfigMirror := strings.TrimSpace(staged.ConfigMirrorPayload) != ""
+		if hasConfigMirror {
+			mirrorRestore = make(map[string]any, len(restore))
+			for key, value := range restore {
+				if key != RuntimeFieldMemory {
+					mirrorRestore[key] = value
+				}
+			}
 		}
 		if len(restore) > 0 {
 			if err := ApplyRuntimePatchToServer(&server, restore); err != nil {
@@ -858,12 +1117,18 @@ func (s *Store) RevertStagedRuntimeApplyToStaged(ctx context.Context, id string)
 			if err := tx.Save(&server).Error; err != nil {
 				return fmt.Errorf("failed to restore runtime server fields: %w", err)
 			}
-			if err := mirrorRuntimeConfigFields(tx, &server, restore); err != nil {
+			if err := mirrorRuntimeConfigFields(tx, &server, mirrorRestore); err != nil {
+				return err
+			}
+		}
+		if hasConfigMirror {
+			if err := restoreRuntimeConfigMemoryMirror(tx, server.ID, diff, staged.ConfigMirrorPayload); err != nil {
 				return err
 			}
 		}
 		staged.Status = StagedStatusStaged
 		staged.AppliedAt = nil
+		staged.ConfigMirrorPayload = ""
 		if err := tx.Save(&staged).Error; err != nil {
 			return fmt.Errorf("failed to restage runtime change: %w", err)
 		}

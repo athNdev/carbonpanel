@@ -65,7 +65,8 @@ one at https://mozilla.org/MPL/2.0/.
 		fieldLabels,
 		modLoaderTakesVersion,
 		planServerEdit,
-		serverScheduleIntentError
+		serverScheduleIntentError,
+		validateServerMemoryMb
 	} from '$lib/features/servers/server-edit-intent';
 	import {
 		ServerFieldSchedulingUnavailableError,
@@ -185,17 +186,22 @@ one at https://mozilla.org/MPL/2.0/.
 	let pendingBatch = $derived(batch.serverId === server.id && batch.open);
 
 	let scheduleActionLabel = $derived(pendingBatch ? 'Add to scheduled batch' : 'Schedule changes');
-	let scheduleNameError = $derived(
-		editPlan.schedulable.includes('name') && formData.name.trim() === ''
-			? 'Enter a server name before scheduling.'
-			: ''
-	);
+	let scheduleValueError = $derived.by(() => {
+		if (editPlan.schedulable.includes('name') && formData.name.trim() === '') {
+			return 'Enter a server name before scheduling.';
+		}
+		if (editPlan.schedulable.includes('memory')) {
+			const memoryError = validateServerMemoryMb(memoryText).error;
+			if (memoryError) return memoryError;
+		}
+		return '';
+	});
 	let scheduleBlockedReason = $derived.by(() => {
 		if (!editPlan.canSchedule) return '';
 		if (!scheduleCapability.available) {
 			return 'Scheduling server changes is not available in this build yet.';
 		}
-		if (scheduleNameError) return scheduleNameError;
+		if (scheduleValueError) return scheduleValueError;
 		if (batchLoading || !batchBelongs) {
 			return 'Wait for the scheduled changes to finish loading.';
 		}
@@ -438,15 +444,26 @@ one at https://mozilla.org/MPL/2.0/.
 		const input = e.currentTarget as HTMLInputElement;
 		const value = Number(input.value);
 
-		// Prevent negative values
-		if (value < 0) {
-			memoryText = '512';
-			input.value = '512';
-			formData.memory = 512;
+		// The confirmed-stopped path keeps its historical fallback. The active
+		// schedule path validates the raw draft below, so it must never see a
+		// rewritten or truncated value.
+		if (editPlan.cachedStopped) {
+			if (value < 0) {
+				memoryText = '512';
+				input.value = '512';
+				formData.memory = 512;
+				return;
+			}
+			memoryText = input.value;
+			formData.memory = Number.isFinite(value) ? value : 0;
 			return;
 		}
+
+		// Keep the operator's raw text in the control. Only an admissible value
+		// reaches the typed field; an invalid draft stays dirty as 0 so the shared
+		// validator can explain it instead of silently clamping or truncating.
 		memoryText = input.value;
-		formData.memory = Number.isFinite(value) ? value : 0;
+		formData.memory = validateServerMemoryMb(input.value).value ?? 0;
 	}
 
 	function handleMaxPlayersInput(e: Event) {
@@ -544,7 +561,7 @@ one at https://mozilla.org/MPL/2.0/.
 			// OSS-509 baseline helper, which leaves untouched max players, ports
 			// and overrides out of the request. While active only safe metadata
 			// keys are sent, so an unchanged positive max-players (or an unsent
-			// port/memory/override draft) cannot recreate the container and the
+			// port/override draft) cannot recreate the container and the
 			// remaining draft stays live.
 			const request = attemptPlan.cachedStopped
 				? serverUpdateRequestForSave(sent, baseline)
@@ -615,7 +632,7 @@ one at https://mozilla.org/MPL/2.0/.
 			// fields. When the OSS-510 adapter is not installed the action is not
 			// offered, so no edit is silently applied or lost.
 			scheduleReady: () =>
-				editPlan.canSchedule && scheduleCapability.available && scheduleNameError === '',
+				editPlan.canSchedule && scheduleCapability.available && scheduleValueError === '',
 			// Name and runtime both travel through the typed patch, whose contract
 			// admits only Next restart. Configuration-only sections keep 'any'.
 			scheduleWindowPolicy: () => (editPlan.nextRestartOnly ? 'next_restart' : 'any'),
@@ -665,13 +682,13 @@ one at https://mozilla.org/MPL/2.0/.
 				The last known status of this server is not stopped; the panel re-checks with the owning
 				node before applying. Name and description save immediately.
 				{#if scheduleCapability.available}
-					Minecraft version, mod loader, loader pin and Docker image can be scheduled for the next
-					restart.
+					Minecraft version, mod loader, loader pin, Docker image and memory can be scheduled for
+					the next restart.
 				{:else}
-					Minecraft version, mod loader, loader pin and Docker image can be scheduled once the typed
-					schedule contract is available in this build.
+					Minecraft version, mod loader, loader pin, Docker image and memory can be scheduled once
+					the typed schedule contract is available in this build.
 				{/if}
-				Ports, memory and max players need a stopped server.
+				Ports and max players need a stopped server.
 			</p>
 		</div>
 	{/if}

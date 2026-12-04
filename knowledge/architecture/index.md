@@ -66,7 +66,7 @@
 - [RPC contract — Rule](rpc-contract-rule.md) — Every frontend or CLI call goes through a service defined in
 - [RPC contract — Rule (part 2)](rpc-contract-rule-2.md) — Packwiz pack control and staged config rollout are further compatibility
 - [Runtime lifecycle and world-data seams](runtime-seams.md) — Locator, lifecycle handle, idle-power module, route PlanFor and worldstore are the five stable architecture seams.
-- [Runtime model](runtime.md) — Covers the API, console, proxy and scheduler. Effective container limits are qualified before create; storage-opt size does not bound a bind-mounted world. When storage.world_quota_mb is set and world bytes meet it, create is refused.
+- [Runtime model Docker memory limit](runtime.md) — Covers the API, console, proxy and scheduler. Effective container limits are qualified before create; storage-opt size does not bound a bind-mounted world. When storage.world_quota_mb is set and world bytes meet it, create is refused.
 - [Runtime model — Docker boundary](runtime-docker-boundary.md) — The controller holds a Docker client for the local socket or for a remote node.
 - [Runtime model — How to check + Read next](runtime-how-to-check.md) — Detailed guidance on how to check.
 - [Runtime model — Mount boundary + Work temp](runtime-mount-boundary.md) — The daemon interprets a bind source on the host, not inside the panel's
