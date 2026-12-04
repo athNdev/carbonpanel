@@ -201,6 +201,110 @@ func TestApplyStagedRuntimeChangeClearsHistoricalPinWithoutField(t *testing.T) {
 	assert.Equal(t, "0.16.10", restored.LoaderVersion)
 }
 
+func TestStageServerRuntimeUpdateResolvesPinAgainstStagedLoader(t *testing.T) {
+	ctx := context.Background()
+	store, server := newRuntimeTestStore(t, "runtime-loader-pin-staged-overlap")
+
+	first, err := store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, map[string]any{
+		RuntimeFieldModLoader:     string(ModLoaderForge),
+		RuntimeFieldLoaderVersion: "54.0.1",
+	}, UpdateWindowNextRestart, nil, 0, "", 0)
+	require.NoError(t, err)
+
+	batch, err := store.OpenUpdateBatch(ctx, server.ID)
+	require.NoError(t, err)
+	require.NotNil(t, batch)
+	_, err = store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, map[string]any{
+		RuntimeFieldModLoader: string(ModLoaderFabric),
+	}, UpdateWindowNextRestart, nil, 0, batch.ID, batch.Revision)
+	require.NoError(t, err, "an omitted pin on a second family change clears the Forge build")
+
+	rows, err := store.ListBatchRuntime(ctx, first.BatchID)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.JSONEq(t, `{"loader_version":""}`, rows[0].Payload,
+		"the staged pair must not keep the previous family's pinned build; the loader returns to the live value and only the clear remains")
+
+	_, applied, err := store.ApplyStagedRuntimeChange(ctx, rows[0].ID)
+	require.NoError(t, err)
+	assert.Equal(t, ModLoaderFabric, applied.ModLoader)
+	assert.Empty(t, applied.LoaderVersion)
+}
+
+func TestStageServerRuntimeUpdateRejectsPinOnlyAcrossStagedFamily(t *testing.T) {
+	ctx := context.Background()
+	store, server := newRuntimeTestStore(t, "runtime-loader-pin-staged-foreign")
+
+	first, err := store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, map[string]any{
+		RuntimeFieldModLoader: string(ModLoaderForge),
+	}, UpdateWindowNextRestart, nil, 0, "", 0)
+	require.NoError(t, err)
+
+	batch, err := store.OpenUpdateBatch(ctx, server.ID)
+	require.NoError(t, err)
+	require.NotNil(t, batch)
+	_, err = store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, map[string]any{
+		RuntimeFieldLoaderVersion: "0.16.9",
+	}, UpdateWindowNextRestart, nil, 0, batch.ID, batch.Revision)
+	require.ErrorIs(t, err, ErrInvalidRuntimePatch,
+		"a pin supplied without a loader must not be paired with the staged Forge family")
+
+	rows, err := store.ListBatchRuntime(ctx, first.BatchID)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.JSONEq(t, `{"mod_loader":"forge","loader_version":""}`, rows[0].Payload,
+		"the refused patch leaves the reviewed batch untouched")
+}
+
+func TestStageServerRuntimeUpdateRejectsPinForStagedPinFreeLoader(t *testing.T) {
+	ctx := context.Background()
+	store, server := newRuntimeTestStore(t, "runtime-loader-pin-staged-pin-free")
+
+	first, err := store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, map[string]any{
+		RuntimeFieldModLoader: string(ModLoaderPaper),
+	}, UpdateWindowNextRestart, nil, 0, "", 0)
+	require.NoError(t, err)
+
+	batch, err := store.OpenUpdateBatch(ctx, server.ID)
+	require.NoError(t, err)
+	require.NotNil(t, batch)
+	_, err = store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, map[string]any{
+		RuntimeFieldLoaderVersion: "0.16.10",
+	}, UpdateWindowNextRestart, nil, 0, batch.ID, batch.Revision)
+	require.ErrorIs(t, err, ErrInvalidRuntimePatch,
+		"the pin is validated against the staged Paper loader, not the live Fabric loader")
+
+	rows, err := store.ListBatchRuntime(ctx, first.BatchID)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.JSONEq(t, `{"mod_loader":"paper","loader_version":""}`, rows[0].Payload)
+}
+
+func TestStageServerRuntimeUpdateReplacesPinWhenStagedLoaderIsNamed(t *testing.T) {
+	ctx := context.Background()
+	store, server := newRuntimeTestStore(t, "runtime-loader-pin-staged-replace")
+
+	first, err := store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, map[string]any{
+		RuntimeFieldModLoader:     string(ModLoaderForge),
+		RuntimeFieldLoaderVersion: "54.0.1",
+	}, UpdateWindowNextRestart, nil, 0, "", 0)
+	require.NoError(t, err)
+
+	batch, err := store.OpenUpdateBatch(ctx, server.ID)
+	require.NoError(t, err)
+	require.NotNil(t, batch)
+	_, err = store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, map[string]any{
+		RuntimeFieldModLoader:     string(ModLoaderForge),
+		RuntimeFieldLoaderVersion: "52.0.1",
+	}, UpdateWindowNextRestart, nil, 0, batch.ID, batch.Revision)
+	require.NoError(t, err, "naming the staged loader makes the replacement unambiguous")
+
+	rows, err := store.ListBatchRuntime(ctx, first.BatchID)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.JSONEq(t, `{"mod_loader":"forge","loader_version":"52.0.1"}`, rows[0].Payload)
+}
+
 func TestStageServerRuntimeUpdateMemoryRoundTripsAndReverts(t *testing.T) {
 	ctx := context.Background()
 	store := newTestStore(t)

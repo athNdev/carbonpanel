@@ -23,12 +23,10 @@ sources:
 ---
 # Choice
 
-`server-edit-intent.ts` classifies changed Overview fields. `metadata` (name, description, lifecycle, idle policy) saves immediately. `runtime` (MC version, mod loader, loader pin, Docker image, memory) schedules while active. `stopped-only` (ports, max players, extra ports, Docker overrides) stays a draft with a reason.
-
-The loader control clears the pin on every loader family change, so the request
-or typed schedule carries an explicit clear unless the operator chooses a
-destination build; switching back leaves it cleared. See [Loader build pins
-clear on a loader family change](loader-pin-family-change.md).
+`server-edit-intent.ts` classifies changed Overview fields. `metadata` (name,
+description, lifecycle, idle policy) saves immediately. `runtime` (MC version, mod
+loader, loader pin, Docker image, memory) schedules while active. `stopped-only`
+(ports, max players, extra ports, Docker overrides) stays a draft with a reason.
 
 The cached `SERVER_STATUS_STOPPED` selects the stopped path; the UI does not claim
 authoritative confirmation and the backend re-checks the owning node before a
@@ -42,12 +40,14 @@ Next-restart-only too. Appending to a window is refused rather than retargeted,
 and a batch holding an OSS-510 `runtime` item locks its window editor to Next
 restart. Configuration-only batches keep `next_restart`, `at_time` and `idle`.
 
-Editable numeric fields share the signed-int32 bound `2147483647`; Max Players is positive and timeouts accept zero. An unencodable draft stays raw and unsent.
+Editable numeric fields share the signed-int32 bound `2147483647`; Max Players is
+positive and timeouts accept zero. An unencodable draft stays raw and unsent.
 
 The footer and bar read one plan. The registry exposes `saveReady`,
 `saveEligibility`, `scheduleReady`, `scheduleWindowPolicy`, `hasPendingDraft`,
 `hasPendingSchedule` and an in-flight flag; a late adapter install re-enables it.
-Staging refuses an empty name or non-int32 memory draft. See [immediate save eligibility](immediate-save-eligibility.md).
+Staging refuses an empty name or non-int32 memory draft.
+See [immediate save eligibility](immediate-save-eligibility.md).
 
 # Consequences
 

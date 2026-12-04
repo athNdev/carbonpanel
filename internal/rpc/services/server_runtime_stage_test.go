@@ -304,6 +304,113 @@ func TestStageServerRuntimeUpdateSwitchBackKeepsClearedPin(t *testing.T) {
 	require.Empty(t, restored.LoaderVersion, "the historical Fabric pin must not silently reappear")
 }
 
+func TestStageServerRuntimeUpdateOverlappingFamilyChangeClearsPin(t *testing.T) {
+	ctx := context.Background()
+	server := &storage.Server{
+		ID: "runtime-stage-pin-overlap", Name: "Pin Overlap", Status: storage.StatusStopped,
+		MCVersion: "1.21.1", ModLoader: storage.ModLoaderFabric, LoaderVersion: "0.16.10",
+	}
+	svc, store := newRuntimeStageService(t, server)
+
+	first, err := svc.StageServerRuntimeUpdate(ctx, connect.NewRequest(&v1.StageServerRuntimeUpdateRequest{
+		ServerId: server.ID,
+		Patch: &v1.ServerRuntimePatch{
+			ModLoader:     proto.String("FORGE"),
+			LoaderVersion: proto.String("54.0.1"),
+		},
+	}))
+	require.NoError(t, err)
+	require.True(t, first.Msg.GetStaged())
+
+	second, err := svc.StageServerRuntimeUpdate(ctx, connect.NewRequest(&v1.StageServerRuntimeUpdateRequest{
+		ServerId:              server.ID,
+		Patch:                 &v1.ServerRuntimePatch{ModLoader: proto.String("FABRIC")},
+		ExpectedBatchId:       first.Msg.GetBatch().GetBatchId(),
+		ExpectedBatchRevision: first.Msg.GetBatch().GetRevision(),
+	}))
+	require.NoError(t, err, "the second family change resolves the pin against the staged batch")
+	rows, err := store.ListBatchRuntime(ctx, first.Msg.GetBatch().GetBatchId())
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	var payload map[string]any
+	require.NoError(t, json.Unmarshal([]byte(rows[0].Payload), &payload))
+	require.NotContains(t, payload, storage.RuntimeFieldModLoader,
+		"returning to the live loader drops the no-op field")
+	require.Equal(t, "", payload[storage.RuntimeFieldLoaderVersion],
+		"the staged payload must not keep the previous family's pinned build")
+	require.Equal(t, second.Msg.GetBatch().GetBatchId(), first.Msg.GetBatch().GetBatchId())
+
+	_, applied, err := store.ApplyStagedRuntimeChange(ctx, rows[0].ID)
+	require.NoError(t, err)
+	require.Equal(t, storage.ModLoaderFabric, applied.ModLoader)
+	require.Empty(t, applied.LoaderVersion)
+}
+
+func TestStageServerRuntimeUpdateRefusesPinOnlyForStagedFamily(t *testing.T) {
+	ctx := context.Background()
+	server := &storage.Server{
+		ID: "runtime-stage-pin-foreign", Name: "Pin Foreign", Status: storage.StatusStopped,
+		MCVersion: "1.21.1", ModLoader: storage.ModLoaderFabric, LoaderVersion: "0.16.9",
+	}
+	svc, store := newRuntimeStageService(t, server)
+
+	first, err := svc.StageServerRuntimeUpdate(ctx, connect.NewRequest(&v1.StageServerRuntimeUpdateRequest{
+		ServerId: server.ID,
+		Patch:    &v1.ServerRuntimePatch{ModLoader: proto.String("FORGE")},
+	}))
+	require.NoError(t, err)
+
+	_, err = svc.StageServerRuntimeUpdate(ctx, connect.NewRequest(&v1.StageServerRuntimeUpdateRequest{
+		ServerId:              server.ID,
+		Patch:                 &v1.ServerRuntimePatch{LoaderVersion: proto.String("0.16.9")},
+		ExpectedBatchId:       first.Msg.GetBatch().GetBatchId(),
+		ExpectedBatchRevision: first.Msg.GetBatch().GetRevision(),
+	}))
+	require.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err),
+		"a Fabric pin supplied alone must not be accepted for the staged Forge family")
+
+	rows, err := store.ListBatchRuntime(ctx, first.Msg.GetBatch().GetBatchId())
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	var payload map[string]any
+	require.NoError(t, json.Unmarshal([]byte(rows[0].Payload), &payload))
+	require.Equal(t, string(storage.ModLoaderForge), payload[storage.RuntimeFieldModLoader])
+	require.Equal(t, "", payload[storage.RuntimeFieldLoaderVersion])
+}
+
+func TestStageServerRuntimeUpdateKeepsStagedPinWhenBatchLoaderIsUnchanged(t *testing.T) {
+	ctx := context.Background()
+	server := &storage.Server{
+		ID: "runtime-stage-pin-keep", Name: "Pin Keep", Status: storage.StatusStopped,
+		MCVersion: "1.21.1", ModLoader: storage.ModLoaderFabric, LoaderVersion: "0.16.10",
+	}
+	svc, store := newRuntimeStageService(t, server)
+
+	first, err := svc.StageServerRuntimeUpdate(ctx, connect.NewRequest(&v1.StageServerRuntimeUpdateRequest{
+		ServerId: server.ID,
+		Patch: &v1.ServerRuntimePatch{
+			ModLoader:     proto.String("FORGE"),
+			LoaderVersion: proto.String("54.0.1"),
+		},
+	}))
+	require.NoError(t, err)
+
+	_, err = svc.StageServerRuntimeUpdate(ctx, connect.NewRequest(&v1.StageServerRuntimeUpdateRequest{
+		ServerId:              server.ID,
+		Patch:                 &v1.ServerRuntimePatch{ModLoader: proto.String("FORGE")},
+		ExpectedBatchId:       first.Msg.GetBatch().GetBatchId(),
+		ExpectedBatchRevision: first.Msg.GetBatch().GetRevision(),
+	}))
+	require.NoError(t, err, "the batch already selects Forge, so an omitted pin preserves its pinned build")
+
+	rows, err := store.ListBatchRuntime(ctx, first.Msg.GetBatch().GetBatchId())
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	var payload map[string]any
+	require.NoError(t, json.Unmarshal([]byte(rows[0].Payload), &payload))
+	require.Equal(t, "54.0.1", payload[storage.RuntimeFieldLoaderVersion])
+}
+
 func TestStageServerRuntimeUpdateRefusesUnsupportedDestinationPin(t *testing.T) {
 	ctx := context.Background()
 	server := &storage.Server{

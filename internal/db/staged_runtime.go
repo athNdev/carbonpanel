@@ -164,11 +164,15 @@ func runtimeTPSCommand(loader ModLoader) string {
 }
 
 // runtimePatchWithLoaderPinSemantics makes an omitted loader pin explicit when
-// the staged patch changes the loader family. A pin belongs to the loader that
+// the live patch changes the loader family. A pin belongs to the loader that
 // produced it, so carrying it across a family change would silently select an
 // invalid or unintended build at publication. An explicit loader_version,
 // including an explicit empty clear, is left untouched. An unchanged loader
 // keeps the historical omitted-value behavior and preserves the stored pin.
+//
+// This is the apply-time backstop for a row recorded before staging resolved
+// the batch's effective loader; new staged rows are normalised by
+// runtimePatchWithStagedLoaderPinSemantics.
 func runtimePatchWithLoaderPinSemantics(current, patch map[string]any) (map[string]any, bool) {
 	if _, supplied := patch[RuntimeFieldLoaderVersion]; supplied {
 		return patch, false
@@ -191,6 +195,83 @@ func runtimePatchWithLoaderPinSemantics(current, patch map[string]any) (map[stri
 	}
 	out[RuntimeFieldLoaderVersion] = ""
 	return out, true
+}
+
+// runtimeEffectiveLoader returns the loader a batch will apply when the live
+// row and every staged payload are overlaid in order. An invalid or empty
+// staged value is ignored here so ValidateRuntimePatch can report it.
+func runtimeEffectiveLoader(current map[string]any, payloads []map[string]any) string {
+	loader, _ := current[RuntimeFieldModLoader].(string)
+	for _, payload := range payloads {
+		value, ok := payload[RuntimeFieldModLoader].(string)
+		if ok && strings.TrimSpace(value) != "" {
+			loader = value
+		}
+	}
+	return loader
+}
+
+// runtimePatchWithStagedLoaderPinSemantics applies the loader-pin rule to a
+// patch being merged into an open batch. The destination loader is the live row
+// overlaid with every staged payload and the incoming patch, not the live row
+// alone. An explicit pin is validated against that destination; an omitted pin
+// clears only when the incoming patch moves the batch to another family, and
+// otherwise keeps the pin the batch already carries.
+//
+// A pin supplied without a loader cannot name the family it belongs to. When
+// the batch already stages a different loader, accepting it would pair a pin
+// from the live family with the staged family (for example a Fabric build on a
+// Forge batch). Refuse that ambiguous patch and require the destination loader
+// to accompany the pin.
+func runtimePatchWithStagedLoaderPinSemantics(current map[string]any, payloads []map[string]any, patch map[string]any) (map[string]any, error) {
+	liveLoader, _ := current[RuntimeFieldModLoader].(string)
+	stagedLoader := runtimeEffectiveLoader(current, payloads)
+	destinationLoader := stagedLoader
+	namesLoader := false
+	if raw, ok := patch[RuntimeFieldModLoader]; ok {
+		if value, ok := raw.(string); ok && strings.TrimSpace(value) != "" {
+			destinationLoader = value
+			namesLoader = true
+		}
+	}
+
+	rawPin, pinned := patch[RuntimeFieldLoaderVersion]
+	if pinned {
+		pin, ok := rawPin.(string)
+		if !ok {
+			return patch, nil // ValidateRuntimePatch reports the wrong type.
+		}
+		normalized, err := ValidateLoaderVersion(ModLoader(destinationLoader), pin)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrInvalidRuntimePatch, err)
+		}
+		if normalized != "" && !namesLoader && destinationLoader != liveLoader {
+			return nil, fmt.Errorf(
+				"%w: loader version %q belongs to the live %s loader; include the destination %s loader with the pin",
+				ErrInvalidRuntimePatch, normalized, ModLoader(liveLoader), ModLoader(destinationLoader))
+		}
+		if normalized == pin {
+			return patch, nil
+		}
+		out := cloneRuntimePatch(patch)
+		out[RuntimeFieldLoaderVersion] = normalized
+		return out, nil
+	}
+
+	if destinationLoader == stagedLoader {
+		return patch, nil
+	}
+	out := cloneRuntimePatch(patch)
+	out[RuntimeFieldLoaderVersion] = ""
+	return out, nil
+}
+
+func cloneRuntimePatch(patch map[string]any) map[string]any {
+	out := make(map[string]any, len(patch)+1)
+	for key, value := range patch {
+		out[key] = value
+	}
+	return out
 }
 
 // ApplyRuntimePatchToServer mutates a Server row in memory. Persistence and
@@ -356,13 +437,6 @@ func (s *Store) stageServerRuntimeUpdate(ctx context.Context, serverID string, p
 			return err
 		}
 		current := RuntimePatchFromServer(server)
-		patch, _ = runtimePatchWithLoaderPinSemantics(current, patch)
-		if err := validateRuntimePatchFields(current, patch); err != nil {
-			return err
-		}
-		if err := runtimePatchConfigConflict(tx, batch.ID, patch); err != nil {
-			return err
-		}
 
 		rows, err := batchRuntimeRows(tx, batch.ID)
 		if err != nil {
@@ -385,6 +459,20 @@ func (s *Store) stageServerRuntimeUpdate(ctx context.Context, serverID string, p
 			for key := range payloads[i] {
 				latestByKey[key] = i
 			}
+		}
+
+		// Resolve the pin against the loader the batch will actually apply,
+		// then validate the completed patch (including the clear this rule may
+		// add) before any row is written.
+		patch, err = runtimePatchWithStagedLoaderPinSemantics(current, payloads, patch)
+		if err != nil {
+			return err
+		}
+		if err := validateRuntimePatchFields(current, patch); err != nil {
+			return err
+		}
+		if err := runtimePatchConfigConflict(tx, batch.ID, patch); err != nil {
+			return err
 		}
 
 		rowUpdates := map[int]map[string]any{}

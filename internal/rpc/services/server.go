@@ -2521,14 +2521,14 @@ func (s *ServerService) runtimePatchFromProto(ctx context.Context, server *stora
 		destination.ModLoader = parseModLoaderString(loader)
 		out[storage.RuntimeFieldModLoader] = string(destination.ModLoader)
 	}
-	effectiveLoader := destination.ModLoader
-	loaderChanged := patch.ModLoader != nil && destination.ModLoader != server.ModLoader
-	if patch.LoaderVersion != nil || loaderChanged {
-		normalized, err := loaderPinForUpdate(server.ModLoader, server.LoaderVersion, effectiveLoader, patch.LoaderVersion)
-		if err != nil {
-			return nil, connect.NewError(connect.CodeInvalidArgument, err)
-		}
-		out[storage.RuntimeFieldLoaderVersion] = normalized
+	if patch.LoaderVersion != nil {
+		// A staged patch can sit on an open batch that already changes the
+		// loader, so the live loader is not the destination to validate
+		// against. Record the supplied pin and let the staging transaction
+		// resolve the batch's effective loader. An omitted pin is likewise
+		// resolved there: it clears only when the effective family changes and
+		// otherwise preserves the pin the reviewed batch already carries.
+		out[storage.RuntimeFieldLoaderVersion] = strings.TrimSpace(patch.GetLoaderVersion())
 	}
 	if patch.DockerImage != nil {
 		image := strings.TrimSpace(patch.GetDockerImage())
