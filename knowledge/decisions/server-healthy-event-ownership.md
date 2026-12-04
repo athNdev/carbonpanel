@@ -22,11 +22,16 @@ scheduler tasks and module hooks run on boot.
 
 Two writers split the cases without duplicating a recovery. The metrics
 collector emits the ordinary transition, using a per-server `unhealthySeenAt`
-set when either Docker or the stored row reports Unhealthy. It suppresses its
-event when that observation is within `max(30s, 3*RCONInterval)`, because the
-reconciler will announce the recovery when it clears the stored `Unhealthy`
-row. The reconciler remains the only writer for the stored
-Unhealthy -> Running recovery and emits `SERVER_HEALTHY` there.
+set when the stored row reports Unhealthy, or when Docker reports Unhealthy
+while the stored row is Running. It suppresses its event when that observation
+is within `max(30s, 3*RCONInterval)`, because the reconciler will announce the
+recovery when it clears the stored `Unhealthy` row. A Docker Unhealthy during
+a Starting or Creating boot does not set the timestamp: the reconciler keeps
+the boot status instead of writing Unhealthy and emits `SERVER_START`, not
+`SERVER_HEALTHY`, when the boot completes, so that failed start-period probe
+must not swallow the collector's ordinary-boot event. The reconciler remains
+the only writer for the stored Unhealthy -> Running recovery and emits
+`SERVER_HEALTHY` there.
 
 The collector uses the `ListServers` row from the same tick; it does not read
 the store per server again. First sighting while alive seeds both the player

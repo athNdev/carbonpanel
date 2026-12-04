@@ -262,6 +262,37 @@ func TestDetectLifecycleEventsEmitsServerHealthyOnNormalBoot(t *testing.T) {
 	}
 }
 
+func TestDetectLifecycleEventsEmitsServerHealthyAfterBootProbeFailure(t *testing.T) {
+	// A boot whose start-period probe fails: Docker reports Unhealthy, but the
+	// reconciler keeps the stored status Starting (isBootStatus route-only) and
+	// announces SERVER_START, not SERVER_HEALTHY, when the boot completes. The
+	// failed probe must therefore not seed the recovery window, or the
+	// collector would swallow the SERVER_HEALTHY for this ordinary boot.
+	h := newLifecycleHarness(t, db.StatusStarting, `{"Id":"c1","State":{"Status":"running","Health":{"Status":"unhealthy"}}}`)
+
+	// Baseline and the next tick both see Docker Unhealthy while stored Starting.
+	h.collector.detectLifecycleEvents()
+	h.collector.detectLifecycleEvents()
+	if types := h.eventTypes(); len(types) != 0 {
+		t.Fatalf("events during boot probe failure = %v, want none", types)
+	}
+
+	// The boot completes: Docker is healthy and the row has advanced to Running.
+	h.setInspect(`{"Id":"c1","State":{"Status":"running","Health":{"Status":"healthy"}}}`)
+	h.setStoredStatus(t, db.StatusRunning)
+	h.collector.detectLifecycleEvents()
+	types := h.eventTypes()
+	if len(types) != 1 || types[0] != v1.TriggeredEventType_TRIGGERED_EVENT_TYPE_SERVER_HEALTHY {
+		t.Fatalf("events after boot completes = %v, want exactly [SERVER_HEALTHY]", types)
+	}
+
+	// Staying healthy must not duplicate the event.
+	h.collector.detectLifecycleEvents()
+	if types := h.eventTypes(); len(types) != 1 {
+		t.Fatalf("events after second healthy tick = %v, want one SERVER_HEALTHY", types)
+	}
+}
+
 func TestDetectLifecycleEventsLeavesRecoveryToReconciler(t *testing.T) {
 	h := newLifecycleHarness(t, db.StatusUnhealthy, `{"Id":"c1","State":{"Status":"running","Health":{"Status":"unhealthy"}}}`)
 

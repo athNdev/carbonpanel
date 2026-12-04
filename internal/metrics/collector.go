@@ -104,9 +104,10 @@ func DefaultConfig() CollectorConfig {
 type lifecycleState struct {
 	healthy bool            // last observed docker health (StatusRunning)
 	players map[string]bool // set of online player names - nil until first sampled
-	// unhealthySeenAt is the last tick that observed Docker Unhealthy or the
-	// stored status Unhealthy. A recovery inside the window is announced by
-	// the reconciler, which owns that transition.
+	// unhealthySeenAt is the last tick that observed the stored status
+	// Unhealthy, or Docker Unhealthy while the stored status was Running. A
+	// Docker Unhealthy during a Starting/Creating boot does not count: that is
+	// a boot hiccup, not a recovery the reconciler will announce.
 	unhealthySeenAt time.Time
 }
 
@@ -891,8 +892,15 @@ func (c *Collector) detectLifecycleEvents() {
 		// Remember an unhealthy observation from either source. The stored
 		// status may already be cleared to running when the collector sees a
 		// recovery, so the timestamp, not the current row, decides ownership.
+		// A Docker Unhealthy result while the stored status is still Starting
+		// or Creating is a boot hiccup: the reconciler deliberately keeps the
+		// boot status instead of writing Unhealthy, and it announces
+		// SERVER_START rather than SERVER_HEALTHY when the boot completes. So
+		// only a stored Unhealthy, or Docker Unhealthy against a stored
+		// Running row, is a recovery signal the reconciler will announce.
 		now := time.Now()
-		unhealthyObserved := status == storage.StatusUnhealthy || server.Status == storage.StatusUnhealthy
+		unhealthyObserved := server.Status == storage.StatusUnhealthy ||
+			(status == storage.StatusUnhealthy && server.Status == storage.StatusRunning)
 
 		prev, seen := c.getLifecycle(server.ID)
 		if !seen {
