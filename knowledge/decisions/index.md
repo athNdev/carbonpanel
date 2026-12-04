@@ -60,6 +60,7 @@
 - [Node enrollment state](node-enrollment-state.md) — Preserve enrollment and revocation across controller restart with a signer-bound SQLite compare-and-swap.
 - [Overview server-edit field intent](server-edit-field-intent.md) — Overview classifies changed fields as immediately safe, schedulable runtime or stopped-only; footer and bar share one plan.
 - [Packwiz batch mutations report per-entry outcomes](packwiz-batch-entry-results.md) — BatchMods returns one result per requested slug; count is the number of successes, and per-entry failures stay visible on both transports.
+- [Per-instance routing joins the shared staged batch as a typed patch](routing-staging-adapter.md) — Routing hostname and listener changes use a presence-aware patch, a global hostname claim and proxy-domain authorization instead of a second schedule queue.
 - [Plugin indexer seam](plugin-indexers.md) — Hangar and Modrinth plugin discovery behind a PluginIndexer registry, gated by one loader-capability predicate.
 - [Product integration gate re-baseline (OSS-365)](product-integration-gate.md) — The three product epics are accepted against current main, with merged-vs-qualified evidence kept distinct and unmeasurable renderer claims recorded as blockers rather than promotions.
 - [Provider HTTP credentials](provider-http-policy.md) — Provider credentials stay with the configured origin and never accompany keyless fallback or cross-origin redirects.
