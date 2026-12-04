@@ -160,16 +160,21 @@ func TestUpdateServerConfigStageDoesNotRecreate(t *testing.T) {
 		assert.Equal(t, "live", *live.MOTD)
 	}
 
+	// An immediate apply while running is refused before it can write the live
+	// row or ask Docker to recreate the container.
 	_, err := svc.UpdateServerConfig(ctx, connect.NewRequest(&v1.UpdateServerConfigRequest{
 		ServerId: "stage-" + string(storage.StatusRunning),
 		Updates:  map[string]string{"motd": "applied-now"},
 	}))
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "docker client pool not configured")
+	var connectErr *connect.Error
+	require.ErrorAs(t, err, &connectErr)
+	assert.Equal(t, connect.CodeFailedPrecondition, connectErr.Code())
+	assert.Contains(t, connectErr.Message(), "Schedule these changes instead")
 	live, err := store.GetServerConfig(ctx, "stage-"+string(storage.StatusRunning))
 	require.NoError(t, err)
 	require.NotNil(t, live.MOTD)
-	assert.Equal(t, "applied-now", *live.MOTD)
+	assert.Equal(t, "live", *live.MOTD)
 }
 
 func TestConfigService_GetGlobalSettings(t *testing.T) {
