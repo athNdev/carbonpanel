@@ -4,6 +4,7 @@
 // and trigger tasks without touching a real server.
 
 import { ConfigService } from '$lib/proto/carbonpanel/v1/config_pb';
+import { ServerService } from '$lib/proto/carbonpanel/v1/server_pb';
 import { TaskService } from '$lib/proto/carbonpanel/v1/task_pb';
 import type { PublicDemoRuntime } from '../runtime';
 import { getDemoFleet } from '../fleet/register';
@@ -15,6 +16,7 @@ import {
 	createDemoSettingsSessionState,
 	type DemoSettingsSession
 } from './index';
+import type { DemoRuntimePatchApplier } from './state';
 
 const sessions = new WeakMap<PublicDemoRuntime, DemoSettingsSession>();
 const registered = new WeakSet<PublicDemoRuntime>();
@@ -33,10 +35,19 @@ function demoSettingsServerExists(runtime: PublicDemoRuntime): (serverId: string
 	return (serverId) => findDemoFleet(runtime)?.state.server(serverId) !== undefined;
 }
 
+/** Commit a staged runtime patch into the synthetic fleet read model. */
+function demoRuntimePatchApplier(runtime: PublicDemoRuntime): DemoRuntimePatchApplier {
+	return (serverId, patch) => getDemoFleet(runtime).applyRuntimePatch(serverId, patch);
+}
+
 export function getDemoSettingsSession(runtime: PublicDemoRuntime): DemoSettingsSession {
 	let session = sessions.get(runtime);
 	if (!session) {
-		session = createDemoSettingsSession(demoSettingsServerIds(), demoSettingsServerExists(runtime));
+		session = createDemoSettingsSession(
+			demoSettingsServerIds(),
+			demoSettingsServerExists(runtime),
+			demoRuntimePatchApplier(runtime)
+		);
 		sessions.set(runtime, session);
 	}
 	return session;
@@ -46,6 +57,12 @@ export function registerPublicDemoSettings(runtime: PublicDemoRuntime): void {
 	const session = getDemoSettingsSession(runtime);
 	runtime.registerService(ConfigService, session.config);
 	runtime.registerService(TaskService, session.tasks);
+	// StageServerRuntimeUpdate lives on ServerService but shares the settings
+	// batch state, so the demo registers the one handler on the existing service
+	// and keeps the fleet's lifecycle handlers intact.
+	runtime.registerService(ServerService, {
+		stageServerRuntimeUpdate: session.config.stageServerRuntimeUpdate
+	});
 
 	if (registered.has(runtime)) return;
 	registered.add(runtime);
@@ -60,7 +77,11 @@ export function registerPublicDemoSettings(runtime: PublicDemoRuntime): void {
 		// rather than swapping a new object the registered closures cannot see.
 		Object.assign(
 			session.state,
-			createDemoSettingsSessionState(demoSettingsServerIds(), demoSettingsServerExists(runtime))
+			createDemoSettingsSessionState(
+				demoSettingsServerIds(),
+				demoSettingsServerExists(runtime),
+				demoRuntimePatchApplier(runtime)
+			)
 		);
 	});
 }

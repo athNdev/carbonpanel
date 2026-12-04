@@ -442,6 +442,25 @@ export function createDemoFleet(): DemoFleet {
 		server.updatedAt = stamp;
 	}
 
+	/**
+	 * Commit a staged runtime patch from Settings. The demo only models the
+	 * container allocation, so an absent/refused memory value is not accepted
+	 * here; Settings validates the request before calling.
+	 */
+	function applyRuntimePatch(serverId: string, patch: { memory?: number }): void {
+		const record = requireServer(model, serverId);
+		const memory = patch.memory;
+		if (memory === undefined || !Number.isFinite(memory) || memory <= 0) {
+			throw new ConnectError('memory must be a positive number of MiB', Code.InvalidArgument);
+		}
+		const stamp = now(model);
+		record.server.memory = memory;
+		if (record.server.status === ServerStatus.RUNNING) {
+			record.server.memoryUsage = BigInt(Math.floor(Math.max(1, memory) * 0.72));
+		}
+		record.server.updatedAt = stamp;
+	}
+
 	function resolveNode(memoryMb: number, requestedNodeId: string): Node {
 		const memory = BigInt(Math.max(0, memoryMb));
 		if (requestedNodeId) {
@@ -947,6 +966,7 @@ export function createDemoFleet(): DemoFleet {
 			runningListeners.add(listener);
 			return () => runningListeners.delete(listener);
 		},
+		applyRuntimePatch,
 		reset() {
 			model = createSeedModel();
 			generation++;

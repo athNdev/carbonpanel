@@ -18,40 +18,24 @@ code_refs:
 
 # Choice
 
-Guard seams have two policies. Fetch, XHR, resources, sockets and beacons stay
-strict: only same-origin static assets and registered local REST routes pass.
-Paths are decoded repeatedly and normalized before reserved-prefix checks
-(backslashes become separators, leading `//` cannot become an authority, prefixes
-match case-insensitively), so `/%61pi/...`, `/%2561pi/...`, `/%5Capi/...`,
-`//api` and `/API` fail closed. Navigation is separate: same-origin UI routes
-reach SvelteKit; reserved prefixes, cross-origin targets and ambiguous encodings
-are blocked. Native form writes, actionless forms, `sendBeacon` and detached
-anchor clicks are classified and recorded, including a submitter's
-`formaction`/`formmethod` override; the Navigation API cancels direct
-`location.assign`/`replace` to reserved paths. Synthetic downloads use Blob URLs,
-and the demo session persists no credentials (`PERSIST_BROWSER_SESSION = false`).
+Guard seams have two policies. Fetch, XHR, resources, sockets and beacons stay strict: only same-origin static assets and registered local REST routes pass. Paths are decoded repeatedly and normalized before reserved-prefix checks (backslashes become separators, leading `//` cannot become an authority, prefixes match case-insensitively), so `/%61pi/...`, `/%2561pi/...`, `/%5Capi/...`, `//api` and `/API` fail closed.
+Navigation is separate: same-origin UI routes reach SvelteKit; reserved prefixes, cross-origin targets and ambiguous encodings are blocked.
+Native form writes, actionless forms, `sendBeacon` and detached anchor clicks are classified and recorded, including a submitter's `formaction`/`formmethod` override; the Navigation API cancels direct `location.assign`/`replace` to reserved paths.
+Synthetic downloads use Blob URLs, and the demo session persists no credentials (`PERSIST_BROWSER_SESSION = false`).
 
-The fixed banner publishes its height plus bottom gap as `--carbon-bottom-inset`;
-the shell reserves that band so wizard actions stay pointer-reachable. Ordinary
-builds set no inset.
+The fixed banner publishes its height plus bottom gap as `--carbon-bottom-inset`; the shell reserves that band so wizard actions stay pointer-reachable.
+Ordinary builds set no inset.
 
-Fleet, settings and content share the OSS-516 canonical IDs
-(`demo-server-vanilla|paper|modded`, `demo-node-local|edge`), and boot handlers
-read the registered fleet instead of a second seed. Settings resolve wizard-created
-IDs through that fleet, so they get the same default config categories, tasks and
-closed batch and reset drops them, while unknown IDs stay `NotFound`. A fleet
-start/restart/recreate notifies settings through `onServerRunning`, which applies only
-`NEXT_RESTART` batches; `AT_TIME`/`IDLE` stay staged and deleted servers fail closed.
-Content writes
-mutate the model: bind/unbind recomputes every revision's `bound` projection, and
-mod/datapack installs read back. Operations without a journal return typed
-`Unimplemented`/`valid:false`. Task IDs are scoped per server. The map session
-uses the bundled `/demo/maps/demo-world.svg`. The fleet adapter also registers a
-deterministic Minecraft catalog and one modpack preset so the create-server wizard
-can finish a fake create that the Servers list reads back.
+Fleet, settings and content share the OSS-516 canonical IDs (`demo-server-vanilla|paper|modded`, `demo-node-local|edge`), and boot handlers read the registered fleet instead of a second seed.
+Settings resolve wizard-created IDs through that fleet, so they get the same default config categories, tasks and closed batch; reset drops them and unknown IDs stay `NotFound`.
+A fleet start/restart/recreate notifies settings through `onServerRunning`, which commits only `NEXT_RESTART` batches, applying staged config and the typed memory runtime patch together; `AT_TIME`/`IDLE` stay staged and deleted servers fail closed.
+`ServerService.StageServerRuntimeUpdate` shares that one batch and revision fence: `NEXT_RESTART`/unspecified creates or joins it, while timed/idle windows, stale identity, empty or non-positive memory and unreadable runtime fields are typed refusals.
 
-Players registers only PlayerService reads against a deterministic directory
-keyed by the canonical server IDs and fleet sample; skins are bundled PNG bytes.
+Content writes mutate the model: bind/unbind recomputes every revision's `bound` projection, and mod/datapack installs read back.
+Operations without a journal return typed `Unimplemented`/`valid:false`. Task IDs are scoped per server.
+The map session uses the bundled `/demo/maps/demo-world.svg`. The fleet adapter also registers a deterministic Minecraft catalog and one modpack preset so the create-server wizard can finish a fake create that the Servers list reads back.
+
+Players registers only PlayerService reads against a deterministic directory keyed by the canonical server IDs and fleet sample; skins are bundled PNG bytes.
 Ban/kick/pardon/op/allowlist/bulk/undo/refresh stay unmapped as typed Unimplemented.
 
 See [Public demo fleet honesty](public-demo-fleet-honesty.md) for metadata `UpdateServer`, proxy not-enabled reads and typed refusals.
@@ -62,6 +46,5 @@ See [Public demo fleet honesty](public-demo-fleet-honesty.md) for metadata `Upda
 
 # Consequence
 
-The browser gate must serve the SPA fallback for UI routes, refuse reserved
-prefixes and missing assets, and observe no unexpected network requests. The
-`/worlds/:server/:world` uses in-app navigation because dotted last segments look like assets.
+The browser gate must serve the SPA fallback for UI routes, refuse reserved prefixes and missing assets, and observe no unexpected network requests.
+The `/worlds/:server/:world` uses in-app navigation because dotted last segments look like assets.
