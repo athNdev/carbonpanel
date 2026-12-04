@@ -81,7 +81,7 @@ one at https://mozilla.org/MPL/2.0/.
 		CarbonSpinner
 	} from '$lib/components/carbon';
 	import CarbonInactiveTabPanels from '$lib/components/carbon/CarbonInactiveTabPanels.svelte';
-	import { joinIsPlayable, joinKindLabel } from '$lib/server-join';
+	import { joinIsPlayable } from '$lib/server-join';
 	import { memoryUsagePercent } from '$lib/utils/safe-percent';
 	import { memoryLimitCopy, worldDiskCopy } from '$lib/utils/resource-enforcement';
 	import ServerConsole from '$lib/components/server-console.svelte';
@@ -421,7 +421,7 @@ one at https://mozilla.org/MPL/2.0/.
 					? 'Server detached. The container and world files were left in place.'
 					: disposition === 'keep'
 						? 'Server removed. World files were kept.'
-						: 'Server deleted successfully'
+						: 'Server deleted'
 			);
 			if (serverId === target.id) goto(resolve('/servers'));
 		} catch (error) {
@@ -733,17 +733,10 @@ one at https://mozilla.org/MPL/2.0/.
 					<div class="flex items-baseline gap-2">
 						<dt class="text-muted-foreground">Players</dt>
 						<dd class="font-medium {joinIsPlayable(server) ? 'text-success-text' : ''}">
-							{joinIsPlayable(server)
-								? server.playersOnline
-								: joinKindLabel(server.joinObservationKind)}
+							{joinIsPlayable(server) ? server.playersOnline : 'Unavailable'}
 						</dd>
 					</div>
 				</dl>
-				{#if server.joinObservationKind === 'stale'}
-					<p class="mt-2 text-xs text-muted-foreground">
-						The last server reading is too old to confirm the current player count.
-					</p>
-				{/if}
 			</div>
 		</div>
 
@@ -850,8 +843,7 @@ one at https://mozilla.org/MPL/2.0/.
 					<div>
 						<p class="text-sm font-semibold text-foreground">Server is starting up</p>
 						<p class="mt-0.5 text-xs text-muted-foreground">
-							First-boot modpack downloads (manifests, loader installers, mod jars) can take 2–5
-							minutes. Monitor real-time logs in the Console tab.
+							First-boot modpack downloads can take 2–5 minutes. Watch the Console tab.
 						</p>
 					</div>
 				</div>
