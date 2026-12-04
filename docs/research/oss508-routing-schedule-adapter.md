@@ -307,10 +307,9 @@ A valid hostname-only rename with the unchanged existing listener does not
 recreate and stays immediately eligible while the instance runs. A proxy-mode
 switch has no schedule surface: while the instance is active it remains a draft
 with a visible stop-first reason and `saveReady` is false. The section registers
-no `schedule`/`scheduleReady` closure. The shared registry still exposes only
-`saveReady`; a later richer `saveEligibility`/reason contract can replace the
-section-local reason, and the bar's generic skipped-section message should stop
-suggesting scheduling for routing-only drafts.
+no `schedule`/`scheduleReady` closure. It also registers the shared
+`saveEligibility` reason, so a bar that skips the Routing draft names the actual
+stop/validation blocker instead of suggesting that the change can be scheduled.
 
 ## What is still unavailable
 
