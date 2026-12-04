@@ -2039,6 +2039,14 @@ func (s *ServerService) UpdateServer(ctx context.Context, req *connect.Request[v
 		}
 		msg.DockerImage = canonical
 	}
+	// Restart-bound runtime values are only applied immediately to a server the
+	// owning node confirms is stopped. An active instance must use the typed
+	// next-restart schedule instead of silently restarting or replacing it.
+	if changed := changedStopOnlyFields(server, msg); len(changed) > 0 {
+		if err := s.confirmStoppedForRuntimeChange(ctx, server); err != nil {
+			return nil, err
+		}
+	}
 	capacityLockHeld := false
 	defer func() {
 		if capacityLockHeld {
@@ -2365,6 +2373,159 @@ func (s *ServerService) UpdateServer(ctx context.Context, req *connect.Request[v
 	return connect.NewResponse(&v1.UpdateServerResponse{
 		Server: s.toProtoServer(ctx, server),
 	}), nil
+}
+
+// StageServerRuntimeUpdate records a typed Server runtime patch in the server's
+// one open update batch. It never writes the live Server row, ServerConfig or
+// Docker; publication waits for the next restart. The RPC is mapped to
+// servers/update, so a config-only grant cannot expose or alter runtime intent.
+func (s *ServerService) StageServerRuntimeUpdate(ctx context.Context, req *connect.Request[v1.StageServerRuntimeUpdateRequest]) (*connect.Response[v1.StageServerRuntimeUpdateResponse], error) {
+	transition, err := beginServerLifecycleTransition(req.Msg.GetServerId())
+	if err != nil {
+		return nil, err
+	}
+	defer transition.Release()
+
+	server, err := s.store.GetServer(ctx, req.Msg.GetServerId())
+	if err != nil {
+		return nil, connect.NewError(connect.CodeNotFound, errors.New("server not found"))
+	}
+	window, applyAt, idleMinutes, err := runtimeStageWindow(req.Msg)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
+	patch, err := s.runtimePatchFromProto(ctx, server, req.Msg.GetPatch())
+	if err != nil {
+		return nil, err
+	}
+	if _, err := s.store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, patch, window, applyAt, idleMinutes, req.Msg.GetExpectedBatchId(), req.Msg.GetExpectedBatchRevision()); err != nil {
+		return nil, connect.NewError(runtimeStageErrorCode(err), err)
+	}
+	batch, err := s.store.OpenUpdateBatch(ctx, server.ID)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	if batch == nil {
+		// Staging the value back to its live base removes the last item and
+		// closes the now-empty batch, matching item discard. Nothing remains
+		// staged, so report that instead of treating the missing batch as an
+		// internal error.
+		return connect.NewResponse(&v1.StageServerRuntimeUpdateResponse{
+			Staged: false,
+			Batch:  &v1.GetUpdateBatchResponse{},
+		}), nil
+	}
+	response, err := batchResponse(ctx, s.store, batch)
+	if err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&v1.StageServerRuntimeUpdateResponse{
+		Staged: true,
+		Batch:  response,
+	}), nil
+}
+
+func runtimeStageWindow(msg *v1.StageServerRuntimeUpdateRequest) (storage.UpdateWindow, *time.Time, int, error) {
+	switch msg.GetWindow() {
+	case v1.ConfigApplyWindow_CONFIG_APPLY_WINDOW_UNSPECIFIED, v1.ConfigApplyWindow_CONFIG_APPLY_WINDOW_NEXT_RESTART:
+		if msg.GetApplyAtUnix() != 0 || msg.GetIdleMinutes() != 0 {
+			return "", nil, 0, errors.New("next-restart runtime changes do not take an apply time or idle minutes")
+		}
+		return storage.UpdateWindowNextRestart, nil, 0, nil
+	case v1.ConfigApplyWindow_CONFIG_APPLY_WINDOW_AT_TIME:
+		return "", nil, 0, fmt.Errorf("%w: timed runtime changes are not supported", storage.ErrRuntimeWindowUnsupported)
+	case v1.ConfigApplyWindow_CONFIG_APPLY_WINDOW_IDLE:
+		return "", nil, 0, fmt.Errorf("%w: idle runtime changes are not supported", storage.ErrRuntimeWindowUnsupported)
+	default:
+		return "", nil, 0, errors.New("unknown update window")
+	}
+}
+
+// runtimePatchFromProto converts the optional proto fields into the typed
+// runtime map and validates the destination loader/version/image combination.
+func (s *ServerService) runtimePatchFromProto(ctx context.Context, server *storage.Server, patch *v1.ServerRuntimePatch) (map[string]any, error) {
+	if patch == nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("runtime patch is required"))
+	}
+	out := map[string]any{}
+	destination := *server
+	if patch.Name != nil {
+		name := strings.TrimSpace(patch.GetName())
+		if name == "" {
+			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("server name is required"))
+		}
+		out[storage.RuntimeFieldName] = name
+	}
+	if patch.McVersion != nil {
+		version := strings.TrimSpace(patch.GetMcVersion())
+		if version == "" {
+			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("minecraft version is required"))
+		}
+		out[storage.RuntimeFieldMCVersion] = version
+		destination.MCVersion = version
+	}
+	if patch.ModLoader != nil {
+		loader := strings.TrimSpace(patch.GetModLoader())
+		if loader == "" {
+			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("mod loader is required"))
+		}
+		destination.ModLoader = parseModLoaderString(loader)
+		out[storage.RuntimeFieldModLoader] = string(destination.ModLoader)
+	}
+	effectiveLoader := destination.ModLoader
+	effectivePin := server.LoaderVersion
+	if patch.LoaderVersion != nil {
+		pin := *patch.LoaderVersion
+		normalized, err := validateLoaderVersion(effectiveLoader, pin)
+		if err != nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, err)
+		}
+		out[storage.RuntimeFieldLoaderVersion] = normalized
+	} else if patch.ModLoader != nil {
+		// A loader change must not leave a pin the destination loader cannot
+		// take. Require the caller to make the clear explicit.
+		if _, err := validateLoaderVersion(effectiveLoader, effectivePin); err != nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument,
+				fmt.Errorf("changing the loader requires an explicit loader_version clear: %w", err))
+		}
+	}
+	if patch.DockerImage != nil {
+		image := strings.TrimSpace(patch.GetDockerImage())
+		if image == "" {
+			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("docker image is required"))
+		}
+		canonical, err := docker.CanonicalServerImage(image)
+		if err != nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, err)
+		}
+		out[storage.RuntimeFieldDockerImage] = canonical
+		destination.DockerImage = canonical
+	}
+	if len(out) == 0 {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("no runtime changes supplied"))
+	}
+	if destination.MCVersion != server.MCVersion {
+		if err := s.refuseVersionIncompatibleContent(ctx, &destination, destination.MCVersion); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+func runtimeStageErrorCode(err error) connect.Code {
+	switch {
+	case errors.Is(err, storage.ErrRuntimeWindowUnsupported),
+		errors.Is(err, storage.ErrUpdateBatchConflict),
+		errors.Is(err, storage.ErrNoOpenUpdateBatch):
+		return connect.CodeFailedPrecondition
+	case errors.Is(err, storage.ErrServerNotFound):
+		return connect.CodeNotFound
+	case errors.Is(err, storage.ErrInvalidRuntimePatch):
+		return connect.CodeInvalidArgument
+	default:
+		// An unclassified storage error is unexpected, not a caller mistake.
+		return connect.CodeInternal
+	}
 }
 
 // DeleteServer deletes a server
@@ -2769,7 +2930,15 @@ func awaitTerminatingContainer(ctx context.Context, dockerCli *docker.Client, co
 func (s *ServerService) StartServer(ctx context.Context, req *connect.Request[v1.StartServerRequest]) (out *connect.Response[v1.StartServerResponse], retErr error) {
 	defer func() {
 		if retErr == nil && out != nil {
-			_ = staging.FinishNextRestartBatch(ctx, s.store, req.Msg.GetId(), s.storageResolver)
+			if _, err := s.store.ConsumeAppliedRuntimeEngineChanges(ctx, req.Msg.GetId()); err != nil {
+				out = nil
+				retErr = connect.NewError(connect.CodeInternal, fmt.Errorf("server lifecycle completed but the applied runtime marker could not be consumed: %w", err))
+				return
+			}
+			if err := staging.FinishNextRestartBatch(ctx, s.store, req.Msg.GetId(), s.storageResolver); err != nil {
+				out = nil
+				retErr = connect.NewError(connect.CodeInternal, fmt.Errorf("server lifecycle completed but the staged batch could not be closed: %w", err))
+			}
 		}
 	}()
 	requestID, reqErr := lifecycleRequestID(req.Msg.GetRequestId())
@@ -2827,7 +2996,8 @@ func (s *ServerService) StartServer(ctx context.Context, req *connect.Request[v1
 		s.log.Error("Failed to apply staged content on start for server %s: %v", server.ID, fileErr)
 		return nil, stagedContentError(fileErr)
 	}
-	contentReady := undoFiles != nil
+	contentReady := undoFiles.ContentReady()
+	runtimeRecreate := undoFiles.RuntimeRecreate()
 	appliedStaged, err := scheduler.ApplyOnRestartStagedConfigRecords(ctx, s.store, server.ID)
 	if err != nil {
 		undoErr := s.rollbackStagedFiles(undoFiles, server.ID, "start config apply")
@@ -2843,7 +3013,12 @@ func (s *ServerService) StartServer(ctx context.Context, req *connect.Request[v1
 		undoErr := s.rollbackStagedFiles(undoFiles, server.ID, "start pending check")
 		return nil, connect.NewError(connect.CodeInternal, errors.Join(fmt.Errorf("failed to check staged config recovery: %w", err), undoErr))
 	}
-	needsStagedRecreate := n > 0 || pendingRecreate || contentReady
+	pendingRuntime, err := s.store.HasAppliedRuntimeEngineChange(ctx, server.ID)
+	if err != nil {
+		undoErr := s.rollbackStagedFiles(undoFiles, server.ID, "start runtime recovery check")
+		return nil, connect.NewError(connect.CodeInternal, errors.Join(fmt.Errorf("failed to check applied runtime recovery: %w", err), undoErr))
+	}
+	needsStagedRecreate := n > 0 || pendingRecreate || pendingRuntime || contentReady || runtimeRecreate
 	stagedContainerStarted := false
 
 	// If server was in deep sleep, release direct knock listener before starting
@@ -2879,6 +3054,21 @@ func (s *ServerService) StartServer(ctx context.Context, req *connect.Request[v1
 		}
 		undoFiles.Finish()
 		return connect.NewResponse(&v1.StartServerResponse{Status: "running"}), nil
+	}
+
+	// An applied engine row is a durable promise that the container still has to
+	// be replaced. If its tracked identity was lost, resolve the untracked old
+	// container first so this start replaces it instead of starting the stale
+	// spec and then consuming the marker.
+	if pendingRuntime && server.ContainerID == "" {
+		if resolved, resolveErr := dockerCli.ResolveContainer(ctx, server.ID); resolveErr == nil && resolved != nil {
+			s.log.Info("Recovered untracked container %s for server %s via label/name resolution", resolved.ID, server.ID)
+			server.ContainerID = resolved.ID
+			if err := s.store.UpdateServer(ctx, server); err != nil {
+				s.log.Error("Failed to update server with resolved container ID: %v", err)
+				return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to update server"))
+			}
+		}
 	}
 
 	if needsStagedRecreate && server.ContainerID != "" {
@@ -3340,7 +3530,15 @@ func (s *ServerService) DeepSleepServer(ctx context.Context, req *connect.Reques
 func (s *ServerService) RestartServer(ctx context.Context, req *connect.Request[v1.RestartServerRequest]) (out *connect.Response[v1.RestartServerResponse], retErr error) {
 	defer func() {
 		if retErr == nil && out != nil {
-			_ = staging.FinishNextRestartBatch(ctx, s.store, req.Msg.GetId(), s.storageResolver)
+			if _, err := s.store.ConsumeAppliedRuntimeEngineChanges(ctx, req.Msg.GetId()); err != nil {
+				out = nil
+				retErr = connect.NewError(connect.CodeInternal, fmt.Errorf("server lifecycle completed but the applied runtime marker could not be consumed: %w", err))
+				return
+			}
+			if err := staging.FinishNextRestartBatch(ctx, s.store, req.Msg.GetId(), s.storageResolver); err != nil {
+				out = nil
+				retErr = connect.NewError(connect.CodeInternal, fmt.Errorf("server lifecycle completed but the staged batch could not be closed: %w", err))
+			}
 		}
 	}()
 	requestID, reqErr := lifecycleRequestID(req.Msg.GetRequestId())
@@ -3394,6 +3592,7 @@ func (s *ServerService) RestartServer(ctx context.Context, req *connect.Request[
 		return nil, connect.NewError(connect.CodeInternal, errors.Join(fmt.Errorf("failed to apply staged config changes: %w", err), undoErr))
 	}
 	stagedApplied := len(appliedStaged)
+	runtimeRecreate := undoFiles.RuntimeRecreate()
 	// If server is in deep sleep, release direct knock listener before starting
 	if server.Status == storage.StatusDeepSleep && s.proxy != nil {
 		s.proxy.StopDirectKnock(server.ID)
@@ -3410,9 +3609,14 @@ func (s *ServerService) RestartServer(ctx context.Context, req *connect.Request[
 		undoErr := s.rollbackStagedFiles(undoFiles, server.ID, "restart pending check")
 		return nil, connect.NewError(connect.CodeInternal, errors.Join(fmt.Errorf("failed to check staged config recovery: %w", err), undoErr))
 	}
+	pendingRuntime, err := s.store.HasAppliedRuntimeEngineChange(ctx, server.ID)
+	if err != nil {
+		undoErr := s.rollbackStagedFiles(undoFiles, server.ID, "restart runtime recovery check")
+		return nil, connect.NewError(connect.CodeInternal, errors.Join(fmt.Errorf("failed to check applied runtime recovery: %w", err), undoErr))
+	}
 
 	// If staged config changes were applied and container exists, recreate it with new config
-	if (stagedApplied > 0 || pendingRecreate) && server.ContainerID != "" {
+	if (stagedApplied > 0 || pendingRecreate || pendingRuntime || runtimeRecreate) && server.ContainerID != "" {
 		serverConfig, err := s.store.GetServerConfig(ctx, server.ID)
 		if err != nil {
 			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to get server configuration: %w", err))
@@ -3723,6 +3927,18 @@ func (s *ServerService) RecreateServer(ctx context.Context, req *connect.Request
 	if err := s.store.ClearEphemeralConfigFields(ctx, server.ID); err != nil {
 		s.log.Error("Failed to clear ephemeral config fields: %v", err)
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("server recreated but temporary config could not be cleared: %w", err))
+	}
+
+	// The manual replacement now runs the applied engine spec. Consume the
+	// crash-window marker so the next Start/Restart does not recreate again,
+	// but keep any unrelated staged item open.
+	if _, err := s.store.ConsumeAppliedRuntimeEngineChanges(ctx, server.ID); err != nil {
+		s.log.Error("Failed to consume applied runtime marker after recreate: %v", err)
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("server recreated but the applied runtime marker could not be consumed: %w", err))
+	}
+	if err := staging.FinishNextRestartBatch(ctx, s.store, server.ID, s.storageResolver); err != nil {
+		s.log.Error("Failed to close staged batch after recreate: %v", err)
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("server recreated but the staged batch could not be closed: %w", err))
 	}
 
 	s.log.Info("Server %s recreated successfully with new container %s", server.Name, result.NewContainerID)

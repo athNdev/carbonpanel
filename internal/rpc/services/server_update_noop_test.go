@@ -182,7 +182,7 @@ func TestUpdateServer_WholeFormWithoutEffectiveChangesDoesNotRecreate(t *testing
 	}
 }
 
-func TestUpdateServer_EffectiveChangesStillRequestRecreation(t *testing.T) {
+func TestUpdateServer_EffectiveChangesRequireConfirmedStop(t *testing.T) {
 	tests := []struct {
 		name   string
 		mutate func(*v1.UpdateServerRequest)
@@ -215,12 +215,22 @@ func TestUpdateServer_EffectiveChangesStillRequestRecreation(t *testing.T) {
 			request := wholeFormUpdateRequest(server)
 			tc.mutate(request)
 			_, err := svc.UpdateServer(ctxWithRole("operator"), connect.NewRequest(request))
-			if err == nil {
-				t.Fatal("UpdateServer() error = nil; an effective runtime change must request Docker")
+			// OSS-510's node-confirmed stopped admission covers every
+			// restart-bound value, not only engine fields. A running server
+			// must not be recreated by an immediate update; the refusal lands
+			// before any write.
+			if connErr, ok := err.(*connect.Error); !ok || connErr.Code() != connect.CodeFailedPrecondition {
+				t.Fatalf("UpdateServer() error = %T %v, want CodeFailedPrecondition", err, err)
 			}
-			connErr, ok := err.(*connect.Error)
-			if !ok || connErr.Code() != connect.CodeUnavailable {
-				t.Fatalf("UpdateServer() error = %T %v, want CodeUnavailable from the missing Docker client", err, err)
+
+			live, err := store.GetServer(context.Background(), server.ID)
+			if err != nil {
+				t.Fatalf("reload server: %v", err)
+			}
+			if live.MaxPlayers != server.MaxPlayers ||
+				live.DockerOverrides.GetEnvironment()["VIEW_DISTANCE"] != "12" ||
+				live.AdditionalPorts[0].HostPort != server.AdditionalPorts[0].HostPort {
+				t.Fatalf("refused update wrote live values: %+v", live)
 			}
 		})
 	}
@@ -233,37 +243,30 @@ func TestUpdateServer_ErrorStateRetriesRuntimeRecreation(t *testing.T) {
 		svc := &ServerService{store: store, config: &config.Config{}, log: logger.New()}
 		ctx := ctxWithRole("operator")
 
-		first := &v1.UpdateServerRequest{Id: server.ID, MaxPlayers: 50}
-		_, err := svc.UpdateServer(ctx, connect.NewRequest(first))
-		if err == nil {
-			t.Fatal("UpdateServer() error = nil after Docker recreation failed")
-		}
-		if connErr, ok := err.(*connect.Error); !ok || connErr.Code() != connect.CodeUnavailable {
-			t.Fatalf("UpdateServer() error = %T %v, want CodeUnavailable", err, err)
-		}
-
-		failed, err := store.GetServer(context.Background(), server.ID)
-		if err != nil {
-			t.Fatalf("reload server after failed recreation: %v", err)
-		}
-		if failed.Status != storage.StatusError {
-			t.Fatalf("stored status after failed recreation = %q, want error", failed.Status)
-		}
-		if failed.MaxPlayers != 50 {
-			t.Fatalf("stored max players after failed recreation = %d, want requested 50", failed.MaxPlayers)
-		}
-		if failed.ContainerID != "existing-container" {
-			t.Fatalf("stored container ID = %q, want the pre-recreation container", failed.ContainerID)
+		// Seed the row a failed recreation leaves behind: the requested value is
+		// already stored, the status is error and the old container id remains.
+		server.MaxPlayers = 50
+		server.Status = storage.StatusError
+		if err := store.UpdateServer(context.Background(), server); err != nil {
+			t.Fatalf("seed error-state server: %v", err)
 		}
 
-		// The stored row already has max players 50. An identical retry must
-		// still attempt the replacement, so it must not report success while
-		// the container remains on the old configuration.
+		// An identical retry changes no value, so the stopped admission gate does
+		// not apply; the pending replacement is re-attempted.
 		retry := &v1.UpdateServerRequest{Id: server.ID, MaxPlayers: 50}
 		if _, err := svc.UpdateServer(ctx, connect.NewRequest(retry)); err == nil {
 			t.Fatal("retry UpdateServer() error = nil; a failed recreation must be re-attempted")
 		} else if connErr, ok := err.(*connect.Error); !ok || connErr.Code() != connect.CodeUnavailable {
 			t.Fatalf("retry UpdateServer() error = %T %v, want CodeUnavailable", err, err)
+		}
+
+		// A further restart-bound change in the error state still needs a
+		// node-confirmed stop, so it refuses before touching the row.
+		changed := &v1.UpdateServerRequest{Id: server.ID, MaxPlayers: 60}
+		if _, err := svc.UpdateServer(ctx, connect.NewRequest(changed)); err == nil {
+			t.Fatal("changed UpdateServer() error = nil; a restart-bound change needs a confirmed stop")
+		} else if connErr, ok := err.(*connect.Error); !ok || connErr.Code() != connect.CodeFailedPrecondition {
+			t.Fatalf("changed UpdateServer() error = %T %v, want CodeFailedPrecondition", err, err)
 		}
 
 		retried, err := store.GetServer(context.Background(), server.ID)

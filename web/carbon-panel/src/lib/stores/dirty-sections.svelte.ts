@@ -34,11 +34,17 @@ export interface DirtySectionEntry {
 	/** True while the section's save request is in flight. */
 	readonly saving: () => boolean;
 	/**
+	 * Optional: false when the section has no changed field it may write now
+	 * (for example, Overview with only stop-only runtime edits). The bar must
+	 * not call `save()` in that state.
+	 */
+	readonly saveReady?: () => boolean;
+	/**
 	 * Optional: stage this section's current edits on an apply window without
-	 * applying them. Only sections whose writes the batch can carry (currently
-	 * Server Configuration) register it. expectedBatchId and expectedRevision are
-	 * the open batch the caller reviewed; a stale one is refused instead of
-	 * retargeting the batch. silent keeps a dialog-owned failure inline.
+	 * applying them. Only sections whose writes the batch can carry register it.
+	 * expectedBatchId and expectedRevision are the open batch the caller
+	 * reviewed; a stale one is refused instead of retargeting the batch. silent
+	 * keeps a dialog-owned failure inline.
 	 */
 	readonly schedule?: (
 		window: ScheduleWindowDraft,
@@ -48,15 +54,44 @@ export interface DirtySectionEntry {
 	) => Promise<void>;
 	/** False when the section has no eligible edits to add to a batch. */
 	readonly scheduleReady?: () => boolean;
+	/**
+	 * Optional: 'next_restart' when this section's pending schedule travels
+	 * through the typed Server patch (name or a stop-only runtime field). A new
+	 * batch is then locked to Next restart, and an open batch on another window
+	 * refuses the append.
+	 */
+	readonly scheduleWindowPolicy?: () => 'any' | 'next_restart';
+	/**
+	 * Optional: true when the section still holds a draft that its immediate
+	 * save deliberately did not send. The bar must not count that section as
+	 * fully saved in its aggregate message.
+	 */
+	readonly hasPendingSchedule?: () => boolean;
 }
 
 interface RegistryState {
 	entries: readonly DirtySectionEntry[];
 	/** Bumped when a gated action is refused; the bar shakes on each bump. */
 	shakeTick: number;
+	/**
+	 * A section footer can ask the shared bar to open its schedule action
+	 * (or append to the open batch) without owning a second dialog instance.
+	 */
+	scheduleRequest: { tick: number; sectionId: string };
 }
 
-const registry = writable<RegistryState>({ entries: [], shakeTick: 0 });
+const registry = writable<RegistryState>({
+	entries: [],
+	shakeTick: 0,
+	scheduleRequest: { tick: 0, sectionId: '' }
+});
+
+/**
+ * Per-section work owned by another surface (the bar's stage/append/save run).
+ * This lives outside the entry registry so changing it cannot re-run consumers
+ * that only react to the registered sections.
+ */
+const inFlight = writable<Readonly<Record<string, boolean>>>({});
 
 export const dirtySections = {
 	/** Idempotent by id: registering a live id replaces the earlier entry. */
@@ -79,6 +114,24 @@ export const dirtySections = {
 	/** Ask the floating bar to shake (refusal feedback for a gated action). */
 	requestShake(): void {
 		registry.update((state) => ({ ...state, shakeTick: state.shakeTick + 1 }));
+	},
+	/**
+	 * Ask the floating bar to run its one schedule action for a section:
+	 * open the window dialog for a new batch or append to the reviewed batch.
+	 */
+	requestSchedule(sectionId = ''): void {
+		registry.update((state) => ({
+			...state,
+			scheduleRequest: { tick: state.scheduleRequest.tick + 1, sectionId }
+		}));
+	},
+	/**
+	 * Mark a section busy in a surface that is not its own save closure (the
+	 * shared bar's stage, append or save-all run). The footer disables its
+	 * actions while this is true for its id.
+	 */
+	setInFlight(id: string, value: boolean): void {
+		inFlight.update((current) => (current[id] === value ? current : { ...current, [id]: value }));
 	}
 };
 
@@ -87,6 +140,17 @@ export const dirtySectionEntries = derived(registry, ($registry) => $registry.en
 
 /** Current shake counter; each bump re-fires the bar's shake animation. */
 export const dirtySectionShakeTick = derived(registry, ($registry) => $registry.shakeTick);
+
+/** Latest footer schedule request; the bar handles each tick once. */
+export const dirtySectionScheduleRequest = derived(
+	registry,
+	($registry) => $registry.scheduleRequest
+);
+
+/** Per-section in-flight flags owned by another surface. */
+export const dirtySectionInFlight = {
+	subscribe: inFlight.subscribe
+};
 
 /** Labels of the sections that currently hold unsaved edits, read at decision time. */
 export function dirtySectionLabels(): string[] {

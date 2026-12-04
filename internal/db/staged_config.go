@@ -361,6 +361,20 @@ func (s *Store) stageConfigChange(ctx context.Context, serverID string, changes 
 			}
 			newDiff[key] = value
 		}
+		changedKeys := make([]string, 0, len(newDiff))
+		for key := range newDiff {
+			changedKeys = append(changedKeys, key)
+		}
+		for _, update := range rowUpdates {
+			for key := range update {
+				changedKeys = append(changedKeys, key)
+			}
+		}
+		if len(changedKeys) > 0 {
+			if err := configPatchRuntimeConflict(tx, batch.ID, changedKeys); err != nil {
+				return err
+			}
+		}
 		if len(rowUpdates) == 0 && len(newDiff) == 0 {
 			if len(rows) == 0 {
 				return fmt.Errorf("no differences vs current config")
@@ -374,7 +388,14 @@ func (s *Store) stageConfigChange(ctx context.Context, serverID string, changes 
 		if err != nil {
 			return err
 		}
+		runtimePending, err := hasPendingBatchRuntime(tx, batch.ID)
+		if err != nil {
+			return err
+		}
 		if mode == StagedApplyScheduled {
+			if runtimePending {
+				return fmt.Errorf("%w: open batch %s has a staged or applied runtime engine change; runtime changes can only wait for the next restart and cannot join a cron config", ErrUpdateBatchConflict, batch.ID)
+			}
 			if content {
 				return fmt.Errorf("%w: open batch %s has staged content; apply or discard that content before staging cron config", ErrUpdateBatchConflict, batch.ID)
 			}
@@ -394,6 +415,9 @@ func (s *Store) stageConfigChange(ctx context.Context, serverID string, changes 
 				}
 			}
 		} else {
+			if mode != StagedApplyOnRestart && runtimePending {
+				return fmt.Errorf("%w: open batch %s has a staged or applied runtime engine change; runtime changes can only wait for the next restart", ErrUpdateBatchConflict, batch.ID)
+			}
 			cron, err := hasBatchCronConfig(tx, batch.ID)
 			if err != nil {
 				return err

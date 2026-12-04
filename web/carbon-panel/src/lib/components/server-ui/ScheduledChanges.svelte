@@ -40,7 +40,10 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		datapack: 'Datapack',
 		file: 'File',
 		modpack: 'Modpack',
-		module: 'Module'
+		module: 'Module',
+		// OSS-510 stages ServerRuntimePatch fields (name and engine values) as
+		// one typed runtime item; only Next restart can publish it.
+		runtime: 'Runtime'
 	};
 
 	let batch = $derived($scheduledBatch);
@@ -49,6 +52,12 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	let batchError = $derived(batch.serverId === serverId && batch.loaded && !!batch.error);
 	let items = $derived(active ? batch.items : []);
 	let legacyCron = $derived(active && batch.legacyCron);
+	/**
+	 * A reviewed batch that contains an OSS-510 runtime item (name or engine
+	 * fields) can only publish on Next restart. Lock its window editor so a
+	 * review cannot retarget it to idle/at_time.
+	 */
+	let nextRestartOnly = $derived(items.some((item) => item.kind === 'runtime'));
 	let reviewItems = $derived(
 		items.map((item) => ({
 			id: item.id,
@@ -126,6 +135,11 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 	async function saveSchedule(window: ScheduleWindowDraft) {
 		try {
+			// Defense in depth: the dialog hides the other choices, but a runtime
+			// batch must never be retargeted even if a caller submits one.
+			if (nextRestartOnly && window.choice !== 'next_restart') {
+				throw new Error('Runtime changes can only apply on the next restart.');
+			}
 			await rescheduleScheduledBatch(serverId, window, batch.batchId, batch.revision);
 			toast.success('Schedule updated');
 		} catch (error) {
@@ -232,6 +246,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	items={reviewItems}
 	itemCount={items.length}
 	legacy={legacyCron}
+	{nextRestartOnly}
 	batchId={batch.batchId}
 	initial={currentWindow}
 	onremove={removeItem}

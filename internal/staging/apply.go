@@ -7,6 +7,7 @@ package staging
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -139,6 +140,13 @@ func applyBatch(ctx context.Context, store *storage.Store, log *logger.Logger, s
 		if err != nil {
 			return false, err
 		}
+		runtimes, err := store.ListBatchRuntime(ctx, batch.ID)
+		if err != nil {
+			return false, err
+		}
+		if err := stagedRuntimeConflict(ctx, store, server, runtimes); err != nil {
+			return false, err
+		}
 		if err := stagedModuleConflict(ctx, store, server, content, resolver); err != nil {
 			return false, err
 		}
@@ -174,25 +182,40 @@ func applyBatch(ctx context.Context, store *storage.Store, log *logger.Logger, s
 		for _, cfg := range configs {
 			rec, applyErr := store.ApplyStagedConfigChange(ctx, cfg.ID)
 			if applyErr != nil {
-				return false, errors.Join(applyErr, undoApply(ctx, store, restore, applied, nil))
+				return false, errors.Join(applyErr, undoApply(ctx, store, restore, applied, nil, nil))
 			}
 			applied = append(applied, rec)
 		}
+		runtimeApplied := make([]*storage.StagedRuntimeChange, 0, len(runtimes))
+		runtimeEngineChanged := false
+		for _, runtimeRow := range runtimes {
+			rec, updated, applyErr := store.ApplyStagedRuntimeChange(ctx, runtimeRow.ID)
+			if applyErr != nil {
+				return false, errors.Join(applyErr, undoApply(ctx, store, restore, applied, runtimeApplied, nil))
+			}
+			*server = *updated
+			runtimeApplied = append(runtimeApplied, rec)
+			var patch map[string]any
+			_ = json.Unmarshal([]byte(rec.Payload), &patch)
+			if storage.RuntimePatchEngineChanged(patch) {
+				runtimeEngineChanged = true
+			}
+		}
 		moduleIDs, undoModules, modErr := applyStagedModules(ctx, store, server, content, resolver)
 		if modErr != nil {
-			return false, errors.Join(modErr, undoApply(ctx, store, restore, applied, nil))
+			return false, errors.Join(modErr, undoApply(ctx, store, restore, applied, runtimeApplied, nil))
 		}
-		plan := PlanFor(server.Status, len(applied) > 0)
+		plan := PlanFor(server.Status, len(applied) > 0 || runtimeEngineChanged)
 		plan.ModuleIDs = moduleIDs
 		// A retry after publication succeeded but finalization failed finds no
 		// staged rows left to publish. PlanFor still describes a running server
 		// as needing a restart, so gate it on work this attempt actually did:
 		// otherwise the retry would restart (or recreate) the container again
 		// and discard the original publication's plan.
-		pendingWork := len(applied) > 0 || len(content) > 0 || len(moduleIDs) > 0
+		pendingWork := len(applied) > 0 || len(runtimeApplied) > 0 || len(content) > 0 || len(moduleIDs) > 0
 		if pendingWork && plan.NeedsPublish() {
 			if publish == nil {
-				return false, errors.Join(errors.New("staged batch needs a container publish"), undoApply(ctx, store, moduleRestore(undoModules, restore), applied, nil))
+				return false, errors.Join(errors.New("staged batch needs a container publish"), undoApply(ctx, store, moduleRestore(undoModules, restore), applied, runtimeApplied, nil))
 			}
 			if pubErr := publish(ctx, server, plan); pubErr != nil {
 				if IsUncertainPublish(pubErr) {
@@ -205,7 +228,7 @@ func applyBatch(ctx context.Context, store *storage.Store, log *logger.Logger, s
 					}
 					return true, pubErr
 				}
-				return false, errors.Join(pubErr, undoApply(ctx, store, moduleRestore(undoModules, restore), applied, nil))
+				return false, errors.Join(pubErr, undoApply(ctx, store, moduleRestore(undoModules, restore), applied, runtimeApplied, nil))
 			}
 		}
 		for i := range content {
@@ -248,69 +271,119 @@ func CommitNextRestartFiles(ctx context.Context, store *storage.Store, server *s
 		return nil, err
 	}
 	content, err := store.ListBatchContent(ctx, batch.ID)
-	if err != nil || len(content) == 0 {
-		return nil, err
-	}
-	// This commit writes the live tree from a restart, start or scheduled
-	// lifecycle operation, outside the sweep. Take the same exclusive data-path
-	// claim a due publication uses, so a direct panel write or archive export
-	// that already owns the tree refuses it instead of interleaving. Callers do
-	// not hold this claim: they hold the server lifecycle transition, which is
-	// the documented order for taking this gate. A claim failure leaves the
-	// batch staged for a later restart.
-	publication, err := module.TryBeginServerStagedPublication(server.ID)
 	if err != nil {
 		return nil, err
 	}
-	defer publication.Release()
-	if err := stagedModuleConflict(ctx, store, server, content, resolver); err != nil {
-		return nil, err
-	}
-	if err := preflightStagedModules(ctx, store, server, content, preflight, resolver); err != nil {
-		return nil, err
-	}
-	acc, err := openAccessor(ctx, store, server, resolver)
+	runtimes, err := store.ListBatchRuntime(ctx, batch.ID)
 	if err != nil {
 		return nil, err
 	}
-	snaps, err := commitFiles(ctx, acc, content)
-	_ = acc.Close()
-	restoreFilesNow := func() error {
-		recoveryCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
-		defer cancel()
-		again, openErr := openAccessor(recoveryCtx, store, server, resolver)
-		if openErr != nil {
-			return openErr
+	if len(content) == 0 && len(runtimes) == 0 {
+		return nil, nil
+	}
+	if err := stagedRuntimeConflict(ctx, store, server, runtimes); err != nil {
+		return nil, err
+	}
+
+	var (
+		undoModules      func() error
+		restoreFilesNow  func() error
+		moduleIDs        []string
+		contentReady     bool
+		runtimeRecreate  bool
+		runtimeApplied   []*storage.StagedRuntimeChange
+		publicationErr   error
+		publicationClaim bool
+	)
+	if len(content) > 0 {
+		// This commit writes the live tree from a restart, start or scheduled
+		// lifecycle operation, outside the sweep. Take the same exclusive data-path
+		// claim a due publication uses, so a direct panel write or archive export
+		// that already owns the tree refuses it instead of interleaving. Callers do
+		// not hold this claim: they hold the server lifecycle transition, which is
+		// the documented order for taking this gate. A claim failure leaves the
+		// batch staged for a later restart.
+		publication, err := module.TryBeginServerStagedPublication(server.ID)
+		if err != nil {
+			return nil, err
 		}
-		defer func() { _ = again.Close() }()
-		return restoreFiles(recoveryCtx, again, snaps)
-	}
-	if err != nil {
-		return nil, errors.Join(err, restoreFilesNow())
-	}
-	moduleIDs, undoModules, err := applyStagedModules(ctx, store, server, content, resolver)
-	if err != nil {
-		return nil, errors.Join(err, restoreFilesNow())
-	}
-	for _, id := range moduleIDs {
-		if recreateModule == nil {
-			return nil, errors.Join(errors.New("staged module needs a container recreate"), moduleRestore(undoModules, restoreFilesNow)())
+		publicationClaim = true
+		defer func() {
+			if publicationClaim {
+				publication.Release()
+			}
+		}()
+		if err := stagedModuleConflict(ctx, store, server, content, resolver); err != nil {
+			return nil, err
 		}
-		if err := recreateModule(ctx, id); err != nil {
-			return nil, errors.Join(err, moduleRestore(undoModules, restoreFilesNow)())
+		if err := preflightStagedModules(ctx, store, server, content, preflight, resolver); err != nil {
+			return nil, err
+		}
+		acc, err := openAccessor(ctx, store, server, resolver)
+		if err != nil {
+			return nil, err
+		}
+		snaps, err := commitFiles(ctx, acc, content)
+		_ = acc.Close()
+		restoreFilesNow = func() error {
+			recoveryCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
+			defer cancel()
+			again, openErr := openAccessor(recoveryCtx, store, server, resolver)
+			if openErr != nil {
+				return openErr
+			}
+			defer func() { _ = again.Close() }()
+			return restoreFiles(recoveryCtx, again, snaps)
+		}
+		if err != nil {
+			return nil, errors.Join(err, restoreFilesNow())
+		}
+		moduleIDs, undoModules, err = applyStagedModules(ctx, store, server, content, resolver)
+		if err != nil {
+			return nil, errors.Join(err, restoreFilesNow())
+		}
+		for _, id := range moduleIDs {
+			if recreateModule == nil {
+				return nil, errors.Join(errors.New("staged module needs a container recreate"), moduleRestore(undoModules, restoreFilesNow)())
+			}
+			if err := recreateModule(ctx, id); err != nil {
+				return nil, errors.Join(err, moduleRestore(undoModules, restoreFilesNow)())
+			}
+		}
+		contentReady = true
+	}
+
+	for _, row := range runtimes {
+		rec, updated, applyErr := store.ApplyStagedRuntimeChange(ctx, row.ID)
+		if applyErr != nil {
+			publicationErr = errors.Join(applyErr, undoApply(ctx, store, moduleRestore(undoModules, restoreFilesNow), nil, runtimeApplied, nil))
+			break
+		}
+		*server = *updated
+		runtimeApplied = append(runtimeApplied, rec)
+		var patch map[string]any
+		_ = json.Unmarshal([]byte(rec.Payload), &patch)
+		if storage.RuntimePatchEngineChanged(patch) {
+			runtimeRecreate = true
 		}
 	}
+	if publicationErr != nil {
+		return nil, publicationErr
+	}
+
 	applied := make([]string, 0, len(content))
 	for i := range content {
 		if markErr := store.MarkStagedContentApplied(ctx, content[i].ID); markErr != nil {
-			return nil, errors.Join(markErr, undoApply(ctx, store, moduleRestore(undoModules, restoreFilesNow), nil, applied))
+			return nil, errors.Join(markErr, undoApply(ctx, store, moduleRestore(undoModules, restoreFilesNow), nil, runtimeApplied, applied))
 		}
 		applied = append(applied, content[i].ID)
 	}
 	return &NextRestartUndo{
-		serverID: server.ID,
+		serverID:        server.ID,
+		runtimeRecreate: runtimeRecreate,
+		contentReady:    contentReady,
 		undo: func() error {
-			return undoApply(ctx, store, moduleRestore(undoModules, restoreFilesNow), nil, applied)
+			return undoApply(ctx, store, moduleRestore(undoModules, restoreFilesNow), nil, runtimeApplied, applied)
 		},
 	}, nil
 }
@@ -323,11 +396,27 @@ func CommitNextRestartFiles(ctx context.Context, store *storage.Store, server *s
 // batch rows stay applied so a later retry can finish. Finish records that the
 // caller no longer needs the rollback after a successful lifecycle operation.
 type NextRestartUndo struct {
-	serverID string
-	undo     func() error
+	serverID        string
+	runtimeRecreate bool
+	contentReady    bool
+	undo            func() error
 
 	mu       sync.Mutex
 	finished bool
+}
+
+// RuntimeRecreate reports whether the committed batch changed a container
+// runtime field (version, loader, loader pin, image). A name-only patch reports
+// false so a caller does not recreate the container for display metadata.
+func (u *NextRestartUndo) RuntimeRecreate() bool {
+	return u != nil && u.runtimeRecreate
+}
+
+// ContentReady reports whether the commit wrote staged content or applied a
+// module change. It is the existing signal that a restart or replacement is
+// still owed for the live tree.
+func (u *NextRestartUndo) ContentReady() bool {
+	return u != nil && u.contentReady
 }
 
 // Undo restores the committed files and module fields and returns the content
@@ -366,7 +455,8 @@ func (u *NextRestartUndo) Finish() {
 }
 
 // FinishNextRestartBatch closes a next-restart batch once nothing in it is
-// still staged. Time and idle batches are left open.
+// still staged and no applied engine row still owes a replacement. Time and
+// idle batches are left open.
 func FinishNextRestartBatch(ctx context.Context, store *storage.Store, serverID string, resolvers ...*nodestorage.Resolver) error {
 	resolver := firstResolver(resolvers)
 	batch, err := store.OpenUpdateBatch(ctx, serverID)
@@ -381,7 +471,21 @@ func FinishNextRestartBatch(ctx context.Context, store *storage.Store, serverID 
 	if err != nil {
 		return err
 	}
-	if len(content) > 0 || len(configs) > 0 {
+	runtimes, err := store.ListBatchRuntime(ctx, batch.ID)
+	if err != nil {
+		return err
+	}
+	if len(content) > 0 || len(configs) > 0 || len(runtimes) > 0 {
+		return nil
+	}
+	// An applied engine row is the crash-window marker and must survive until a
+	// successful replacement consumes it. Closing the batch here would erase
+	// the marker without reconciling the container spec.
+	pendingRuntime, err := store.HasAppliedRuntimeEngineChange(ctx, serverID)
+	if err != nil {
+		return err
+	}
+	if pendingRuntime {
 		return nil
 	}
 	if err := store.CloseUpdateBatch(ctx, batch.ID, storage.UpdateBatchApplied); err != nil {
@@ -392,6 +496,30 @@ func FinishNextRestartBatch(ctx context.Context, store *storage.Store, serverID 
 		return err
 	}
 	return cleanupBatchRecovery(ctx, store, server, batch.ID, resolver)
+}
+
+// stagedRuntimeConflict checks every staged runtime item against the live
+// Server row before publication writes any content, config or module state. A
+// field that moved after the operator reviewed the batch refuses the whole
+// publish and leaves the batch retryable.
+func stagedRuntimeConflict(ctx context.Context, store *storage.Store, server *storage.Server, rows []storage.StagedRuntimeChange) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	live := storage.RuntimePatchFromServer(server)
+	for _, row := range rows {
+		if err := storage.RuntimeBaseStillMatches(live, row.BasePayload); err != nil {
+			return err
+		}
+		var patch map[string]any
+		if err := json.Unmarshal([]byte(row.Payload), &patch); err != nil {
+			return fmt.Errorf("staged runtime payload is corrupt: %w", err)
+		}
+		if err := storage.ValidateRuntimePatch(patch); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func moduleRestore(undoModules func() error, restore func() error) func() error {
@@ -441,13 +569,18 @@ func stagedModuleConflict(ctx context.Context, store *storage.Store, server *sto
 	return nil
 }
 
-func undoApply(ctx context.Context, store *storage.Store, restore func() error, configs []*storage.StagedConfigChange, contentIDs []string) error {
+func undoApply(ctx context.Context, store *storage.Store, restore func() error, configs []*storage.StagedConfigChange, runtimes []*storage.StagedRuntimeChange, contentIDs []string) error {
 	var failed error
 	if restore != nil {
 		failed = restore()
 	}
 	for _, cfg := range configs {
 		if _, err := store.RevertStagedConfigApplyToStaged(ctx, cfg.ID); err != nil {
+			failed = errors.Join(failed, err)
+		}
+	}
+	for _, runtimeRow := range runtimes {
+		if _, err := store.RevertStagedRuntimeApplyToStaged(ctx, runtimeRow.ID); err != nil {
 			failed = errors.Join(failed, err)
 		}
 	}

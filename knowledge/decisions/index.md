@@ -58,6 +58,7 @@
 - [Native map assets use scoped World View sessions](native-worldview-transport.md) — Native terrain uses the existing authenticated World View session with a server-validated world binding.
 - [Native terrain reads saved Java surfaces](native-terrain-core.md) — A module-free reader renders bounded Java Overworld, Nether and End tiles from saved heightmaps and block palettes.
 - [Node enrollment state](node-enrollment-state.md) — Preserve enrollment and revocation across controller restart with a signer-bound SQLite compare-and-swap.
+- [Overview server-edit field intent](server-edit-field-intent.md) — Overview classifies changed fields as immediately safe, schedulable runtime or stopped-only; footer and bar share one plan.
 - [Packwiz batch mutations report per-entry outcomes](packwiz-batch-entry-results.md) — BatchMods returns one result per requested slug; count is the number of successes, and per-entry failures stay visible on both transports.
 - [Plugin indexer seam](plugin-indexers.md) — Hangar and Modrinth plugin discovery behind a PluginIndexer registry, gated by one loader-capability predicate.
 - [Product integration gate re-baseline (OSS-365)](product-integration-gate.md) — The three product epics are accepted against current main, with merged-vs-qualified evidence kept distinct and unmeasurable renderer claims recorded as blockers rather than promotions.
@@ -77,6 +78,7 @@
 - [Scheduled update dashboard card](scheduled-update-dashboard-card.md) — The open staged batch appears as one compact dashboard card beside telemetry, reviewed through the same dialog used to create it.
 - [Scoped local dev-nightly updater](dev-nightly-local-updater.md) — Digest identity, scope and rollback rules for the local WSL Compose updater.
 - [Server configuration batch-read fencing](server-configuration-batch-read-fencing.md) — The Configuration screen applies only the newest staging-window read for the displayed panel and clears a previous panel's applied window on a switch.
+- [Server Configuration is schedule-only while active](server-configuration-active-schedule-only.md) — An immediate Configuration save requires a node-confirmed stop; an active instance can only stage its changed environment values on the one shared batch.
 - [Server work temp is on the data volume](server-work-temp.md) — Modpack downloads, extracts, and native libraries use /data/.tmp, not the 64 MiB noexec /tmp tmpfs.
 - [SERVER_HEALTHY event ownership](server-healthy-event-ownership.md) — The collector announces an ordinary boot health transition while the reconciler announces recovery from an observed unhealthy state.
 - [Shared lazy editor runtime](editor-runtime.md) — Both Monaco views share a cached lazy bootstrap while owning their editor models and pending-load lifetime.
@@ -84,6 +86,7 @@
 - [Split Nightly recovery](nightly-recovery.md) — Recover a Hub-only Nightly alias and separate docs baseline with digest-bound compensation and durable phase replay.
 - [Staged discard journal target and row-first ordering](staged-discard-recovery.md) — A staged discard records its batch or item target and replaces rows before deleting bytes; startup finishes that target and sweeps a discarded row's recorded stage_path after discard reconciliation, holding no server lock.
 - [Staged proto generation](proto-generation.md) — Generate and format proto outputs before replacing owned trees, and keep dependency installation frozen.
+- [Typed runtime patches in the one staged batch](staged-runtime-patch.md) — Server-owned runtime fields use a typed, next-restart-only staged item with the same batch, revision, base-value compare and recovery path as config.
 - [Website and documentation publication](website-docs.md) — Publish the homepage and commit-pinned application documentation as one Pages artifact with independent presentation.
 - [Website and documentation publication — Decision](website-docs-decision.md) — The homepage and documentation share one artifact. Only the website deployment
 - [Website and documentation publication — Decision (part 2)](website-docs-decision-2.md) — reserve artwork space with viewport-relative percentage padding on that

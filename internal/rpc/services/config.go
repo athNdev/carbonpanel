@@ -27,7 +27,6 @@ import (
 	"github.com/athNdev/carbon-panel/pkg/logger"
 	v1 "github.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1"
 	"github.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1/carbonpanelv1connect"
-	"gorm.io/gorm"
 )
 
 var _ carbonpanelv1connect.ConfigServiceHandler = (*ConfigService)(nil)
@@ -40,6 +39,21 @@ type ConfigService struct {
 	storageResolver *nodestorage.Resolver
 	admission       *serverruntime.AdmissionCoordinator
 	log             *logger.Logger
+	enforcer        BatchAuthorizer
+}
+
+// BatchAuthorizer is the RBAC seam used to require server runtime access for
+// runtime items in the shared update batch. *rbac.Enforcer satisfies it.
+type BatchAuthorizer interface {
+	Enforce(roles []string, resource, action, objectID string) (bool, error)
+}
+
+// SetEnforcer supplies the RBAC seam used for per-domain runtime item
+// authorization. A config grant alone must not expose or discard a runtime
+// item, so runtime rows need servers/update in addition to the shared batch
+// endpoint's server_config permission.
+func (s *ConfigService) SetEnforcer(enforcer BatchAuthorizer) {
+	s.enforcer = enforcer
 }
 
 // SetStorageResolver supplies the instance-owned node storage resolver.
@@ -126,23 +140,35 @@ func (s *ConfigService) UpdateServerConfig(ctx context.Context, req *connect.Req
 		return nil, connect.NewError(connect.CodeNotFound, errors.New("server not found"))
 	}
 
-	// Get existing config
-	config, err := s.store.GetServerConfig(ctx, msg.ServerId)
-	if err != nil {
-		if err == gorm.ErrRecordNotFound {
-			config = s.store.CreateDefaultServerConfig(msg.ServerId)
-		} else {
-			s.log.Error("Failed to get server config: %v", err)
-			return nil, connect.NewError(connect.CodeInternal, errors.New("failed to get server configuration"))
-		}
-	}
-
+	// Scheduling stays available while the instance is active: these branches
+	// write only the staged batch and never touch the live config or Docker.
 	if msg.GetUpdateBatchWindow() {
+		config, err := s.liveServerConfig(ctx, msg.ServerId)
+		if err != nil {
+			return nil, err
+		}
 		return s.updateBatchWindow(ctx, config, msg)
 	}
 
 	if msg.GetStage() {
+		config, err := s.liveServerConfig(ctx, msg.ServerId)
+		if err != nil {
+			return nil, err
+		}
 		return s.stageServerConfig(ctx, config, msg)
+	}
+
+	// An immediate write can recreate the container. Refuse it under the
+	// lifecycle transition before reading (or creating) the config row, applying
+	// validation, or touching Docker when the owning node cannot confirm a stop.
+	if err := s.confirmStoppedForImmediateConfig(ctx, server); err != nil {
+		return nil, err
+	}
+
+	// Get existing config
+	config, err := s.liveServerConfig(ctx, msg.ServerId)
+	if err != nil {
+		return nil, err
 	}
 
 	// Apply updates w/ reflection
@@ -189,6 +215,64 @@ func (s *ConfigService) UpdateServerConfig(ctx context.Context, req *connect.Req
 	return connect.NewResponse(&v1.UpdateServerConfigResponse{
 		Categories: categories,
 	}), nil
+}
+
+// liveServerConfig reads the persisted config and builds the default value when
+// its record is absent. It never writes to the server or Docker.
+func (s *ConfigService) liveServerConfig(ctx context.Context, serverID string) (*storage.ServerConfig, error) {
+	config, err := s.store.GetServerConfig(ctx, serverID)
+	if err == nil {
+		return config, nil
+	}
+	if errors.Is(err, storage.ErrServerConfigNotFound) {
+		return s.store.CreateDefaultServerConfig(serverID), nil
+	}
+	s.log.Error("Failed to get server config: %v", err)
+	return nil, connect.NewError(connect.CodeInternal, errors.New("failed to get server configuration"))
+}
+
+// confirmStoppedForImmediateConfig is the direct-admission gate for an
+// immediate Configuration save. The stored status is only a claim: a paused,
+// deep-sleeping, starting, stopping or errored instance is not stopped, and a
+// container that still exists must also be observed stopped on its owning
+// node. Scheduling is the supported path while an instance is active.
+func (s *ConfigService) confirmStoppedForImmediateConfig(ctx context.Context, server *storage.Server) error {
+	if server == nil {
+		return connect.NewError(connect.CodeFailedPrecondition, errors.New("server is required"))
+	}
+	if server.Status != storage.StatusStopped {
+		return connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf(
+			"server %s is %q; immediate configuration changes require a confirmed stop. Schedule these changes instead",
+			server.ID, server.Status))
+	}
+	// A confirmed-stopped server with no container has nothing to recreate or
+	// restart; the write is database-only.
+	if server.ContainerID == "" {
+		return nil
+	}
+	if s.pool == nil {
+		return connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf(
+			"cannot confirm server %s is stopped: docker client pool is not configured", server.ID))
+	}
+	dockerCli, err := s.pool.GetClientStrict(server.NodeID)
+	if err != nil || dockerCli == nil {
+		if err == nil {
+			err = errors.New("no Docker client available")
+		}
+		return connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf(
+			"cannot confirm server %s is stopped on node %s: %w", server.ID, server.NodeID, err))
+	}
+	status, err := dockerCli.GetContainerStatus(ctx, server.ContainerID)
+	if err != nil {
+		return connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf(
+			"cannot confirm server %s is stopped: %w", server.ID, err))
+	}
+	if status != storage.StatusStopped {
+		return connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf(
+			"server %s is not confirmed stopped (container state %q); immediate configuration changes require a confirmed stop. Schedule these changes instead",
+			server.ID, status))
+	}
+	return nil
 }
 
 // Gets global settings
@@ -334,6 +418,19 @@ func (s *ConfigService) ValidateProviderKey(ctx context.Context, req *connect.Re
 func (s *ConfigService) updateBatchWindow(ctx context.Context, config *storage.ServerConfig, msg *v1.UpdateServerConfigRequest) (*connect.Response[v1.UpdateServerConfigResponse], error) {
 	if len(msg.GetUpdates()) != 0 {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("a schedule edit cannot carry config updates"))
+	}
+	// Rescheduling follows the same per-item-domain permission as reading or
+	// discarding the batch: a staged or applied runtime item needs servers/update
+	// in addition to the shared server_config grant. Config-only batches keep
+	// their existing permission.
+	hasRuntime, err := s.openBatchHasRuntimeItems(ctx, msg.ServerId)
+	if err != nil {
+		return nil, err
+	}
+	if hasRuntime {
+		if err := s.authorizeRuntimeItems(ctx, msg.ServerId); err != nil {
+			return nil, err
+		}
 	}
 	window, applyAt, idleMinutes, err := configStageWindow(msg)
 	if err != nil {

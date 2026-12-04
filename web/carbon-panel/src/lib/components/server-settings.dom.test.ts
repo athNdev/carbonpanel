@@ -244,8 +244,13 @@ test('the migrated controls keep labels, accessible names and read-only states',
 
 		assert.match(
 			ui.target.querySelector('[role="alert"]')?.textContent ?? '',
-			/Server must be stopped to modify these settings/,
-			'a running server shows the warning notice'
+			/not stopped; the panel re-checks/,
+			'a running server shows the split immediate/scheduled notice'
+		);
+		assert.match(
+			ui.target.querySelector('[role="alert"]')?.textContent ?? '',
+			/Name and description save immediately/,
+			'the notice no longer claims every setting needs a stop'
 		);
 
 		assert.equal(labelFor(ui.target, 'name'), 'Server Name');
@@ -266,10 +271,12 @@ test('the migrated controls keep labels, accessible names and read-only states',
 			'Port cannot be changed for proxy-enabled servers'
 		);
 
-		assert.equal(control<HTMLSelectElement>(ui.target, 'mc_version').disabled, true);
-		assert.equal(control<HTMLSelectElement>(ui.target, 'mod_loader').disabled, true);
-		assert.equal(control<HTMLSelectElement>(ui.target, 'loader_version').disabled, true);
-		assert.equal(control<HTMLSelectElement>(ui.target, 'docker_image').disabled, true);
+		// The four stop-only runtime inputs stay editable while active so their
+		// draft can be scheduled instead of being applied now.
+		assert.equal(control<HTMLSelectElement>(ui.target, 'mc_version').disabled, false);
+		assert.equal(control<HTMLSelectElement>(ui.target, 'mod_loader').disabled, false);
+		assert.equal(control<HTMLSelectElement>(ui.target, 'loader_version').disabled, false);
+		assert.equal(control<HTMLSelectElement>(ui.target, 'docker_image').disabled, false);
 
 		const detached = control(ui.target, 'detached');
 		assert.equal(detached.type, 'checkbox', 'the former switch is a Carbon-native checkbox');
@@ -546,6 +553,44 @@ test('a configured Mod Loader stays visible and is preserved by an unrelated sav
 			updates[0].mcVersion,
 			'',
 			'an unrelated save does not resend the empty Minecraft Version'
+		);
+	} finally {
+		ui.destroy();
+	}
+});
+
+test('a cached STOPPED keeps the whole-form save without claiming authoritative confirmation', async () => {
+	installOptions();
+	const updates: Array<Record<string, unknown>> = [];
+	(rpcClient as unknown as { server: Record<string, unknown> }).server = {
+		updateServer: async (request: Record<string, unknown>) => {
+			updates.push(request);
+			return {};
+		}
+	};
+
+	// editableServer is cached STOPPED. The UI does not call that authoritative;
+	// it keeps the historical whole-form path and the backend re-checks the node.
+	const ui = mountUi();
+	try {
+		await flush();
+		assert.equal(
+			ui.target.querySelector('[role="alert"]'),
+			null,
+			'a cached stopped server shows no active-only notice'
+		);
+		type(control(ui.target, 'name'), 'renamed');
+		type(control(ui.target, 'memory'), '8192');
+		await flush(10);
+		saveButton(ui.target).click();
+		await flush();
+
+		assert.equal(updates.length, 1);
+		assert.equal(updates[0].name, 'renamed');
+		assert.equal(
+			updates[0].memory,
+			8192,
+			'the cached stopped path still carries stop-only fields to backend admission'
 		);
 	} finally {
 		ui.destroy();

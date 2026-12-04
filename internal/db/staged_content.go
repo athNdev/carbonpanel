@@ -128,12 +128,24 @@ func (s *Store) DiscardUpdateBatchState(ctx context.Context, batchID string) err
 }
 
 func discardUpdateBatchStateTx(tx *gorm.DB, batchID string) error {
+	applied, err := batchHasAppliedRuntimeEngineChange(tx, batchID)
+	if err != nil {
+		return err
+	}
+	if applied {
+		return fmt.Errorf("%w: batch %s carries an applied runtime engine change; recreate the container (start, restart, or manual recreate) before discarding the batch", ErrUpdateBatchConflict, batchID)
+	}
 	if err := tx.Model(&StagedContentChange{}).
 		Where("batch_id = ? AND status = ?", batchID, StagedStatusStaged).
 		Update("status", StagedStatusDiscarded).Error; err != nil {
 		return err
 	}
 	if err := tx.Model(&StagedConfigChange{}).
+		Where("batch_id = ? AND status = ?", batchID, StagedStatusStaged).
+		Update("status", StagedStatusDiscarded).Error; err != nil {
+		return err
+	}
+	if err := tx.Model(&StagedRuntimeChange{}).
 		Where("batch_id = ? AND status = ?", batchID, StagedStatusStaged).
 		Update("status", StagedStatusDiscarded).Error; err != nil {
 		return err
@@ -215,15 +227,53 @@ func (s *Store) DiscardBatchItemExpecting(ctx context.Context, serverID, batchID
 		case errors.Is(err, gorm.ErrRecordNotFound):
 			var config StagedConfigChange
 			err = tx.Where("id = ?", itemID).First(&config).Error
-			if err != nil || config.ServerID != serverID || config.BatchID != batchID || config.Status != StagedStatusStaged {
-				if err == nil || errors.Is(err, gorm.ErrRecordNotFound) {
+			if err == nil {
+				if config.ServerID != serverID || config.BatchID != batchID || config.Status != StagedStatusStaged {
 					return ErrStagedItemNotFound
 				}
-				return err
-			}
-			if err := tx.Model(&StagedConfigChange{}).
-				Where("id = ? AND status = ?", itemID, StagedStatusStaged).
-				Update("status", StagedStatusDiscarded).Error; err != nil {
+				if err := tx.Model(&StagedConfigChange{}).
+					Where("id = ? AND status = ?", itemID, StagedStatusStaged).
+					Update("status", StagedStatusDiscarded).Error; err != nil {
+					return err
+				}
+			} else if errors.Is(err, gorm.ErrRecordNotFound) {
+				var runtime StagedRuntimeChange
+				err = tx.Where("id = ?", itemID).First(&runtime).Error
+				if err != nil {
+					if errors.Is(err, gorm.ErrRecordNotFound) {
+						return ErrStagedItemNotFound
+					}
+					return err
+				}
+				if runtime.ServerID != serverID || runtime.BatchID != batchID {
+					return ErrStagedItemNotFound
+				}
+				switch runtime.Status {
+				case StagedStatusStaged:
+					if err := tx.Model(&StagedRuntimeChange{}).
+						Where("id = ? AND status = ?", itemID, StagedStatusStaged).
+						Update("status", StagedStatusDiscarded).Error; err != nil {
+						return err
+					}
+				case StagedStatusApplied:
+					engine, err := runtimePayloadEngineChanged(runtime.Payload)
+					if err != nil {
+						return err
+					}
+					if engine {
+						return fmt.Errorf("%w: runtime item %s was already applied; recreate the container (start, restart, or manual recreate) before discarding it", ErrUpdateBatchConflict, itemID)
+					}
+					// A name-only applied row has no container spec mismatch, so it
+					// can be discarded like a staged item.
+					if err := tx.Model(&StagedRuntimeChange{}).
+						Where("id = ? AND status = ?", itemID, StagedStatusApplied).
+						Update("status", StagedStatusDiscarded).Error; err != nil {
+						return err
+					}
+				default:
+					return ErrStagedItemNotFound
+				}
+			} else {
 				return err
 			}
 		default:
@@ -238,7 +288,11 @@ func (s *Store) DiscardBatchItemExpecting(ctx context.Context, serverID, batchID
 		if err != nil {
 			return err
 		}
-		if !contentLeft && !configLeft {
+		runtimeLeft, err := hasPendingBatchRuntime(tx, batchID)
+		if err != nil {
+			return err
+		}
+		if !contentLeft && !configLeft && !runtimeLeft {
 			return tx.Model(&ServerUpdateBatch{}).
 				Where("id = ? AND status = ?", batchID, UpdateBatchOpen).
 				Updates(map[string]any{"status": UpdateBatchDiscarded, "open_key": nil}).Error
@@ -383,6 +437,31 @@ func hasBatchConfig(tx *gorm.DB, batchID string) (bool, error) {
 	return count > 0, err
 }
 
+// closeBatchIfNoPendingWork closes the batch once no staged item remains and
+// no applied engine row still owes a replacement. A full runtime revert uses
+// the same outcome as discarding the last item instead of leaving an empty open
+// batch behind.
+func closeBatchIfNoPendingWork(tx *gorm.DB, batchID string) error {
+	content, err := hasBatchContent(tx, batchID)
+	if err != nil {
+		return err
+	}
+	config, err := hasBatchConfig(tx, batchID)
+	if err != nil {
+		return err
+	}
+	runtime, err := hasPendingBatchRuntime(tx, batchID)
+	if err != nil {
+		return err
+	}
+	if content || config || runtime {
+		return nil
+	}
+	return tx.Model(&ServerUpdateBatch{}).
+		Where("id = ? AND status = ?", batchID, UpdateBatchOpen).
+		Updates(map[string]any{"status": UpdateBatchDiscarded, "open_key": nil}).Error
+}
+
 // HasBatchCronConfig reports whether a legacy independently scheduled cron
 // row still owns the batch. The UI must not present it as a normal window.
 func (s *Store) HasBatchCronConfig(ctx context.Context, batchID string) (bool, error) {
@@ -512,6 +591,15 @@ func (s *Store) UpdateOpenBatchWindow(ctx context.Context, serverID, expectedBat
 		}
 		if cron {
 			return fmt.Errorf("%w: batch %s has an independently scheduled legacy config row; apply or discard it before changing the window", ErrUpdateBatchConflict, batch.ID)
+		}
+		if window != UpdateWindowNextRestart {
+			runtimePending, err := hasPendingBatchRuntime(tx, batch.ID)
+			if err != nil {
+				return err
+			}
+			if runtimePending {
+				return fmt.Errorf("%w: batch %s carries a staged or applied runtime engine change; runtime changes can only wait for the next restart", ErrUpdateBatchConflict, batch.ID)
+			}
 		}
 		if err := setBatchWindow(tx, batch, window, mode, applyAt, idleMinutes); err != nil {
 			return err

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/athNdev/carbon-panel/internal/auth"
 	storage "github.com/athNdev/carbon-panel/internal/db"
 	"github.com/athNdev/carbon-panel/internal/operation"
 	v1 "github.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1"
@@ -385,4 +386,188 @@ func TestStaleBatchIdentityCannotRetargetOrDeleteReplacement(t *testing.T) {
 	require.Zero(t, after.GetIdleMinutes())
 	require.Len(t, after.GetItems(), 1, "no stale delete or add touched B")
 	require.Equal(t, replacement.GetItems()[0].GetId(), after.GetItems()[0].GetId())
+}
+
+type runtimeBatchAuthorizer struct {
+	allow bool
+	err   error
+}
+
+func (a runtimeBatchAuthorizer) Enforce([]string, string, string, string) (bool, error) {
+	return a.allow, a.err
+}
+
+func TestRuntimeBatchItemsRequireServerUpdatePermission(t *testing.T) {
+	ctx := context.Background()
+	svc, store := setupConfigTestService(t)
+	server := &storage.Server{ID: "batch-runtime-auth", Name: "Runtime Auth", Status: storage.StatusStopped}
+	require.NoError(t, store.CreateServer(ctx, server))
+	require.NoError(t, store.SaveServerConfig(ctx, store.CreateDefaultServerConfig(server.ID)))
+
+	row, err := store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, map[string]any{
+		storage.RuntimeFieldName: "Scheduled",
+	}, storage.UpdateWindowNextRestart, nil, 0, "", 0)
+	require.NoError(t, err)
+	batch, err := store.OpenUpdateBatch(ctx, server.ID)
+	require.NoError(t, err)
+	require.NotNil(t, batch)
+
+	userCtx := auth.WithUser(context.Background(), &auth.AuthenticatedUser{
+		ID: "u-config-only", Username: "config", Roles: []string{"user"},
+	})
+	svc.SetEnforcer(runtimeBatchAuthorizer{allow: false})
+
+	_, err = svc.GetUpdateBatch(userCtx, connect.NewRequest(&v1.GetUpdateBatchRequest{ServerId: server.ID}))
+	require.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err), "a config-only grant must not expose a runtime item")
+
+	_, err = svc.DiscardUpdateBatch(userCtx, connect.NewRequest(&v1.DiscardUpdateBatchRequest{
+		ServerId:              server.ID,
+		ExpectedBatchId:       batch.ID,
+		ExpectedBatchRevision: batch.Revision,
+	}))
+	require.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err), "a config-only grant must not discard a runtime batch")
+
+	_, err = svc.DiscardUpdateBatch(userCtx, connect.NewRequest(&v1.DiscardUpdateBatchRequest{
+		ServerId:              server.ID,
+		ItemId:                row.ID,
+		ExpectedBatchId:       batch.ID,
+		ExpectedBatchRevision: batch.Revision,
+	}))
+	require.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err), "a config-only grant must not discard a runtime item")
+
+	rows, err := store.ListBatchRuntime(ctx, batch.ID)
+	require.NoError(t, err)
+	require.Len(t, rows, 1, "the refused discards leave the item staged")
+
+	svc.SetEnforcer(runtimeBatchAuthorizer{allow: true})
+	res, err := svc.GetUpdateBatch(userCtx, connect.NewRequest(&v1.GetUpdateBatchRequest{ServerId: server.ID}))
+	require.NoError(t, err)
+	require.Len(t, res.Msg.GetItems(), 1)
+	require.Equal(t, "runtime", res.Msg.GetItems()[0].GetKind())
+}
+
+func TestAppliedRuntimeItemRequiresServerUpdatePermission(t *testing.T) {
+	ctx := context.Background()
+	svc, store := setupConfigTestService(t)
+	server := &storage.Server{ID: "batch-applied-runtime-auth", Name: "Applied Runtime Auth", Status: storage.StatusStopped}
+	require.NoError(t, store.CreateServer(ctx, server))
+	require.NoError(t, store.SaveServerConfig(ctx, store.CreateDefaultServerConfig(server.ID)))
+
+	row, err := store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, map[string]any{
+		storage.RuntimeFieldName: "Applied Later",
+	}, storage.UpdateWindowNextRestart, nil, 0, "", 0)
+	require.NoError(t, err)
+	_, _, err = store.ApplyStagedRuntimeChange(ctx, row.ID)
+	require.NoError(t, err)
+	applied, err := store.GetStagedRuntimeChange(ctx, row.ID)
+	require.NoError(t, err)
+	require.Equal(t, storage.StagedStatusApplied, applied.Status, "the fixture row is applied, not staged")
+	batch, err := store.OpenUpdateBatch(ctx, server.ID)
+	require.NoError(t, err)
+	require.NotNil(t, batch)
+
+	userCtx := auth.WithUser(context.Background(), &auth.AuthenticatedUser{
+		ID: "u-config-only", Username: "config", Roles: []string{"user"},
+	})
+	svc.SetEnforcer(runtimeBatchAuthorizer{allow: false})
+
+	_, err = svc.GetUpdateBatch(userCtx, connect.NewRequest(&v1.GetUpdateBatchRequest{ServerId: server.ID}))
+	require.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err), "an applied runtime row still needs servers/update to read")
+
+	_, err = svc.UpdateServerConfig(userCtx, connect.NewRequest(&v1.UpdateServerConfigRequest{
+		ServerId:              server.ID,
+		UpdateBatchWindow:     true,
+		Window:                v1.ConfigApplyWindow_CONFIG_APPLY_WINDOW_NEXT_RESTART,
+		ExpectedBatchId:       batch.ID,
+		ExpectedBatchRevision: batch.Revision,
+	}))
+	require.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err), "an applied runtime row still needs servers/update to reschedule")
+
+	_, err = svc.DiscardUpdateBatch(userCtx, connect.NewRequest(&v1.DiscardUpdateBatchRequest{
+		ServerId:              server.ID,
+		ExpectedBatchId:       batch.ID,
+		ExpectedBatchRevision: batch.Revision,
+	}))
+	require.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err), "an applied runtime row still needs servers/update to discard the batch")
+
+	_, err = svc.DiscardUpdateBatch(userCtx, connect.NewRequest(&v1.DiscardUpdateBatchRequest{
+		ServerId:              server.ID,
+		ItemId:                row.ID,
+		ExpectedBatchId:       batch.ID,
+		ExpectedBatchRevision: batch.Revision,
+	}))
+	require.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err), "an applied runtime row still needs servers/update to discard the item")
+
+	unchanged, err := store.GetStagedRuntimeChange(ctx, row.ID)
+	require.NoError(t, err)
+	require.Equal(t, storage.StagedStatusApplied, unchanged.Status, "the refused calls change nothing")
+	open, err := store.OpenUpdateBatch(ctx, server.ID)
+	require.NoError(t, err)
+	require.NotNil(t, open)
+	require.Equal(t, batch.Revision, open.Revision)
+}
+
+func TestUpdateBatchWindowRequiresRuntimePermissionForRuntimeItems(t *testing.T) {
+	ctx := context.Background()
+	svc, store := setupConfigTestService(t)
+	server := &storage.Server{ID: "batch-runtime-window-auth", Name: "Runtime Window Auth", Status: storage.StatusStopped}
+	require.NoError(t, store.CreateServer(ctx, server))
+	require.NoError(t, store.SaveServerConfig(ctx, store.CreateDefaultServerConfig(server.ID)))
+
+	_, err := store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, map[string]any{
+		storage.RuntimeFieldName: "Scheduled",
+	}, storage.UpdateWindowNextRestart, nil, 0, "", 0)
+	require.NoError(t, err)
+	batch, err := store.OpenUpdateBatch(ctx, server.ID)
+	require.NoError(t, err)
+	require.NotNil(t, batch)
+
+	userCtx := auth.WithUser(context.Background(), &auth.AuthenticatedUser{
+		ID: "u-config-only", Username: "config", Roles: []string{"user"},
+	})
+	svc.SetEnforcer(runtimeBatchAuthorizer{allow: false})
+
+	req := &v1.UpdateServerConfigRequest{
+		ServerId:              server.ID,
+		UpdateBatchWindow:     true,
+		Window:                v1.ConfigApplyWindow_CONFIG_APPLY_WINDOW_NEXT_RESTART,
+		ExpectedBatchId:       batch.ID,
+		ExpectedBatchRevision: batch.Revision,
+	}
+	_, err = svc.UpdateServerConfig(userCtx, connect.NewRequest(req))
+	require.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err), "a config-only grant must not reschedule a runtime batch")
+	open, err := store.OpenUpdateBatch(ctx, server.ID)
+	require.NoError(t, err)
+	require.NotNil(t, open)
+	require.Equal(t, batch.Revision, open.Revision, "the refused reschedule changes nothing")
+
+	svc.SetEnforcer(runtimeBatchAuthorizer{allow: true})
+	_, err = svc.UpdateServerConfig(userCtx, connect.NewRequest(req))
+	require.NoError(t, err, "the runtime-domain grant allows the reschedule")
+}
+
+func TestConfigOnlyBatchDoesNotNeedRuntimePermission(t *testing.T) {
+	ctx := context.Background()
+	svc, store := setupConfigTestService(t)
+	server := &storage.Server{ID: "batch-config-auth", Name: "Config Auth", Status: storage.StatusStopped}
+	require.NoError(t, store.CreateServer(ctx, server))
+	require.NoError(t, store.SaveServerConfig(ctx, store.CreateDefaultServerConfig(server.ID)))
+	_, err := store.StageServerConfigUpdate(ctx, server.ID, map[string]any{"motd": "later"}, storage.UpdateWindowNextRestart, nil, 0)
+	require.NoError(t, err)
+
+	svc.SetEnforcer(runtimeBatchAuthorizer{allow: false})
+	res, err := svc.GetUpdateBatch(context.Background(), connect.NewRequest(&v1.GetUpdateBatchRequest{ServerId: server.ID}))
+	require.NoError(t, err, "a config-only batch keeps the shared batch endpoint's existing permission")
+	require.Len(t, res.Msg.GetItems(), 1)
+	require.Equal(t, "config", res.Msg.GetItems()[0].GetKind())
+
+	_, err = svc.DiscardUpdateBatch(context.Background(), connect.NewRequest(&v1.DiscardUpdateBatchRequest{
+		ServerId:              server.ID,
+		ExpectedBatchId:       res.Msg.GetBatchId(),
+		ExpectedBatchRevision: res.Msg.GetRevision(),
+	}))
+	require.NoError(t, err, "a config-only caller can still discard a config-only batch")
+	open, err := store.OpenUpdateBatch(context.Background(), server.ID)
+	require.NoError(t, err)
+	require.Nil(t, open)
 }

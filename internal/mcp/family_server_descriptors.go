@@ -240,7 +240,7 @@ func buildFamilyServerDescriptors() []FamilyServerToolDescriptor {
 			"Read one server's categorized config. password-typed and secret-named values are redacted.",
 			famIDArg("server_id", "exact server id")),
 		famDesc("ConfigService", "update_server_config", "UpdateServerConfig", "server_config/update[server_id]", ClassReview, true, true,
-			"Apply bounded config updates to one server; prefer stage=true. A staged add joins the batch id, revision and window read at call time, or the reviewed id and revision when supplied. Requires confirm=true.",
+			"Apply bounded config updates to one server. An immediate apply requires a confirmed stop; stage=true is the path while the instance is active and joins the batch id, revision and window read at call time, or the reviewed id and revision when supplied. Requires confirm=true.",
 			famIDArg("server_id", "exact server id"),
 			famMapArg("updates", 16, maxIDLen, 1024, "bounded key/value updates"),
 			famBoolArg("stage", "record the diff without recreating the container"),

@@ -1,0 +1,257 @@
+// SPDX-License-Identifier: MPL-2.0
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+package services
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"connectrpc.com/connect"
+	storage "github.com/athNdev/carbon-panel/internal/db"
+	"github.com/athNdev/carbon-panel/internal/docker"
+	"github.com/athNdev/carbon-panel/pkg/logger"
+	v1 "github.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
+)
+
+func newRuntimeStageService(t *testing.T, server *storage.Server) (*ServerService, *storage.Store) {
+	t.Helper()
+	store := setupTestStore(t)
+	server.NodeID = "local"
+	if server.DataPath == "" {
+		server.DataPath = t.TempDir()
+	}
+	require.NoError(t, store.CreateServer(context.Background(), server))
+	require.NoError(t, store.SaveServerConfig(context.Background(), store.CreateDefaultServerConfig(server.ID)))
+	return &ServerService{store: store, log: logger.New()}, store
+}
+
+func TestStageServerRuntimeUpdateNameOnlyDoesNotTouchLiveServer(t *testing.T) {
+	ctx := context.Background()
+	server := &storage.Server{
+		ID: "runtime-stage-name", Name: "Live Name", Status: storage.StatusRunning,
+		ContainerID: "container-live", MCVersion: "1.21.1", ModLoader: storage.ModLoaderFabric,
+	}
+	svc, store := newRuntimeStageService(t, server)
+
+	res, err := svc.StageServerRuntimeUpdate(ctx, connect.NewRequest(&v1.StageServerRuntimeUpdateRequest{
+		ServerId: server.ID,
+		Patch:    &v1.ServerRuntimePatch{Name: proto.String("Scheduled Name")},
+	}))
+	require.NoError(t, err)
+	require.True(t, res.Msg.GetStaged())
+	require.True(t, res.Msg.GetBatch().GetOpen())
+	require.Equal(t, v1.ConfigApplyWindow_CONFIG_APPLY_WINDOW_NEXT_RESTART, res.Msg.GetBatch().GetWindow())
+	require.Len(t, res.Msg.GetBatch().GetItems(), 1)
+	require.Equal(t, "runtime", res.Msg.GetBatch().GetItems()[0].GetKind())
+
+	live, err := store.GetServer(ctx, server.ID)
+	require.NoError(t, err)
+	require.Equal(t, "Live Name", live.Name, "staging must not write the live display name")
+	require.Equal(t, storage.StatusRunning, live.Status)
+	require.Equal(t, "container-live", live.ContainerID)
+
+	// The returned identity can be used to join the same reviewed batch.
+	res, err = svc.StageServerRuntimeUpdate(ctx, connect.NewRequest(&v1.StageServerRuntimeUpdateRequest{
+		ServerId:              server.ID,
+		Patch:                 &v1.ServerRuntimePatch{Name: proto.String("Scheduled Name")},
+		ExpectedBatchId:       res.Msg.GetBatch().GetBatchId(),
+		ExpectedBatchRevision: res.Msg.GetBatch().GetRevision(),
+	}))
+	require.NoError(t, err)
+	require.Len(t, res.Msg.GetBatch().GetItems(), 1, "an idempotent add does not duplicate the runtime item")
+}
+
+func TestStageServerRuntimeUpdateFullRevertClosesEmptyBatch(t *testing.T) {
+	ctx := context.Background()
+	server := &storage.Server{
+		ID: "runtime-stage-revert", Name: "Revert", Status: storage.StatusStopped,
+		MCVersion: "1.21.1", ModLoader: storage.ModLoaderFabric,
+	}
+	svc, store := newRuntimeStageService(t, server)
+
+	first, err := svc.StageServerRuntimeUpdate(ctx, connect.NewRequest(&v1.StageServerRuntimeUpdateRequest{
+		ServerId: server.ID,
+		Patch:    &v1.ServerRuntimePatch{McVersion: proto.String("1.20.6")},
+	}))
+	require.NoError(t, err)
+	require.True(t, first.Msg.GetStaged())
+	require.True(t, first.Msg.GetBatch().GetOpen())
+
+	reverted, err := svc.StageServerRuntimeUpdate(ctx, connect.NewRequest(&v1.StageServerRuntimeUpdateRequest{
+		ServerId:              server.ID,
+		Patch:                 &v1.ServerRuntimePatch{McVersion: proto.String("1.21.1")},
+		ExpectedBatchId:       first.Msg.GetBatch().GetBatchId(),
+		ExpectedBatchRevision: first.Msg.GetBatch().GetRevision(),
+	}))
+	require.NoError(t, err, "a full revert is a normal no-op, not an internal error")
+	require.False(t, reverted.Msg.GetStaged())
+	require.False(t, reverted.Msg.GetBatch().GetOpen())
+	open, err := store.OpenUpdateBatch(ctx, server.ID)
+	require.NoError(t, err)
+	require.Nil(t, open, "the empty batch closes like the last item discard")
+}
+
+func TestStageServerRuntimeUpdateRefusesTimedWindow(t *testing.T) {
+	ctx := context.Background()
+	server := &storage.Server{ID: "runtime-stage-timed", Name: "Timed", Status: storage.StatusStopped}
+	svc, store := newRuntimeStageService(t, server)
+
+	_, err := svc.StageServerRuntimeUpdate(ctx, connect.NewRequest(&v1.StageServerRuntimeUpdateRequest{
+		ServerId:    server.ID,
+		Patch:       &v1.ServerRuntimePatch{Name: proto.String("Timed")},
+		Window:      v1.ConfigApplyWindow_CONFIG_APPLY_WINDOW_AT_TIME,
+		ApplyAtUnix: 1,
+	}))
+	require.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
+	open, err := store.OpenUpdateBatch(ctx, server.ID)
+	require.NoError(t, err)
+	require.Nil(t, open)
+}
+
+func TestUpdateServerChangedStopOnlyRequiresConfirmedStop(t *testing.T) {
+	ctx := context.Background()
+	server := &storage.Server{
+		ID: "runtime-immediate-running", Name: "Running", Status: storage.StatusRunning,
+		ContainerID: "container-live", MCVersion: "1.21.1", ModLoader: storage.ModLoaderFabric,
+		DockerImage: "java21",
+	}
+	svc, store := newRuntimeStageService(t, server)
+
+	_, err := svc.UpdateServer(ctx, connect.NewRequest(&v1.UpdateServerRequest{
+		Id:          server.ID,
+		DockerImage: "java25",
+	}))
+	require.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
+	live, err := store.GetServer(ctx, server.ID)
+	require.NoError(t, err)
+	require.Equal(t, "java21", live.DockerImage, "the refusal happens before any writable action")
+}
+
+func TestStageServerRuntimeUpdateRequiresExplicitLoaderPinClear(t *testing.T) {
+	ctx := context.Background()
+	server := &storage.Server{
+		ID: "runtime-stage-pin", Name: "Pin", Status: storage.StatusStopped,
+		MCVersion: "1.21.1", ModLoader: storage.ModLoaderFabric, LoaderVersion: "0.16.10",
+	}
+	svc, _ := newRuntimeStageService(t, server)
+
+	_, err := svc.StageServerRuntimeUpdate(ctx, connect.NewRequest(&v1.StageServerRuntimeUpdateRequest{
+		ServerId: server.ID,
+		Patch:    &v1.ServerRuntimePatch{ModLoader: proto.String("PAPER")},
+	}))
+	require.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
+	require.Contains(t, err.Error(), "explicit loader_version clear")
+
+	res, err := svc.StageServerRuntimeUpdate(ctx, connect.NewRequest(&v1.StageServerRuntimeUpdateRequest{
+		ServerId: server.ID,
+		Patch: &v1.ServerRuntimePatch{
+			ModLoader:     proto.String("PAPER"),
+			LoaderVersion: proto.String(""),
+		},
+	}))
+	require.NoError(t, err)
+	require.Len(t, res.Msg.GetBatch().GetItems(), 1)
+}
+
+func TestRuntimeStageErrorCodeUsesTypedSentinels(t *testing.T) {
+	cases := []struct {
+		name string
+		err  error
+		want connect.Code
+	}{
+		{"invalid patch", fmt.Errorf("%w: server name is required", storage.ErrInvalidRuntimePatch), connect.CodeInvalidArgument},
+		{"runtime window", storage.ErrRuntimeWindowUnsupported, connect.CodeFailedPrecondition},
+		{"batch conflict", fmt.Errorf("%w: stale revision", storage.ErrUpdateBatchConflict), connect.CodeFailedPrecondition},
+		{"server missing", storage.ErrServerNotFound, connect.CodeNotFound},
+		{"unexpected storage", errors.New("disk I/O error"), connect.CodeInternal},
+		{"corrupt payload", fmt.Errorf("staged runtime payload is corrupt: %w", errors.New("bad json")), connect.CodeInternal},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, runtimeStageErrorCode(tc.err))
+		})
+	}
+}
+
+func newRuntimeAdmissionService(t *testing.T, containerStatus string) (*ServerService, *storage.Store) {
+	t.Helper()
+	store := setupTestStore(t)
+	t.Cleanup(func() { _ = store.Close() })
+	log := logger.New()
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/containers/live/json") {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprintf(w, `{"Id":"live","State":{"Status":%q,"Running":%t,"Paused":false}}`,
+				containerStatus, containerStatus == "running")
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(api.Close)
+	client, err := docker.NewClient("tcp://"+strings.TrimPrefix(api.URL, "http://"), log)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = client.Close() })
+	return &ServerService{store: store, docker: client, log: log}, store
+}
+
+func TestUpdateServerStaleStoppedRefusesRecreateFields(t *testing.T) {
+	ctx := context.Background()
+	svc, store := newRuntimeAdmissionService(t, "running")
+	server := &storage.Server{
+		ID: "runtime-stale-stopped", Name: "Stale Stopped", NodeID: "local",
+		Status: storage.StatusStopped, ContainerID: "live",
+		Port: 25565, MaxPlayers: 20, Memory: 1024,
+		MCVersion: "1.21.1", ModLoader: storage.ModLoaderFabric, DockerImage: "java21",
+	}
+	require.NoError(t, store.CreateServer(ctx, server))
+	require.NoError(t, store.SaveServerConfig(ctx, store.CreateDefaultServerConfig(server.ID)))
+
+	_, err := svc.UpdateServer(ctx, connect.NewRequest(&v1.UpdateServerRequest{
+		Id: server.ID, Port: proto.Int32(25566),
+	}))
+	require.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err), "a cached stopped row must not apply a port change while the container runs")
+
+	_, err = svc.UpdateServer(ctx, connect.NewRequest(&v1.UpdateServerRequest{
+		Id: server.ID, MaxPlayers: 30,
+	}))
+	require.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err), "a cached stopped row must not apply max_players while the container runs")
+
+	live, err := store.GetServer(ctx, server.ID)
+	require.NoError(t, err)
+	require.Equal(t, 25565, live.Port)
+	require.Equal(t, 20, live.MaxPlayers)
+}
+
+func TestUpdateServerUnchangedMetadataSucceedsDespiteStaleStopped(t *testing.T) {
+	ctx := context.Background()
+	svc, store := newRuntimeAdmissionService(t, "running")
+	server := &storage.Server{
+		ID: "runtime-stale-metadata", Name: "Before", NodeID: "local",
+		Status: storage.StatusStopped, ContainerID: "live",
+		Port: 25565, MaxPlayers: 20, Memory: 1024,
+		MCVersion: "1.21.1", ModLoader: storage.ModLoaderFabric, DockerImage: "java21",
+	}
+	require.NoError(t, store.CreateServer(ctx, server))
+	require.NoError(t, store.SaveServerConfig(ctx, store.CreateDefaultServerConfig(server.ID)))
+
+	_, err := svc.UpdateServer(ctx, connect.NewRequest(&v1.UpdateServerRequest{
+		Id: server.ID, Name: "After", Description: "updated",
+	}))
+	require.NoError(t, err, "name and description stay immediate and do not need a stopped confirmation")
+
+	live, err := store.GetServer(ctx, server.ID)
+	require.NoError(t, err)
+	require.Equal(t, "After", live.Name)
+	require.Equal(t, "updated", live.Description)
+	require.Equal(t, "live", live.ContainerID)
+}

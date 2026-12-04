@@ -35,6 +35,12 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		items?: ReviewItem[];
 		/** A legacy cron batch keeps its window; only review and removal apply. */
 		legacy?: boolean;
+		/**
+		 * A new batch that contains a stop-only runtime field (Minecraft version,
+		 * mod loader, loader pin, Docker image) starts at Next restart. The other
+		 * windows stay available for configuration-only batches.
+		 */
+		nextRestartOnly?: boolean;
 		/** Identity of the reviewed batch; a replacement re-seeds the window. */
 		batchId?: string;
 		/** Initial choice when editing an open batch. */
@@ -53,6 +59,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		itemCount = 0,
 		items = [],
 		legacy = false,
+		nextRestartOnly = false,
 		batchId = '',
 		initial,
 		restoreFocusTo = null,
@@ -98,7 +105,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 	function seedWindow() {
 		const next = initial;
-		choice = next?.choice ?? 'next_restart';
+		choice = nextRestartOnly ? 'next_restart' : (next?.choice ?? 'next_restart');
 		applyAtLocal = next?.choice === 'at_time' ? localDateTimeValue(next.applyAtUnix) : '';
 		idleMinutes =
 			next?.choice === 'idle' && next.idleMinutes > 0 ? next.idleMinutes : DEFAULT_IDLE_MINUTES;
@@ -124,11 +131,19 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		wasOpen = open;
 	});
 
+	// A runtime batch can only start on Next restart. If the section's pending
+	// schedule grows a runtime field while this editor is open, snap the chosen
+	// window back instead of submitting an incompatible one.
+	$effect(() => {
+		if (nextRestartOnly && choice !== 'next_restart') choice = 'next_restart';
+	});
+
 	let applyAtUnix = $derived(unixFromLocalInput(applyAtLocal));
 	let draft = $derived<ScheduleWindowDraft>({
-		choice,
-		applyAtUnix: choice === 'at_time' ? applyAtUnix : 0,
-		idleMinutes: choice === 'idle' ? Math.max(1, Math.floor(idleMinutes || 1)) : 0
+		choice: nextRestartOnly ? 'next_restart' : choice,
+		applyAtUnix: !nextRestartOnly && choice === 'at_time' ? applyAtUnix : 0,
+		idleMinutes:
+			!nextRestartOnly && choice === 'idle' ? Math.max(1, Math.floor(idleMinutes || 1)) : 0
 	});
 	let summary = $derived(scheduleWindowLabel(draft));
 
@@ -269,8 +284,12 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		const changes = count === 1 ? 'staged change' : `${count} staged changes`;
 		if (isEdit && legacy)
 			return `Review the ${changes} or delete them. This batch uses a legacy cron trigger, so its window cannot be changed here.`;
+		if (isEdit && nextRestartOnly)
+			return `Review the ${changes} or remove any you no longer want. This batch contains server changes that apply only with the next restart, so its window stays there.`;
 		if (isEdit)
 			return `Review the ${changes}, remove any you no longer want, or change when they apply.`;
+		if (nextRestartOnly)
+			return 'These server changes wait for the next restart. Nothing is written to the live server yet.';
 		return 'Choose when the unsaved configuration changes apply. Nothing is written to the live server yet.';
 	});
 </script>
@@ -460,23 +479,31 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 								<span>The batch waits for the next start or restart.</span>
 							</span>
 						</label>
-						<label class:selected={choice === 'idle'}>
-							<input type="radio" name={`${prefix}-window`} value="idle" bind:group={choice} />
-							<span class="choice-icon" aria-hidden="true"><Moon size={16} /></span>
-							<span class="choice-copy">
-								<strong>When empty</strong>
-								<span>Wait until nobody has been online for a while.</span>
-							</span>
-						</label>
-						<label class:selected={choice === 'at_time'}>
-							<input type="radio" name={`${prefix}-window`} value="at_time" bind:group={choice} />
-							<span class="choice-icon" aria-hidden="true"><CalendarClock size={16} /></span>
-							<span class="choice-copy">
-								<strong>Pick a time</strong>
-								<span>Publish once at a local date and time.</span>
-							</span>
-						</label>
+						{#if !nextRestartOnly}
+							<label class:selected={choice === 'idle'}>
+								<input type="radio" name={`${prefix}-window`} value="idle" bind:group={choice} />
+								<span class="choice-icon" aria-hidden="true"><Moon size={16} /></span>
+								<span class="choice-copy">
+									<strong>When empty</strong>
+									<span>Wait until nobody has been online for a while.</span>
+								</span>
+							</label>
+							<label class:selected={choice === 'at_time'}>
+								<input type="radio" name={`${prefix}-window`} value="at_time" bind:group={choice} />
+								<span class="choice-icon" aria-hidden="true"><CalendarClock size={16} /></span>
+								<span class="choice-copy">
+									<strong>Pick a time</strong>
+									<span>Publish once at a local date and time.</span>
+								</span>
+							</label>
+						{/if}
 					</div>
+					{#if nextRestartOnly}
+						<p class="field-help" role="note" data-testid="runtime-window-note">
+							Scheduled server changes are applied by the restart that commits this batch. Timed and
+							idle windows stay available for configuration-only batches.
+						</p>
+					{/if}
 				</fieldset>
 
 				{#if choice === 'at_time'}

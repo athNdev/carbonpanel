@@ -4,7 +4,7 @@ title: Staged server updates
 description: Staging a config, mod, datapack, file, modpack, or module edit records the open batch and does not restart the server or write the live tree.
 status: stable
 owners: [oss-runtime]
-code_refs: [internal/db/staged_config.go, internal/db/staged_content.go, internal/rpc/services/stage_content.go, internal/rpc/services/update_batch.go, internal/staging, internal/staging/publish.go, internal/staging/recovery.go, internal/staging/discard.go, internal/operation, internal/docker/cleanup.go, internal/scheduler/scheduler.go, internal/scheduler/staged_config.go, web/carbon-panel/src/lib/stores/scheduled-batch.ts, web/carbon-panel/src/lib/components/ScheduleChangesDialog.svelte, web/carbon-panel/src/lib/components/server-ui/ScheduledChanges.svelte, web/carbon-panel/src/lib/components/carbon/CarbonFloatingActionBar.svelte, web/carbon-panel/src/routes/servers]
+code_refs: [internal/db/staged_config.go, internal/db/staged_content.go, internal/db/staged_runtime.go, internal/rpc/services/stage_content.go, internal/rpc/services/update_batch.go, internal/rpc/services/server.go, internal/staging, internal/staging/publish.go, internal/staging/recovery.go, internal/staging/discard.go, internal/operation, internal/docker/cleanup.go, internal/scheduler/scheduler.go, internal/scheduler/staged_config.go, web/carbon-panel/src/lib/stores/scheduled-batch.ts, web/carbon-panel/src/lib/components/ScheduleChangesDialog.svelte, web/carbon-panel/src/lib/components/server-ui/ScheduledChanges.svelte, web/carbon-panel/src/lib/components/carbon/CarbonFloatingActionBar.svelte, web/carbon-panel/src/routes/servers]
 sources:
   - title: Staged update research
     resource: ../../docs/research/staged-update-application.md
@@ -21,10 +21,10 @@ review_after: 2027-01-28
 Discard holds the per-server operation lease and replaces its batch rows before
 it deletes any staged byte: content and config rows become discarded and the
 batch closes in one transaction, then the staged directories are removed. A
-crash can therefore leave only unreferenced bytes, never a staged delete row that
-a later apply would publish. The journal kind `discard-update-batch` records the
-batch or item target, generic container observation keeps its lock, and startup
-reconciliation finishes that target before releasing the lease.
+crash can therefore leave only unreferenced bytes, never a publishable staged
+delete row. The `discard-update-batch` journal records the batch or item target;
+generic container observation keeps its lock and startup reconciliation
+finishes that target before releasing the lease. An unconsumed applied engine row refuses discard until a successful recreate; name-only applied rows stay discardable.
 
 # Publisher outcome
 

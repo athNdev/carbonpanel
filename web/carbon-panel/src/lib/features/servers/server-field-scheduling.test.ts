@@ -1,0 +1,233 @@
+// SPDX-License-Identifier: MPL-2.0
+// OSS-510/OSS-511 integration: the default Overview schedule adapter maps the
+// typed changed-field intent onto StageServerRuntimeUpdate. It uses explicit
+// field presence, a Next restart window, the reviewed batch identity and
+// retained-draft errors. It never calls the immediate UpdateServer path.
+
+import test, { afterEach } from 'node:test';
+import assert from 'node:assert/strict';
+import type { ServerScheduleIntent } from './server-edit-intent';
+// @ts-expect-error -- Bun supplies this test-only module; the app tsconfig omits Bun types.
+import { mock } from 'bun:test';
+import '../../../../test/dom-setup.mjs';
+
+mock.module('$app/navigation', () => ({
+	goto: () => Promise.resolve(),
+	invalidateAll: () => Promise.resolve(),
+	onNavigate: () => {},
+	beforeNavigate: () => {},
+	afterNavigate: () => {},
+	pushState: () => {},
+	replaceState: () => {},
+	preloadData: () => Promise.resolve()
+}));
+mock.module('$app/paths', () => ({
+	resolve: (path: string) => path,
+	asset: (path: string) => path
+}));
+mock.module('$app/env', () => ({ browser: true }));
+mock.module('$app/state', () => ({
+	page: { url: new URL('http://localhost/servers/srv-1'), params: { id: 'srv-1' }, data: {} }
+}));
+mock.module('svelte-sonner', () => ({
+	toast: { error: () => {}, success: () => {}, info: () => {} }
+}));
+
+const { Code, ConnectError } = await import('@connectrpc/connect');
+const { rpcClient } = await import('$lib/api/rpc-client');
+const { ConfigApplyWindow } = await import('$lib/proto/carbonpanel/v1/config_pb');
+const { serverFieldScheduling, resetServerFieldSchedulingAdapter } =
+	await import('./server-field-scheduling');
+const { nextRestartWindow } = await import('./schedule-window');
+
+const originalServerClient = rpcClient.server;
+
+afterEach(() => {
+	(rpcClient as unknown as { server: typeof originalServerClient }).server = originalServerClient;
+	resetServerFieldSchedulingAdapter();
+});
+
+interface StagedRuntimePatch {
+	name?: string;
+	mcVersion?: string;
+	modLoader?: string;
+	loaderVersion?: string;
+	dockerImage?: string;
+}
+
+interface StageRequest {
+	serverId?: string;
+	window?: number;
+	applyAtUnix?: bigint;
+	idleMinutes?: number;
+	expectedBatchId?: string;
+	expectedBatchRevision?: bigint;
+	patch: StagedRuntimePatch;
+}
+
+interface StageCall {
+	request: StageRequest;
+	options: unknown;
+	immediateCalls: number;
+}
+
+function installServerStub(
+	response: Record<string, unknown> = {
+		staged: true,
+		batch: { batchId: 'batch-1', revision: 3n }
+	},
+	failure?: unknown
+): StageCall {
+	const calls: StageCall = { request: { patch: {} }, options: undefined, immediateCalls: 0 };
+	(rpcClient as unknown as { server: Record<string, unknown> }).server = {
+		stageServerRuntimeUpdate: async (request: unknown, options: unknown) => {
+			calls.request = request as StageRequest;
+			calls.options = options;
+			if (failure) throw failure;
+			return response;
+		},
+		updateServer: async () => {
+			calls.immediateCalls += 1;
+			return {};
+		}
+	};
+	return calls;
+}
+
+function intent(
+	changes: Array<{ field: string; value: string; original?: string }>,
+	includesName = false,
+	includesRuntime = false
+): ServerScheduleIntent {
+	return {
+		serverId: 'srv-1',
+		changes: changes.map((change) => ({
+			field: change.field as ServerScheduleIntent['changes'][number]['field'],
+			label: change.field,
+			value: change.value,
+			original: change.original ?? ''
+		})),
+		includesName,
+		includesRuntime
+	};
+}
+
+const nextRestart = (expectedBatchId: string, expectedRevision: number) => ({
+	window: nextRestartWindow(),
+	expectedBatchId,
+	expectedRevision,
+	silent: true
+});
+
+test('maps changed fields onto the typed runtime patch with explicit presence', async () => {
+	const calls = installServerStub();
+	const result = await serverFieldScheduling().stage(
+		intent(
+			[
+				{ field: 'name', value: 'renamed', original: 'alpha' },
+				{ field: 'mcVersion', value: '1.20.6', original: '1.21.1' },
+				{ field: 'dockerImage', value: 'image:two', original: 'image:one' }
+			],
+			true,
+			true
+		),
+		nextRestart('batch-7', 5)
+	);
+
+	assert.equal(serverFieldScheduling().available, true);
+	assert.equal(calls.immediateCalls, 0, 'the immediate endpoint is never called');
+	const request = calls.request;
+	assert.equal(request.serverId, 'srv-1');
+	assert.equal(request.window, ConfigApplyWindow.NEXT_RESTART);
+	assert.equal(request.applyAtUnix, 0n);
+	assert.equal(request.idleMinutes, 0);
+	assert.equal(request.expectedBatchId, 'batch-7');
+	assert.equal(request.expectedBatchRevision, 5n);
+	assert.equal(request.patch.name, 'renamed');
+	assert.equal(request.patch.mcVersion, '1.20.6');
+	assert.equal(request.patch.dockerImage, 'image:two');
+	assert.equal(request.patch.modLoader, undefined, 'absent fields stay absent');
+	assert.equal(request.patch.loaderVersion, undefined, 'a pin is not sent unless changed');
+	assert.deepEqual(result, { batchId: 'batch-1', revision: 3 });
+});
+
+test('a deliberate loader pin clear is sent as a present empty value', async () => {
+	const calls = installServerStub();
+	await serverFieldScheduling().stage(
+		intent([{ field: 'loaderVersion', value: '', original: '0.16.5' }], false, true),
+		nextRestart('', 0)
+	);
+	assert.equal(
+		calls.request.patch.loaderVersion,
+		'',
+		'presence distinguishes a pin clear from an absent field'
+	);
+	assert.equal(calls.request.expectedBatchId, '', 'no reviewed batch is an explicit empty id');
+	assert.equal(calls.request.expectedBatchRevision, 0n);
+});
+
+test('a timed or idle runtime window is refused before any RPC', async () => {
+	for (const choice of ['at_time', 'idle'] as const) {
+		const calls = installServerStub();
+		await assert.rejects(
+			() =>
+				serverFieldScheduling().stage(
+					intent([{ field: 'mcVersion', value: '1.20.6' }], false, true),
+					{
+						window: { choice, applyAtUnix: 1_700_000_000, idleMinutes: 9 },
+						expectedBatchId: '',
+						expectedRevision: 0
+					}
+				),
+			/next restart/i
+		);
+		assert.equal(calls.request.serverId, undefined, 'nothing reaches the RPC');
+		assert.equal(calls.immediateCalls, 0);
+	}
+});
+
+test('an unsupported or invalid argument maps to a retained-draft message', async () => {
+	installServerStub(
+		{},
+		new ConnectError('timed runtime changes are not supported', Code.InvalidArgument)
+	);
+	await assert.rejects(
+		() =>
+			serverFieldScheduling().stage(
+				intent([{ field: 'mcVersion', value: '1.20.6' }], false, true),
+				nextRestart('', 0)
+			),
+		(error: Error) => /next restart/i.test(error.message) && /draft was kept/i.test(error.message)
+	);
+});
+
+test('a stale reviewed batch maps to a reload-and-review message', async () => {
+	installServerStub(
+		{},
+		new ConnectError('update batch revision is stale', Code.FailedPrecondition)
+	);
+	await assert.rejects(
+		() =>
+			serverFieldScheduling().stage(
+				intent([{ field: 'name', value: 'renamed' }], true, false),
+				nextRestart('batch-1', 2)
+			),
+		(error: Error) =>
+			/changed since you reviewed it/i.test(error.message) && /review it again/i.test(error.message)
+	);
+});
+
+test('an incompatible existing window maps to a window-specific refusal', async () => {
+	installServerStub(
+		{},
+		new ConnectError('runtime changes join only a next restart batch', Code.FailedPrecondition)
+	);
+	await assert.rejects(
+		() =>
+			serverFieldScheduling().stage(
+				intent([{ field: 'mcVersion', value: '1.20.6' }], false, true),
+				nextRestart('batch-2', 4)
+			),
+		(error: Error) => /next restart/i.test(error.message) && /draft was kept/i.test(error.message)
+	);
+});

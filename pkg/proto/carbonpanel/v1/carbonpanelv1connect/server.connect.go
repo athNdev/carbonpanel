@@ -68,6 +68,9 @@ const (
 	// ServerServiceUpdateServerProcedure is the fully-qualified name of the ServerService's
 	// UpdateServer RPC.
 	ServerServiceUpdateServerProcedure = "/carbonpanel.v1.ServerService/UpdateServer"
+	// ServerServiceStageServerRuntimeUpdateProcedure is the fully-qualified name of the ServerService's
+	// StageServerRuntimeUpdate RPC.
+	ServerServiceStageServerRuntimeUpdateProcedure = "/carbonpanel.v1.ServerService/StageServerRuntimeUpdate"
 	// ServerServiceDeleteServerProcedure is the fully-qualified name of the ServerService's
 	// DeleteServer RPC.
 	ServerServiceDeleteServerProcedure = "/carbonpanel.v1.ServerService/DeleteServer"
@@ -123,6 +126,8 @@ type ServerServiceClient interface {
 	PreviewServerArchive(context.Context, *connect.Request[v1.PreviewServerArchiveRequest]) (*connect.Response[v1.PreviewServerArchiveResponse], error)
 	// Modify server settings
 	UpdateServer(context.Context, *connect.Request[v1.UpdateServerRequest]) (*connect.Response[v1.UpdateServerResponse], error)
+	// Stage a typed runtime patch on the server's one open update batch.
+	StageServerRuntimeUpdate(context.Context, *connect.Request[v1.StageServerRuntimeUpdateRequest]) (*connect.Response[v1.StageServerRuntimeUpdateResponse], error)
 	// Remove server and data
 	DeleteServer(context.Context, *connect.Request[v1.DeleteServerRequest]) (*connect.Response[v1.DeleteServerResponse], error)
 	// Start server container
@@ -212,6 +217,12 @@ func NewServerServiceClient(httpClient connect.HTTPClient, baseURL string, opts 
 			connect.WithSchema(serverServiceMethods.ByName("UpdateServer")),
 			connect.WithClientOptions(opts...),
 		),
+		stageServerRuntimeUpdate: connect.NewClient[v1.StageServerRuntimeUpdateRequest, v1.StageServerRuntimeUpdateResponse](
+			httpClient,
+			baseURL+ServerServiceStageServerRuntimeUpdateProcedure,
+			connect.WithSchema(serverServiceMethods.ByName("StageServerRuntimeUpdate")),
+			connect.WithClientOptions(opts...),
+		),
 		deleteServer: connect.NewClient[v1.DeleteServerRequest, v1.DeleteServerResponse](
 			httpClient,
 			baseURL+ServerServiceDeleteServerProcedure,
@@ -283,26 +294,27 @@ func NewServerServiceClient(httpClient connect.HTTPClient, baseURL string, opts 
 
 // serverServiceClient implements ServerServiceClient.
 type serverServiceClient struct {
-	listServers          *connect.Client[v1.ListServersRequest, v1.ListServersResponse]
-	getServer            *connect.Client[v1.GetServerRequest, v1.GetServerResponse]
-	getServerLogs        *connect.Client[v1.GetServerLogsRequest, v1.GetServerLogsResponse]
-	clearServerLogs      *connect.Client[v1.ClearServerLogsRequest, v1.ClearServerLogsResponse]
-	getNextAvailablePort *connect.Client[v1.GetNextAvailablePortRequest, v1.GetNextAvailablePortResponse]
-	createServer         *connect.Client[v1.CreateServerRequest, v1.CreateServerResponse]
-	exportServerArchive  *connect.Client[v1.ExportServerArchiveRequest, v1.ExportServerArchiveResponse]
-	previewServerArchive *connect.Client[v1.PreviewServerArchiveRequest, v1.PreviewServerArchiveResponse]
-	updateServer         *connect.Client[v1.UpdateServerRequest, v1.UpdateServerResponse]
-	deleteServer         *connect.Client[v1.DeleteServerRequest, v1.DeleteServerResponse]
-	startServer          *connect.Client[v1.StartServerRequest, v1.StartServerResponse]
-	stopServer           *connect.Client[v1.StopServerRequest, v1.StopServerResponse]
-	pauseServer          *connect.Client[v1.PauseServerRequest, v1.PauseServerResponse]
-	deepSleepServer      *connect.Client[v1.DeepSleepServerRequest, v1.DeepSleepServerResponse]
-	restartServer        *connect.Client[v1.RestartServerRequest, v1.RestartServerResponse]
-	recreateServer       *connect.Client[v1.RecreateServerRequest, v1.RecreateServerResponse]
-	sendCommand          *connect.Client[v1.SendCommandRequest, v1.SendCommandResponse]
-	uploadToMCLogs       *connect.Client[v1.UploadToMCLogsRequest, v1.UploadToMCLogsResponse]
-	migrateServer        *connect.Client[v1.MigrateServerRequest, v1.MigrateServerResponse]
-	listServerPlayers    *connect.Client[v1.ListServerPlayersRequest, v1.ListServerPlayersResponse]
+	listServers              *connect.Client[v1.ListServersRequest, v1.ListServersResponse]
+	getServer                *connect.Client[v1.GetServerRequest, v1.GetServerResponse]
+	getServerLogs            *connect.Client[v1.GetServerLogsRequest, v1.GetServerLogsResponse]
+	clearServerLogs          *connect.Client[v1.ClearServerLogsRequest, v1.ClearServerLogsResponse]
+	getNextAvailablePort     *connect.Client[v1.GetNextAvailablePortRequest, v1.GetNextAvailablePortResponse]
+	createServer             *connect.Client[v1.CreateServerRequest, v1.CreateServerResponse]
+	exportServerArchive      *connect.Client[v1.ExportServerArchiveRequest, v1.ExportServerArchiveResponse]
+	previewServerArchive     *connect.Client[v1.PreviewServerArchiveRequest, v1.PreviewServerArchiveResponse]
+	updateServer             *connect.Client[v1.UpdateServerRequest, v1.UpdateServerResponse]
+	stageServerRuntimeUpdate *connect.Client[v1.StageServerRuntimeUpdateRequest, v1.StageServerRuntimeUpdateResponse]
+	deleteServer             *connect.Client[v1.DeleteServerRequest, v1.DeleteServerResponse]
+	startServer              *connect.Client[v1.StartServerRequest, v1.StartServerResponse]
+	stopServer               *connect.Client[v1.StopServerRequest, v1.StopServerResponse]
+	pauseServer              *connect.Client[v1.PauseServerRequest, v1.PauseServerResponse]
+	deepSleepServer          *connect.Client[v1.DeepSleepServerRequest, v1.DeepSleepServerResponse]
+	restartServer            *connect.Client[v1.RestartServerRequest, v1.RestartServerResponse]
+	recreateServer           *connect.Client[v1.RecreateServerRequest, v1.RecreateServerResponse]
+	sendCommand              *connect.Client[v1.SendCommandRequest, v1.SendCommandResponse]
+	uploadToMCLogs           *connect.Client[v1.UploadToMCLogsRequest, v1.UploadToMCLogsResponse]
+	migrateServer            *connect.Client[v1.MigrateServerRequest, v1.MigrateServerResponse]
+	listServerPlayers        *connect.Client[v1.ListServerPlayersRequest, v1.ListServerPlayersResponse]
 }
 
 // ListServers calls carbonpanel.v1.ServerService.ListServers.
@@ -348,6 +360,11 @@ func (c *serverServiceClient) PreviewServerArchive(ctx context.Context, req *con
 // UpdateServer calls carbonpanel.v1.ServerService.UpdateServer.
 func (c *serverServiceClient) UpdateServer(ctx context.Context, req *connect.Request[v1.UpdateServerRequest]) (*connect.Response[v1.UpdateServerResponse], error) {
 	return c.updateServer.CallUnary(ctx, req)
+}
+
+// StageServerRuntimeUpdate calls carbonpanel.v1.ServerService.StageServerRuntimeUpdate.
+func (c *serverServiceClient) StageServerRuntimeUpdate(ctx context.Context, req *connect.Request[v1.StageServerRuntimeUpdateRequest]) (*connect.Response[v1.StageServerRuntimeUpdateResponse], error) {
+	return c.stageServerRuntimeUpdate.CallUnary(ctx, req)
 }
 
 // DeleteServer calls carbonpanel.v1.ServerService.DeleteServer.
@@ -425,6 +442,8 @@ type ServerServiceHandler interface {
 	PreviewServerArchive(context.Context, *connect.Request[v1.PreviewServerArchiveRequest]) (*connect.Response[v1.PreviewServerArchiveResponse], error)
 	// Modify server settings
 	UpdateServer(context.Context, *connect.Request[v1.UpdateServerRequest]) (*connect.Response[v1.UpdateServerResponse], error)
+	// Stage a typed runtime patch on the server's one open update batch.
+	StageServerRuntimeUpdate(context.Context, *connect.Request[v1.StageServerRuntimeUpdateRequest]) (*connect.Response[v1.StageServerRuntimeUpdateResponse], error)
 	// Remove server and data
 	DeleteServer(context.Context, *connect.Request[v1.DeleteServerRequest]) (*connect.Response[v1.DeleteServerResponse], error)
 	// Start server container
@@ -508,6 +527,12 @@ func NewServerServiceHandler(svc ServerServiceHandler, opts ...connect.HandlerOp
 		ServerServiceUpdateServerProcedure,
 		svc.UpdateServer,
 		connect.WithSchema(serverServiceMethods.ByName("UpdateServer")),
+		connect.WithHandlerOptions(opts...),
+	)
+	serverServiceStageServerRuntimeUpdateHandler := connect.NewUnaryHandler(
+		ServerServiceStageServerRuntimeUpdateProcedure,
+		svc.StageServerRuntimeUpdate,
+		connect.WithSchema(serverServiceMethods.ByName("StageServerRuntimeUpdate")),
 		connect.WithHandlerOptions(opts...),
 	)
 	serverServiceDeleteServerHandler := connect.NewUnaryHandler(
@@ -596,6 +621,8 @@ func NewServerServiceHandler(svc ServerServiceHandler, opts ...connect.HandlerOp
 			serverServicePreviewServerArchiveHandler.ServeHTTP(w, r)
 		case ServerServiceUpdateServerProcedure:
 			serverServiceUpdateServerHandler.ServeHTTP(w, r)
+		case ServerServiceStageServerRuntimeUpdateProcedure:
+			serverServiceStageServerRuntimeUpdateHandler.ServeHTTP(w, r)
 		case ServerServiceDeleteServerProcedure:
 			serverServiceDeleteServerHandler.ServeHTTP(w, r)
 		case ServerServiceStartServerProcedure:
@@ -661,6 +688,10 @@ func (UnimplementedServerServiceHandler) PreviewServerArchive(context.Context, *
 
 func (UnimplementedServerServiceHandler) UpdateServer(context.Context, *connect.Request[v1.UpdateServerRequest]) (*connect.Response[v1.UpdateServerResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("carbonpanel.v1.ServerService.UpdateServer is not implemented"))
+}
+
+func (UnimplementedServerServiceHandler) StageServerRuntimeUpdate(context.Context, *connect.Request[v1.StageServerRuntimeUpdateRequest]) (*connect.Response[v1.StageServerRuntimeUpdateResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("carbonpanel.v1.ServerService.StageServerRuntimeUpdate is not implemented"))
 }
 
 func (UnimplementedServerServiceHandler) DeleteServer(context.Context, *connect.Request[v1.DeleteServerRequest]) (*connect.Response[v1.DeleteServerResponse], error) {

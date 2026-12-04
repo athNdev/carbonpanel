@@ -1,0 +1,741 @@
+// SPDX-License-Identifier: MPL-2.0
+// OSS-511: Overview changed-field intent against the real components and a
+// typed schedule fixture. Active servers must never apply a stop-only runtime
+// edit immediately; mixed drafts save only their safe keys; the footer and the
+// shared bar expose the one schedule action and the dialog's existing config
+// windows stay available unless a runtime field joins the batch.
+import test, { afterEach } from 'node:test';
+import assert from 'node:assert/strict';
+// @ts-expect-error -- Bun supplies this test-only module; the app tsconfig omits Bun types.
+import { mock } from 'bun:test';
+import type { ServerFieldStageOptions } from '$lib/features/servers/server-field-scheduling';
+import '../../../test/dom-setup.mjs';
+
+mock.module('$app/navigation', () => ({
+	goto: () => Promise.resolve(),
+	invalidateAll: () => Promise.resolve(),
+	onNavigate: () => {},
+	beforeNavigate: () => {},
+	afterNavigate: () => {},
+	pushState: () => {},
+	replaceState: () => {},
+	preloadData: () => Promise.resolve()
+}));
+mock.module('$app/paths', () => ({
+	resolve: (path: string) => path,
+	asset: (path: string) => path
+}));
+mock.module('$app/env', () => ({ browser: true }));
+mock.module('$app/state', () => ({
+	page: { url: new URL('http://localhost/servers/srv-1'), params: { id: 'srv-1' }, data: {} }
+}));
+
+const toasts: string[] = [];
+mock.module('svelte-sonner', () => ({
+	toast: {
+		error: (message: unknown) => toasts.push(`error:${String(message)}`),
+		success: (message: unknown) => toasts.push(`success:${String(message)}`),
+		info: (message: unknown) => toasts.push(`info:${String(message)}`)
+	}
+}));
+
+const { mount, unmount } = await import('svelte');
+const { create } = await import('@bufbuild/protobuf');
+const { rpcClient } = await import('$lib/api/rpc-client');
+const { ServerSchema, ServerStatus, ModLoader } =
+	await import('$lib/proto/carbonpanel/v1/common_pb');
+const { NodeSchema, NodeStatus } = await import('$lib/proto/carbonpanel/v1/node_pb');
+const { ConfigApplyWindow } = await import('$lib/proto/carbonpanel/v1/config_pb');
+const { default: ServerSettings } = await import('./server-settings.svelte');
+const { default: CarbonFloatingActionBar } =
+	await import('./carbon/CarbonFloatingActionBar.svelte');
+const { resetScheduledBatch } = await import('$lib/stores/scheduled-batch');
+const { resetServerFieldSchedulingAdapter, setServerFieldSchedulingAdapter } =
+	await import('$lib/features/servers/server-field-scheduling');
+const { dirtySections } = await import('$lib/stores/dirty-sections.svelte');
+
+const originalServerClient = rpcClient.server;
+const originalNodeClient = rpcClient.node;
+const originalMinecraftClient = rpcClient.minecraft;
+const originalConfigClient = rpcClient.config;
+afterEach(() => {
+	(rpcClient as unknown as { server: typeof originalServerClient }).server = originalServerClient;
+	(rpcClient as unknown as { node: typeof originalNodeClient }).node = originalNodeClient;
+	(rpcClient as unknown as { minecraft: typeof originalMinecraftClient }).minecraft =
+		originalMinecraftClient;
+	(rpcClient as unknown as { config: typeof originalConfigClient }).config = originalConfigClient;
+	resetServerFieldSchedulingAdapter();
+	resetScheduledBatch();
+	toasts.length = 0;
+});
+
+const flush = async (ms = 80) => {
+	await new Promise((resolve) => setTimeout(resolve, ms));
+};
+
+const server = create(ServerSchema, {
+	id: 'srv-1',
+	name: 'alpha',
+	description: 'original description',
+	port: 25565,
+	maxPlayers: 20,
+	memory: 4096,
+	mcVersion: '1.21.1',
+	loaderVersion: '0.16.5',
+	dockerImage: 'image:one',
+	status: ServerStatus.RUNNING
+});
+
+const node = create(NodeSchema, {
+	id: 'node-1',
+	name: 'local',
+	status: NodeStatus.ONLINE,
+	enabled: true,
+	isLocal: true,
+	availableMemoryMb: BigInt(4096),
+	maxMemoryMb: BigInt(8192),
+	allocatedMemoryMb: BigInt(2048)
+});
+
+function button(target: ParentNode, label: string): HTMLButtonElement | undefined {
+	return Array.from(target.querySelectorAll('button')).find(
+		(candidate) => candidate.textContent?.trim() === label
+	) as HTMLButtonElement | undefined;
+}
+
+function dialog(title: string): HTMLElement | undefined {
+	return Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"]')).find(
+		(candidate) => candidate.querySelector('h3')?.textContent?.trim() === title
+	);
+}
+
+function change(select: HTMLSelectElement, value: string) {
+	select.value = value;
+	select.dispatchEvent(new Event('change', { bubbles: true }));
+}
+
+function type(input: HTMLInputElement, value: string) {
+	input.value = value;
+	input.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true }));
+}
+
+function control<T extends HTMLElement = HTMLInputElement>(target: HTMLElement, id: string): T {
+	const element = target.querySelector<T>(`#${id}`);
+	assert.ok(element, `the settings form renders #${id}`);
+	return element;
+}
+
+interface StageCall {
+	intent: { serverId: string; includesName: boolean; includesRuntime: boolean; changes: unknown[] };
+	options: ServerFieldStageOptions;
+}
+
+function installBase(batch: Record<string, unknown> = closedBatch()) {
+	const updates: Array<Record<string, unknown>> = [];
+	(rpcClient as unknown as { server: Record<string, unknown> }).server = {
+		updateServer: async (request: Record<string, unknown>) => {
+			updates.push(request);
+			return {};
+		}
+	};
+	(rpcClient as unknown as { node: Record<string, unknown> }).node = {
+		listNodes: async () => ({ nodes: [node] })
+	};
+	(rpcClient as unknown as { minecraft: Record<string, unknown> }).minecraft = {
+		getMinecraftVersions: async () => ({
+			versions: [
+				{ id: '1.21.1', type: 'release' },
+				{ id: '1.20.6', type: 'release' }
+			]
+		}),
+		getModLoaders: async () => ({
+			modloaders: [
+				{ name: 'fabric', displayName: 'Fabric' },
+				{ name: 'vanilla', displayName: 'Vanilla' }
+			]
+		}),
+		getDockerImages: async () => ({ images: [{ tag: 'image:one', displayName: 'One' }] }),
+		getLoaderVersions: async () => ({ versions: ['0.16.5', '0.16.4', 'latest'] })
+	};
+	(rpcClient as unknown as { config: Record<string, unknown> }).config = {
+		getUpdateBatch: async () => batch,
+		updateServerConfig: async () => ({ categories: [] }),
+		discardUpdateBatch: async () => ({})
+	};
+	return updates;
+}
+
+function closedBatch() {
+	return {
+		open: false,
+		batchId: '',
+		window: ConfigApplyWindow.UNSPECIFIED,
+		applyAtUnix: 0n,
+		idleMinutes: 0,
+		revision: 0n,
+		items: []
+	};
+}
+
+function mountBoth(source = server) {
+	const settingsTarget = document.createElement('div');
+	const barTarget = document.createElement('div');
+	document.body.append(settingsTarget, barTarget);
+	const settings = mount(ServerSettings as never, {
+		target: settingsTarget,
+		props: { server: source }
+	});
+	const bar = mount(CarbonFloatingActionBar as never, {
+		target: barTarget,
+		props: { serverId: source.id }
+	});
+	return {
+		settingsTarget,
+		barTarget,
+		destroy() {
+			unmount(settings);
+			unmount(bar);
+			dirtySections.unregister('overview');
+			settingsTarget.remove();
+			barTarget.remove();
+		}
+	};
+}
+
+function installStageFixture() {
+	const calls: StageCall[] = [];
+	setServerFieldSchedulingAdapter({
+		available: true,
+		async stage(intent, options) {
+			calls.push({
+				intent: intent as unknown as StageCall['intent'],
+				options
+			});
+			return { batchId: 'batch-1', revision: 1 };
+		}
+	});
+	return calls;
+}
+
+test('an active mixed draft saves only safe keys and keeps the runtime draft schedulable', async () => {
+	const updates = installBase();
+	installStageFixture();
+	const ui = mountBoth();
+	try {
+		await flush();
+		type(control(ui.settingsTarget, 'name'), 'renamed');
+		change(control<HTMLSelectElement>(ui.settingsTarget, 'mc_version'), '1.20.6');
+		await flush();
+
+		const save = button(ui.settingsTarget, 'Save available changes');
+		assert.ok(save, 'a mixed draft offers the safe-subset save');
+		assert.equal(save.disabled, false);
+		assert.ok(
+			button(ui.settingsTarget, 'Schedule changes'),
+			'the runtime draft also exposes the schedule action'
+		);
+
+		save.click();
+		await flush();
+		assert.equal(updates.length, 1);
+		assert.equal(updates[0].name, 'renamed');
+		assert.equal(updates[0].maxPlayers, 0, 'an unchanged positive max-players never recreates');
+		assert.equal(updates[0].memory, 0);
+		assert.equal(updates[0].mcVersion, '', 'the runtime draft is not applied now');
+		assert.equal(updates[0].loaderVersion, undefined);
+
+		assert.equal(
+			button(ui.settingsTarget, 'Save available changes'),
+			undefined,
+			'only the runtime draft remains, so there is no second immediate save'
+		);
+		assert.equal(
+			button(ui.settingsTarget, 'Save Changes')?.disabled,
+			true,
+			'no Apply now path for the stop-only field'
+		);
+		assert.ok(button(ui.settingsTarget, 'Schedule changes'));
+	} finally {
+		ui.destroy();
+	}
+});
+
+test('an active runtime edit schedules Next restart through the typed fixture', async () => {
+	const updates = installBase();
+	const stages = installStageFixture();
+	const ui = mountBoth();
+	try {
+		await flush();
+		change(control<HTMLSelectElement>(ui.settingsTarget, 'mc_version'), '1.20.6');
+		await flush();
+
+		const save = button(ui.settingsTarget, 'Save Changes');
+		assert.ok(save);
+		assert.equal(save.disabled, true, 'a runtime-only edit has no immediate save');
+		assert.equal(
+			button(ui.barTarget, 'Save')?.disabled,
+			true,
+			'the shared bar uses the same no-immediate decision'
+		);
+		const schedule = button(ui.settingsTarget, 'Schedule changes');
+		assert.ok(schedule);
+		assert.equal(schedule.disabled, false);
+
+		schedule.focus();
+		assert.equal(document.activeElement, schedule, 'the schedule action is keyboard reachable');
+		schedule.click();
+		await flush(120);
+
+		const scheduleDialog = dialog('Schedule changes');
+		assert.ok(scheduleDialog, 'the footer delegates to the shared bar dialog');
+		assert.ok(scheduleDialog.querySelector('[data-testid="runtime-window-note"]'));
+		const windows = Array.from(
+			scheduleDialog.querySelectorAll<HTMLInputElement>('input[type="radio"][name$="-window"]')
+		).map((input) => input.value);
+		assert.deepEqual(windows, ['next_restart'], 'a runtime batch starts at Next restart');
+		assert.equal(
+			scheduleDialog.querySelector('input[value="idle"]'),
+			null,
+			'idle is not offered for a runtime field'
+		);
+
+		button(scheduleDialog, 'Schedule changes')!.click();
+		await flush(160);
+
+		assert.equal(stages.length, 1);
+		assert.equal(stages[0].intent.serverId, 'srv-1');
+		assert.equal(stages[0].intent.includesRuntime, true);
+		assert.deepEqual(stages[0].intent.changes, [
+			{
+				field: 'mcVersion',
+				label: 'Minecraft Version',
+				value: '1.20.6',
+				original: '1.21.1'
+			}
+		]);
+		assert.equal(stages[0].options.window.choice, 'next_restart');
+		assert.equal(stages[0].options.expectedBatchId, '');
+		assert.equal(stages[0].options.expectedRevision, 0);
+		assert.equal(updates.length, 0, 'scheduling never calls the immediate endpoint');
+		assert.equal(dialog('Schedule changes'), undefined);
+	} finally {
+		ui.destroy();
+	}
+});
+
+test('a name-only schedule is locked to Next restart because it uses the typed patch', async () => {
+	installBase();
+	const stages = installStageFixture();
+	const ui = mountBoth();
+	try {
+		await flush();
+		type(control(ui.settingsTarget, 'name'), 'renamed');
+		await flush();
+
+		button(ui.settingsTarget, 'Schedule changes')!.click();
+		await flush(120);
+		const scheduleDialog = dialog('Schedule changes');
+		assert.ok(scheduleDialog);
+		assert.ok(
+			scheduleDialog.querySelector('[data-testid="runtime-window-note"]'),
+			'a name-only typed patch explains the Next restart constraint'
+		);
+		const windows = Array.from(
+			scheduleDialog.querySelectorAll<HTMLInputElement>('input[type="radio"][name$="-window"]')
+		).map((input) => input.value);
+		assert.deepEqual(windows, ['next_restart'], 'name is staged through the typed runtime patch');
+		assert.equal(scheduleDialog.querySelector('input[value="idle"]'), null);
+		assert.equal(scheduleDialog.querySelector('input[value="at_time"]'), null);
+
+		// The footer delegates to the bar-owned dialog, so Escape must return to
+		// the bar's persistent anchor rather than dropping focus to the body.
+		document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+		await flush(160);
+		assert.equal(dialog('Schedule changes'), undefined);
+		assert.equal(
+			document.activeElement,
+			ui.barTarget.querySelector('[data-schedule-focus-anchor="bar"]'),
+			'Escape restores the bar focus anchor'
+		);
+
+		button(ui.settingsTarget, 'Schedule changes')!.click();
+		await flush(120);
+		assert.ok(dialog('Schedule changes'), 'the dialog reopens for the submission');
+		button(dialog('Schedule changes')!, 'Schedule changes')!.click();
+		await flush(160);
+		assert.equal(stages.length, 1);
+		assert.equal(stages[0].intent.includesName, true);
+		assert.equal(stages[0].intent.includesRuntime, false);
+		assert.deepEqual(stages[0].intent.changes, [
+			{ field: 'name', label: 'Server Name', value: 'renamed', original: 'alpha' }
+		]);
+	} finally {
+		ui.destroy();
+	}
+});
+
+test('a non-schedulable stop-only draft is refused with a stop reason and kept', async () => {
+	const updates = installBase();
+	installStageFixture();
+	const ui = mountBoth();
+	try {
+		await flush();
+		type(control(ui.settingsTarget, 'name'), 'renamed');
+		type(control(ui.settingsTarget, 'memory'), '8192');
+		await flush();
+
+		assert.ok(button(ui.settingsTarget, 'Save available changes'));
+		assert.match(ui.settingsTarget.textContent ?? '', /Stop the server to apply Memory/);
+		button(ui.settingsTarget, 'Save available changes')!.click();
+		await flush();
+		assert.equal(updates.length, 1);
+		assert.equal(updates[0].name, 'renamed');
+		assert.equal(updates[0].memory, 0, 'the unsupported stop-only value is not sent');
+		assert.equal(control(ui.settingsTarget, 'memory').value, '8192', 'the draft is preserved');
+	} finally {
+		ui.destroy();
+	}
+});
+
+test('a rejected stage keeps the runtime draft and reports inline', async () => {
+	const updates = installBase();
+	setServerFieldSchedulingAdapter({
+		available: true,
+		async stage() {
+			throw new Error('The scheduled batch changed since it was reviewed.');
+		}
+	});
+	const ui = mountBoth();
+	try {
+		await flush();
+		change(control<HTMLSelectElement>(ui.settingsTarget, 'mc_version'), '1.20.6');
+		await flush();
+
+		button(ui.settingsTarget, 'Schedule changes')!.click();
+		await flush(120);
+		const scheduleDialog = dialog('Schedule changes');
+		assert.ok(scheduleDialog);
+		button(scheduleDialog, 'Schedule changes')!.click();
+		await flush(160);
+
+		const alert = scheduleDialog.querySelector('[role="alert"]');
+		assert.ok(alert, 'the dialog owns the failure copy');
+		assert.match(alert.textContent ?? '', /changed since it was reviewed/);
+		assert.equal(dialog('Schedule changes'), scheduleDialog, 'the dialog stays open');
+		assert.equal(
+			control<HTMLSelectElement>(ui.settingsTarget, 'mc_version').value,
+			'1.20.6',
+			'the unsent runtime draft is preserved'
+		);
+		assert.equal(button(ui.settingsTarget, 'Save Changes')?.disabled, true);
+		assert.ok(button(ui.settingsTarget, 'Schedule changes'), 'the retry action is still offered');
+		assert.equal(updates.length, 0);
+	} finally {
+		ui.destroy();
+	}
+});
+
+test('without the typed schedule contract the runtime draft fails closed', async () => {
+	const updates = installBase();
+	// Simulate a build that has not published the typed contract (for example a
+	// server older than OSS-510): the exporter stays unavailable and the draft
+	// must never be applied through the immediate path.
+	setServerFieldSchedulingAdapter({
+		available: false,
+		async stage() {
+			throw new Error('Scheduling server runtime changes is not available in this build yet.');
+		}
+	});
+	const ui = mountBoth();
+	try {
+		await flush();
+		change(control<HTMLSelectElement>(ui.settingsTarget, 'mc_version'), '1.20.6');
+		await flush();
+
+		assert.equal(button(ui.settingsTarget, 'Save Changes')?.disabled, true);
+		const schedule = button(ui.settingsTarget, 'Schedule changes');
+		assert.ok(schedule, 'the action is still accounted for');
+		assert.equal(schedule.disabled, true);
+		assert.match(ui.settingsTarget.textContent ?? '', /not available in this build yet/);
+		assert.match(
+			ui.settingsTarget.textContent ?? '',
+			/once the\s+typed\s+schedule contract is available in this build/,
+			'the notice does not promise a schedule path this build cannot offer'
+		);
+		assert.doesNotMatch(
+			ui.settingsTarget.textContent ?? '',
+			/can be scheduled for the next restart/,
+			'the fail-closed copy is gated on adapter availability'
+		);
+		assert.equal(updates.length, 0);
+	} finally {
+		ui.destroy();
+	}
+});
+
+test('a compatible Next restart append stages the footer draft through the bar', async () => {
+	installBase({
+		open: true,
+		batchId: 'batch-restart',
+		window: ConfigApplyWindow.NEXT_RESTART,
+		applyAtUnix: 0n,
+		idleMinutes: 0,
+		revision: 4n,
+		items: [{ id: 'item-1', kind: 'config', action: 'update', summary: 'config: motd' }]
+	});
+	const stages = installStageFixture();
+	const ui = mountBoth();
+	try {
+		await flush();
+		change(control<HTMLSelectElement>(ui.settingsTarget, 'mc_version'), '1.20.6');
+		await flush();
+
+		const append = button(ui.settingsTarget, 'Add to scheduled batch');
+		assert.ok(append, 'the footer offers the reviewed-batch append');
+		assert.equal(append.disabled, false);
+		append.click();
+		await flush(160);
+
+		assert.equal(stages.length, 1);
+		assert.deepEqual(stages[0].intent.changes, [
+			{
+				field: 'mcVersion',
+				label: 'Minecraft Version',
+				value: '1.20.6',
+				original: '1.21.1'
+			}
+		]);
+		assert.equal(stages[0].options.window.choice, 'next_restart');
+		assert.equal(stages[0].options.expectedBatchId, 'batch-restart');
+		assert.equal(stages[0].options.expectedRevision, 4);
+	} finally {
+		ui.destroy();
+	}
+});
+
+test('an engine append to a non-restart batch is refused without writing', async () => {
+	installBase({
+		open: true,
+		batchId: 'batch-idle',
+		window: ConfigApplyWindow.IDLE,
+		applyAtUnix: 0n,
+		idleMinutes: 9,
+		revision: 2n,
+		items: [{ id: 'item-1', kind: 'config', action: 'update', summary: 'config: motd' }]
+	});
+	const stages = installStageFixture();
+	const ui = mountBoth();
+	try {
+		await flush();
+		change(control<HTMLSelectElement>(ui.settingsTarget, 'mc_version'), '1.20.6');
+		await flush();
+
+		assert.match(
+			ui.settingsTarget.textContent ?? '',
+			/Scheduled server changes from this section join only a Next restart batch/
+		);
+		const append = button(ui.barTarget, 'Add to scheduled batch');
+		assert.ok(append, 'the bar still reports the reviewed-batch action');
+		append.click();
+		await flush(120);
+
+		assert.equal(stages.length, 0, 'the incompatible batch is never retargeted');
+		assert.ok(
+			toasts.some((entry) =>
+				entry.includes('Scheduled server changes join only a Next restart batch')
+			),
+			'the refusal names the window mismatch'
+		);
+	} finally {
+		ui.destroy();
+	}
+});
+
+test('a late typed-schedule adapter install re-enables the footer without remounting', async () => {
+	installBase();
+	// Simulate a build without the typed contract before the section mounts. The
+	// shipped default adapter is the real StageServerRuntimeUpdate wiring, so the
+	// unavailable state has to be installed explicitly.
+	setServerFieldSchedulingAdapter({
+		available: false,
+		async stage() {
+			throw new Error('Scheduling server runtime changes is not available in this build yet.');
+		}
+	});
+	const ui = mountBoth();
+	try {
+		await flush();
+		change(control<HTMLSelectElement>(ui.settingsTarget, 'mc_version'), '1.20.6');
+		await flush();
+
+		const before = button(ui.settingsTarget, 'Schedule changes');
+		assert.ok(before, 'the runtime action is accounted for');
+		assert.equal(before.disabled, true, 'the unavailable adapter keeps it disabled');
+		assert.match(ui.settingsTarget.textContent ?? '', /not available in this build yet/);
+		assert.equal(
+			button(ui.barTarget, 'Schedule changes'),
+			undefined,
+			'the bar does not offer an unavailable stage'
+		);
+
+		// OSS-510 installs after the section mounted. Availability is reactive,
+		// so the same mounted footer must enable.
+		installStageFixture();
+		await flush();
+
+		const after = button(ui.settingsTarget, 'Schedule changes');
+		assert.ok(after);
+		assert.equal(after.disabled, false, 'the late-installed adapter enables the footer');
+		assert.ok(
+			button(ui.barTarget, 'Schedule changes'),
+			'the bar follows the same reactive availability'
+		);
+	} finally {
+		ui.destroy();
+	}
+});
+
+test('the footer refuses to save or schedule while the bar stages that section', async () => {
+	const updates = installBase({
+		open: true,
+		batchId: 'batch-restart',
+		window: ConfigApplyWindow.NEXT_RESTART,
+		applyAtUnix: 0n,
+		idleMinutes: 0,
+		revision: 3n,
+		items: [{ id: 'item-1', kind: 'config', action: 'update', summary: 'config: motd' }]
+	});
+	let release!: () => void;
+	const gate = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	let stageCalls = 0;
+	setServerFieldSchedulingAdapter({
+		available: true,
+		async stage(_intent, options) {
+			stageCalls += 1;
+			await gate;
+			return { batchId: options.expectedBatchId || 'batch-restart', revision: 4 };
+		}
+	});
+	const ui = mountBoth();
+	try {
+		await flush();
+		type(control(ui.settingsTarget, 'name'), 'renamed');
+		change(control<HTMLSelectElement>(ui.settingsTarget, 'mc_version'), '1.20.6');
+		await flush();
+
+		const append = button(ui.settingsTarget, 'Add to scheduled batch');
+		const save = button(ui.settingsTarget, 'Save available changes');
+		assert.ok(append && save, 'the mixed draft owns both footer actions');
+		assert.equal(append.disabled, false);
+		assert.equal(save.disabled, false);
+
+		append.click();
+		await flush(40);
+
+		assert.equal(stageCalls, 1, 'the bar owns the in-flight stage');
+		const appendBusy = button(ui.settingsTarget, 'Add to scheduled batch');
+		const saveBusy = button(ui.settingsTarget, 'Save available changes');
+		assert.equal(appendBusy?.disabled, true, 'the footer cannot start a second stage');
+		assert.equal(saveBusy?.disabled, true, 'the footer cannot save while the stage is in flight');
+		saveBusy?.click();
+		await flush(20);
+		assert.equal(updates.length, 0, 'a racing footer save never reaches the immediate endpoint');
+
+		release();
+		await flush(160);
+		assert.equal(updates.length, 0);
+	} finally {
+		release();
+		ui.destroy();
+	}
+});
+
+test('switching a pinned fabric server to vanilla schedules an explicit pin clear', async () => {
+	installBase();
+	const stages = installStageFixture();
+	const pinned = create(ServerSchema, {
+		id: 'srv-pinned',
+		name: 'pinned',
+		description: '',
+		port: 25565,
+		maxPlayers: 20,
+		memory: 4096,
+		modLoader: ModLoader.FABRIC,
+		mcVersion: '1.21.1',
+		loaderVersion: '0.16.5',
+		dockerImage: 'image:one',
+		status: ServerStatus.RUNNING
+	});
+	const ui = mountBoth(pinned);
+	try {
+		await flush();
+		change(control<HTMLSelectElement>(ui.settingsTarget, 'mod_loader'), 'vanilla');
+		await flush();
+
+		assert.equal(
+			ui.settingsTarget.querySelector('#loader_version'),
+			null,
+			'the destination loader hides the pin control'
+		);
+		assert.equal(
+			button(ui.settingsTarget, 'Save Changes')?.disabled,
+			true,
+			'a loader switch has no immediate path while active'
+		);
+
+		button(ui.settingsTarget, 'Schedule changes')!.click();
+		await flush(120);
+		const scheduleDialog = dialog('Schedule changes');
+		assert.ok(scheduleDialog);
+		button(scheduleDialog, 'Schedule changes')!.click();
+		await flush(160);
+
+		assert.equal(stages.length, 1);
+		assert.deepEqual(stages[0].intent.changes, [
+			{
+				field: 'modLoader',
+				label: 'Mod Loader',
+				value: 'vanilla',
+				original: 'fabric'
+			},
+			{
+				field: 'loaderVersion',
+				label: 'Loader Version',
+				value: '',
+				original: '0.16.5'
+			}
+		]);
+	} finally {
+		ui.destroy();
+	}
+});
+
+test('a whitespace-only Overview name cannot be scheduled', async () => {
+	installBase();
+	const stages = installStageFixture();
+	const ui = mountBoth();
+	try {
+		await flush();
+		type(control(ui.settingsTarget, 'name'), '   ');
+		await flush();
+
+		assert.match(
+			ui.settingsTarget.textContent ?? '',
+			/Enter a server name before scheduling\./,
+			'the local validation explains the required name'
+		);
+		const schedule = button(ui.settingsTarget, 'Schedule changes');
+		assert.ok(schedule, 'the action is still accounted for');
+		assert.equal(schedule.disabled, true, 'the empty name blocks the action');
+		assert.equal(
+			button(ui.barTarget, 'Schedule changes'),
+			undefined,
+			'the bar does not offer an invalid stage'
+		);
+		assert.equal(stages.length, 0);
+	} finally {
+		ui.destroy();
+	}
+});

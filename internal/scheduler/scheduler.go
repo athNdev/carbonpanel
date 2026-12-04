@@ -1062,7 +1062,12 @@ func (s *Scheduler) executeRestartTask(ctx context.Context, server *storage.Serv
 	server.Status = storage.StatusStarting
 	now := time.Now()
 	server.LastStarted = &now
-	s.store.UpdateServer(ctx, server)
+	if err := s.store.UpdateServer(ctx, server); err != nil {
+		return "", fmt.Errorf("server restarted but status could not be saved: %w", err)
+	}
+	if err := s.finishNextRestartBatch(ctx, server.ID); err != nil {
+		return "", err
+	}
 
 	return "server restarted successfully", nil
 }
@@ -1106,7 +1111,12 @@ func (s *Scheduler) executeStartTask(ctx context.Context, server *storage.Server
 	server.Status = storage.StatusStarting
 	now := time.Now()
 	server.LastStarted = &now
-	s.store.UpdateServer(ctx, server)
+	if err := s.store.UpdateServer(ctx, server); err != nil {
+		return "", fmt.Errorf("server started but status could not be saved: %w", err)
+	}
+	if err := s.finishNextRestartBatch(ctx, server.ID); err != nil {
+		return "", err
+	}
 
 	return "server started successfully", nil
 }
@@ -1168,7 +1178,17 @@ func (s *Scheduler) StartServerForBoot(ctx context.Context, server *storage.Serv
 	if err := s.store.UpdateServer(ctx, server); err != nil {
 		return fmt.Errorf("container started but server state could not be saved: %w", err)
 	}
+	if err := s.finishNextRestartBatch(ctx, server.ID); err != nil {
+		return err
+	}
 	return nil
+}
+
+func (s *Scheduler) finishNextRestartBatch(ctx context.Context, serverID string) error {
+	if s == nil || s.store == nil {
+		return nil
+	}
+	return staging.FinishNextRestartBatch(ctx, s.store, serverID, s.storageResolver)
 }
 
 // acquireNodeAdmission claims the shared per-node gate before a scheduler start
@@ -1211,6 +1231,8 @@ type stagedLifecycleStore interface {
 	GetGlobalSettings(ctx context.Context) (*storage.ServerConfig, bool, error)
 	UpdateServer(ctx context.Context, server *storage.Server) error
 	ClearEphemeralConfigFields(ctx context.Context, serverID string) error
+	HasAppliedRuntimeEngineChange(ctx context.Context, serverID string) (bool, error)
+	ConsumeAppliedRuntimeEngineChanges(ctx context.Context, serverID string) (int64, error)
 }
 
 type stagedLifecycleDocker interface {
@@ -1261,7 +1283,7 @@ func recreateForPendingStagedConfig(ctx context.Context, store stagedLifecycleSt
 		}
 		if undo != nil {
 			undoFiles = undo
-			contentReady = true
+			contentReady = undo.ContentReady()
 		}
 	}
 	appliedRecords, err := ApplyOnRestartStagedConfigRecords(ctx, store, server.ID)
@@ -1272,7 +1294,15 @@ func recreateForPendingStagedConfig(ctx context.Context, store stagedLifecycleSt
 	if err != nil {
 		return true, errors.Join(fmt.Errorf("failed to check staged configuration recovery: %w", err), rollback(undoFiles.Undo()))
 	}
-	if len(appliedRecords) == 0 && !pending && !contentReady {
+	pendingRuntime, err := store.HasAppliedRuntimeEngineChange(ctx, server.ID)
+	if err != nil {
+		return true, errors.Join(fmt.Errorf("failed to check applied runtime recovery: %w", err), rollback(undoFiles.Undo()))
+	}
+	runtimeRecreate := undoFiles.RuntimeRecreate()
+	if len(appliedRecords) == 0 && !pending && !pendingRuntime && !contentReady && !runtimeRecreate {
+		// A name-only runtime patch is committed without a container recreate.
+		// The caller closes the batch after its lifecycle operation so a crash
+		// before that operation still leaves the applied row visible.
 		return false, nil
 	}
 
@@ -1326,20 +1356,27 @@ func recreateForPendingStagedConfig(ctx context.Context, store stagedLifecycleSt
 		}
 	}
 	undoFiles.Finish()
-	if concrete, ok := store.(*storage.Store); ok {
-		_ = staging.FinishNextRestartBatch(ctx, concrete, server.ID)
+	// The replacement now runs the applied engine spec. Mark the marker consumed
+	// so a later start/restart does not recreate a second time; other staged
+	// items in the batch stay open.
+	if _, err := store.ConsumeAppliedRuntimeEngineChanges(ctx, server.ID); err != nil {
+		return true, fmt.Errorf("server restarted but the applied runtime marker could not be consumed: %w", err)
 	}
 	if err := store.ClearEphemeralConfigFields(ctx, server.ID); err != nil {
 		return true, fmt.Errorf("server restarted but temporary config could not be cleared: %w", err)
 	}
-	if !markStarted {
-		return true, nil
+	if markStarted {
+		server.Status = storage.StatusStarting
+		now := time.Now()
+		server.LastStarted = &now
+		if err := store.UpdateServer(ctx, server); err != nil {
+			return true, fmt.Errorf("server restarted but status could not be saved: %w", err)
+		}
 	}
-	server.Status = storage.StatusStarting
-	now := time.Now()
-	server.LastStarted = &now
-	if err := store.UpdateServer(ctx, server); err != nil {
-		return true, fmt.Errorf("server restarted but status could not be saved: %w", err)
+	if concrete, ok := store.(*storage.Store); ok {
+		if err := staging.FinishNextRestartBatch(ctx, concrete, server.ID, resolver); err != nil {
+			return true, fmt.Errorf("server restarted but the staged batch could not be closed: %w", err)
+		}
 	}
 	return true, nil
 }
@@ -1390,6 +1427,9 @@ func (s *Scheduler) PrepareDeepSleepWake(ctx context.Context, server *storage.Se
 				}
 			}
 		}
+	}
+	if err := s.finishNextRestartBatch(ctx, server.ID); err != nil {
+		return err
 	}
 	return nil
 }

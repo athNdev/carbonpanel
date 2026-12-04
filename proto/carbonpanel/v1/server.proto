@@ -12,6 +12,7 @@ syntax = "proto3";
 package carbonpanel.v1;
 
 import "carbonpanel/v1/common.proto";
+import "carbonpanel/v1/config.proto";
 import "google/protobuf/timestamp.proto";
 
 option go_package = "github.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1;carbonpanelv1";
@@ -36,6 +37,8 @@ service ServerService {
   rpc PreviewServerArchive(PreviewServerArchiveRequest) returns (PreviewServerArchiveResponse);
   // Modify server settings
   rpc UpdateServer(UpdateServerRequest) returns (UpdateServerResponse);
+  // Stage a typed runtime patch on the server's one open update batch.
+  rpc StageServerRuntimeUpdate(StageServerRuntimeUpdateRequest) returns (StageServerRuntimeUpdateResponse);
   // Remove server and data
   rpc DeleteServer(DeleteServerRequest) returns (DeleteServerResponse);
   // Start server container
@@ -191,6 +194,43 @@ message UpdateServerRequest {
 // Updated server instance
 message UpdateServerResponse {
   Server server = 1;
+}
+
+// ServerRuntimePatch is a typed patch of Server-owned runtime fields. It is
+// deliberately separate from ServerConfig payload keys and uses field presence:
+// an absent field is not supplied, while an explicit empty loader_version
+// clears the pin. A patch that only carries name is display metadata and must
+// not request a container recreation.
+message ServerRuntimePatch {
+  optional string name = 1;
+  optional string mc_version = 2;
+  optional string mod_loader = 3;
+  optional string loader_version = 4;
+  optional string docker_image = 5;
+}
+
+// StageServerRuntimeUpdateRequest records a runtime patch in the server's one
+// open update batch. Only CONFIG_APPLY_WINDOW_NEXT_RESTART or an unspecified
+// window is accepted in this version; timed, idle and legacy cron batches are
+// refused rather than retargeted.
+message StageServerRuntimeUpdateRequest {
+  string server_id = 1;
+  ServerRuntimePatch patch = 2;
+  ConfigApplyWindow window = 3;
+  int64 apply_at_unix = 4;
+  int32 idle_minutes = 5;
+  // Reviewed batch identity and revision from GetUpdateBatchResponse. Empty
+  // id means the caller reviewed no open batch, so a batch that appeared since
+  // is refused instead of being retargeted.
+  string expected_batch_id = 6;
+  int64 expected_batch_revision = 7;
+}
+
+// StageServerRuntimeUpdateResponse returns the refreshed open batch after the
+// patch joined it, so the caller does not need a second read to update the UI.
+message StageServerRuntimeUpdateResponse {
+  bool staged = 1;
+  GetUpdateBatchResponse batch = 2;
 }
 
 // Server to delete
