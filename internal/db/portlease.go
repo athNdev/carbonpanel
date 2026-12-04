@@ -241,6 +241,23 @@ func (s *Store) ReplaceAdditionalPortLeases(ctx context.Context, nodeID, serverI
 	return err
 }
 
+// ListAdditionalPortLeases returns the additional binds a server currently
+// holds. Rollback uses the actual set rather than a stored row that may already
+// be ahead of the container it describes.
+func (s *Store) ListAdditionalPortLeases(ctx context.Context, serverID string) ([]HostPort, error) {
+	var rows []BackendPortLease
+	if err := s.db.WithContext(ctx).
+		Where("server_id = ? AND purpose = ?", serverID, portLeaseAdditional).
+		Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	ports := make([]HostPort, 0, len(rows))
+	for _, row := range rows {
+		ports = append(ports, HostPort{Port: row.Port, Protocol: row.Protocol, Address: row.Address})
+	}
+	return ports, nil
+}
+
 // MovePortLeases moves every lease held by serverID onto targetNodeID.
 // A bind the target already holds for another server is left on the source.
 func (s *Store) MovePortLeases(ctx context.Context, serverID, targetNodeID string) error {

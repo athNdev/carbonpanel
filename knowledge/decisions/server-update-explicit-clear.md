@@ -23,8 +23,9 @@ sources:
 and adds `clear_description` and `clear_additional_ports`. Existing callers that
 send an empty description or an empty list still mean "not supplied". A caller
 that intends a clear sets the matching flag; combining a flag with a non-empty
-value is refused before any write. This avoids changing scalar presence or
-putting an update mask on every caller.
+value is refused before the first mutation (including the memory config write),
+with the running-server stop-only admission refusal still taking precedence.
+This avoids changing scalar presence or putting an update mask on every caller.
 
 A description clear is metadata: it saves immediately on an active server and
 never recreates the container. A last-additional-port clear is stopped-only and
@@ -39,10 +40,17 @@ other port changes.
 - A last-port clear does not replace the old lease before recreation. The old
   bind stays reserved until the replacement container exists, so a preflight or
   recreation failure cannot release a port the restored container still
-  publishes. The handler returns an error instead of claiming the clear saved.
-- On failure the old lease is restored when the old container identity remains;
-  if Docker already advanced to a replacement identity, the new lease set is
-  left in place. A retry with the clear flag re-attempts the authoritative
-  removal and only releases the lease after success.
+  publishes. The handler persists the empty port set but returns an error
+  instead of claiming the clear saved, and a retry with the clear flag
+  re-attempts recreation and releases the removed lease only after success.
+- A non-clear port replacement reserves the new lease set before recreation and
+  releases the old set in the same transaction. If recreation fails while the
+  old container identity remains, the lease set that actually existed before the
+  attempt is restored to match that container even though the stored row may
+  already carry the requested ports. A recreation retry re-reserves the row's
+  current ports before asking Docker to replace the container, and keeps the
+  actual pre-retry leases so a repeated failure restores them rather than
+  releasing the old container's bind. If Docker already advanced to a
+  replacement identity, the new lease set is left in place instead.
 - The clear flags are additive: MCP and other existing integrations keep their
   previous omitted-value behavior without adopting them.

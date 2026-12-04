@@ -176,6 +176,65 @@ func TestUpdateServer_AdditionalPortsPresenceSeparatesOmittedClearAndValue(t *te
 	}
 }
 
+func TestUpdateServer_ConflictingClearIsRejectedBeforeMemoryWrite(t *testing.T) {
+	tests := []struct {
+		name    string
+		request func(*storage.Server) *v1.UpdateServerRequest
+	}{
+		{
+			name: "clear description with a value",
+			request: func(server *storage.Server) *v1.UpdateServerRequest {
+				return &v1.UpdateServerRequest{
+					Id: server.ID, Description: "value", ClearDescription: true, Memory: 4096,
+				}
+			},
+		},
+		{
+			name: "clear additional ports with a list",
+			request: func(server *storage.Server) *v1.UpdateServerRequest {
+				return &v1.UpdateServerRequest{
+					Id: server.ID, AdditionalPorts: cloneAdditionalPorts(server.AdditionalPorts),
+					ClearAdditionalPorts: true, Memory: 4096,
+				}
+			},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			store, server := newWholeFormUpdateServer(t)
+			defer func() { _ = store.Close() }()
+			// A confirmed-stopped fixture reaches the contradiction instead of
+			// stopping at the running-server runtime admission gate.
+			server.Status = storage.StatusStopped
+			server.ContainerID = ""
+			if err := store.UpdateServer(context.Background(), server); err != nil {
+				t.Fatalf("seed stopped fixture: %v", err)
+			}
+			svc := &ServerService{store: store, config: &config.Config{}, log: logger.New()}
+
+			_, err := svc.UpdateServer(ctxWithRole("operator"), connect.NewRequest(tc.request(server)))
+			if got := connect.CodeOf(err); got != connect.CodeInvalidArgument {
+				t.Fatalf("UpdateServer() code = %v, want invalid_argument (error %v)", got, err)
+			}
+
+			updated, err := store.GetServer(context.Background(), server.ID)
+			if err != nil {
+				t.Fatalf("reload server: %v", err)
+			}
+			if updated.Memory != server.Memory {
+				t.Fatalf("stored memory = %d, want the unchanged %d", updated.Memory, server.Memory)
+			}
+			serverConfig, err := store.GetServerConfig(context.Background(), server.ID)
+			if err != nil {
+				t.Fatalf("reload server config: %v", err)
+			}
+			if serverConfig.MaxMemory != nil || serverConfig.InitMemory != nil {
+				t.Fatalf("config memory was written before the conflict: max=%v init=%v", serverConfig.MaxMemory, serverConfig.InitMemory)
+			}
+		})
+	}
+}
+
 func TestUpdateServer_LastPortClearRequiresConfirmedStop(t *testing.T) {
 	store, server := newWholeFormUpdateServer(t)
 	defer func() { _ = store.Close() }()
@@ -202,6 +261,7 @@ type lastPortClearCalls struct {
 	mu         sync.Mutex
 	removedOld bool
 	created    bool
+	failImage  bool
 }
 
 func (c *lastPortClearCalls) markRemoved() {
@@ -222,13 +282,25 @@ func (c *lastPortClearCalls) snapshot() (bool, bool) {
 	return c.removedOld, c.created
 }
 
+func (c *lastPortClearCalls) setFailImage(fail bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.failImage = fail
+}
+
+func (c *lastPortClearCalls) imageFails() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.failImage
+}
+
 func newLastPortClearFixture(t *testing.T, failImage bool) (*ServerService, *storage.Server, *lastPortClearCalls) {
 	t.Helper()
 	svc, _ := newDockerPrivilegeTestService(t)
 	if err := svc.docker.Close(); err != nil {
 		t.Fatalf("close default Docker client: %v", err)
 	}
-	calls := &lastPortClearCalls{}
+	calls := &lastPortClearCalls{failImage: failImage}
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
@@ -239,7 +311,7 @@ func newLastPortClearFixture(t *testing.T, failImage bool) (*ServerService, *sto
 		case strings.HasSuffix(r.URL.Path, "/info"):
 			_, _ = w.Write([]byte(`{"MemTotal":17179869184}`))
 		case strings.Contains(r.URL.Path, "/images/") && strings.HasSuffix(r.URL.Path, "/json"):
-			if failImage {
+			if calls.imageFails() {
 				http.Error(w, `{"message":"image unavailable"}`, http.StatusInternalServerError)
 				return
 			}
@@ -327,6 +399,85 @@ func TestUpdateServer_LastPortRemovalStopsTheOldContainerBeforeReleasingTheLease
 	}
 	if len(leases) != 0 {
 		t.Fatalf("remaining port leases = %+v, want none after the old container was removed", leases)
+	}
+}
+
+func TestUpdateServer_FailedPortReplacementRetryReservesTheStoredPorts(t *testing.T) {
+	svc, server, calls := newLastPortClearFixture(t, true)
+	request := &v1.UpdateServerRequest{
+		Id: server.ID,
+		AdditionalPorts: []*v1.AdditionalPort{{
+			Name: "BlueMap", ContainerPort: 8100, HostPort: 28200, Protocol: "tcp", ExposePublic: true,
+		}},
+	}
+
+	// The first attempt reserves the requested port, then Docker rejects the
+	// recreation before the old container is replaced. The handler reports the
+	// failure and restores the old lease so the restored container stays safe.
+	if _, err := svc.UpdateServer(ctxWithRole("operator"), connect.NewRequest(request)); connect.CodeOf(err) != connect.CodeInternal {
+		t.Fatalf("first UpdateServer() code = %v, want internal (error %v)", connect.CodeOf(err), err)
+	}
+	var leases []storage.BackendPortLease
+	if err := svc.store.DB().Where("server_id = ?", server.ID).Find(&leases).Error; err != nil {
+		t.Fatalf("load port leases after failure: %v", err)
+	}
+	if len(leases) != 1 || leases[0].Port != 28100 {
+		t.Fatalf("leases after failed replacement = %+v, want only the old 28100 lease", leases)
+	}
+
+	// Retrying the same request must reserve the new ports once and release the
+	// old set only after the replacement container is authoritative.
+	calls.setFailImage(false)
+	response, err := svc.UpdateServer(ctxWithRole("operator"), connect.NewRequest(request))
+	if err != nil {
+		t.Fatalf("retry UpdateServer() error = %v", err)
+	}
+	if len(response.Msg.GetServer().GetAdditionalPorts()) != 1 || response.Msg.GetServer().GetAdditionalPorts()[0].GetHostPort() != 28200 {
+		t.Fatalf("response ports = %+v, want the replacement 28200", response.Msg.GetServer().GetAdditionalPorts())
+	}
+
+	updated, err := svc.store.GetServer(context.Background(), server.ID)
+	if err != nil {
+		t.Fatalf("reload server after retry: %v", err)
+	}
+	if updated.ContainerID != "replacement" || updated.Status != storage.StatusStopped {
+		t.Fatalf("stored runtime = container %q status %q, want replacement stopped", updated.ContainerID, updated.Status)
+	}
+	if len(updated.AdditionalPorts) != 1 || updated.AdditionalPorts[0].GetHostPort() != 28200 {
+		t.Fatalf("stored additional ports = %+v, want the replacement 28200", updated.AdditionalPorts)
+	}
+
+	leases = nil
+	if err := svc.store.DB().Where("server_id = ?", server.ID).Find(&leases).Error; err != nil {
+		t.Fatalf("load port leases after retry: %v", err)
+	}
+	if len(leases) != 1 || leases[0].Port != 28200 || leases[0].Protocol != "tcp" {
+		t.Fatalf("leases after retry = %+v, want exactly one tcp 28200 lease", leases)
+	}
+}
+
+func TestUpdateServer_FailedPortReplacementRetryKeepsTheOldLeaseWhenItFailsAgain(t *testing.T) {
+	svc, server, _ := newLastPortClearFixture(t, true)
+	request := &v1.UpdateServerRequest{
+		Id: server.ID,
+		AdditionalPorts: []*v1.AdditionalPort{{
+			Name: "BlueMap", ContainerPort: 8100, HostPort: 28200, Protocol: "tcp", ExposePublic: true,
+		}},
+	}
+
+	for attempt := 1; attempt <= 2; attempt++ {
+		if _, err := svc.UpdateServer(ctxWithRole("operator"), connect.NewRequest(request)); connect.CodeOf(err) != connect.CodeInternal {
+			t.Fatalf("attempt %d UpdateServer() code = %v, want internal (error %v)", attempt, connect.CodeOf(err), err)
+		}
+		var leases []storage.BackendPortLease
+		if err := svc.store.DB().Where("server_id = ?", server.ID).Find(&leases).Error; err != nil {
+			t.Fatalf("attempt %d load port leases: %v", attempt, err)
+		}
+		// Re-reserving the row's ports for the retry must not leave the old
+		// container's bind unreleased when that retry also fails.
+		if len(leases) != 1 || leases[0].Port != 28100 {
+			t.Fatalf("attempt %d leases = %+v, want only the old 28100 lease", attempt, leases)
+		}
 	}
 }
 
