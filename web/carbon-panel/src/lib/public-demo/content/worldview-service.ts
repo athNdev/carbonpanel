@@ -51,17 +51,23 @@ export class DemoWorldViewServiceImpl implements DemoWorldViewService {
 		this.overlays = DEMO_MAP_OVERLAYS.map((o) => create(MapOverlaySchema, o));
 	}
 
-	async listWorldViewTargets(_request: ListWorldViewTargetsRequest): Promise<ListWorldViewTargetsResponse> {
+	async listWorldViewTargets(
+		_request: ListWorldViewTargetsRequest
+	): Promise<ListWorldViewTargetsResponse> {
 		return create(ListWorldViewTargetsResponseSchema, { targets: this.targets });
 	}
 
-	async getWorldViewStatus(request: GetWorldViewStatusRequest): Promise<GetWorldViewStatusResponse> {
+	async getWorldViewStatus(
+		request: GetWorldViewStatusRequest
+	): Promise<GetWorldViewStatusResponse> {
 		const level = request.worldRef?.levelName;
 		const target = this.targets.find((t) => matchesTarget(t, request.serverId, level));
 		return create(GetWorldViewStatusResponseSchema, { target });
 	}
 
-	async getWorldViewSession(request: GetWorldViewSessionRequest): Promise<GetWorldViewSessionResponse> {
+	async getWorldViewSession(
+		request: GetWorldViewSessionRequest
+	): Promise<GetWorldViewSessionResponse> {
 		const level = request.worldRef?.levelName;
 		const target = this.targets.find((t) => matchesTarget(t, request.serverId, level));
 		if (!target) {
@@ -91,7 +97,8 @@ export class DemoWorldViewServiceImpl implements DemoWorldViewService {
 
 	async listMapOverlays(request: ListMapOverlaysRequest): Promise<ListMapOverlaysResponse> {
 		const overlays = this.overlays.filter(
-			(o) => o.serverId === request.serverId && (!request.dimension || o.dimension === request.dimension)
+			(o) =>
+				o.serverId === request.serverId && (!request.dimension || o.dimension === request.dimension)
 		);
 		return create(ListMapOverlaysResponseSchema, { overlays });
 	}

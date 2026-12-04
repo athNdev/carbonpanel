@@ -11,6 +11,7 @@ import {
 	AuthOkMessageSchema,
 	CommandResultMessageSchema,
 	ErrorMessageSchema,
+	LogMessageSchema,
 	LogsMessageSchema,
 	SubscribedMessageSchema,
 	UnsubscribedMessageSchema,
@@ -18,7 +19,9 @@ import {
 	WebSocketClientMessageSchema,
 	WebSocketServerMessageSchema
 } from '$lib/proto/carbonpanel/v1/websocket_pb';
+import { SendCommandRequestSchema } from '$lib/proto/carbonpanel/v1/server_pb';
 import type { PublicDemoRuntime } from './runtime';
+import { findDemoFleet } from './fleet/registry';
 
 type Handler = ((event: Event) => void) | null;
 
@@ -38,6 +41,7 @@ export class LocalDemoSocket {
 	private closed = false;
 	private authenticated = false;
 	private readonly subscriptions = new Map<string, number>();
+	private readonly subscriptionCleanups = new Map<string, () => void>();
 	private readonly listeners = new Map<string, Set<EventListener>>();
 	private readonly unregisterTeardown: () => void;
 
@@ -93,12 +97,21 @@ export class LocalDemoSocket {
 		if (this.closed) return;
 		this.closed = true;
 		this.readyState = 3;
+		for (const serverId of [...this.subscriptionCleanups.keys()]) {
+			this.stopSubscription(serverId);
+		}
 		this.unregisterTeardown();
 		queueMicrotask(() => this.emitEvent('close', new CloseEvent('close', { code, reason })));
 	}
 
 	private forceClose(): void {
 		this.close(1000, 'Demo reset');
+	}
+
+	private stopSubscription(serverId: string): void {
+		this.subscriptionCleanups.get(serverId)?.();
+		this.subscriptionCleanups.delete(serverId);
+		this.subscriptions.delete(serverId);
 	}
 
 	private handle(message: MessageInitShape<typeof WebSocketClientMessageSchema>): void {
@@ -122,6 +135,49 @@ export class LocalDemoSocket {
 				const payload = message.payload;
 				if (!this.authenticated || !payload || payload.case !== 'subscribe') return;
 				const { serverId = '', tail = 500 } = payload.value;
+				const fleet = findDemoFleet(this.runtime);
+				if (fleet) {
+					if (!fleet.state.server(serverId)) {
+						this.emitServer({
+							type: WSMessageType.WS_MESSAGE_TYPE_ERROR,
+							payload: {
+								case: 'error',
+								value: create(ErrorMessageSchema, { error: 'Unknown demo server.' })
+							}
+						});
+						return;
+					}
+					this.stopSubscription(serverId);
+					this.subscriptions.set(serverId, tail);
+					this.emitServer({
+						type: WSMessageType.WS_MESSAGE_TYPE_SUBSCRIBED,
+						payload: {
+							case: 'subscribed',
+							value: create(SubscribedMessageSchema, { serverId })
+						}
+					});
+					const cleanup = fleet.events.subscribeLogs(serverId, tail, (event) => {
+						if (event.type === 'logs') {
+							this.emitServer({
+								type: WSMessageType.WS_MESSAGE_TYPE_LOGS,
+								payload: {
+									case: 'logs',
+									value: create(LogsMessageSchema, { serverId, logs: event.logs })
+								}
+							});
+						} else if (event.type === 'log') {
+							this.emitServer({
+								type: WSMessageType.WS_MESSAGE_TYPE_LOG,
+								payload: {
+									case: 'log',
+									value: create(LogMessageSchema, { serverId, log: event.log })
+								}
+							});
+						}
+					});
+					this.subscriptionCleanups.set(serverId, cleanup);
+					return;
+				}
 				const server = this.runtime.currentModel.servers.find((entry) => entry.id === serverId);
 				if (!server) {
 					this.emitServer({
@@ -156,7 +212,7 @@ export class LocalDemoSocket {
 				const payload = message.payload;
 				if (!payload || payload.case !== 'unsubscribe') return;
 				const { serverId = '' } = payload.value;
-				this.subscriptions.delete(serverId);
+				this.stopSubscription(serverId);
 				this.emitServer({
 					type: WSMessageType.WS_MESSAGE_TYPE_UNSUBSCRIBED,
 					payload: {
@@ -170,6 +226,31 @@ export class LocalDemoSocket {
 				const payload = message.payload;
 				if (!payload || payload.case !== 'command') return;
 				const { serverId = '', command = '' } = payload.value;
+				const fleet = findDemoFleet(this.runtime);
+				if (fleet) {
+					if (!fleet.state.server(serverId)) {
+						this.emitCommandResult(serverId, false, '', 'Unknown demo server.');
+						return;
+					}
+					try {
+						const result = fleet.serverService.sendCommand(
+							create(SendCommandRequestSchema, {
+								id: serverId,
+								command: command.trim(),
+								silent: payload.value.silent ?? false
+							})
+						);
+						this.emitCommandResult(serverId, result.success, result.output, result.error);
+					} catch (error) {
+						this.emitCommandResult(
+							serverId,
+							false,
+							'',
+							error instanceof Error ? error.message : 'Command failed.'
+						);
+					}
+					return;
+				}
 				const server = this.runtime.currentModel.servers.find((entry) => entry.id === serverId);
 				if (!server) {
 					this.emitCommandResult(serverId, false, '', 'Unknown demo server.');

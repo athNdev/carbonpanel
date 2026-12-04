@@ -114,7 +114,12 @@ export const DEMO_MOD_RESULTS: BrowseModResult[] = [
 	})
 ];
 
-function dep(projectId: string, dependencyType: string, title: string, versionId = ''): ModDependency {
+function dep(
+	projectId: string,
+	dependencyType: string,
+	title: string,
+	versionId = ''
+): ModDependency {
 	return create(ModDependencySchema, { projectId, versionId, dependencyType, title });
 }
 

@@ -28,20 +28,6 @@ import {
 	type DemoUpdateBatchItem
 } from './state';
 
-type BatchWindow = 'next_restart' | 'at_time' | 'idle';
-
-function windowFromProto(window: ConfigApplyWindow): BatchWindow {
-	if (window === ConfigApplyWindow.AT_TIME) return 'at_time';
-	if (window === ConfigApplyWindow.IDLE) return 'idle';
-	return 'next_restart';
-}
-
-function protoWindow(window: BatchWindow): ConfigApplyWindow {
-	if (window === 'at_time') return ConfigApplyWindow.AT_TIME;
-	if (window === 'idle') return ConfigApplyWindow.IDLE;
-	return ConfigApplyWindow.NEXT_RESTART;
-}
-
 function normalizeWindow(
 	window: ConfigApplyWindow,
 	applyAtUnix: bigint,

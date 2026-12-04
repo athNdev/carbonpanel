@@ -1,0 +1,195 @@
+// SPDX-License-Identifier: MPL-2.0
+// Combined registration contract for the OSS-516/519/520 demo adapters. Each
+// slice registers its generated service subset on one runtime and the local
+// socket reads the same fleet model.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { create, fromBinary, toBinary } from '@bufbuild/protobuf';
+import { ServerStatus } from '$lib/proto/carbonpanel/v1/common_pb';
+import {
+	GetServerRequestSchema,
+	StartServerRequestSchema
+} from '$lib/proto/carbonpanel/v1/server_pb';
+import { GetServerConfigRequestSchema } from '$lib/proto/carbonpanel/v1/config_pb';
+import { SearchDatapacksRequestSchema } from '$lib/proto/carbonpanel/v1/datapack_pb';
+import { ListWorldEntriesRequestSchema } from '$lib/proto/carbonpanel/v1/world_pb';
+import { ListWorldViewTargetsRequestSchema } from '$lib/proto/carbonpanel/v1/worldview_pb';
+import {
+	AuthMessageSchema,
+	CommandMessageSchema,
+	SubscribeMessageSchema,
+	WSMessageType,
+	WebSocketClientMessageSchema,
+	WebSocketServerMessageSchema,
+	type WebSocketClientMessage,
+	type WebSocketServerMessage
+} from '$lib/proto/carbonpanel/v1/websocket_pb';
+import { PublicDemoRuntime } from './runtime';
+import { registerPublicDemoFleet } from './fleet/register';
+import { registerPublicDemoSettings } from './settings/register';
+import { registerPublicDemoContent } from './content/register';
+import { LocalDemoSocket } from './socket';
+
+function registered(runtime: PublicDemoRuntime, typeName: string) {
+	return runtime.getServiceRegistrations().find((entry) => entry.service.typeName === typeName);
+}
+
+function implementation(runtime: PublicDemoRuntime, typeName: string) {
+	const registration = registered(runtime, typeName);
+	assert.ok(registration, `${typeName} is registered`);
+	return registration.implementation as Record<string, (...args: unknown[]) => unknown>;
+}
+
+function combinedRuntime(): PublicDemoRuntime {
+	const runtime = new PublicDemoRuntime();
+	registerPublicDemoFleet(runtime);
+	registerPublicDemoSettings(runtime);
+	registerPublicDemoContent(runtime);
+	return runtime;
+}
+
+test('every slice registers its services and methods on the demo runtime', async () => {
+	const runtime = combinedRuntime();
+	const properties = runtime.properties();
+	const byName = new Map(properties.services.map((service) => [service.typeName, service]));
+
+	const expected: Array<[string, string]> = [
+		['carbonpanel.v1.NodeService', 'pingNode'],
+		['carbonpanel.v1.ServerService', 'startServer'],
+		['carbonpanel.v1.ConfigService', 'getServerConfig'],
+		['carbonpanel.v1.TaskService', 'listTasks'],
+		['carbonpanel.v1.DatapackService', 'searchDatapacks'],
+		['carbonpanel.v1.ModBrowseService', 'searchMods'],
+		['carbonpanel.v1.WorldService', 'listWorldEntries'],
+		['carbonpanel.v1.WorldViewService', 'listWorldViewTargets']
+	];
+	for (const [typeName, method] of expected) {
+		const service = byName.get(typeName);
+		assert.ok(service, `${typeName} is registered`);
+		assert.ok(service.implemented.includes(method), `${typeName}.${method} is registered`);
+	}
+
+	// Unrelated demo calls stay absent rather than becoming generic successes.
+	assert.equal(registered(runtime, 'carbonpanel.v1.FileService'), undefined);
+
+	const server = implementation(runtime, 'carbonpanel.v1.ServerService');
+	const started = (await server.startServer(
+		create(StartServerRequestSchema, { id: 'demo-server-paper' })
+	)) as { status: string };
+	assert.equal(started.status, 'starting');
+
+	const config = implementation(runtime, 'carbonpanel.v1.ConfigService');
+	const edited = (await config.getServerConfig(
+		create(GetServerConfigRequestSchema, { serverId: 'demo-server-vanilla' })
+	)) as { categories: unknown[] };
+	assert.ok(edited.categories.length > 0);
+
+	const datapacks = implementation(runtime, 'carbonpanel.v1.DatapackService');
+	const found = (await datapacks.searchDatapacks(
+		create(SearchDatapacksRequestSchema, {
+			query: 'terrain',
+			gameVersion: '1.21.1',
+			limit: 10,
+			offset: 0
+		})
+	)) as { totalCount: number };
+	assert.equal(found.totalCount, 1);
+
+	const world = implementation(runtime, 'carbonpanel.v1.WorldService');
+	const entries = (await world.listWorldEntries(create(ListWorldEntriesRequestSchema, {}))) as {
+		entries: unknown[];
+	};
+	assert.ok(entries.entries.length >= 2);
+
+	const worldView = implementation(runtime, 'carbonpanel.v1.WorldViewService');
+	const targets = (await worldView.listWorldViewTargets(
+		create(ListWorldViewTargetsRequestSchema, {})
+	)) as { targets: unknown[] };
+	assert.ok(targets.targets.length >= 1);
+
+	// Reset restores the fleet while leaving the registrations mounted.
+	runtime.reset();
+	const detail = (await server.getServer(
+		create(GetServerRequestSchema, { id: 'demo-server-paper' })
+	)) as { server?: { status: ServerStatus } };
+	assert.equal(detail.server?.status, ServerStatus.STOPPED);
+	assert.ok(registered(runtime, 'carbonpanel.v1.ServerService'));
+});
+
+function send(socket: LocalDemoSocket, message: WebSocketClientMessage): void {
+	socket.send(toBinary(WebSocketClientMessageSchema, message));
+}
+
+async function messages(
+	socket: LocalDemoSocket,
+	action: () => void
+): Promise<WebSocketServerMessage[]> {
+	const received: WebSocketServerMessage[] = [];
+	socket.onmessage = (event) => {
+		const data = (event as MessageEvent).data as ArrayBuffer;
+		received.push(fromBinary(WebSocketServerMessageSchema, new Uint8Array(data)));
+	};
+	action();
+	await Promise.resolve();
+	return received;
+}
+
+test('the local socket reads the registered fleet model', async () => {
+	const runtime = combinedRuntime();
+	const socket = new LocalDemoSocket('/ws', runtime);
+	await new Promise<void>((resolve) => {
+		socket.onopen = () => resolve();
+	});
+
+	await messages(socket, () =>
+		send(
+			socket,
+			create(WebSocketClientMessageSchema, {
+				type: WSMessageType.WS_MESSAGE_TYPE_AUTH,
+				payload: { case: 'auth', value: create(AuthMessageSchema, { token: 'demo' }) }
+			})
+		)
+	);
+
+	const subscribed = await messages(socket, () =>
+		send(
+			socket,
+			create(WebSocketClientMessageSchema, {
+				type: WSMessageType.WS_MESSAGE_TYPE_SUBSCRIBE,
+				payload: {
+					case: 'subscribe',
+					value: create(SubscribeMessageSchema, { serverId: 'demo-server-vanilla', tail: 2 })
+				}
+			})
+		)
+	);
+	assert.equal(subscribed[0]?.type, WSMessageType.WS_MESSAGE_TYPE_SUBSCRIBED);
+	const logs = subscribed.find((message) => message.type === WSMessageType.WS_MESSAGE_TYPE_LOGS);
+	assert.equal(logs?.payload.case, 'logs');
+	assert.equal(logs?.payload.case === 'logs' ? logs.payload.value.logs.length : 0, 2);
+
+	const command = await messages(socket, () =>
+		send(
+			socket,
+			create(WebSocketClientMessageSchema, {
+				type: WSMessageType.WS_MESSAGE_TYPE_COMMAND,
+				payload: {
+					case: 'command',
+					value: create(CommandMessageSchema, {
+						serverId: 'demo-server-vanilla',
+						command: 'say hello'
+					})
+				}
+			})
+		)
+	);
+	const result = command.find(
+		(message) => message.type === WSMessageType.WS_MESSAGE_TYPE_COMMAND_RESULT
+	);
+	assert.equal(result?.payload.case, 'commandResult');
+	assert.equal(
+		result?.payload.case === 'commandResult' ? result.payload.value.success : false,
+		true
+	);
+	socket.close();
+});

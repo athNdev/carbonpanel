@@ -32,7 +32,12 @@ import {
 	type SearchModsResponse
 } from '$lib/proto/carbonpanel/v1/mod_browse_pb';
 import type { DemoDatapackService, DemoModBrowseService } from './contracts';
-import { DEMO_DATAPACK_CATALOG, DEMO_INSTALLED_DATAPACKS, DEMO_MOD_RESULTS, DEMO_MOD_VERSIONS } from './fixtures/catalog';
+import {
+	DEMO_DATAPACK_CATALOG,
+	DEMO_INSTALLED_DATAPACKS,
+	DEMO_MOD_RESULTS,
+	DEMO_MOD_VERSIONS
+} from './fixtures/catalog';
 
 function normalize(s: string): string {
 	return s.trim().toLowerCase();
@@ -44,7 +49,10 @@ function includesQuery(haystack: string, query: string): boolean {
 }
 
 export class DemoCatalogService implements DemoDatapackService, DemoModBrowseService {
-	private installedByServer = new Map<string, ReturnType<typeof create<typeof InstalledDatapackSchema>>[]>();
+	private installedByServer = new Map<
+		string,
+		ReturnType<typeof create<typeof InstalledDatapackSchema>>[]
+	>();
 
 	constructor() {
 		this.reset();
@@ -63,7 +71,9 @@ export class DemoCatalogService implements DemoDatapackService, DemoModBrowseSer
 		const version = normalize(request.gameVersion ?? '');
 		const filtered = DEMO_DATAPACK_CATALOG.filter((d) => {
 			const matchesQuery =
-				includesQuery(d.name, query) || includesQuery(d.summary, query) || includesQuery(d.slug, query);
+				includesQuery(d.name, query) ||
+				includesQuery(d.summary, query) ||
+				includesQuery(d.slug, query);
 			const matchesVersion = !version || d.gameVersions.some((v) => normalize(v) === version);
 			return matchesQuery && matchesVersion;
 		});
@@ -81,7 +91,8 @@ export class DemoCatalogService implements DemoDatapackService, DemoModBrowseSer
 
 	async installDatapack(request: InstallDatapackRequest): Promise<InstallDatapackResponse> {
 		const catalog = DEMO_DATAPACK_CATALOG.find((d) => d.id === request.datapackId);
-		const fileName = request.fileName || (catalog ? `${catalog.slug}.zip` : `${request.datapackId}.zip`);
+		const fileName =
+			request.fileName || (catalog ? `${catalog.slug}.zip` : `${request.datapackId}.zip`);
 		const installed = create(InstalledDatapackSchema, {
 			fileName,
 			displayName: catalog?.name ?? request.datapackId,
@@ -142,9 +153,16 @@ export class DemoCatalogService implements DemoDatapackService, DemoModBrowseSer
 	async searchMods(request: SearchModsRequest): Promise<SearchModsResponse> {
 		const query = request.query ?? '';
 		const filtered = DEMO_MOD_RESULTS.filter(
-			(m) => includesQuery(m.title, query) || includesQuery(m.description, query) || includesQuery(m.slug, query)
+			(m) =>
+				includesQuery(m.title, query) ||
+				includesQuery(m.description, query) ||
+				includesQuery(m.slug, query)
 		);
-		return create(SearchModsResponseSchema, { results: filtered, count: filtered.length, warnings: [] });
+		return create(SearchModsResponseSchema, {
+			results: filtered,
+			count: filtered.length,
+			warnings: []
+		});
 	}
 
 	async getModVersions(request: GetModVersionsRequest): Promise<GetModVersionsResponse> {
@@ -158,7 +176,8 @@ export class DemoCatalogService implements DemoDatapackService, DemoModBrowseSer
 			success: true,
 			installed,
 			errors: [],
-			message: installed.length > 0 ? `Installed ${installed.length} demo mod(s)` : 'No mods installed'
+			message:
+				installed.length > 0 ? `Installed ${installed.length} demo mod(s)` : 'No mods installed'
 		});
 	}
 }

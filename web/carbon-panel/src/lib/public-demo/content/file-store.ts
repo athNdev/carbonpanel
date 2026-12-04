@@ -168,7 +168,9 @@ export class MemoryDemoFileStore {
 		if (norm === '/') throw new Error('Cannot write root');
 		const existing = this.records.get(norm);
 		if (existing?.info.isDir) throw new Error('Cannot write directory');
-		const previousSize = existing?.bytes?.byteLength ?? (existing?.text ? new TextEncoder().encode(existing.text).byteLength : 0);
+		const previousSize =
+			existing?.bytes?.byteLength ??
+			(existing?.text ? new TextEncoder().encode(existing.text).byteLength : 0);
 		const delta = bytes.byteLength - previousSize;
 		this.assertLimits(delta > 0 ? delta : 0, !existing);
 		this.ensureParent(norm);
@@ -181,7 +183,11 @@ export class MemoryDemoFileStore {
 			isEditable: isTextPath(norm) || text != null,
 			children: []
 		});
-		this.records.set(norm, { info, bytes, text: text ?? (isTextPath(norm) ? new TextDecoder().decode(bytes) : undefined) });
+		this.records.set(norm, {
+			info,
+			bytes,
+			text: text ?? (isTextPath(norm) ? new TextDecoder().decode(bytes) : undefined)
+		});
 		return info;
 	}
 

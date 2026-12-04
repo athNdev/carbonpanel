@@ -21,8 +21,14 @@ export function seedDemoFileStore(store: MemoryDemoFileStore): void {
 	store.mkdir('/world');
 	store.mkdir('/world/datapacks');
 	store.mkdir('/config');
-	store.writeText('/config/server.properties', 'motd=Carbon Panel Demo\nmax-players=20\ndifficulty=normal\n');
-	store.writeText('/world/datapacks/README.txt', 'Synthetic demo datapacks live here. No real provider downloads.');
+	store.writeText(
+		'/config/server.properties',
+		'motd=Carbon Panel Demo\nmax-players=20\ndifficulty=normal\n'
+	);
+	store.writeText(
+		'/world/datapacks/README.txt',
+		'Synthetic demo datapacks live here. No real provider downloads.'
+	);
 	store.writeBytes(
 		'/world/demo-map-preview.svg',
 		new TextEncoder().encode(DEMO_MAP_IMAGE_SVG),

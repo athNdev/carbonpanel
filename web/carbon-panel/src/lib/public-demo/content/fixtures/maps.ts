@@ -2,14 +2,8 @@
 
 import { create } from '@bufbuild/protobuf';
 import { timestampFromDate } from '@bufbuild/protobuf/wkt';
-import { create as createMsg } from '@bufbuild/protobuf';
 import {
 	CapabilitySchema,
-	ListCapabilitiesResponseSchema,
-	ListMapOverlaysResponseSchema,
-	ListWorldViewTargetsResponseSchema,
-	GetWorldViewSessionResponseSchema,
-	GetWorldViewStatusResponseSchema,
 	MapOverlaySchema,
 	RendererDescriptorSchema,
 	RendererState,
@@ -88,11 +82,27 @@ export const DEMO_WORLDVIEW_TARGETS: WorldViewTarget[] = [
 export function demoCapabilitiesFor(type: RendererType): Capability[] {
 	if (type === RendererType.NATIVE) {
 		return [
-			create(CapabilitySchema, { name: 'map.2d', supported: true, detail: 'Synthetic terrain preview' }),
-			create(CapabilitySchema, { name: 'map.3d', supported: false, detail: 'Not available in demo' }),
+			create(CapabilitySchema, {
+				name: 'map.2d',
+				supported: true,
+				detail: 'Synthetic terrain preview'
+			}),
+			create(CapabilitySchema, {
+				name: 'map.3d',
+				supported: false,
+				detail: 'Not available in demo'
+			}),
 			create(CapabilitySchema, { name: 'dimensions', supported: true, detail: 'Overworld only' }),
-			create(CapabilitySchema, { name: 'markers', supported: true, detail: 'Panel-owned overlays' }),
-			create(CapabilitySchema, { name: 'players', supported: false, detail: 'No live players in demo' })
+			create(CapabilitySchema, {
+				name: 'markers',
+				supported: true,
+				detail: 'Panel-owned overlays'
+			}),
+			create(CapabilitySchema, {
+				name: 'players',
+				supported: false,
+				detail: 'No live players in demo'
+			})
 		];
 	}
 	return [
@@ -133,6 +143,10 @@ export const DEMO_MAP_OVERLAYS: MapOverlay[] = [
 	})
 ];
 
-export function demoWorldViewTargetKey(serverId: string, levelName = 'world', dimension = 'minecraft:overworld'): string {
+export function demoWorldViewTargetKey(
+	serverId: string,
+	levelName = 'world',
+	dimension = 'minecraft:overworld'
+): string {
 	return `${serverId}:${levelName}:${dimension}`;
 }

@@ -59,6 +59,7 @@ for attempt in $(seq 1 "$max_attempts"); do
 		UI_VERSION="${APP_VERSION:-$(git describe --tags --always 2>/dev/null || printf dev)}"
 		printf '{"profile":"public-demo","sourceRevision":"%s","version":"%s","fixtureVersion":1}\n' \
 			"$CARBONPANEL_DEMO_SOURCE" "$UI_VERSION" > demo-build/demo.json
+		printf '{"version":"%s"}\n' "$UI_VERSION" > demo-build/version.json
 		exit 0
 	fi
 	if [ "$rc" -ne 132 ] && [ "$rc" -ne 139 ]; then

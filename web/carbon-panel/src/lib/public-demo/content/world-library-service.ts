@@ -15,7 +15,6 @@ import {
 	type ConfigDraftPreview,
 	type ProviderCapability,
 	type WorldConfigSchema,
-	type WorldEntry,
 	type WorldImportJob,
 	type WorldRevision
 } from '$lib/proto/carbonpanel/v1/world_pb';
@@ -35,8 +34,12 @@ import type {
 	WorldBindingView
 } from '$lib/features/world-library/actions';
 import type { DemoWorldLibrarySeed, DemoWorldLibraryService } from './contracts';
-import { DEMO_WORLD_BINDINGS, DEMO_WORLD_ENTRIES, DEMO_WORLD_IMPORT_JOBS, DEMO_WORLD_REVISIONS } from './fixtures/world-library';
-import { create as createProto } from '@bufbuild/protobuf';
+import {
+	DEMO_WORLD_BINDINGS,
+	DEMO_WORLD_ENTRIES,
+	DEMO_WORLD_IMPORT_JOBS,
+	DEMO_WORLD_REVISIONS
+} from './fixtures/world-library';
 import { WorldBindingSchema } from '$lib/proto/carbonpanel/v1/world_pb';
 
 function ts(iso = '2026-04-01T12:00:00Z') {
@@ -47,7 +50,10 @@ function cloneSeed(): DemoWorldLibrarySeed {
 	return {
 		entries: DEMO_WORLD_ENTRIES.map((e) => create(WorldEntrySchema, e)),
 		revisions: Object.fromEntries(
-			Object.entries(DEMO_WORLD_REVISIONS).map(([k, v]) => [k, v.map((r) => create(WorldRevisionSchema, r))])
+			Object.entries(DEMO_WORLD_REVISIONS).map(([k, v]) => [
+				k,
+				v.map((r) => create(WorldRevisionSchema, r))
+			])
 		),
 		bindings: DEMO_WORLD_BINDINGS.map((b) => create(WorldBindingSchema, b)),
 		importJobs: DEMO_WORLD_IMPORT_JOBS.map((j) => create(WorldImportJobSchema, j))
@@ -61,7 +67,9 @@ export class DemoWorldLibraryServiceImpl implements DemoWorldLibraryService {
 		this.seed = cloneSeed();
 	}
 
-	async importWorld(input: ImportWorldInput): Promise<{ job?: WorldImportJob; revision?: WorldRevision }> {
+	async importWorld(
+		input: ImportWorldInput
+	): Promise<{ job?: WorldImportJob; revision?: WorldRevision }> {
 		const entryId = input.entryId ?? `wld-demo-${input.requestId}`;
 		const revisionId = `rev-demo-${input.requestId}`;
 		const job = create(WorldImportJobSchema, {
@@ -119,7 +127,9 @@ export class DemoWorldLibraryServiceImpl implements DemoWorldLibraryService {
 		return { job, revision };
 	}
 
-	async checkCompatibility(_input: CheckCompatibilityInput): Promise<CompatibilityReport | undefined> {
+	async checkCompatibility(
+		_input: CheckCompatibilityInput
+	): Promise<CompatibilityReport | undefined> {
 		return undefined;
 	}
 
@@ -230,7 +240,9 @@ export class DemoWorldLibraryServiceImpl implements DemoWorldLibraryService {
 	}
 
 	async listImportJobs(entryId: string): Promise<WorldImportJob[]> {
-		return this.seed.importJobs.filter((j) => j.worldEntryId === entryId).map((j) => create(WorldImportJobSchema, j));
+		return this.seed.importJobs
+			.filter((j) => j.worldEntryId === entryId)
+			.map((j) => create(WorldImportJobSchema, j));
 	}
 }
 

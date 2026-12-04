@@ -119,9 +119,7 @@ export interface DemoWorldViewSeed {
 }
 
 export interface DemoWorldViewService {
-	listWorldViewTargets(
-		request: ListWorldViewTargetsRequest
-	): Promise<ListWorldViewTargetsResponse>;
+	listWorldViewTargets(request: ListWorldViewTargetsRequest): Promise<ListWorldViewTargetsResponse>;
 	getWorldViewStatus(request: GetWorldViewStatusRequest): Promise<GetWorldViewStatusResponse>;
 	getWorldViewSession(request: GetWorldViewSessionRequest): Promise<GetWorldViewSessionResponse>;
 	listCapabilities(request: ListCapabilitiesRequest): Promise<ListCapabilitiesResponse>;

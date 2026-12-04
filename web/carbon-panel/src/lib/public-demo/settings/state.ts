@@ -9,7 +9,6 @@ import {
 	ConfigPropertySchema,
 	type GetUpdateBatchResponse,
 	GetUpdateBatchResponseSchema,
-	type StagedUpdateItem,
 	StagedUpdateItemSchema
 } from '$lib/proto/carbonpanel/v1/config_pb';
 import { timestampFromMs } from '@bufbuild/protobuf/wkt';

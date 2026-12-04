@@ -6,20 +6,27 @@ status: draft
 owners: [oss-runtime]
 code_refs:
   - web/carbon-panel/src/lib/public-demo
+  - web/carbon-panel/src/lib/public-demo/fleet/register.ts
+  - web/carbon-panel/src/lib/public-demo/settings/register.ts
+  - web/carbon-panel/src/lib/public-demo/content/register.ts
   - web/carbon-panel/src/lib/api/panel-transport.ts
   - web/carbon-panel/src/lib/api/panel-session.ts
   - web/carbon-panel/src/lib/api/panel-demo-banner.svelte
   - web/carbon-panel/src/lib/stores/websocket-dependencies.ts
   - web/carbon-panel/sveltekit.config.js
   - scripts/web-demo-build.sh
+  - scripts/web-build.sh
 ---
 
 # Choice
 
 `CARBONPANEL_BUILD_PROFILE=demo` rewrites four exact module specifiers to
 `src/lib/public-demo/*` at build time and writes `web/carbon-panel/demo-build`.
-The ordinary build resolves the real production modules and embeds only
-`web/carbon-panel/build`. There is no runtime profile flag.
+The OSS-522 artifact workflow instead opts in with `CARBONPANEL_PUBLIC_DEMO=1`
+and packages the ordinary `build` directory; both selectors are compile-time
+and ordinary builds set neither. The ordinary build resolves the real
+production modules and embeds only `web/carbon-panel/build`. There is no
+runtime profile flag.
 
 - `$lib/api/panel-transport` selects the generated-Connect router transport.
 - `$lib/api/panel-session` seeds a synthetic in-memory session before layout
@@ -44,7 +51,9 @@ external navigation and resource URLs fail closed with a local response.
 
 Demo adapters register through `getPublicDemoRuntime().registerService`,
 `registerRestHandler` and `registerPublicDemoService/RestHandler`; their
-properties are published on `globalThis.__CARBON_PUBLIC_DEMO__`. Optional fleet
-modules may export `registerPublicDemoFleet(runtime)`. Every demo build must be
+properties are published on `globalThis.__CARBON_PUBLIC_DEMO__`. Fleet, settings
+and content each ship a `register.ts` that exports `registerPublicDemoFleet`,
+`registerPublicDemoSettings` or `registerPublicDemoContent`; the demo session
+loads every matching module through a Vite glob. Every demo build must be
 checked for ordinary-build absence of demo fixtures and for real browser
 rendering on the static artifact.

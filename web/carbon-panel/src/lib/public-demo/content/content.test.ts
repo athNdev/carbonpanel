@@ -17,6 +17,7 @@ import {
 } from '../../proto/carbonpanel/v1/mod_browse_pb';
 import {
 	GetWorldViewSessionRequestSchema,
+	ListMapOverlaysRequestSchema,
 	ListWorldViewTargetsRequestSchema,
 	SetMapOverlayRequestSchema,
 	WorldRefSchema,
@@ -37,7 +38,12 @@ import {
 test('datapack catalog search is deterministic and filterable', async () => {
 	const svc = createDemoCatalogService();
 	const res = await svc.searchDatapacks(
-		create(SearchDatapacksRequestSchema, { query: 'terrain', gameVersion: '1.21.1', limit: 10, offset: 0 })
+		create(SearchDatapacksRequestSchema, {
+			query: 'terrain',
+			gameVersion: '1.21.1',
+			limit: 10,
+			offset: 0
+		})
 	);
 	assert.equal(res.totalCount, 1);
 	assert.equal(res.datapacks[0]?.name, 'Terra Sample');
@@ -53,17 +59,26 @@ test('datapack install/list/delete mutates in-memory state and reset restores se
 			gameVersion: '1.21.1'
 		})
 	);
-	let list = await svc.listDatapacks(create(ListDatapacksRequestSchema, { serverId: 'srv-demo-survival' }));
+	let list = await svc.listDatapacks(
+		create(ListDatapacksRequestSchema, { serverId: 'srv-demo-survival' })
+	);
 	assert.ok(list.datapacks.some((d) => d.fileName === 'villager-tweaks.zip'));
 
 	await svc.deleteDatapack(
-		create(DeleteDatapackRequestSchema, { serverId: 'srv-demo-survival', fileName: 'villager-tweaks.zip' })
+		create(DeleteDatapackRequestSchema, {
+			serverId: 'srv-demo-survival',
+			fileName: 'villager-tweaks.zip'
+		})
 	);
-	list = await svc.listDatapacks(create(ListDatapacksRequestSchema, { serverId: 'srv-demo-survival' }));
+	list = await svc.listDatapacks(
+		create(ListDatapacksRequestSchema, { serverId: 'srv-demo-survival' })
+	);
 	assert.ok(!list.datapacks.some((d) => d.fileName === 'villager-tweaks.zip'));
 
 	svc.reset();
-	list = await svc.listDatapacks(create(ListDatapacksRequestSchema, { serverId: 'srv-demo-survival' }));
+	list = await svc.listDatapacks(
+		create(ListDatapacksRequestSchema, { serverId: 'srv-demo-survival' })
+	);
 	assert.ok(list.datapacks.some((d) => d.fileName === 'terra-sample.zip'));
 });
 
@@ -79,18 +94,26 @@ test('datapack upload is bounded to demo fixture store and can be staged', async
 	);
 	assert.equal(res.staged, true);
 	assert.equal(res.datapack?.fileName, 'custom-pack.zip');
-	const list = await svc.listDatapacks(create(ListDatapacksRequestSchema, { serverId: 'srv-demo-survival' }));
+	const list = await svc.listDatapacks(
+		create(ListDatapacksRequestSchema, { serverId: 'srv-demo-survival' })
+	);
 	assert.ok(!list.datapacks.some((d) => d.fileName === 'custom-pack.zip'));
 });
 
 test('mod browse provides deterministic search, versions and install response', async () => {
 	const svc = createDemoCatalogService();
-	const search = await svc.searchMods(create(SearchModsRequestSchema, { query: 'lumen', serverId: 'srv-demo-survival' }));
+	const search = await svc.searchMods(
+		create(SearchModsRequestSchema, { query: 'lumen', serverId: 'srv-demo-survival' })
+	);
 	assert.equal(search.count, 1);
 	assert.equal(search.results[0]?.slug, 'lumen-perf');
 
 	const versions = await svc.getModVersions(
-		create(GetModVersionsRequestSchema, { serverId: 'srv-demo-survival', project: 'demo-sodium-like', platform: 'modrinth' })
+		create(GetModVersionsRequestSchema, {
+			serverId: 'srv-demo-survival',
+			project: 'demo-sodium-like',
+			platform: 'modrinth'
+		})
 	);
 	assert.equal(versions.count, 1);
 	assert.equal(versions.versions[0]?.fileName, 'lumen-perf-1.2.0.jar');
@@ -98,7 +121,13 @@ test('mod browse provides deterministic search, versions and install response', 
 	const install = await svc.installMods(
 		create(InstallModsRequestSchema, {
 			serverId: 'srv-demo-survival',
-			items: [{ name: 'Lumen Perf', fileName: 'lumen-perf-1.2.0.jar', downloadUrl: 'demo://mods/lumen-perf-1.2.0.jar' }]
+			items: [
+				{
+					name: 'Lumen Perf',
+					fileName: 'lumen-perf-1.2.0.jar',
+					downloadUrl: 'demo://mods/lumen-perf-1.2.0.jar'
+				}
+			]
 		})
 	);
 	assert.equal(install.success, true);
@@ -144,7 +173,11 @@ test('worldview service returns safe same-origin session paths and mutable overl
 	const session = await svc.getWorldViewSession(
 		create(GetWorldViewSessionRequestSchema, {
 			serverId: 'srv-demo-survival',
-			worldRef: create(WorldRefSchema, { kind: WorldRef_Kind.SERVER_LOCAL, serverId: 'srv-demo-survival', levelName: 'world' })
+			worldRef: create(WorldRefSchema, {
+				kind: WorldRef_Kind.SERVER_LOCAL,
+				serverId: 'srv-demo-survival',
+				levelName: 'world'
+			})
 		})
 	);
 	assert.equal(resolveEmbedSrc(session.proxyPath), session.proxyPath);
@@ -156,7 +189,11 @@ test('worldview service returns safe same-origin session paths and mutable overl
 			overlay: create(MapOverlaySchema, {
 				id: 'ov-test',
 				serverId: 'srv-demo-survival',
-				worldRef: create(WorldRefSchema, { kind: WorldRef_Kind.SERVER_LOCAL, serverId: 'srv-demo-survival', levelName: 'world' }),
+				worldRef: create(WorldRefSchema, {
+					kind: WorldRef_Kind.SERVER_LOCAL,
+					serverId: 'srv-demo-survival',
+					levelName: 'world'
+				}),
 				dimension: 'minecraft:overworld',
 				kind: 'poi',
 				x: 1,
@@ -167,7 +204,12 @@ test('worldview service returns safe same-origin session paths and mutable overl
 			})
 		})
 	);
-	const overlays = await svc.listMapOverlays({ serverId: 'srv-demo-survival', dimension: 'minecraft:overworld', worldRef: undefined } as any);
+	const overlays = await svc.listMapOverlays(
+		create(ListMapOverlaysRequestSchema, {
+			serverId: 'srv-demo-survival',
+			dimension: 'minecraft:overworld'
+		})
+	);
 	assert.ok(overlays.overlays.some((o) => o.id === 'ov-test'));
 });
 
@@ -175,10 +217,16 @@ test('content bundle seeds bounded files and resets as a unit', async () => {
 	const bundle = createDemoContentBundle();
 	assert.ok(DEMO_DATAPACK_CATALOG.length >= 3);
 	assert.ok(DEMO_MAP_IMAGE_SVG.includes('<svg'));
-	assert.equal(bundle.files.readText('/config/server.properties').includes('Carbon Panel Demo'), true);
+	assert.equal(
+		bundle.files.readText('/config/server.properties').includes('Carbon Panel Demo'),
+		true
+	);
 	assert.ok(bundle.files.stat('/world/demo-map-preview.svg'));
 
 	bundle.files.writeText('/config/server.properties', 'motd=changed\n');
 	bundle.reset();
-	assert.equal(bundle.files.readText('/config/server.properties').includes('Carbon Panel Demo'), true);
+	assert.equal(
+		bundle.files.readText('/config/server.properties').includes('Carbon Panel Demo'),
+		true
+	);
 });
