@@ -8,7 +8,7 @@
  * host path, a real downloadable archive, or an external provider URL.
  */
 
-import { create } from '@bufbuild/protobuf';
+import { clone, create } from '@bufbuild/protobuf';
 import { timestampFromDate } from '@bufbuild/protobuf/wkt';
 import {
 	ActivityLogEntrySchema,
@@ -369,7 +369,16 @@ export function demoOperations(serverId: DemoContentServerId): LifecycleOperatio
 	);
 }
 
-export const DEMO_MODULE_TEMPLATES: ModuleTemplate[] = [
+/**
+ * Fresh copies of the template seed. Protobuf messages are mutable, and the
+ * template port messages are referenced by installed modules, so every read
+ * gets its own graph instead of aliasing this module-level seed.
+ */
+export function cloneDemoModuleTemplates(): ModuleTemplate[] {
+	return DEMO_MODULE_TEMPLATES.map((template) => clone(ModuleTemplateSchema, template));
+}
+
+const DEMO_MODULE_TEMPLATES: ModuleTemplate[] = [
 	create(ModuleTemplateSchema, {
 		id: 'demo-template-metrics',
 		name: 'Demo Metrics',
@@ -485,8 +494,11 @@ const MODULE_SEEDS: Record<
 	]
 };
 
-export function demoModules(serverId: DemoContentServerId): Module[] {
-	const templates = new Map(DEMO_MODULE_TEMPLATES.map((template) => [template.id, template]));
+export function demoModules(
+	serverId: DemoContentServerId,
+	templateSeed: readonly ModuleTemplate[] = DEMO_MODULE_TEMPLATES
+): Module[] {
+	const templates = new Map(templateSeed.map((template) => [template.id, template]));
 	return MODULE_SEEDS[serverId].map((seed) => {
 		const template = templates.get(seed.templateId);
 		return create(ModuleSchema, {
@@ -509,16 +521,21 @@ export function demoModules(serverId: DemoContentServerId): Module[] {
 			cpuPercent: seed.cpuPercent,
 			serverName: DEMO_SERVER_NAMES[serverId],
 			templateName: template?.name ?? seed.templateId,
-			ports: (template?.ports ?? []).map((port) => create(ModulePortSchema, port)),
+			ports: (template?.ports ?? []).map((port) => clone(ModulePortSchema, port)),
 			createdByUserId: 'demo-operator',
 			createdByUsername: 'demo_operator'
 		});
 	});
 }
 
-export function demoModuleById(moduleId: string): Module | undefined {
+export function demoModuleById(
+	moduleId: string,
+	templateSeed: readonly ModuleTemplate[] = DEMO_MODULE_TEMPLATES
+): Module | undefined {
 	for (const serverId of DEMO_CONTENT_SERVER_IDS) {
-		const module = demoModules(serverId).find((candidate) => candidate.id === moduleId);
+		const module = demoModules(serverId, templateSeed).find(
+			(candidate) => candidate.id === moduleId
+		);
 		if (module) return module;
 	}
 	return undefined;

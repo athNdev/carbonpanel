@@ -27,7 +27,7 @@ import {
 import { ListOperationsRequestSchema } from '$lib/proto/carbonpanel/v1/operation_pb';
 import {
 	DEMO_CONTENT_SERVER_IDS,
-	DEMO_MODULE_TEMPLATES,
+	cloneDemoModuleTemplates,
 	demoActivity,
 	demoBackups,
 	demoMods,
@@ -198,7 +198,7 @@ test('unknown servers are refused instead of returning another server fixture', 
 
 test('content fixtures contain no external URL and make no fetch calls', () => {
 	const serialized = json({
-		templates: DEMO_MODULE_TEMPLATES,
+		templates: cloneDemoModuleTemplates(),
 		modules: DEMO_CONTENT_SERVER_IDS.flatMap((serverId) => demoModules(serverId)),
 		mods: DEMO_CONTENT_SERVER_IDS.flatMap((serverId) => demoMods(serverId)),
 		backups: DEMO_CONTENT_SERVER_IDS.flatMap((serverId) => demoBackups(serverId)),
@@ -292,6 +292,112 @@ test('mutation methods stay absent and fail with typed Unimplemented', async () 
 		create(ListFilesRequestSchema, { serverId: VANILLA, path: '', tree: false })
 	);
 	assert.ok(listed.files.length > 0);
+});
+
+test('module templates and ports are cloned per runtime and reset to the seed', () => {
+	const first = runtimeWithContent();
+	const second = runtimeWithContent();
+	const firstModules = handler(first, 'carbonpanel.v1.ModuleService');
+	const secondModules = handler(second, 'carbonpanel.v1.ModuleService');
+
+	const templates = firstModules.listModuleTemplates(
+		create(ListModuleTemplatesRequestSchema, {})
+	) as {
+		templates: Array<{
+			name: string;
+			ports: Array<{ name: string }>;
+		}>;
+	};
+	const metrics = templates.templates.find((template) => template.name === 'Demo Metrics');
+	assert.ok(metrics?.ports[0], 'the seeded metrics template carries a port');
+	metrics.name = 'Tampered Metrics';
+	metrics.ports[0].name = 'Tampered Metrics Port';
+
+	const modules = firstModules.listModules(
+		create(ListModulesRequestSchema, { serverId: PAPER })
+	) as { modules: Array<{ ports: Array<{ name: string }> }> };
+	assert.ok(modules.modules[0]?.ports[0], 'the paper module carries a template port');
+	modules.modules[0].ports[0].name = 'Tampered Module Port';
+
+	// The same runtime's next read must not see a visitor mutation. Isolation
+	// across runtimes and reset are not enough if the live seed was aliased.
+	const sameRuntimeTemplates = firstModules.listModuleTemplates(
+		create(ListModuleTemplatesRequestSchema, {})
+	) as { templates: Array<{ name: string; ports: Array<{ name: string }> }> };
+	const sameRuntimeMetrics = sameRuntimeTemplates.templates.find(
+		(template) => template.name === 'Demo Metrics'
+	);
+	assert.equal(
+		sameRuntimeMetrics?.name,
+		'Demo Metrics',
+		'a returned template mutation stays local'
+	);
+	assert.equal(sameRuntimeMetrics?.ports[0]?.name, 'Metrics');
+	const sameRuntimePaper = firstModules.listModules(
+		create(ListModulesRequestSchema, { serverId: PAPER })
+	) as { modules: Array<{ ports: Array<{ name: string }> }> };
+	assert.equal(
+		sameRuntimePaper.modules[0]?.ports[0]?.name,
+		'Map',
+		'a returned module port mutation stays local'
+	);
+
+	// A second runtime never sees the first runtime's mutations.
+	const secondTemplates = secondModules.listModuleTemplates(
+		create(ListModuleTemplatesRequestSchema, {})
+	) as { templates: Array<{ name: string; ports: Array<{ name: string }> }> };
+	const secondMetrics = secondTemplates.templates.find(
+		(template) => template.name === 'Demo Metrics'
+	);
+	assert.equal(secondMetrics?.name, 'Demo Metrics');
+	assert.equal(secondMetrics?.ports[0]?.name, 'Metrics');
+	const secondPaper = secondModules.listModules(
+		create(ListModulesRequestSchema, { serverId: PAPER })
+	) as { modules: Array<{ ports: Array<{ name: string }> }> };
+	assert.equal(secondPaper.modules[0]?.ports[0]?.name, 'Map');
+
+	// Reset restores the first runtime's template and port seed as well.
+	first.reset();
+	const afterReset = firstModules.listModuleTemplates(
+		create(ListModuleTemplatesRequestSchema, {})
+	) as { templates: Array<{ name: string; ports: Array<{ name: string }> }> };
+	const resetMetrics = afterReset.templates.find((template) => template.name === 'Demo Metrics');
+	assert.equal(resetMetrics?.name, 'Demo Metrics');
+	assert.equal(resetMetrics?.ports[0]?.name, 'Metrics');
+	const resetPaper = firstModules.listModules(
+		create(ListModulesRequestSchema, { serverId: PAPER })
+	) as { modules: Array<{ ports: Array<{ name: string }> }> };
+	assert.equal(resetPaper.modules[0]?.ports[0]?.name, 'Map');
+});
+
+test('getFile maps invalid traversal paths to the same NotFound as listFiles', () => {
+	const runtime = runtimeWithContent();
+	const files = handler(runtime, 'carbonpanel.v1.FileService');
+	assert.throws(
+		() =>
+			files.getFile(create(GetFileRequestSchema, { serverId: VANILLA, path: '/../etc/passwd' })),
+		isNotFound
+	);
+	assert.throws(
+		() => files.listFiles(create(ListFilesRequestSchema, { serverId: VANILLA, path: '/../etc' })),
+		isNotFound
+	);
+	assert.throws(
+		() =>
+			files.getFile(
+				create(GetFileRequestSchema, { serverId: VANILLA, path: '/missing-on-disk.txt' })
+			),
+		isNotFound
+	);
+});
+
+test('getFile keeps an unexpected read failure Internal instead of calling it NotFound', () => {
+	const runtime = runtimeWithContent();
+	const files = handler(runtime, 'carbonpanel.v1.FileService');
+	assert.throws(
+		() => files.getFile({ serverId: VANILLA, path: 42 }),
+		(error) => error instanceof ConnectError && error.code === Code.Internal
+	);
 });
 
 test('reset restores the same seed and returned messages are copies', () => {

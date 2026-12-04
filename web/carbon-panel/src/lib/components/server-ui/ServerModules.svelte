@@ -77,13 +77,31 @@ one at https://mozilla.org/MPL/2.0/.
 	let hasLoaded = false;
 	let previousServerId = $state(server.id);
 	let pollingInterval: ReturnType<typeof setInterval> | null = null;
+	// Only the newest listing for the still-selected server may touch the view.
+	// A slow failure for the previous server must not set loadError after a
+	// switch or clear the new server's loading state.
+	let requestNumber = 0;
+	// The non-silent request that owns the full-tab spinner. A silent poll can
+	// become the newest request while a non-silent load is in flight; without
+	// recording ownership here the silenced load would skip its `finally` and
+	// strand `loading` on top of the fresher rows.
+	let loadingRequest = 0;
+
+	function releaseLoading(request: number) {
+		if (loadingRequest !== request) return;
+		loadingRequest = 0;
+		loading = false;
+	}
 
 	// Reset state when server changes
 	$effect(() => {
 		if (server.id !== previousServerId) {
 			previousServerId = server.id;
+			requestNumber += 1;
+			loadingRequest = 0;
 			modules = [];
 			templates = [];
+			aliasValues = {};
 			loading = true;
 			loadError = '';
 			hasLoaded = false;
@@ -115,24 +133,34 @@ one at https://mozilla.org/MPL/2.0/.
 	});
 
 	async function loadModules(silent = false) {
+		const serverId = server.id;
+		const request = ++requestNumber;
+		const isCurrent = () => request === requestNumber && server.id === serverId;
 		try {
 			if (!silent) {
+				loadingRequest = request;
 				loading = true;
 				loadError = '';
 			}
 			const response = await rpcClient.module.listModules(
-				{ serverId: server.id },
+				{ serverId },
 				silent ? silentCallOptions : undefined
 			);
+			if (!isCurrent()) return;
 			modules = response.modules;
 			modules.forEach((m) => loadAliases(m.id));
+			// A current silent result is the freshest data for this view: release
+			// the spinner even if the superseded non-silent load never returns.
+			if (silent && loadingRequest !== 0) releaseLoading(loadingRequest);
 		} catch (error) {
-			if (!silent) {
+			if (!silent && isCurrent()) {
 				loadError = error instanceof Error ? error.message : 'Failed to load modules';
 				if (!wasRpcErrorToasted(error)) toast.error('Failed to load modules');
 			}
 		} finally {
-			if (!silent) loading = false;
+			// Ownership, not recency, ends the spinner: a stale non-silent load
+			// must release it when no newer non-silent load has claimed it.
+			if (!silent) releaseLoading(request);
 		}
 	}
 
@@ -146,11 +174,13 @@ one at https://mozilla.org/MPL/2.0/.
 	}
 
 	async function loadAliases(moduleId: string) {
+		const serverId = server.id;
 		try {
 			const response = await rpcClient.module.getResolvedAliases(
-				{ serverId: server.id, moduleId },
+				{ serverId, moduleId },
 				silentCallOptions
 			);
+			if (server.id !== serverId) return;
 			aliasValues = { ...aliasValues, [moduleId]: response.aliases };
 		} catch {
 			/* ignore */

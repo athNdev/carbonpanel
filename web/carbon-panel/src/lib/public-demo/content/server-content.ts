@@ -9,7 +9,7 @@
  * Unimplemented error. No handler can report a mutation success.
  */
 
-import { create } from '@bufbuild/protobuf';
+import { clone, create } from '@bufbuild/protobuf';
 import { Code, ConnectError } from '@connectrpc/connect';
 import {
 	ListActivityLogsResponseSchema,
@@ -41,7 +41,8 @@ import {
 	type ListModuleTemplatesRequest,
 	type ListModuleTemplatesResponse,
 	type ListModulesRequest,
-	type ListModulesResponse
+	type ListModulesResponse,
+	type ModuleTemplate
 } from '$lib/proto/carbonpanel/v1/module_pb';
 import {
 	ListModsResponseSchema,
@@ -56,9 +57,9 @@ import {
 import { MemoryDemoFileStore } from './file-store';
 import {
 	DEMO_CONTENT_SERVER_IDS,
-	DEMO_MODULE_TEMPLATES,
 	DEMO_SERVER_CONTENT_EPOCH_SECONDS,
 	DEMO_SERVER_NAMES,
+	cloneDemoModuleTemplates,
 	demoActivity,
 	demoBackups,
 	demoMods,
@@ -72,6 +73,19 @@ import {
 
 function notFound(message = 'Demo server not found.'): ConnectError {
 	return new ConnectError(message, Code.NotFound);
+}
+
+// `MemoryDemoFileStore` reports path rejection and absence as plain Error
+// messages. Only those become NotFound; anything else is a real read failure.
+const DEMO_PATH_ERROR_MESSAGES = new Set([
+	'Invalid path',
+	'File not found',
+	'Path not found',
+	'Not a directory'
+]);
+
+function isDemoPathError(error: unknown): boolean {
+	return error instanceof Error && DEMO_PATH_ERROR_MESSAGES.has(error.message);
 }
 
 function requireServer(serverId: string): DemoContentServerId {
@@ -156,6 +170,10 @@ export interface DemoServerContent {
 
 export function createDemoServerContent(): DemoServerContent {
 	const stores = new Map<DemoContentServerId, MemoryDemoFileStore>();
+	// Templates are mutable protobuf messages. Keep a per-runtime seed so a
+	// consumer that mutates a returned clone (or the internal copy) cannot leak
+	// into another runtime, and reset restores the pristine graph.
+	let moduleTemplates: ModuleTemplate[] = [];
 
 	function reset(): void {
 		stores.clear();
@@ -169,6 +187,7 @@ export function createDemoServerContent(): DemoServerContent {
 			seedDemoServerFiles(serverId, store);
 			stores.set(serverId, store);
 		}
+		moduleTemplates = cloneDemoModuleTemplates();
 	}
 
 	function storeFor(serverId: string): MemoryDemoFileStore {
@@ -196,14 +215,25 @@ export function createDemoServerContent(): DemoServerContent {
 
 		getFile(request) {
 			const store = storeFor(request.serverId);
-			const info = store.stat(request.path);
-			if (!info || info.isDir) {
-				throw new ConnectError('Demo file not found.', Code.NotFound);
+			try {
+				const info = store.stat(request.path);
+				if (!info || info.isDir) {
+					throw new ConnectError('Demo file not found.', Code.NotFound);
+				}
+				return create(GetFileResponseSchema, {
+					content: store.readBytes(request.path),
+					mimeType: mimeType(request.path)
+				});
+			} catch (error) {
+				if (error instanceof ConnectError) throw error;
+				// Normalize only path rejection/traversal and absence to the same
+				// NotFound as listFiles. An unexpected store failure must stay
+				// Internal instead of masquerading as a missing file.
+				if (isDemoPathError(error)) {
+					throw new ConnectError('Demo file path not found.', Code.NotFound);
+				}
+				throw new ConnectError('Demo file could not be read.', Code.Internal);
 			}
-			return create(GetFileResponseSchema, {
-				content: store.readBytes(request.path),
-				mimeType: mimeType(request.path)
-			});
 		}
 	};
 
@@ -242,7 +272,7 @@ export function createDemoServerContent(): DemoServerContent {
 
 	const modules: DemoModuleServiceHandlers = {
 		listModuleTemplates(request) {
-			let templates = DEMO_MODULE_TEMPLATES;
+			let templates = moduleTemplates;
 			if (request.type !== undefined) {
 				templates = templates.filter((template) => template.type === request.type);
 			}
@@ -251,16 +281,16 @@ export function createDemoServerContent(): DemoServerContent {
 				templates = templates.filter((template) => template.category.toLowerCase() === category);
 			}
 			return create(ListModuleTemplatesResponseSchema, {
-				templates: templates.map((template) => create(ModuleTemplateSchema, template))
+				templates: templates.map((template) => clone(ModuleTemplateSchema, template))
 			});
 		},
 
 		listModules(request) {
 			let all;
 			if (request.serverId) {
-				all = demoModules(requireServer(request.serverId));
+				all = demoModules(requireServer(request.serverId), moduleTemplates);
 			} else {
-				all = DEMO_CONTENT_SERVER_IDS.flatMap((serverId) => demoModules(serverId));
+				all = DEMO_CONTENT_SERVER_IDS.flatMap((serverId) => demoModules(serverId, moduleTemplates));
 			}
 			const filtered = request.templateId
 				? all.filter((module) => module.templateId === request.templateId)
@@ -269,7 +299,9 @@ export function createDemoServerContent(): DemoServerContent {
 		},
 
 		getResolvedAliases(request) {
-			const module = request.moduleId ? demoModuleById(request.moduleId) : undefined;
+			const module = request.moduleId
+				? demoModuleById(request.moduleId, moduleTemplates)
+				: undefined;
 			const serverId = request.serverId ?? module?.serverId ?? '';
 			if (serverId) requireServer(serverId);
 			return create(GetResolvedAliasesResponseSchema, {

@@ -7,7 +7,7 @@ Design baseline: `40bc3a0e09675299195bda5a9083c84289c3cfac`
 
 - Routes: 21
 - Services: 28
-- Generated methods: 256 (112 modeled, 144 unavailable, 0 pending)
+- Generated methods: 256 (111 modeled, 145 unavailable, 0 pending)
 
 ## Stages
 
@@ -144,7 +144,7 @@ Design baseline: `40bc3a0e09675299195bda5a9083c84289c3cfac`
 | `MinecraftService.GetMinecraftVersions` | unary | modeled | web/carbon-panel/src/lib/public-demo/fleet/minecraft.ts#demoMinecraftHandlers.getMinecraftVersions |
 | `MinecraftService.GetModLoaders` | unary | modeled | web/carbon-panel/src/lib/public-demo/fleet/minecraft.ts#demoMinecraftHandlers.getModLoaders |
 | `ModBrowseService.GetModVersions` | unary | modeled | web/carbon-panel/src/lib/public-demo/content/catalog-service.ts#DemoCatalogService.getModVersions |
-| `ModBrowseService.InstallMods` | unary | modeled | web/carbon-panel/src/lib/public-demo/content/catalog-service.ts#DemoCatalogService.installMods |
+| `ModBrowseService.InstallMods` | unary | unavailable | web/carbon-panel/src/lib/public-demo/content/register.ts — createModBrowseService registers only searchMods and getModVersions; InstallMods is intentionally absent, so web/carbon-panel/src/lib/public-demo/transport.ts leaves it to Connect's typed Unimplemented (the read-only fixtures cannot read back an install) |
 | `ModBrowseService.SearchMods` | unary | modeled | web/carbon-panel/src/lib/public-demo/content/catalog-service.ts#DemoCatalogService.searchMods |
 | `ModService.DeleteMod` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (no installed-mod service is modeled) |
 | `ModService.GetFabricOptimizationStack` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (no installed-mod service is modeled) |
