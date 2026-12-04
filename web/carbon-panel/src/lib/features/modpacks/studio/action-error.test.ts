@@ -12,7 +12,26 @@ import type { StudioPack } from './pack-metadata';
 import { mock } from 'bun:test';
 
 // The demo register pulls in the RPC client, whose transport imports the toast
-// interceptor. Stub it so this pure node test does not need a DOM.
+// interceptor and SvelteKit runtime modules. Stub them here so this file passes
+// on its own instead of depending on another test file's global mock registry.
+mock.module('$app/navigation', () => ({
+	goto: () => Promise.resolve(),
+	invalidateAll: () => Promise.resolve(),
+	onNavigate: () => {},
+	beforeNavigate: () => {},
+	afterNavigate: () => {},
+	pushState: () => {},
+	replaceState: () => {},
+	preloadData: () => Promise.resolve()
+}));
+mock.module('$app/paths', () => ({
+	resolve: (path: string) => path,
+	asset: (path: string) => path
+}));
+mock.module('$app/env', () => ({ browser: false }));
+mock.module('$app/state', () => ({
+	page: { url: new URL('http://localhost/'), params: {}, data: {} }
+}));
 mock.module('svelte-sonner', () => ({
 	toast: { error: () => {}, success: () => {}, warning: () => {}, info: () => {} }
 }));
