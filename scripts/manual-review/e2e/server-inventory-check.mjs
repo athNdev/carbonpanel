@@ -213,7 +213,7 @@ try {
           .locator(".cartons--running .carton")
           .first()
           .evaluate((el) => getComputedStyle(el).animationName);
-      assert.ok((await animation()).includes("runtime-conveyor"));
+      assert.ok((await animation()).includes("carton-travel"));
       await page.emulateMedia({ reducedMotion: "reduce" });
       assert.equal(await animation(), "none");
       await page.emulateMedia({ reducedMotion: "no-preference" });
