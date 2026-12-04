@@ -481,6 +481,71 @@ func TestStageServerRuntimeUpdateRefusesIncompatibleBatchAndStaleFence(t *testin
 	require.Empty(t, rows)
 }
 
+// TestStageServerRuntimeUpdateReceiptNamesCommittedBatchAfterReplacement proves
+// the receipt returned to a multi-section caller names the batch its own
+// transaction committed, not the server's later open batch. A discard plus a
+// fresh stage is exactly the replacement a post-commit open-batch read would
+// confuse for the caller's batch.
+func TestStageServerRuntimeUpdateReceiptNamesCommittedBatchAfterReplacement(t *testing.T) {
+	ctx := context.Background()
+	store, server := newRuntimeTestStore(t, "runtime-stage-receipt")
+
+	first, receipt, err := store.StageServerRuntimeUpdateExpectingRevisionReceipt(ctx, server.ID, map[string]any{
+		RuntimeFieldName: "Scheduled Name",
+	}, UpdateWindowNextRestart, nil, 0, "", 0)
+	require.NoError(t, err)
+	require.NotEmpty(t, receipt.BatchID)
+	assert.Equal(t, first.BatchID, receipt.BatchID)
+	open, err := store.OpenUpdateBatch(ctx, server.ID)
+	require.NoError(t, err)
+	require.NotNil(t, open)
+	assert.Equal(t, open.ID, receipt.BatchID)
+	assert.Equal(t, open.Revision, receipt.Revision)
+
+	require.NoError(t, store.DiscardOpenUpdateBatchExpecting(ctx, server.ID, receipt.BatchID, receipt.Revision))
+	replacement, replacementReceipt, err := store.StageServerRuntimeUpdateExpectingRevisionReceipt(ctx, server.ID, map[string]any{
+		RuntimeFieldName: "Later Name",
+	}, UpdateWindowNextRestart, nil, 0, "", 0)
+	require.NoError(t, err)
+	require.NotEmpty(t, replacementReceipt.BatchID)
+	assert.NotEqual(t, receipt.BatchID, replacementReceipt.BatchID, "a replacement batch must not inherit the captured identity")
+	assert.Equal(t, replacement.BatchID, replacementReceipt.BatchID)
+
+	closed, err := store.GetUpdateBatch(ctx, receipt.BatchID)
+	require.NoError(t, err)
+	assert.Equal(t, UpdateBatchDiscarded, closed.Status, "the captured identity still names the committed batch")
+	open, err = store.OpenUpdateBatch(ctx, server.ID)
+	require.NoError(t, err)
+	require.NotNil(t, open)
+	assert.Equal(t, replacementReceipt.BatchID, open.ID)
+	assert.Equal(t, replacementReceipt.Revision, open.Revision)
+}
+
+// TestStageServerRuntimeUpdateReceiptClearsWhenFullRevertClosesBatch keeps the
+// durable no-op/empty final revert distinct from a live batch identity.
+func TestStageServerRuntimeUpdateReceiptClearsWhenFullRevertClosesBatch(t *testing.T) {
+	ctx := context.Background()
+	store, server := newRuntimeTestStore(t, "runtime-stage-receipt-revert")
+
+	first, firstReceipt, err := store.StageServerRuntimeUpdateExpectingRevisionReceipt(ctx, server.ID, map[string]any{
+		RuntimeFieldName: "Scheduled Name",
+	}, UpdateWindowNextRestart, nil, 0, "", 0)
+	require.NoError(t, err)
+	require.NotEmpty(t, firstReceipt.BatchID)
+
+	reverted, receipt, err := store.StageServerRuntimeUpdateExpectingRevisionReceipt(ctx, server.ID, map[string]any{
+		RuntimeFieldName: "Runtime Test",
+	}, UpdateWindowNextRestart, nil, 0, firstReceipt.BatchID, firstReceipt.Revision)
+	require.NoError(t, err)
+	require.Nil(t, reverted, "the last runtime item is removed")
+	require.Empty(t, receipt.BatchID, "a closed batch has no identity to continue on")
+	require.Zero(t, receipt.Revision)
+	open, err := store.OpenUpdateBatch(ctx, server.ID)
+	require.NoError(t, err)
+	require.Nil(t, open)
+	assert.Equal(t, first.BatchID, firstReceipt.BatchID)
+}
+
 func TestRuntimeAndConfigMirrorFieldsCannotMixInOneBatch(t *testing.T) {
 	ctx := context.Background()
 	cases := []struct {

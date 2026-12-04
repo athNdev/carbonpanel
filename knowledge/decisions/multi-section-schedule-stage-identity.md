@@ -25,9 +25,11 @@ sources:
 A first batch can start with the typed Overview runtime stage or the
 transaction-backed Configuration stage. Each section's schedule closure returns
 the batch identity its own successful mutation committed. The runtime stage
-response already carries the batch; `UpdateServerConfigResponse` adds the same
-minimal batch id and revision for the config stage, without staged payloads and
-additively for mixed-version callers.
+reads that receipt from the staging transaction rather than a later open-batch
+read, so a concurrent discard or replacement cannot hand it another writer's
+batch; `UpdateServerConfigResponse` adds the same minimal batch id and revision
+for the config stage, without staged payloads and additively for mixed-version
+callers.
 
 The floating bar starts from the reviewed identity. After each successful stage
 it advances only to the acknowledged identity: a first stage may name the batch

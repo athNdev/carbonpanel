@@ -104,6 +104,47 @@ func TestStageServerRuntimeUpdateFullRevertClosesEmptyBatch(t *testing.T) {
 	require.Nil(t, open, "the empty batch closes like the last item discard")
 }
 
+// TestStageRuntimeBatchResponseKeepsCapturedIdentityAfterReplacement proves the
+// RPC projects the receipt its staging transaction committed, not the server's
+// later open batch. A discard plus a fresh stage is the replacement a
+// post-commit open-batch read would mistake for the caller's batch.
+func TestStageRuntimeBatchResponseKeepsCapturedIdentityAfterReplacement(t *testing.T) {
+	ctx := context.Background()
+	server := &storage.Server{
+		ID: "runtime-stage-receipt-replaced", Name: "Receipt", Status: storage.StatusStopped,
+		MCVersion: "1.21.1", ModLoader: storage.ModLoaderFabric,
+	}
+	svc, store := newRuntimeStageService(t, server)
+
+	_, receipt, err := store.StageServerRuntimeUpdateExpectingRevisionReceipt(ctx, server.ID, map[string]any{
+		storage.RuntimeFieldName: "Scheduled Name",
+	}, storage.UpdateWindowNextRestart, nil, 0, "", 0)
+	require.NoError(t, err)
+	require.NotEmpty(t, receipt.BatchID)
+
+	require.NoError(t, store.DiscardOpenUpdateBatchExpecting(ctx, server.ID, receipt.BatchID, receipt.Revision))
+	replacement, replacementReceipt, err := store.StageServerRuntimeUpdateExpectingRevisionReceipt(ctx, server.ID, map[string]any{
+		storage.RuntimeFieldName: "Later Name",
+	}, storage.UpdateWindowNextRestart, nil, 0, "", 0)
+	require.NoError(t, err)
+	require.NotEmpty(t, replacementReceipt.BatchID)
+	require.NotEqual(t, receipt.BatchID, replacementReceipt.BatchID)
+	require.Equal(t, replacement.BatchID, replacementReceipt.BatchID)
+
+	response, staged, err := svc.stageRuntimeBatchResponse(ctx, server.ID, receipt)
+	require.NoError(t, err)
+	require.True(t, staged)
+	require.Equal(t, receipt.BatchID, response.GetBatchId(), "the response must keep the committed batch id")
+	require.Equal(t, receipt.Revision, response.GetRevision())
+	require.False(t, response.GetOpen(), "a batch closed after commit is not reported open")
+	require.NotEqual(t, replacementReceipt.BatchID, response.GetBatchId(), "the response must not adopt the replacement batch")
+
+	open, err := store.OpenUpdateBatch(ctx, server.ID)
+	require.NoError(t, err)
+	require.NotNil(t, open)
+	require.Equal(t, replacementReceipt.BatchID, open.ID)
+}
+
 func TestStageServerRuntimeUpdateRefusesTimedWindow(t *testing.T) {
 	ctx := context.Background()
 	server := &storage.Server{ID: "runtime-stage-timed", Name: "Timed", Status: storage.StatusStopped}
