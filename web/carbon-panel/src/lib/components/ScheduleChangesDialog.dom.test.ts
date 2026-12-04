@@ -169,11 +169,66 @@ test('removing a reviewed change is explicit and does not stack a second dialog'
 		assert.ok(group, 'the changed row asks before removing');
 		assert.match(group.textContent ?? '', /never apply/);
 		assert.ok(button(group as HTMLElement, 'Cancel'), 'removal can be cancelled');
+		assert.equal(
+			document.activeElement?.textContent?.trim(),
+			'Remove change',
+			'the confirmation focuses its danger action'
+		);
 
-		button(group as HTMLElement, 'Remove change')!.click();
+		button(group as HTMLElement, 'Cancel')!.click();
+		await flush(20);
+		assert.equal(
+			document.activeElement,
+			removeButton(dialog, 'installed.jar'),
+			'cancel returns focus to the originating remove control'
+		);
+
+		removeButton(dialog, 'installed.jar').click();
+		await flush(20);
+		const reopened = dialog.querySelector('[role="group"][aria-label="Remove Mod?"]');
+		assert.ok(reopened, 'the confirmation can be reopened');
+		button(reopened as HTMLElement, 'Remove change')!.click();
 		await flush(40);
 		assert.deepEqual(removed, ['item-2'], 'only the chosen change is removed');
 		assert.equal(document.activeElement?.textContent?.trim(), 'Changes in this schedule');
+	} finally {
+		cleanup();
+	}
+});
+
+test('Escape does not close the review while a removal is in flight', async () => {
+	let release: () => void = () => {};
+	const gate = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	const { dialog, cleanup } = await mountDialog({
+		mode: 'edit',
+		items: reviewItems,
+		itemCount: reviewItems.length,
+		onsubmit: async () => {},
+		onremove: async () => {
+			await gate;
+		}
+	});
+
+	try {
+		removeButton(dialog, 'installed.jar').click();
+		await flush(20);
+		const group = dialog.querySelector('[role="group"][aria-label="Remove Mod?"]');
+		assert.ok(group);
+		button(group as HTMLElement, 'Remove change')!.click();
+		await flush(20);
+
+		document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+		await flush(60);
+		assert.ok(
+			document.querySelector('[role="dialog"]'),
+			'the dialog stays open while the removal owns the request'
+		);
+
+		release();
+		await flush(80);
+		assert.ok(document.querySelector('[role="dialog"]'), 'the settled review is still on screen');
 	} finally {
 		cleanup();
 	}
@@ -251,7 +306,26 @@ test('whole-batch deletion keeps an inline confirmation and a single focus trap'
 		const group = dialog.querySelector('[role="group"][aria-label="Delete the scheduled batch?"]');
 		assert.ok(group, 'deleting the batch asks for confirmation');
 		assert.match(group.textContent ?? '', /never apply/);
-		button(group as HTMLElement, 'Delete batch')!.click();
+		assert.equal(
+			document.activeElement?.textContent?.trim(),
+			'Delete batch',
+			'the batch confirmation focuses its danger action'
+		);
+		button(group as HTMLElement, 'Cancel')!.click();
+		await flush(20);
+		assert.equal(
+			document.activeElement?.textContent?.trim(),
+			'Delete scheduled batch',
+			'cancel returns focus to the batch delete control'
+		);
+
+		button(dialog, 'Delete scheduled batch')!.click();
+		await flush(20);
+		const reopened = dialog.querySelector(
+			'[role="group"][aria-label="Delete the scheduled batch?"]'
+		);
+		assert.ok(reopened, 'batch deletion can be reopened');
+		button(reopened as HTMLElement, 'Delete batch')!.click();
 		await flush(40);
 		assert.equal(deleted, 1);
 	} finally {

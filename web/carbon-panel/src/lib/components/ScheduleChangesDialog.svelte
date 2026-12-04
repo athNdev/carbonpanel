@@ -74,8 +74,12 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	let wasOpen = false;
 	let lastBatchId = '';
 	let reviewHeading = $state<HTMLElement | null>(null);
+	let reviewSection = $state<HTMLElement | null>(null);
+	let confirmRegion = $state<HTMLElement | null>(null);
 	let emptyNotice = $state<HTMLElement | null>(null);
 	let errorAlert = $state<HTMLElement | null>(null);
+	/** Which review control opened the inline confirmation, for focus restore. */
+	let pendingFocusKind = $state<'item' | 'batch' | null>(null);
 
 	let isEdit = $derived(mode === 'edit');
 	let count = $derived(itemCount > 0 ? itemCount : items.length);
@@ -89,6 +93,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		removing = null;
 		pendingRemoveId = null;
 		confirmBatchDelete = false;
+		pendingFocusKind = null;
 	}
 
 	function seedWindow() {
@@ -112,6 +117,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			errorMessage = '';
 			pendingRemoveId = null;
 			confirmBatchDelete = false;
+			pendingFocusKind = null;
 		} else if (!open) {
 			lastBatchId = batchId;
 		}
@@ -143,18 +149,51 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		else reviewHeading?.focus();
 	}
 
-	function askRemove(itemId: string) {
+	async function focusConfirmationDanger() {
+		await tick();
+		// The danger action is the first control in either inline confirmation.
+		confirmRegion?.querySelector<HTMLButtonElement>('button')?.focus();
+	}
+
+	async function askRemove(itemId: string) {
 		if (busy) return;
 		errorMessage = '';
 		confirmBatchDelete = false;
 		pendingRemoveId = itemId;
+		pendingFocusKind = 'item';
+		await focusConfirmationDanger();
 	}
 
-	function askDeleteBatch() {
+	async function askDeleteBatch() {
 		if (busy) return;
 		errorMessage = '';
 		pendingRemoveId = null;
 		confirmBatchDelete = true;
+		pendingFocusKind = 'batch';
+		await focusConfirmationDanger();
+	}
+
+	/**
+	 * Cancelling replaces the confirmation with the original control. Re-query
+	 * that control after the branch change and return focus to it rather than
+	 * letting focus fall to the modal's first control.
+	 */
+	async function cancelConfirmation() {
+		const kind = pendingFocusKind;
+		const itemId = pendingRemoveId;
+		pendingRemoveId = null;
+		confirmBatchDelete = false;
+		pendingFocusKind = null;
+		await tick();
+		if (kind === 'batch') {
+			reviewSection?.querySelector<HTMLButtonElement>('[data-delete-batch]')?.focus();
+			return;
+		}
+		if (kind !== 'item' || !itemId) return;
+		const control = Array.from(
+			reviewSection?.querySelectorAll<HTMLButtonElement>('[data-remove-id]') ?? []
+		).find((candidate) => candidate.dataset.removeId === itemId);
+		control?.focus();
 	}
 
 	async function performRemove(itemId: string, wholeBatch = false) {
@@ -167,6 +206,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			await callback(itemId);
 			pendingRemoveId = null;
 			confirmBatchDelete = false;
+			pendingFocusKind = null;
 			await focusAfterRemoval();
 		} catch (error) {
 			errorMessage = inlineRpcMessage(
@@ -180,6 +220,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			// asking to remove it.
 			pendingRemoveId = null;
 			confirmBatchDelete = false;
+			pendingFocusKind = null;
 			await focusError();
 		} finally {
 			removing = null;
@@ -230,10 +271,22 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	});
 </script>
 
-<CarbonModal bind:open {title} {description} size="lg" {restoreFocusTo} onclose={close}>
+<CarbonModal
+	bind:open
+	{title}
+	{description}
+	size="lg"
+	{restoreFocusTo}
+	onclose={close}
+	beforeClose={() => !busy}
+>
 	<div class="schedule-dialog">
 		{#if isEdit}
-			<section class="schedule-review" aria-labelledby={`${prefix}-review`}>
+			<section
+				bind:this={reviewSection}
+				class="schedule-review"
+				aria-labelledby={`${prefix}-review`}
+			>
 				<div class="review-head">
 					<h4 id={`${prefix}-review`} bind:this={reviewHeading} tabindex="-1" class="review-title">
 						Changes in this schedule
@@ -268,7 +321,12 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 										Removing…
 									</span>
 								{:else if pendingRemoveId === item.id}
-									<div class="review-confirm" role="group" aria-label={`Remove ${item.label}?`}>
+									<div
+										bind:this={confirmRegion}
+										class="review-confirm"
+										role="group"
+										aria-label={`Remove ${item.label}?`}
+									>
 										<p>
 											Remove this change? It is removed from the batch and will never apply. The
 											live server is not touched.
@@ -285,7 +343,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 											<CarbonButton
 												kind="secondary"
 												size="sm"
-												onclick={() => (pendingRemoveId = null)}
+												onclick={() => void cancelConfirmation()}
 												disabled={busy}
 											>
 												Cancel
@@ -298,8 +356,9 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 										size="sm"
 										iconOnly
 										class="review-remove"
-										onclick={() => askRemove(item.id)}
+										onclick={() => void askRemove(item.id)}
 										disabled={busy}
+										data-remove-id={item.id}
 										aria-label={`Remove scheduled change: ${item.summary}`}
 										title="Remove scheduled change"
 									>
@@ -311,7 +370,12 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 					</ul>
 
 					{#if confirmBatchDelete}
-						<div class="review-batch-confirm" role="group" aria-label="Delete the scheduled batch?">
+						<div
+							bind:this={confirmRegion}
+							class="review-batch-confirm"
+							role="group"
+							aria-label="Delete the scheduled batch?"
+						>
 							<p>
 								Delete every staged change in this batch? They will never apply. The live server,
 								files, and configuration are not touched.
@@ -328,7 +392,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 								<CarbonButton
 									kind="secondary"
 									size="sm"
-									onclick={() => (confirmBatchDelete = false)}
+									onclick={() => void cancelConfirmation()}
 									disabled={busy}
 								>
 									Cancel
@@ -340,8 +404,9 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 							kind="ghost"
 							size="sm"
 							class="review-delete-batch"
-							onclick={askDeleteBatch}
+							onclick={() => void askDeleteBatch()}
 							disabled={busy}
+							data-delete-batch="true"
 						>
 							<Trash2 class="h-3.5 w-3.5" aria-hidden="true" />
 							Delete scheduled batch
