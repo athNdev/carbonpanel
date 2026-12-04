@@ -49,6 +49,8 @@ uses the bundled `/demo/maps/demo-world.svg`. The fleet adapter also registers a
 deterministic Minecraft catalog and one modpack preset so the create-server wizard
 can finish a fake create that the Servers list reads back.
 
+See [Public demo fleet honesty](public-demo-fleet-honesty.md) for metadata `UpdateServer`, proxy not-enabled reads and typed refusals.
+
 # Alternatives
 
 - A permissive policy and raw-pathname prefix checks let encoded paths look static.

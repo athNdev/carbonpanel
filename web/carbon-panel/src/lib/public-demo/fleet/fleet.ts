@@ -44,6 +44,7 @@ import {
 	ServerService,
 	StartServerResponseSchema,
 	StopServerResponseSchema,
+	UpdateServerResponseSchema,
 	type ClearServerLogsRequest,
 	type CreateServerRequest,
 	type DeepSleepServerRequest,
@@ -59,7 +60,8 @@ import {
 	type RestartServerRequest,
 	type SendCommandRequest,
 	type StartServerRequest,
-	type StopServerRequest
+	type StopServerRequest,
+	type UpdateServerRequest
 } from '../../proto/carbonpanel/v1/server_pb';
 import {
 	DEMO_MAX_LOG_LINES,
@@ -241,6 +243,33 @@ function dockerImageFor(loader: ModLoader, javaVersion: number): string {
 function commandBlockedReason(status: ServerStatus): string | undefined {
 	if (status === ServerStatus.RUNNING) return undefined;
 	return BLOCKED_COMMAND_MESSAGES[status] ?? 'server is not running';
+}
+
+/**
+ * Name the first field the public demo cannot apply. UpdateServer only owns
+ * server metadata here; container runtime changes need Docker and must fail
+ * loudly instead of being accepted as a no-op success.
+ */
+function unsupportedUpdateField(request: UpdateServerRequest): string | undefined {
+	if (request.port !== undefined) return 'port';
+	if (request.maxPlayers !== 0) return 'max players';
+	if (request.memory !== 0) return 'memory';
+	if (request.modLoader !== '') return 'mod loader';
+	if (request.mcVersion !== '') return 'Minecraft version';
+	if (request.dockerImage !== '') return 'Docker image';
+	if (request.autoStart !== undefined) return 'auto-start';
+	if (request.detached !== undefined) return 'detached mode';
+	if (request.tpsCommand !== undefined) return 'TPS command';
+	if (request.modpackId !== '') return 'modpack';
+	if (request.modpackVersionId !== '') return 'modpack version';
+	if (request.additionalPorts.length > 0) return 'additional ports';
+	if (request.dockerOverrides !== undefined) return 'Docker overrides';
+	if (request.autoHibernate !== undefined) return 'freeze on idle';
+	if (request.idleTimeoutMinutes !== undefined) return 'idle timeout';
+	if (request.autoDeepSleep !== undefined) return 'deep sleep';
+	if (request.deepSleepTimeoutMinutes !== undefined) return 'deep sleep timeout';
+	if (request.loaderVersion !== undefined) return 'loader version';
+	return undefined;
 }
 
 /**
@@ -644,6 +673,36 @@ export function createDemoFleet(): DemoFleet {
 			}
 			emitMetrics(record);
 			return create(CreateServerResponseSchema, { server: cloneServer(record) });
+		},
+		updateServer(request: UpdateServerRequest) {
+			const record = requireServer(model, request.id);
+
+			// The Overview editor sends a partial diff. An empty name means the
+			// field was not included, matching the production UpdateServer; a
+			// blank string that trims to nothing is a real validation failure.
+			const name = request.name.trim();
+			if (request.name !== '' && name === '') {
+				throw new ConnectError('server name cannot be blank', Code.InvalidArgument);
+			}
+
+			const unsupported = unsupportedUpdateField(request);
+			if (unsupported) {
+				throw new ConnectError(
+					`editing ${unsupported} is not available in the public demo`,
+					Code.Unimplemented
+				);
+			}
+
+			if (name === '' && request.description === '') {
+				throw new ConnectError('no supported changes were provided', Code.InvalidArgument);
+			}
+
+			const stamp = now(model);
+			if (name !== '') record.server.name = name;
+			if (request.description !== '') record.server.description = request.description;
+			record.server.updatedAt = stamp;
+
+			return create(UpdateServerResponseSchema, { server: cloneServer(record) });
 		},
 		deleteServer(request: DeleteServerRequest) {
 			const record = requireServer(model, request.id);

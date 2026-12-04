@@ -70,6 +70,7 @@
 - [Provider HTTP credentials](provider-http-policy.md) — Provider credentials stay with the configured origin and never accompany keyless fallback or cross-origin redirects.
 - [Public demo browser gate](public-demo-browser-gate.md) — A disposable gate owns the demo coverage matrix, same-origin static request allowlist and atomic baseline/artifact/public eligibility.
 - [Public demo build profile](public-demo-build-profile.md) — The public demo is a separate compile-time build whose demo transport, session, download and socket adapters are selected by exact import aliases.
+- [Public demo fleet honesty](public-demo-fleet-honesty.md) — The demo applies only fleet metadata, reports proxy not enabled, and leaves unsupported mutations typed Unimplemented.
 - [Public demo runtime seams](public-demo-runtime-seams.md) — Non-RPC guard policies, canonical fixture IDs and typed refusals keep the public demo navigable but unable to reach a real origin.
 - [Public runtime profile contract](public-runtime-profile.md) — Effective Docker runtime and storage checks are a public package so callers share one implementation.
 - [Publication gates run from the trusted dispatch revision](publication-gate-provenance.md) — Privileged release gates use trusted code with explicit candidate paths, and registry platform evidence has one strict validator.

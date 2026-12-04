@@ -1,0 +1,42 @@
+---
+type: Decision
+title: Public demo fleet honesty
+description: The demo applies only fleet metadata, reports proxy not enabled, and leaves unsupported mutations typed Unimplemented.
+status: draft
+owners: [oss-runtime]
+code_refs:
+  - web/carbon-panel/src/lib/public-demo/fleet
+  - web/carbon-panel/src/lib/public-demo/proxy
+  - web/carbon-panel/src/routes/servers
+---
+
+# Choice
+
+`UpdateServer` applies the Overview editor's metadata diff: name and
+description only. It rejects a blank name, advances `updatedAt`, and the same
+model reads back through `GetServer` and `ListServers`. Runtime fields it cannot
+apply (memory, port, loader, Docker overrides and similar) fail as
+`Unimplemented` instead of succeeding as a no-op. An unknown ID stays `NotFound`.
+
+A minimal read-only `ProxyService` adapter reports `enabled:false`, no routes or
+listeners, a not-configured fleet route and no forwarding secret. The Routing
+tab therefore renders its not-enabled notice and the create wizard hides proxy
+ingress; neither mount produces an Unimplemented toast. Proxy mutations and
+Velocity secret reads/writes stay absent from the handler and are therefore
+typed `Unimplemented`.
+
+# Alternatives
+
+- A catch-all `UpdateServer` success would let the demo claim runtime edits it
+  never applies.
+- Leaving `ProxyService` unregistered makes every page and create-wizard mount
+  show a false "not supported" toast.
+- Faking listeners, routes or a forwarding secret would expose demo state the
+  operator cannot actually configure.
+
+# Consequence
+
+Demo metadata writes must stay model-local and read back from the registered
+fleet. New editable fields need an explicit handler branch and tests; they must
+not be swallowed by a generic success. Proxy support beyond the not-enabled
+read model requires its own adapter and evidence, not a silent registration.

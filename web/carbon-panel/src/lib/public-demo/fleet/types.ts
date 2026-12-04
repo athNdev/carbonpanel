@@ -44,6 +44,8 @@ import type {
 	StartServerResponse,
 	StopServerRequest,
 	StopServerResponse,
+	UpdateServerRequest,
+	UpdateServerResponse,
 	LogEntry
 } from '../../proto/carbonpanel/v1/server_pb';
 
@@ -149,6 +151,7 @@ export interface DemoServerServiceHandlers {
 	clearServerLogs(request: ClearServerLogsRequest): ClearServerLogsResponse;
 	getNextAvailablePort(request: GetNextAvailablePortRequest): GetNextAvailablePortResponse;
 	createServer(request: CreateServerRequest): CreateServerResponse;
+	updateServer(request: UpdateServerRequest): UpdateServerResponse;
 	deleteServer(request: DeleteServerRequest): DeleteServerResponse;
 	startServer(request: StartServerRequest): StartServerResponse;
 	stopServer(request: StopServerRequest): StopServerResponse;

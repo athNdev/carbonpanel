@@ -435,9 +435,13 @@ one at https://mozilla.org/MPL/2.0/.
 		}
 	}
 
-	function copyConnection(text: string) {
-		copyText(text);
-		toast.success('Address copied to clipboard');
+	async function copyConnection(text: string) {
+		const copied = await copyText(text);
+		if (copied) {
+			toast.success('Address copied to clipboard');
+		} else {
+			toast.error('Failed to copy address to clipboard');
+		}
 	}
 </script>
 
