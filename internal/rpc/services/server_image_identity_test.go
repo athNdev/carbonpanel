@@ -25,7 +25,7 @@ func TestUpdateServerImageFailureKeepsTheAppliedImage(t *testing.T) {
 		MCVersion: "1.20.1", ModLoader: db.ModLoaderVanilla,
 		DockerImage: "java21", AppliedImageID: "sha256:known",
 		AppliedRepoDigest: "itzg/minecraft-server@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-		ContainerID:       "running-container", Status: db.StatusRunning,
+		ContainerID:       "running-container", Status: db.StatusStopped,
 		Port: 25583, Memory: 2048, MaxPlayers: 20, DataPath: t.TempDir(),
 	}
 	if err := svc.store.CreateServer(ctx, server); err != nil {

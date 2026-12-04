@@ -1261,7 +1261,7 @@ func recreateForPendingStagedConfig(ctx context.Context, store stagedLifecycleSt
 		}
 		if undo != nil {
 			undoFiles = undo
-			contentReady = true
+			contentReady = undo.ContentReady()
 		}
 	}
 	appliedRecords, err := ApplyOnRestartStagedConfigRecords(ctx, store, server.ID)
@@ -1272,7 +1272,13 @@ func recreateForPendingStagedConfig(ctx context.Context, store stagedLifecycleSt
 	if err != nil {
 		return true, errors.Join(fmt.Errorf("failed to check staged configuration recovery: %w", err), rollback(undoFiles.Undo()))
 	}
-	if len(appliedRecords) == 0 && !pending && !contentReady {
+	runtimeRecreate := undoFiles.RuntimeRecreate()
+	if len(appliedRecords) == 0 && !pending && !contentReady && !runtimeRecreate {
+		// A name-only runtime patch is committed without a container recreate.
+		// Close the next-restart batch here instead of leaving applied rows open.
+		if concrete, ok := store.(*storage.Store); ok && undoFiles != nil {
+			_ = staging.FinishNextRestartBatch(ctx, concrete, server.ID, resolver)
+		}
 		return false, nil
 	}
 

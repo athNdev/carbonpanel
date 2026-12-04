@@ -8,6 +8,8 @@ package services
 import (
 	"archive/zip"
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -145,7 +147,16 @@ func TestUpdateServerVersionChangeProceedsWhenContentUnknown(t *testing.T) {
 	store := setupTestStore(t)
 	t.Cleanup(func() { _ = store.Close() })
 	log := logger.New()
-	dockerClient, err := docker.NewClient("tcp://127.0.0.1:1", log)
+	dockerAPI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "/containers/tracked/json") {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"Id":"tracked","State":{"Status":"exited","Running":false,"Paused":false}}`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(dockerAPI.Close)
+	dockerClient, err := docker.NewClient("tcp://"+strings.TrimPrefix(dockerAPI.URL, "http://"), log)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = dockerClient.Close() })
 
@@ -158,7 +169,7 @@ func TestUpdateServerVersionChangeProceedsWhenContentUnknown(t *testing.T) {
 		ID: "srv-compat-unknown", Name: "Compat Unknown", NodeID: "local",
 		Port: 25592, Memory: 1024, MaxPlayers: 20,
 		ModLoader: storage.ModLoaderFabric, MCVersion: "1.20.1",
-		ContainerID: "tracked", Status: storage.StatusRunning,
+		ContainerID: "tracked", Status: storage.StatusStopped,
 		DataPath: dataPath,
 	}
 	require.NoError(t, store.CreateServer(ctx, server))
