@@ -23,15 +23,15 @@ A fleet start/restart/recreate notifies settings through `onServerRunning`, whic
 A publication refused by node capacity records the typed refusal while leaving the reviewed batch open; the error clears on a later successful publish, a discard, or another stage for that server. `ConfigService.UpdateServerConfig` returns the committed `batch_id`/`batch_revision` on every staging acknowledgement, so the panel joins the exact reviewed batch without a second read, in either stage order.
 `ServerService.StageServerRuntimeUpdate` shares that one batch and revision fence: `NEXT_RESTART`/unspecified creates or joins it, staging the live allocation is a `staged:false` no-op, and a memory increase is admitted only when the owning node's `ListNodes` allocation plus the delta fits its limit (`ResourceExhausted` otherwise). Timed/idle windows, an apply time or idle minutes on next-restart, stale identity, empty or non-positive memory and unreadable runtime fields are typed refusals; retargeting a batch that carries a staged runtime patch is refused because it could only publish on the next restart.
 
-Settings surfaces stay honest without inventing a backend. `UserService` and
-`RoleService` expose bounded synthetic users, roles and a permission matrix;
-account, invite, enrollment, deletion, role and permission mutations remain
-typed `Unimplemented` and their UI controls are disabled. Settings -> Auth
-renders a synthetic-session explanation without an auth-config RPC, Logs returns
-a bounded seeded transcript with no poll loop or file-logging blame, and Routing
-stays a disabled `not available in demo` state with no enable/save path.
-`ProxyService.GetServerRouting` returns `NotFound` for an unknown or deleted
-server id.
+Settings surfaces stay honest without inventing a backend. `UserService` and `RoleService` expose bounded synthetic users, roles and a permission matrix;
+account, invite, enrollment, deletion, role and permission mutations stay typed
+`Unimplemented` with disabled controls. `/profile` reads a registered
+`AuthService.ListAPITokens` handler returning an empty bounded list; the page
+states tokens are unavailable and exposes no create/revoke control, while token
+creation and revocation stay typed `Unimplemented`. Settings -> Auth explains
+the synthetic session without an auth-config RPC, Logs returns a bounded seeded
+transcript without polling or file-logging blame, and Routing stays disabled
+with no enable/save path; `ProxyService.GetServerRouting` returns `NotFound`.
 
 Content writes mutate the model: bind/unbind recomputes every revision's `bound` projection and datapack installs read back; mod browsing is read-only and mod installs stay unavailable.
 Operations without a journal return typed `Unimplemented`/`valid:false`. Task IDs are scoped per server.

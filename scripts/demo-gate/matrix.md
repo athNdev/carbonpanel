@@ -7,7 +7,7 @@ Design baseline: `40bc3a0e09675299195bda5a9083c84289c3cfac`
 
 - Routes: 21
 - Services: 28
-- Generated methods: 256 (113 modeled, 143 unavailable, 0 pending)
+- Generated methods: 256 (114 modeled, 142 unavailable, 0 pending)
 
 ## Stages
 
@@ -91,7 +91,7 @@ Design baseline: `40bc3a0e09675299195bda5a9083c84289c3cfac`
 | `AuthService.GetCurrentUser` | unary | modeled | web/carbon-panel/src/lib/public-demo/boot.ts#AuthService.getCurrentUser |
 | `AuthService.GetInvite` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (credential, invite, token, OIDC and recovery flows are outside the synthetic session) |
 | `AuthService.GetOIDCLoginURL` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (credential, invite, token, OIDC and recovery flows are outside the synthetic session) |
-| `AuthService.ListAPITokens` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (credential, invite, token, OIDC and recovery flows are outside the synthetic session) |
+| `AuthService.ListAPITokens` | unary | modeled | web/carbon-panel/src/lib/public-demo/boot.ts#AuthService.listAPITokens — bounded empty list; the synthetic session owns no API tokens and no token value is read, stored or minted |
 | `AuthService.ListInvites` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (credential, invite, token, OIDC and recovery flows are outside the synthetic session) |
 | `AuthService.Login` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (credential, invite, token, OIDC and recovery flows are outside the synthetic session) |
 | `AuthService.Logout` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (credential, invite, token, OIDC and recovery flows are outside the synthetic session) |
