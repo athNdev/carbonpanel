@@ -4,16 +4,7 @@ title: Public demo runtime seams
 description: Non-RPC guard policies, canonical fixture IDs and typed refusals keep the public demo navigable but unable to reach a real origin.
 status: draft
 owners: [oss-runtime]
-code_refs:
-  - web/carbon-panel/src/lib/public-demo/guard.ts
-  - web/carbon-panel/src/lib/public-demo/ids.ts
-  - web/carbon-panel/src/lib/public-demo/boot.ts
-  - web/carbon-panel/src/lib/public-demo/content
-  - web/carbon-panel/src/lib/public-demo/fleet
-  - web/carbon-panel/src/lib/public-demo/settings
-  - web/carbon-panel/src/lib/public-demo/players
-  - web/carbon-panel/src/lib/api/auth-persistence.ts
-  - scripts/demo-gate/matrix.json
+code_refs: [web/carbon-panel/src/lib/public-demo/guard.ts, web/carbon-panel/src/lib/public-demo/ids.ts, web/carbon-panel/src/lib/public-demo/boot.ts, web/carbon-panel/src/lib/public-demo/content, web/carbon-panel/src/lib/public-demo/fleet, web/carbon-panel/src/lib/public-demo/settings, web/carbon-panel/src/lib/public-demo/players, web/carbon-panel/src/lib/api/auth-persistence.ts, web/carbon-panel/src/routes/docs/api/+page.svelte, scripts/demo-gate/matrix.json]
 ---
 
 # Choice
@@ -65,3 +56,5 @@ See [Public demo fleet honesty](public-demo-fleet-honesty.md) for metadata `Upda
 The browser gate must serve the SPA fallback for UI routes, refuse reserved
 prefixes and missing assets, and observe no unexpected network requests. The
 `/worlds/:server/:world` uses in-app navigation because dotted last segments look like assets.
+`/docs/api` asks the session seam for the profile: the demo renders the static
+service/REST catalog with an honest notice and no Scalar frame, spec or font request; the ordinary build keeps the live viewer.
