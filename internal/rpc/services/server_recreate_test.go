@@ -41,7 +41,16 @@ func TestUpdateServerReturnsErrorAndPersistsRecoveryStateWhenRecreationFails(t *
 	ctx := context.Background()
 	store := setupTestStore(t)
 	log := logger.New()
-	dockerClient, err := docker.NewClient("tcp://127.0.0.1:1", log)
+	dockerAPI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/containers/still-tracked/json") {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"Id":"still-tracked","State":{"Status":"exited","Running":false}}`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer dockerAPI.Close()
+	dockerClient, err := docker.NewClient("tcp://"+strings.TrimPrefix(dockerAPI.URL, "http://"), log)
 	if err != nil {
 		t.Fatalf("NewClient: %v", err)
 	}
@@ -49,7 +58,7 @@ func TestUpdateServerReturnsErrorAndPersistsRecoveryStateWhenRecreationFails(t *
 
 	server := &storage.Server{
 		ID: "update-recreate-failure", Name: "Update Recreate Failure", NodeID: "local",
-		Port: 25573, Memory: 2048, MaxPlayers: 20, ContainerID: "still-tracked", Status: storage.StatusRunning,
+		Port: 25573, Memory: 2048, MaxPlayers: 20, ContainerID: "still-tracked", Status: storage.StatusStopped,
 	}
 	if err := store.CreateServer(ctx, server); err != nil {
 		t.Fatalf("CreateServer: %v", err)

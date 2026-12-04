@@ -9,14 +9,18 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"sort"
 	"strings"
 
 	"connectrpc.com/connect"
+	"github.com/athNdev/carbon-panel/internal/auth"
 	storage "github.com/athNdev/carbon-panel/internal/db"
 	"github.com/athNdev/carbon-panel/internal/operation"
+	"github.com/athNdev/carbon-panel/internal/rbac"
 	"github.com/athNdev/carbon-panel/internal/staging"
 	v1 "github.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1"
+	"gorm.io/gorm"
 )
 
 // GetUpdateBatch returns the server's open staged batch and the items in it.
@@ -31,11 +35,84 @@ func (s *ConfigService) GetUpdateBatch(ctx context.Context, req *connect.Request
 	if batch == nil {
 		return connect.NewResponse(&v1.GetUpdateBatchResponse{}), nil
 	}
+	runtimes, err := s.store.ListBatchRuntime(ctx, batch.ID)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	if len(runtimes) > 0 {
+		if err := s.authorizeRuntimeItems(ctx, req.Msg.GetServerId()); err != nil {
+			return nil, err
+		}
+	}
 	resp, err := batchResponse(ctx, s.store, batch)
 	if err != nil {
 		return nil, err
 	}
 	return connect.NewResponse(resp), nil
+}
+
+// authorizeRuntimeItems requires servers/update on the owning server in
+// addition to the shared batch endpoint's server_config grant. Runtime items
+// carry version/loader/image intent, so a config-only grant must not reveal or
+// remove them even though it can manage the rest of the batch.
+func (s *ConfigService) authorizeRuntimeItems(ctx context.Context, serverID string) error {
+	if s.enforcer == nil {
+		return connect.NewError(connect.CodePermissionDenied, errors.New("rbac enforcer unavailable"))
+	}
+	user := auth.GetUserFromContext(ctx)
+	if user == nil {
+		return connect.NewError(connect.CodeUnauthenticated, errors.New("authentication required"))
+	}
+	allowed, err := s.enforcer.Enforce(user.Roles, rbac.ResourceServers, rbac.ActionUpdate, serverID)
+	if err != nil {
+		return connect.NewError(connect.CodeInternal, fmt.Errorf("rbac enforcement error: %w", err))
+	}
+	if !allowed {
+		want := rbac.ResourceServers + "." + rbac.ActionUpdate
+		for _, p := range s.store.SubuserPermissions(ctx, serverID, user.ID) {
+			if p == want {
+				allowed = true
+				break
+			}
+		}
+	}
+	if !allowed {
+		return connect.NewError(connect.CodePermissionDenied,
+			fmt.Errorf("insufficient permissions for %s/%s on this server", rbac.ResourceServers, rbac.ActionUpdate))
+	}
+	return nil
+}
+
+func (s *ConfigService) openBatchHasRuntimeItems(ctx context.Context, serverID string) (bool, error) {
+	batch, err := s.store.OpenUpdateBatch(ctx, serverID)
+	if err != nil {
+		return false, connect.NewError(connect.CodeInternal, err)
+	}
+	if batch == nil {
+		return false, nil
+	}
+	rows, err := s.store.ListBatchRuntime(ctx, batch.ID)
+	if err != nil {
+		return false, connect.NewError(connect.CodeInternal, err)
+	}
+	return len(rows) > 0, nil
+}
+
+// authorizeRuntimeItem applies the runtime-domain grant only when the named
+// item really is a staged runtime row for this server. Config and content items
+// keep the shared batch endpoint's existing permission.
+func (s *ConfigService) authorizeRuntimeItem(ctx context.Context, serverID, itemID string) error {
+	row, err := s.store.GetStagedRuntimeChange(ctx, itemID)
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil
+		}
+		return connect.NewError(connect.CodeInternal, err)
+	}
+	if row.ServerID != serverID || row.Status != storage.StagedStatusStaged {
+		return nil
+	}
+	return s.authorizeRuntimeItems(ctx, serverID)
 }
 
 // batchResponse is the single projection shared by reads, schedule edits and
@@ -75,7 +152,19 @@ func (s *ConfigService) DiscardUpdateBatch(ctx context.Context, req *connect.Req
 		return nil, connect.NewError(connect.CodeNotFound, errors.New("server not found"))
 	}
 	if req.Msg.GetItemId() == "" {
+		hasRuntime, err := s.openBatchHasRuntimeItems(ctx, server.ID)
+		if err != nil {
+			return nil, err
+		}
+		if hasRuntime {
+			if err := s.authorizeRuntimeItems(ctx, server.ID); err != nil {
+				return nil, err
+			}
+		}
 		return s.discardOpenBatch(ctx, server, req.Msg.GetExpectedBatchId(), req.Msg.GetExpectedBatchRevision())
+	}
+	if err := s.authorizeRuntimeItem(ctx, server.ID, req.Msg.GetItemId()); err != nil {
+		return nil, err
 	}
 	if err := s.runDiscard(ctx, server, operation.DiscardItemPayload(req.Msg.GetItemId()), func() error {
 		removed, err := s.store.DiscardBatchItemExpecting(ctx, server.ID, req.Msg.GetExpectedBatchId(), req.Msg.GetItemId(), req.Msg.GetExpectedBatchRevision())

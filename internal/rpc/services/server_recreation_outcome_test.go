@@ -132,6 +132,7 @@ func TestLifecycleRPCPersistsPartialRecreationAfterCancellation(t *testing.T) {
 				ctx, cancel := context.WithCancel(ctxWithRole("operator"))
 				defer cancel()
 				var created atomic.Bool
+				var updateInspects atomic.Int32
 				api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					w.Header().Set("Content-Type", "application/json")
 					switch {
@@ -145,6 +146,13 @@ func TestLifecycleRPCPersistsPartialRecreationAfterCancellation(t *testing.T) {
 					case strings.HasSuffix(r.URL.Path, "/containers/json"):
 						_, _ = w.Write([]byte(`[]`))
 					case strings.HasSuffix(r.URL.Path, "/containers/original/json"):
+						if operation == "update" && updateInspects.Add(1) == 1 {
+							// The admission check sees a stopped container. The
+							// recreation then observes it running so this case still
+							// exercises the partial-start failure path.
+							_, _ = w.Write([]byte(`{"Id":"original","Name":"/original","State":{"Running":false,"Status":"exited"}}`))
+							return
+						}
 						_, _ = w.Write([]byte(`{"Id":"original","Name":"/original","State":{"Running":true,"Status":"running"}}`))
 					case strings.HasSuffix(r.URL.Path, "/containers/create"):
 						created.Store(true)
@@ -180,6 +188,9 @@ func TestLifecycleRPCPersistsPartialRecreationAfterCancellation(t *testing.T) {
 				started := time.Now().Add(-time.Hour).Truncate(time.Second)
 				server := &storage.Server{ID: "server", Name: "Server", NodeID: "test-node", ContainerID: "original", Port: 25751, Memory: 1024, Status: storage.StatusRunning, DataPath: t.TempDir(), LastStarted: &started}
 				if operation == "staged start" {
+					server.Status = storage.StatusStopped
+				}
+				if operation == "update" {
 					server.Status = storage.StatusStopped
 				}
 				if operation == "proxy" {

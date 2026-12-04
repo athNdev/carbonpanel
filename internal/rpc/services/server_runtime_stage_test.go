@@ -7,10 +7,16 @@ package services
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"connectrpc.com/connect"
 	storage "github.com/athNdev/carbon-panel/internal/db"
+	"github.com/athNdev/carbon-panel/internal/docker"
 	"github.com/athNdev/carbon-panel/pkg/logger"
 	v1 "github.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1"
 	"github.com/stretchr/testify/require"
@@ -125,4 +131,97 @@ func TestStageServerRuntimeUpdateRequiresExplicitLoaderPinClear(t *testing.T) {
 	}))
 	require.NoError(t, err)
 	require.Len(t, res.Msg.GetBatch().GetItems(), 1)
+}
+
+func TestRuntimeStageErrorCodeUsesTypedSentinels(t *testing.T) {
+	cases := []struct {
+		name string
+		err  error
+		want connect.Code
+	}{
+		{"invalid patch", fmt.Errorf("%w: server name is required", storage.ErrInvalidRuntimePatch), connect.CodeInvalidArgument},
+		{"runtime window", storage.ErrRuntimeWindowUnsupported, connect.CodeFailedPrecondition},
+		{"batch conflict", fmt.Errorf("%w: stale revision", storage.ErrUpdateBatchConflict), connect.CodeFailedPrecondition},
+		{"server missing", storage.ErrServerNotFound, connect.CodeNotFound},
+		{"unexpected storage", errors.New("disk I/O error"), connect.CodeInternal},
+		{"corrupt payload", fmt.Errorf("staged runtime payload is corrupt: %w", errors.New("bad json")), connect.CodeInternal},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, runtimeStageErrorCode(tc.err))
+		})
+	}
+}
+
+func newRuntimeAdmissionService(t *testing.T, containerStatus string) (*ServerService, *storage.Store) {
+	t.Helper()
+	store := setupTestStore(t)
+	t.Cleanup(func() { _ = store.Close() })
+	log := logger.New()
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/containers/live/json") {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprintf(w, `{"Id":"live","State":{"Status":%q,"Running":%t,"Paused":false}}`,
+				containerStatus, containerStatus == "running")
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(api.Close)
+	client, err := docker.NewClient("tcp://"+strings.TrimPrefix(api.URL, "http://"), log)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = client.Close() })
+	return &ServerService{store: store, docker: client, log: log}, store
+}
+
+func TestUpdateServerStaleStoppedRefusesRecreateFields(t *testing.T) {
+	ctx := context.Background()
+	svc, store := newRuntimeAdmissionService(t, "running")
+	server := &storage.Server{
+		ID: "runtime-stale-stopped", Name: "Stale Stopped", NodeID: "local",
+		Status: storage.StatusStopped, ContainerID: "live",
+		Port: 25565, MaxPlayers: 20, Memory: 1024,
+		MCVersion: "1.21.1", ModLoader: storage.ModLoaderFabric, DockerImage: "java21",
+	}
+	require.NoError(t, store.CreateServer(ctx, server))
+	require.NoError(t, store.SaveServerConfig(ctx, store.CreateDefaultServerConfig(server.ID)))
+
+	_, err := svc.UpdateServer(ctx, connect.NewRequest(&v1.UpdateServerRequest{
+		Id: server.ID, Port: proto.Int32(25566),
+	}))
+	require.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err), "a cached stopped row must not apply a port change while the container runs")
+
+	_, err = svc.UpdateServer(ctx, connect.NewRequest(&v1.UpdateServerRequest{
+		Id: server.ID, MaxPlayers: 30,
+	}))
+	require.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err), "a cached stopped row must not apply max_players while the container runs")
+
+	live, err := store.GetServer(ctx, server.ID)
+	require.NoError(t, err)
+	require.Equal(t, 25565, live.Port)
+	require.Equal(t, 20, live.MaxPlayers)
+}
+
+func TestUpdateServerUnchangedMetadataSucceedsDespiteStaleStopped(t *testing.T) {
+	ctx := context.Background()
+	svc, store := newRuntimeAdmissionService(t, "running")
+	server := &storage.Server{
+		ID: "runtime-stale-metadata", Name: "Before", NodeID: "local",
+		Status: storage.StatusStopped, ContainerID: "live",
+		Port: 25565, MaxPlayers: 20, Memory: 1024,
+		MCVersion: "1.21.1", ModLoader: storage.ModLoaderFabric, DockerImage: "java21",
+	}
+	require.NoError(t, store.CreateServer(ctx, server))
+	require.NoError(t, store.SaveServerConfig(ctx, store.CreateDefaultServerConfig(server.ID)))
+
+	_, err := svc.UpdateServer(ctx, connect.NewRequest(&v1.UpdateServerRequest{
+		Id: server.ID, Name: "After", Description: "updated",
+	}))
+	require.NoError(t, err, "name and description stay immediate and do not need a stopped confirmation")
+
+	live, err := store.GetServer(ctx, server.ID)
+	require.NoError(t, err)
+	require.Equal(t, "After", live.Name)
+	require.Equal(t, "updated", live.Description)
+	require.Equal(t, "live", live.ContainerID)
 }

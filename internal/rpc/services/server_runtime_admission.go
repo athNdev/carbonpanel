@@ -11,6 +11,7 @@ import (
 	"fmt"
 
 	"connectrpc.com/connect"
+	"google.golang.org/protobuf/proto"
 
 	storage "github.com/athNdev/carbon-panel/internal/db"
 	v1 "github.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1"
@@ -26,6 +27,21 @@ func changedStopOnlyFields(server *storage.Server, msg *v1.UpdateServerRequest) 
 		return nil
 	}
 	var changed []string
+	if msg.Port != nil && int(*msg.Port) != server.Port {
+		changed = append(changed, "port")
+	}
+	if msg.GetMaxPlayers() > 0 && int(msg.GetMaxPlayers()) != server.MaxPlayers {
+		changed = append(changed, "max players")
+	}
+	if msg.GetMemory() > 0 && int(msg.GetMemory()) != server.Memory {
+		changed = append(changed, "memory")
+	}
+	if additionalPortsChanged(server.AdditionalPorts, msg.GetAdditionalPorts()) {
+		changed = append(changed, "additional ports")
+	}
+	if msg.DockerOverrides != nil && !proto.Equal(msg.DockerOverrides, server.DockerOverrides) {
+		changed = append(changed, "Docker overrides")
+	}
 	if msg.GetMcVersion() != "" && msg.GetMcVersion() != server.MCVersion {
 		changed = append(changed, "Minecraft version")
 	}
@@ -39,6 +55,36 @@ func changedStopOnlyFields(server *storage.Server, msg *v1.UpdateServerRequest) 
 		changed = append(changed, "Docker image")
 	}
 	return changed
+}
+
+// additionalPortsChanged compares the whole-form editor's additional-port list
+// with the stored one. The protocol defaults to TCP in the update path, so a
+// stored "tcp" and an omitted protocol are the same publish. Order is part of
+// the request identity here: a reorder still recreates the container.
+func additionalPortsChanged(current, requested []*v1.AdditionalPort) bool {
+	if len(requested) == 0 {
+		return false
+	}
+	if len(current) != len(requested) {
+		return true
+	}
+	for i := range current {
+		if !proto.Equal(normalizeAdditionalPort(current[i]), normalizeAdditionalPort(requested[i])) {
+			return true
+		}
+	}
+	return false
+}
+
+func normalizeAdditionalPort(port *v1.AdditionalPort) *v1.AdditionalPort {
+	if port == nil {
+		return nil
+	}
+	out := proto.Clone(port).(*v1.AdditionalPort)
+	if out.Protocol == "" {
+		out.Protocol = "tcp"
+	}
+	return out
 }
 
 // confirmStoppedForRuntimeChange fails closed unless both the stored state and
