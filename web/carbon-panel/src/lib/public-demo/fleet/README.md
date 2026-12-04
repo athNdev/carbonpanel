@@ -83,7 +83,11 @@ original record without allocating again.
 - Start, restart and recreate commit `RUNNING` synchronously and then notify
   `onServerRunning` listeners with the server id and reason. Settings uses that
   local seam to apply only `NEXT_RESTART` batches; the listeners survive
-  `reset()` because the registered handlers do.
+  `reset()` because the registered handlers do. Before replacing the server's
+  memory, the seam revalidates the owning node's allocation current at
+  publication. If an earlier staged increase already used the headroom, the
+  later batch is refused, stays open and leaves the live allocation unchanged
+  instead of claiming an apply.
 - `deleteServer` removes only that record and its idempotency keys. Settings
   consults the fleet on every access, so a deleted server's config, tasks and
   batch stop resolving instead of surviving until reset.

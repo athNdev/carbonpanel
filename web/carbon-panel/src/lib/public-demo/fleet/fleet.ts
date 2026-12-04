@@ -451,8 +451,10 @@ export function createDemoFleet(): DemoFleet {
 	function applyRuntimePatch(serverId: string, patch: { memory?: number }): void {
 		const record = requireServer(model, serverId);
 		const memory = patch.memory;
-		if (memory === undefined || !Number.isFinite(memory) || memory <= 0) {
-			throw new ConnectError('memory must be a positive number of MiB', Code.InvalidArgument);
+		// Proto carries an int32, but this public method can be called directly
+		// with a fraction. Reject it before any BigInt conversion can throw.
+		if (memory === undefined || !Number.isInteger(memory) || memory <= 0) {
+			throw new ConnectError('memory must be a positive whole number of MiB', Code.InvalidArgument);
 		}
 		const stamp = now(model);
 		record.server.memory = memory;

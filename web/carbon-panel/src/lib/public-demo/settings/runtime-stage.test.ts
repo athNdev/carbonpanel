@@ -32,7 +32,7 @@ import {
 } from '$lib/proto/carbonpanel/v1/config_pb';
 import { PublicDemoRuntime } from '../runtime';
 import { registerPublicDemoFleet } from '../fleet/register';
-import { registerPublicDemoSettings } from './register';
+import { getDemoSettingsSession, registerPublicDemoSettings } from './register';
 
 const VANILLA = 'demo-server-vanilla';
 const PAPER = 'demo-server-paper';
@@ -397,6 +397,46 @@ test('a scheduled memory increase beyond node capacity is refused without touchi
 	assert.ok(edge.allocatedMemoryMb <= edge.totalMemoryMb);
 });
 
+test('two staged increases cannot overcommit a node once the first publishes', async () => {
+	const runtime = combinedRuntime();
+
+	// Each increase fits the seed allocation on its own, so both stages are
+	// admitted. Publishing the first changes what the second must be judged
+	// against.
+	const vanilla = await stageRuntime(runtime, VANILLA, 10240);
+	const paper = await stageRuntime(runtime, PAPER, 8192);
+	assert.equal(vanilla.staged, true);
+	assert.equal(paper.staged, true);
+	assert.equal((await nodeView(runtime, LOCAL_NODE)).allocatedMemoryMb, 6144n);
+
+	await restart(runtime, VANILLA);
+	assert.equal((await serverView(runtime, VANILLA)).memory, 10240);
+	const afterFirst = await nodeView(runtime, LOCAL_NODE);
+	assert.equal(afterFirst.allocatedMemoryMb, 14336n);
+	assert.ok(afterFirst.allocatedMemoryMb <= afterFirst.totalMemoryMb);
+
+	// Starting Paper tries to publish its 8192 MiB allocation against the
+	// current 14336 MiB allocation. 4096 MiB more does not fit.
+	await start(runtime, PAPER);
+
+	assert.equal(
+		(await serverView(runtime, PAPER)).memory,
+		4096,
+		'the refused allocation leaves the server memory unchanged'
+	);
+	const stillOpen = await batch(runtime, PAPER);
+	assert.equal(stillOpen.open, true, 'the refused batch stays open for retry or discard');
+	assert.ok(stillOpen.items.some((item) => item.kind === 'runtime'));
+	const afterSecond = await nodeView(runtime, LOCAL_NODE);
+	assert.equal(afterSecond.allocatedMemoryMb, 14336n);
+	assert.ok(afterSecond.allocatedMemoryMb <= afterSecond.totalMemoryMb);
+
+	const refusal = getDemoSettingsSession(runtime).state.lastBatchApplyError;
+	assert.equal(refusal?.serverId, PAPER);
+	assert.match(refusal?.message ?? '', /Demo Local/);
+	assert.match(refusal?.message ?? '', /memory capacity/);
+});
+
 test('staging the current live memory is a no-op that reports not staged', async () => {
 	const runtime = combinedRuntime();
 
@@ -419,6 +459,44 @@ test('staging the current live memory is a no-op that reports not staged', async
 	assert.equal(unchanged.revision, stagedConfig.batchRevision);
 	assert.equal(unchanged.items.length, 1);
 	assert.equal(unchanged.items[0]?.kind, 'config');
+});
+
+test('staging the live allocation over a different pending runtime is refused', async () => {
+	const runtime = combinedRuntime();
+
+	// No existing batch keeps the documented no-op behavior.
+	const lonely = await stageRuntime(runtime, VANILLA, SEED_VANILLA_MEMORY);
+	assert.equal(lonely.staged, false);
+	assert.equal((await batch(runtime, VANILLA)).open, false);
+
+	const staged = await stageRuntime(runtime, VANILLA, 8192);
+	assert.equal(staged.staged, true);
+	const reviewed = await batch(runtime, VANILLA);
+
+	await assert.rejects(
+		() =>
+			stageRuntime(runtime, VANILLA, SEED_VANILLA_MEMORY, {
+				expectedBatchId: reviewed.batchId,
+				expectedBatchRevision: reviewed.revision
+			}),
+		(error: unknown) => {
+			assert.ok(error instanceof ConnectError);
+			assert.equal(error.code, Code.FailedPrecondition);
+			assert.match(error.message, /different memory change is already staged/);
+			assert.match(error.message, /discard it first/);
+			return true;
+		}
+	);
+
+	const unchanged = await batch(runtime, VANILLA);
+	assert.equal(unchanged.batchId, reviewed.batchId);
+	assert.equal(
+		unchanged.revision,
+		reviewed.revision,
+		'the pending value stays exactly as reviewed'
+	);
+	assert.equal(unchanged.items.length, 1);
+	assert.match(unchanged.items[0]?.summary ?? '', /memory 8192/);
 });
 
 test('a batch carrying a staged runtime patch cannot be retargeted', async () => {
@@ -619,6 +697,20 @@ test('empty, non-positive and unsupported patches are not acknowledged', async (
 				})
 			),
 		isCode(Code.Unimplemented)
+	);
+	assert.equal((await batch(runtime, VANILLA)).open, false);
+});
+
+test('fractional memory is a typed invalid argument, not a RangeError', async () => {
+	const runtime = combinedRuntime();
+	await assert.rejects(
+		() => stageRuntime(runtime, VANILLA, 2048.5),
+		(error: unknown) => {
+			assert.ok(error instanceof ConnectError, 'a direct caller gets a typed Connect error');
+			assert.equal(error.code, Code.InvalidArgument);
+			assert.match(error.message, /positive whole number/);
+			return true;
+		}
 	);
 	assert.equal((await batch(runtime, VANILLA)).open, false);
 });

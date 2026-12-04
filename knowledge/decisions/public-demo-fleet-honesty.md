@@ -21,8 +21,12 @@ Restart-bound memory scheduling is the separate `StageServerRuntimeUpdate` path:
 it joins the Settings batch and applies only at the fleet start/restart/recreate
 seam, while immediate `UpdateServer` still refuses memory. The stage is admitted
 only for a decrease or an increase the owning node's reported capacity can still
-fit, and staging the live allocation reports `staged:false` instead of creating
-an empty batch.
+fit at stage time, and publication re-checks the allocation current when the
+batch applies, so a later staged increase cannot overcommit a node after an
+earlier one lands. A refusal keeps the batch open and leaves the live allocation
+unchanged. Staging the live allocation reports `staged:false` instead of creating
+an empty batch, unless a different value is already pending; that case is
+`FailedPrecondition` so the pending change is not left looking accepted.
 
 A minimal read-only `ProxyService` adapter reports `enabled:false`, no routes or
 listeners, a not-configured fleet route and no forwarding secret. The Routing

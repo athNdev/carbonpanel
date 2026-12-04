@@ -112,8 +112,11 @@ function runtimePatchFromRequest(
 			Code.InvalidArgument
 		);
 	}
-	if (!Number.isFinite(patch.memory) || patch.memory <= 0) {
-		throw new ConnectError('memory must be a positive number of MiB', Code.InvalidArgument);
+	// The generated field is an int32, but a direct caller can pass a number
+	// the wire never would. Reject it here so no later BigInt conversion throws
+	// an untyped RangeError.
+	if (!Number.isInteger(patch.memory) || patch.memory <= 0) {
+		throw new ConnectError('memory must be a positive whole number of MiB', Code.InvalidArgument);
 	}
 	return { memory: patch.memory };
 }
@@ -461,6 +464,15 @@ export function createDemoConfigHandlers(state: DemoSettingsSessionState) {
 			// Staging the current live allocation is not a change: report it as
 			// not staged and leave any existing item and revision untouched.
 			if (liveMemory !== undefined && stagedRuntime.memory === liveMemory) {
+				// A different value is already waiting. Returning "not staged"
+				// would leave that pending item looking accepted, so refuse and
+				// make the operator discard it explicitly first.
+				if (existing?.stagedRuntime && existing.stagedRuntime.memory !== liveMemory) {
+					throw new ConnectError(
+						'a different memory change is already staged; discard it first',
+						Code.FailedPrecondition
+					);
+				}
 				return create(StageServerRuntimeUpdateResponseSchema, {
 					staged: false,
 					batch: batchToResponse(state.batches.get(req.serverId))
@@ -619,6 +631,11 @@ function commitDemoUpdateBatch(state: DemoSettingsSessionState, serverId: string
 				Code.FailedPrecondition
 			);
 		}
+		// Stage-time admission is not enough: several batches can each fit when
+		// reviewed and still overcommit once the first one publishes. Re-check
+		// against the allocation current at publication, before mutating the
+		// fleet's server memory. A refusal throws with the batch still open.
+		requireNodeMemoryCapacity(state, serverId, batch.stagedRuntime.memory);
 		state.applyRuntimePatch(serverId, batch.stagedRuntime);
 	}
 	if (batch.stagedConfig) {
