@@ -3,15 +3,16 @@ import { vitePreprocess } from '@sveltejs/vite-plugin-svelte';
 
 // SvelteKit 3 removed `svelte.config.js`; the same Config object is passed to
 // `sveltekit(...)` from vite.config.ts and reused by the lint/e2e harnesses.
-// Both env values are compile-time selectors: the local demo script sets the
-// build profile, while the OSS-522 artifact workflow uses the documented
-// `CARBONPANEL_PUBLIC_DEMO=1` opt-in. Ordinary builds set neither.
+// Both env values are compile-time selectors: the demo build script sets the
+// build profile, while `CARBONPANEL_PUBLIC_DEMO=1` is a legacy demo-module
+// opt-in that does not redirect the adapter output. Ordinary builds set neither.
 const demoProfile = process.env.CARBONPANEL_BUILD_PROFILE === 'demo';
 const publicDemoOptIn = process.env.CARBONPANEL_PUBLIC_DEMO === '1';
 const publicDemo = demoProfile || publicDemoOptIn;
-// The dedicated demo script writes demo-build; the artifact workflow packages
-// the ordinary `build` directory after selecting the demo modules with its
-// opt-in. Keep those outputs distinct so embed.go never sees demo bytes.
+// Only the build profile writes demo-build; the artifact lane packages that
+// directory. The legacy opt-in alone compiles demo modules into the ordinary
+// `build` output, so publication never sets it. Keeping the outputs distinct
+// means embed.go never sees demo bytes.
 const demoOutput = demoProfile;
 
 // Build-time replacement, not a runtime flag. The ordinary build resolves these

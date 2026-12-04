@@ -2,11 +2,13 @@
 # SPDX-License-Identifier: MPL-2.0
 """Package and validate host-neutral public-demo artifacts.
 
-The public demo is a separately compiled SvelteKit output. This module only
-reads a completed source tree and the public Nightly receipt; it never writes a
+The public demo is a separately compiled SvelteKit output written to
+``web/carbon-panel/demo-build`` by ``scripts/web-demo-build.sh``. This module
+only reads that completed tree and the public Nightly receipt; it never writes a
 registry, Pages site, release, DNS record or deployment. The manifest is
 immutable with respect to the compiled files: the artifact tree hash excludes
-the manifest itself, and the archive receipt pins the manifest bytes.
+the manifest itself, the demo gate identity is verified before and after
+packaging, and the archive receipt pins the manifest bytes.
 """
 
 import argparse
@@ -23,22 +25,36 @@ import urllib.request
 import zipfile
 from datetime import datetime, timezone
 
-SCHEMA = "carbon-panel-public-demo-artifact/v1"
+SCHEMA = "carbon-panel-public-demo-artifact/v2"
 ARCHIVE_SCHEMA = "carbon-panel-public-demo-archive/v1"
 RECHECK_SCHEMA = "carbon-panel-public-demo-recheck/v1"
 MANIFEST_NAME = "public-demo-manifest.json"
 ARCHIVE_RECEIPT_NAME = "public-demo-archive.json"
 PROFILE = "public-demo"
-OPT_IN_NAME = "CARBONPANEL_PUBLIC_DEMO"
-OPT_IN_VALUE = "1"
-PROFILE_STAMP = "public-demo-profile.json"
+# The foundation selects the demo modules at compile time and writes a separate
+# output directory. Packaging a plain `build/` tree would ship the ordinary
+# Panel, so the gate identity below is mandatory and never inferred.
+BUILD_SELECTION = {
+    "variable": "CARBONPANEL_BUILD_PROFILE",
+    "value": "demo",
+    "script": "scripts/web-demo-build.sh",
+    "output": "web/carbon-panel/demo-build",
+}
+GATE_MANIFEST_NAME = "demo-manifest.json"
+GATE_SCHEMA = "carbon-panel-demo-gate/v1"
+# The JS gate (scripts/demo-gate/artifact.mjs) excludes exactly these identity
+# files from the digest. They carry the digest they describe; compiled bytes and
+# every other file stay covered.
+GATE_METADATA_FILES = (GATE_MANIFEST_NAME, MANIFEST_NAME)
+DEMO_STAMP_NAME = "demo.json"
 DEFAULT_NIGHTLY_URL = "https://carbonpanel.dev/version-index.json"
 REPOSITORY = "https://github.com/athNdev/carbonpanel"
 SHA = re.compile(r"[0-9a-f]{40}")
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
+GATE_DIGEST = re.compile(r"[0-9a-f]{64}")
 # The compiled app is emitted for a root mount. A host may choose its own
 # origin, but it must preserve this empty base and serve the SPA fallback.
-REQUIRED_FILES = ("index.html", "version.json")
+REQUIRED_FILES = ("index.html", "version.json", DEMO_STAMP_NAME, GATE_MANIFEST_NAME)
 
 
 class ArtifactError(ValueError):
@@ -123,6 +139,105 @@ def artifact_tree(root):
     return entries, digest
 
 
+def gate_artifact_digest(root):
+    """Match scripts/demo-gate/artifact.mjs hashArtifact.
+
+    The digest covers sorted ``path NUL bytes NUL`` records and excludes the two
+    explicit identity manifests: ``demo-manifest.json`` from the build and
+    ``public-demo-manifest.json`` added by packaging. Any other file is hashed,
+    so a raw demo build and a packaged root recover the same build identity.
+    """
+    digest = hashlib.sha256()
+    for relative, path in artifact_files(root, exclude=GATE_METADATA_FILES):
+        digest.update(relative.encode("utf-8"))
+        digest.update(b"\0")
+        with path.open("rb") as stream:
+            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(chunk)
+        digest.update(b"\0")
+    return digest.hexdigest()
+
+
+def read_demo_stamp(root, expected_source=None):
+    """Read the build-written demo.json identity and check its source revision."""
+    path = Path(root) / DEMO_STAMP_NAME
+    require(path.is_file(),
+            f"artifact is missing {DEMO_STAMP_NAME}; build it with scripts/web-demo-build.sh")
+    stamp = read_json(path)
+    require(isinstance(stamp, dict), f"{DEMO_STAMP_NAME} must be a JSON object")
+    require(stamp.get("profile") == PROFILE,
+            f"{DEMO_STAMP_NAME} must declare profile {PROFILE}")
+    source = stamp.get("sourceRevision")
+    require(isinstance(source, str) and SHA.fullmatch(source),
+            f"{DEMO_STAMP_NAME} sourceRevision must be full 40-hex")
+    if expected_source:
+        require(source == expected_source,
+                f"demo build source {source} is not expected {expected_source}")
+    version = stamp.get("version")
+    require(isinstance(version, str) and version.strip(),
+            f"{DEMO_STAMP_NAME} must contain a non-empty version")
+    return stamp
+
+
+def read_gate_manifest(root, expected_source=None):
+    """Verify the demo-gate manifest and recompute its compiled-bytes digest."""
+    path = Path(root) / GATE_MANIFEST_NAME
+    require(path.is_file(),
+            f"artifact is missing {GATE_MANIFEST_NAME}; build it with scripts/web-demo-build.sh")
+    gate = read_json(path)
+    require(isinstance(gate, dict), f"{GATE_MANIFEST_NAME} must be a JSON object")
+    require(gate.get("schema") == GATE_SCHEMA,
+            f"{GATE_MANIFEST_NAME} schema must be {GATE_SCHEMA}")
+    require(gate.get("buildProfile") == PROFILE,
+            f"{GATE_MANIFEST_NAME} buildProfile must be {PROFILE}")
+    source = gate.get("sourceCommit")
+    require(isinstance(source, str) and SHA.fullmatch(source),
+            f"{GATE_MANIFEST_NAME} sourceCommit must be full 40-hex")
+    if expected_source:
+        require(source == expected_source,
+                f"demo gate source {source} is not expected {expected_source}")
+    declared = gate.get("assetDigest")
+    require(isinstance(declared, str) and GATE_DIGEST.fullmatch(declared),
+            f"{GATE_MANIFEST_NAME} assetDigest must be a 64-character SHA-256")
+    actual = gate_artifact_digest(root)
+    require(declared == actual,
+            f"demo build bytes changed after {GATE_MANIFEST_NAME} was stamped")
+    return {
+        "path": GATE_MANIFEST_NAME,
+        "schema": GATE_SCHEMA,
+        "source_commit": source,
+        "build_profile": PROFILE,
+        "asset_sha256": actual,
+    }
+
+
+def demo_identity(root, expected_source=None):
+    """Require a real demo build, not an ordinary Panel tree with a manifest."""
+    root = Path(root)
+    require(root.is_dir(), f"artifact directory does not exist: {root}")
+    for name in REQUIRED_FILES:
+        path = root / name
+        require(path.is_file() and path.stat().st_size > 0,
+                f"artifact is missing non-empty {name}")
+    version = read_json(root / "version.json")
+    require(isinstance(version.get("version"), str) and version["version"].strip(),
+            "version.json must contain a non-empty version")
+    stamp = read_demo_stamp(root, expected_source)
+    require(stamp["version"] == version["version"],
+            f"{DEMO_STAMP_NAME} version disagrees with version.json")
+    gate = read_gate_manifest(root, expected_source)
+    return {
+        "version": version["version"],
+        "gate_manifest": gate,
+        "demo_stamp": {
+            "path": DEMO_STAMP_NAME,
+            "profile": stamp["profile"],
+            "source_revision": stamp["sourceRevision"],
+            "version": stamp["version"],
+        },
+    }
+
+
 def normalize_nightly(document):
     """Accept a version index, a nightly channel object or a compact receipt."""
     require(isinstance(document, dict), "Nightly receipt must be a JSON object")
@@ -197,19 +312,9 @@ def manifest_nightly(manifest):
     return normalized
 
 
-def profile_stamp(root):
-    path = Path(root) / PROFILE_STAMP
-    if not path.exists():
-        return {"path": PROFILE_STAMP, "present": False, "valid": False}
-    stamp = read_json(path)
-    valid = isinstance(stamp, dict) and stamp.get("profile") == PROFILE
-    require(valid, f"{PROFILE_STAMP} must declare profile {PROFILE}")
-    return {"path": PROFILE_STAMP, "present": True, "valid": True}
-
-
 def validate_manifest(manifest_path, artifact, *, expected_source=None,
                       expect_nightly_commit=None, expect_nightly_digest=None,
-                      require_profile_stamp=False, require_nightly_match=False):
+                      require_nightly_match=False):
     manifest_path = Path(manifest_path)
     artifact = Path(artifact)
     manifest = read_manifest(manifest_path)
@@ -226,9 +331,9 @@ def validate_manifest(manifest_path, artifact, *, expected_source=None,
     if expected_source:
         require(commit == expected_source, f"artifact source {commit} is not expected {expected_source}")
 
-    opt_in = manifest.get("build_opt_in")
-    require(opt_in == {"variable": OPT_IN_NAME, "value": OPT_IN_VALUE},
-            f"build opt-in must be {OPT_IN_NAME}={OPT_IN_VALUE}")
+    selection = manifest.get("build_selection")
+    require(selection == BUILD_SELECTION,
+            "build selection must be CARBONPANEL_BUILD_PROFILE=demo from scripts/web-demo-build.sh")
 
     nightly = manifest_nightly(manifest)
     if require_nightly_match:
@@ -258,16 +363,11 @@ def validate_manifest(manifest_path, artifact, *, expected_source=None,
     require(distribution.get("routing") == "spa-fallback", "distribution must declare the SPA fallback")
     require(distribution.get("host_neutral") is True, "distribution must be host-neutral")
 
-    for name in REQUIRED_FILES:
-        path = artifact / name
-        require(path.is_file() and path.stat().st_size > 0, f"artifact is missing non-empty {name}")
-    version = read_json(artifact / "version.json")
-    require(isinstance(version.get("version"), str) and version["version"].strip(),
-            "version.json must contain a non-empty version")
-
-    stamp = profile_stamp(artifact)
-    if require_profile_stamp:
-        require(stamp["present"], f"artifact is missing the {PROFILE} profile stamp")
+    identity = demo_identity(artifact, commit)
+    require(manifest.get("gate_manifest") == identity["gate_manifest"],
+            "manifest gate identity disagrees with the packaged demo build")
+    require(manifest.get("demo_stamp") == identity["demo_stamp"],
+            "manifest demo stamp disagrees with the packaged demo build")
 
     actual_entries, actual_digest = artifact_tree(artifact)
     declared_entries = artifact_record.get("files")
@@ -287,7 +387,8 @@ def validate_manifest(manifest_path, artifact, *, expected_source=None,
         "asset_sha256": actual_digest,
         "file_count": len(actual_entries),
         "manifest_sha256": sha256_file(manifest_path),
-        "profile_stamp": stamp,
+        "gate_manifest": identity["gate_manifest"],
+        "demo_stamp": identity["demo_stamp"],
     }
 
 
@@ -302,6 +403,9 @@ def package(args):
     output = Path(args.output)
     nightly, nightly_source = load_nightly(args.nightly_receipt, args.nightly_url)
     require(not (site / MANIFEST_NAME).exists(), f"source tree already contains {MANIFEST_NAME}")
+    # Verify the build identity before copying, then again after adding the
+    # publication manifest. An ordinary `build/` tree cannot satisfy this.
+    demo_identity(site, source_commit)
 
     if output.exists():
         require(args.replace, f"output directory already exists: {output}")
@@ -313,12 +417,15 @@ def package(args):
             destination = staging / relative
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(path, destination)
+        identity = demo_identity(staging, source_commit)
         entries, tree_digest = artifact_tree(staging)
         captured_at = args.captured_at or utc_now()
         manifest = {
             "schema": SCHEMA,
             "build_profile": PROFILE,
-            "build_opt_in": {"variable": OPT_IN_NAME, "value": OPT_IN_VALUE},
+            "build_selection": dict(BUILD_SELECTION),
+            "gate_manifest": identity["gate_manifest"],
+            "demo_stamp": identity["demo_stamp"],
             "source": {
                 "repository": REPOSITORY,
                 "commit": source_commit,
@@ -366,8 +473,7 @@ def package(args):
         raise
 
     validation = validate_manifest(output / MANIFEST_NAME, output,
-                                   expected_source=source_commit,
-                                   require_profile_stamp=args.require_profile_stamp)
+                                   expected_source=source_commit)
     result = {
         "manifest": str(output / MANIFEST_NAME),
         "artifact": str(output),
@@ -380,8 +486,7 @@ def package(args):
 def archive(args):
     artifact = Path(args.artifact)
     manifest_path = artifact / MANIFEST_NAME
-    validation = validate_manifest(manifest_path, artifact,
-                                   require_profile_stamp=args.require_profile_stamp)
+    validation = validate_manifest(manifest_path, artifact)
     output = Path(args.output)
     output.parent.mkdir(parents=True, exist_ok=True)
     temporary = output.with_name(output.name + ".tmp")
@@ -438,8 +543,7 @@ def validate_archive(args):
         validation = validate_manifest(
             manifest_path, root, expected_source=receipt["source_commit"],
             expect_nightly_commit=manifest.get("nightly_receipt", {}).get("commit"),
-            expect_nightly_digest=manifest.get("nightly_receipt", {}).get("digest"),
-            require_profile_stamp=args.require_profile_stamp)
+            expect_nightly_digest=manifest.get("nightly_receipt", {}).get("digest"))
     result = {"valid": True, "archive_sha256": sha256_file(archive_path), **validation}
     print(json.dumps(result, indent=2, sort_keys=True))
     return result
@@ -467,9 +571,11 @@ def ancestor_relation(first, second):
 
 def recheck(args):
     manifest_path = Path(args.manifest)
+    if args.artifact:
+        require(Path(args.artifact).is_dir(), f"artifact directory does not exist: {args.artifact}")
     manifest = read_manifest(manifest_path)
     manifest_validation = validate_manifest(
-        manifest_path, args.artifact, require_profile_stamp=args.require_profile_stamp) if args.artifact else None
+        manifest_path, args.artifact) if args.artifact else None
     candidate_commit = manifest["source"]["commit"]
     recorded = manifest_nightly(manifest)
     live, live_source = load_nightly(args.nightly_receipt, args.nightly_url)
@@ -601,7 +707,6 @@ def build_parser():
     package_parser.add_argument("--run-id")
     package_parser.add_argument("--run-attempt")
     package_parser.add_argument("--workflow-ref")
-    package_parser.add_argument("--require-profile-stamp", action="store_true")
     package_parser.add_argument("--replace", action="store_true")
     package_parser.set_defaults(function=package)
 
@@ -611,28 +716,24 @@ def build_parser():
     validate.add_argument("--expect-source-commit")
     validate.add_argument("--expect-nightly-commit")
     validate.add_argument("--expect-nightly-digest")
-    validate.add_argument("--require-profile-stamp", action="store_true")
     validate.add_argument("--require-nightly-match", action="store_true")
     validate.set_defaults(function=lambda args: print(json.dumps(validate_manifest(
         args.manifest or Path(args.artifact) / MANIFEST_NAME, args.artifact,
         expected_source=args.expect_source_commit,
         expect_nightly_commit=args.expect_nightly_commit,
         expect_nightly_digest=args.expect_nightly_digest,
-        require_profile_stamp=args.require_profile_stamp,
         require_nightly_match=args.require_nightly_match), indent=2, sort_keys=True)))
 
     archive_parser = commands.add_parser("archive", help="Create a deterministic archive and receipt")
     archive_parser.add_argument("--artifact", required=True)
     archive_parser.add_argument("--output", required=True)
     archive_parser.add_argument("--receipt")
-    archive_parser.add_argument("--require-profile-stamp", action="store_true")
     archive_parser.set_defaults(function=archive)
 
     validate_archive_parser = commands.add_parser(
         "validate-archive", help="Validate an archive against its receipt and embedded manifest")
     validate_archive_parser.add_argument("--archive", required=True)
     validate_archive_parser.add_argument("--receipt", required=True)
-    validate_archive_parser.add_argument("--require-profile-stamp", action="store_true")
     validate_archive_parser.set_defaults(function=validate_archive)
 
     recheck_parser = commands.add_parser(
@@ -643,7 +744,6 @@ def build_parser():
     recheck_parser.add_argument("--nightly-url", default=DEFAULT_NIGHTLY_URL)
     recheck_parser.add_argument("--last-good-manifest")
     recheck_parser.add_argument("--checked-at")
-    recheck_parser.add_argument("--require-profile-stamp", action="store_true")
     recheck_parser.add_argument("--require-eligible", action="store_true")
     recheck_parser.add_argument("--output")
     recheck_parser.set_defaults(function=recheck)

@@ -21,21 +21,28 @@ evidence that a demo build is currently promotable.
 
 ## Decision
 
-1. The demo build profile is exactly `public-demo`, selected only by the
-   compile-time opt-in `CARBONPANEL_PUBLIC_DEMO=1`. An ordinary build with the
-   variable absent remains the default and excludes demo seeds.
+1. The demo is a separate compile-time build selected by
+   `CARBONPANEL_BUILD_PROFILE=demo` through `scripts/web-demo-build.sh`, which
+   writes `web/carbon-panel/demo-build`. Its distribution profile is named
+   `public-demo`. The ordinary build refuses the demo profile and embeds only
+   `web/carbon-panel/build`; packaging refuses a tree without the demo identity
+   files, so the two outputs cannot be exchanged.
 2. A read-only packaging lane checks out a full 40-hex trusted-main commit,
    verifies exact-commit push CI, builds the profile with an empty base path and
    the SvelteKit SPA fallback, and records the public Nightly receipt. It never
    deploys, moves a registry alias, creates a release, writes Pages/DNS or uses a
    deployment credential.
-3. The artifact manifest is immutable with respect to compiled bytes. Its
-   `asset_sha256` covers a path-sorted list of every file except the manifest,
-   including each file hash and size. A deterministic ZIP sidecar pins the
-   archive, manifest and artifact hashes. Validation recomputes all of them and
-   refuses path traversal, absolute paths, symlinks, a non-empty base, a wrong
-   profile/opt-in, a missing entrypoint or version file, and any post-package
-   change.
+3. The build stamps `demo.json` (profile, source revision, version) and
+   `demo-manifest.json` (gate schema, source commit, build profile and asset
+   digest). Packaging verifies both against the pinned source and recomputes the
+   gate digest over sorted `path NUL bytes NUL` records. The publication manifest
+   is immutable with respect to compiled bytes: its `asset_sha256` covers a
+   path-sorted list of every file except the manifest, including each file hash
+   and size. A deterministic ZIP sidecar pins the archive, manifest and artifact
+   hashes. Validation recomputes all of them and refuses path traversal,
+   absolute paths, symlinks, a non-empty base, a wrong profile/build selection or
+   gate identity, a missing entrypoint, version or demo identity file, and any
+   post-package change.
 4. The manifest records the live Nightly commit, digest, state and receipt plus
    `matches_source`. A build newer than the live Nightly is a candidate. Before
    promotion, a fresh recheck must show that the candidate source is still the
@@ -58,3 +65,9 @@ because packaging succeeded: the live Nightly recheck and retained last-good
 artifact remain separate gates. The current stale Nightly or broken Pages
 rollback baseline is reported as a held candidate, not repaired or masked by this
 lane.
+
+The web configuration still accepts `CARBONPANEL_PUBLIC_DEMO=1` as an alternate
+compile-time selector without redirecting the adapter output. This lane never
+sets it, because it can place demo modules in the ordinary `build` directory.
+Retiring that selector, or making the ordinary build refuse it, remains a
+foundation-owner decision.
