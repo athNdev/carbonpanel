@@ -1165,7 +1165,8 @@ func (r *Reconciler) updateRoute(ctx context.Context, server *db.Server) {
 // when the previous row was creating or starting. Create, unpause, and
 // StartServer share this writer so a panel-initiated start is not announced
 // twice (D-005). SERVER_STOP is still skipped when the RPC already recorded
-// stopping. SERVER_HEALTHY is only the recovery from unhealthy.
+// stopping. In the reconciler, SERVER_HEALTHY is the recovery from unhealthy;
+// the metrics collector covers an ordinary boot transition.
 func (r *Reconciler) emitTransition(ctx context.Context, server *db.Server, from, to db.ServerStatus, reason string) {
 	if r.log != nil {
 		r.log.Info("reconciler: server %s transitioned %s -> %s%s", server.Name, from, to, reasonSuffix(reason))
