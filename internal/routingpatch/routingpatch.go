@@ -264,8 +264,9 @@ func Summary(payload string) string {
 	if err != nil || patch.Empty() {
 		return "routing update"
 	}
-	keys := make([]string, 0, len(patch.Map()))
-	for key := range patch.Map() {
+	fields := patch.Map()
+	keys := make([]string, 0, len(fields))
+	for key := range fields {
 		keys = append(keys, key)
 	}
 	sort.Strings(keys)
