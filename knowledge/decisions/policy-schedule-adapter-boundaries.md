@@ -33,7 +33,9 @@ durable destination and expected base, its own `resource/action` grant (plus
 runtime/access capability where relevant), transactional concurrency keys, an
 item-level value revision, and a defined definite/uncertain compensation path.
 A plan that declares no safe inverse is refused rather than given an empty
-rollback.
+rollback. The merged typed runtime contract (#839) remains Server-only; the
+Backup-policy destination check is recorded in
+[Backup policy batch destination](backup-policy-batch-destination.md).
 
 # Alternatives rejected
 

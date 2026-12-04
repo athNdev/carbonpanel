@@ -7,9 +7,14 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 # OSS-507: policy and schedule adapters for Tasks, Backups and Players
 
-**Status:** design and acceptance slice. No production adapter or generic apply
-was added by this change.
-**Reviewed head:** `3a0cedddd903b1a41059653df5fa28fc880bba76`.
+**Status:** design and acceptance slice, rechecked against the merged typed
+runtime contract. No production adapter or generic apply was added by this
+change; the Backup-policy implementation stopped at the contract seam because
+the destination cannot be represented without a schema or journal change (see
+§5.1).
+**Reviewed heads:** design at
+`3a0cedddd903b1a41059653df5fa28fc880bba76`; typed-contract recheck at
+`d33cd2e5e9afc61b1b5119e954419bc963feedf2` (PR #839).
 **Scope:** classify persistent definitions and policies in the Tasks, Backups
 and Players tabs, separate them from immediate manual actions, and specify the
 typed planner fields a later batch adapter would need.
@@ -226,6 +231,55 @@ Adding a new `StagedContentChange.Kind` or a switch branch in
 apply this work explicitly avoids. The design above is therefore the deliverable,
 with the dependencies named next.
 
+### 5.1 Recheck against the merged typed runtime contract (PR #839)
+
+The merged contract at `d33cd2e5e9afc61b1b5119e954419bc963feedf2` is a typed
+*Server runtime* patch, not a generic item registry:
+
+- `StagedRuntimeChange.Payload` is validated by `ValidateRuntimePatch`, which
+  accepts only `name`, `mc_version`, `mod_loader`, `loader_version` and
+  `docker_image` (`internal/db/models.go`, `internal/db/staged_runtime.go`).
+- Staging reads its base from `RuntimePatchFromServer(*Server)`, and
+  `ApplyStagedRuntimeChange` writes the `Server` row and mirrors `version`/`type`
+  into `ServerConfig`. It has no task-config destination.
+- A Backup policy is `BackupTaskConfig` inside `ScheduledTask.Config`
+  (`internal/db/models.go`, `internal/scheduler/backup.go`). It is neither a
+  `Server` column nor a `ServerConfig` key.
+- `StagedConfigChange` is also ServerConfig-specific: `validateStagedConfigFields`
+  rejects unknown keys, and `ApplyStagedConfigChange` merges into
+  `ServerConfig`. `StagedContentChange` admits only mod, datapack, file, modpack
+  and module rows.
+- The batch journal and projection enumerate exactly config, content and runtime
+  rows (`batchItems`, `DiscardBatchItemExpecting`, `discardUpdateBatchStateTx`,
+  `undoApply`). A policy item would be invisible to read/discard and absent from
+  the existing inverse.
+
+Not being representable is only the first blocker. Even if a policy payload were
+forced into a runtime row, the remaining semantics would still be wrong:
+
+| Required field | Current batch | Backup policy reality |
+| --- | --- | --- |
+| Destination | `Server` row / `ServerConfig` | `scheduled_tasks.config`, scoped by `task_id` |
+| Domain permission | `server_config` for the batch; `servers/update` for runtime items | `tasks/update` for the task and its policy |
+| Concurrency key | `server:<id>` batch plus `apply-batch`/`discard-update-batch` journal | `task:<id>` fenced against the due claim and retention prune |
+| Trigger | next restart/time/idle | next backup run; a restart does not publish retention |
+| Compensation | restore config/content/runtime from batch snapshots | restore the previous task-config snapshot; no task-config revert exists |
+
+Therefore the exact blocker is: **there is no typed destination or journal row
+for `ScheduledTask.Config` and no task-scoped apply/revert path.** Representing
+it would require either a new staged-row kind/discriminator plus task-config
+apply, revert, read, discard and authorization branches, or a new journal that
+owns `task:<id>`. Both are schema/journal changes and out of this pass. Forcing
+`retention_days` through `ValidateRuntimePatch` or the ServerConfig whitelist
+would produce a half-apply that cannot stage, read, apply, discard or roll back
+correctly, so no production adapter was added.
+
+The seam is covered by focused store tests in
+`internal/db/backup_policy_boundary_test.go`: the runtime contract refuses a
+policy field before creating a batch, a direct backup-task policy edit stays
+immediate with no staged rows, and a policy patch cannot join an existing typed
+runtime batch or change its revision.
+
 ## 6. Linked slices and concrete dependencies
 
 | Dependency | What it must provide | Why OSS-507 needs it |
@@ -241,8 +295,9 @@ with the dependencies named next.
 ### 7.1 Repository checks available now (no new behavior)
 
 - Tasks, Backups and Players mutating procedures do not create a
-  `ServerUpdateBatch`, `StagedConfigChange` or `StagedContentChange` row. A
-  focused integration test can assert this at the existing service/store seam.
+  `ServerUpdateBatch`, `StagedConfigChange` or `StagedContentChange` row. The
+  Backup half is now covered by `internal/db/backup_policy_boundary_test.go`;
+  Tasks and Players remain a service/store seam check.
 - The Tasks dialog offers only the backed types and never a batch
   Schedule/Add control. The Backups tab keeps `Back up now`, restore, delete and
   lock. The Players tab keeps only the typed access/moderation actions.
@@ -251,7 +306,11 @@ with the dependencies named next.
   `players/bulk`. A `server_config` grant alone cannot authorize any of them.
 - Existing focused suites pass on the exact head (see Verification).
 
-### 7.2 Future acceptance, gated on OSS-510
+### 7.2 Future acceptance, gated on a typed policy destination
+
+For Backups none of this is reachable today: §5.1 records that the merged batch
+contract has no `ScheduledTask.Config` destination, so the policy remains on the
+immediate task editor.
 
 - Stage an eligible policy item through its typed planner; the batch read shows
   one bounded summary and the correct domain. Review/remove/reschedule checks
@@ -293,9 +352,12 @@ with the dependencies named next.
 
 ## 9. Verification
 
-Read-only source inspection at `3a0cedddd903b1a41059653df5fa28fc880bba76`;
-no live Docker/RPC/browser run and no hosted CI wait. Focused checks run from
-the checkout root while preparing this page:
+Read-only source inspection at `3a0cedddd903b1a41059653df5fa28fc880bba76`
+and the typed-contract recheck at
+`d33cd2e5e9afc61b1b5119e954419bc963feedf2`; no live Docker/RPC/browser run and
+no hosted CI wait.
+
+Design-time checks:
 
 ```text
 go test ./internal/rpc/services -run 'Test(Task|Backup|Player|Staged|Config|UpdateBatch|StageContent|Discard)' -count=1
@@ -306,6 +368,23 @@ ok  github.com/athNdev/carbon-panel/internal/scheduler  31.642s
 ok  github.com/athNdev/carbon-panel/internal/rbac        0.957s
 ok  github.com/athNdev/carbon-panel/internal/db         11.599s
 ok  github.com/athNdev/carbon-panel/internal/staging     6.218s
+```
+
+Recheck after rebasing onto PR #839 (new seam tests and the existing runtime
+suites):
+
+```text
+go test ./internal/db -count=1
+ok  github.com/athNdev/carbon-panel/internal/db          16.328s
+
+go test ./internal/staging -run 'Runtime|Staged' -count=1
+ok  github.com/athNdev/carbon-panel/internal/staging      4.194s
+
+go test ./internal/rpc/services -run 'StageServerRuntimeUpdate|UpdateBatch|RuntimeBatch|AppliedRuntime' -count=1
+ok  github.com/athNdev/carbon-panel/internal/rpc/services 3.833s
+
+go vet ./internal/db ./internal/staging ./internal/rpc/services
+# no output
 
 go run ./cmd/knowledge-lint -root . -fix   # wrote decisions/index.md
 go run ./cmd/knowledge-lint -root .        # 40/40 queries, indexes current

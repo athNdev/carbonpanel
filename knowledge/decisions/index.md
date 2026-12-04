@@ -11,6 +11,7 @@
 - [Architecture decisions — Rule](adrs-rule.md) — The ADR is authoritative for rationale. This index exists so an agent can find
 - [Archive destination preflight authorization](archive-destination-preflight.md) — Archive preview returns enabled destination IDs and names under servers/create instead of requiring nodes/read.
 - [Archived gameplay settings seed the initial server config](server-archive-gameplay-precedence.md) — Valid archived gameplay values beat panel defaults but never replace destination identity, credentials or network settings.
+- [Backup policy batch destination](backup-policy-batch-destination.md) — The merged typed runtime batch cannot carry a Backup policy edit, so retention and archive policy stay on the immediate task editor until a task-config destination exists.
 - [Blueprint create qualification](blueprint-create-qualification.md) — Create-path blueprints are Java/tag seeds whose resolved image, env and protocol are tested; a Bedrock full-image seed is labeled unsupported, not a native edition.
 - [Bounded modpack import extraction](bounded-import-extraction.md) — All modpack imports use the shared bounded extractor in a staging directory; unsafe entries are rejected, never silently skipped.
 - [Channel changelog is generated presentation, not pinned prose](channel-changelog-presentation.md) — The public changelog is rendered from the one version contract plus hash-attested GitHub release notes, with a separate channel-presentation fingerprint for docs-only publication.
