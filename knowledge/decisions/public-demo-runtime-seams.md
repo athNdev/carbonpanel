@@ -4,16 +4,7 @@ title: Public demo runtime seams
 description: Non-RPC guard policies, canonical fixture IDs and typed refusals keep the public demo navigable but unable to reach a real origin.
 status: draft
 owners: [oss-runtime]
-code_refs:
-  - web/carbon-panel/src/lib/public-demo/guard.ts
-  - web/carbon-panel/src/lib/public-demo/ids.ts
-  - web/carbon-panel/src/lib/public-demo/boot.ts
-  - web/carbon-panel/src/lib/public-demo/content
-  - web/carbon-panel/src/lib/public-demo/fleet
-  - web/carbon-panel/src/lib/public-demo/settings
-  - web/carbon-panel/src/lib/public-demo/players
-  - web/carbon-panel/src/lib/api/auth-persistence.ts
-  - scripts/demo-gate/matrix.json
+code_refs: [web/carbon-panel/src/lib/public-demo/guard.ts, web/carbon-panel/src/lib/public-demo/ids.ts, web/carbon-panel/src/lib/public-demo/boot.ts, web/carbon-panel/src/lib/public-demo/content, web/carbon-panel/src/lib/public-demo/fleet, web/carbon-panel/src/lib/public-demo/settings, web/carbon-panel/src/lib/public-demo/players, web/carbon-panel/src/lib/api/auth-persistence.ts, web/carbon-panel/src/routes/docs/api/+page.svelte, scripts/demo-gate/matrix.json]
 ---
 
 # Choice
@@ -31,7 +22,7 @@ Settings resolve wizard-created IDs through that fleet, so they get the same def
 A fleet start/restart/recreate notifies settings through `onServerRunning`, which commits only `NEXT_RESTART` batches, applying staged config and the typed memory runtime patch together; `AT_TIME`/`IDLE` stay staged and deleted servers fail closed.
 `ServerService.StageServerRuntimeUpdate` shares that one batch and revision fence: `NEXT_RESTART`/unspecified creates or joins it, while timed/idle windows, stale identity, empty or non-positive memory and unreadable runtime fields are typed refusals.
 
-Content writes mutate the model: bind/unbind recomputes every revision's `bound` projection, and mod/datapack installs read back.
+Content writes mutate the model: bind/unbind recomputes every revision's `bound` projection and datapack installs read back; mod browsing is read-only and mod installs stay unavailable.
 Operations without a journal return typed `Unimplemented`/`valid:false`. Task IDs are scoped per server.
 The map session uses the bundled `/demo/maps/demo-world.svg`. The fleet adapter also registers a deterministic Minecraft catalog and one modpack preset so the create-server wizard can finish a fake create that the Servers list reads back.
 
@@ -46,5 +37,9 @@ See [Public demo fleet honesty](public-demo-fleet-honesty.md) for metadata `Upda
 
 # Consequence
 
-The browser gate must serve the SPA fallback for UI routes, refuse reserved prefixes and missing assets, and observe no unexpected network requests.
-The `/worlds/:server/:world` uses in-app navigation because dotted last segments look like assets.
+The browser gate must serve the SPA fallback for UI routes, refuse reserved
+prefixes and missing assets, and observe no unexpected network requests. The
+`/worlds/:server/:world` uses in-app navigation because dotted last segments look
+like assets. `/docs/api` asks the session seam for the profile: the demo renders
+the static service/REST catalog with an honest notice and no Scalar frame, spec or
+font request; the ordinary build keeps the live viewer.
