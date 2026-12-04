@@ -145,6 +145,53 @@ test('mod browse provides deterministic search, versions and install response', 
 	assert.deepEqual(install.errors, []);
 });
 
+test('mod browse filters results and versions by the requested loader and MC version', async () => {
+	const svc = createDemoCatalogService();
+
+	// A Paper plugin request must never receive the synthetic Fabric mods.
+	const paper = await svc.searchMods(
+		create(SearchModsRequestSchema, {
+			query: '',
+			serverId: DEMO_SERVER_PAPER_ID,
+			loader: 'paper',
+			mcVersion: '1.21.1'
+		})
+	);
+	assert.equal(paper.count, 0);
+	assert.deepEqual(paper.results, []);
+
+	const fabric = await svc.searchMods(
+		create(SearchModsRequestSchema, {
+			query: '',
+			serverId: DEMO_SERVER_MODDED_ID,
+			loader: 'fabric',
+			mcVersion: '1.21.1'
+		})
+	);
+	assert.ok(fabric.results.length > 0);
+	assert.ok(fabric.results.every((result) => result.platform === 'modrinth'));
+
+	const paperVersions = await svc.getModVersions(
+		create(GetModVersionsRequestSchema, {
+			serverId: DEMO_SERVER_PAPER_ID,
+			project: 'demo-sodium-like',
+			loader: 'paper',
+			mcVersion: '1.21.1'
+		})
+	);
+	assert.equal(paperVersions.count, 0);
+
+	const fabricVersions = await svc.getModVersions(
+		create(GetModVersionsRequestSchema, {
+			serverId: DEMO_SERVER_MODDED_ID,
+			project: 'demo-sodium-like',
+			loader: 'fabric',
+			mcVersion: '1.21.1'
+		})
+	);
+	assert.equal(fabricVersions.count, 1);
+});
+
 test('memory file store enforces bounds and prevents traversal', () => {
 	const store = new MemoryDemoFileStore({ maxBytes: 256, maxEntries: 8, maxFileBytes: 128 });
 	store.mkdir('/safe');

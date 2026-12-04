@@ -294,6 +294,73 @@ test('mutation methods stay absent and fail with typed Unimplemented', async () 
 	assert.ok(listed.files.length > 0);
 });
 
+test('module templates and ports are cloned per runtime and reset to the seed', () => {
+	const first = runtimeWithContent();
+	const second = runtimeWithContent();
+	const firstModules = handler(first, 'carbonpanel.v1.ModuleService');
+	const secondModules = handler(second, 'carbonpanel.v1.ModuleService');
+
+	const templates = firstModules.listModuleTemplates(
+		create(ListModuleTemplatesRequestSchema, {})
+	) as {
+		templates: Array<{
+			name: string;
+			ports: Array<{ name: string }>;
+		}>;
+	};
+	const metrics = templates.templates.find((template) => template.name === 'Demo Metrics');
+	assert.ok(metrics?.ports[0], 'the seeded metrics template carries a port');
+	metrics.name = 'Tampered Metrics';
+	metrics.ports[0].name = 'Tampered Metrics Port';
+
+	const modules = firstModules.listModules(
+		create(ListModulesRequestSchema, { serverId: PAPER })
+	) as { modules: Array<{ ports: Array<{ name: string }> }> };
+	assert.ok(modules.modules[0]?.ports[0], 'the paper module carries a template port');
+	modules.modules[0].ports[0].name = 'Tampered Module Port';
+
+	// A second runtime never sees the first runtime's mutations.
+	const secondTemplates = secondModules.listModuleTemplates(
+		create(ListModuleTemplatesRequestSchema, {})
+	) as { templates: Array<{ name: string; ports: Array<{ name: string }> }> };
+	const secondMetrics = secondTemplates.templates.find(
+		(template) => template.name === 'Demo Metrics'
+	);
+	assert.equal(secondMetrics?.name, 'Demo Metrics');
+	assert.equal(secondMetrics?.ports[0]?.name, 'Metrics');
+	const secondPaper = secondModules.listModules(
+		create(ListModulesRequestSchema, { serverId: PAPER })
+	) as { modules: Array<{ ports: Array<{ name: string }> }> };
+	assert.equal(secondPaper.modules[0]?.ports[0]?.name, 'Map');
+
+	// Reset restores the first runtime's template and port seed as well.
+	first.reset();
+	const afterReset = firstModules.listModuleTemplates(
+		create(ListModuleTemplatesRequestSchema, {})
+	) as { templates: Array<{ name: string; ports: Array<{ name: string }> }> };
+	const resetMetrics = afterReset.templates.find((template) => template.name === 'Demo Metrics');
+	assert.equal(resetMetrics?.name, 'Demo Metrics');
+	assert.equal(resetMetrics?.ports[0]?.name, 'Metrics');
+	const resetPaper = firstModules.listModules(
+		create(ListModulesRequestSchema, { serverId: PAPER })
+	) as { modules: Array<{ ports: Array<{ name: string }> }> };
+	assert.equal(resetPaper.modules[0]?.ports[0]?.name, 'Map');
+});
+
+test('getFile maps invalid traversal paths to the same NotFound as listFiles', () => {
+	const runtime = runtimeWithContent();
+	const files = handler(runtime, 'carbonpanel.v1.FileService');
+	assert.throws(
+		() =>
+			files.getFile(create(GetFileRequestSchema, { serverId: VANILLA, path: '/../etc/passwd' })),
+		isNotFound
+	);
+	assert.throws(
+		() => files.listFiles(create(ListFilesRequestSchema, { serverId: VANILLA, path: '/../etc' })),
+		isNotFound
+	);
+});
+
 test('reset restores the same seed and returned messages are copies', () => {
 	const runtime = runtimeWithContent();
 	const files = handler(runtime, 'carbonpanel.v1.FileService');

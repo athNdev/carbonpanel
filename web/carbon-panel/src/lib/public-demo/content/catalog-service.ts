@@ -35,6 +35,7 @@ import type { DemoDatapackService, DemoModBrowseService } from './contracts';
 import {
 	DEMO_DATAPACK_CATALOG,
 	DEMO_INSTALLED_DATAPACKS,
+	DEMO_MOD_COMPATIBILITY,
 	DEMO_MOD_RESULTS,
 	DEMO_MOD_VERSIONS
 } from './fixtures/catalog';
@@ -47,6 +48,21 @@ function normalize(s: string): string {
 function includesQuery(haystack: string, query: string): boolean {
 	const q = normalize(query);
 	return !q || normalize(haystack).includes(q);
+}
+
+/**
+ * The browse requests carry the server's loader and Minecraft version. A
+ * missing filter means "any", but a present filter must match the fixture's
+ * declared compatibility so a Paper request cannot return Fabric mods.
+ */
+function matchesCompatibility(projectId: string, loader: string, mcVersion: string): boolean {
+	const compatibility = DEMO_MOD_COMPATIBILITY[projectId];
+	if (!compatibility) return false;
+	const wantedLoader = normalize(loader);
+	if (wantedLoader && !compatibility.loaders.includes(wantedLoader)) return false;
+	const wantedVersion = normalize(mcVersion);
+	if (wantedVersion && !compatibility.mcVersions.includes(wantedVersion)) return false;
+	return true;
 }
 
 export class DemoCatalogService implements DemoDatapackService, DemoModBrowseService {
@@ -162,9 +178,10 @@ export class DemoCatalogService implements DemoDatapackService, DemoModBrowseSer
 		const query = request.query ?? '';
 		const filtered = DEMO_MOD_RESULTS.filter(
 			(m) =>
-				includesQuery(m.title, query) ||
-				includesQuery(m.description, query) ||
-				includesQuery(m.slug, query)
+				(includesQuery(m.title, query) ||
+					includesQuery(m.description, query) ||
+					includesQuery(m.slug, query)) &&
+				matchesCompatibility(m.id, request.loader, request.mcVersion)
 		);
 		return create(SearchModsResponseSchema, {
 			results: filtered,
@@ -174,7 +191,9 @@ export class DemoCatalogService implements DemoDatapackService, DemoModBrowseSer
 	}
 
 	async getModVersions(request: GetModVersionsRequest): Promise<GetModVersionsResponse> {
-		const versions = DEMO_MOD_VERSIONS[request.project] ?? [];
+		const versions = matchesCompatibility(request.project, request.loader, request.mcVersion)
+			? (DEMO_MOD_VERSIONS[request.project] ?? [])
+			: [];
 		return create(GetModVersionsResponseSchema, { versions, count: versions.length });
 	}
 

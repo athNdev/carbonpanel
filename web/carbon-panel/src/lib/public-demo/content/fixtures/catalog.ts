@@ -114,6 +114,20 @@ export const DEMO_MOD_RESULTS: BrowseModResult[] = [
 	})
 ];
 
+/**
+ * Loader/version compatibility for the synthetic mod results and versions.
+ * The browse RPC filters by the requested loader and Minecraft version, so a
+ * Paper request must never receive these Fabric/NeoForge fixtures.
+ */
+export const DEMO_MOD_COMPATIBILITY: Record<string, { loaders: string[]; mcVersions: string[] }> = {
+	'demo-sodium-like': { loaders: ['fabric', 'quilt'], mcVersions: ['1.21.1', '1.21'] },
+	'demo-fabric-api-like': { loaders: ['fabric', 'quilt'], mcVersions: ['1.21.1', '1.21'] },
+	'demo-map-addon': {
+		loaders: ['fabric', 'quilt', 'forge', 'neoforge'],
+		mcVersions: ['1.21.1', '1.20.6']
+	}
+};
+
 function dep(
 	projectId: string,
 	dependencyType: string,
