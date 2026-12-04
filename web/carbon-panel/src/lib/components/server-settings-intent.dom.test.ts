@@ -1297,6 +1297,74 @@ test('a valid edit typed during Save all keeps Overview out of the fully-saved s
 	}
 });
 
+test('a newer Overview edit while a later save resolves is not reported as fully saved', async () => {
+	const updates = installBase();
+	const ui = mountBoth();
+	// Let the real Overview register before the later Configuration fixture so
+	// Save all starts Overview first, as the production mount order does.
+	await flush();
+	let releaseConfiguration!: () => void;
+	const configurationGate = new Promise<void>((resolve) => {
+		releaseConfiguration = resolve;
+	});
+	let configurationSaves = 0;
+	const configurationDirty = { value: true };
+	const registerConfiguration = () =>
+		dirtySections.register({
+			id: 'configuration',
+			label: 'Server Configuration',
+			isDirty: () => configurationDirty.value,
+			saving: () => false,
+			save: async () => {
+				configurationSaves += 1;
+				await configurationGate;
+				configurationDirty.value = false;
+				registerConfiguration();
+			},
+			undo: () => {}
+		});
+	registerConfiguration();
+	try {
+		await flush();
+		type(control(ui.settingsTarget, 'name'), 'saved name');
+		await flush();
+		button(ui.barTarget, 'Save all')!.click();
+		await flush(20);
+		assert.equal(updates.length, 1, 'Overview saved first');
+		assert.equal(configurationSaves, 1, 'the later Configuration save is still unresolved');
+
+		// The newer valid Overview edit arrives after its own save resolved but
+		// before the later Configuration save finishes.
+		type(control(ui.settingsTarget, 'description'), 'newer overview edit');
+		await flush(10);
+		releaseConfiguration();
+		await flush(150);
+
+		const status = ui.barTarget.querySelector('[role="status"]')?.textContent ?? '';
+		assert.match(status, /Saved Server Configuration\./, 'the clean section is still named');
+		assert.doesNotMatch(status, /Saved 2 sections/, 'the newer Overview edit is not fully saved');
+		assert.match(
+			status,
+			/Server Settings: earlier fields saved; newer unsaved changes remain\./,
+			'the retained valid Overview draft is still reported'
+		);
+		assert.doesNotMatch(
+			toasts.join(' '),
+			/Saved 2 sections/,
+			'no aggregate success toast overstates the save'
+		);
+		assert.equal(
+			control(ui.settingsTarget, 'description').value,
+			'newer overview edit',
+			'the newer Overview edit is retained'
+		);
+	} finally {
+		releaseConfiguration();
+		ui.destroy();
+		dirtySections.unregister('configuration');
+	}
+});
+
 test('an edit typed while a metadata save is in flight stays dirty', async () => {
 	const updates: Array<Record<string, unknown>> = [];
 	let release!: () => void;

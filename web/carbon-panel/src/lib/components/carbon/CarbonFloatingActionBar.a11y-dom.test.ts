@@ -236,6 +236,13 @@ function publish(fixture: SectionFixture) {
 		saving: () => fixture.flags.saving,
 		save: async () => {
 			fixture.saves += 1;
+			// A full immediate save makes the real section clean; a section with
+			// a pending draft intentionally stays dirty. Re-registering re-emits
+			// the registry because this plain fixture has no signals.
+			if (!fixture.pendingDraft) {
+				fixture.flags.dirty = false;
+				publish(fixture);
+			}
 		},
 		undo: () => {
 			fixture.undos += 1;
@@ -349,9 +356,14 @@ test('one dirty section renders a labeled chip and a Save/Undo pair', async () =
 		findButton(bar, 'Save')?.click();
 		await flush(0);
 		assert.equal(section.saves, 1, 'Save runs the section save');
-		assert.match(announcement(), /Saved Server Settings\./);
+		assert.equal(barElement(), null, 'the fully saved section releases the bar');
 
-		findButton(bar, 'Undo')?.click();
+		// Model a later edit so Undo is available again; the real section would
+		// re-register its dirty state through its own reactive field.
+		section.flags.dirty = true;
+		publish(section);
+		await flush(0);
+		findButton(barElement(), 'Undo')?.click();
 		await flush(0);
 		assert.equal(section.undos, 1, 'Undo reverts the section snapshot');
 		assert.match(announcement(), /Reverted unsaved changes in 1 section\./);
@@ -375,6 +387,8 @@ test('several dirty sections list chips and save all sequentially', async () => 
 		save: async () => {
 			await new Promise((resolve) => setTimeout(resolve, 10));
 			order.push('settings');
+			settings.flags.dirty = false;
+			publish(settings);
 		},
 		undo: () => {
 			settings.undos += 1;
@@ -387,12 +401,15 @@ test('several dirty sections list chips and save all sequentially', async () => 
 		saving: () => configuration.flags.saving,
 		save: async () => {
 			order.push('configuration');
+			configuration.flags.dirty = false;
+			publish(configuration);
 		},
 		undo: () => {
 			configuration.undos += 1;
 		}
 	});
 	const ui = mountUi(CarbonFloatingActionBar, { onSelectSection: () => {} });
+	const toasts = captureToasts();
 	try {
 		await flush(0);
 		const bar = barElement();
@@ -409,21 +426,29 @@ test('several dirty sections list chips and save all sequentially', async () => 
 		findButton(bar, 'Save all')?.click();
 		await flush(150);
 		assert.deepEqual(order, ['settings', 'configuration'], 'saves run one after another');
-		assert.match(announcement(), /Saved 2 sections\./);
+		assert.deepEqual(toasts.successes, ['Saved 2 sections.']);
+		assert.equal(barElement(), null, 'both fully saved sections release the bar');
 
-		findButton(bar, 'Undo all')?.click();
+		// A later edit brings both sections back for the Undo-all path.
+		settings.flags.dirty = true;
+		configuration.flags.dirty = true;
+		publish(settings);
+		publish(configuration);
+		await flush(0);
+		findButton(barElement(), 'Undo all')?.click();
 		await flush(0);
 		assert.equal(settings.undos, 1);
 		assert.equal(configuration.undos, 1);
-		assert.match(announcement(), /Reverted unsaved changes in 2 sections\./);
+		assert.equal(toasts.successes.at(-1), 'Reverted unsaved changes in 2 sections.');
 	} finally {
+		toasts.restore();
 		dirtySections.unregister('overview');
 		dirtySections.unregister('configuration');
 		ui.unmount();
 	}
 });
 
-test('a failed save reports the aggregate and keeps every section dirty', async () => {
+test('a failed save reports the aggregate and keeps the failed section dirty', async () => {
 	const settings = makeSection('overview', 'Server Settings');
 	const configuration = makeSection('configuration', 'Server Configuration');
 	dirtySections.register({
@@ -448,7 +473,12 @@ test('a failed save reports the aggregate and keeps every section dirty', async 
 			announcement(),
 			/Saved Server Settings\. Server Configuration failed: 403: permission denied/
 		);
-		assert.equal(barElement()?.querySelectorAll('button').length, 4, 'the bar stays intact');
+		assert.equal(
+			barElement()?.querySelectorAll('button').length,
+			3,
+			'the bar stays for the failed section only'
+		);
+		assert.deepEqual(barButtons(barElement()!), ['Server Configuration', 'Undo', 'Save']);
 		assert.equal(settings.saves, 1);
 		assert.equal(configuration.saves, 1, 'the failed save was attempted once');
 	} finally {
@@ -899,6 +929,8 @@ test('save all skips a section that became clean while the run is in flight', as
 		save: async () => {
 			await new Promise((resolve) => setTimeout(resolve, 10));
 			settings.saves += 1;
+			settings.flags.dirty = false;
+			publish(settings);
 			configuration.flags.dirty = false;
 			publish(configuration);
 		},
@@ -919,18 +951,163 @@ test('save all skips a section that became clean while the run is in flight', as
 			configuration.undos += 1;
 		}
 	});
+	const toasts = captureToasts();
 	const ui = mountUi(CarbonFloatingActionBar, { onSelectSection: () => {} });
 	try {
 		await flush(0);
 		findButton(barElement(), 'Save all')?.click();
 		await flush(150);
 		assert.equal(configuration.saves, 0, 'the clean section was skipped, not re-saved');
-		assert.doesNotMatch(announcement(), /failed/i, 'no spurious double error toast');
-		assert.match(announcement(), /Saved Server Settings\./);
+		assert.deepEqual(toasts.errors, [], 'no spurious double error toast');
+		assert.equal(barElement(), null, 'both clean sections release the bar');
 	} finally {
+		toasts.restore();
 		dirtySections.unregister('overview');
 		dirtySections.unregister('configuration');
 		ui.unmount();
+	}
+});
+
+test('save all does not count a section that gained a newer edit while a later save resolves', async () => {
+	setBatch(closedBatch());
+	const settings = makeSection('overview', 'Server Settings');
+	const configuration = makeSection('configuration', 'Server Configuration');
+	let releaseConfiguration!: () => void;
+	const configurationGate = new Promise<void>((resolve) => {
+		releaseConfiguration = resolve;
+	});
+	dirtySections.register({
+		id: settings.id,
+		label: settings.label,
+		isDirty: () => settings.flags.dirty,
+		saving: () => settings.flags.saving,
+		save: async () => {
+			settings.saves += 1;
+			settings.flags.dirty = false;
+			publish(settings);
+		},
+		undo: () => {
+			settings.undos += 1;
+		}
+	});
+	dirtySections.register({
+		id: configuration.id,
+		label: configuration.label,
+		isDirty: () => configuration.flags.dirty,
+		saving: () => configuration.flags.saving,
+		save: async () => {
+			configuration.saves += 1;
+			await configurationGate;
+			configuration.flags.dirty = false;
+			publish(configuration);
+		},
+		undo: () => {
+			configuration.undos += 1;
+		}
+	});
+	const toasts = captureToasts();
+	const ui = mountUi(CarbonFloatingActionBar, { onSelectSection: () => {} });
+	try {
+		await flush();
+		findButton(barElement(), 'Save all')?.click();
+		await flush(20);
+		assert.equal(settings.saves, 1, 'the first section saved cleanly');
+		assert.equal(configuration.saves, 1, 'the later section is still waiting on its save');
+
+		// A newer valid edit arrives after Overview's own save resolved but while
+		// the later Configuration save is unresolved.
+		settings.flags.dirty = true;
+		publish(settings);
+		releaseConfiguration();
+		await flush(120);
+
+		const text = announcement();
+		assert.match(text, /Saved Server Configuration\./, 'the fully saved section is still named');
+		assert.doesNotMatch(text, /Saved 2 sections/, 'the newer edit is not counted as fully saved');
+		assert.match(
+			text,
+			/Server Settings: earlier fields saved; newer unsaved changes remain\./,
+			'feedback keeps the retained valid draft visible'
+		);
+		assert.deepEqual(toasts.successes, [], 'no aggregate success toast overstates the batch');
+	} finally {
+		releaseConfiguration();
+		toasts.restore();
+		dirtySections.unregister('overview');
+		dirtySections.unregister('configuration');
+		ui.unmount();
+		resetScheduledBatch();
+	}
+});
+
+test('save all does not count a Configuration section that gained a newer edit while a later save resolves', async () => {
+	setBatch(closedBatch());
+	const configuration = makeSection('configuration', 'Server Configuration');
+	const settings = makeSection('overview', 'Server Settings');
+	let releaseSettings!: () => void;
+	const settingsGate = new Promise<void>((resolve) => {
+		releaseSettings = resolve;
+	});
+	dirtySections.register({
+		id: configuration.id,
+		label: configuration.label,
+		isDirty: () => configuration.flags.dirty,
+		saving: () => configuration.flags.saving,
+		save: async () => {
+			configuration.saves += 1;
+			configuration.flags.dirty = false;
+			publish(configuration);
+		},
+		undo: () => {
+			configuration.undos += 1;
+		}
+	});
+	dirtySections.register({
+		id: settings.id,
+		label: settings.label,
+		isDirty: () => settings.flags.dirty,
+		saving: () => settings.flags.saving,
+		save: async () => {
+			settings.saves += 1;
+			await settingsGate;
+			settings.flags.dirty = false;
+			publish(settings);
+		},
+		undo: () => {
+			settings.undos += 1;
+		}
+	});
+	const toasts = captureToasts();
+	const ui = mountUi(CarbonFloatingActionBar, { onSelectSection: () => {} });
+	try {
+		await flush();
+		findButton(barElement(), 'Save all')?.click();
+		await flush(20);
+		assert.equal(configuration.saves, 1, 'Configuration saved first and became clean');
+		assert.equal(settings.saves, 1, 'the later Overview save is still unresolved');
+
+		// A Configuration edit arrives while the later Overview save resolves.
+		configuration.flags.dirty = true;
+		publish(configuration);
+		releaseSettings();
+		await flush(120);
+
+		const text = announcement();
+		assert.match(text, /Saved Server Settings\./, 'the section still clean at the end is named');
+		assert.doesNotMatch(text, /Saved 2 sections/, 'the Configuration edit is not counted as saved');
+		assert.match(
+			text,
+			/Server Configuration: earlier fields saved; newer unsaved changes remain\./,
+			'the retained Configuration draft is still reported'
+		);
+		assert.deepEqual(toasts.successes, [], 'no aggregate success toast overstates the batch');
+	} finally {
+		releaseSettings();
+		toasts.restore();
+		dirtySections.unregister('configuration');
+		dirtySections.unregister('overview');
+		ui.unmount();
+		resetScheduledBatch();
 	}
 });
 
@@ -1181,6 +1358,13 @@ test('a pending batch keeps Discard and Apply now wording for several sections',
 		assert.deepEqual(toasts.successes, ['Saved 2 sections.']);
 		assert.equal(toasts.errors.length, 0);
 
+		// Both sections are clean after Apply now; a later edit brings the bar
+		// back for the Discard path.
+		settings.flags.dirty = true;
+		configuration.flags.dirty = true;
+		publish(settings);
+		publish(configuration);
+		await flush(0);
 		findButton(barElement(), 'Discard')?.click();
 		await flush(0);
 		assert.equal(settings.undos, 1, 'Discard reverts every current dirty section');
