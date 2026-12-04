@@ -12,13 +12,12 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	import {
 		DEFAULT_IDLE_MINUTES,
 		localDateTimeValue,
-		scheduleWindowLabel,
 		unixFromLocalInput,
 		utcDateTimeLabel,
 		type ScheduleChoice,
 		type ScheduleWindowDraft
 	} from '$lib/features/servers/schedule-window';
-	import { CalendarClock, Clock3, Info, Loader2, Moon, RotateCcw, Trash2 } from '@lucide/svelte';
+	import { CalendarClock, Info, Loader2, Moon, RotateCcw, Trash2 } from '@lucide/svelte';
 
 	interface ReviewItem {
 		id: string;
@@ -145,7 +144,6 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		idleMinutes:
 			!nextRestartOnly && choice === 'idle' ? Math.max(1, Math.floor(idleMinutes || 1)) : 0
 	});
-	let summary = $derived(scheduleWindowLabel(draft));
 
 	function close() {
 		if (busy) return;
@@ -536,12 +534,6 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 					</label>
 				{/if}
 
-				<div class="schedule-summary" aria-live="polite">
-					<Clock3 size={15} aria-hidden="true" />
-					<span>{summary}</span>
-					<CarbonTag type="blue" size="sm">not yet applied</CarbonTag>
-				</div>
-
 				<details class="schedule-consequences">
 					<summary><Info size={14} aria-hidden="true" /> What happens when this runs?</summary>
 					<p>
@@ -809,21 +801,6 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		font-size: 0.75rem;
 		line-height: 1.5;
 		color: var(--muted-foreground);
-	}
-	.schedule-summary {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: 8px;
-		padding: 10px 12px;
-		background: var(--card);
-		border-left: 2px solid var(--accent-text);
-		font-size: 0.8125rem;
-		color: var(--foreground);
-	}
-	.schedule-summary span:first-of-type {
-		min-width: 0;
-		overflow-wrap: anywhere;
 	}
 	.schedule-consequences {
 		font-size: 0.75rem;
