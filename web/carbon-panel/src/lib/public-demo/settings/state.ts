@@ -1,0 +1,333 @@
+﻿// SPDX-License-Identifier: MPL-2.0
+
+import { create } from '@bufbuild/protobuf';
+import {
+	ConfigApplyWindow,
+	type ConfigCategory,
+	type ConfigProperty,
+	ConfigCategorySchema,
+	ConfigPropertySchema,
+	type GetUpdateBatchResponse,
+	GetUpdateBatchResponseSchema,
+	type StagedUpdateItem,
+	StagedUpdateItemSchema
+} from '$lib/proto/carbonpanel/v1/config_pb';
+import { timestampFromMs } from '@bufbuild/protobuf/wkt';
+import {
+	type ScheduledTask,
+	ScheduledTaskSchema,
+	type TaskExecution,
+	TaskExecutionSchema,
+	TaskStatus,
+	TaskType,
+	ScheduleType,
+	ExecutionStatus
+} from '$lib/proto/carbonpanel/v1/task_pb';
+
+export interface DemoConfigPropertySeed {
+	key: string;
+	label: string;
+	value: string;
+	defaultValue?: string;
+	type: string;
+	description: string;
+	required?: boolean;
+	system?: boolean;
+	ephemeral?: boolean;
+	envVar?: string;
+	options?: string[];
+}
+
+export interface DemoConfigCategorySeed {
+	name: string;
+	properties: DemoConfigPropertySeed[];
+}
+
+export interface DemoUpdateBatchItem {
+	id: string;
+	kind: string;
+	action: string;
+	summary: string;
+}
+
+export interface DemoUpdateBatch {
+	id: string;
+	serverId: string;
+	window: ConfigApplyWindow;
+	applyAtUnix: bigint;
+	idleMinutes: number;
+	revision: bigint;
+	legacyCron: boolean;
+	items: DemoUpdateBatchItem[];
+	/** Staged config key/value diffs waiting in this batch (demo simulation). */
+	stagedConfig?: Record<string, string>;
+}
+
+export interface DemoTaskRecord {
+	task: ScheduledTask;
+	executions: TaskExecution[];
+}
+
+export interface DemoSettingsSessionState {
+	serverConfigs: Map<string, ConfigCategory[]>;
+	globalSettings: ConfigCategory[];
+	batches: Map<string, DemoUpdateBatch>;
+	tasks: Map<string, DemoTaskRecord[]>;
+	nextBatchSeq: number;
+	nextItemSeq: number;
+	nextTaskSeq: number;
+	nextExecutionSeq: number;
+}
+
+function cloneProperty(seed: DemoConfigPropertySeed): ConfigProperty {
+	return create(ConfigPropertySchema, {
+		key: seed.key,
+		label: seed.label,
+		value: seed.value,
+		defaultValue: seed.defaultValue,
+		type: seed.type,
+		description: seed.description,
+		required: seed.required ?? false,
+		system: seed.system ?? false,
+		ephemeral: seed.ephemeral ?? false,
+		envVar: seed.envVar ?? '',
+		options: seed.options ?? []
+	});
+}
+
+function cloneCategory(seed: DemoConfigCategorySeed): ConfigCategory {
+	return create(ConfigCategorySchema, {
+		name: seed.name,
+		properties: seed.properties.map(cloneProperty)
+	});
+}
+
+function cloneCategories(seeds: DemoConfigCategorySeed[]): ConfigCategory[] {
+	return seeds.map(cloneCategory);
+}
+
+export function cloneConfigCategories(categories: ConfigCategory[]): ConfigCategory[] {
+	return categories.map((category) =>
+		create(ConfigCategorySchema, {
+			name: category.name,
+			properties: category.properties.map((property) =>
+				create(ConfigPropertySchema, {
+					key: property.key,
+					label: property.label,
+					value: property.value,
+					defaultValue: property.defaultValue,
+					type: property.type,
+					description: property.description,
+					required: property.required,
+					system: property.system,
+					ephemeral: property.ephemeral,
+					envVar: property.envVar,
+					options: [...property.options]
+				})
+			)
+		})
+	);
+}
+
+export const DEFAULT_DEMO_SERVER_ID = 'demo-server-vanilla';
+
+const DEFAULT_SERVER_CONFIG: DemoConfigCategorySeed[] = [
+	{
+		name: 'Server Settings',
+		properties: [
+			{
+				key: 'MOTD',
+				label: 'Message of the Day',
+				value: 'A Carbon Panel demo server',
+				defaultValue: 'A Minecraft Server',
+				type: 'text',
+				description: 'Shown in the server list.',
+				envVar: 'MOTD'
+			},
+			{
+				key: 'MAX_PLAYERS',
+				label: 'Max Players',
+				value: '20',
+				defaultValue: '20',
+				type: 'number',
+				description: 'Maximum concurrent players.',
+				envVar: 'MAX_PLAYERS'
+			},
+			{
+				key: 'DIFFICULTY',
+				label: 'Difficulty',
+				value: 'normal',
+				defaultValue: 'easy',
+				type: 'select',
+				description: 'Game difficulty.',
+				envVar: 'DIFFICULTY',
+				options: ['peaceful', 'easy', 'normal', 'hard']
+			}
+		]
+	},
+	{
+		name: 'Game Settings',
+		properties: [
+			{
+				key: 'PVP',
+				label: 'PVP',
+				value: 'true',
+				defaultValue: 'true',
+				type: 'checkbox',
+				description: 'Allow player combat.',
+				envVar: 'PVP'
+			},
+			{
+				key: 'VIEW_DISTANCE',
+				label: 'View Distance',
+				value: '10',
+				defaultValue: '10',
+				type: 'number',
+				description: 'Server view distance in chunks.',
+				envVar: 'VIEW_DISTANCE'
+			}
+		]
+	},
+	{
+		name: 'Ops/Admins',
+		properties: [
+			{
+				key: 'OPS',
+				label: 'Operators',
+				value: 'demo-operator',
+				type: 'text',
+				description: 'Comma-separated operator usernames.',
+				envVar: 'OPS'
+			}
+		]
+	}
+];
+
+const DEFAULT_GLOBAL_SETTINGS: DemoConfigCategorySeed[] = [
+	{
+		name: 'Server Settings',
+		properties: [
+			{
+				key: 'TZ',
+				label: 'Timezone',
+				value: 'UTC',
+				defaultValue: 'UTC',
+				type: 'text',
+				description: 'Default container timezone.',
+				envVar: 'TZ'
+			}
+		]
+	},
+	{
+		name: 'Ops/Admins',
+		properties: [
+			{
+				key: 'OPS',
+				label: 'Default Operators',
+				value: 'demo-operator',
+				type: 'text',
+				description: 'Default operators applied to new servers.',
+				envVar: 'OPS'
+			}
+		]
+	}
+];
+
+export function createDefaultDemoServerConfig(): ConfigCategory[] {
+	return cloneCategories(DEFAULT_SERVER_CONFIG);
+}
+
+export function createDefaultDemoGlobalSettings(): ConfigCategory[] {
+	return cloneCategories(DEFAULT_GLOBAL_SETTINGS);
+}
+
+function seedTask(serverId: string): ScheduledTask {
+	return create(ScheduledTaskSchema, {
+		id: 'task-demo-backup',
+		serverId,
+		name: 'Nightly backup',
+		description: 'Create a backup every night.',
+		taskType: TaskType.BACKUP,
+		status: TaskStatus.ENABLED,
+		schedule: ScheduleType.CRON,
+		cronExpr: '0 3 * * *',
+		timezone: 'UTC',
+		config: JSON.stringify({ backupName: 'nightly', compress: true, retentionDays: 7 }),
+		timeout: 300,
+		retryCount: 1,
+		retryDelay: 30,
+		requireOnline: false,
+		failureNotify: true,
+		createdAt: timestampFromMs(Date.UTC(2026, 0, 1, 0, 0, 0)),
+		updatedAt: timestampFromMs(Date.UTC(2026, 0, 1, 0, 0, 0)),
+		nextRun: timestampFromMs(Date.UTC(2026, 11, 5, 3, 0, 0))
+	});
+}
+
+function seedExecution(serverId: string, taskId: string): TaskExecution {
+	return create(TaskExecutionSchema, {
+		id: 'exec-demo-backup-1',
+		taskId,
+		serverId,
+		status: ExecutionStatus.COMPLETED,
+		startedAt: timestampFromMs(Date.UTC(2026, 11, 4, 3, 0, 0)),
+		endedAt: timestampFromMs(Date.UTC(2026, 11, 4, 3, 0, 12)),
+		duration: 12000n,
+		output: 'Backup completed.',
+		error: '',
+		retryNum: 0,
+		trigger: 'scheduled'
+	});
+}
+
+export function createDemoSettingsSessionState(
+	serverIds: string[] = [DEFAULT_DEMO_SERVER_ID]
+): DemoSettingsSessionState {
+	const serverConfigs = new Map<string, ConfigCategory[]>();
+	const tasks = new Map<string, DemoTaskRecord[]>();
+	for (const serverId of serverIds) {
+		serverConfigs.set(serverId, createDefaultDemoServerConfig());
+		const task = seedTask(serverId);
+		tasks.set(serverId, [{ task, executions: [seedExecution(serverId, task.id)] }]);
+	}
+	return {
+		serverConfigs,
+		globalSettings: createDefaultDemoGlobalSettings(),
+		batches: new Map<string, DemoUpdateBatch>(),
+		tasks,
+		nextBatchSeq: 1,
+		nextItemSeq: 1,
+		nextTaskSeq: 1,
+		nextExecutionSeq: 1
+	};
+}
+
+export function batchToResponse(batch: DemoUpdateBatch | undefined): GetUpdateBatchResponse {
+	if (!batch) {
+		return create(GetUpdateBatchResponseSchema, {});
+	}
+	return create(GetUpdateBatchResponseSchema, {
+		open: true,
+		window: batch.window,
+		applyAtUnix: batch.applyAtUnix,
+		idleMinutes: batch.idleMinutes,
+		items: batch.items.map((item) =>
+			create(StagedUpdateItemSchema, {
+				id: item.id,
+				kind: item.kind,
+				action: item.action,
+				summary: item.summary
+			})
+		),
+		revision: batch.revision,
+		legacyCron: batch.legacyCron,
+		batchId: batch.id
+	});
+}
+
+export function cloneBatch(batch: DemoUpdateBatch): DemoUpdateBatch {
+	return {
+		...batch,
+		items: batch.items.map((item) => ({ ...item }))
+	};
+}
