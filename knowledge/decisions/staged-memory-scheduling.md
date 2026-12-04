@@ -30,27 +30,18 @@ presence distinguishes an absent field from an explicit value; zero or a
 negative value is refused. Memory is an engine field, so it uses the one
 next-restart runtime item and requests a container replacement.
 
-While active, the Overview editor uses one `validateServerMemoryMb` parser for
-the raw Memory (MB) control and the typed patch: it admits only a positive whole
-int32 in `[1, 2147483647]`, so empty, fractional, negative, exponent, non-numeric
-and overflow drafts keep their raw text and show the reason without truncation.
+Overview and the typed adapter share `validateServerMemoryMb`. Only positive
+whole int32 values can stage. Invalid input stays in the draft with a reason.
+An increase uses the owning node's capacity check before staging. A decrease
+can stage without that check. A refusal leaves the draft editable.
 
-Staging an increase reuses the normal `UpdateServer` owning-node capacity
-validation against allocated memory plus the delta. An insufficient or
-unreadable node refuses before the batch row is written, and the UI shows the
-specific limit while keeping the draft. A decrease is not blocked.
-
-Publication reads the staged base and refuses if the live memory moved. It
-applies the value, updates the `ServerConfig` `memory`/`max_memory`/`init_memory`
-mirrors and then revalidates capacity before applying any staged config record
-or touching the container. A refusal compensates the runtime row and mirror,
-keeps the whole mixed batch staged, and never changes the live config or
-container. The container limit and environment use the staged value.
-
-Apply stores the exact pre-publication memory mirror values, including NULL and
-a missing config row, in the runtime row's transaction. Compensation restores
-those columns, refuses a newer writer's value, and never creates an absent row;
-pre-evidence rows keep a best-effort recalculation; lifecycle paths share this order.
+Publication checks the staged base, applies the runtime field and mirrors
+`memory`, `max_memory` and `init_memory` in `ServerConfig`. It revalidates capacity
+before applying config items or replacing the container. A refusal keeps the
+mixed batch staged and restores the runtime and exact prior mirrors, including
+NULL values. Compensation respects newer mirror writes and a missing config
+row. Older applied rows use best-effort recalculation. The container limit
+and environment use the staged value on success.
 
 # Consequences
 
