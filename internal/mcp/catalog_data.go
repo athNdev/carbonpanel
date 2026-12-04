@@ -4,7 +4,7 @@
 
 package mcp
 
-const descriptorFingerprint = "b9aede148c03ed65636c1af4c8fe2e848efdce5d10ca83d36723ef663cbe5f42"
+const descriptorFingerprint = "873b4d4b518a2a049ba5d262f99cb79ed0ed55d60605efad7f44d73f25f22bf5"
 
 var rawCatalogEntries = []CatalogEntry{
 	{Procedure: "/carbonpanel.v1.ActivityService/ListActivityLogs", Service: "carbonpanel.v1.ActivityService", Method: "ListActivityLogs", Client: "NewActivityServiceClient", Scope: "activity/read[server_id]", Class: ClassExclude, Build: PanelBuildStableV140},
@@ -189,6 +189,7 @@ var rawCatalogEntries = []CatalogEntry{
 	{Procedure: "/carbonpanel.v1.ServerService/RecreateServer", Service: "carbonpanel.v1.ServerService", Method: "RecreateServer", Client: "NewServerServiceClient", Scope: "servers/restart[id]", Class: ClassExclude, Build: PanelBuildStableV140},
 	{Procedure: "/carbonpanel.v1.ServerService/RestartServer", Service: "carbonpanel.v1.ServerService", Method: "RestartServer", Client: "NewServerServiceClient", Scope: "servers/restart[id]", Class: ClassExclude, Build: PanelBuildStableV140},
 	{Procedure: "/carbonpanel.v1.ServerService/SendCommand", Service: "carbonpanel.v1.ServerService", Method: "SendCommand", Client: "NewServerServiceClient", Scope: "servers/command[id]", Class: ClassExclude, Build: PanelBuildStableV140},
+	{Procedure: "/carbonpanel.v1.ServerService/StageServerRuntimeUpdate", Service: "carbonpanel.v1.ServerService", Method: "StageServerRuntimeUpdate", Client: "NewServerServiceClient", Scope: "servers/update[server_id]", Class: ClassExclude, Build: PanelBuildStableV140},
 	{Procedure: "/carbonpanel.v1.ServerService/StartServer", Service: "carbonpanel.v1.ServerService", Method: "StartServer", Client: "NewServerServiceClient", Scope: "servers/start[id]", Class: ClassExclude, Build: PanelBuildStableV140},
 	{Procedure: "/carbonpanel.v1.ServerService/StopServer", Service: "carbonpanel.v1.ServerService", Method: "StopServer", Client: "NewServerServiceClient", Scope: "servers/stop[id]", Class: ClassExclude, Build: PanelBuildStableV140},
 	{Procedure: "/carbonpanel.v1.ServerService/UpdateServer", Service: "carbonpanel.v1.ServerService", Method: "UpdateServer", Client: "NewServerServiceClient", Scope: "servers/update[id]", Class: ClassExclude, Build: PanelBuildStableV140},
