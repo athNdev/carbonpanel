@@ -18,13 +18,11 @@ one at https://mozilla.org/MPL/2.0/.
 		Save,
 		RefreshCw,
 		Loader2,
-		Link,
 		Send,
 		ChevronRight,
 		Wand2,
 		CalendarClock
 	} from '@lucide/svelte';
-	import { copyToClipboard } from '$lib/utils/clipboard';
 	import { dirtySections, type DirtySectionEntry } from '$lib/stores/dirty-sections.svelte';
 	import {
 		loadScheduledBatch,
@@ -660,16 +658,6 @@ one at https://mozilla.org/MPL/2.0/.
 		);
 	}
 
-	async function copyLinkToClipboard(anchor: string) {
-		const url = new SvelteURL(window.location.href);
-		url.searchParams.set('tab', server ? 'configuration' : 'server-config');
-		url.hash = anchor;
-		const success = await copyToClipboard(url.toString());
-		if (success) {
-			toast.success('Link copied to clipboard');
-		}
-	}
-
 	async function checkUrlHash() {
 		const hash = window.location.hash.slice(1);
 		if (!hash) return;
@@ -949,28 +937,23 @@ one at https://mozilla.org/MPL/2.0/.
 								{#if prop.key === 'cfApiKey'}<p>
 										Optional. Keyless downloads are available through community proxies.
 									</p>{/if}
-								<div class="flex flex-wrap gap-2">
-									<CarbonButton
-										kind="tertiary"
-										size="sm"
-										onclick={() => copyLinkToClipboard(prop.key)}
-									>
-										<Link size={14} /> Copy link
-									</CarbonButton>
-									{#if prop.key === 'cfSlug' && server?.name}
-										<CarbonButton kind="tertiary" size="sm" onclick={assumeCfSlugFromServerName}>
-											<Wand2 size={14} /> Use server name
-										</CarbonButton>
-									{:else if prop.key === 'cfPageUrl' && getDisplayValue(prop)}
-										<CarbonButton
-											kind="tertiary"
-											size="sm"
-											onclick={() => handleExtractFromPageUrl(getDisplayValue(prop))}
-										>
-											<Wand2 size={14} /> Extract slug and file ID
-										</CarbonButton>
-									{/if}
-								</div>
+								{#if (prop.key === 'cfSlug' && server?.name) || (prop.key === 'cfPageUrl' && getDisplayValue(prop))}
+									<div class="flex flex-wrap gap-2">
+										{#if prop.key === 'cfSlug' && server?.name}
+											<CarbonButton kind="tertiary" size="sm" onclick={assumeCfSlugFromServerName}>
+												<Wand2 size={14} /> Use server name
+											</CarbonButton>
+										{:else if prop.key === 'cfPageUrl' && getDisplayValue(prop)}
+											<CarbonButton
+												kind="tertiary"
+												size="sm"
+												onclick={() => handleExtractFromPageUrl(getDisplayValue(prop))}
+											>
+												<Wand2 size={14} /> Extract slug and file ID
+											</CarbonButton>
+										{/if}
+									</div>
+								{/if}
 							</div>
 						</div>
 					{/each}
