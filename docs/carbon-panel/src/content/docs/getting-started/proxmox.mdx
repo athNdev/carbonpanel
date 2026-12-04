@@ -129,7 +129,7 @@ By default the script:
 - Installs to `/opt/carbon-panel`
 - Creates `data`, `backups`, and `tmp` directories if they do not exist
 - Writes `compose.yml` **only if no standard Compose file already exists** in the install directory (`compose.yml`, `compose.yaml`, `docker-compose.yml`, `docker-compose.yaml`); existing compose/config are preserved
-- Uses the shipped controller image `atharvnaphade/carbonpanel:latest` with host networking and bind mounts for `/app/data`, `/app/backups`, and `/app/tmp`
+- Uses the shipped controller image `atharvnaphade/carbonpanel:stable` with host networking and bind mounts for `/app/data`, `/app/backups`, and `/app/tmp`
 - Pulls the image and starts the `carbon-panel` container with `docker compose pull` then `docker compose up -d`
 
 Once complete, Carbon Panel is accessible at **http://\<guest-ip\>:8080** (default port).
@@ -137,7 +137,7 @@ Once complete, Carbon Panel is accessible at **http://\<guest-ip\>:8080** (defau
 To use a different install directory or image:
 
 ```bash
-sudo bash install-carbon-panel.sh --dir /srv/carbon-panel --image atharvnaphade/carbonpanel:latest
+sudo bash install-carbon-panel.sh --dir /srv/carbon-panel --image atharvnaphade/carbonpanel:stable
 ```
 
 ## Update

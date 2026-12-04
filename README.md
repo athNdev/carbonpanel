@@ -199,7 +199,7 @@ Or pull the published multi-architecture image from
 [Docker Hub](https://hub.docker.com/r/atharvnaphade/carbonpanel):
 
 ```bash
-docker pull atharvnaphade/carbonpanel:latest
+docker pull atharvnaphade/carbonpanel:stable
 ```
 
 ### 2. Choose your persistent storage paths

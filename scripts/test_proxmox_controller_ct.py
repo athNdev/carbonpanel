@@ -40,7 +40,7 @@ class ProvenanceTests(unittest.TestCase):
 
     def test_moving_tag_refused(self):
         m = ct.load_manifest()
-        m["controller"]["image"] = "atharvnaphade/carbonpanel:latest"
+        m["controller"]["image"] = "atharvnaphade/carbonpanel:stable"
         with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as f:
             json.dump(m, f)
             path = f.name
@@ -170,7 +170,7 @@ class ArchiveTests(unittest.TestCase):
         bad_stage = self.root / "bad-stage"
         shutil.copytree(self.staging, bad_stage)
         (bad_stage / "usr" / "local" / "share" / "carbon-panel" / "controller-image.txt").write_text(
-            "atharvnaphade/carbonpanel:latest\n", encoding="utf-8")
+            "atharvnaphade/carbonpanel:stable\n", encoding="utf-8")
         bad = ct.make_archive(bad_stage, self.root / "bad.tar.zst", "controller-ct-v1.0.0")
         with self.assertRaises(ct.CtError):
             ct.verify_archive(bad["archive"], bad["checksum"])

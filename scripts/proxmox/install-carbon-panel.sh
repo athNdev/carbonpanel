@@ -76,7 +76,7 @@ Options:
   --dir DIR      Install directory path (canonicalized). Default:
                  /opt/carbon-panel or $CARBON_PANEL_DIR
   --image IMAGE  Container image for a newly written compose.yml only.
-                 Default: atharvnaphade/carbonpanel:latest or $CARBON_PANEL_IMAGE
+                 Default: atharvnaphade/carbonpanel:stable or $CARBON_PANEL_IMAGE
                  Rejected for update to preserve existing compose config.
   --compose FILE Compose config for update. Use when the file is outside the
                  install directory or detection is ambiguous. Relative paths
@@ -376,7 +376,7 @@ EOF
 
 ACTION="install"
 DIR_INPUT="${CARBON_PANEL_DIR:-/opt/carbon-panel}"
-IMAGE="${CARBON_PANEL_IMAGE:-atharvnaphade/carbonpanel:latest}"
+IMAGE="${CARBON_PANEL_IMAGE:-atharvnaphade/carbonpanel:stable}"
 IMAGE_SET=false
 
 while [ "$#" -gt 0 ]; do

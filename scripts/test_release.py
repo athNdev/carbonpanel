@@ -2088,7 +2088,7 @@ class ChannelPromotionTests(unittest.TestCase):
                     "display": "Stable", "version": "1.0.40", "tag": "v1.0.40",
                     "commit": release.LEGACY_STABLE_COMMIT,
                     "image": {
-                        "docker_hub": "atharvnaphade/carbonpanel:latest",
+                        "docker_hub": "atharvnaphade/carbonpanel:stable",
                         "ghcr": "ghcr.io/athndev/carbonpanel:latest",
                         "tag": "latest", "stable_alias": "stable",
                         "digest": release.LEGACY_STABLE_DIGEST,
@@ -4222,7 +4222,7 @@ class BrowserCollectorFailClosedTests(unittest.TestCase):
                     "display": "Stable", "version": "1.0.40", "route": "/docs/",
                     "commit": "a" * 40,
                     "image": {"digest": digest,
-                              "docker_hub": "atharvnaphade/carbonpanel:latest",
+                              "docker_hub": "atharvnaphade/carbonpanel:stable",
                               "ghcr": "ghcr.io/athndev/carbonpanel:latest"},
                     "promotion": {"state": "published", "promoted": True},
                 },

@@ -51,7 +51,7 @@ def stable_index(tag, version, commit, digest):
         stable.update({"tag": tag, "version": version, "commit": commit, "digest": digest})
     image = index["channels"]["stable"]["image"]
     image.update({"digest": digest, "revision": commit, "tag": "latest",
-                  "docker_hub": "atharvnaphade/carbonpanel:latest"})
+                  "docker_hub": "atharvnaphade/carbonpanel:stable"})
     return index
 
 
