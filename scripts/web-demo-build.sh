@@ -12,7 +12,17 @@ set -euo pipefail
 
 cd "$(dirname "$0")/../web/carbon-panel"
 
-export CARBONPANEL_BUILD_PROFILE=demo
+# The demo profile is the only selector. Refuse a contradictory inherited value
+# instead of compiling a tree whose aliases and output directory disagree, and
+# ignore the retired public-demo opt-in even if a caller still exports it.
+case "${CARBONPANEL_BUILD_PROFILE:-demo}" in
+	demo) export CARBONPANEL_BUILD_PROFILE=demo ;;
+	*)
+		echo "error: the demo build requires CARBONPANEL_BUILD_PROFILE=demo" >&2
+		exit 2
+		;;
+esac
+unset CARBONPANEL_PUBLIC_DEMO
 CARBONPANEL_DEMO_SOURCE="${CARBONPANEL_DEMO_SOURCE:-$(git rev-parse HEAD 2>/dev/null || printf unknown)}"
 export CARBONPANEL_DEMO_SOURCE
 

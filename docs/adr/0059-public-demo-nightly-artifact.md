@@ -66,8 +66,9 @@ artifact remain separate gates. The current stale Nightly or broken Pages
 rollback baseline is reported as a held candidate, not repaired or masked by this
 lane.
 
-The web configuration still accepts `CARBONPANEL_PUBLIC_DEMO=1` as an alternate
-compile-time selector without redirecting the adapter output. This lane never
-sets it, because it can place demo modules in the ordinary `build` directory.
-Retiring that selector, or making the ordinary build refuse it, remains a
-foundation-owner decision.
+Only `CARBONPANEL_BUILD_PROFILE=demo` selects the demo. The retired
+`CARBONPANEL_PUBLIC_DEMO` selector is no longer read by the web configuration:
+`scripts/web-build.sh` unsets an inherited value before invoking Vite and
+refuses the demo profile, while `scripts/web-demo-build.sh` requires the demo
+profile and unsets the legacy value. An inherited legacy value is therefore
+ignored, never an alternate way to compile demo modules into `build`.

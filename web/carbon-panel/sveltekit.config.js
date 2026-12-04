@@ -3,16 +3,13 @@ import { vitePreprocess } from '@sveltejs/vite-plugin-svelte';
 
 // SvelteKit 3 removed `svelte.config.js`; the same Config object is passed to
 // `sveltekit(...)` from vite.config.ts and reused by the lint/e2e harnesses.
-// Both env values are compile-time selectors: the demo build script sets the
-// build profile, while `CARBONPANEL_PUBLIC_DEMO=1` is a legacy demo-module
-// opt-in that does not redirect the adapter output. Ordinary builds set neither.
+// The build profile is the only compile-time demo selector. The retired
+// public-demo opt-in is never consulted here: scripts/web-build.sh unsets it
+// and scripts/web-demo-build.sh sets the profile instead. Ordinary builds have
+// no profile, so they cannot compile demo aliases or write demo output.
 const demoProfile = process.env.CARBONPANEL_BUILD_PROFILE === 'demo';
-const publicDemoOptIn = process.env.CARBONPANEL_PUBLIC_DEMO === '1';
-const publicDemo = demoProfile || publicDemoOptIn;
 // Only the build profile writes demo-build; the artifact lane packages that
-// directory. The legacy opt-in alone compiles demo modules into the ordinary
-// `build` output, so publication never sets it. Keeping the outputs distinct
-// means embed.go never sees demo bytes.
+// directory. Keeping the outputs distinct means embed.go never sees demo bytes.
 const demoOutput = demoProfile;
 
 // Build-time replacement, not a runtime flag. The ordinary build resolves these
@@ -33,7 +30,7 @@ const config = {
 	// working without rewriting every module. See docs/adr/0042.
 	// Specific demo specifiers must precede the `$lib` prefix.
 	alias: {
-		...(publicDemo ? publicDemoAliases : {}),
+		...(demoProfile ? publicDemoAliases : {}),
 		$lib: 'src/lib'
 	},
 	preprocess: [vitePreprocess()],
