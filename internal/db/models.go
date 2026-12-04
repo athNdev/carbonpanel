@@ -552,12 +552,15 @@ const (
 	UpdateBatchDiscarded = "discarded"
 )
 
-// StagedStatus defines the lifecycle state of a staged config change.
+// StagedStatus defines the lifecycle state of a staged config or runtime
+// change. Consumed marks an applied runtime engine row whose replacement was
+// already performed, so it no longer requests another recreate.
 type StagedStatus string
 
 const (
 	StagedStatusStaged     StagedStatus = "staged"
 	StagedStatusApplied    StagedStatus = "applied"
+	StagedStatusConsumed   StagedStatus = "consumed"
 	StagedStatusDiscarded  StagedStatus = "discarded"
 	StagedStatusRolledBack StagedStatus = "rolled_back"
 )
