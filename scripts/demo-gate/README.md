@@ -80,6 +80,8 @@ transport. A build that wants artifact-stage coverage must provide:
   `sourceCommit` (40-character SHA), `buildProfile` (one of
   `demo`, `public-demo`, `nightly-demo`), and `assetDigest` (SHA-256 over
   sorted records of `path NUL file bytes NUL`, excluding the manifest).
+  `scripts/web-demo-build.sh` stamps this file through
+  `scripts/demo-gate/write-manifest.mjs`.
 - `[data-demo-badge]` containing the configured text (`Demo`), always visible.
 - `[data-demo-reset]` which cancels pending demo work and restores the seed.
 - On `/servers`, seeded stopped servers expose `button[title="Start"]` and

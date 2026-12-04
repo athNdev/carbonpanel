@@ -60,6 +60,13 @@ for attempt in $(seq 1 "$max_attempts"); do
 		printf '{"profile":"public-demo","sourceRevision":"%s","version":"%s","fixtureVersion":1}\n' \
 			"$CARBONPANEL_DEMO_SOURCE" "$UI_VERSION" > demo-build/demo.json
 		printf '{"version":"%s"}\n' "$UI_VERSION" > demo-build/version.json
+		if printf '%s' "$CARBONPANEL_DEMO_SOURCE" | grep -Eq '^[0-9a-f]{40}$'; then
+			if command -v node >/dev/null 2>&1; then
+				node ../../scripts/demo-gate/write-manifest.mjs demo-build "$CARBONPANEL_DEMO_SOURCE" public-demo
+			else
+				bun ../../scripts/demo-gate/write-manifest.mjs demo-build "$CARBONPANEL_DEMO_SOURCE" public-demo
+			fi
+		fi
 		exit 0
 	fi
 	if [ "$rc" -ne 132 ] && [ "$rc" -ne 139 ]; then
