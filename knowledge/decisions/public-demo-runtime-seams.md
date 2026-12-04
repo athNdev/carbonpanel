@@ -11,6 +11,7 @@ code_refs:
   - web/carbon-panel/src/lib/public-demo/content
   - web/carbon-panel/src/lib/public-demo/fleet
   - web/carbon-panel/src/lib/public-demo/settings
+  - web/carbon-panel/src/lib/public-demo/players
   - web/carbon-panel/src/lib/api/auth-persistence.ts
   - scripts/demo-gate/matrix.json
 ---
@@ -30,19 +31,20 @@ anchor clicks are classified and recorded, including a submitter's
 `location.assign`/`replace` to reserved paths. Synthetic downloads use Blob URLs,
 and the demo session persists no credentials (`PERSIST_BROWSER_SESSION = false`).
 
-The fixed banner publishes its height plus bottom gap as `--carbon-bottom-inset`;
-the shell reserves that band on its scrolling main column, so wizard actions stay
-pointer-reachable without hiding the banner. Ordinary builds set no inset.
+The fixed banner publishes `--carbon-bottom-inset`; the shell reserves that band
+so wizard actions stay pointer-reachable. Ordinary builds set no inset.
 
 Fleet, settings and content share the OSS-516 canonical IDs
-(`demo-server-vanilla|paper|modded`, `demo-node-local|edge`), and boot handlers
-read the registered fleet instead of a second seed. Content writes mutate the
-model: bind/unbind recomputes every revision's `bound` projection, and
-mod/datapack installs read back. Operations without a journal return typed
-`Unimplemented`/`valid:false`. Task IDs are scoped per server. The map session
-uses the bundled `/demo/maps/demo-world.svg`. The fleet adapter also registers a
-deterministic Minecraft catalog and one modpack preset so the create-server
-wizard can finish a fake create that the Servers list reads back.
+(`demo-server-vanilla|paper|modded`, `demo-node-local|edge`); boot handlers read
+the registered fleet, not a second seed. Content writes read back, bind/unbind
+recomputes `bound`, and operations without a journal return typed
+`Unimplemented`/`valid:false`. Task IDs are scoped per server and map sessions use
+the bundled `/demo/maps/demo-world.svg`. The create-server wizard gets a
+deterministic Minecraft catalog and one modpack preset.
+
+Players registers only PlayerService reads against a deterministic directory
+keyed by the canonical server IDs and fleet sample; skins are bundled PNG bytes.
+Ban/kick/pardon/op/allowlist/bulk/undo/refresh stay unmapped as typed Unimplemented.
 
 # Alternatives
 

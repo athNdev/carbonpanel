@@ -14,7 +14,8 @@ export type PublicDemoRegistrar = (runtime: PublicDemoRuntime) => void;
 const REGISTRAR_EXPORTS = [
 	'registerPublicDemoFleet',
 	'registerPublicDemoSettings',
-	'registerPublicDemoContent'
+	'registerPublicDemoContent',
+	'registerPublicDemoPlayers'
 ] as const;
 
 export function loadOptionalFleetAdapters(): string[] {
