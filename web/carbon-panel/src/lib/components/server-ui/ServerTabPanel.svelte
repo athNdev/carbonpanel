@@ -6,7 +6,11 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 -->
 
 <script lang="ts">
-	import type { Snippet } from 'svelte';
+	import { onMount, type Snippet } from 'svelte';
+	import {
+		revealAboveFloatingBar,
+		watchFloatingBarClearance
+	} from '$lib/features/servers/floating-bar-clearance';
 
 	interface Props {
 		title: string;
@@ -15,6 +19,12 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		mode?: 'fill' | 'form';
 		/** When false, skip .tab-fill (fullscreen console). */
 		fill?: boolean;
+		/**
+		 * Reserve the floating save/undo bar's published height inside this form
+		 * body and keep the focused field above it. Only the server-detail forms
+		 * whose controls can sit under the bar opt in.
+		 */
+		reserveFloatingBar?: boolean;
 		chip?: Snippet;
 		actions?: Snippet;
 		toolbar?: Snippet;
@@ -27,18 +37,49 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		description = '',
 		mode = 'fill',
 		fill = true,
+		reserveFloatingBar = false,
 		chip,
 		actions,
 		toolbar,
 		children,
 		class: className = ''
 	}: Props = $props();
+
+	let body = $state<HTMLDivElement | null>(null);
+
+	onMount(() => {
+		if (!reserveFloatingBar || !body) return;
+		const container = body;
+		let frame = 0;
+		const revealActiveField = () => {
+			cancelAnimationFrame(frame);
+			frame = requestAnimationFrame(() => {
+				const active = document.activeElement;
+				if (active instanceof HTMLElement && container.contains(active)) {
+					revealAboveFloatingBar(active);
+				}
+			});
+		};
+		container.addEventListener('focusin', revealActiveField);
+		const stopWatchingBar = watchFloatingBarClearance(() => {
+			const active = document.activeElement;
+			return active instanceof HTMLElement && container.contains(active) ? active : null;
+		}, revealAboveFloatingBar);
+		return () => {
+			container.removeEventListener('focusin', revealActiveField);
+			cancelAnimationFrame(frame);
+			stopWatchingBar();
+		};
+	});
 </script>
 
 <section
 	data-server-tab-panel
 	data-mode={mode}
-	class="server-tab-panel {fill ? 'tab-fill' : ''} {className}"
+	data-reserve-floating-bar={reserveFloatingBar ? 'true' : undefined}
+	class="server-tab-panel {fill ? 'tab-fill' : ''} {reserveFloatingBar
+		? 'server-tab-panel--reserve-floating-bar'
+		: ''} {className}"
 >
 	<header class="server-tab-header">
 		<div class="server-tab-header-copy">
@@ -61,7 +102,27 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			{@render toolbar()}
 		</div>
 	{/if}
-	<div class="server-tab-body server-tab-body--{mode}">
+	<div class="server-tab-body server-tab-body--{mode}" bind:this={body}>
 		{@render children?.()}
+		{#if reserveFloatingBar && mode === 'form'}
+			<div class="server-tab-bar-clearance" data-server-tab-bar-clearance aria-hidden="true"></div>
+		{/if}
 	</div>
 </section>
+
+<style>
+	/*
+	 * The fixed Unsaved changes bar overlays the end of a form scrollport and
+	 * contributes no scroll extent. Reserve its published height at the end of
+	 * the body so the last field can scroll clear, and pad the same amount into
+	 * the scrollport's snap/into-view region. Both values track the shared
+	 * --carbon-floating-bar-clearance token the bar maintains while mounted.
+	 */
+	.server-tab-panel--reserve-floating-bar .server-tab-body--form {
+		scroll-padding-bottom: calc(var(--carbon-floating-bar-clearance, 0px) + var(--carbon-space-4));
+	}
+
+	.server-tab-bar-clearance {
+		block-size: calc(var(--carbon-floating-bar-clearance, 0px) + var(--carbon-space-4));
+	}
+</style>

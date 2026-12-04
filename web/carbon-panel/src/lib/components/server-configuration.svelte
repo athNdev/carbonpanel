@@ -694,6 +694,7 @@ one at https://mozilla.org/MPL/2.0/.
 
 <ServerTabPanel
 	mode="form"
+	reserveFloatingBar
 	title={!server ? 'Default Server Configuration' : 'Server Configuration'}
 	description={!server
 		? 'Configure default values for new servers'

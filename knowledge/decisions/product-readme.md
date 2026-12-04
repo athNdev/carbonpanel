@@ -40,12 +40,12 @@ alternate. The server overview requires decoded terrain in its map preview.
 Capture verifies the app's active theme at each screenshot.
 
 The review stack uses its own fixtures and preserves data on shutdown. The
-Players capture requires a scoped observation from a headless game client
-connected to the fresh review server on a verified loopback binding.
-The journey targets stable tab and panel IDs and pins Bun to the frontend CI
-version. Relevant main pushes run capture automatically, with a weekly backstop
-for missed changes. Default dispatch includes the full set. Subset and non-main
-dispatches produce a validated artifact for inspection.
+canonical set adds the shared Schedule changes dialog and a prepared stopped-server
+archive export; both close without writing the live server. Players needs a scoped
+observation from a headless client on verified loopback. The journey targets stable
+tab and panel IDs and pins Bun to the frontend CI version. Main pushes run capture
+automatically, with a weekly backstop for missed changes; subset and non-main
+dispatches produce a validated artifact.
 
 Published images live on a dedicated asset branch with stable README raw URLs.
 Capture runs in a read-only job against an isolated seeded stack. A separate

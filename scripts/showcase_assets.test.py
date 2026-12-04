@@ -372,6 +372,8 @@ class ShowcasePipelineTest(unittest.TestCase):
             "showcase-worlds-list",
             "showcase-dashboard-full",
             "showcase-player-allowlist",
+            "showcase-schedule-dialog",
+            "showcase-server-archive",
         ):
             self.assertIn(name, section, f"canonical publish set may drop {name}")
 
@@ -415,6 +417,55 @@ class ShowcasePipelineTest(unittest.TestCase):
             '#server-detail-tabs-panel-players [data-player-row]:has-text("ReviewGuest")'
         )
         self.assertLess(observation, capture)
+
+    def test_schedule_and_archive_scenes_capture_real_application_state(self) -> None:
+        # The 2.2.0 scenes must not become staged mockups: the schedule dialog
+        # follows a real dirty edit, and the archive dialog prepares a real
+        # stopped-server export with its actual filename and disclosure.
+        plan = Path(__file__).resolve().parent / "review" / "plan-showcase.json"
+        steps = json.loads(plan.read_text(encoding="utf-8"))["steps"]
+        schedule = next(
+            index for index, step in enumerate(steps)
+            if step.get("screenshot") == "showcase-schedule-dialog"
+        )
+        self.assertTrue(any(
+            step.get("fill") == '[data-field][id="motd"] input'
+            for step in steps[:schedule]
+        ))
+        self.assertTrue(any(
+            "Schedule changes" in step.get("click", "")
+            for step in steps[:schedule]
+        ))
+        self.assertTrue(any(
+            step.get("assertVisible") ==
+            '[role="dialog"]:has-text("Nothing is written to the live server yet.")'
+            for step in steps[:schedule]
+        ))
+        self.assertTrue(any(
+            step.get("assertVisible") ==
+            '[role="dialog"]:has-text("When should these changes apply?")'
+            ':has-text("Next restart"):has-text("When empty"):has-text("Pick a time")'
+            for step in steps[:schedule]
+        ))
+        shot = steps[schedule]
+        self.assertIn("unchanged live-server statement", shot["alt"])
+        self.assertNotIn("not yet applied", json.dumps(steps, ensure_ascii=False).lower())
+        self.assertNotIn("not-yet-applied", json.dumps(steps, ensure_ascii=False).lower())
+        archive = next(
+            index for index, step in enumerate(steps)
+            if step.get("screenshot") == "showcase-server-archive"
+        )
+        self.assertTrue(any(
+            step.get("waitFor") == '[data-testid="archive-export-ready"]'
+            for step in steps[:archive]
+        ))
+        self.assertTrue(any(
+            step.get("click") == '[data-testid="archive-prepare"]'
+            for step in steps[:archive]
+        ))
+        archive_shot = steps[archive]
+        self.assertIn("credential disclosure", archive_shot["alt"])
+        self.assertNotIn("element", archive_shot)
 
     def test_rendered_world_capture_uses_the_server_map_card(self) -> None:
         plan = Path(__file__).resolve().parent / "review" / "plan-showcase.json"

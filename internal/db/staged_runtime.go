@@ -254,24 +254,43 @@ func RuntimePatchSummary(payload string) string {
 // row insert/merge share one transaction. Runtime patches are next-restart
 // only: timed, idle, cron and legacy cron batches are refused instead of being
 // retargeted.
+//
+// This variant discards the transaction receipt. Production callers that must
+// continue a multi-section run use
+// StageServerRuntimeUpdateExpectingRevisionReceipt.
 func (s *Store) StageServerRuntimeUpdateExpectingRevision(ctx context.Context, serverID string, patch map[string]any, window UpdateWindow, applyAt *time.Time, idleMinutes int, expectedBatchID string, expectedRevision int64) (*StagedRuntimeChange, error) {
+	staged, _, err := s.stageServerRuntimeUpdate(ctx, serverID, patch, window, applyAt, idleMinutes, expectedBatchID, expectedRevision)
+	return staged, err
+}
+
+// StageServerRuntimeUpdateExpectingRevisionReceipt is the production staging
+// entry point for callers that must continue on the exact batch this mutation
+// committed. The receipt is captured inside the staging transaction, so it
+// cannot name a replacement batch created by another surface afterwards. A
+// final runtime revert that closes the batch returns an empty receipt.
+func (s *Store) StageServerRuntimeUpdateExpectingRevisionReceipt(ctx context.Context, serverID string, patch map[string]any, window UpdateWindow, applyAt *time.Time, idleMinutes int, expectedBatchID string, expectedRevision int64) (*StagedRuntimeChange, UpdateBatchReceipt, error) {
+	return s.stageServerRuntimeUpdate(ctx, serverID, patch, window, applyAt, idleMinutes, expectedBatchID, expectedRevision)
+}
+
+func (s *Store) stageServerRuntimeUpdate(ctx context.Context, serverID string, patch map[string]any, window UpdateWindow, applyAt *time.Time, idleMinutes int, expectedBatchID string, expectedRevision int64) (*StagedRuntimeChange, UpdateBatchReceipt, error) {
 	if serverID == "" {
-		return nil, fmt.Errorf("%w: server id is required", ErrInvalidRuntimePatch)
+		return nil, UpdateBatchReceipt{}, fmt.Errorf("%w: server id is required", ErrInvalidRuntimePatch)
 	}
 	if err := ValidateRuntimePatch(patch); err != nil {
-		return nil, err
+		return nil, UpdateBatchReceipt{}, err
 	}
 	if window == "" {
 		window = UpdateWindowNextRestart
 	}
 	if window != UpdateWindowNextRestart {
-		return nil, fmt.Errorf("%w: got %q", ErrRuntimeWindowUnsupported, window)
+		return nil, UpdateBatchReceipt{}, fmt.Errorf("%w: got %q", ErrRuntimeWindowUnsupported, window)
 	}
 	if applyAt != nil || idleMinutes != 0 {
-		return nil, fmt.Errorf("%w: no apply time or idle minutes are accepted", ErrRuntimeWindowUnsupported)
+		return nil, UpdateBatchReceipt{}, fmt.Errorf("%w: no apply time or idle minutes are accepted", ErrRuntimeWindowUnsupported)
 	}
 
 	var staged *StagedRuntimeChange
+	var receipt UpdateBatchReceipt
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		batch, created, err := ensureOpenBatch(tx, serverID, UpdateWindowNextRestart)
 		if err != nil {
@@ -280,6 +299,11 @@ func (s *Store) StageServerRuntimeUpdateExpectingRevision(ctx context.Context, s
 		if err := checkReviewedBatch(batch, created, expectedBatchID, &expectedRevision); err != nil {
 			return err
 		}
+		// The reviewed batch is the identity this transaction is writing to.
+		// Keep it as the provisional receipt so an idempotent add can return
+		// without a later read; the close path below clears it when the
+		// mutation removes the last pending item.
+		receipt = UpdateBatchReceipt{BatchID: batch.ID, Revision: batch.Revision}
 		if err := requireBatchAdmission(tx, serverID); err != nil {
 			return err
 		}
@@ -510,12 +534,26 @@ func (s *Store) StageServerRuntimeUpdateExpectingRevision(ctx context.Context, s
 		// A full revert removes the last item; close the now-empty batch instead
 		// of leaving an unpublishable open batch behind. Other staged items and
 		// an applied engine marker keep it open normally.
-		return closeBatchIfNoPendingWork(tx, batch.ID)
+		if err := closeBatchIfNoPendingWork(tx, batch.ID); err != nil {
+			return err
+		}
+		open, err := openUpdateBatch(tx, serverID)
+		if err != nil {
+			return err
+		}
+		if open == nil || open.ID != batch.ID {
+			// This mutation closed the batch. Report no identity instead of the
+			// just-closed one so a final full revert stays a normal no-op.
+			receipt = UpdateBatchReceipt{}
+		} else {
+			receipt = UpdateBatchReceipt{BatchID: open.ID, Revision: open.Revision}
+		}
+		return nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, UpdateBatchReceipt{}, err
 	}
-	return staged, nil
+	return staged, receipt, nil
 }
 
 func validateRuntimePatchFields(current, patch map[string]any) error {

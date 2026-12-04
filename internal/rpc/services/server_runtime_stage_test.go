@@ -95,10 +95,89 @@ func TestStageServerRuntimeUpdateFullRevertClosesEmptyBatch(t *testing.T) {
 	}))
 	require.NoError(t, err, "a full revert is a normal no-op, not an internal error")
 	require.False(t, reverted.Msg.GetStaged())
+	require.NotNil(t, reverted.Msg.GetBatch())
+	require.Empty(t, reverted.Msg.GetBatch().GetBatchId(), "a closed batch has no identity to continue on")
+	require.Zero(t, reverted.Msg.GetBatch().GetRevision(), "a closed batch has no revision")
 	require.False(t, reverted.Msg.GetBatch().GetOpen())
 	open, err := store.OpenUpdateBatch(ctx, server.ID)
 	require.NoError(t, err)
 	require.Nil(t, open, "the empty batch closes like the last item discard")
+}
+
+// TestStageRuntimeBatchResponseKeepsCapturedIdentityAfterReplacement proves the
+// RPC projects the receipt its staging transaction committed, not the server's
+// later open batch. A discard plus a fresh stage is the replacement a
+// post-commit open-batch read would mistake for the caller's batch.
+func TestStageRuntimeBatchResponseKeepsCapturedIdentityAfterReplacement(t *testing.T) {
+	ctx := context.Background()
+	server := &storage.Server{
+		ID: "runtime-stage-receipt-replaced", Name: "Receipt", Status: storage.StatusStopped,
+		MCVersion: "1.21.1", ModLoader: storage.ModLoaderFabric,
+	}
+	svc, store := newRuntimeStageService(t, server)
+
+	_, receipt, err := store.StageServerRuntimeUpdateExpectingRevisionReceipt(ctx, server.ID, map[string]any{
+		storage.RuntimeFieldName: "Scheduled Name",
+	}, storage.UpdateWindowNextRestart, nil, 0, "", 0)
+	require.NoError(t, err)
+	require.NotEmpty(t, receipt.BatchID)
+
+	require.NoError(t, store.DiscardOpenUpdateBatchExpecting(ctx, server.ID, receipt.BatchID, receipt.Revision))
+	replacement, replacementReceipt, err := store.StageServerRuntimeUpdateExpectingRevisionReceipt(ctx, server.ID, map[string]any{
+		storage.RuntimeFieldName: "Later Name",
+	}, storage.UpdateWindowNextRestart, nil, 0, "", 0)
+	require.NoError(t, err)
+	require.NotEmpty(t, replacementReceipt.BatchID)
+	require.NotEqual(t, receipt.BatchID, replacementReceipt.BatchID)
+	require.Equal(t, replacement.BatchID, replacementReceipt.BatchID)
+
+	response, staged, err := svc.stageRuntimeBatchResponse(ctx, server.ID, receipt)
+	require.NoError(t, err)
+	require.True(t, staged)
+	require.Equal(t, receipt.BatchID, response.GetBatchId(), "the response must keep the committed batch id")
+	require.Equal(t, receipt.Revision, response.GetRevision())
+	require.False(t, response.GetOpen(), "a batch closed after commit is not reported open")
+	require.NotEqual(t, replacementReceipt.BatchID, response.GetBatchId(), "the response must not adopt the replacement batch")
+
+	open, err := store.OpenUpdateBatch(ctx, server.ID)
+	require.NoError(t, err)
+	require.NotNil(t, open)
+	require.Equal(t, replacementReceipt.BatchID, open.ID)
+}
+
+func TestStageRuntimeBatchResponseRefusesForeignBatch(t *testing.T) {
+	ctx := context.Background()
+	server := &storage.Server{
+		ID: "runtime-stage-foreign-owner", Name: "Owner", Status: storage.StatusStopped,
+		MCVersion: "1.21.1", ModLoader: storage.ModLoaderFabric,
+	}
+	svc, store := newRuntimeStageService(t, server)
+
+	foreign := &storage.Server{
+		ID: "runtime-stage-foreign-batch", Name: "Foreign", Status: storage.StatusStopped,
+		NodeID: "local", DataPath: t.TempDir(),
+		MCVersion: "1.21.1", ModLoader: storage.ModLoaderFabric,
+	}
+	require.NoError(t, store.CreateServer(ctx, foreign))
+	require.NoError(t, store.SaveServerConfig(ctx, store.CreateDefaultServerConfig(foreign.ID)))
+
+	_, foreignReceipt, err := store.StageServerRuntimeUpdateExpectingRevisionReceipt(ctx, foreign.ID, map[string]any{
+		storage.RuntimeFieldName: "Foreign Name",
+	}, storage.UpdateWindowNextRestart, nil, 0, "", 0)
+	require.NoError(t, err)
+	require.NotEmpty(t, foreignReceipt.BatchID)
+
+	response, staged, err := svc.stageRuntimeBatchResponse(ctx, server.ID, foreignReceipt)
+	require.Error(t, err, "a receipt belonging to another server must not be reported as a success")
+	require.Equal(t, connect.CodeInternal, connect.CodeOf(err))
+	require.False(t, staged)
+	require.Nil(t, response)
+	require.Contains(t, err.Error(), "belongs to another server")
+
+	open, err := store.OpenUpdateBatch(ctx, foreign.ID)
+	require.NoError(t, err)
+	require.NotNil(t, open)
+	require.Equal(t, foreignReceipt.BatchID, open.ID, "the refusal must not mutate the foreign batch")
 }
 
 func TestStageServerRuntimeUpdateRefusesTimedWindow(t *testing.T) {

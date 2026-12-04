@@ -25,18 +25,27 @@ sources:
 A first batch can start with the typed Overview runtime stage or the
 transaction-backed Configuration stage. Each section's schedule closure returns
 the batch identity its own successful mutation committed. The runtime stage
-response already carries the batch; `UpdateServerConfigResponse` adds the same
-minimal batch id and revision for the config stage, without staged payloads and
-additively for mixed-version callers.
+reads that receipt from the staging transaction rather than a later open-batch
+read, so a concurrent discard or replacement cannot hand it another writer's
+batch; `UpdateServerConfigResponse` adds the same minimal batch id and revision
+for the config stage, without staged payloads and additively for mixed-version
+callers.
 
 The floating bar starts from the reviewed identity. After each successful stage
 it advances only to the acknowledged identity: a first stage may name the batch
 it created, an open batch may acknowledge a successor revision for that same id,
 and a batch closed by its own mutation may be replaced only when the run started
-with no reviewed batch. A different non-empty id or an older revision is refused
-before the next section is sent. A missing receipt from a mixed-version server
-keeps the reviewed identity for an append but refuses to invent a new first-batch
-id while drafts remain.
+with no reviewed batch. A different non-empty id, an older revision, or an empty
+id carrying a revision is refused before the next section is sent. A missing
+receipt from a mixed-version server keeps the reviewed identity for an append but
+refuses to invent a new first-batch id while drafts remain.
+
+A final stage may legitimately close the reviewed batch: staging a runtime value
+back to its live base removes the last item, so the backend returns an empty
+batch identity after a successful no-op stage. When no eligible section remains,
+that empty receipt is success and the run finishes normally. Closure before the
+final section, or any invalid, stale or foreign acknowledgement, still refuses
+the remaining sends.
 
 # Consequences
 
