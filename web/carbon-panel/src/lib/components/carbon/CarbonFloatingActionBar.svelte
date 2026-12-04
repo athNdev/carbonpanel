@@ -24,7 +24,11 @@
 	import { toast } from 'svelte-sonner';
 	import { motionDuration } from '../../motion';
 	import { wasRpcErrorToasted } from '$lib/api/rpc-client';
-	import { dirtySectionEntries, dirtySectionShakeTick } from '../../stores/dirty-sections.svelte';
+	import {
+		dirtySectionEntries,
+		dirtySectionScheduleRequest,
+		dirtySectionShakeTick
+	} from '../../stores/dirty-sections.svelte';
 	import {
 		loadScheduledBatch,
 		refreshScheduledBatch,
@@ -75,6 +79,18 @@
 	const batchLegacy = $derived(batchLoaded && batch.legacyCron);
 	const schedulable = $derived(
 		dirtyList.filter((entry) => entry.schedule && entry.scheduleReady?.() !== false)
+	);
+	/** Sections with at least one field the immediate save may write now. */
+	const savable = $derived(dirtyList.filter((entry) => entry.saveReady?.() !== false));
+	const canSave = $derived(savable.length > 0);
+	const hasUnsavable = $derived(dirtyList.some((entry) => entry.saveReady?.() === false));
+	/**
+	 * A pending typed Server patch that contains a stop-only runtime field can
+	 * only publish on Next restart. Configuration-only batches keep every
+	 * existing window.
+	 */
+	const scheduleNextRestartOnly = $derived(
+		schedulable.some((entry) => entry.scheduleWindowPolicy?.() === 'next_restart')
 	);
 	/** A first batch can be started only after a settled, closed read. */
 	const canSchedule = $derived(
@@ -138,6 +154,27 @@
 		};
 	});
 
+	// A section footer can ask for the same action the bar owns. Handle each
+	// request once; the derived gates below are read under this effect so a
+	// request that arrives before the batch read settles is not forgotten.
+	// Seed from the current tick: a request left by a previous mount (or another
+	// test file in the same process) is not this bar's action.
+	let handledScheduleRequest = get(dirtySectionScheduleRequest).tick;
+	$effect(() => {
+		const request = $dirtySectionScheduleRequest;
+		if (request.tick === handledScheduleRequest) return;
+		handledScheduleRequest = request.tick;
+		if (canSchedule) {
+			scheduleOpen = true;
+		} else if (canAddToBatch) {
+			void addToBatch();
+		} else {
+			announcement = batchError
+				? 'Retry the scheduled changes read before scheduling.'
+				: 'No unsaved changes can be scheduled yet.';
+		}
+	});
+
 	// OSS-460/OSS-464 follow-up: the bottom toast viewport must clear the bar at
 	// every width. Publish the bar's occupied height from the viewport bottom
 	// (bar height + margins + safe area) so the toaster can sit above it only
@@ -166,6 +203,19 @@
 
 	async function saveAll() {
 		if (savingAll || addingToBatch || dirtyCount === 0) return;
+		// Preserve the sections' own exit paths: an entry with no immediately
+		// safe field keeps its draft and is not asked to save a whole form.
+		const entries = [...savable];
+		const skipped = dirtyList.filter((entry) => entry.saveReady?.() === false);
+		if (entries.length === 0) {
+			const reason =
+				skipped.length > 0
+					? 'Stop the server before saving these changes, or schedule them.'
+					: 'No changes can be saved.';
+			toast.error(reason);
+			announcement = reason;
+			return;
+		}
 		savingAll = true;
 		// Each entry's save closure reads the live section state, so a route
 		// change between entries would save server B's form with server A's
@@ -176,7 +226,7 @@
 		let stoppedByServerChange = false;
 		try {
 			// Sequential by design: the first failure stops the run and reports.
-			for (const entry of dirtyList) {
+			for (const entry of entries) {
 				if (failure) break;
 				if (batchServerId !== undefined && serverId !== batchServerId) {
 					stoppedByServerChange = true;
@@ -230,6 +280,14 @@
 			} else if (saved.length === 1) {
 				announcement = `Saved ${saved[0]}.`;
 			}
+			// A mixed bar (Configuration plus stop-only Overview drafts) saves
+			// the safe sections and leaves the stop-only draft untouched.
+			if (skipped.length > 0 && !failure) {
+				const labels = skipped.map((entry) => entry.label).join(', ');
+				const message = `${labels} still needs the server stopped, or scheduled.`;
+				toast.info(message);
+				announcement = announcement ? `${announcement} ${message}` : message;
+			}
 		} finally {
 			savingAll = false;
 		}
@@ -265,6 +323,11 @@
 				'A scheduled batch is already open. Review it in the Scheduled update card above the tabs.'
 			);
 		if (!serverId) throw new Error('Choose a server before scheduling changes.');
+		if (scheduleNextRestartOnly && window.choice !== 'next_restart') {
+			throw new Error(
+				'Runtime changes apply on the next restart. Choose Next restart to schedule them.'
+			);
+		}
 		let attemptedStage = false;
 		try {
 			// The dialog is long-lived: another surface can open a batch while it
@@ -322,9 +385,18 @@
 		if (!pendingBatch || batchLegacy) return;
 		const expectedBatchId = batch.batchId;
 		const expectedRevision = batch.revision;
+		const expectedWindow = batch.window;
 		const window = draftFromStoredWindow(batch.window, batch.applyAtUnix, batch.idleMinutes);
 		const entries = schedulable.filter((entry) => entry.isDirty() && !entry.saving());
 		if (entries.length === 0) return;
+		// Never move a reviewed batch's window just to make an engine field fit.
+		if (scheduleNextRestartOnly && expectedWindow !== 'next_restart') {
+			const message =
+				'Runtime changes join only a Next restart batch. Change its window in the Scheduled update card, then add again.';
+			toast.error(message);
+			announcement = message;
+			return;
+		}
 		addingToBatch = true;
 		let appendFailed = false;
 		try {
@@ -475,7 +547,9 @@
 							class="focus-ring inline-flex min-h-10 w-full cursor-pointer items-center justify-center gap-1.5 border border-border bg-card px-3 font-sans text-xs whitespace-nowrap text-foreground transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-8 sm:w-auto"
 							disabled={savingAll || anySaving || addingToBatch}
 							aria-busy={addingToBatch ? 'true' : undefined}
-							title="Add these configuration changes to the scheduled batch"
+							title={scheduleNextRestartOnly && batch.window !== 'next_restart'
+								? 'Runtime changes join only a Next restart batch. Review the schedule window first.'
+								: 'Add these eligible changes to the scheduled batch'}
 							onclick={addToBatch}
 						>
 							{#if addingToBatch}
@@ -503,10 +577,14 @@
 					<button
 						type="button"
 						class="focus-ring inline-flex min-h-10 w-full cursor-pointer items-center justify-center gap-1.5 bg-primary px-3 font-sans text-xs whitespace-nowrap text-primary-foreground transition-colors hover:bg-[var(--button-primary-hover)] disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-8 sm:w-auto"
-						disabled={savingAll || addingToBatch}
-						title={pendingBatch
-							? 'Save and apply these edits now; the scheduled batch is not published'
-							: 'Save the unsaved changes'}
+						disabled={savingAll || addingToBatch || !canSave}
+						title={!canSave
+							? 'Stop the server to apply these changes, or schedule them'
+							: pendingBatch
+								? 'Save and apply these edits now; the scheduled batch is not published'
+								: hasUnsavable
+									? 'Save the sections that have fields safe to apply now'
+									: 'Save the unsaved changes'}
 						onclick={saveAll}
 					>
 						{#if savingAll}
@@ -514,7 +592,17 @@
 						{:else}
 							<Save class="h-3.5 w-3.5" aria-hidden="true" />
 						{/if}
-						<span>{pendingBatch ? 'Apply now' : dirtyCount > 1 ? 'Save all' : 'Save'}</span>
+						<span
+							>{!canSave
+								? 'Save'
+								: pendingBatch
+									? 'Apply now'
+									: hasUnsavable
+										? 'Save available'
+										: dirtyCount > 1
+											? 'Save all'
+											: 'Save'}</span
+						>
 					</button>
 				</div>
 			</div>
@@ -522,6 +610,7 @@
 	</div>
 	<ScheduleChangesDialog
 		bind:open={scheduleOpen}
+		nextRestartOnly={scheduleNextRestartOnly}
 		restoreFocusTo={focusTarget}
 		onsubmit={scheduleAll}
 	/>
