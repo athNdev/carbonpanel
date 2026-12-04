@@ -386,6 +386,28 @@ func TestReconcileStatusTransitionExternalStop(t *testing.T) {
 	}
 }
 
+func TestReconcileStillUnhealthyEmitsNothing(t *testing.T) {
+	server := &db.Server{ID: "s1", Name: "Still failing", NodeID: "default", ContainerID: "c1", Status: db.StatusUnhealthy}
+	store := newFakeStore(server)
+	cli := &fakeClient{
+		summary: &container.Summary{ID: "c1"},
+		state:   &docker.ContainerState{ContainerID: "c1", Status: db.StatusUnhealthy},
+	}
+	bus := &fakeBus{}
+
+	r := newTestReconciler(t, store, cli, &fakeProxy{}, bus)
+	if err := r.ReconcileServer(context.Background(), "s1"); err != nil {
+		t.Fatalf("ReconcileServer: %v", err)
+	}
+
+	if len(store.statuses) != 0 {
+		t.Fatalf("status writes = %+v, want none (unhealthy is still unhealthy)", store.statuses)
+	}
+	if types := bus.types(); len(types) != 0 {
+		t.Fatalf("events = %v, want none", types)
+	}
+}
+
 func TestReconcileHealthyRecoveryClearsUnhealthy(t *testing.T) {
 	server := &db.Server{ID: "s1", Name: "Recovered", NodeID: "default", ContainerID: "c1", Status: db.StatusUnhealthy}
 	store := newFakeStore(server)
@@ -405,7 +427,7 @@ func TestReconcileHealthyRecoveryClearsUnhealthy(t *testing.T) {
 	}
 	types := bus.types()
 	if len(types) != 1 || types[0] != v1.TriggeredEventType_TRIGGERED_EVENT_TYPE_SERVER_HEALTHY {
-		t.Fatalf("events = %v, want [SERVER_HEALTHY]", types)
+		t.Fatalf("events = %v, want exactly [SERVER_HEALTHY] and no SERVER_START", types)
 	}
 }
 
@@ -497,30 +519,34 @@ func TestReconcileSelfHealsMissingContainer(t *testing.T) {
 	}
 }
 
-func TestReconcileStartingToRunningEmitsServerStartOnce(t *testing.T) {
-	server := &db.Server{ID: "s1", Name: "Creating", NodeID: "default", ContainerID: "c1", Status: db.StatusStarting}
-	store := newFakeStore(server)
-	cli := &fakeClient{
-		summary: &container.Summary{ID: "c1"},
-		state:   &docker.ContainerState{ContainerID: "c1", Status: db.StatusRunning},
-	}
-	bus := &fakeBus{}
-	r := newTestReconciler(t, store, cli, &fakeProxy{}, bus)
-	if err := r.ReconcileServer(context.Background(), "s1"); err != nil {
-		t.Fatalf("ReconcileServer: %v", err)
-	}
-	if len(store.statuses) != 1 || store.statuses[0].status != db.StatusRunning {
-		t.Fatalf("status writes = %+v, want running", store.statuses)
-	}
-	if types := bus.types(); len(types) != 1 || types[0] != v1.TriggeredEventType_TRIGGERED_EVENT_TYPE_SERVER_START {
-		t.Fatalf("events = %v, want [SERVER_START]", types)
-	}
+func TestReconcileStartTransitionEmitsServerStartOnce(t *testing.T) {
+	for _, from := range []db.ServerStatus{db.StatusStarting, db.StatusCreating} {
+		t.Run(string(from), func(t *testing.T) {
+			server := &db.Server{ID: "s1", Name: "Creating", NodeID: "default", ContainerID: "c1", Status: from}
+			store := newFakeStore(server)
+			cli := &fakeClient{
+				summary: &container.Summary{ID: "c1"},
+				state:   &docker.ContainerState{ContainerID: "c1", Status: db.StatusRunning},
+			}
+			bus := &fakeBus{}
+			r := newTestReconciler(t, store, cli, &fakeProxy{}, bus)
+			if err := r.ReconcileServer(context.Background(), "s1"); err != nil {
+				t.Fatalf("ReconcileServer: %v", err)
+			}
+			if len(store.statuses) != 1 || store.statuses[0].status != db.StatusRunning {
+				t.Fatalf("status writes = %+v, want running", store.statuses)
+			}
+			if types := bus.types(); len(types) != 1 || types[0] != v1.TriggeredEventType_TRIGGERED_EVENT_TYPE_SERVER_START {
+				t.Fatalf("events = %v, want [SERVER_START]", types)
+			}
 
-	if err := r.ReconcileServer(context.Background(), "s1"); err != nil {
-		t.Fatalf("second ReconcileServer: %v", err)
-	}
-	if types := bus.types(); len(types) != 1 {
-		t.Fatalf("events after converge = %v, want the same single SERVER_START", types)
+			if err := r.ReconcileServer(context.Background(), "s1"); err != nil {
+				t.Fatalf("second ReconcileServer: %v", err)
+			}
+			if types := bus.types(); len(types) != 1 {
+				t.Fatalf("events after converge = %v, want the same single SERVER_START", types)
+			}
+		})
 	}
 }
 

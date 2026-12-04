@@ -802,7 +802,9 @@ func (c *Collector) collectSLPData() {
 	}
 }
 
-// Derives lifecycle events (SERVER_HEALTHY, PLAYER_JOIN, PLAYER_LEAVE) from state and emits on event bus
+// Derives player lifecycle events (PLAYER_JOIN, PLAYER_LEAVE) from state and emits them on the event bus.
+// SERVER_HEALTHY is not emitted here: the reconciler owns stored-status transitions and is the single
+// server-health emitter, so one recovery cannot fire two scheduler-triggered events.
 func (c *Collector) collectLifecycleEventsLoop(stop <-chan struct{}) {
 	defer c.wg.Done()
 
@@ -826,7 +828,7 @@ func (c *Collector) collectLifecycleEventsLoop(stop <-chan struct{}) {
 	}
 }
 
-// Compares each servers current health/player state against the previous state
+// Compares each servers current player state against the previous state
 func (c *Collector) detectLifecycleEvents() {
 	if c.bus == nil {
 		return
@@ -880,10 +882,9 @@ func (c *Collector) detectLifecycleEvents() {
 
 		next := prev
 
-		// Health transition - not-healthy -> healthy (initial pass or recovery)
-		if healthy && !prev.healthy {
-			c.emit(ctx, v1.TriggeredEventType_TRIGGERED_EVENT_TYPE_SERVER_HEALTHY, server.ID, nil)
-		}
+		// Track docker health for the player diff only. The reconciler writes
+		// the stored status and emits SERVER_HEALTHY on unhealthy -> running;
+		// emitting it here as well would double-fire that transition.
 		next.healthy = healthy
 
 		// Player join/leave - diff the current roster

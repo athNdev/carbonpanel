@@ -161,6 +161,118 @@ func TestEmit(t *testing.T) {
 	}
 }
 
+func TestDetectLifecycleEventsLeavesServerHealthyToReconciler(t *testing.T) {
+	// Docker reports the container as unhealthy, then healthy. The metrics
+	// collector tracks that transition for the player diff but must not emit
+	// SERVER_HEALTHY: the reconciler owns stored-status transitions and is the
+	// single health emitter.
+	var inspectBody atomic.Value
+	inspectBody.Store(`{"Id":"c1","State":{"Status":"running","Health":{"Status":"unhealthy"}}}`)
+
+	dockerServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if strings.Contains(r.URL.Path, "/containers/") && strings.HasSuffix(r.URL.Path, "/json") {
+			_, _ = w.Write([]byte(inspectBody.Load().(string)))
+			return
+		}
+		_, _ = w.Write([]byte(`{"ApiVersion":"1.41","Version":"test"}`))
+	}))
+	defer dockerServer.Close()
+
+	dockerCli, err := docker.NewClient(dockerServer.URL, logger.New())
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	defer func() { _ = dockerCli.Close() }()
+
+	store, err := db.NewSQLiteStore(&config.Config{
+		Database: config.DatabaseConfig{
+			Path:           filepath.Join(t.TempDir(), "metrics-lifecycle.db"),
+			AutoMigrate:    true,
+			MaxConnections: 5,
+		},
+	})
+	if err != nil {
+		t.Fatalf("store: %v", err)
+	}
+	defer func() { _ = store.Close() }()
+	if err := store.Migrate(); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	if err := store.DB().Create(&db.Server{
+		ID: "s1", Name: "Survival", ContainerID: "c1", Status: db.StatusUnhealthy, DataPath: t.TempDir(),
+	}).Error; err != nil {
+		t.Fatalf("create server: %v", err)
+	}
+
+	bus := events.NewBus(logger.New())
+	c := NewCollectorWithPool(store, dockerCli, nil, nil, &config.Config{}, bus, logger.New())
+
+	var got []events.Event
+	bus.Subscribe(func(_ context.Context, e events.Event) { got = append(got, e) })
+
+	eventTypes := func() []v1.TriggeredEventType {
+		out := make([]v1.TriggeredEventType, 0, len(got))
+		for _, e := range got {
+			out = append(out, e.Type)
+		}
+		return out
+	}
+
+	// Seed an unhealthy baseline, then observe the recovery.
+	c.detectLifecycleEvents()
+	if types := eventTypes(); len(types) != 0 {
+		t.Fatalf("events at baseline = %v, want none", types)
+	}
+	inspectBody.Store(`{"Id":"c1","State":{"Status":"running"}}`)
+	c.detectLifecycleEvents()
+	if types := eventTypes(); len(types) != 0 {
+		t.Fatalf("events after recovery = %v, want none (SERVER_HEALTHY belongs to the reconciler)", types)
+	}
+
+	// Player derivation still works from the same baseline bookkeeping.
+	c.updateMetrics("s1", func(m *ServerMetrics) {
+		m.PlayersOnline = 1
+		m.PlayerSample = []string{"alice"}
+	})
+	c.detectLifecycleEvents()
+	if types := eventTypes(); len(types) != 0 {
+		t.Fatalf("events with a newly known roster = %v, want none", types)
+	}
+
+	c.updateMetrics("s1", func(m *ServerMetrics) {
+		m.PlayersOnline = 2
+		m.PlayerSample = []string{"alice", "bob"}
+	})
+	c.detectLifecycleEvents()
+	types := eventTypes()
+	if len(types) != 1 || types[0] != v1.TriggeredEventType_TRIGGERED_EVENT_TYPE_PLAYER_JOIN {
+		t.Fatalf("events after join = %v, want [PLAYER_JOIN]", types)
+	}
+	if name, _ := got[len(got)-1].Data["player"].(string); name != "bob" {
+		t.Fatalf("join player = %q, want bob", name)
+	}
+
+	c.updateMetrics("s1", func(m *ServerMetrics) {
+		m.PlayersOnline = 1
+		m.PlayerSample = []string{"bob"}
+	})
+	c.detectLifecycleEvents()
+	types = eventTypes()
+	if len(types) != 2 || types[1] != v1.TriggeredEventType_TRIGGERED_EVENT_TYPE_PLAYER_LEAVE {
+		t.Fatalf("events after leave = %v, want [PLAYER_JOIN PLAYER_LEAVE]", types)
+	}
+	if name, _ := got[len(got)-1].Data["player"].(string); name != "alice" {
+		t.Fatalf("leave player = %q, want alice", name)
+	}
+
+	for _, typ := range types {
+		if typ == v1.TriggeredEventType_TRIGGERED_EVENT_TYPE_SERVER_HEALTHY {
+			t.Fatalf("collector emitted SERVER_HEALTHY: %v", types)
+		}
+	}
+}
+
 func TestStartStopEmptyStore(t *testing.T) {
 	store, err := db.NewSQLiteStore(&config.Config{
 		Database: config.DatabaseConfig{
