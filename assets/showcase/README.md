@@ -30,6 +30,7 @@ is used.
 The canonical bundle contains `showcase-dashboard`, `showcase-dashboard-full`,
 `showcase-server-detail`, `showcase-studio`, `showcase-modpacks`,
 `showcase-library`, `showcase-library-revisions`, `showcase-player-allowlist`,
+`showcase-schedule-dialog`, `showcase-server-archive`,
 `showcase-worlds-list`, `showcase-world-tab`, and `showcase-world-view`.
 Both dashboard images are native 2× captures of the 1440 × 1280 desktop
 layout with navigation and the shell. `showcase-dashboard-full` leads the README
@@ -39,6 +40,19 @@ runtime cards and rendered map preview. Console, Studio, the modpack catalog
 and World Library also show their page context in dark mode. The World View frame
 uses a broad camera over the seeded Vanilla server's generated Overworld,
 rendered by BlueMap through the authenticated panel route.
+
+`showcase-schedule-dialog` stages a real configuration edit on the seeded vanilla
+server and opens the shared Schedule changes dialog from the unsaved changes bar.
+It shows the apply-window choices and states that nothing is written to the live
+server yet; the journey then cancels and discards the draft, so no server
+configuration is written.
+`showcase-server-archive` opens Export archive on the stopped seeded
+`review-creative` server and prepares a real ZIP. It records the actual filename,
+size, format and stopped-server consistency, plus the disclosure that the archive
+can contain credentials. It does not start a download or change either server.
+
+Both scenes are part of the default canonical capture and are linked from the
+README at the stable raw URLs above.
 
 ## Automated path
 

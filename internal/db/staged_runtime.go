@@ -163,6 +163,117 @@ func runtimeTPSCommand(loader ModLoader) string {
 	}
 }
 
+// runtimePatchWithLoaderPinSemantics makes an omitted loader pin explicit when
+// the live patch changes the loader family. A pin belongs to the loader that
+// produced it, so carrying it across a family change would silently select an
+// invalid or unintended build at publication. An explicit loader_version,
+// including an explicit empty clear, is left untouched. An unchanged loader
+// keeps the historical omitted-value behavior and preserves the stored pin.
+//
+// This is the apply-time backstop for a row recorded before staging resolved
+// the batch's effective loader; new staged rows are normalised by
+// runtimePatchWithStagedLoaderPinSemantics.
+func runtimePatchWithLoaderPinSemantics(current, patch map[string]any) (map[string]any, bool) {
+	if _, supplied := patch[RuntimeFieldLoaderVersion]; supplied {
+		return patch, false
+	}
+	rawLoader, changed := patch[RuntimeFieldModLoader]
+	if !changed {
+		return patch, false
+	}
+	loader, ok := rawLoader.(string)
+	if !ok || strings.TrimSpace(loader) == "" {
+		return patch, false
+	}
+	currentLoader, _ := current[RuntimeFieldModLoader].(string)
+	if loader == currentLoader {
+		return patch, false
+	}
+	out := make(map[string]any, len(patch)+1)
+	for key, value := range patch {
+		out[key] = value
+	}
+	out[RuntimeFieldLoaderVersion] = ""
+	return out, true
+}
+
+// runtimeEffectiveLoader returns the loader a batch will apply when the live
+// row and every staged payload are overlaid in order. An invalid or empty
+// staged value is ignored here so ValidateRuntimePatch can report it.
+func runtimeEffectiveLoader(current map[string]any, payloads []map[string]any) string {
+	loader, _ := current[RuntimeFieldModLoader].(string)
+	for _, payload := range payloads {
+		value, ok := payload[RuntimeFieldModLoader].(string)
+		if ok && strings.TrimSpace(value) != "" {
+			loader = value
+		}
+	}
+	return loader
+}
+
+// runtimePatchWithStagedLoaderPinSemantics applies the loader-pin rule to a
+// patch being merged into an open batch. The destination loader is the live row
+// overlaid with every staged payload and the incoming patch, not the live row
+// alone. An explicit pin is validated against that destination; an omitted pin
+// clears only when the incoming patch moves the batch to another family, and
+// otherwise keeps the pin the batch already carries.
+//
+// A pin supplied without a loader cannot name the family it belongs to. When
+// the batch already stages a different loader, accepting it would pair a pin
+// from the live family with the staged family (for example a Fabric build on a
+// Forge batch). Refuse that ambiguous patch and require the destination loader
+// to accompany the pin.
+func runtimePatchWithStagedLoaderPinSemantics(current map[string]any, payloads []map[string]any, patch map[string]any) (map[string]any, error) {
+	liveLoader, _ := current[RuntimeFieldModLoader].(string)
+	stagedLoader := runtimeEffectiveLoader(current, payloads)
+	destinationLoader := stagedLoader
+	namesLoader := false
+	if raw, ok := patch[RuntimeFieldModLoader]; ok {
+		if value, ok := raw.(string); ok && strings.TrimSpace(value) != "" {
+			destinationLoader = value
+			namesLoader = true
+		}
+	}
+
+	rawPin, pinned := patch[RuntimeFieldLoaderVersion]
+	if pinned {
+		pin, ok := rawPin.(string)
+		if !ok {
+			return patch, nil // ValidateRuntimePatch reports the wrong type.
+		}
+		normalized, err := ValidateLoaderVersion(ModLoader(destinationLoader), pin)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrInvalidRuntimePatch, err)
+		}
+		if normalized != "" && !namesLoader && destinationLoader != liveLoader {
+			return nil, fmt.Errorf(
+				"%w: loader version %q belongs to the live %s loader; include the destination %s loader with the pin",
+				ErrInvalidRuntimePatch, normalized, ModLoader(liveLoader), ModLoader(destinationLoader))
+		}
+		if normalized == pin {
+			return patch, nil
+		}
+		out := cloneRuntimePatch(patch)
+		out[RuntimeFieldLoaderVersion] = normalized
+		return out, nil
+	}
+
+	if destinationLoader == stagedLoader {
+		return patch, nil
+	}
+	out := cloneRuntimePatch(patch)
+	out[RuntimeFieldLoaderVersion] = ""
+	return out, nil
+}
+
+func cloneRuntimePatch(patch map[string]any) map[string]any {
+	out := make(map[string]any, len(patch)+1)
+	for key, value := range patch {
+		out[key] = value
+	}
+	return out
+}
+
 // ApplyRuntimePatchToServer mutates a Server row in memory. Persistence and
 // base comparison belong to ApplyStagedRuntimeChange.
 func ApplyRuntimePatchToServer(server *Server, patch map[string]any) error {
@@ -254,24 +365,43 @@ func RuntimePatchSummary(payload string) string {
 // row insert/merge share one transaction. Runtime patches are next-restart
 // only: timed, idle, cron and legacy cron batches are refused instead of being
 // retargeted.
+//
+// This variant discards the transaction receipt. Production callers that must
+// continue a multi-section run use
+// StageServerRuntimeUpdateExpectingRevisionReceipt.
 func (s *Store) StageServerRuntimeUpdateExpectingRevision(ctx context.Context, serverID string, patch map[string]any, window UpdateWindow, applyAt *time.Time, idleMinutes int, expectedBatchID string, expectedRevision int64) (*StagedRuntimeChange, error) {
+	staged, _, err := s.stageServerRuntimeUpdate(ctx, serverID, patch, window, applyAt, idleMinutes, expectedBatchID, expectedRevision)
+	return staged, err
+}
+
+// StageServerRuntimeUpdateExpectingRevisionReceipt is the production staging
+// entry point for callers that must continue on the exact batch this mutation
+// committed. The receipt is captured inside the staging transaction, so it
+// cannot name a replacement batch created by another surface afterwards. A
+// final runtime revert that closes the batch returns an empty receipt.
+func (s *Store) StageServerRuntimeUpdateExpectingRevisionReceipt(ctx context.Context, serverID string, patch map[string]any, window UpdateWindow, applyAt *time.Time, idleMinutes int, expectedBatchID string, expectedRevision int64) (*StagedRuntimeChange, UpdateBatchReceipt, error) {
+	return s.stageServerRuntimeUpdate(ctx, serverID, patch, window, applyAt, idleMinutes, expectedBatchID, expectedRevision)
+}
+
+func (s *Store) stageServerRuntimeUpdate(ctx context.Context, serverID string, patch map[string]any, window UpdateWindow, applyAt *time.Time, idleMinutes int, expectedBatchID string, expectedRevision int64) (*StagedRuntimeChange, UpdateBatchReceipt, error) {
 	if serverID == "" {
-		return nil, fmt.Errorf("%w: server id is required", ErrInvalidRuntimePatch)
+		return nil, UpdateBatchReceipt{}, fmt.Errorf("%w: server id is required", ErrInvalidRuntimePatch)
 	}
 	if err := ValidateRuntimePatch(patch); err != nil {
-		return nil, err
+		return nil, UpdateBatchReceipt{}, err
 	}
 	if window == "" {
 		window = UpdateWindowNextRestart
 	}
 	if window != UpdateWindowNextRestart {
-		return nil, fmt.Errorf("%w: got %q", ErrRuntimeWindowUnsupported, window)
+		return nil, UpdateBatchReceipt{}, fmt.Errorf("%w: got %q", ErrRuntimeWindowUnsupported, window)
 	}
 	if applyAt != nil || idleMinutes != 0 {
-		return nil, fmt.Errorf("%w: no apply time or idle minutes are accepted", ErrRuntimeWindowUnsupported)
+		return nil, UpdateBatchReceipt{}, fmt.Errorf("%w: no apply time or idle minutes are accepted", ErrRuntimeWindowUnsupported)
 	}
 
 	var staged *StagedRuntimeChange
+	var receipt UpdateBatchReceipt
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		batch, created, err := ensureOpenBatch(tx, serverID, UpdateWindowNextRestart)
 		if err != nil {
@@ -280,6 +410,11 @@ func (s *Store) StageServerRuntimeUpdateExpectingRevision(ctx context.Context, s
 		if err := checkReviewedBatch(batch, created, expectedBatchID, &expectedRevision); err != nil {
 			return err
 		}
+		// The reviewed batch is the identity this transaction is writing to.
+		// Keep it as the provisional receipt so an idempotent add can return
+		// without a later read; the close path below clears it when the
+		// mutation removes the last pending item.
+		receipt = UpdateBatchReceipt{BatchID: batch.ID, Revision: batch.Revision}
 		if err := requireBatchAdmission(tx, serverID); err != nil {
 			return err
 		}
@@ -302,12 +437,6 @@ func (s *Store) StageServerRuntimeUpdateExpectingRevision(ctx context.Context, s
 			return err
 		}
 		current := RuntimePatchFromServer(server)
-		if err := validateRuntimePatchFields(current, patch); err != nil {
-			return err
-		}
-		if err := runtimePatchConfigConflict(tx, batch.ID, patch); err != nil {
-			return err
-		}
 
 		rows, err := batchRuntimeRows(tx, batch.ID)
 		if err != nil {
@@ -330,6 +459,20 @@ func (s *Store) StageServerRuntimeUpdateExpectingRevision(ctx context.Context, s
 			for key := range payloads[i] {
 				latestByKey[key] = i
 			}
+		}
+
+		// Resolve the pin against the loader the batch will actually apply,
+		// then validate the completed patch (including the clear this rule may
+		// add) before any row is written.
+		patch, err = runtimePatchWithStagedLoaderPinSemantics(current, payloads, patch)
+		if err != nil {
+			return err
+		}
+		if err := validateRuntimePatchFields(current, patch); err != nil {
+			return err
+		}
+		if err := runtimePatchConfigConflict(tx, batch.ID, patch); err != nil {
+			return err
 		}
 
 		rowUpdates := map[int]map[string]any{}
@@ -510,12 +653,26 @@ func (s *Store) StageServerRuntimeUpdateExpectingRevision(ctx context.Context, s
 		// A full revert removes the last item; close the now-empty batch instead
 		// of leaving an unpublishable open batch behind. Other staged items and
 		// an applied engine marker keep it open normally.
-		return closeBatchIfNoPendingWork(tx, batch.ID)
+		if err := closeBatchIfNoPendingWork(tx, batch.ID); err != nil {
+			return err
+		}
+		open, err := openUpdateBatch(tx, serverID)
+		if err != nil {
+			return err
+		}
+		if open == nil || open.ID != batch.ID {
+			// This mutation closed the batch. Report no identity instead of the
+			// just-closed one so a final full revert stays a normal no-op.
+			receipt = UpdateBatchReceipt{}
+		} else {
+			receipt = UpdateBatchReceipt{BatchID: open.ID, Revision: open.Revision}
+		}
+		return nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, UpdateBatchReceipt{}, err
 	}
-	return staged, nil
+	return staged, receipt, nil
 }
 
 func validateRuntimePatchFields(current, patch map[string]any) error {
@@ -856,6 +1013,17 @@ func (s *Store) ApplyStagedRuntimeChange(ctx context.Context, id string) (*Stage
 			return fmt.Errorf("server not found")
 		}
 		live := RuntimePatchFromServer(&server)
+		if normalized, changed := runtimePatchWithLoaderPinSemantics(live, diff); changed {
+			// A row staged before the family-change rule may carry a loader
+			// change without its pin clear. Make the clear explicit before the
+			// base compare and persist it so rollback records the same intent.
+			diff = normalized
+			payload, err := json.Marshal(diff)
+			if err != nil {
+				return fmt.Errorf("failed to serialize staged runtime payload: %w", err)
+			}
+			staged.Payload = string(payload)
+		}
 		if err := runtimeBaseStillMatches(live, staged.BasePayload); err != nil {
 			return err
 		}

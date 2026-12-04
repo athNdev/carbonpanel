@@ -27,7 +27,9 @@ changed field can be written now, whether the save is only a subset, and the
 precise reason for every excluded field. The bar consumes it and never
 classifies fields itself. `hasPendingDraft` covers every field still different
 from the re-baselined snapshot, so a valid edit typed during the request also
-keeps a partial section out of the whole-section success count.
+keeps a partial section out of the whole-section success count. When the batch
+finishes the bar re-reads each saved section, so a newer edit that arrived while
+a later save was in flight also stays out of the fully-saved names.
 
 `planServerEdit` filters the immediate subset by whether the value can be a real
 write. A blank name, a blank description clear, a cleared port, zero memory or
@@ -50,11 +52,9 @@ The bar disables Save while any section save or the add action is busy, and it
 re-reads the live eligibility before each turn, so an edit or validation change
 after the click cannot start a stale request. A partial action is labelled
 `Save available` (or `Apply available` with an open batch), never `Apply now`.
-A disabled Save and the post-save announcement use the section's exact reason
-(validation, stop-only or next restart), not a blanket stop-or-schedule claim.
-Eligibility does not depend on the schedule adapter or the batch read, so a
-failed scheduled-batch read cannot block a valid metadata save.
+A disabled Save and the post-save announcement use the section's exact reason,
+not a blanket stop-or-schedule claim. Eligibility does not depend on the
+schedule adapter or the batch read, so a failed read cannot block metadata.
 
 Tests cover same-section partials, stopped and active plans, multi-tab actions,
-an existing batch, invalid/unencodable/no-op values, refusal, retry and edit
-mid-flight. Live publication is out of scope.
+an existing batch, invalid/no-op values, refusal, retry and edit mid-flight.

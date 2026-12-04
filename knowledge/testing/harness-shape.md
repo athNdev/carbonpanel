@@ -29,11 +29,14 @@ example `ContainerFreezer` in `internal/docker`, so a test can substitute a
 deterministic failure instead of a daemon. `internal/db` tests run against a
 temporary test store rather than the controller's database file.
 
-DOM tests share one Bun process. `mock.module` is process-global across test
-files, so a module replaced by one file stays replaced for files discovered
-later: never mock a component that another DOM test mounts. `test/dom-setup.mjs`
-owns Svelte compilation, including `.svelte.ts` runes modules, so any DOM test
-can import a component that owns a runes store regardless of discovery order.
+DOM tests run under `bun test --conditions=browser --isolate`. The command uses
+one Bun process, but `--isolate` gives every test file a fresh global and module
+registry, so a `mock.module` override cannot leak into a file discovered later.
+Discovery order differs between filesystems; without isolation a partial
+`svelte-sonner` mock in one file broke later Carbon DOM tests on Linux CI even
+though the same suite passed on Windows. `test/dom-setup.mjs` owns Svelte
+compilation, including `.svelte.ts` runes modules, so any DOM test can import a
+component that owns a runes store regardless of discovery order.
 
 CI runs the suite, the race detector, and a Windows compile pass that builds
 every package without executing the Windows binaries.

@@ -173,6 +173,10 @@ message UpdateServerRoutingRequest {
   string server_id = 1;
   string proxy_hostname = 2;
   string proxy_listener_id = 3;
+  // When true, an update that would recreate the container requires the
+  // owning node to confirm the server is stopped. Browser saves set this;
+  // legacy callers may omit it to keep the historical direct-update behavior.
+  bool require_stopped = 4;
 }
 
 // Routing update result

@@ -291,6 +291,26 @@ ServerConfig, recreate a container or mutate the proxy manager. The routing
 recreation path likewise persists only `container_id` and `status` through
 `serverruntime.Recreate`, and its completion write updates only `status`.
 
+## OSS-523 browser save safety
+
+The Routing tab now participates in the global Unsaved changes action with an
+explicit eligibility decision. `UpdateServerRoutingRequest.require_stopped` is
+set by every browser save; callers that omit it keep the historical direct-update
+semantics. The backend recomputes the effective update and applies the
+Configuration stop policy only when that update would recreate the container:
+the stored status must be exactly `stopped` and, when a container exists, the
+owning node must report it stopped. The check runs under the per-server
+lifecycle transition before the routing claim, route removal or Docker mutation,
+so a stale browser cannot turn a rename into a live restart.
+
+A valid hostname-only rename with the unchanged existing listener does not
+recreate and stays immediately eligible while the instance runs. A proxy-mode
+switch has no schedule surface: while the instance is active it remains a draft
+with a visible stop-first reason and `saveReady` is false. The section registers
+no `schedule`/`scheduleReady` closure. It also registers the shared
+`saveEligibility` reason, so a bar that skips the Routing draft names the actual
+stop/validation blocker instead of suggesting that the change can be scheduled.
+
 ## What is still unavailable
 
 | Area | Why it is not in this slice | Next action |
@@ -298,7 +318,7 @@ recreation path likewise persists only `container_id` and `status` through
 | Routing rows in the open batch | Schema, batch projection, discard and publisher are the shared batch owned by OSS-510/OSS-512 | Add a routing row kind/table analogous to the typed runtime item; use `routingpatch` for its codec and base guard |
 | Stage RPC and proto | The batch proto and service registration are shared | Add `ServerRoutingPatch`/`StageServerRouting` with the reviewed id/revision fence and `proxy/update` |
 | Domain filtering of batch reads | `batchItems` currently projects config/content without caller-domain filtering | Filter routing items by `proxy/read` and keep aggregate counts scoped |
-| Active-instance lifecycle routing rule | The stage RPC/UI do not exist yet | Refuse immediate routing while active; route the editor to Schedule/Add |
+| Active-instance lifecycle routing rule | The direct browser path now refuses a recreating save unless the node confirms a stop; the shared stage RPC/UI still do not exist | Hostname-only renames stay immediate; a mode switch remains a draft while active. Add the shared Schedule/Add surface when the batch RPC lands |
 | Staged route apply/rollback | The direct path now has a bounded restore, but the shared publisher's staged submit/compensation/uncertain-outcome path does not exist | Use `ClaimServerRouting` plus the `PlanFor` recreation decision and previous-payload restore in that publisher |
 | Listener/`ProxyPort` consistency | Pre-existing direct-path gap | Update the port alongside the listener or prove a container recreate is unnecessary |
 | Browser and live acceptance | No shared stage UI; the 8107 instance must stay on its current cut | Exercise after the shared batch and UI land, at the exact candidate SHA |

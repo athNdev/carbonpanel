@@ -333,10 +333,17 @@ python3 -m http.server 18766 --bind 127.0.0.1 --directory .website-build/landing
 
 Documentation links require the combined website preview. Generated bundles
 and the UI revision/fixture manifest stay under `.website-build/`; commit the
-sources, not those outputs. Keep component changes in the website CI path
-filters. The marketing site self-hosts IBM Plex; the fragments retain the
-panel's current Inter and JetBrains Mono font roles. Font licences are included
-alongside the vendored files. See [artwork provenance](homepage-artwork.md).
+sources, not those outputs. The homepage build appends cache keys derived from
+the built stylesheet and script bytes, so identical inputs keep identical URLs
+and a change invalidates only the asset that changed. The key helper requires
+exactly one clean reference per asset and rejects any manual query (`?v=`,
+`?version=`, or otherwise) on the same path, even when a clean reference also
+exists, and it rejects duplicated manual references. Do not hand-maintain
+`?v=` queries for those files in `landing/index.html`. Keep component changes
+in the website CI path filters. The marketing site self-hosts IBM Plex; the
+fragments retain the panel's current Inter and JetBrains Mono font roles. Font
+licences are included alongside the vendored files. See
+[artwork provenance](homepage-artwork.md).
 
 The browser-console expression in
 `scripts/manual-review/homepage-demo-check.js` exercises the built, hydrated

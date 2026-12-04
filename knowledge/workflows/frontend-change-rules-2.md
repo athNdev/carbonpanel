@@ -55,5 +55,6 @@ sources:
   mods tab does this so a full preview reason stays visible at 390 px.
 - Give each `CarbonTabs` item a reciprocal panel ID. Use
   `CarbonInactiveTabPanels` for empty, hidden targets so lazy content mounts
-  only when selected. Make the active panel the next keyboard Tab stop.
-  Packaged Chromium covers server detail and Modpacks.
+  only when selected; make the active panel the next Tab stop. Only the
+  selected tab is a page tab stop, and arrow/Home/End stays on the tabs so the
+  homepage build has no warning. Packaged Chromium covers server detail and Modpacks.

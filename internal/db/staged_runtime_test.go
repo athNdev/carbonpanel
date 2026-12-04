@@ -139,6 +139,172 @@ func TestStageServerRuntimeUpdateMergesAndApplies(t *testing.T) {
 	assert.Equal(t, "1.21.1", *revertedCfg.Version)
 }
 
+func TestStageServerRuntimeUpdateClearsPinWhenLoaderFamilyChanges(t *testing.T) {
+	ctx := context.Background()
+	store, server := newRuntimeTestStore(t, "runtime-loader-pin")
+
+	row, err := store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, map[string]any{
+		RuntimeFieldModLoader: string(ModLoaderForge),
+	}, UpdateWindowNextRestart, nil, 0, "", 0)
+	require.NoError(t, err)
+
+	rows, err := store.ListBatchRuntime(ctx, row.BatchID)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.JSONEq(t, `{"mod_loader":"forge","loader_version":""}`, rows[0].Payload,
+		"the stored patch makes the family clear explicit")
+	assert.JSONEq(t, `{"mod_loader":"fabric","loader_version":"0.16.10"}`, rows[0].BasePayload,
+		"the base stays the reviewed live values for rollback")
+
+	_, applied, err := store.ApplyStagedRuntimeChange(ctx, rows[0].ID)
+	require.NoError(t, err)
+	assert.Equal(t, ModLoaderForge, applied.ModLoader)
+	assert.Empty(t, applied.LoaderVersion)
+
+	live, err := store.GetServer(ctx, server.ID)
+	require.NoError(t, err)
+	assert.Equal(t, ModLoaderForge, live.ModLoader)
+	assert.Empty(t, live.LoaderVersion)
+}
+
+func TestApplyStagedRuntimeChangeClearsHistoricalPinWithoutField(t *testing.T) {
+	ctx := context.Background()
+	store, server := newRuntimeTestStore(t, "runtime-loader-pin-historical")
+
+	row, err := store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, map[string]any{
+		RuntimeFieldModLoader:     string(ModLoaderForge),
+		RuntimeFieldLoaderVersion: "",
+	}, UpdateWindowNextRestart, nil, 0, "", 0)
+	require.NoError(t, err)
+	// Simulate a row recorded by the older staging code: the loader changes but
+	// the payload never names loader_version. Applying it must not carry the
+	// historical Fabric pin into Forge.
+	require.NoError(t, store.DB().Model(&StagedRuntimeChange{}).
+		Where("id = ?", row.ID).Update("payload", `{"mod_loader":"forge"}`).Error)
+
+	_, applied, err := store.ApplyStagedRuntimeChange(ctx, row.ID)
+	require.NoError(t, err)
+	assert.Equal(t, ModLoaderForge, applied.ModLoader)
+	assert.Empty(t, applied.LoaderVersion)
+
+	appliedRow, err := store.GetStagedRuntimeChange(ctx, row.ID)
+	require.NoError(t, err)
+	var payload map[string]any
+	require.NoError(t, json.Unmarshal([]byte(appliedRow.Payload), &payload))
+	assert.Equal(t, "", payload[RuntimeFieldLoaderVersion], "the applied row records the explicit clear")
+
+	_, err = store.RevertStagedRuntimeApplyToStaged(ctx, row.ID)
+	require.NoError(t, err, "rollback still knows the pre-apply pin it must restore")
+	restored, err := store.GetServer(ctx, server.ID)
+	require.NoError(t, err)
+	assert.Equal(t, ModLoaderFabric, restored.ModLoader)
+	assert.Equal(t, "0.16.10", restored.LoaderVersion)
+}
+
+func TestStageServerRuntimeUpdateResolvesPinAgainstStagedLoader(t *testing.T) {
+	ctx := context.Background()
+	store, server := newRuntimeTestStore(t, "runtime-loader-pin-staged-overlap")
+
+	first, err := store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, map[string]any{
+		RuntimeFieldModLoader:     string(ModLoaderForge),
+		RuntimeFieldLoaderVersion: "54.0.1",
+	}, UpdateWindowNextRestart, nil, 0, "", 0)
+	require.NoError(t, err)
+
+	batch, err := store.OpenUpdateBatch(ctx, server.ID)
+	require.NoError(t, err)
+	require.NotNil(t, batch)
+	_, err = store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, map[string]any{
+		RuntimeFieldModLoader: string(ModLoaderFabric),
+	}, UpdateWindowNextRestart, nil, 0, batch.ID, batch.Revision)
+	require.NoError(t, err, "an omitted pin on a second family change clears the Forge build")
+
+	rows, err := store.ListBatchRuntime(ctx, first.BatchID)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.JSONEq(t, `{"loader_version":""}`, rows[0].Payload,
+		"the staged pair must not keep the previous family's pinned build; the loader returns to the live value and only the clear remains")
+
+	_, applied, err := store.ApplyStagedRuntimeChange(ctx, rows[0].ID)
+	require.NoError(t, err)
+	assert.Equal(t, ModLoaderFabric, applied.ModLoader)
+	assert.Empty(t, applied.LoaderVersion)
+}
+
+func TestStageServerRuntimeUpdateRejectsPinOnlyAcrossStagedFamily(t *testing.T) {
+	ctx := context.Background()
+	store, server := newRuntimeTestStore(t, "runtime-loader-pin-staged-foreign")
+
+	first, err := store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, map[string]any{
+		RuntimeFieldModLoader: string(ModLoaderForge),
+	}, UpdateWindowNextRestart, nil, 0, "", 0)
+	require.NoError(t, err)
+
+	batch, err := store.OpenUpdateBatch(ctx, server.ID)
+	require.NoError(t, err)
+	require.NotNil(t, batch)
+	_, err = store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, map[string]any{
+		RuntimeFieldLoaderVersion: "0.16.9",
+	}, UpdateWindowNextRestart, nil, 0, batch.ID, batch.Revision)
+	require.ErrorIs(t, err, ErrInvalidRuntimePatch,
+		"a pin supplied without a loader must not be paired with the staged Forge family")
+
+	rows, err := store.ListBatchRuntime(ctx, first.BatchID)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.JSONEq(t, `{"mod_loader":"forge","loader_version":""}`, rows[0].Payload,
+		"the refused patch leaves the reviewed batch untouched")
+}
+
+func TestStageServerRuntimeUpdateRejectsPinForStagedPinFreeLoader(t *testing.T) {
+	ctx := context.Background()
+	store, server := newRuntimeTestStore(t, "runtime-loader-pin-staged-pin-free")
+
+	first, err := store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, map[string]any{
+		RuntimeFieldModLoader: string(ModLoaderPaper),
+	}, UpdateWindowNextRestart, nil, 0, "", 0)
+	require.NoError(t, err)
+
+	batch, err := store.OpenUpdateBatch(ctx, server.ID)
+	require.NoError(t, err)
+	require.NotNil(t, batch)
+	_, err = store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, map[string]any{
+		RuntimeFieldLoaderVersion: "0.16.10",
+	}, UpdateWindowNextRestart, nil, 0, batch.ID, batch.Revision)
+	require.ErrorIs(t, err, ErrInvalidRuntimePatch,
+		"the pin is validated against the staged Paper loader, not the live Fabric loader")
+
+	rows, err := store.ListBatchRuntime(ctx, first.BatchID)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.JSONEq(t, `{"mod_loader":"paper","loader_version":""}`, rows[0].Payload)
+}
+
+func TestStageServerRuntimeUpdateReplacesPinWhenStagedLoaderIsNamed(t *testing.T) {
+	ctx := context.Background()
+	store, server := newRuntimeTestStore(t, "runtime-loader-pin-staged-replace")
+
+	first, err := store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, map[string]any{
+		RuntimeFieldModLoader:     string(ModLoaderForge),
+		RuntimeFieldLoaderVersion: "54.0.1",
+	}, UpdateWindowNextRestart, nil, 0, "", 0)
+	require.NoError(t, err)
+
+	batch, err := store.OpenUpdateBatch(ctx, server.ID)
+	require.NoError(t, err)
+	require.NotNil(t, batch)
+	_, err = store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, map[string]any{
+		RuntimeFieldModLoader:     string(ModLoaderForge),
+		RuntimeFieldLoaderVersion: "52.0.1",
+	}, UpdateWindowNextRestart, nil, 0, batch.ID, batch.Revision)
+	require.NoError(t, err, "naming the staged loader makes the replacement unambiguous")
+
+	rows, err := store.ListBatchRuntime(ctx, first.BatchID)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.JSONEq(t, `{"mod_loader":"forge","loader_version":"52.0.1"}`, rows[0].Payload)
+}
+
 func TestStageServerRuntimeUpdateMemoryRoundTripsAndReverts(t *testing.T) {
 	ctx := context.Background()
 	store := newTestStore(t)
@@ -479,6 +645,71 @@ func TestStageServerRuntimeUpdateRefusesIncompatibleBatchAndStaleFence(t *testin
 	rows, err := store.ListBatchRuntime(ctx, batch.ID)
 	require.NoError(t, err)
 	require.Empty(t, rows)
+}
+
+// TestStageServerRuntimeUpdateReceiptNamesCommittedBatchAfterReplacement proves
+// the receipt returned to a multi-section caller names the batch its own
+// transaction committed, not the server's later open batch. A discard plus a
+// fresh stage is exactly the replacement a post-commit open-batch read would
+// confuse for the caller's batch.
+func TestStageServerRuntimeUpdateReceiptNamesCommittedBatchAfterReplacement(t *testing.T) {
+	ctx := context.Background()
+	store, server := newRuntimeTestStore(t, "runtime-stage-receipt")
+
+	first, receipt, err := store.StageServerRuntimeUpdateExpectingRevisionReceipt(ctx, server.ID, map[string]any{
+		RuntimeFieldName: "Scheduled Name",
+	}, UpdateWindowNextRestart, nil, 0, "", 0)
+	require.NoError(t, err)
+	require.NotEmpty(t, receipt.BatchID)
+	assert.Equal(t, first.BatchID, receipt.BatchID)
+	open, err := store.OpenUpdateBatch(ctx, server.ID)
+	require.NoError(t, err)
+	require.NotNil(t, open)
+	assert.Equal(t, open.ID, receipt.BatchID)
+	assert.Equal(t, open.Revision, receipt.Revision)
+
+	require.NoError(t, store.DiscardOpenUpdateBatchExpecting(ctx, server.ID, receipt.BatchID, receipt.Revision))
+	replacement, replacementReceipt, err := store.StageServerRuntimeUpdateExpectingRevisionReceipt(ctx, server.ID, map[string]any{
+		RuntimeFieldName: "Later Name",
+	}, UpdateWindowNextRestart, nil, 0, "", 0)
+	require.NoError(t, err)
+	require.NotEmpty(t, replacementReceipt.BatchID)
+	assert.NotEqual(t, receipt.BatchID, replacementReceipt.BatchID, "a replacement batch must not inherit the captured identity")
+	assert.Equal(t, replacement.BatchID, replacementReceipt.BatchID)
+
+	closed, err := store.GetUpdateBatch(ctx, receipt.BatchID)
+	require.NoError(t, err)
+	assert.Equal(t, UpdateBatchDiscarded, closed.Status, "the captured identity still names the committed batch")
+	open, err = store.OpenUpdateBatch(ctx, server.ID)
+	require.NoError(t, err)
+	require.NotNil(t, open)
+	assert.Equal(t, replacementReceipt.BatchID, open.ID)
+	assert.Equal(t, replacementReceipt.Revision, open.Revision)
+}
+
+// TestStageServerRuntimeUpdateReceiptClearsWhenFullRevertClosesBatch keeps the
+// durable no-op/empty final revert distinct from a live batch identity.
+func TestStageServerRuntimeUpdateReceiptClearsWhenFullRevertClosesBatch(t *testing.T) {
+	ctx := context.Background()
+	store, server := newRuntimeTestStore(t, "runtime-stage-receipt-revert")
+
+	first, firstReceipt, err := store.StageServerRuntimeUpdateExpectingRevisionReceipt(ctx, server.ID, map[string]any{
+		RuntimeFieldName: "Scheduled Name",
+	}, UpdateWindowNextRestart, nil, 0, "", 0)
+	require.NoError(t, err)
+	require.NotEmpty(t, firstReceipt.BatchID)
+
+	reverted, receipt, err := store.StageServerRuntimeUpdateExpectingRevisionReceipt(ctx, server.ID, map[string]any{
+		RuntimeFieldName: "Runtime Test",
+	}, UpdateWindowNextRestart, nil, 0, firstReceipt.BatchID, firstReceipt.Revision)
+	require.NoError(t, err)
+	require.Nil(t, reverted, "the last runtime item is removed")
+	require.Empty(t, receipt.BatchID, "a closed batch has no identity to continue on")
+	require.Zero(t, receipt.Revision)
+	open, err := store.OpenUpdateBatch(ctx, server.ID)
+	require.NoError(t, err)
+	require.Nil(t, open)
+	assert.Equal(t, first.BatchID, firstReceipt.BatchID)
 }
 
 func TestRuntimeAndConfigMirrorFieldsCannotMixInOneBatch(t *testing.T) {
