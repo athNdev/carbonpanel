@@ -49,6 +49,9 @@ run_vite_build() {
 	fi
 }
 
+# A previous artifact must not leak stale hashed assets into the next one.
+rm -rf demo-build
+
 max_attempts=3
 for attempt in $(seq 1 "$max_attempts"); do
 	set +e
