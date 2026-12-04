@@ -227,13 +227,34 @@ func FromServer(server *db.Server) map[string]any {
 
 // BaseStillMatches reports whether the live routing fields still hold the values
 // captured when the patch was staged. A field that moved is never overwritten.
+// A blank, empty, non-string or unknown-key base is corrupt: it cannot prove
+// what the item was staged against, so it is refused rather than treated as a
+// wildcard.
 func BaseStillMatches(server *db.Server, basePayload string) error {
 	if strings.TrimSpace(basePayload) == "" {
-		return nil
+		return errors.New("staged routing base payload is required")
 	}
 	var expected map[string]any
 	if err := json.Unmarshal([]byte(basePayload), &expected); err != nil {
 		return fmt.Errorf("staged routing base payload is corrupt: %w", err)
+	}
+	if len(expected) == 0 {
+		return errors.New("staged routing base payload is empty")
+	}
+	for key, want := range expected {
+		if _, ok := want.(string); !ok {
+			return fmt.Errorf("staged routing base field %q is not a string", key)
+		}
+		switch key {
+		case FieldHostname, FieldListenerID:
+		default:
+			return fmt.Errorf("staged routing base has unknown field %q", key)
+		}
+	}
+	for _, key := range Fields {
+		if _, ok := expected[key]; !ok {
+			return fmt.Errorf("staged routing base is missing %q", key)
+		}
 	}
 	live := FromServer(server)
 	for key, want := range expected {
@@ -249,6 +270,9 @@ func BaseStillMatches(server *db.Server, basePayload string) error {
 }
 
 // ApplyStored applies a validated stored payload to a Server row in memory.
+// It is caller-checked: it does not compare a staged base, so a publisher must
+// call BaseStillMatches against the recorded base before applying the payload.
+// Use FromMap/ApplyTo directly when no stored base exists.
 func ApplyStored(server *db.Server, payload string) error {
 	patch, err := FromMap(payload)
 	if err != nil {

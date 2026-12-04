@@ -176,6 +176,24 @@ func TestFromMapRefusesUnknownAndNonStringValues(t *testing.T) {
 	}
 }
 
+func TestBaseStillMatchesRefusesMissingOrCorruptBase(t *testing.T) {
+	server := &db.Server{ProxyHostname: "play.example.com", ProxyListenerID: "primary"}
+	for _, base := range []string{
+		"",
+		"   ",
+		"null",
+		"{}",
+		`{"proxy_hostname":"play.example.com"}`,
+		`{"proxy_hostname":5,"proxy_listener_id":"primary"}`,
+		`{"proxy_hostname":"play.example.com","proxy_listener_id":"primary","proxy_port":25565}`,
+		"not-json",
+	} {
+		if err := BaseStillMatches(server, base); err == nil {
+			t.Fatalf("BaseStillMatches(%q) accepted an unusable base", base)
+		}
+	}
+}
+
 func TestApplyStored(t *testing.T) {
 	server := &db.Server{ProxyHostname: "old.example.com", ProxyListenerID: "primary"}
 	if err := ApplyStored(server, `{"proxy_hostname":"new.example.com","proxy_listener_id":"secondary"}`); err != nil {
@@ -183,6 +201,25 @@ func TestApplyStored(t *testing.T) {
 	}
 	if server.ProxyHostname != "new.example.com" || server.ProxyListenerID != "secondary" {
 		t.Fatalf("applied routing = %q/%q", server.ProxyHostname, server.ProxyListenerID)
+	}
+
+	// ApplyStored is caller-checked: it applies the stored payload even when a
+	// base compare would report movement. A publisher must call
+	// BaseStillMatches first.
+	moved := &db.Server{ProxyHostname: "moved.example.com", ProxyListenerID: "primary"}
+	baseBytes, err := json.Marshal(FromServer(moved))
+	if err != nil {
+		t.Fatal(err)
+	}
+	moved.ProxyHostname = "elsewhere.example.com"
+	if err := BaseStillMatches(moved, string(baseBytes)); !errors.Is(err, ErrBaseMoved) {
+		t.Fatalf("base guard error = %v, want ErrBaseMoved", err)
+	}
+	if err := ApplyStored(moved, `{"proxy_hostname":"stored.example.com"}`); err != nil {
+		t.Fatal(err)
+	}
+	if moved.ProxyHostname != "stored.example.com" {
+		t.Fatalf("caller-checked apply did not apply: %q", moved.ProxyHostname)
 	}
 }
 
