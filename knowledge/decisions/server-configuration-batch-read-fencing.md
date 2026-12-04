@@ -35,8 +35,11 @@ always carry the revision the operator reviewed, including zero for a legacy
 batch. Adds carry that revision and join only the reviewed window; a stale
 revision or a differently windowed add is refused and refreshed instead of
 retargeting a concurrent stage. The dashboard card's Review dialog returns focus
-to its trigger; if the last removal hides the card, the visible telemetry
-heading takes focus instead. The floating bar keeps its persistent anchor.
+to its trigger; if that trigger is disconnected or unfocusable (the last removal
+hides the card, or a read error swaps in the error branch), the visible telemetry
+heading takes focus instead. A removal in flight blocks Escape, the backdrop and
+the close button. The floating bar keeps its persistent anchor, and a refused
+append returns focus to its still-mounted Add action.
 
 # Consequences
 

@@ -57,4 +57,4 @@ deep-sleeping server. A legacy cron row stays alone; it refuses shared content, 
 
 The server view reads that open batch through one shared store. A compact Scheduled update card in the top dashboard split names the window and count beside
 resource telemetry, which keeps full width when no batch exists. Its Review schedule dialog adds no values and only removes rows or the whole batch; it also
-edits the window except for legacy cron, waits for a settled read, and restores focus to the Review trigger or the telemetry heading when the card disappears.
+edits the window except for legacy cron, waits for a settled read, and restores focus to the Review trigger or, when that trigger is gone or unfocusable, the telemetry heading.

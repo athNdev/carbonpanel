@@ -33,24 +33,24 @@ Edit mode adds an optional review section. It lists labelled staged rows and
 offers per-row removal plus whole-batch deletion. Removal is the only content
 edit: the dialog never edits values or adds rows. Each destructive action uses
 an inline confirmation inside the one open modal, so a second `CarbonModal`
-cannot stack a second focus trap. Removing the last item closes the batch and
-hides the card, but the open dialog stays to state the empty result; closing it
-puts focus on the visible telemetry heading. A batch that is still open returns
-focus to the Review trigger.
+cannot stack a second focus trap. Opening the confirmation focuses its danger
+action; cancelling returns focus to the row or batch control that opened it.
+Closing is blocked while a removal is in flight, so Escape, the backdrop and the
+close button cannot drop the operator out mid-request. Removing the last item
+closes the batch and hides the card, but the open dialog stays to state the empty
+result. A batch that is still open returns focus to the Review trigger; when
+that trigger is gone or unfocusable (last item, read-error branch), closing
+lands focus on the visible telemetry heading.
 
 Window edits reuse the batch id and revision fence. A stale removal is refused,
 refreshed to the replacement (or empty state), and reported inline; an open editor
 re-seeds rows and window. A legacy cron batch can only be reviewed and removed.
 # Alternatives rejected
 
-- Keeping the previous full Overview list and actions duplicated the same batch
-  in two places and made the dashboard read as a second queue.
-- Putting the card above telemetry at full width wasted the row when no batch
-  existed; a conditional two-column split keeps telemetry usable either way.
-- A second modal for row or batch removal stacked focus traps over the review
-  dialog.
-- Allowing adds or value edits here would silently retarget staged work the
-  operator did not review.
+- Keeping the old Overview list duplicated the batch and read as a second queue;
+  a full-width card wasted the row when no batch existed.
+- A second modal stacked focus traps, and adds or value edits here would
+  silently retarget staged work the operator did not review.
 
 # Consequence
 
