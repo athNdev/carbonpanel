@@ -24,6 +24,7 @@
 - [Docker Hub description ownership](dockerhub-description-ownership.md) — A dedicated main and scheduled workflow derives a byte-bounded Docker-focused body from README and the published version contract; image publication never writes it.
 - [Durable server archive import ownership and recovery](server-archive-import-recovery.md) — An archive submission records its chosen destination before placing data, and a retry removes only a directory whose durable marker proves this request created it.
 - [Explicit phase-result gate for every publication write](publication-phase-gate.md) — Every release side-effect phase checks direct results and verification outputs, and a terminal job fails an explicit publish when a required phase was skipped.
+- [Floating bar toast clearance](floating-bar-toast-clearance.md) — The toast viewport lifts above the floating save/undo bar at every width while the bar is mounted.
 - [Frontend accessibility coverage](frontend-a11y-coverage.md) — Component and real application-route accessibility are tested in a real DOM and a real Chromium journey, not by matching source text.
 - [Frontend server inventory ownership](server-inventory.md) — Server reads, lifecycle requests and status presentation share generation guards and account-scoped state.
 - [Geyser safe bind default](geyser-safe-bind.md) — A standalone Geyser entrypoint defaults to a loopback Bedrock bind; an explicit BEDROCK_ADDRESS is the opt-in to wider exposure.

@@ -125,25 +125,20 @@
 		:global(.carbon-toaster[data-sonner-toaster] [data-sonner-toast]) {
 			width: 100%;
 		}
-
-		/* The floating save/undo bar owns the bottom band while a section is
-		   dirty. Lift the toast viewport above it so Save/Undo stay hit-testable;
-		   the bar publishes its clearance from the viewport bottom. */
-		:global(html[data-carbon-floating-bar-visible] .carbon-toaster[data-sonner-toaster]) {
-			--mobile-offset-bottom: calc(
-				var(--carbon-floating-bar-clearance, 8rem) + var(--carbon-space-3)
-			) !important;
-		}
 	}
 
-	/* The bar keeps its full-width mobile layout until Tailwind's sm breakpoint
-	   (640px), while Sonner leaves its mobile mode at 600px. Lift the desktop
-	   offset in the 601-639px band as well so the two breakpoints agree. */
-	@media (min-width: 601px) and (max-width: 639px) {
-		:global(html[data-carbon-floating-bar-visible] .carbon-toaster[data-sonner-toaster]) {
-			--offset-bottom: calc(
-				var(--carbon-floating-bar-clearance, 8rem) + var(--carbon-space-3)
-			) !important;
-		}
+	/* The floating save/undo bar owns the bottom band while a section is dirty,
+	   at every width. Lift the toast viewport above it so Save/Undo and the
+	   wider desktop bar stay hit-testable; the bar publishes its clearance from
+	   the viewport bottom. Sonner uses the mobile variable below 600px and the
+	   desktop variable above it, so both must be overridden. Without the bar
+	   these rules do not match and Sonner keeps its configured offsets. */
+	:global(html[data-carbon-floating-bar-visible] .carbon-toaster[data-sonner-toaster]) {
+		--offset-bottom: calc(
+			var(--carbon-floating-bar-clearance, 8rem) + var(--carbon-space-3)
+		) !important;
+		--mobile-offset-bottom: calc(
+			var(--carbon-floating-bar-clearance, 8rem) + var(--carbon-space-3)
+		) !important;
 	}
 </style>
