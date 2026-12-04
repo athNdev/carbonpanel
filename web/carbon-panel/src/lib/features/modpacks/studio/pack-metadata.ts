@@ -99,7 +99,7 @@ export function allPackContentMods(pack: StudioPack): StudioPackMod[] {
 /**
  * PUT the whole project record. The body is the untouched pack object, so
  * metadata and content (mods/packs) stay in one request exactly as before.
- * Throws `HTTP <status>` on failure.
+ * Throws the response message on failure.
  */
 export async function saveStudioPack(
 	packId: string,
@@ -111,7 +111,7 @@ export async function saveStudioPack(
 		headers: { 'Content-Type': 'application/json' },
 		body: JSON.stringify(pack)
 	});
-	if (!res.ok) throw new Error(`HTTP ${res.status}`);
+	if (!res.ok) throw new Error(await apiErrorMessage(res, `HTTP ${res.status}`));
 }
 
 /** Counts derived from the loaded pack for the export-tab manifest breakdown. */

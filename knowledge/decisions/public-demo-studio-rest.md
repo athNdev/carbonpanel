@@ -24,8 +24,12 @@ instead of rendering an `HTTP <status>` string.
 No provider is contacted. The generated ModpackService reports deterministic
 disabled indexer availability and refuses `SyncModpacks` with a typed
 `FailedPrecondition`, so the page load stays quiet and sync cannot claim a
-provider change. Export and deploy are explicit demo refusals; pack mutations
-never return success without a read-back.
+provider change. Export and deploy are explicit demo refusals, as are the
+interactive mod and datapack actions (add/batch/update/delete, content
+install/edit/remove, datapack upload and folder changes); each returns one
+sentence and touches no model. Pack mutations never return success without a
+read-back: deleting a missing override is a 404, and an applied migration
+reports the stored post-update record.
 
 # Alternatives
 

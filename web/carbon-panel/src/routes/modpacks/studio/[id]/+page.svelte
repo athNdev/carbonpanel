@@ -45,6 +45,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	import { toast } from 'svelte-sonner';
 	import { CarbonErrorState } from '$lib/components/carbon';
 	import { apiFetch } from '$lib/api/fetch';
+	import { apiErrorMessage } from '$lib/api/response-error';
 	import { installRequiredDependencies } from '$lib/features/modpacks/studio/dependencies';
 	import {
 		migrationErrorMessage,
@@ -175,9 +176,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 				headers: { 'Content-Type': 'application/json' },
 				body: JSON.stringify({ upload_session_id: sessionId, file_name: file.name })
 			});
-			if (!res.ok) {
-				throw new Error((await res.text()) || `HTTP ${res.status}`);
-			}
+			if (!res.ok) throw new Error(await apiErrorMessage(res, `HTTP ${res.status}`));
 			toast.success(`Uploaded datapack ${file.name}`);
 			await loadFiles();
 		} catch (e) {

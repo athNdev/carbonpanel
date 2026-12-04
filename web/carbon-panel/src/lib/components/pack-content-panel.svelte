@@ -34,6 +34,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		CarbonTile
 	} from '$lib/components/carbon';
 	import { apiFetch } from '$lib/api/fetch';
+	import { apiErrorMessage } from '$lib/api/response-error';
 	import { uploadFile } from '$lib/utils/chunked-upload';
 	import { formatBytes } from '$lib/utils';
 
@@ -227,9 +228,8 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		return 'gray';
 	}
 
-	async function errorText(res: Response): Promise<string> {
-		const text = (await res.text()).trim();
-		return text || `HTTP ${res.status}`;
+	function errorText(res: Response): Promise<string> {
+		return apiErrorMessage(res, `HTTP ${res.status}`);
 	}
 
 	function openAdd(tab: 'modrinth' | 'url' | 'upload' = 'modrinth') {
