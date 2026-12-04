@@ -386,6 +386,64 @@ func TestUpdateServerConfigImmediateSavesWhenConfirmedStopped(t *testing.T) {
 	require.NoError(t, err)
 }
 
+// TestUpdateServerConfigImmediateConfirmedStopRestoresMissingDefaults proves a
+// confirmed-stopped server without a persisted config row still takes the
+// immediate save: the store maps not-found to ErrServerConfigNotFound, so the
+// read helper must build (and the save must persist) the defaults instead of
+// returning Internal.
+func TestUpdateServerConfigImmediateConfirmedStopRestoresMissingDefaults(t *testing.T) {
+	ctx := context.Background()
+	svc, store := setupConfigTestService(t)
+	const serverID = "config-stopped-missing-row"
+	createConfigServer(t, store, &storage.Server{
+		ID: serverID, Name: serverID, NodeID: "local", Port: 28106, Memory: 1024,
+		Status: storage.StatusStopped,
+	})
+	require.NoError(t, store.DB().Where("server_id = ?", serverID).Delete(&storage.ServerConfig{}).Error)
+	_, err := store.GetServerConfig(ctx, serverID)
+	require.ErrorIs(t, err, storage.ErrServerConfigNotFound)
+
+	res, err := svc.UpdateServerConfig(ctx, connect.NewRequest(&v1.UpdateServerConfigRequest{
+		ServerId: serverID,
+		Updates:  map[string]string{"motd": "from-defaults"},
+	}))
+	require.NoError(t, err)
+	assert.False(t, res.Msg.GetStaged())
+
+	created, err := store.GetServerConfig(ctx, serverID)
+	require.NoError(t, err)
+	require.NotNil(t, created.MOTD)
+	assert.Equal(t, "from-defaults", *created.MOTD)
+	require.NotNil(t, created.EULA, "the default row is created, not refused as Internal")
+	assert.Equal(t, "TRUE", *created.EULA)
+	require.NotNil(t, created.RCONPassword)
+	assert.NotEmpty(t, *created.RCONPassword)
+}
+
+// TestUpdateServerConfigImmediateConfigReadFailureIsInternal keeps a genuinely
+// failed config read distinct from a missing row: it must not be treated as
+// not-found and must surface as Internal.
+func TestUpdateServerConfigImmediateConfigReadFailureIsInternal(t *testing.T) {
+	ctx := context.Background()
+	svc, store := setupConfigTestService(t)
+	const serverID = "config-stopped-read-failure"
+	createConfigServer(t, store, &storage.Server{
+		ID: serverID, Name: serverID, NodeID: "local", Port: 28107, Memory: 1024,
+		Status: storage.StatusStopped,
+	})
+	require.NoError(t, store.DB().Exec("ALTER TABLE server_configs RENAME TO server_configs_unavailable").Error)
+
+	_, err := svc.UpdateServerConfig(ctx, connect.NewRequest(&v1.UpdateServerConfigRequest{
+		ServerId: serverID,
+		Updates:  map[string]string{"motd": "unreadable"},
+	}))
+	require.Error(t, err)
+	var connectErr *connect.Error
+	require.ErrorAs(t, err, &connectErr)
+	assert.Equal(t, connect.CodeInternal, connectErr.Code())
+	assert.Contains(t, connectErr.Message(), "failed to get server configuration")
+}
+
 // TestConfirmStoppedForImmediateConfigObservesOwningNode exercises the helper
 // directly so the confirmed-stop success does not need a full container
 // recreation fixture.

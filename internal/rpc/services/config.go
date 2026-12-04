@@ -27,7 +27,6 @@ import (
 	"github.com/athNdev/carbon-panel/pkg/logger"
 	v1 "github.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1"
 	"github.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1/carbonpanelv1connect"
-	"gorm.io/gorm"
 )
 
 var _ carbonpanelv1connect.ConfigServiceHandler = (*ConfigService)(nil)
@@ -210,7 +209,7 @@ func (s *ConfigService) liveServerConfig(ctx context.Context, serverID string) (
 	if err == nil {
 		return config, nil
 	}
-	if err == gorm.ErrRecordNotFound {
+	if errors.Is(err, storage.ErrServerConfigNotFound) {
 		return s.store.CreateDefaultServerConfig(serverID), nil
 	}
 	s.log.Error("Failed to get server config: %v", err)
