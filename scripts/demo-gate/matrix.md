@@ -7,7 +7,7 @@ Design baseline: `40bc3a0e09675299195bda5a9083c84289c3cfac`
 
 - Routes: 21
 - Services: 28
-- Generated methods: 256 (105 modeled, 151 unavailable, 0 pending)
+- Generated methods: 256 (112 modeled, 144 unavailable, 0 pending)
 
 ## Stages
 
@@ -249,10 +249,10 @@ Design baseline: `40bc3a0e09675299195bda5a9083c84289c3cfac`
 | `RoleService.AssignRole` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (role administration is not modeled) |
 | `RoleService.CreateRole` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (role administration is not modeled) |
 | `RoleService.DeleteRole` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (role administration is not modeled) |
-| `RoleService.GetPermissionMatrix` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (role administration is not modeled) |
-| `RoleService.GetRole` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (role administration is not modeled) |
-| `RoleService.GetUserRoles` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (role administration is not modeled) |
-| `RoleService.ListRoles` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (role administration is not modeled) |
+| `RoleService.GetPermissionMatrix` | unary | modeled | web/carbon-panel/src/lib/public-demo/settings/identity.ts#createDemoIdentityHandlers.getPermissionMatrix |
+| `RoleService.GetRole` | unary | modeled | web/carbon-panel/src/lib/public-demo/settings/identity.ts#createDemoIdentityHandlers.getRole |
+| `RoleService.GetUserRoles` | unary | modeled | web/carbon-panel/src/lib/public-demo/settings/identity.ts#createDemoIdentityHandlers.getUserRoles |
+| `RoleService.ListRoles` | unary | modeled | web/carbon-panel/src/lib/public-demo/settings/identity.ts#createDemoIdentityHandlers.listRoles |
 | `RoleService.UnassignRole` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (role administration is not modeled) |
 | `RoleService.UpdatePermissions` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (role administration is not modeled) |
 | `RoleService.UpdateRole` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (role administration is not modeled) |
@@ -287,7 +287,7 @@ Design baseline: `40bc3a0e09675299195bda5a9083c84289c3cfac`
 | `SubuserService.SetSubuser` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (subuser management is not modeled) |
 | `SupportService.DownloadSupportBundle` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (support bundle and log export are not modeled) |
 | `SupportService.GenerateSupportBundle` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (support bundle and log export are not modeled) |
-| `SupportService.GetApplicationLogs` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (support bundle and log export are not modeled) |
+| `SupportService.GetApplicationLogs` | unary | modeled | web/carbon-panel/src/lib/public-demo/settings/support.ts#createDemoSupportHandlers.getApplicationLogs |
 | `SupportService.UploadSupportBundle` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (support bundle and log export are not modeled) |
 | `TaskService.CancelExecution` | unary | modeled | web/carbon-panel/src/lib/public-demo/settings/tasks.ts#createDemoTaskHandlers.cancelExecution |
 | `TaskService.CreateTask` | unary | modeled | web/carbon-panel/src/lib/public-demo/settings/tasks.ts#createDemoTaskHandlers.createTask |
@@ -308,8 +308,8 @@ Design baseline: `40bc3a0e09675299195bda5a9083c84289c3cfac`
 | `UserService.BeginOIDCLink` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (user administration is not modeled) |
 | `UserService.CreateUser` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (user administration is not modeled) |
 | `UserService.DeleteUser` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (user administration is not modeled) |
-| `UserService.GetUser` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (user administration is not modeled) |
-| `UserService.ListUsers` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (user administration is not modeled) |
+| `UserService.GetUser` | unary | modeled | web/carbon-panel/src/lib/public-demo/settings/identity.ts#createDemoIdentityHandlers.getUser |
+| `UserService.ListUsers` | unary | modeled | web/carbon-panel/src/lib/public-demo/settings/identity.ts#createDemoIdentityHandlers.listUsers |
 | `UserService.UpdateUser` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (user administration is not modeled) |
 | `WorldService.BindWorld` | unary | modeled | web/carbon-panel/src/lib/public-demo/content/register.ts#createWorldService.bindWorld |
 | `WorldService.CheckCompatibility` | unary | modeled | web/carbon-panel/src/lib/public-demo/content/register.ts#createWorldService.checkCompatibility |

@@ -4,6 +4,7 @@ import type { ConnectRouter } from '@connectrpc/connect';
 import { ConfigService } from '$lib/proto/carbonpanel/v1/config_pb';
 import { TaskService } from '$lib/proto/carbonpanel/v1/task_pb';
 import { createDemoConfigHandlers, type DemoConfigHandlers, applyDemoUpdateBatch } from './config';
+import { createDemoIdentityHandlers, type DemoIdentityHandlers } from './identity';
 import { createDemoTaskHandlers, type DemoTaskHandlers } from './tasks';
 import {
 	createDemoSettingsSessionState,
@@ -18,6 +19,8 @@ export interface DemoSettingsSession {
 	state: DemoSettingsSessionState;
 	config: DemoConfigHandlers;
 	tasks: DemoTaskHandlers;
+	/** Read-only synthetic users, roles and permission matrix. */
+	identity: DemoIdentityHandlers;
 	/** Simulate scheduler applying the open batch for a server. */
 	applyOpenBatch(serverId: string): boolean;
 }
@@ -40,10 +43,12 @@ export function createDemoSettingsSession(
 	);
 	const config = createDemoConfigHandlers(state);
 	const tasks = createDemoTaskHandlers(state);
+	const identity = createDemoIdentityHandlers(() => state.identity);
 	return {
 		state,
 		config,
 		tasks,
+		identity,
 		applyOpenBatch(serverId: string) {
 			return applyDemoUpdateBatch(state, serverId);
 		}

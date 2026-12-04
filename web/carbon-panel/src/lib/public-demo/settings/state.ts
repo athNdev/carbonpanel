@@ -24,6 +24,7 @@ import {
 } from '$lib/proto/carbonpanel/v1/task_pb';
 import { DEMO_SERVER_VANILLA_ID } from '../ids';
 import type { DemoNodeMemoryCapacity } from '../fleet/types';
+import { createDemoIdentityState, type DemoIdentityState } from './identity';
 
 // The fleet owns the node-memory projection; Settings consumes the one
 // exported shape instead of keeping a structurally identical second interface.
@@ -107,6 +108,8 @@ export interface DemoSettingsSessionState {
 	globalSettings: ConfigCategory[];
 	batches: Map<string, DemoUpdateBatch>;
 	tasks: Map<string, DemoTaskRecord[]>;
+	/** Synthetic users, roles and permission matrix; never a real identity store. */
+	identity: DemoIdentityState;
 	nextBatchSeq: number;
 	nextItemSeq: number;
 	nextTaskSeq: number;
@@ -376,6 +379,7 @@ export function createDemoSettingsSessionState(
 		globalSettings: createDefaultDemoGlobalSettings(),
 		batches: new Map<string, DemoUpdateBatch>(),
 		tasks: new Map<string, DemoTaskRecord[]>(),
+		identity: createDemoIdentityState(serverIds),
 		nextBatchSeq: 1,
 		nextItemSeq: 1,
 		nextTaskSeq: 1,

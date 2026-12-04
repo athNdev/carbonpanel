@@ -1918,8 +1918,8 @@
       "method": "GetPermissionMatrix",
       "proto": "role.proto",
       "stream": "unary",
-      "status": "unavailable",
-      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (role administration is not modeled)"
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/settings/identity.ts#createDemoIdentityHandlers.getPermissionMatrix"
     },
     {
       "key": "RoleService.GetRole",
@@ -1927,8 +1927,8 @@
       "method": "GetRole",
       "proto": "role.proto",
       "stream": "unary",
-      "status": "unavailable",
-      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (role administration is not modeled)"
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/settings/identity.ts#createDemoIdentityHandlers.getRole"
     },
     {
       "key": "RoleService.GetUserRoles",
@@ -1936,8 +1936,8 @@
       "method": "GetUserRoles",
       "proto": "role.proto",
       "stream": "unary",
-      "status": "unavailable",
-      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (role administration is not modeled)"
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/settings/identity.ts#createDemoIdentityHandlers.getUserRoles"
     },
     {
       "key": "RoleService.ListRoles",
@@ -1945,8 +1945,8 @@
       "method": "ListRoles",
       "proto": "role.proto",
       "stream": "unary",
-      "status": "unavailable",
-      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (role administration is not modeled)"
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/settings/identity.ts#createDemoIdentityHandlers.listRoles"
     },
     {
       "key": "RoleService.UnassignRole",
@@ -2260,8 +2260,8 @@
       "method": "GetApplicationLogs",
       "proto": "support.proto",
       "stream": "unary",
-      "status": "unavailable",
-      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (support bundle and log export are not modeled)"
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/settings/support.ts#createDemoSupportHandlers.getApplicationLogs"
     },
     {
       "key": "SupportService.UploadSupportBundle",
@@ -2449,8 +2449,8 @@
       "method": "GetUser",
       "proto": "user.proto",
       "stream": "unary",
-      "status": "unavailable",
-      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (user administration is not modeled)"
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/settings/identity.ts#createDemoIdentityHandlers.getUser"
     },
     {
       "key": "UserService.ListUsers",
@@ -2458,8 +2458,8 @@
       "method": "ListUsers",
       "proto": "user.proto",
       "stream": "unary",
-      "status": "unavailable",
-      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (user administration is not modeled)"
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/settings/identity.ts#createDemoIdentityHandlers.listUsers"
     },
     {
       "key": "UserService.UpdateUser",
@@ -3374,20 +3374,20 @@
       "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (role administration is not modeled)"
     },
     "RoleService.GetPermissionMatrix": {
-      "status": "unavailable",
-      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (role administration is not modeled)"
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/settings/identity.ts#createDemoIdentityHandlers.getPermissionMatrix"
     },
     "RoleService.GetRole": {
-      "status": "unavailable",
-      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (role administration is not modeled)"
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/settings/identity.ts#createDemoIdentityHandlers.getRole"
     },
     "RoleService.GetUserRoles": {
-      "status": "unavailable",
-      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (role administration is not modeled)"
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/settings/identity.ts#createDemoIdentityHandlers.getUserRoles"
     },
     "RoleService.ListRoles": {
-      "status": "unavailable",
-      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (role administration is not modeled)"
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/settings/identity.ts#createDemoIdentityHandlers.listRoles"
     },
     "RoleService.UnassignRole": {
       "status": "unavailable",
@@ -3522,8 +3522,8 @@
       "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (support bundle and log export are not modeled)"
     },
     "SupportService.GetApplicationLogs": {
-      "status": "unavailable",
-      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (support bundle and log export are not modeled)"
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/settings/support.ts#createDemoSupportHandlers.getApplicationLogs"
     },
     "SupportService.UploadSupportBundle": {
       "status": "unavailable",
@@ -3606,12 +3606,12 @@
       "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (user administration is not modeled)"
     },
     "UserService.GetUser": {
-      "status": "unavailable",
-      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (user administration is not modeled)"
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/settings/identity.ts#createDemoIdentityHandlers.getUser"
     },
     "UserService.ListUsers": {
-      "status": "unavailable",
-      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (user administration is not modeled)"
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/settings/identity.ts#createDemoIdentityHandlers.listUsers"
     },
     "UserService.UpdateUser": {
       "status": "unavailable",

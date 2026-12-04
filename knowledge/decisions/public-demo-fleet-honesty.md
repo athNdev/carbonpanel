@@ -30,8 +30,10 @@ an empty batch, unless a different value is already pending; that case is
 
 A minimal read-only `ProxyService` adapter reports `enabled:false`, no routes or
 listeners, a not-configured fleet route and no forwarding secret. The Routing
-tab therefore renders its not-enabled notice and the create wizard hides proxy
-ingress; neither mount produces an Unimplemented toast. Proxy mutations and
+tab renders one disabled not-available-in-demo state instead of an un-saveable
+enable toggle, and the create wizard hides proxy ingress; neither mount produces
+an Unimplemented toast. `GetServerRouting` resolves the current fleet and
+returns `NotFound` for an unknown or deleted server id. Proxy mutations and
 Velocity secret reads/writes stay absent from the handler and are therefore
 typed `Unimplemented`.
 
