@@ -378,7 +378,7 @@ export function cloneDemoModuleTemplates(): ModuleTemplate[] {
 	return DEMO_MODULE_TEMPLATES.map((template) => clone(ModuleTemplateSchema, template));
 }
 
-export const DEMO_MODULE_TEMPLATES: ModuleTemplate[] = [
+const DEMO_MODULE_TEMPLATES: ModuleTemplate[] = [
 	create(ModuleTemplateSchema, {
 		id: 'demo-template-metrics',
 		name: 'Demo Metrics',

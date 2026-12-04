@@ -75,6 +75,19 @@ function notFound(message = 'Demo server not found.'): ConnectError {
 	return new ConnectError(message, Code.NotFound);
 }
 
+// `MemoryDemoFileStore` reports path rejection and absence as plain Error
+// messages. Only those become NotFound; anything else is a real read failure.
+const DEMO_PATH_ERROR_MESSAGES = new Set([
+	'Invalid path',
+	'File not found',
+	'Path not found',
+	'Not a directory'
+]);
+
+function isDemoPathError(error: unknown): boolean {
+	return error instanceof Error && DEMO_PATH_ERROR_MESSAGES.has(error.message);
+}
+
 function requireServer(serverId: string): DemoContentServerId {
 	if (!isDemoContentServer(serverId)) throw notFound();
 	return serverId;
@@ -213,9 +226,13 @@ export function createDemoServerContent(): DemoServerContent {
 				});
 			} catch (error) {
 				if (error instanceof ConnectError) throw error;
-				// normalizePath rejects traversal with a plain Error; keep the
-				// read surface's failure typed consistently with listFiles.
-				throw new ConnectError('Demo file path not found.', Code.NotFound);
+				// Normalize only path rejection/traversal and absence to the same
+				// NotFound as listFiles. An unexpected store failure must stay
+				// Internal instead of masquerading as a missing file.
+				if (isDemoPathError(error)) {
+					throw new ConnectError('Demo file path not found.', Code.NotFound);
+				}
+				throw new ConnectError('Demo file could not be read.', Code.Internal);
 			}
 		}
 	};

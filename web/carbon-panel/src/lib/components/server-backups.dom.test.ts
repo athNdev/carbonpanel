@@ -249,6 +249,62 @@ test('a stale backup failure for the previous server cannot set the new error st
 	}
 });
 
+test('a stale backup success for the previous server cannot overwrite the new list', async () => {
+	const pending = new Map<string, ReturnType<typeof deferred<{ backups: unknown[] }>>>();
+	stubBackupClient({
+		listBackups: (request) => {
+			const next = deferred<{ backups: unknown[] }>();
+			pending.set(request?.serverId ?? '', next);
+			return next.promise;
+		}
+	});
+
+	const ui = mountBackups(serverWith('server-a', 'Alpha'));
+	try {
+		await flush(10);
+		assert.equal(pending.has('server-a'), true, "A's listing is in flight");
+
+		ui.setServer(serverWith('server-b', 'Beta'));
+		await flush();
+		assert.equal(pending.has('server-b'), true, "B's listing starts after the switch");
+		pending.get('server-b')?.resolve({
+			backups: [
+				create(BackupRecordSchema, {
+					id: 'backup-b',
+					serverId: 'server-b',
+					name: 'beta-nightly',
+					sizeBytes: 1024n,
+					status: 'complete'
+				})
+			]
+		});
+		await flush();
+		assert.match(ui.target.textContent ?? '', /beta-nightly/, "B's listing renders");
+
+		pending.get('server-a')?.resolve({
+			backups: [
+				create(BackupRecordSchema, {
+					id: 'backup-a',
+					serverId: 'server-a',
+					name: 'alpha-nightly',
+					sizeBytes: 1024n,
+					status: 'complete'
+				})
+			]
+		});
+		await flush();
+
+		assert.match(ui.target.textContent ?? '', /beta-nightly/, "B's rows stay put");
+		assert.doesNotMatch(
+			ui.target.textContent ?? '',
+			/alpha-nightly/,
+			"the obsolete success must not replace B's rows"
+		);
+	} finally {
+		ui.unmount();
+	}
+});
+
 test('a tagged create-backup failure adds no component toast', async () => {
 	stubBackupClient({
 		createBackup: async () => {

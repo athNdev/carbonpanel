@@ -371,8 +371,12 @@ one at https://mozilla.org/MPL/2.0/.
 		} else if (event.key === 'a' && (event.ctrlKey || event.metaKey)) {
 			event.preventDefault();
 			handleSelectAll();
-		} else if ((event.key === 'Delete' || event.key === 'Backspace') && !readOnly) {
-			if (selectedPaths.size > 0) {
+		} else if (event.key === 'Delete' || event.key === 'Backspace') {
+			if (readOnly) {
+				// A read-only tree must not let Backspace navigate away or a
+				// Delete fire a browser default; the write action itself is gone.
+				event.preventDefault();
+			} else if (selectedPaths.size > 0) {
 				event.preventDefault();
 				bulkDelete();
 			}

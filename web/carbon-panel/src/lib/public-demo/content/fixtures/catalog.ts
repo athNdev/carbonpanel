@@ -111,13 +111,44 @@ export const DEMO_MOD_RESULTS: BrowseModResult[] = [
 		clientSide: 'optional',
 		serverSide: 'optional',
 		installed: false
+	}),
+	create(BrowseModResultSchema, {
+		id: 'demo-paper-essentials',
+		slug: 'paper-essentials-sample',
+		title: 'Essentials Sample',
+		description: 'Synthetic Paper plugin for the shipped paper/1.21.4 demo server.',
+		iconUrl: '',
+		author: 'Carbon Demo',
+		downloads: BigInt(6400),
+		categories: ['utility', 'management'],
+		platform: 'modrinth',
+		clientSide: 'unsupported',
+		serverSide: 'required',
+		installed: false
+	}),
+	create(BrowseModResultSchema, {
+		id: 'demo-neoforge-gameplay',
+		slug: 'neoforge-gameplay-sample',
+		title: 'NeoForge Gameplay Sample',
+		description: 'Synthetic NeoForge mod for the shipped neoforge/1.21.1 demo server.',
+		iconUrl: '',
+		author: 'Carbon Demo',
+		downloads: BigInt(8800),
+		categories: ['gameplay'],
+		platform: 'modrinth',
+		clientSide: 'unsupported',
+		serverSide: 'required',
+		installed: false
 	})
 ];
 
 /**
  * Loader/version compatibility for the synthetic mod results and versions.
  * The browse RPC filters by the requested loader and Minecraft version, so a
- * Paper request must never receive these Fabric/NeoForge fixtures.
+ * Paper request must never receive these Fabric/NeoForge fixtures. Each shipped
+ * demo server that can browse (paper/1.21.4 and neoforge/1.21.1) has at least
+ * one compatible result; a loader/version pair with no fixture stays empty
+ * instead of borrowing another loader's content.
  */
 export const DEMO_MOD_COMPATIBILITY: Record<string, { loaders: string[]; mcVersions: string[] }> = {
 	'demo-sodium-like': { loaders: ['fabric', 'quilt'], mcVersions: ['1.21.1', '1.21'] },
@@ -125,7 +156,12 @@ export const DEMO_MOD_COMPATIBILITY: Record<string, { loaders: string[]; mcVersi
 	'demo-map-addon': {
 		loaders: ['fabric', 'quilt', 'forge', 'neoforge'],
 		mcVersions: ['1.21.1', '1.20.6']
-	}
+	},
+	'demo-paper-essentials': {
+		loaders: ['paper', 'purpur', 'spigot', 'bukkit'],
+		mcVersions: ['1.21.4']
+	},
+	'demo-neoforge-gameplay': { loaders: ['neoforge', 'forge'], mcVersions: ['1.21.1'] }
 };
 
 function dep(
@@ -171,6 +207,30 @@ export const DEMO_MOD_VERSIONS: Record<string, ModVersion[]> = {
 			fileName: 'cartograph-addon-0.4.1.jar',
 			downloadUrl: 'demo://mods/cartograph-addon-0.4.1.jar',
 			fileSize: BigInt(262144),
+			dependencies: []
+		})
+	],
+	'demo-paper-essentials': [
+		create(ModVersionSchema, {
+			id: 'paper-essentials-1.0.0',
+			versionNumber: '1.0.0',
+			name: 'Essentials Sample 1.0.0',
+			versionType: 'release',
+			fileName: 'paper-essentials-1.0.0.jar',
+			downloadUrl: 'demo://plugins/paper-essentials-1.0.0.jar',
+			fileSize: BigInt(196608),
+			dependencies: []
+		})
+	],
+	'demo-neoforge-gameplay': [
+		create(ModVersionSchema, {
+			id: 'neoforge-gameplay-1.0.0',
+			versionNumber: '1.0.0',
+			name: 'NeoForge Gameplay Sample 1.0.0',
+			versionType: 'release',
+			fileName: 'neoforge-gameplay-1.0.0.jar',
+			downloadUrl: 'demo://mods/neoforge-gameplay-1.0.0.jar',
+			fileSize: BigInt(327680),
 			dependencies: []
 		})
 	]

@@ -48,6 +48,10 @@ type FileClient = {
 	listFiles: (request: { serverId: string; path: string; tree: boolean }) => Promise<{
 		files: unknown[];
 	}>;
+	getFile?: (request: { serverId: string; path: string }) => Promise<{
+		content: Uint8Array;
+		mimeType?: string;
+	}>;
 };
 type FileResponse = Awaited<ReturnType<FileClient['listFiles']>>;
 
@@ -57,8 +61,8 @@ afterEach(() => {
 	(rpcClient as unknown as { file: FileClient }).file = originalFileClient as unknown as FileClient;
 });
 
-function stubFileClient(listFiles: FileClient['listFiles']) {
-	(rpcClient as unknown as { file: FileClient }).file = { listFiles };
+function stubFileClient(listFiles: FileClient['listFiles'], getFile?: FileClient['getFile']) {
+	(rpcClient as unknown as { file: FileClient }).file = { listFiles, getFile };
 }
 
 // Build the failure through the real interceptor rather than hand-setting a
@@ -182,6 +186,44 @@ function spinnerCount(target: HTMLElement): number {
 	return target.querySelectorAll('.animate-spin').length;
 }
 
+type FakeDataTransfer = {
+	data: string;
+	effectAllowed: string;
+	dropEffect: string;
+	setData: (type: string, value: string) => void;
+	getData: (type: string) => string;
+};
+
+function fakeDataTransfer(): FakeDataTransfer {
+	let data = '';
+	return {
+		get data() {
+			return data;
+		},
+		effectAllowed: 'uninitialized',
+		dropEffect: 'none',
+		setData(_type: string, value: string) {
+			data = value;
+		},
+		getData() {
+			return data;
+		}
+	};
+}
+
+function dragEvent(type: string, dataTransfer: FakeDataTransfer, ctrlKey = false): Event {
+	const event = new Event(type, { bubbles: true, cancelable: true });
+	Object.defineProperty(event, 'dataTransfer', { value: dataTransfer });
+	Object.defineProperty(event, 'ctrlKey', { value: ctrlKey });
+	return event;
+}
+
+function keydown(target: HTMLElement, key: string): KeyboardEvent {
+	const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+	target.dispatchEvent(event);
+	return event;
+}
+
 test('an interceptor-toasted listing failure adds no component toast but ends loading', async () => {
 	const failure = await interceptorFailure('listing rejected by the server');
 	assert.deepEqual(
@@ -278,6 +320,28 @@ test('read-only demo rows stay non-draggable and keyboard write shortcuts stay i
 		}
 
 		const fileRow = ui.target.querySelector('[data-path="/server.properties"]') as HTMLElement;
+		const folderRow = ui.target.querySelector('[data-path="/plugins"]') as HTMLElement;
+		const transfer = fakeDataTransfer();
+
+		fileRow.dispatchEvent(dragEvent('dragstart', transfer));
+		assert.equal(transfer.data, '', 'a read-only dragstart must not write a drag payload');
+		assert.equal(transfer.effectAllowed, 'uninitialized', 'no copy/move effect is advertised');
+
+		const dragOver = dragEvent('dragover', transfer);
+		folderRow.dispatchEvent(dragOver);
+		assert.equal(dragOver.defaultPrevented, false, 'read-only dragover keeps the browser default');
+		assert.equal(
+			folderRow.className.includes('bg-primary/20'),
+			false,
+			'a read-only folder never renders a drop target'
+		);
+
+		const drop = dragEvent('drop', transfer);
+		folderRow.dispatchEvent(drop);
+		await flush();
+		assert.equal(drop.defaultPrevented, false, 'read-only drop keeps the browser default');
+		assert.deepEqual(errorToasts, [], 'no move/copy RPC was attempted');
+
 		const checkbox = ui.target.querySelector(
 			'[aria-label="Select server.properties"]'
 		) as HTMLElement | null;
@@ -287,17 +351,77 @@ test('read-only demo rows stay non-draggable and keyboard write shortcuts stay i
 
 		const baselineDialogs = dialogCount();
 		const tree = ui.target.querySelector('[role="tree"]') as HTMLElement;
-		tree.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true }));
-		await flush();
-		assert.equal(dialogCount(), baselineDialogs, 'Delete must not open the bulk-delete confirm');
+		for (const key of ['Delete', 'Backspace']) {
+			const event = keydown(tree, key);
+			await flush();
+			assert.equal(event.defaultPrevented, true, `${key} is swallowed instead of navigating`);
+			assert.equal(dialogCount(), baselineDialogs, `${key} must not open the bulk-delete confirm`);
+		}
 
 		fileRow.click();
-		tree.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+		const enter = keydown(tree, 'Enter');
 		await flush();
+		assert.equal(enter.defaultPrevented, true, 'Enter is handled by the tree');
 		assert.equal(dialogCount(), baselineDialogs, 'Enter must not open the file editor');
 		assert.deepEqual(errorToasts, []);
 	} finally {
 		ui.unmount();
+	}
+});
+
+test('ordinary product rows stay draggable and Enter/Delete still act', async () => {
+	stubFileClient(async () => ({ files: [directory('plugins'), file('server.properties')] }));
+	const editorUi = mountUi({ readOnly: false });
+	try {
+		await flush();
+		for (const row of Array.from(editorUi.target.querySelectorAll('[role="treeitem"]'))) {
+			assert.equal(row.getAttribute('draggable'), 'true', 'product rows keep drag support');
+		}
+
+		const fileRow = editorUi.target.querySelector(
+			'[data-path="/server.properties"]'
+		) as HTMLElement;
+		const folderRow = editorUi.target.querySelector('[data-path="/plugins"]') as HTMLElement;
+		const transfer = fakeDataTransfer();
+		fileRow.dispatchEvent(dragEvent('dragstart', transfer));
+		assert.deepEqual(JSON.parse(transfer.data), ['/server.properties'], 'drag carries the path');
+		assert.equal(transfer.effectAllowed, 'copyMove');
+
+		const dragOver = dragEvent('dragover', transfer);
+		folderRow.dispatchEvent(dragOver);
+		await flush();
+		assert.equal(dragOver.defaultPrevented, true, 'a folder accepts a product drag');
+		assert.equal(folderRow.className.includes('bg-primary/20'), true, 'the drop target highlights');
+
+		const tree = editorUi.target.querySelector('[role="tree"]') as HTMLElement;
+		keydown(tree, 'ArrowDown');
+		await flush();
+		keydown(tree, 'Enter');
+		await flush();
+		assert.equal(
+			folderRow.getAttribute('aria-expanded'),
+			'true',
+			'Enter expands the focused folder'
+		);
+	} finally {
+		editorUi.unmount();
+	}
+
+	const deleteUi = mountUi({ readOnly: false });
+	try {
+		await flush();
+		const checkbox = deleteUi.target.querySelector(
+			'[aria-label="Select server.properties"]'
+		) as HTMLElement | null;
+		assert.ok(checkbox);
+		checkbox.click();
+		await flush();
+		const baselineDialogs = dialogCount();
+		keydown(deleteUi.target.querySelector('[role="tree"]') as HTMLElement, 'Delete');
+		await flush();
+		assert.ok(dialogCount() > baselineDialogs, 'Delete still opens the bulk-delete confirm');
+	} finally {
+		deleteUi.unmount();
 	}
 });
 
