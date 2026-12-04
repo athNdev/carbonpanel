@@ -93,3 +93,64 @@ test('error tile names the recorded failure cause', () => {
 		'error tile must name the failure instead of only a daemon code'
 	);
 });
+
+test('runtime mark is a state-shaped aperture, not a gear train', () => {
+	assert.ok(runtimeStatus.includes('class="runtime-sigil" data-state={sigilState}'));
+	assert.ok(runtimeStatus.includes('class="sigil-brackets"'));
+	for (const state of [
+		'running',
+		'creating',
+		'starting',
+		'stopping',
+		'stopped',
+		'restarting',
+		'error',
+		'unhealthy',
+		'paused',
+		'deep-sleep'
+	]) {
+		assert.ok(runtimeStatus.includes(`'${state}'`), `sigil must distinguish ${state}`);
+	}
+	assert.ok(!runtimeStatus.includes('drive-wheel'), 'the rotating gear train must not return');
+	assert.ok(!runtimeStatus.includes('<polygon'), 'gear teeth must not return');
+	assert.ok(
+		!runtimeStatus.includes('radial-gradient'),
+		'state must not arrive as a bright background glow'
+	);
+});
+
+test('only transitional runtime states carry a looping activity cue', () => {
+	assert.match(
+		runtimeStatus,
+		/let busy = \$derived\(\s*\[\s*ServerStatus\.CREATING,\s*ServerStatus\.STARTING,\s*ServerStatus\.RESTARTING,\s*ServerStatus\.STOPPING\s*\]\.includes\(status\)\s*\)/
+	);
+	assert.match(runtimeStatus, /animation: runtime-orbit [^;]+ linear infinite/);
+	assert.match(
+		runtimeStatus,
+		/@media \(prefers-reduced-motion: reduce\)[\s\S]*\.sigil-orbit[\s\S]*animation: none/
+	);
+	assert.match(
+		runtimeStatus,
+		/:global\(\[data-carbon-motion='reduced'\]\) \.sigil-orbit[\s\S]*animation: none/
+	);
+});
+
+test('state changes use one distinct, non-looping contour direction', () => {
+	for (const shift of ['engage', 'settle', 'alert']) {
+		assert.ok(runtimeStatus.includes(`return '${shift}'`) || runtimeStatus.includes(`'${shift}'`));
+	}
+	assert.match(runtimeStatus, /onanimationend=\{clearShift\}/);
+	assert.match(
+		runtimeStatus,
+		/class="contour contour--inner" onanimationend=\{clearShift\}/,
+		'the effect clears on its longest-running contour'
+	);
+	assert.match(runtimeStatus, /@keyframes runtime-engage/);
+	assert.match(runtimeStatus, /@keyframes runtime-settle/);
+	assert.match(runtimeStatus, /@keyframes runtime-alert-left/);
+	assert.match(runtimeStatus, /@keyframes runtime-alert-right/);
+	assert.ok(
+		!runtimeStatus.includes('animation-iteration-count: infinite'),
+		'the state-change contour must never loop'
+	);
+});
