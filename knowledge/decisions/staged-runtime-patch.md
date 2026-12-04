@@ -26,10 +26,9 @@ sources:
 # Choice
 
 - `ServerService.StageServerRuntimeUpdate` records a typed `ServerRuntimePatch`
-  item in the server's existing batch, mapped to `servers/update`. Absent proto
-  fields mean not supplied; an explicit empty `loader_version` clears a pin.
-  Name-only patches never recreate; version, loader, pin and image are engine
-  fields.
+  item in the server's batch, mapped to `servers/update`. Absent proto fields mean
+  not supplied; explicit empty `loader_version` clears a pin. Name-only patches
+  never recreate; version, loader, pin and image are engine fields.
 - The first window is next restart only. Timed, idle, cron and legacy cron
   batches are refused, never retargeted; a staged or applied engine row refuses
   an AT_TIME/IDLE retarget or cron join with the same reviewed batch id and
@@ -44,16 +43,17 @@ sources:
   scheduled lifecycle paths recreate before starting the old container, and one
   successful replacement consumes it (`consumed`); unrelated staged items stay
   open. A name-only applied row recreates nothing and stays discardable. Discard
-  refuses an unconsumed marker until the container is recreated.
+  refuses an unconsumed marker until the container is recreated. Known limits:
+  uncertain-publication recovery can close the batch with the row left `applied`,
+  and an interrupted whole-batch discard with an applied row stays locked for review.
 - Reading, rescheduling or discarding runtime items requires `servers/update` in
   addition to the batch endpoint's `server_config` grant.
 
 # Consequences
 
-A runtime change can be scheduled on a running server without touching its
-container. Immediate `UpdateServer` recreates only changed restart-bound values
-(engine fields, ports, max players, memory, overrides) when stored and observed
-container state are stopped; name/description stay immediate and OSS-509 no-ops hold.
+Immediate `UpdateServer` recreates only changed restart-bound values (engine
+fields, ports, max players, memory, overrides) when stored and observed container
+state are stopped; name/description stay immediate and OSS-509 no-ops hold.
 
 # Read next
 - [Staged server updates](../invariants/staged-updates.md)

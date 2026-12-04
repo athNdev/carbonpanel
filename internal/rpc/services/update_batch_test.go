@@ -446,6 +446,67 @@ func TestRuntimeBatchItemsRequireServerUpdatePermission(t *testing.T) {
 	require.Equal(t, "runtime", res.Msg.GetItems()[0].GetKind())
 }
 
+func TestAppliedRuntimeItemRequiresServerUpdatePermission(t *testing.T) {
+	ctx := context.Background()
+	svc, store := setupConfigTestService(t)
+	server := &storage.Server{ID: "batch-applied-runtime-auth", Name: "Applied Runtime Auth", Status: storage.StatusStopped}
+	require.NoError(t, store.CreateServer(ctx, server))
+	require.NoError(t, store.SaveServerConfig(ctx, store.CreateDefaultServerConfig(server.ID)))
+
+	row, err := store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, map[string]any{
+		storage.RuntimeFieldName: "Applied Later",
+	}, storage.UpdateWindowNextRestart, nil, 0, "", 0)
+	require.NoError(t, err)
+	_, _, err = store.ApplyStagedRuntimeChange(ctx, row.ID)
+	require.NoError(t, err)
+	applied, err := store.GetStagedRuntimeChange(ctx, row.ID)
+	require.NoError(t, err)
+	require.Equal(t, storage.StagedStatusApplied, applied.Status, "the fixture row is applied, not staged")
+	batch, err := store.OpenUpdateBatch(ctx, server.ID)
+	require.NoError(t, err)
+	require.NotNil(t, batch)
+
+	userCtx := auth.WithUser(context.Background(), &auth.AuthenticatedUser{
+		ID: "u-config-only", Username: "config", Roles: []string{"user"},
+	})
+	svc.SetEnforcer(runtimeBatchAuthorizer{allow: false})
+
+	_, err = svc.GetUpdateBatch(userCtx, connect.NewRequest(&v1.GetUpdateBatchRequest{ServerId: server.ID}))
+	require.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err), "an applied runtime row still needs servers/update to read")
+
+	_, err = svc.UpdateServerConfig(userCtx, connect.NewRequest(&v1.UpdateServerConfigRequest{
+		ServerId:              server.ID,
+		UpdateBatchWindow:     true,
+		Window:                v1.ConfigApplyWindow_CONFIG_APPLY_WINDOW_NEXT_RESTART,
+		ExpectedBatchId:       batch.ID,
+		ExpectedBatchRevision: batch.Revision,
+	}))
+	require.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err), "an applied runtime row still needs servers/update to reschedule")
+
+	_, err = svc.DiscardUpdateBatch(userCtx, connect.NewRequest(&v1.DiscardUpdateBatchRequest{
+		ServerId:              server.ID,
+		ExpectedBatchId:       batch.ID,
+		ExpectedBatchRevision: batch.Revision,
+	}))
+	require.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err), "an applied runtime row still needs servers/update to discard the batch")
+
+	_, err = svc.DiscardUpdateBatch(userCtx, connect.NewRequest(&v1.DiscardUpdateBatchRequest{
+		ServerId:              server.ID,
+		ItemId:                row.ID,
+		ExpectedBatchId:       batch.ID,
+		ExpectedBatchRevision: batch.Revision,
+	}))
+	require.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err), "an applied runtime row still needs servers/update to discard the item")
+
+	unchanged, err := store.GetStagedRuntimeChange(ctx, row.ID)
+	require.NoError(t, err)
+	require.Equal(t, storage.StagedStatusApplied, unchanged.Status, "the refused calls change nothing")
+	open, err := store.OpenUpdateBatch(ctx, server.ID)
+	require.NoError(t, err)
+	require.NotNil(t, open)
+	require.Equal(t, batch.Revision, open.Revision)
+}
+
 func TestUpdateBatchWindowRequiresRuntimePermissionForRuntimeItems(t *testing.T) {
 	ctx := context.Background()
 	svc, store := setupConfigTestService(t)

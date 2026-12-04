@@ -3057,6 +3057,21 @@ func (s *ServerService) StartServer(ctx context.Context, req *connect.Request[v1
 		return connect.NewResponse(&v1.StartServerResponse{Status: "running"}), nil
 	}
 
+	// An applied engine row is a durable promise that the container still has to
+	// be replaced. If its tracked identity was lost, resolve the untracked old
+	// container first so this start replaces it instead of starting the stale
+	// spec and then consuming the marker.
+	if pendingRuntime && server.ContainerID == "" {
+		if resolved, resolveErr := dockerCli.ResolveContainer(ctx, server.ID); resolveErr == nil && resolved != nil {
+			s.log.Info("Recovered untracked container %s for server %s via label/name resolution", resolved.ID, server.ID)
+			server.ContainerID = resolved.ID
+			if err := s.store.UpdateServer(ctx, server); err != nil {
+				s.log.Error("Failed to update server with resolved container ID: %v", err)
+				return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to update server"))
+			}
+		}
+	}
+
 	if needsStagedRecreate && server.ContainerID != "" {
 		serverConfig, err := s.store.GetServerConfig(ctx, server.ID)
 		if err != nil {
