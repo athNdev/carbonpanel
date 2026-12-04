@@ -38,8 +38,8 @@ func everyDeclaredProcedure(t *testing.T) map[string]bool {
 		}
 		return true
 	})
-	if len(out) != 255 {
-		t.Fatalf("declared proto RPCs: got %d, want 255", len(out))
+	if len(out) != 256 {
+		t.Fatalf("declared proto RPCs: got %d, want 256", len(out))
 	}
 	return out
 }
@@ -237,14 +237,14 @@ func TestFamilyAudit(t *testing.T) {
 				t.Errorf("declared RPC %s is missing from the matrix", procedure)
 			}
 		}
-		if declaredOps != 255 || mountedOps != 245 || unmountedOps != 10 || nonRPC != 28 {
-			t.Fatalf("matrix row counts: declared=%d mounted=%d unmounted=%d nonRPC=%d; want 255/245/10/28",
+		if declaredOps != 256 || mountedOps != 246 || unmountedOps != 10 || nonRPC != 28 {
+			t.Fatalf("matrix row counts: declared=%d mounted=%d unmounted=%d nonRPC=%d; want 256/246/10/28",
 				declaredOps, mountedOps, unmountedOps, nonRPC)
 		}
 
 		want := FamilyAuditCounts{
-			DeclaredRPCs:              255,
-			MountedReachable:          245,
+			DeclaredRPCs:              256,
+			MountedReachable:          246,
 			ListedInToolCatalog:       recordedListed,
 			ReachableByToolOrComposed: recordedReachable,
 			VerifiedByFixture:         recordedVerified,
