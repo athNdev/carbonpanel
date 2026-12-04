@@ -24,3 +24,8 @@ sources:
 - Publication uses only the same-run verified artifact, exact `main` API SHA,
   successful exact-commit main CI and `publish=true`. It creates a draft
   prerelease in the `controller-ct-v*` domain, never a product release or alias.
+- The dedicated Docker Hub package is publishable when the authenticated ORAS
+  descriptor returns 404 for the exact version tag, including a private or
+  not-yet-created repository. An anonymous 404 is never pre-push absence proof;
+  it is post-push public-pullability evidence. A present same-tag digest that
+  does not match the exact artifact always refuses.

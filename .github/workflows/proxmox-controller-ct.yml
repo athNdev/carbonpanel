@@ -2,8 +2,9 @@
 # OSS-415: Controller CT (traditional unprivileged amd64 system container).
 # PR/branch qualification builds the REAL Debian 13 rootfs and verifies the
 # archive, but never writes. Publication consumes that same-run artifact only,
-# under an exact main-SHA/API gate and explicit publish=true. No product tag,
-# image alias, registry push or general release is touched.
+# under an exact main-SHA/API gate and explicit publish=true. The only registry
+# write is a dedicated controller-ct OCI package at one immutable version tag;
+# no product tag, image alias, Stable state or general release is touched.
 name: Controller CT artifact
 
 on:
@@ -13,6 +14,8 @@ on:
       - 'packaging/proxmox-controller-ct/**'
       - 'scripts/proxmox_controller_ct.py'
       - 'scripts/test_proxmox_controller_ct.py'
+      - 'scripts/ct_oci_mirror.py'
+      - 'scripts/test_ct_oci_mirror.py'
       - 'scripts/ct_release_draft_gate.py'
       - 'scripts/test_ct_release_draft_gate.py'
       - 'scripts/runtime_artifacts.py'
@@ -23,7 +26,7 @@ on:
         required: true
         type: string
       publish:
-        description: 'Publish verified same-run artifact as draft prerelease (false stages only)'
+        description: 'Publish verified same-run artifact as draft prerelease and OCI mirror (false stages only)'
         required: false
         default: false
         type: boolean
@@ -49,7 +52,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Targeted fixtures (archive/root shape/ownership/startup/refusal/pin/publication/draft gates)
-        run: python3 -m unittest scripts.test_proxmox_controller_ct scripts.test_ct_release_draft_gate -v
+        run: python3 -m unittest scripts.test_proxmox_controller_ct scripts.test_ct_oci_mirror scripts.test_ct_release_draft_gate -v
       - name: Verify manifest against canonical Stable contract
         run: python3 scripts/proxmox_controller_ct.py verify-manifest
       - name: Install base-build tooling and pin the official Debian 13 key
@@ -196,9 +199,166 @@ jobs:
           echo "allowed=$allowed" >> "$GITHUB_OUTPUT"
           [ "$allowed" = "true" ] || { cat "$RUNNER_TEMP/gate.json"; exit 1; }
 
+  publish-oci:
+    name: Explicit dedicated CT OCI mirror
+    needs: [qualify, gate]
+    if: needs.gate.outputs.allowed == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+      packages: write
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
+    env:
+      CT_VERSION: ${{ inputs.version }}
+      CT_SHA: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v6.0.1
+        with:
+          python-version: '3.12'
+      - name: Download the exact same-run artifact (never rebuild)
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.qualify.outputs.artifact_name }}
+          path: ${{ runner.temp }}/ct-release
+      - name: Re-verify the downloaded artifact against the qualified digest
+        env:
+          EXPECTED: ${{ needs.qualify.outputs.artifact_sha256 }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          actual=$(sha256sum "$RUNNER_TEMP/ct-release/carbonpanel-controller-ct.tar.zst" | cut -d' ' -f1)
+          [ "$actual" = "$EXPECTED" ] || { echo "artifact digest drift; refusing"; exit 1; }
+          python3 scripts/proxmox_controller_ct.py verify-archive --require-real \
+            --expected-version "$VERSION" \
+            --archive "$RUNNER_TEMP/ct-release/carbonpanel-controller-ct.tar.zst" \
+            --checksum "$RUNNER_TEMP/ct-release/carbonpanel-controller-ct.tar.zst.sha256"
+      - name: Assert checked-out HEAD equals the gated commit
+        run: |
+          test "$(git rev-parse HEAD)" = "$CT_SHA" || { echo "HEAD is not github.sha"; exit 1; }
+      - name: Verify the checked-in manifest against the canonical Stable contract
+        run: python3 scripts/proxmox_controller_ct.py verify-manifest
+      - name: Install checksum-pinned ORAS
+        run: |
+          set -euo pipefail
+          ORAS_VERSION=1.4.0
+          ORAS_SHA256=d8e1dce2fd8ce996f1d901845b688eb0cf505a6082897606f053825bb47935d1
+          archive="oras_${ORAS_VERSION}_linux_amd64.tar.gz"
+          curl --fail --location --silent --show-error \
+            --output "$RUNNER_TEMP/$archive" \
+            "https://github.com/oras-project/oras/releases/download/v${ORAS_VERSION}/${archive}"
+          echo "${ORAS_SHA256}  $RUNNER_TEMP/$archive" | sha256sum --check --strict
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP" oras
+          install -d "$RUNNER_TEMP/oras-bin"
+          install -m 0755 "$RUNNER_TEMP/oras" "$RUNNER_TEMP/oras-bin/oras"
+          echo "$RUNNER_TEMP/oras-bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/oras-bin/oras" version
+      - name: Fail closed without registry credentials
+        env:
+          DOCKER_HUB_USERNAME: ${{ secrets.DOCKER_HUB_USERNAME || secrets.DOCKERHUB_USERNAME }}
+          DOCKER_HUB_PASSWORD: ${{ secrets.DOCKER_HUB_PASSWORD || secrets.DOCKERHUB_TOKEN }}
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          test -n "$DOCKER_HUB_USERNAME" || { echo "Docker Hub username is missing"; exit 1; }
+          test -n "$DOCKER_HUB_PASSWORD" || { echo "Docker Hub password/token is missing"; exit 1; }
+          test -n "$GHCR_TOKEN" || { echo "GHCR token is missing"; exit 1; }
+      - name: Sign in to Docker Hub
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKER_HUB_USERNAME || secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKER_HUB_PASSWORD || secrets.DOCKERHUB_TOKEN }}
+      - name: Sign in to the linked GitHub container registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Build the exact local ORAS plan (no registry write)
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/ct-oci"
+          created=$(git show -s --format=%cI "$CT_SHA")
+          python3 scripts/ct_oci_mirror.py plan \
+            --layers "$RUNNER_TEMP/ct-release" \
+            --version "$CT_VERSION" --source-sha "$CT_SHA" --created "$created" \
+            --out "$RUNNER_TEMP/ct-oci" > "$RUNNER_TEMP/ct-oci/plan.stdout.json"
+          cat "$RUNNER_TEMP/ct-oci/plan.json"
+      - name: Read-only preflight for absent or byte-identical immutable tags
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          status=0
+          python3 scripts/ct_oci_mirror.py preflight \
+            --plan "$RUNNER_TEMP/ct-oci/plan.json" --oras oras --gh gh \
+            --work "$RUNNER_TEMP/ct-oci" --execute > "$RUNNER_TEMP/ct-oci/preflight.json" \
+            || status=$?
+          # Always print the decision JSON, including a refusal, before failing.
+          cat "$RUNNER_TEMP/ct-oci/preflight.json"
+          test "$status" -eq 0
+      - name: Push only absent immutable CT tags
+        id: push
+        run: |
+          set -euo pipefail
+          digest=""
+          while IFS= read -r name; do
+            [ -n "$name" ] || continue
+            python3 scripts/ct_oci_mirror.py push \
+              --plan "$RUNNER_TEMP/ct-oci/plan.json" --target "$name" --oras oras \
+              --manifest-out "$RUNNER_TEMP/ct-oci/manifest-$name.json" \
+              --execute > "$RUNNER_TEMP/ct-oci/push-$name.json"
+            cat "$RUNNER_TEMP/ct-oci/push-$name.json"
+            got=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["digest"])' \
+              "$RUNNER_TEMP/ct-oci/push-$name.json")
+            test -n "$got" || { echo "missing pushed digest"; exit 1; }
+            if [ -z "$digest" ]; then digest="$got"; else
+              test "$digest" = "$got" || { echo "CT OCI digest drifted between registries"; exit 1; }
+            fi
+          done < <(python3 -c 'import json,sys; print("\n".join(t["name"] for t in json.load(open(sys.argv[1]))["targets"] if t["action"] == "publish"))' \
+            "$RUNNER_TEMP/ct-oci/preflight.json")
+          if [ -z "$digest" ]; then
+            digest=$(python3 -c 'import json,sys; print(next(t["digest"] for t in json.load(open(sys.argv[1]))["targets"] if t["action"] == "resume"))' \
+              "$RUNNER_TEMP/ct-oci/preflight.json")
+          fi
+          test -n "$digest" || { echo "no immutable CT digest to verify"; exit 1; }
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      - name: Verify tag digest, manifest binding, byte equality and anonymous pull
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          set -euo pipefail
+          for target in ghcr dockerhub; do
+            python3 scripts/ct_oci_mirror.py verify-remote \
+              --plan "$RUNNER_TEMP/ct-oci/plan.json" --target "$target" \
+              --digest "$DIGEST" --oras oras \
+              --work "$RUNNER_TEMP/ct-oci/verify-$target" --execute \
+              > "$RUNNER_TEMP/ct-oci/verify-$target.json"
+            cat "$RUNNER_TEMP/ct-oci/verify-$target.json"
+          done
+      - name: Upload the OCI mirror evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: controller-ct-oci-${{ github.run_id }}
+          # Keep decision/manifest/config JSON with their recorded hashes. The
+          # full pulled layer directories are deliberately excluded.
+          path: |
+            ${{ runner.temp }}/ct-oci/*.json
+            ${{ runner.temp }}/ct-oci/verify-*/*.json
+            ${{ runner.temp }}/ct-oci/verify-*/*/config.json
+            ${{ runner.temp }}/ct-oci/verify-*/*/*.sha256
+          # Evidence is best-effort: a pre-ct-oci failure must not hide the
+          # original error behind an upload-artifact failure.
+          if-no-files-found: warn
+
   publish-select:
     name: Draft artifact-only preview release
-    needs: [qualify, gate]
+    needs: [qualify, gate, publish-oci]
     if: needs.gate.outputs.allowed == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -220,10 +380,12 @@ jobs:
       - name: Re-verify the downloaded artifact against the qualified digest
         env:
           EXPECTED: ${{ needs.qualify.outputs.artifact_sha256 }}
+          VERSION: ${{ inputs.version }}
         run: |
           actual=$(sha256sum "$RUNNER_TEMP/ct-release/carbonpanel-controller-ct.tar.zst" | cut -d' ' -f1)
           [ "$actual" = "$EXPECTED" ] || { echo "artifact digest drift; refusing"; exit 1; }
           python3 scripts/proxmox_controller_ct.py verify-archive --require-real \
+            --expected-version "$VERSION" \
             --archive "$RUNNER_TEMP/ct-release/carbonpanel-controller-ct.tar.zst" \
             --checksum "$RUNNER_TEMP/ct-release/carbonpanel-controller-ct.tar.zst.sha256"
       - name: Create draft prerelease only (never product release or latest)
