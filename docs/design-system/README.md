@@ -147,6 +147,7 @@ decorative animation before proceeding. The stored reduced-motion preference
 | Page header | CarbonPageHeader | One title, optional tag, short description and right-aligned actions. The page shell owns the outer gutter; routes do not add their own page padding. |
 | Surface | CarbonTile | Group related content; a whole tile is interactive only when its destination is clear and keyboard-operable. Metric tiles share one hierarchy: sans semibold uppercase label, one large value, footer strip above a divider. Dividers sit above footers, never under headers. |
 | Status | CarbonTag | Include a readable state label; color is supplemental. |
+| Runtime status | ServerRuntimeStatus | State-shaped aperture with a readable label and reason. Stable states are still; transitional states orbit slowly without implying progress, and one stroke contour marks a change. Both reduced-motion paths freeze the orbit and omit the contour. |
 | Text input | CarbonTextInput / CarbonSelect | Label, hint, invalid state and error association; retain entered data on recoverable errors. |
 | Table | CarbonDataTable | Semantic headers, responsive overflow, honest loading/empty/error states, raw-value sorting. |
 | Dialog | CarbonModal / CarbonConfirm | Name, focus lifecycle, keyboard support and an explicit cancellation path. Confirm irreversible actions. |

@@ -1,16 +1,6 @@
 <!-- SPDX-License-Identifier: MPL-2.0 -->
 <script lang="ts">
 	import {
-		CircleHelp,
-		CircleX,
-		Moon,
-		Package,
-		Pause,
-		Power,
-		Square,
-		TriangleAlert
-	} from '@lucide/svelte';
-	import {
 		serverStatusLabel as getStatusDisplayName,
 		serverStatusTone as getStatusTagType
 	} from '$lib/features/servers/presentation';
@@ -25,16 +15,6 @@
 		proxied
 	}: { status: ServerStatus; statusReason: string; proxied: boolean } = $props();
 
-	const runtimeIcons = {
-		[ServerStatus.STOPPED]: Square,
-		[ServerStatus.DEEPSLEEP]: Moon,
-		[ServerStatus.PAUSED]: Pause,
-		[ServerStatus.UNHEALTHY]: TriangleAlert,
-		[ServerStatus.ERROR]: CircleX,
-		[ServerStatus.CREATING]: Package,
-		[ServerStatus.STOPPING]: Power
-	} as const;
-	let RuntimeIcon = $derived(runtimeIcons[status as keyof typeof runtimeIcons] ?? CircleHelp);
 	let ink = $derived(`var(--tag-${getStatusTagType(status)}-text)`);
 
 	let statusDetail = $derived.by(() => {
@@ -60,6 +40,34 @@
 		}
 	});
 
+	/*
+	 * The sigil is a Carbon aperture: four square corner rules around a
+	 * state-shaped core. Stable states are still; only the transitional
+	 * lifecycle states carry a slow, non-determinate orbit. Shape, text and
+	 * color all identify the state, so no meaning survives only in motion.
+	 */
+	const sigilStates: Record<number, string> = {
+		[ServerStatus.CREATING]: 'creating',
+		[ServerStatus.STARTING]: 'starting',
+		[ServerStatus.RUNNING]: 'running',
+		[ServerStatus.STOPPING]: 'stopping',
+		[ServerStatus.STOPPED]: 'stopped',
+		[ServerStatus.RESTARTING]: 'restarting',
+		[ServerStatus.ERROR]: 'error',
+		[ServerStatus.UNHEALTHY]: 'unhealthy',
+		[ServerStatus.PAUSED]: 'paused',
+		[ServerStatus.DEEPSLEEP]: 'deep-sleep'
+	};
+	let sigilState = $derived(sigilStates[status] ?? 'unknown');
+	let busy = $derived(
+		[
+			ServerStatus.CREATING,
+			ServerStatus.STARTING,
+			ServerStatus.RESTARTING,
+			ServerStatus.STOPPING
+		].includes(status)
+	);
+
 	let previousStatus: ServerStatus | undefined;
 	let shiftedTo = $state<ServerStatus>();
 	$effect(() => {
@@ -72,16 +80,20 @@
 		switch (shiftedTo) {
 			case ServerStatus.ERROR:
 			case ServerStatus.UNHEALTHY:
-				return 'attention';
+				return 'alert';
 			case ServerStatus.STOPPING:
 			case ServerStatus.STOPPED:
 			case ServerStatus.PAUSED:
 			case ServerStatus.DEEPSLEEP:
 				return 'settle';
 			default:
-				return 'sweep';
+				return 'engage';
 		}
 	});
+
+	function clearShift() {
+		shiftedTo = undefined;
+	}
 </script>
 
 <div
@@ -91,54 +103,67 @@
 >
 	<h2 class="text-sm font-semibold">Runtime status</h2>
 	<div class="runtime-instrument" aria-hidden="true">
-		<div class="runtime-tracks"></div>
+		<div class="runtime-field"></div>
 		{#key shiftedTo}
 			{#if shiftedTo !== undefined}
-				<div
-					class="runtime-shift"
-					data-shift={shiftDirection}
-					onanimationend={() => (shiftedTo = undefined)}
-				></div>
+				<div class="runtime-contour" data-shift={shiftDirection}>
+					<span class="contour contour--outer"></span>
+					<span class="contour contour--inner" onanimationend={clearShift}></span>
+				</div>
 			{/if}
 		{/key}
-		{#if [ServerStatus.RUNNING, ServerStatus.STARTING, ServerStatus.RESTARTING].includes(status)}
-			<svg
-				class="runtime-drive"
-				class:winding={status !== ServerStatus.RUNNING}
-				viewBox="0 0 90 64"
-				aria-hidden="true"
-			>
-				<path
-					d="M7 55h75M21 54l9-21h4l8 21m13 0 6-20h4l7 20"
-					fill="none"
-					stroke="currentColor"
-					stroke-opacity=".35"
-					stroke-width="1.5"
-				/>
-				<g transform="translate(32 31)">
-					<g class="drive-wheel">
-						<polygon
-							points="16.4,-4.4 16.8,-2.6 20.0,-1.9 20.0,1.9 16.8,2.6 16.4,4.4 15.8,6.2 18.3,8.4 16.4,11.6 13.3,10.6 12.0,12.0 10.6,13.3 11.6,16.4 8.4,18.3 6.2,15.8 4.4,16.4 2.6,16.8 1.9,20.0 -1.9,20.0 -2.6,16.8 -4.4,16.4 -6.2,15.8 -8.4,18.3 -11.6,16.4 -10.6,13.3 -12.0,12.0 -13.3,10.6 -16.4,11.6 -18.3,8.4 -15.8,6.2 -16.4,4.4 -16.8,2.6 -20.0,1.9 -20.0,-1.9 -16.8,-2.6 -16.4,-4.4 -15.8,-6.2 -18.3,-8.4 -16.4,-11.6 -13.3,-10.6 -12.0,-12.0 -10.6,-13.3 -11.6,-16.4 -8.4,-18.3 -6.2,-15.8 -4.4,-16.4 -2.6,-16.8 -1.9,-20.0 1.9,-20.0 2.6,-16.8 4.4,-16.4 6.2,-15.8 8.4,-18.3 11.6,-16.4 10.6,-13.3 12.0,-12.0 13.3,-10.6 16.4,-11.6 18.3,-8.4 15.8,-6.2"
-						/>
-						<path d="M0-12v6m10.4 12-5.2-3m-15.6 3 5.2-3" />
-						<circle r="3.5" />
-					</g>
+		<div class="runtime-sigil" data-state={sigilState}>
+			<svg viewBox="0 0 96 96" aria-hidden="true">
+				<g class="sigil-brackets">
+					<path class="bracket bracket--tl" d="M28 10H10v18" />
+					<path class="bracket bracket--tr" d="M68 10h18v18" />
+					<path class="bracket bracket--br" d="M86 68v18H68" />
+					<path class="bracket bracket--bl" d="M28 86H10V68" />
 				</g>
-				<g transform="translate(63 31) rotate(22.5)">
-					<g class="drive-wheel pinion">
-						<polygon
-							points="10.0,-4.1 10.5,-2.4 13.8,-2.0 13.8,2.0 10.5,2.4 10.0,4.1 9.2,5.7 11.1,8.3 8.3,11.1 5.7,9.2 4.1,10.0 2.4,10.5 2.0,13.8 -2.0,13.8 -2.4,10.5 -4.1,10.0 -5.7,9.2 -8.3,11.1 -11.1,8.3 -9.2,5.7 -10.0,4.1 -10.5,2.4 -13.8,2.0 -13.8,-2.0 -10.5,-2.4 -10.0,-4.1 -9.2,-5.7 -11.1,-8.3 -8.3,-11.1 -5.7,-9.2 -4.1,-10.0 -2.4,-10.5 -2.0,-13.8 2.0,-13.8 2.4,-10.5 4.1,-10.0 5.7,-9.2 8.3,-11.1 11.1,-8.3 9.2,-5.7"
-						/>
-						<path d="M0-7v3m6.1 7-2.6-1.5m-9.6 1.5 2.6-1.5" />
-						<circle r="2.25" />
+
+				{#if sigilState === 'running'}
+					<path
+						class="core core--running"
+						d="M48 33 63 48 48 63 33 48Zm0 8 7 7-7 7-7-7Z"
+						fill-rule="evenodd"
+					/>
+				{:else if sigilState === 'creating' || sigilState === 'starting'}
+					<path class="core" d="M48 34 62 48 48 62 34 48Z" />
+				{:else if sigilState === 'restarting'}
+					<path class="core" d="M48 36 60 48 48 60 36 48Z" />
+					<path class="core core--echo" d="M48 30 66 48 48 66 30 48Z" />
+				{:else if sigilState === 'stopping'}
+					<path class="core core--small" d="M48 38 58 48 48 58 38 48Z" />
+				{:else if sigilState === 'stopped'}
+					<path class="core core--small" d="M48 38 58 48 48 58 38 48Z" />
+				{:else if sigilState === 'paused'}
+					<rect class="core core--fill" x="38" y="36" width="7" height="24" />
+					<rect class="core core--fill" x="51" y="36" width="7" height="24" />
+				{:else if sigilState === 'deep-sleep'}
+					<path class="core" d="M48 35 62 48 48 61 34 48Z" />
+					<path class="core core--fill core--dim" d="M48 35 34 48 48 61Z" />
+				{:else if sigilState === 'unhealthy'}
+					<path class="core core--broken" d="M48 35 62 48M48 61 34 48" />
+					<path class="core core--fault" d="M64 34h6" />
+				{:else if sigilState === 'error'}
+					<path class="core core--small" d="M48 37 59 48 48 59 37 48Z" />
+					<path class="core core--broken" d="M42 42 54 54M54 42 42 54" />
+				{:else}
+					<path class="core core--small" d="M48 38 58 48 48 58 38 48Z" />
+				{/if}
+
+				{#if busy}
+					<g class="sigil-orbit sigil-orbit--a">
+						<rect x="45.5" y="4" width="5" height="5" />
 					</g>
-				</g>
+					{#if sigilState === 'restarting'}
+						<g class="sigil-orbit sigil-orbit--b">
+							<rect x="45.5" y="87" width="5" height="5" />
+						</g>
+					{/if}
+				{/if}
 			</svg>
-		{:else}
-			<span class="runtime-emblem" aria-hidden="true">
-				<RuntimeIcon size={24} strokeWidth={1.5} />
-			</span>
-		{/if}
+		</div>
 	</div>
 	<div class="space-y-1 border-t border-border pt-2.5" aria-live="polite" aria-atomic="true">
 		<p class="text-xl leading-tight font-medium first-letter:uppercase">
@@ -163,167 +188,245 @@
 		background: color-mix(in srgb, var(--card) 72%, var(--background));
 		color: var(--runtime-ink);
 	}
-	.runtime-tracks {
+
+	/* A quiet technical field: edge ticks and a single horizon rule, never a
+	 * bright wash behind the mark. */
+	.runtime-field {
 		position: absolute;
 		inset: 0;
-		background:
-			linear-gradient(transparent calc(50% - 1px), var(--border) 50%, transparent calc(50% + 1px)),
-			radial-gradient(
-					circle,
-					color-mix(in srgb, currentColor 30%, transparent) 1px,
-					transparent 1px
-				)
-				center / 12px 12px;
-		mask-image: linear-gradient(to right, transparent, black 25% 75%, transparent);
+		background: linear-gradient(90deg, transparent, var(--border) 18% 82%, transparent) center /
+			100% 1px no-repeat;
+		opacity: 0.8;
 	}
-	.runtime-tracks::before,
-	.runtime-tracks::after {
+	.runtime-field::before,
+	.runtime-field::after {
 		position: absolute;
-		inset-inline: 12%;
+		inset-inline: 9%;
 		height: 5px;
 		background: repeating-linear-gradient(
 			90deg,
-			color-mix(in srgb, currentColor 28%, transparent) 0 1px,
-			transparent 1px 8px
+			color-mix(in srgb, currentColor 24%, transparent) 0 1px,
+			transparent 1px 9px
 		);
 		content: '';
 	}
-	.runtime-tracks::before {
+	.runtime-field::before {
 		inset-block-start: 5px;
 	}
-	.runtime-tracks::after {
+	.runtime-field::after {
 		inset-block-end: 5px;
 	}
-	.runtime-shift {
-		position: absolute;
-		inset: 0;
-		opacity: 0;
-	}
-	.runtime-shift[data-shift='sweep'] {
-		background: linear-gradient(
-			90deg,
-			transparent 5%,
-			color-mix(in srgb, currentColor 5%, transparent) 37%,
-			color-mix(in srgb, currentColor 20%, transparent) 53% 54%,
-			color-mix(in srgb, currentColor 10%, transparent) 54% 57%,
-			transparent 57% 61%,
-			color-mix(in srgb, currentColor 9%, transparent) 61% 62%,
-			transparent 95%
-		);
-		animation: instrument-sweep 1.25s var(--ease-out-quart);
-	}
-	.runtime-shift[data-shift='settle'] {
-		background: repeating-linear-gradient(
-			180deg,
-			transparent 0 8px,
-			color-mix(in srgb, currentColor 16%, transparent) 8px 10px
-		);
-		animation: instrument-settle 900ms var(--ease-out-quart);
-	}
-	.runtime-shift[data-shift='attention'] {
-		border-inline: 2px solid var(--runtime-ink);
-		background: color-mix(in srgb, currentColor 18%, transparent);
-		animation: instrument-attention 950ms var(--ease-out-quart);
-	}
-	@keyframes instrument-sweep {
-		from {
-			transform: translateX(-80%);
-		}
-		24% {
-			opacity: 1;
-		}
-		to {
-			transform: translateX(80%);
-		}
-	}
-	@keyframes instrument-settle {
-		from {
-			opacity: 1;
-		}
-		to {
-			transform: translateY(30%);
-		}
-	}
-	@keyframes instrument-attention {
-		from {
-			transform: scaleX(0.45);
-		}
-		32% {
-			opacity: 0.9;
-		}
-		to {
-			transform: scaleX(1);
-		}
-	}
-	.runtime-emblem {
+
+	.runtime-sigil {
+		position: relative;
+		z-index: 1;
 		display: grid;
-		flex: none;
-		width: 3.5rem;
+		width: min(7rem, 50%);
 		aspect-ratio: 1;
-		z-index: 1;
 		place-items: center;
-		border: 1px solid currentColor;
-		background-color: color-mix(in srgb, currentColor 7%, var(--card));
 	}
-	.runtime-drive {
-		flex: none;
-		width: min(9rem, 60%);
-		z-index: 1;
-		height: auto;
+	.runtime-sigil svg {
+		width: 100%;
+		height: 100%;
+		overflow: visible;
 	}
-	.drive-wheel {
-		fill: var(--card);
+
+	.sigil-brackets {
+		transform-box: view-box;
+		transform-origin: center;
+		transition: transform var(--motion-surface) var(--ease-out-quart);
+	}
+	.bracket {
+		fill: none;
 		stroke: currentColor;
-		stroke-width: 1.4;
-		stroke-linejoin: round;
-		animation: drive-turn 12s linear infinite;
+		stroke-width: 1.75;
+		stroke-linecap: square;
+		stroke-opacity: 0.6;
 	}
-	.drive-wheel polygon {
-		fill: color-mix(in srgb, currentColor 10%, var(--card));
+	.runtime-sigil[data-state='stopping'] .sigil-brackets,
+	.runtime-sigil[data-state='stopped'] .sigil-brackets {
+		transform: scale(0.82);
 	}
-	.pinion {
-		animation-duration: 8s;
+	.runtime-sigil[data-state='paused'] .sigil-brackets,
+	.runtime-sigil[data-state='deep-sleep'] .sigil-brackets {
+		transform: scale(0.88);
+	}
+	.runtime-sigil[data-state='unhealthy'] .sigil-brackets {
+		transform: translate(2px, -2px);
+	}
+
+	.core {
+		fill: none;
+		stroke: currentColor;
+		stroke-width: 2;
+		stroke-linecap: square;
+		stroke-linejoin: miter;
+	}
+	.core--running {
+		fill: currentColor;
+		stroke: none;
+	}
+	.core--fill {
+		fill: currentColor;
+		stroke: none;
+	}
+	.core--dim {
+		fill-opacity: 0.55;
+	}
+	.core--small {
+		stroke-opacity: 0.7;
+	}
+	.core--echo {
+		stroke-opacity: 0.3;
+	}
+	.core--broken {
+		stroke-opacity: 0.8;
+	}
+	.core--fault {
+		stroke-width: 2;
+		stroke-opacity: 0.9;
+	}
+
+	/* The orbit is deliberately slower than a spinner and has no filled track,
+	 * so it reports activity rather than progress. */
+	.sigil-orbit {
+		transform-box: view-box;
+		transform-origin: center;
+		animation: runtime-orbit calc(var(--carbon-motion-pulse-duration) * 4) linear infinite;
+	}
+	.sigil-orbit rect {
+		fill: currentColor;
+		opacity: 0.7;
+	}
+	.sigil-orbit--b {
+		animation-direction: reverse;
+		animation-duration: calc(var(--carbon-motion-pulse-duration) * 5);
+	}
+	.runtime-sigil[data-state='stopping'] .sigil-orbit {
+		animation-direction: reverse;
+		animation-duration: calc(var(--carbon-motion-pulse-duration) * 5);
+	}
+	.runtime-sigil[data-state='restarting'] .sigil-orbit--a {
 		animation-direction: reverse;
 	}
-	.winding .drive-wheel {
-		animation: drive-engage 3s cubic-bezier(0.35, 0, 0.3, 1) infinite;
-	}
-	.winding .pinion {
-		animation-name: pinion-engage;
-	}
-	@keyframes drive-turn {
+	@keyframes runtime-orbit {
 		to {
 			transform: rotate(360deg);
 		}
 	}
-	@keyframes drive-engage {
-		0%,
-		25% {
-			transform: rotate(0);
+
+	/* A one-shot contour around the mark. Engage opens and rotates the square;
+	 * settle contracts it; alert fractures it into two halves. All three are
+	 * stroke-only, so no state arrives as a background glow. */
+	.runtime-contour {
+		position: absolute;
+		inset: 0;
+		z-index: 0;
+		display: grid;
+		pointer-events: none;
+		place-items: center;
+	}
+	.contour {
+		position: absolute;
+		width: 5.25rem;
+		aspect-ratio: 1;
+		border: 1.5px solid currentColor;
+		opacity: 0;
+	}
+	.contour--inner {
+		width: 3.5rem;
+	}
+	.runtime-contour[data-shift='engage'] .contour {
+		animation: runtime-engage calc(var(--motion-surface) + var(--motion-instant))
+			var(--ease-out-quart) both;
+	}
+	.runtime-contour[data-shift='engage'] .contour--inner {
+		animation-delay: calc(var(--motion-stagger-step) * 2);
+	}
+	.runtime-contour[data-shift='settle'] .contour {
+		animation: runtime-settle calc(var(--motion-surface) + var(--motion-instant))
+			var(--ease-out-quart) both;
+	}
+	.runtime-contour[data-shift='settle'] .contour--inner {
+		animation-delay: calc(var(--motion-stagger-step) * 2);
+	}
+	.runtime-contour[data-shift='alert'] .contour {
+		width: 5rem;
+		animation: runtime-alert calc(var(--motion-surface) + var(--motion-base)) var(--ease-out-quart)
+			both;
+	}
+	.runtime-contour[data-shift='alert'] .contour--outer {
+		clip-path: inset(0 50% 0 0);
+		animation-name: runtime-alert-left;
+	}
+	.runtime-contour[data-shift='alert'] .contour--inner {
+		clip-path: inset(0 0 0 50%);
+		animation-name: runtime-alert-right;
+	}
+	@keyframes runtime-engage {
+		0% {
+			transform: scale(0.72) rotate(-45deg);
+			opacity: 0;
 		}
-		85%,
+		30% {
+			opacity: 0.55;
+		}
 		100% {
-			transform: rotate(240deg);
+			transform: scale(1.3) rotate(0);
+			opacity: 0;
 		}
 	}
-	@keyframes pinion-engage {
-		0%,
-		25% {
-			transform: rotate(0);
+	@keyframes runtime-settle {
+		0% {
+			transform: scale(1.28) rotate(45deg);
+			opacity: 0.5;
 		}
-		85%,
 		100% {
-			transform: rotate(-360deg);
+			transform: scale(0.78) rotate(0);
+			opacity: 0;
 		}
 	}
+	@keyframes runtime-alert-left {
+		0% {
+			transform: translateX(0);
+			opacity: 0;
+		}
+		25% {
+			opacity: 0.6;
+		}
+		100% {
+			transform: translateX(-0.55rem);
+			opacity: 0;
+		}
+	}
+	@keyframes runtime-alert-right {
+		0% {
+			transform: translateX(0);
+			opacity: 0;
+		}
+		25% {
+			opacity: 0.6;
+		}
+		100% {
+			transform: translateX(0.55rem);
+			opacity: 0;
+		}
+	}
+
 	@media (prefers-reduced-motion: reduce) {
-		.runtime-drive .drive-wheel,
-		.runtime-shift[data-shift] {
+		.sigil-orbit,
+		.runtime-contour .contour {
 			animation: none;
 		}
+		.sigil-brackets {
+			transition: none;
+		}
 	}
-	:global([data-carbon-motion='reduced']) .runtime-drive .drive-wheel,
-	:global([data-carbon-motion='reduced']) .runtime-shift[data-shift] {
+	:global([data-carbon-motion='reduced']) .sigil-orbit,
+	:global([data-carbon-motion='reduced']) .runtime-contour .contour {
 		animation: none;
+	}
+	:global([data-carbon-motion='reduced']) .sigil-brackets {
+		transition: none;
 	}
 </style>

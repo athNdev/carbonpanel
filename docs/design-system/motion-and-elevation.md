@@ -52,6 +52,23 @@ No animation is applied automatically. Avoid staging routine content or repeated
 updates. For exit, use a short fade or small movement and do not hold up an
 action to play an effect.
 
+## Ongoing status graphics
+
+The shared server runtime mark is a state-shaped aperture: four square corner
+rules around a diamond core. Shape, state label and colour all identify the
+state; colour is never the only cue. Stable states (running, stopped, paused
+and deep sleep) are still. Only transitional lifecycle states (creating,
+starting, restarting and stopping) carry a slow orbit marker. The orbit has no
+filled track, percentage or endpoint, so it reports activity rather than
+fictitious progress, and it is slower than the general spinner.
+
+A status change plays one stroke-only contour around the mark. Engage expands
+and rotates a square, settle contracts it, and alert fractures it into two
+halves. The contour derives its roughly 600–700 ms run from the surface and
+instant/base duration tokens, runs once, never loops and never paints a
+background glow. The new shape and text carry the state after the animation
+ends.
+
 ## Reduced motion
 
 Honor `prefers-reduced-motion: reduce` in every consuming surface, and the
@@ -61,6 +78,10 @@ retain labels and non-motion state cues. The standalone homepage and the
 application have reduced-motion rules, but individual legacy components still
 need review. Test with the preference enabled and verify that tasks remain
 understandable and operable.
+
+Both reduced-motion paths freeze the runtime orbit in place and suppress the
+state-change contour entirely. The state label, reason text and static sigil
+remain, so the card stays understandable without animation.
 
 ## Elevation and shadows
 
