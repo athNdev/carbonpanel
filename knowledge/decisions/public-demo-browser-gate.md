@@ -27,8 +27,11 @@ not merely "no observations".
 
 The coverage matrix is generated from the SvelteKit route tree and protobuf
 contracts; regenerating it is the drift check. Each route and generated method
-carries a stage, status and evidence. Methods default to `pending` until a demo
-owner declares them modeled or deliberately unavailable.
+carries a stage, status and evidence. Generated methods must be declared
+`modeled` only when a typed handler is registered, or `unavailable` when the
+fail-closed `Code.Unimplemented` guard is the node of truth. Non-pending
+evidence names a concrete handler or guard by repo path, and a missing path or
+handler anchor fails validation. No checked-in method may remain `pending`.
 
 Eligibility is atomic per stage. `baseline` needs only harness and matrix
 evidence. `artifact` adds anonymous first visit, badge, every deep link,

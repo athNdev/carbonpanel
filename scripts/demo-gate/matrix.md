@@ -7,7 +7,7 @@ Design baseline: `40bc3a0e09675299195bda5a9083c84289c3cfac`
 
 - Routes: 21
 - Services: 28
-- Generated methods: 255 (0 modeled, 0 unavailable, 255 pending)
+- Generated methods: 255 (80 modeled, 175 unavailable, 0 pending)
 
 ## Stages
 
@@ -80,259 +80,259 @@ Design baseline: `40bc3a0e09675299195bda5a9083c84289c3cfac`
 
 | Method | Stream | Status | Evidence |
 | --- | --- | --- | --- |
-| `ActivityService.ListActivityLogs` | unary | pending |  |
-| `AuthService.ChangePassword` | unary | pending |  |
-| `AuthService.CreateAPIToken` | unary | pending |  |
-| `AuthService.CreateInvite` | unary | pending |  |
-| `AuthService.DeleteAPIToken` | unary | pending |  |
-| `AuthService.DeleteInvite` | unary | pending |  |
-| `AuthService.GetAuthConfig` | unary | pending |  |
-| `AuthService.GetAuthStatus` | unary | pending |  |
-| `AuthService.GetCurrentUser` | unary | pending |  |
-| `AuthService.GetInvite` | unary | pending |  |
-| `AuthService.GetOIDCLoginURL` | unary | pending |  |
-| `AuthService.ListAPITokens` | unary | pending |  |
-| `AuthService.ListInvites` | unary | pending |  |
-| `AuthService.Login` | unary | pending |  |
-| `AuthService.Logout` | unary | pending |  |
-| `AuthService.Register` | unary | pending |  |
-| `AuthService.UpdateAuthSettings` | unary | pending |  |
-| `AuthService.UseRecoveryKey` | unary | pending |  |
-| `AuthService.ValidateInvite` | unary | pending |  |
-| `BackupService.CreateBackup` | unary | pending |  |
-| `BackupService.DeleteBackup` | unary | pending |  |
-| `BackupService.ListBackups` | unary | pending |  |
-| `BackupService.RestoreBackup` | unary | pending |  |
-| `BackupService.SetBackupLocked` | unary | pending |  |
-| `BlueprintService.GetBlueprint` | unary | pending |  |
-| `BlueprintService.ListBlueprints` | unary | pending |  |
-| `ConfigService.DiscardUpdateBatch` | unary | pending |  |
-| `ConfigService.GetGlobalSettings` | unary | pending |  |
-| `ConfigService.GetServerConfig` | unary | pending |  |
-| `ConfigService.GetUpdateBatch` | unary | pending |  |
-| `ConfigService.SyncGlobalSettingsToServers` | unary | pending |  |
-| `ConfigService.UpdateGlobalSettings` | unary | pending |  |
-| `ConfigService.UpdateServerConfig` | unary | pending |  |
-| `ConfigService.ValidateProviderKey` | unary | pending |  |
-| `DatapackService.DeleteDatapack` | unary | pending |  |
-| `DatapackService.InstallDatapack` | unary | pending |  |
-| `DatapackService.ListDatapacks` | unary | pending |  |
-| `DatapackService.SearchDatapacks` | unary | pending |  |
-| `DatapackService.UploadDatapack` | unary | pending |  |
-| `FileService.CloseStream` | unary | pending |  |
-| `FileService.CopyFile` | unary | pending |  |
-| `FileService.CreateArchive` | unary | pending |  |
-| `FileService.CreateFolder` | unary | pending |  |
-| `FileService.DeleteFile` | unary | pending |  |
-| `FileService.DownloadArchive` | unary | pending |  |
-| `FileService.DownloadRemoteArchive` | unary | pending |  |
-| `FileService.ExportWorld` | unary | pending |  |
-| `FileService.ExtractArchive` | unary | pending |  |
-| `FileService.GetExtractionStatus` | unary | pending |  |
-| `FileService.GetFile` | unary | pending |  |
-| `FileService.GetRemoteArchiveProgress` | unary | pending |  |
-| `FileService.InitFileDownload` | unary | pending |  |
-| `FileService.ListFiles` | unary | pending |  |
-| `FileService.MoveFile` | unary | pending |  |
-| `FileService.OpenStream` | unary | pending |  |
-| `FileService.ReadStreamFrame` | unary | pending |  |
-| `FileService.RenameFile` | unary | pending |  |
-| `FileService.SaveUploadedFile` | unary | pending |  |
-| `FileService.UpdateFile` | unary | pending |  |
-| `MinecraftService.GetDockerImages` | unary | pending |  |
-| `MinecraftService.GetLoaderVersions` | unary | pending |  |
-| `MinecraftService.GetMinecraftVersions` | unary | pending |  |
-| `MinecraftService.GetModLoaders` | unary | pending |  |
-| `ModBrowseService.GetModVersions` | unary | pending |  |
-| `ModBrowseService.InstallMods` | unary | pending |  |
-| `ModBrowseService.SearchMods` | unary | pending |  |
-| `ModService.DeleteMod` | unary | pending |  |
-| `ModService.GetFabricOptimizationStack` | unary | pending |  |
-| `ModService.GetMod` | unary | pending |  |
-| `ModService.ImportUploadedMod` | unary | pending |  |
-| `ModService.InstallFabricOptimizationStack` | unary | pending |  |
-| `ModService.ListMods` | unary | pending |  |
-| `ModService.UpdateMod` | unary | pending |  |
-| `ModpackService.DeleteModpack` | unary | pending |  |
-| `ModpackService.GetIndexerStatus` | unary | pending |  |
-| `ModpackService.GetModpack` | unary | pending |  |
-| `ModpackService.GetModpackBySlug` | unary | pending |  |
-| `ModpackService.GetModpackByURL` | unary | pending |  |
-| `ModpackService.GetModpackConfig` | unary | pending |  |
-| `ModpackService.GetModpackFiles` | unary | pending |  |
-| `ModpackService.GetModpackVersions` | unary | pending |  |
-| `ModpackService.ImportRemoteModpack` | unary | pending |  |
-| `ModpackService.ImportUploadedModpack` | unary | pending |  |
-| `ModpackService.ListFavorites` | unary | pending |  |
-| `ModpackService.SearchModpacks` | unary | pending |  |
-| `ModpackService.SyncModpackFiles` | unary | pending |  |
-| `ModpackService.SyncModpacks` | unary | pending |  |
-| `ModpackService.ToggleFavorite` | unary | pending |  |
-| `ModuleService.CreateModule` | unary | pending |  |
-| `ModuleService.CreateModuleTemplate` | unary | pending |  |
-| `ModuleService.DeleteModule` | unary | pending |  |
-| `ModuleService.DeleteModuleTemplate` | unary | pending |  |
-| `ModuleService.GetAvailableAliases` | unary | pending |  |
-| `ModuleService.GetModule` | unary | pending |  |
-| `ModuleService.GetModuleLogs` | unary | pending |  |
-| `ModuleService.GetModuleTemplate` | unary | pending |  |
-| `ModuleService.GetNextAvailableModulePort` | unary | pending |  |
-| `ModuleService.GetResolvedAliases` | unary | pending |  |
-| `ModuleService.ListModuleTemplates` | unary | pending |  |
-| `ModuleService.ListModules` | unary | pending |  |
-| `ModuleService.RecreateModule` | unary | pending |  |
-| `ModuleService.RestartModule` | unary | pending |  |
-| `ModuleService.StartModule` | unary | pending |  |
-| `ModuleService.StopModule` | unary | pending |  |
-| `ModuleService.UpdateModule` | unary | pending |  |
-| `ModuleService.UpdateModuleTemplate` | unary | pending |  |
-| `NodeControlService.AckOperation` | unary | pending |  |
-| `NodeControlService.BeginEnrollmentChallenge` | unary | pending |  |
-| `NodeControlService.ClaimEnrollment` | unary | pending |  |
-| `NodeControlService.CreateEnrollment` | unary | pending |  |
-| `NodeControlService.DispatchOperation` | unary | pending |  |
-| `NodeControlService.NegotiateVersion` | unary | pending |  |
-| `NodeControlService.OpenControlSession` | unary | pending |  |
-| `NodeControlService.ReportHealth` | unary | pending |  |
-| `NodeControlService.ReportPreflight` | unary | pending |  |
-| `NodeControlService.RevokeCredential` | unary | pending |  |
-| `NodeService.CreateNode` | unary | pending |  |
-| `NodeService.DeleteNode` | unary | pending |  |
-| `NodeService.GetNode` | unary | pending |  |
-| `NodeService.ListNodes` | unary | pending |  |
-| `NodeService.PingNode` | unary | pending |  |
-| `NodeService.ScanNodes` | unary | pending |  |
-| `NodeService.UpdateNode` | unary | pending |  |
-| `OperationService.GetOperation` | unary | pending |  |
-| `OperationService.ListOperations` | unary | pending |  |
-| `OperationService.ResolveOperation` | unary | pending |  |
-| `PackwizService.AddPackMod` | unary | pending |  |
-| `PackwizService.AddUrlMod` | unary | pending |  |
-| `PackwizService.BatchPackMods` | unary | pending |  |
-| `PackwizService.CheckUpdates` | unary | pending |  |
-| `PackwizService.ClonePack` | unary | pending |  |
-| `PackwizService.DeletePack` | unary | pending |  |
-| `PackwizService.DeletePackMod` | unary | pending |  |
-| `PackwizService.GetPack` | unary | pending |  |
-| `PackwizService.ListPacks` | unary | pending |  |
-| `PackwizService.RefreshPack` | unary | pending |  |
-| `PackwizService.UpdatePackMod` | unary | pending |  |
-| `PlayerService.BanPlayer` | unary | pending |  |
-| `PlayerService.BulkPlayerAction` | unary | pending |  |
-| `PlayerService.GetPlayer` | unary | pending |  |
-| `PlayerService.GetPlayerDeepData` | unary | pending |  |
-| `PlayerService.GetPlayerSkin` | unary | pending |  |
-| `PlayerService.KickPlayer` | unary | pending |  |
-| `PlayerService.ListPlayerAccess` | unary | pending |  |
-| `PlayerService.ListPlayerCapabilities` | unary | pending |  |
-| `PlayerService.ListPlayerHistory` | unary | pending |  |
-| `PlayerService.ListPlayerSessions` | unary | pending |  |
-| `PlayerService.ListPlayers` | unary | pending |  |
-| `PlayerService.LookupPlayer` | unary | pending |  |
-| `PlayerService.PardonPlayer` | unary | pending |  |
-| `PlayerService.RefreshPlayerSkin` | unary | pending |  |
-| `PlayerService.SetOperator` | unary | pending |  |
-| `PlayerService.SetWhitelistEntry` | unary | pending |  |
-| `PlayerService.UndoPlayerAction` | unary | pending |  |
-| `ProxyService.CreateProxyListener` | unary | pending |  |
-| `ProxyService.DeleteProxyListener` | unary | pending |  |
-| `ProxyService.GetProxyListeners` | unary | pending |  |
-| `ProxyService.GetProxyRoutes` | unary | pending |  |
-| `ProxyService.GetProxyStatus` | unary | pending |  |
-| `ProxyService.GetServerRouting` | unary | pending |  |
-| `ProxyService.GetVelocitySecret` | unary | pending |  |
-| `ProxyService.RotateVelocitySecret` | unary | pending |  |
-| `ProxyService.SyncVelocitySecretToServer` | unary | pending |  |
-| `ProxyService.UpdateProxyConfig` | unary | pending |  |
-| `ProxyService.UpdateProxyListener` | unary | pending |  |
-| `ProxyService.UpdateServerRouting` | unary | pending |  |
-| `RoleService.AssignRole` | unary | pending |  |
-| `RoleService.CreateRole` | unary | pending |  |
-| `RoleService.DeleteRole` | unary | pending |  |
-| `RoleService.GetPermissionMatrix` | unary | pending |  |
-| `RoleService.GetRole` | unary | pending |  |
-| `RoleService.GetUserRoles` | unary | pending |  |
-| `RoleService.ListRoles` | unary | pending |  |
-| `RoleService.UnassignRole` | unary | pending |  |
-| `RoleService.UpdatePermissions` | unary | pending |  |
-| `RoleService.UpdateRole` | unary | pending |  |
-| `ServerService.ClearServerLogs` | unary | pending |  |
-| `ServerService.CreateServer` | unary | pending |  |
-| `ServerService.DeepSleepServer` | unary | pending |  |
-| `ServerService.DeleteServer` | unary | pending |  |
-| `ServerService.ExportServerArchive` | unary | pending |  |
-| `ServerService.GetNextAvailablePort` | unary | pending |  |
-| `ServerService.GetServer` | unary | pending |  |
-| `ServerService.GetServerLogs` | unary | pending |  |
-| `ServerService.ListServerPlayers` | unary | pending |  |
-| `ServerService.ListServers` | unary | pending |  |
-| `ServerService.MigrateServer` | unary | pending |  |
-| `ServerService.PauseServer` | unary | pending |  |
-| `ServerService.PreviewServerArchive` | unary | pending |  |
-| `ServerService.RecreateServer` | unary | pending |  |
-| `ServerService.RestartServer` | unary | pending |  |
-| `ServerService.SendCommand` | unary | pending |  |
-| `ServerService.StartServer` | unary | pending |  |
-| `ServerService.StopServer` | unary | pending |  |
-| `ServerService.UpdateServer` | unary | pending |  |
-| `ServerService.UploadToMCLogs` | unary | pending |  |
-| `StagedConfigService.ApplyStagedChange` | unary | pending |  |
-| `StagedConfigService.DiscardStagedChange` | unary | pending |  |
-| `StagedConfigService.ListStagedChanges` | unary | pending |  |
-| `StagedConfigService.RollbackStagedChange` | unary | pending |  |
-| `StagedConfigService.StageConfigChange` | unary | pending |  |
-| `SubuserService.ListSubusers` | unary | pending |  |
-| `SubuserService.RemoveSubuser` | unary | pending |  |
-| `SubuserService.SetSubuser` | unary | pending |  |
-| `SupportService.DownloadSupportBundle` | unary | pending |  |
-| `SupportService.GenerateSupportBundle` | unary | pending |  |
-| `SupportService.GetApplicationLogs` | unary | pending |  |
-| `SupportService.UploadSupportBundle` | unary | pending |  |
-| `TaskService.CancelExecution` | unary | pending |  |
-| `TaskService.CreateTask` | unary | pending |  |
-| `TaskService.DeleteTask` | unary | pending |  |
-| `TaskService.GetSchedulerStatus` | unary | pending |  |
-| `TaskService.GetTask` | unary | pending |  |
-| `TaskService.GetTaskExecution` | unary | pending |  |
-| `TaskService.ListServerExecutions` | unary | pending |  |
-| `TaskService.ListTaskExecutions` | unary | pending |  |
-| `TaskService.ListTasks` | unary | pending |  |
-| `TaskService.ToggleTask` | unary | pending |  |
-| `TaskService.TriggerTask` | unary | pending |  |
-| `TaskService.UpdateTask` | unary | pending |  |
-| `UploadService.CancelUpload` | unary | pending |  |
-| `UploadService.GetUploadStatus` | unary | pending |  |
-| `UploadService.InitUpload` | unary | pending |  |
-| `UploadService.UploadChunk` | unary | pending |  |
-| `UserService.BeginOIDCLink` | unary | pending |  |
-| `UserService.CreateUser` | unary | pending |  |
-| `UserService.DeleteUser` | unary | pending |  |
-| `UserService.GetUser` | unary | pending |  |
-| `UserService.ListUsers` | unary | pending |  |
-| `UserService.UpdateUser` | unary | pending |  |
-| `WorldService.BindWorld` | unary | pending |  |
-| `WorldService.CheckCompatibility` | unary | pending |  |
-| `WorldService.CreateWorldFromConfig` | unary | pending |  |
-| `WorldService.GetBinding` | unary | pending |  |
-| `WorldService.GetImportJob` | unary | pending |  |
-| `WorldService.GetProviderCapabilities` | unary | pending |  |
-| `WorldService.GetRevision` | unary | pending |  |
-| `WorldService.GetWorldConfigSchema` | unary | pending |  |
-| `WorldService.GetWorldEntry` | unary | pending |  |
-| `WorldService.ImportWorld` | unary | pending |  |
-| `WorldService.ListBindings` | unary | pending |  |
-| `WorldService.ListImportJobs` | unary | pending |  |
-| `WorldService.ListRevisions` | unary | pending |  |
-| `WorldService.ListWorldEntries` | unary | pending |  |
-| `WorldService.PreviewWorldConfig` | unary | pending |  |
-| `WorldService.ResolveWorldOperation` | unary | pending |  |
-| `WorldService.SearchWorldArtifacts` | unary | pending |  |
-| `WorldService.UnbindWorld` | unary | pending |  |
-| `WorldViewService.GetWorldViewSession` | unary | pending |  |
-| `WorldViewService.GetWorldViewStatus` | unary | pending |  |
-| `WorldViewService.ListCapabilities` | unary | pending |  |
-| `WorldViewService.ListMapOverlays` | unary | pending |  |
-| `WorldViewService.ListWorldViewTargets` | unary | pending |  |
-| `WorldViewService.SetMapOverlay` | unary | pending |  |
-| `WorldViewService.SetPlayerVisibility` | unary | pending |  |
+| `ActivityService.ListActivityLogs` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (audit log history is not seeded in the synthetic session) |
+| `AuthService.ChangePassword` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (credential, invite, token, OIDC and recovery flows are outside the synthetic session) |
+| `AuthService.CreateAPIToken` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (credential, invite, token, OIDC and recovery flows are outside the synthetic session) |
+| `AuthService.CreateInvite` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (credential, invite, token, OIDC and recovery flows are outside the synthetic session) |
+| `AuthService.DeleteAPIToken` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (credential, invite, token, OIDC and recovery flows are outside the synthetic session) |
+| `AuthService.DeleteInvite` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (credential, invite, token, OIDC and recovery flows are outside the synthetic session) |
+| `AuthService.GetAuthConfig` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (credential, invite, token, OIDC and recovery flows are outside the synthetic session) |
+| `AuthService.GetAuthStatus` | unary | modeled | web/carbon-panel/src/lib/public-demo/boot.ts#AuthService.getAuthStatus |
+| `AuthService.GetCurrentUser` | unary | modeled | web/carbon-panel/src/lib/public-demo/boot.ts#AuthService.getCurrentUser |
+| `AuthService.GetInvite` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (credential, invite, token, OIDC and recovery flows are outside the synthetic session) |
+| `AuthService.GetOIDCLoginURL` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (credential, invite, token, OIDC and recovery flows are outside the synthetic session) |
+| `AuthService.ListAPITokens` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (credential, invite, token, OIDC and recovery flows are outside the synthetic session) |
+| `AuthService.ListInvites` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (credential, invite, token, OIDC and recovery flows are outside the synthetic session) |
+| `AuthService.Login` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (credential, invite, token, OIDC and recovery flows are outside the synthetic session) |
+| `AuthService.Logout` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (credential, invite, token, OIDC and recovery flows are outside the synthetic session) |
+| `AuthService.Register` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (credential, invite, token, OIDC and recovery flows are outside the synthetic session) |
+| `AuthService.UpdateAuthSettings` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (credential, invite, token, OIDC and recovery flows are outside the synthetic session) |
+| `AuthService.UseRecoveryKey` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (credential, invite, token, OIDC and recovery flows are outside the synthetic session) |
+| `AuthService.ValidateInvite` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (credential, invite, token, OIDC and recovery flows are outside the synthetic session) |
+| `BackupService.CreateBackup` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (no backup store is modeled) |
+| `BackupService.DeleteBackup` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (no backup store is modeled) |
+| `BackupService.ListBackups` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (no backup store is modeled) |
+| `BackupService.RestoreBackup` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (no backup store is modeled) |
+| `BackupService.SetBackupLocked` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (no backup store is modeled) |
+| `BlueprintService.GetBlueprint` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (no blueprint fixtures are modeled) |
+| `BlueprintService.ListBlueprints` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (no blueprint fixtures are modeled) |
+| `ConfigService.DiscardUpdateBatch` | unary | modeled | web/carbon-panel/src/lib/public-demo/settings/config.ts#createDemoConfigHandlers.discardUpdateBatch |
+| `ConfigService.GetGlobalSettings` | unary | modeled | web/carbon-panel/src/lib/public-demo/settings/config.ts#createDemoConfigHandlers.getGlobalSettings |
+| `ConfigService.GetServerConfig` | unary | modeled | web/carbon-panel/src/lib/public-demo/settings/config.ts#createDemoConfigHandlers.getServerConfig |
+| `ConfigService.GetUpdateBatch` | unary | modeled | web/carbon-panel/src/lib/public-demo/settings/config.ts#createDemoConfigHandlers.getUpdateBatch |
+| `ConfigService.SyncGlobalSettingsToServers` | unary | modeled | web/carbon-panel/src/lib/public-demo/settings/config.ts#createDemoConfigHandlers.syncGlobalSettingsToServers |
+| `ConfigService.UpdateGlobalSettings` | unary | modeled | web/carbon-panel/src/lib/public-demo/settings/config.ts#createDemoConfigHandlers.updateGlobalSettings |
+| `ConfigService.UpdateServerConfig` | unary | modeled | web/carbon-panel/src/lib/public-demo/settings/config.ts#createDemoConfigHandlers.updateServerConfig |
+| `ConfigService.ValidateProviderKey` | unary | modeled | web/carbon-panel/src/lib/public-demo/settings/config.ts#createDemoConfigHandlers.validateProviderKey |
+| `DatapackService.DeleteDatapack` | unary | modeled | web/carbon-panel/src/lib/public-demo/content/catalog-service.ts#DemoCatalogService.deleteDatapack |
+| `DatapackService.InstallDatapack` | unary | modeled | web/carbon-panel/src/lib/public-demo/content/catalog-service.ts#DemoCatalogService.installDatapack |
+| `DatapackService.ListDatapacks` | unary | modeled | web/carbon-panel/src/lib/public-demo/content/catalog-service.ts#DemoCatalogService.listDatapacks |
+| `DatapackService.SearchDatapacks` | unary | modeled | web/carbon-panel/src/lib/public-demo/content/catalog-service.ts#DemoCatalogService.searchDatapacks |
+| `DatapackService.UploadDatapack` | unary | modeled | web/carbon-panel/src/lib/public-demo/content/catalog-service.ts#DemoCatalogService.uploadDatapack |
+| `FileService.CloseStream` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (no FileService handler is registered; the in-memory file store is not wired to RPC) |
+| `FileService.CopyFile` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (no FileService handler is registered; the in-memory file store is not wired to RPC) |
+| `FileService.CreateArchive` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (no FileService handler is registered; the in-memory file store is not wired to RPC) |
+| `FileService.CreateFolder` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (no FileService handler is registered; the in-memory file store is not wired to RPC) |
+| `FileService.DeleteFile` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (no FileService handler is registered; the in-memory file store is not wired to RPC) |
+| `FileService.DownloadArchive` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (no FileService handler is registered; the in-memory file store is not wired to RPC) |
+| `FileService.DownloadRemoteArchive` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (no FileService handler is registered; the in-memory file store is not wired to RPC) |
+| `FileService.ExportWorld` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (no FileService handler is registered; the in-memory file store is not wired to RPC) |
+| `FileService.ExtractArchive` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (no FileService handler is registered; the in-memory file store is not wired to RPC) |
+| `FileService.GetExtractionStatus` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (no FileService handler is registered; the in-memory file store is not wired to RPC) |
+| `FileService.GetFile` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (no FileService handler is registered; the in-memory file store is not wired to RPC) |
+| `FileService.GetRemoteArchiveProgress` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (no FileService handler is registered; the in-memory file store is not wired to RPC) |
+| `FileService.InitFileDownload` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (no FileService handler is registered; the in-memory file store is not wired to RPC) |
+| `FileService.ListFiles` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (no FileService handler is registered; the in-memory file store is not wired to RPC) |
+| `FileService.MoveFile` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (no FileService handler is registered; the in-memory file store is not wired to RPC) |
+| `FileService.OpenStream` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (no FileService handler is registered; the in-memory file store is not wired to RPC) |
+| `FileService.ReadStreamFrame` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (no FileService handler is registered; the in-memory file store is not wired to RPC) |
+| `FileService.RenameFile` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (no FileService handler is registered; the in-memory file store is not wired to RPC) |
+| `FileService.SaveUploadedFile` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (no FileService handler is registered; the in-memory file store is not wired to RPC) |
+| `FileService.UpdateFile` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (no FileService handler is registered; the in-memory file store is not wired to RPC) |
+| `MinecraftService.GetDockerImages` | unary | modeled | web/carbon-panel/src/lib/public-demo/fleet/minecraft.ts#demoMinecraftHandlers.getDockerImages |
+| `MinecraftService.GetLoaderVersions` | unary | modeled | web/carbon-panel/src/lib/public-demo/fleet/minecraft.ts#demoMinecraftHandlers.getLoaderVersions |
+| `MinecraftService.GetMinecraftVersions` | unary | modeled | web/carbon-panel/src/lib/public-demo/fleet/minecraft.ts#demoMinecraftHandlers.getMinecraftVersions |
+| `MinecraftService.GetModLoaders` | unary | modeled | web/carbon-panel/src/lib/public-demo/fleet/minecraft.ts#demoMinecraftHandlers.getModLoaders |
+| `ModBrowseService.GetModVersions` | unary | modeled | web/carbon-panel/src/lib/public-demo/content/catalog-service.ts#DemoCatalogService.getModVersions |
+| `ModBrowseService.InstallMods` | unary | modeled | web/carbon-panel/src/lib/public-demo/content/catalog-service.ts#DemoCatalogService.installMods |
+| `ModBrowseService.SearchMods` | unary | modeled | web/carbon-panel/src/lib/public-demo/content/catalog-service.ts#DemoCatalogService.searchMods |
+| `ModService.DeleteMod` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (no installed-mod service is modeled) |
+| `ModService.GetFabricOptimizationStack` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (no installed-mod service is modeled) |
+| `ModService.GetMod` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (no installed-mod service is modeled) |
+| `ModService.ImportUploadedMod` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (no installed-mod service is modeled) |
+| `ModService.InstallFabricOptimizationStack` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (no installed-mod service is modeled) |
+| `ModService.ListMods` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (no installed-mod service is modeled) |
+| `ModService.UpdateMod` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (no installed-mod service is modeled) |
+| `ModpackService.DeleteModpack` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (remote indexer, import and sync operations are outside the synthetic catalog) |
+| `ModpackService.GetIndexerStatus` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (remote indexer, import and sync operations are outside the synthetic catalog) |
+| `ModpackService.GetModpack` | unary | modeled | web/carbon-panel/src/lib/public-demo/fleet/minecraft.ts#demoModpackHandlers.getModpack |
+| `ModpackService.GetModpackBySlug` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (remote indexer, import and sync operations are outside the synthetic catalog) |
+| `ModpackService.GetModpackByURL` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (remote indexer, import and sync operations are outside the synthetic catalog) |
+| `ModpackService.GetModpackConfig` | unary | modeled | web/carbon-panel/src/lib/public-demo/fleet/minecraft.ts#demoModpackHandlers.getModpackConfig |
+| `ModpackService.GetModpackFiles` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (remote indexer, import and sync operations are outside the synthetic catalog) |
+| `ModpackService.GetModpackVersions` | unary | modeled | web/carbon-panel/src/lib/public-demo/fleet/minecraft.ts#demoModpackHandlers.getModpackVersions |
+| `ModpackService.ImportRemoteModpack` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (remote indexer, import and sync operations are outside the synthetic catalog) |
+| `ModpackService.ImportUploadedModpack` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (remote indexer, import and sync operations are outside the synthetic catalog) |
+| `ModpackService.ListFavorites` | unary | modeled | web/carbon-panel/src/lib/public-demo/fleet/minecraft.ts#demoModpackHandlers.listFavorites |
+| `ModpackService.SearchModpacks` | unary | modeled | web/carbon-panel/src/lib/public-demo/fleet/minecraft.ts#demoModpackHandlers.searchModpacks |
+| `ModpackService.SyncModpackFiles` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (remote indexer, import and sync operations are outside the synthetic catalog) |
+| `ModpackService.SyncModpacks` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (remote indexer, import and sync operations are outside the synthetic catalog) |
+| `ModpackService.ToggleFavorite` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (remote indexer, import and sync operations are outside the synthetic catalog) |
+| `ModuleService.CreateModule` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (modules are not modeled) |
+| `ModuleService.CreateModuleTemplate` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (modules are not modeled) |
+| `ModuleService.DeleteModule` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (modules are not modeled) |
+| `ModuleService.DeleteModuleTemplate` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (modules are not modeled) |
+| `ModuleService.GetAvailableAliases` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (modules are not modeled) |
+| `ModuleService.GetModule` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (modules are not modeled) |
+| `ModuleService.GetModuleLogs` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (modules are not modeled) |
+| `ModuleService.GetModuleTemplate` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (modules are not modeled) |
+| `ModuleService.GetNextAvailableModulePort` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (modules are not modeled) |
+| `ModuleService.GetResolvedAliases` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (modules are not modeled) |
+| `ModuleService.ListModuleTemplates` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (modules are not modeled) |
+| `ModuleService.ListModules` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (modules are not modeled) |
+| `ModuleService.RecreateModule` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (modules are not modeled) |
+| `ModuleService.RestartModule` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (modules are not modeled) |
+| `ModuleService.StartModule` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (modules are not modeled) |
+| `ModuleService.StopModule` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (modules are not modeled) |
+| `ModuleService.UpdateModule` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (modules are not modeled) |
+| `ModuleService.UpdateModuleTemplate` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (modules are not modeled) |
+| `NodeControlService.AckOperation` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (node enrollment and control belong to a live cluster) |
+| `NodeControlService.BeginEnrollmentChallenge` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (node enrollment and control belong to a live cluster) |
+| `NodeControlService.ClaimEnrollment` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (node enrollment and control belong to a live cluster) |
+| `NodeControlService.CreateEnrollment` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (node enrollment and control belong to a live cluster) |
+| `NodeControlService.DispatchOperation` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (node enrollment and control belong to a live cluster) |
+| `NodeControlService.NegotiateVersion` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (node enrollment and control belong to a live cluster) |
+| `NodeControlService.OpenControlSession` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (node enrollment and control belong to a live cluster) |
+| `NodeControlService.ReportHealth` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (node enrollment and control belong to a live cluster) |
+| `NodeControlService.ReportPreflight` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (node enrollment and control belong to a live cluster) |
+| `NodeControlService.RevokeCredential` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (node enrollment and control belong to a live cluster) |
+| `NodeService.CreateNode` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (node registry writes and scanning are not modeled) |
+| `NodeService.DeleteNode` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (node registry writes and scanning are not modeled) |
+| `NodeService.GetNode` | unary | modeled | web/carbon-panel/src/lib/public-demo/fleet/fleet.ts#nodeService.getNode |
+| `NodeService.ListNodes` | unary | modeled | web/carbon-panel/src/lib/public-demo/fleet/fleet.ts#nodeService.listNodes |
+| `NodeService.PingNode` | unary | modeled | web/carbon-panel/src/lib/public-demo/fleet/fleet.ts#nodeService.pingNode |
+| `NodeService.ScanNodes` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (node registry writes and scanning are not modeled) |
+| `NodeService.UpdateNode` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (node registry writes and scanning are not modeled) |
+| `OperationService.GetOperation` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (no operation journal is modeled) |
+| `OperationService.ListOperations` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (no operation journal is modeled) |
+| `OperationService.ResolveOperation` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (no operation journal is modeled) |
+| `PackwizService.AddPackMod` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (packwiz pack editing is not modeled) |
+| `PackwizService.AddUrlMod` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (packwiz pack editing is not modeled) |
+| `PackwizService.BatchPackMods` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (packwiz pack editing is not modeled) |
+| `PackwizService.CheckUpdates` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (packwiz pack editing is not modeled) |
+| `PackwizService.ClonePack` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (packwiz pack editing is not modeled) |
+| `PackwizService.DeletePack` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (packwiz pack editing is not modeled) |
+| `PackwizService.DeletePackMod` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (packwiz pack editing is not modeled) |
+| `PackwizService.GetPack` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (packwiz pack editing is not modeled) |
+| `PackwizService.ListPacks` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (packwiz pack editing is not modeled) |
+| `PackwizService.RefreshPack` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (packwiz pack editing is not modeled) |
+| `PackwizService.UpdatePackMod` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (packwiz pack editing is not modeled) |
+| `PlayerService.BanPlayer` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (player administration is not modeled) |
+| `PlayerService.BulkPlayerAction` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (player administration is not modeled) |
+| `PlayerService.GetPlayer` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (player administration is not modeled) |
+| `PlayerService.GetPlayerDeepData` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (player administration is not modeled) |
+| `PlayerService.GetPlayerSkin` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (player administration is not modeled) |
+| `PlayerService.KickPlayer` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (player administration is not modeled) |
+| `PlayerService.ListPlayerAccess` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (player administration is not modeled) |
+| `PlayerService.ListPlayerCapabilities` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (player administration is not modeled) |
+| `PlayerService.ListPlayerHistory` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (player administration is not modeled) |
+| `PlayerService.ListPlayerSessions` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (player administration is not modeled) |
+| `PlayerService.ListPlayers` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (player administration is not modeled) |
+| `PlayerService.LookupPlayer` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (player administration is not modeled) |
+| `PlayerService.PardonPlayer` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (player administration is not modeled) |
+| `PlayerService.RefreshPlayerSkin` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (player administration is not modeled) |
+| `PlayerService.SetOperator` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (player administration is not modeled) |
+| `PlayerService.SetWhitelistEntry` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (player administration is not modeled) |
+| `PlayerService.UndoPlayerAction` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (player administration is not modeled) |
+| `ProxyService.CreateProxyListener` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (proxy configuration is not modeled) |
+| `ProxyService.DeleteProxyListener` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (proxy configuration is not modeled) |
+| `ProxyService.GetProxyListeners` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (proxy configuration is not modeled) |
+| `ProxyService.GetProxyRoutes` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (proxy configuration is not modeled) |
+| `ProxyService.GetProxyStatus` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (proxy configuration is not modeled) |
+| `ProxyService.GetServerRouting` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (proxy configuration is not modeled) |
+| `ProxyService.GetVelocitySecret` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (proxy configuration is not modeled) |
+| `ProxyService.RotateVelocitySecret` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (proxy configuration is not modeled) |
+| `ProxyService.SyncVelocitySecretToServer` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (proxy configuration is not modeled) |
+| `ProxyService.UpdateProxyConfig` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (proxy configuration is not modeled) |
+| `ProxyService.UpdateProxyListener` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (proxy configuration is not modeled) |
+| `ProxyService.UpdateServerRouting` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (proxy configuration is not modeled) |
+| `RoleService.AssignRole` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (role administration is not modeled) |
+| `RoleService.CreateRole` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (role administration is not modeled) |
+| `RoleService.DeleteRole` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (role administration is not modeled) |
+| `RoleService.GetPermissionMatrix` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (role administration is not modeled) |
+| `RoleService.GetRole` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (role administration is not modeled) |
+| `RoleService.GetUserRoles` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (role administration is not modeled) |
+| `RoleService.ListRoles` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (role administration is not modeled) |
+| `RoleService.UnassignRole` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (role administration is not modeled) |
+| `RoleService.UpdatePermissions` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (role administration is not modeled) |
+| `RoleService.UpdateRole` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (role administration is not modeled) |
+| `ServerService.ClearServerLogs` | unary | modeled | web/carbon-panel/src/lib/public-demo/fleet/fleet.ts#serverService.clearServerLogs |
+| `ServerService.CreateServer` | unary | modeled | web/carbon-panel/src/lib/public-demo/fleet/fleet.ts#serverService.createServer |
+| `ServerService.DeepSleepServer` | unary | modeled | web/carbon-panel/src/lib/public-demo/fleet/fleet.ts#serverService.deepSleepServer |
+| `ServerService.DeleteServer` | unary | modeled | web/carbon-panel/src/lib/public-demo/fleet/fleet.ts#serverService.deleteServer |
+| `ServerService.ExportServerArchive` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (archive, migration, update and MCLogs writes are outside the synthetic fleet) |
+| `ServerService.GetNextAvailablePort` | unary | modeled | web/carbon-panel/src/lib/public-demo/fleet/fleet.ts#serverService.getNextAvailablePort |
+| `ServerService.GetServer` | unary | modeled | web/carbon-panel/src/lib/public-demo/fleet/fleet.ts#serverService.getServer |
+| `ServerService.GetServerLogs` | unary | modeled | web/carbon-panel/src/lib/public-demo/fleet/fleet.ts#serverService.getServerLogs |
+| `ServerService.ListServerPlayers` | unary | modeled | web/carbon-panel/src/lib/public-demo/fleet/fleet.ts#serverService.listServerPlayers |
+| `ServerService.ListServers` | unary | modeled | web/carbon-panel/src/lib/public-demo/fleet/fleet.ts#serverService.listServers |
+| `ServerService.MigrateServer` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (archive, migration, update and MCLogs writes are outside the synthetic fleet) |
+| `ServerService.PauseServer` | unary | modeled | web/carbon-panel/src/lib/public-demo/fleet/fleet.ts#serverService.pauseServer |
+| `ServerService.PreviewServerArchive` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (archive, migration, update and MCLogs writes are outside the synthetic fleet) |
+| `ServerService.RecreateServer` | unary | modeled | web/carbon-panel/src/lib/public-demo/fleet/fleet.ts#serverService.recreateServer |
+| `ServerService.RestartServer` | unary | modeled | web/carbon-panel/src/lib/public-demo/fleet/fleet.ts#serverService.restartServer |
+| `ServerService.SendCommand` | unary | modeled | web/carbon-panel/src/lib/public-demo/fleet/fleet.ts#serverService.sendCommand |
+| `ServerService.StartServer` | unary | modeled | web/carbon-panel/src/lib/public-demo/fleet/fleet.ts#serverService.startServer |
+| `ServerService.StopServer` | unary | modeled | web/carbon-panel/src/lib/public-demo/fleet/fleet.ts#serverService.stopServer |
+| `ServerService.UpdateServer` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (archive, migration, update and MCLogs writes are outside the synthetic fleet) |
+| `ServerService.UploadToMCLogs` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (archive, migration, update and MCLogs writes are outside the synthetic fleet) |
+| `StagedConfigService.ApplyStagedChange` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (staged changes use ConfigService batches; no StagedConfigService handler is registered) |
+| `StagedConfigService.DiscardStagedChange` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (staged changes use ConfigService batches; no StagedConfigService handler is registered) |
+| `StagedConfigService.ListStagedChanges` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (staged changes use ConfigService batches; no StagedConfigService handler is registered) |
+| `StagedConfigService.RollbackStagedChange` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (staged changes use ConfigService batches; no StagedConfigService handler is registered) |
+| `StagedConfigService.StageConfigChange` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (staged changes use ConfigService batches; no StagedConfigService handler is registered) |
+| `SubuserService.ListSubusers` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (subuser management is not modeled) |
+| `SubuserService.RemoveSubuser` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (subuser management is not modeled) |
+| `SubuserService.SetSubuser` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (subuser management is not modeled) |
+| `SupportService.DownloadSupportBundle` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (support bundle and log export are not modeled) |
+| `SupportService.GenerateSupportBundle` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (support bundle and log export are not modeled) |
+| `SupportService.GetApplicationLogs` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (support bundle and log export are not modeled) |
+| `SupportService.UploadSupportBundle` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (support bundle and log export are not modeled) |
+| `TaskService.CancelExecution` | unary | modeled | web/carbon-panel/src/lib/public-demo/settings/tasks.ts#createDemoTaskHandlers.cancelExecution |
+| `TaskService.CreateTask` | unary | modeled | web/carbon-panel/src/lib/public-demo/settings/tasks.ts#createDemoTaskHandlers.createTask |
+| `TaskService.DeleteTask` | unary | modeled | web/carbon-panel/src/lib/public-demo/settings/tasks.ts#createDemoTaskHandlers.deleteTask |
+| `TaskService.GetSchedulerStatus` | unary | modeled | web/carbon-panel/src/lib/public-demo/settings/tasks.ts#createDemoTaskHandlers.getSchedulerStatus |
+| `TaskService.GetTask` | unary | modeled | web/carbon-panel/src/lib/public-demo/settings/tasks.ts#createDemoTaskHandlers.getTask |
+| `TaskService.GetTaskExecution` | unary | modeled | web/carbon-panel/src/lib/public-demo/settings/tasks.ts#createDemoTaskHandlers.getTaskExecution |
+| `TaskService.ListServerExecutions` | unary | modeled | web/carbon-panel/src/lib/public-demo/settings/tasks.ts#createDemoTaskHandlers.listServerExecutions |
+| `TaskService.ListTaskExecutions` | unary | modeled | web/carbon-panel/src/lib/public-demo/settings/tasks.ts#createDemoTaskHandlers.listTaskExecutions |
+| `TaskService.ListTasks` | unary | modeled | web/carbon-panel/src/lib/public-demo/settings/tasks.ts#createDemoTaskHandlers.listTasks |
+| `TaskService.ToggleTask` | unary | modeled | web/carbon-panel/src/lib/public-demo/settings/tasks.ts#createDemoTaskHandlers.toggleTask |
+| `TaskService.TriggerTask` | unary | modeled | web/carbon-panel/src/lib/public-demo/settings/tasks.ts#createDemoTaskHandlers.triggerTask |
+| `TaskService.UpdateTask` | unary | modeled | web/carbon-panel/src/lib/public-demo/settings/tasks.ts#createDemoTaskHandlers.updateTask |
+| `UploadService.CancelUpload` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (upload sessions are not modeled) |
+| `UploadService.GetUploadStatus` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (upload sessions are not modeled) |
+| `UploadService.InitUpload` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (upload sessions are not modeled) |
+| `UploadService.UploadChunk` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (upload sessions are not modeled) |
+| `UserService.BeginOIDCLink` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (user administration is not modeled) |
+| `UserService.CreateUser` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (user administration is not modeled) |
+| `UserService.DeleteUser` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (user administration is not modeled) |
+| `UserService.GetUser` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (user administration is not modeled) |
+| `UserService.ListUsers` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (user administration is not modeled) |
+| `UserService.UpdateUser` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (user administration is not modeled) |
+| `WorldService.BindWorld` | unary | modeled | web/carbon-panel/src/lib/public-demo/content/register.ts#createWorldService.bindWorld |
+| `WorldService.CheckCompatibility` | unary | modeled | web/carbon-panel/src/lib/public-demo/content/register.ts#createWorldService.checkCompatibility |
+| `WorldService.CreateWorldFromConfig` | unary | modeled | web/carbon-panel/src/lib/public-demo/content/register.ts#createWorldService.createWorldFromConfig |
+| `WorldService.GetBinding` | unary | modeled | web/carbon-panel/src/lib/public-demo/content/register.ts#createWorldService.getBinding |
+| `WorldService.GetImportJob` | unary | modeled | web/carbon-panel/src/lib/public-demo/content/register.ts#createWorldService.getImportJob |
+| `WorldService.GetProviderCapabilities` | unary | modeled | web/carbon-panel/src/lib/public-demo/content/register.ts#createWorldService.getProviderCapabilities |
+| `WorldService.GetRevision` | unary | modeled | web/carbon-panel/src/lib/public-demo/content/register.ts#createWorldService.getRevision |
+| `WorldService.GetWorldConfigSchema` | unary | modeled | web/carbon-panel/src/lib/public-demo/content/register.ts#createWorldService.getWorldConfigSchema |
+| `WorldService.GetWorldEntry` | unary | modeled | web/carbon-panel/src/lib/public-demo/content/register.ts#createWorldService.getWorldEntry |
+| `WorldService.ImportWorld` | unary | modeled | web/carbon-panel/src/lib/public-demo/content/register.ts#createWorldService.importWorld |
+| `WorldService.ListBindings` | unary | modeled | web/carbon-panel/src/lib/public-demo/content/register.ts#createWorldService.listBindings |
+| `WorldService.ListImportJobs` | unary | modeled | web/carbon-panel/src/lib/public-demo/content/register.ts#createWorldService.listImportJobs |
+| `WorldService.ListRevisions` | unary | modeled | web/carbon-panel/src/lib/public-demo/content/register.ts#createWorldService.listRevisions |
+| `WorldService.ListWorldEntries` | unary | modeled | web/carbon-panel/src/lib/public-demo/content/register.ts#createWorldService.listWorldEntries |
+| `WorldService.PreviewWorldConfig` | unary | modeled | web/carbon-panel/src/lib/public-demo/content/register.ts#createWorldService.previewWorldConfig |
+| `WorldService.ResolveWorldOperation` | unary | unavailable | web/carbon-panel/src/lib/public-demo/content/world-library-service.ts#DemoWorldLibraryServiceImpl.resolveWorldOperation — explicit Code.Unimplemented guard; the demo has no operation journal |
+| `WorldService.SearchWorldArtifacts` | unary | modeled | web/carbon-panel/src/lib/public-demo/content/register.ts#createWorldService.searchWorldArtifacts |
+| `WorldService.UnbindWorld` | unary | modeled | web/carbon-panel/src/lib/public-demo/content/register.ts#createWorldService.unbindWorld |
+| `WorldViewService.GetWorldViewSession` | unary | modeled | web/carbon-panel/src/lib/public-demo/content/worldview-service.ts#DemoWorldViewServiceImpl.getWorldViewSession |
+| `WorldViewService.GetWorldViewStatus` | unary | modeled | web/carbon-panel/src/lib/public-demo/content/worldview-service.ts#DemoWorldViewServiceImpl.getWorldViewStatus |
+| `WorldViewService.ListCapabilities` | unary | modeled | web/carbon-panel/src/lib/public-demo/content/worldview-service.ts#DemoWorldViewServiceImpl.listCapabilities |
+| `WorldViewService.ListMapOverlays` | unary | modeled | web/carbon-panel/src/lib/public-demo/content/worldview-service.ts#DemoWorldViewServiceImpl.listMapOverlays |
+| `WorldViewService.ListWorldViewTargets` | unary | modeled | web/carbon-panel/src/lib/public-demo/content/worldview-service.ts#DemoWorldViewServiceImpl.listWorldViewTargets |
+| `WorldViewService.SetMapOverlay` | unary | modeled | web/carbon-panel/src/lib/public-demo/content/worldview-service.ts#DemoWorldViewServiceImpl.setMapOverlay |
+| `WorldViewService.SetPlayerVisibility` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (player visibility is not modeled by the demo world-view workspace) |
 

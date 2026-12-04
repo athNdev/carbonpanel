@@ -68,6 +68,17 @@ const ROUTE_MARKERS = Object.freeze({
 
 export const METHOD_STATUSES = Object.freeze(['pending', 'modeled', 'unavailable']);
 
+// A non-pending method names the concrete handler or fail-closed guard it relies
+// on. The evidence starts with a repo-relative path so drift (a moved or deleted
+// handler) fails validation instead of surviving as prose.
+const EVIDENCE_PATH = /^([A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)+)/;
+
+export function declarationEvidencePath(evidence) {
+  if (typeof evidence !== 'string') return null;
+  const match = EVIDENCE_PATH.exec(evidence.trim());
+  return match ? match[1] : null;
+}
+
 function walkRoutes(directory) {
   const files = [];
   for (const entry of readdirSync(directory).sort()) {
@@ -229,8 +240,11 @@ export function buildMatrix({ root, existing }) {
   };
 }
 
-/** Structural problems with a matrix. Empty means it is safe to gate on. */
-export function validateMatrix(matrix) {
+/**
+ * Structural problems with a matrix. Empty means it is safe to gate on.
+ * Pass `root` to also require each non-pending evidence path to exist.
+ */
+export function validateMatrix(matrix, { root = null } = {}) {
   const issues = [];
   if (matrix?.schemaVersion !== 1) issues.push('matrix schemaVersion must be 1');
   if (matrix?.designBaseline !== DESIGN_BASELINE) {
@@ -252,8 +266,17 @@ export function validateMatrix(matrix) {
     if (!METHOD_STATUSES.includes(method.status)) {
       issues.push(`method ${method.key} has unknown status ${method.status}`);
     }
-    if (method.status !== 'pending' && !method.evidence) {
-      issues.push(`method ${method.key} is ${method.status} without evidence`);
+    if (method.status !== 'pending') {
+      if (!method.evidence) {
+        issues.push(`method ${method.key} is ${method.status} without evidence`);
+      } else {
+        const evidencePath = declarationEvidencePath(method.evidence);
+        if (!evidencePath) {
+          issues.push(`method ${method.key} evidence does not name a repo path: ${method.evidence}`);
+        } else if (root && !existsSync(join(root, evidencePath))) {
+          issues.push(`method ${method.key} evidence path does not exist: ${evidencePath}`);
+        }
+      }
     }
   }
   for (const key of Object.keys(matrix?.declarations ?? {})) {

@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { evaluateEligibility } from './eligibility.mjs';
+import { readMatrix } from './inventory.mjs';
 
 const DIGEST = 'a'.repeat(64);
 const COMMIT = 'b'.repeat(40);
@@ -100,6 +101,18 @@ test('public eligibility additionally requires head identity and no pending meth
   });
   assert.equal(noHead.eligible, false);
   assert.match(noHead.blockers.join(' '), /no head commit/);
+});
+
+test('the committed matrix does not block public eligibility on pending dispositions', () => {
+  const result = evaluateEligibility({
+    target: 'public',
+    checks: [...baseline, ...artifactChecks, ...publicChecks],
+    artifact: { digest: DIGEST, manifest, buildProfiles: ['public-demo'] },
+    head: COMMIT,
+    matrix: readMatrix(),
+  });
+  assert.equal(result.eligible, true, result.blockers.join('; '));
+  assert.ok(!result.blockers.some((blocker) => /pending disposition/.test(blocker)));
 });
 
 test('a skipped or missing required stage blocks the whole target', () => {

@@ -99,23 +99,33 @@ hook or link.
 
 `matrix.json` maps every navigable route and every generated service method,
 with stream kind, status and evidence. Statuses are `pending`, `modeled` or
-`unavailable`; a non-pending status requires evidence. Declarations are recorded
-in `declarations`, keyed by `Service.Method`:
+`unavailable`; every method in the checked-in matrix must have a non-pending
+status, and non-pending evidence must start with a repo-relative path to the
+concrete handler or fail-closed guard, optionally followed by `#function`. A
+`modeled` method names the typed handler that is actually registered. An
+`unavailable` method names the fail-closed `Code.Unimplemented` guard (`transport.ts`
+for an unregistered handler, or an explicit guard in the handler file) and a
+short reason. Declarations are recorded in `declarations`, keyed by
+`Service.Method`:
 
 ```json
 "declarations": {
-  "ServerService.ListServers": { "status": "modeled", "evidence": "artifact.seed" },
+  "ServerService.ListServers": {
+    "status": "modeled",
+    "evidence": "web/carbon-panel/src/lib/public-demo/fleet/fleet.ts#serverService.listServers"
+  },
   "NodeControlService.CreateEnrollment": {
     "status": "unavailable",
-    "evidence": "live enrollment is outside the synthetic boundary"
+    "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler; Connect fails closed with Code.Unimplemented (live enrollment is outside the synthetic boundary)"
   }
 }
 ```
 
 A declaration that does not match a generated method fails validation, so a
-rename cannot leave a stale exemption. `public` eligibility stays blocked while
-any method is `pending`. Do not hand-edit the generated method or route tables;
-run `--update-matrix`.
+rename cannot leave a stale exemption. Evidence whose referenced path no longer
+exists also fails validation. `public` eligibility stays blocked while any
+method is `pending`. Do not hand-edit the generated method or route tables; run
+`--update-matrix`.
 
 ## Limits
 
