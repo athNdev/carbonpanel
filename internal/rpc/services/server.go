@@ -297,7 +297,7 @@ func recreationRetryRequired(server *storage.Server, msg *v1.UpdateServerRequest
 	if server.Status != storage.StatusError {
 		return false
 	}
-	return msg.GetMaxPlayers() > 0 || len(msg.GetAdditionalPorts()) > 0 || msg.GetDockerOverrides() != nil
+	return msg.GetMaxPlayers() > 0 || msg.GetClearAdditionalPorts() || len(msg.GetAdditionalPorts()) > 0 || msg.GetDockerOverrides() != nil
 }
 
 func (s *ServerService) checkAdditionalHostPorts(ctx context.Context, nodeID string, ports []*v1.AdditionalPort) error {
@@ -2005,6 +2005,7 @@ func (s *ServerService) UpdateServer(ctx context.Context, req *connect.Request[v
 
 	// Check if container recreation is needed
 	needsRecreation := false
+	originalContainerID := server.ContainerID
 	originalMemory := server.Memory
 	originalModLoader := server.ModLoader
 	destinationModLoader := originalModLoader
@@ -2054,11 +2055,23 @@ func (s *ServerService) UpdateServer(ctx context.Context, req *connect.Request[v
 		}
 	}()
 
+	// A contradictory clear carries two mutually exclusive intents. Refuse it
+	// before any mutation (including the memory config write below), while
+	// keeping the running-server admission refusal above authoritative.
+	if msg.ClearDescription && msg.Description != "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("clear_description cannot be combined with a non-empty description"))
+	}
+	if msg.ClearAdditionalPorts && len(msg.AdditionalPorts) > 0 {
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("clear_additional_ports cannot be combined with additional_ports"))
+	}
+
 	// Update fields
 	if msg.Name != "" {
 		server.Name = msg.Name
 	}
-	if msg.Description != "" {
+	if msg.ClearDescription {
+		server.Description = ""
+	} else if msg.Description != "" {
 		server.Description = msg.Description
 	}
 	if msg.Port != nil && int(*msg.Port) != server.Port {
@@ -2168,8 +2181,11 @@ func (s *ServerService) UpdateServer(ctx context.Context, req *connect.Request[v
 	}
 
 	var rollbackAdditional bool
-	// Handle additional ports update
-	if len(msg.AdditionalPorts) > 0 {
+	var releaseAdditionalLeases bool
+	// Handle additional ports update. An empty list still means "not supplied"
+	// for existing callers; clear_additional_ports is the explicit presence
+	// marker that removes every port, including the last one.
+	if msg.ClearAdditionalPorts || len(msg.AdditionalPorts) > 0 {
 		// Validate additional ports
 		var additionalPorts []*v1.AdditionalPort
 		usedPorts := make(map[string]bool)
@@ -2224,22 +2240,39 @@ func (s *ServerService) UpdateServer(ctx context.Context, req *connect.Request[v
 				return nil, err
 			}
 			proxied := server.ProxyHostname != ""
-			previousPorts := hostPorts(server.AdditionalPorts, proxied)
-			if err := s.store.ReplaceAdditionalPortLeases(ctx, server.NodeID, server.ID, hostPorts(additionalPorts, proxied)); err != nil {
-				if errors.Is(err, storage.ErrPortLeaseHeld) {
-					return nil, connect.NewError(connect.CodeInvalidArgument, err)
+			if len(additionalPorts) > 0 {
+				previous, listErr := s.store.ListAdditionalPortLeases(ctx, server.ID)
+				if listErr != nil {
+					return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to read additional port leases: %w", listErr))
 				}
-				return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to reserve additional ports: %w", err))
+				if err := s.store.ReplaceAdditionalPortLeases(ctx, server.NodeID, server.ID, hostPorts(additionalPorts, proxied)); err != nil {
+					if errors.Is(err, storage.ErrPortLeaseHeld) {
+						return nil, connect.NewError(connect.CodeInvalidArgument, err)
+					}
+					return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to reserve additional ports: %w", err))
+				}
+				rollbackAdditional = true
+				defer func(previous []storage.HostPort) {
+					// Restore exactly the binds that existed before this attempt
+					// when Docker reverts to the old container. The persisted row
+					// may already carry the requested ports, so deriving the
+					// rollback set from it would release the old container's
+					// bind. If Docker already advanced to a replacement
+					// identity, the new lease set describes that container.
+					if rollbackAdditional && server.ContainerID == originalContainerID {
+						if err := s.store.ReplaceAdditionalPortLeases(context.WithoutCancel(ctx), server.NodeID, server.ID, previous); err != nil {
+							s.log.Error("Failed to restore additional port leases after recreation failure: %v", err)
+						}
+					}
+				}(previous)
 			}
-			rollbackAdditional = true
-			defer func() {
-				if rollbackAdditional {
-					_ = s.store.ReplaceAdditionalPortLeases(context.WithoutCancel(ctx), server.NodeID, server.ID, previousPorts)
-				}
-			}()
+			// Removing every port keeps the old lease until the replacement
+			// container is authoritative. A failed recreation then cannot
+			// release a bind the restored container still publishes.
 			needsRecreation = true
 		}
 		server.AdditionalPorts = additionalPorts
+		releaseAdditionalLeases = msg.ClearAdditionalPorts
 	}
 
 	// Handle docker overrides update
@@ -2271,6 +2304,34 @@ func (s *ServerService) UpdateServer(ctx context.Context, req *connect.Request[v
 	// container still runs the old configuration, so retry the replacement.
 	if recreationRetryRequired(server, msg) {
 		needsRecreation = true
+		// A failed non-clear replacement restored the old lease set while the
+		// stored row already carries the requested ports. Re-reserve the row's
+		// current ports so this retry cannot recreate with unreserved host
+		// binds, and keep the actual pre-retry leases so a repeated failure
+		// restores them instead of releasing the old container's bind. A
+		// pending clear keeps its old lease until the replacement is
+		// authoritative.
+		if !rollbackAdditional && !releaseAdditionalLeases && len(server.AdditionalPorts) > 0 {
+			previous, listErr := s.store.ListAdditionalPortLeases(ctx, server.ID)
+			if listErr != nil {
+				return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to read additional port leases: %w", listErr))
+			}
+			proxied := server.ProxyHostname != ""
+			if err := s.store.ReplaceAdditionalPortLeases(ctx, server.NodeID, server.ID, hostPorts(server.AdditionalPorts, proxied)); err != nil {
+				if errors.Is(err, storage.ErrPortLeaseHeld) {
+					return nil, connect.NewError(connect.CodeInvalidArgument, err)
+				}
+				return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to reserve additional ports: %w", err))
+			}
+			rollbackAdditional = true
+			defer func(previous []storage.HostPort) {
+				if rollbackAdditional && server.ContainerID == originalContainerID {
+					if err := s.store.ReplaceAdditionalPortLeases(context.WithoutCancel(ctx), server.NodeID, server.ID, previous); err != nil {
+						s.log.Error("Failed to restore additional port leases after recreation failure: %v", err)
+					}
+				}
+			}(previous)
+		}
 	}
 
 	// Handle modpack version update
@@ -2315,7 +2376,6 @@ func (s *ServerService) UpdateServer(ctx context.Context, req *connect.Request[v
 		s.log.Error("Failed to update server: %v", err)
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to update server"))
 	}
-	rollbackAdditional = false
 	if capacityLockHeld {
 		s.capacityMu.Unlock()
 		capacityLockHeld = false
@@ -2368,6 +2428,21 @@ func (s *ServerService) UpdateServer(ctx context.Context, req *connect.Request[v
 		if err := s.store.UpdateServer(ctx, server); err != nil {
 			s.log.Error("Failed to update server after container recreation: %v", err)
 			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("container was recreated but server state could not be saved: %w", err))
+		}
+		// The replacement container owns the new lease set now; a later
+		// failure must not restore the ports of the container it replaced.
+		rollbackAdditional = false
+	}
+
+	// An explicit last-port clear keeps the old lease until the replacement
+	// container exists, so a failed recreation never releases a bind that the
+	// restored container still publishes. Only after that authoritative cutover
+	// does the empty set become the stored lease set.
+	if releaseAdditionalLeases {
+		proxied := server.ProxyHostname != ""
+		if err := s.store.ReplaceAdditionalPortLeases(ctx, server.NodeID, server.ID, hostPorts(server.AdditionalPorts, proxied)); err != nil {
+			s.log.Error("Failed to release removed additional port leases: %v", err)
+			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("server settings were saved and the container was recreated, but the removed additional port lease could not be released: %w", err))
 		}
 	}
 

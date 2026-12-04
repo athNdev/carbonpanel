@@ -44,7 +44,12 @@ export function serverUpdateRequestForSave(
 ): UpdateServerRequest {
 	const request = create(UpdateServerRequestSchema, { id: form.id });
 	if (form.name !== baseline.name) request.name = form.name;
-	if (form.description !== baseline.description) request.description = form.description;
+	if (form.description !== baseline.description) {
+		request.description = form.description;
+		// An empty description is a real clear only with explicit presence;
+		// without the flag the legacy wire value still means "unchanged".
+		request.clearDescription = form.description === '';
+	}
 	if (form.port !== baseline.port) request.port = form.port;
 	if (form.maxPlayers !== baseline.maxPlayers) request.maxPlayers = form.maxPlayers;
 	if (form.memory !== baseline.memory) request.memory = form.memory;
@@ -65,6 +70,8 @@ export function serverUpdateRequestForSave(
 	const next = snapshotServerForm(form);
 	if (safeString(form.additionalPorts) !== safeString(baseline.additionalPorts)) {
 		request.additionalPorts = next.additionalPorts;
+		// Removing the last port is an explicit clear, not an omitted field.
+		request.clearAdditionalPorts = next.additionalPorts.length === 0;
 	}
 	if (
 		dockerOverridesFingerprint(form.dockerOverrides) !==

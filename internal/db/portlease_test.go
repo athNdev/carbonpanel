@@ -129,6 +129,65 @@ func TestAdditionalPortLeaseAllowsTheOtherProtocol(t *testing.T) {
 	}
 }
 
+func TestListAdditionalPortLeasesFiltersPurposeAndRoundTripsBind(t *testing.T) {
+	ctx := context.Background()
+	store := newTestStore(t)
+	t.Cleanup(func() { _ = store.Close() })
+
+	// A backend game/RCON pair belongs to the same server but is not an
+	// additional bind, so an otherwise empty result must stay empty.
+	game, rcon, err := store.ReserveBackendPortPair(ctx, "node-a", "server-a", nil)
+	if err != nil {
+		t.Fatalf("reserve backend pair: %v", err)
+	}
+	empty, err := store.ListAdditionalPortLeases(ctx, "server-a")
+	if err != nil {
+		t.Fatalf("list backend-only leases: %v", err)
+	}
+	if len(empty) != 0 {
+		t.Fatalf("backend-only leases = %+v, want none", empty)
+	}
+
+	want := []HostPort{
+		{Port: 28200, Protocol: "udp", Address: "127.0.0.1"},
+		{Port: 28201, Protocol: "tcp", Address: "::"},
+	}
+	if err := store.ReplaceAdditionalPortLeases(ctx, "node-a", "server-a", want); err != nil {
+		t.Fatalf("replace additional leases: %v", err)
+	}
+
+	got, err := store.ListAdditionalPortLeases(ctx, "server-a")
+	if err != nil {
+		t.Fatalf("list additional leases: %v", err)
+	}
+	if len(got) != len(want) {
+		t.Fatalf("additional leases = %+v, want %+v (backend rows must not leak through)", got, want)
+	}
+	byKey := make(map[string]HostPort, len(got))
+	for _, port := range got {
+		byKey[fmt.Sprintf("%d/%s/%s", port.Port, port.Protocol, port.Address)] = port
+	}
+	for _, port := range want {
+		key := fmt.Sprintf("%d/%s/%s", port.Port, port.Protocol, port.Address)
+		if _, ok := byKey[key]; !ok {
+			t.Fatalf("additional leases = %+v, want %s", got, key)
+		}
+	}
+	for _, port := range got {
+		if port.Port == game || port.Port == rcon {
+			t.Fatalf("backend lease %d leaked into additional leases: %+v", port.Port, got)
+		}
+	}
+
+	unknown, err := store.ListAdditionalPortLeases(ctx, "server-unknown")
+	if err != nil {
+		t.Fatalf("list unknown server leases: %v", err)
+	}
+	if len(unknown) != 0 {
+		t.Fatalf("unknown server leases = %+v, want none", unknown)
+	}
+}
+
 func TestMovePortLeasesStopsWhenTheTargetHoldsTheBind(t *testing.T) {
 	ctx := context.Background()
 	store := newTestStore(t)
