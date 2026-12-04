@@ -397,8 +397,8 @@
       "method": "ListActivityLogs",
       "proto": "activity.proto",
       "stream": "unary",
-      "status": "unavailable",
-      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (audit log history is not seeded in the synthetic session)"
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/content/server-content.ts#activity.listActivityLogs"
     },
     {
       "key": "AuthService.ChangePassword",
@@ -586,8 +586,8 @@
       "method": "ListBackups",
       "proto": "backup.proto",
       "stream": "unary",
-      "status": "unavailable",
-      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (no backup store is modeled)"
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/content/server-content.ts#backups.listBackups"
     },
     {
       "key": "BackupService.RestoreBackup",
@@ -838,8 +838,8 @@
       "method": "GetFile",
       "proto": "file.proto",
       "stream": "unary",
-      "status": "unavailable",
-      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (no FileService handler is registered; the in-memory file store is not wired to RPC)"
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/content/server-content.ts#files.getFile"
     },
     {
       "key": "FileService.GetRemoteArchiveProgress",
@@ -865,8 +865,8 @@
       "method": "ListFiles",
       "proto": "file.proto",
       "stream": "unary",
-      "status": "unavailable",
-      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (no FileService handler is registered; the in-memory file store is not wired to RPC)"
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/content/server-content.ts#files.listFiles"
     },
     {
       "key": "FileService.MoveFile",
@@ -1036,8 +1036,8 @@
       "method": "ListMods",
       "proto": "mod.proto",
       "stream": "unary",
-      "status": "unavailable",
-      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (no installed-mod service is modeled)"
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/content/server-content.ts#mods.listMods"
     },
     {
       "key": "ModService.UpdateMod",
@@ -1270,8 +1270,8 @@
       "method": "GetResolvedAliases",
       "proto": "module.proto",
       "stream": "unary",
-      "status": "unavailable",
-      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (modules are not modeled)"
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/content/server-content.ts#modules.getResolvedAliases"
     },
     {
       "key": "ModuleService.ListModuleTemplates",
@@ -1279,8 +1279,8 @@
       "method": "ListModuleTemplates",
       "proto": "module.proto",
       "stream": "unary",
-      "status": "unavailable",
-      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (modules are not modeled)"
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/content/server-content.ts#modules.listModuleTemplates"
     },
     {
       "key": "ModuleService.ListModules",
@@ -1288,8 +1288,8 @@
       "method": "ListModules",
       "proto": "module.proto",
       "stream": "unary",
-      "status": "unavailable",
-      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (modules are not modeled)"
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/content/server-content.ts#modules.listModules"
     },
     {
       "key": "ModuleService.RecreateModule",
@@ -1513,8 +1513,8 @@
       "method": "ListOperations",
       "proto": "operation.proto",
       "stream": "unary",
-      "status": "unavailable",
-      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (no operation journal is modeled)"
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/content/server-content.ts#operations.listOperations"
     },
     {
       "key": "OperationService.ResolveOperation",
@@ -2698,8 +2698,8 @@
   ],
   "declarations": {
     "ActivityService.ListActivityLogs": {
-      "status": "unavailable",
-      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (audit log history is not seeded in the synthetic session)"
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/content/server-content.ts#activity.listActivityLogs"
     },
     "AuthService.ChangePassword": {
       "status": "unavailable",
@@ -2782,8 +2782,8 @@
       "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (no backup store is modeled)"
     },
     "BackupService.ListBackups": {
-      "status": "unavailable",
-      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (no backup store is modeled)"
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/content/server-content.ts#backups.listBackups"
     },
     "BackupService.RestoreBackup": {
       "status": "unavailable",
@@ -2894,8 +2894,8 @@
       "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (no FileService handler is registered; the in-memory file store is not wired to RPC)"
     },
     "FileService.GetFile": {
-      "status": "unavailable",
-      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (no FileService handler is registered; the in-memory file store is not wired to RPC)"
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/content/server-content.ts#files.getFile"
     },
     "FileService.GetRemoteArchiveProgress": {
       "status": "unavailable",
@@ -2906,8 +2906,8 @@
       "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (no FileService handler is registered; the in-memory file store is not wired to RPC)"
     },
     "FileService.ListFiles": {
-      "status": "unavailable",
-      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (no FileService handler is registered; the in-memory file store is not wired to RPC)"
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/content/server-content.ts#files.listFiles"
     },
     "FileService.MoveFile": {
       "status": "unavailable",
@@ -2982,8 +2982,8 @@
       "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (no installed-mod service is modeled)"
     },
     "ModService.ListMods": {
-      "status": "unavailable",
-      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (no installed-mod service is modeled)"
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/content/server-content.ts#mods.listMods"
     },
     "ModService.UpdateMod": {
       "status": "unavailable",
@@ -3086,16 +3086,16 @@
       "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (modules are not modeled)"
     },
     "ModuleService.GetResolvedAliases": {
-      "status": "unavailable",
-      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (modules are not modeled)"
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/content/server-content.ts#modules.getResolvedAliases"
     },
     "ModuleService.ListModuleTemplates": {
-      "status": "unavailable",
-      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (modules are not modeled)"
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/content/server-content.ts#modules.listModuleTemplates"
     },
     "ModuleService.ListModules": {
-      "status": "unavailable",
-      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (modules are not modeled)"
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/content/server-content.ts#modules.listModules"
     },
     "ModuleService.RecreateModule": {
       "status": "unavailable",
@@ -3194,8 +3194,8 @@
       "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (no operation journal is modeled)"
     },
     "OperationService.ListOperations": {
-      "status": "unavailable",
-      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (no operation journal is modeled)"
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/content/server-content.ts#operations.listOperations"
     },
     "OperationService.ResolveOperation": {
       "status": "unavailable",
