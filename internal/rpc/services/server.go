@@ -2480,7 +2480,6 @@ func (s *ServerService) runtimePatchFromProto(ctx context.Context, server *stora
 		if err != nil {
 			return nil, connect.NewError(connect.CodeInvalidArgument, err)
 		}
-		effectivePin = normalized
 		out[storage.RuntimeFieldLoaderVersion] = normalized
 	} else if patch.ModLoader != nil {
 		// A loader change must not leave a pin the destination loader cannot

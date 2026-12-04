@@ -47,8 +47,26 @@ afterEach(() => {
 	resetServerFieldSchedulingAdapter();
 });
 
+interface StagedRuntimePatch {
+	name?: string;
+	mcVersion?: string;
+	modLoader?: string;
+	loaderVersion?: string;
+	dockerImage?: string;
+}
+
+interface StageRequest {
+	serverId?: string;
+	window?: number;
+	applyAtUnix?: bigint;
+	idleMinutes?: number;
+	expectedBatchId?: string;
+	expectedBatchRevision?: bigint;
+	patch: StagedRuntimePatch;
+}
+
 interface StageCall {
-	request: Record<string, any>;
+	request: StageRequest;
 	options: unknown;
 	immediateCalls: number;
 }
@@ -60,10 +78,10 @@ function installServerStub(
 	},
 	failure?: unknown
 ): StageCall {
-	const calls: StageCall = { request: {}, options: undefined, immediateCalls: 0 };
+	const calls: StageCall = { request: { patch: {} }, options: undefined, immediateCalls: 0 };
 	(rpcClient as unknown as { server: Record<string, unknown> }).server = {
 		stageServerRuntimeUpdate: async (request: unknown, options: unknown) => {
-			calls.request = request as Record<string, any>;
+			calls.request = request as StageRequest;
 			calls.options = options;
 			if (failure) throw failure;
 			return response;
