@@ -182,20 +182,20 @@
       "required": true
     },
     {
-      "assertVisible": "[role=\"dialog\"]:has-text(\"When should these changes apply?\")",
-      "name": "the shared dialog offers the apply window",
+      "assertVisible": "[role=\"dialog\"]:has-text(\"When should these changes apply?\"):has-text(\"Next restart\"):has-text(\"When empty\"):has-text(\"Pick a time\")",
+      "name": "the shared dialog offers the apply window and all three choices",
       "required": true
     },
     {
-      "assertVisible": "[role=\"dialog\"]:has-text(\"not yet applied\")",
+      "assertVisible": "[role=\"dialog\"]:has-text(\"Nothing is written to the live server yet.\")",
       "name": "the dialog states that the live server is unchanged",
       "required": true
     },
     {
       "screenshot": "showcase-schedule-dialog",
       "name": "shared Schedule changes dialog over the server configuration",
-      "alt": "Server Configuration in dark mode with a staged MOTD edit and the shared Schedule changes dialog offering Next restart, When empty and Pick a time, with the change marked not yet applied",
-      "focus": "The staged change review, apply-window choices and not-yet-applied summary",
+      "alt": "Server Configuration in dark mode with a staged MOTD edit and the shared Schedule changes dialog offering Next restart, When empty and Pick a time, with the unchanged live-server statement",
+      "focus": "The staged change review, apply-window choices and the unchanged live-server statement",
       "required": true
     },
     {

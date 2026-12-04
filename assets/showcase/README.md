@@ -43,8 +43,9 @@ rendered by BlueMap through the authenticated panel route.
 
 `showcase-schedule-dialog` stages a real configuration edit on the seeded vanilla
 server and opens the shared Schedule changes dialog from the unsaved changes bar.
-It shows the review choices and the not-yet-applied state; the journey then
-cancels and discards the draft, so no server configuration is written.
+It shows the apply-window choices and states that nothing is written to the live
+server yet; the journey then cancels and discards the draft, so no server
+configuration is written.
 `showcase-server-archive` opens Export archive on the stopped seeded
 `review-creative` server and prepares a real ZIP. It records the actual filename,
 size, format and stopped-server consistency, plus the disclosure that the archive
