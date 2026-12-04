@@ -104,6 +104,11 @@ func DefaultConfig() CollectorConfig {
 type lifecycleState struct {
 	healthy bool            // last observed docker health (StatusRunning)
 	players map[string]bool // set of online player names - nil until first sampled
+	// unhealthySeenAt is the last tick that observed the stored status
+	// Unhealthy, or Docker Unhealthy while the stored status was Running. A
+	// Docker Unhealthy during a Starting/Creating boot does not count: that is
+	// a boot hiccup, not a recovery the reconciler will announce.
+	unhealthySeenAt time.Time
 }
 
 // Collects server metrics in the background
@@ -802,7 +807,10 @@ func (c *Collector) collectSLPData() {
 	}
 }
 
-// Derives lifecycle events (SERVER_HEALTHY, PLAYER_JOIN, PLAYER_LEAVE) from state and emits on event bus
+// Derives lifecycle events from state and emits them on the event bus.
+// SERVER_HEALTHY covers an ordinary not-healthy -> healthy transition (such as
+// a normal boot). A recovery from an observed unhealthy state belongs to the
+// reconciler, so the collector skips it to avoid firing two scheduler events.
 func (c *Collector) collectLifecycleEventsLoop(stop <-chan struct{}) {
 	defer c.wg.Done()
 
@@ -826,6 +834,17 @@ func (c *Collector) collectLifecycleEventsLoop(stop <-chan struct{}) {
 	}
 }
 
+// healthRecoveryWindow bounds how long an unhealthy observation suppresses the
+// collector's SERVER_HEALTHY so the reconciler's authoritative recovery event
+// is not duplicated. A slow RCON interval gets three ticks of slack.
+func (c *Collector) healthRecoveryWindow() time.Duration {
+	window := 3 * c.collectorConfig.RCONInterval
+	if window < 30*time.Second {
+		window = 30 * time.Second
+	}
+	return window
+}
+
 // Compares each servers current health/player state against the previous state
 func (c *Collector) detectLifecycleEvents() {
 	if c.bus == nil {
@@ -840,6 +859,8 @@ func (c *Collector) detectLifecycleEvents() {
 		c.log.Debug("Metrics collector lifecycle: failed to list servers: %v", err)
 		return
 	}
+
+	recoveryWindow := c.healthRecoveryWindow()
 
 	for _, server := range servers {
 		if server.ContainerID == "" {
@@ -868,23 +889,49 @@ func (c *Collector) detectLifecycleEvents() {
 		// "Healthy" == docker health check passing (StatusRunning)
 		healthy := status == storage.StatusRunning
 
+		// Remember an unhealthy observation from either source. The stored
+		// status may already be cleared to running when the collector sees a
+		// recovery, so the timestamp, not the current row, decides ownership.
+		// A Docker Unhealthy result while the stored status is still Starting
+		// or Creating is a boot hiccup: the reconciler deliberately keeps the
+		// boot status instead of writing Unhealthy, and it announces
+		// SERVER_START rather than SERVER_HEALTHY when the boot completes. So
+		// only a stored Unhealthy, or Docker Unhealthy against a stored
+		// Running row, is a recovery signal the reconciler will announce.
+		now := time.Now()
+		unhealthyObserved := server.Status == storage.StatusUnhealthy ||
+			(status == storage.StatusUnhealthy && server.Status == storage.StatusRunning)
+
 		prev, seen := c.getLifecycle(server.ID)
 		if !seen {
-			// First sighting while alive - establish baseline
-			c.setLifecycle(server.ID, lifecycleState{
+			// First sighting while alive - establish baseline and do not emit.
+			next := lifecycleState{
 				healthy: healthy,
 				players: c.currentRoster(server.ID),
-			})
+			}
+			if unhealthyObserved {
+				next.unhealthySeenAt = now
+			}
+			c.setLifecycle(server.ID, next)
 			continue
 		}
 
 		next := prev
+		unhealthySeenAt := prev.unhealthySeenAt
+		if unhealthyObserved {
+			unhealthySeenAt = now
+		}
 
-		// Health transition - not-healthy -> healthy (initial pass or recovery)
+		// Health transition - not-healthy -> healthy (initial pass or recovery).
+		// A recent unhealthy observation is the reconciler's recovery to
+		// announce; only an ordinary transition such as a normal boot is ours.
 		if healthy && !prev.healthy {
-			c.emit(ctx, v1.TriggeredEventType_TRIGGERED_EVENT_TYPE_SERVER_HEALTHY, server.ID, nil)
+			if unhealthySeenAt.IsZero() || now.Sub(unhealthySeenAt) >= recoveryWindow {
+				c.emit(ctx, v1.TriggeredEventType_TRIGGERED_EVENT_TYPE_SERVER_HEALTHY, server.ID, nil)
+			}
 		}
 		next.healthy = healthy
+		next.unhealthySeenAt = unhealthySeenAt
 
 		// Player join/leave - diff the current roster
 		if healthy {
