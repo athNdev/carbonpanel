@@ -35,8 +35,8 @@ dependants, and exports reject missing dependencies after side filtering.
 Sample updates respect pins. Changing a pack or export option invalidates the
 previous result. The download is explicitly a JSON recipe with `playable: false`,
 not a launcher archive or real mod binaries; no provider request is made.
-The shared tab strip keeps the selected tab horizontally visible on resize or
-programmatic selection without scrolling the surrounding page.
+The Studio example uses the shared tab strip in wrap mode so every tab stays
+visible inside the narrow homepage card.
 
 Demo cards use concise labels, grouped metrics and one primary action per state.
 The pending schedule uses an explicit warning border inside the shadow root.

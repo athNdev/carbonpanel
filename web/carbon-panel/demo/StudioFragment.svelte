@@ -194,7 +194,7 @@
 				>
 			</div>
 		</header>
-		<CarbonTabs {tabs} bind:selectedTab={activeTab} idPrefix="studio-demo" />
+		<CarbonTabs {tabs} bind:selectedTab={activeTab} idPrefix="studio-demo" wrap />
 		<CarbonInactiveTabPanels {tabs} selectedTab={activeTab} idPrefix="studio-demo" />
 		<div
 			class="studio-stage"
