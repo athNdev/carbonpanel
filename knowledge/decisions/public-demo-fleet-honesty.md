@@ -19,7 +19,10 @@ apply (memory, port, loader, Docker overrides and similar) fail as
 `Unimplemented` instead of succeeding as a no-op. An unknown ID stays `NotFound`.
 Restart-bound memory scheduling is the separate `StageServerRuntimeUpdate` path:
 it joins the Settings batch and applies only at the fleet start/restart/recreate
-seam, while immediate `UpdateServer` still refuses memory.
+seam, while immediate `UpdateServer` still refuses memory. The stage is admitted
+only for a decrease or an increase the owning node's reported capacity can still
+fit, and staging the live allocation reports `staged:false` instead of creating
+an empty batch.
 
 A minimal read-only `ProxyService` adapter reports `enabled:false`, no routes or
 listeners, a not-configured fleet route and no forwarding secret. The Routing

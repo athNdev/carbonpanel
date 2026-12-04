@@ -109,6 +109,20 @@ export interface DemoServerRunningEvent {
 
 export type DemoServerRunningListener = (event: DemoServerRunningEvent) => void;
 
+/**
+ * The owning node's memory picture for one server, read from the same model
+ * that backs ListNodes/GetNode. `allocatedMb` already includes the server's
+ * current allocation, so an increase is admitted against
+ * `allocatedMb + (requested - currentMemoryMb)`.
+ */
+export interface DemoNodeMemoryCapacity {
+	readonly nodeId: string;
+	readonly nodeName: string;
+	readonly limitMb: bigint;
+	readonly allocatedMb: bigint;
+	readonly currentMemoryMb: number;
+}
+
 export interface DemoFleetEvents {
 	/** Subscribe to every event on this fleet instance. */
 	subscribe(listener: DemoFleetListener): () => void;
@@ -178,6 +192,13 @@ export interface DemoFleet {
 	 * persist across `reset()`, like the registered service handlers.
 	 */
 	onServerRunning(listener: DemoServerRunningListener): () => void;
+	/**
+	 * Read the owning node's memory limit and current allocation for a server.
+	 * Settings uses this before accepting a scheduled memory increase; the
+	 * values come from the same nodeStats projection ListNodes/GetNode return.
+	 * Unknown/deleted servers return undefined.
+	 */
+	nodeMemoryCapacity(serverId: string): DemoNodeMemoryCapacity | undefined;
 	/**
 	 * Apply a committed Settings runtime patch to the synthetic server. Only
 	 * fields the fleet can render are accepted; the allocation is visible

@@ -14,6 +14,7 @@ import { applyDemoNextRestartBatch } from './config';
 import {
 	createDemoSettingsSession,
 	createDemoSettingsSessionState,
+	type DemoNodeMemoryCapacityLookup,
 	type DemoSettingsSession
 } from './index';
 import type { DemoRuntimePatchApplier } from './state';
@@ -40,13 +41,19 @@ function demoRuntimePatchApplier(runtime: PublicDemoRuntime): DemoRuntimePatchAp
 	return (serverId, patch) => getDemoFleet(runtime).applyRuntimePatch(serverId, patch);
 }
 
+/** Read node memory capacity from the same fleet projection ListNodes serves. */
+function demoNodeMemoryCapacity(runtime: PublicDemoRuntime): DemoNodeMemoryCapacityLookup {
+	return (serverId) => getDemoFleet(runtime).nodeMemoryCapacity(serverId);
+}
+
 export function getDemoSettingsSession(runtime: PublicDemoRuntime): DemoSettingsSession {
 	let session = sessions.get(runtime);
 	if (!session) {
 		session = createDemoSettingsSession(
 			demoSettingsServerIds(),
 			demoSettingsServerExists(runtime),
-			demoRuntimePatchApplier(runtime)
+			demoRuntimePatchApplier(runtime),
+			demoNodeMemoryCapacity(runtime)
 		);
 		sessions.set(runtime, session);
 	}
@@ -80,7 +87,8 @@ export function registerPublicDemoSettings(runtime: PublicDemoRuntime): void {
 			createDemoSettingsSessionState(
 				demoSettingsServerIds(),
 				demoSettingsServerExists(runtime),
-				demoRuntimePatchApplier(runtime)
+				demoRuntimePatchApplier(runtime),
+				demoNodeMemoryCapacity(runtime)
 			)
 		);
 	});

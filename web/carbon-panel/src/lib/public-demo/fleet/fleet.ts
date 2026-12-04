@@ -75,6 +75,7 @@ import type {
 	DemoFleetEvents,
 	DemoFleetListener,
 	DemoFleetState,
+	DemoNodeMemoryCapacity,
 	DemoNodeServiceHandlers,
 	DemoServerMetrics,
 	DemoServerRunningListener,
@@ -459,6 +460,22 @@ export function createDemoFleet(): DemoFleet {
 			record.server.memoryUsage = BigInt(Math.floor(Math.max(1, memory) * 0.72));
 		}
 		record.server.updatedAt = stamp;
+	}
+
+	/** The node projection Settings admits a scheduled memory increase against. */
+	function nodeMemoryCapacity(serverId: string): DemoNodeMemoryCapacity | undefined {
+		const record = model.servers.find((entry) => entry.server.id === serverId);
+		if (!record) return undefined;
+		const node = model.nodes.find((entry) => entry.id === record.server.nodeId);
+		if (!node) return undefined;
+		const stats = nodeStats(model, node);
+		return {
+			nodeId: node.id,
+			nodeName: node.name,
+			limitMb: stats.limitMb,
+			allocatedMb: stats.allocatedMemoryMb,
+			currentMemoryMb: record.server.memory
+		};
 	}
 
 	function resolveNode(memoryMb: number, requestedNodeId: string): Node {
@@ -966,6 +983,7 @@ export function createDemoFleet(): DemoFleet {
 			runningListeners.add(listener);
 			return () => runningListeners.delete(listener);
 		},
+		nodeMemoryCapacity,
 		applyRuntimePatch,
 		reset() {
 			model = createSeedModel();

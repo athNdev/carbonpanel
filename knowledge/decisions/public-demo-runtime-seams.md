@@ -29,7 +29,8 @@ Ordinary builds set no inset.
 Fleet, settings and content share the OSS-516 canonical IDs (`demo-server-vanilla|paper|modded`, `demo-node-local|edge`), and boot handlers read the registered fleet instead of a second seed.
 Settings resolve wizard-created IDs through that fleet, so they get the same default config categories, tasks and closed batch; reset drops them and unknown IDs stay `NotFound`.
 A fleet start/restart/recreate notifies settings through `onServerRunning`, which commits only `NEXT_RESTART` batches, applying staged config and the typed memory runtime patch together; `AT_TIME`/`IDLE` stay staged and deleted servers fail closed.
-`ServerService.StageServerRuntimeUpdate` shares that one batch and revision fence: `NEXT_RESTART`/unspecified creates or joins it, while timed/idle windows, stale identity, empty or non-positive memory and unreadable runtime fields are typed refusals.
+`ConfigService.UpdateServerConfig` returns the committed `batch_id`/`batch_revision` on every staging acknowledgement, so the panel joins the exact reviewed batch without a second read, in either stage order.
+`ServerService.StageServerRuntimeUpdate` shares that one batch and revision fence: `NEXT_RESTART`/unspecified creates or joins it, staging the live allocation is a `staged:false` no-op, and a memory increase is admitted only when the owning node's `ListNodes` allocation plus the delta fits its limit (`ResourceExhausted` otherwise). Timed/idle windows, an apply time or idle minutes on next-restart, stale identity, empty or non-positive memory and unreadable runtime fields are typed refusals; retargeting a batch that carries a staged runtime patch is refused because it could only publish on the next restart.
 
 Content writes mutate the model: bind/unbind recomputes every revision's `bound` projection, and mod/datapack installs read back.
 Operations without a journal return typed `Unimplemented`/`valid:false`. Task IDs are scoped per server.

@@ -58,10 +58,20 @@ function normalizeWindow(
 /**
  * Runtime patches are only accepted on the next restart in this version. Timed
  * and idle requests are refused instead of being retargeted to a window the
- * caller did not review.
+ * caller did not review, and a next-restart request cannot smuggle a timer.
  */
-function normalizeRuntimeWindow(window: ConfigApplyWindow): ConfigApplyWindow {
+function normalizeRuntimeWindow(
+	window: ConfigApplyWindow,
+	applyAtUnix: bigint,
+	idleMinutes: number
+): ConfigApplyWindow {
 	if (window === ConfigApplyWindow.NEXT_RESTART || window === ConfigApplyWindow.UNSPECIFIED) {
+		if (applyAtUnix !== 0n || idleMinutes !== 0) {
+			throw new ConnectError(
+				'next-restart runtime changes do not take an apply time or idle minutes',
+				Code.InvalidArgument
+			);
+		}
 		return ConfigApplyWindow.NEXT_RESTART;
 	}
 	throw new ConnectError(
@@ -83,7 +93,9 @@ function unsupportedRuntimeField(patch: ServerRuntimePatch): string | undefined 
  * Keep only fields the demo can apply and read back from the fleet model. An
  * unsupported or empty patch must not be acknowledged as staged.
  */
-function runtimePatchFromRequest(patch: ServerRuntimePatch | undefined): DemoRuntimePatch {
+function runtimePatchFromRequest(
+	patch: ServerRuntimePatch | undefined
+): Required<DemoRuntimePatch> {
 	if (!patch) {
 		throw new ConnectError('runtime patch is empty', Code.InvalidArgument);
 	}
@@ -108,6 +120,38 @@ function runtimePatchFromRequest(patch: ServerRuntimePatch | undefined): DemoRun
 
 function runtimeDiffSummary(patch: DemoRuntimePatch): string {
 	return `runtime: memory ${patch.memory} MiB`;
+}
+
+/**
+ * Admit a scheduled memory increase against the owning node, mirroring the
+ * live ServerService: the delta over the current allocation must fit the node
+ * limit already reported by ListNodes. A decrease or unchanged value is never
+ * blocked. There is no fleet in a standalone settings session, so admission is
+ * skipped rather than inventing capacity.
+ */
+function requireNodeMemoryCapacity(
+	state: DemoSettingsSessionState,
+	serverId: string,
+	requestedMemory: number
+): number | undefined {
+	if (!state.nodeMemoryCapacity) return undefined;
+	const capacity = state.nodeMemoryCapacity(serverId);
+	if (!capacity) {
+		throw new ConnectError(
+			'cannot verify the owning node memory capacity for this server',
+			Code.FailedPrecondition
+		);
+	}
+	if (requestedMemory > capacity.currentMemoryMb) {
+		const delta = BigInt(requestedMemory - capacity.currentMemoryMb);
+		if (capacity.limitMb > 0n && capacity.allocatedMb + delta > capacity.limitMb) {
+			throw new ConnectError(
+				`node ${capacity.nodeName} lacks memory capacity (allocated ${capacity.allocatedMb} MB + requested ${delta} MB > limit ${capacity.limitMb} MB)`,
+				Code.ResourceExhausted
+			);
+		}
+	}
+	return capacity.currentMemoryMb;
 }
 
 function ensureServerConfig(state: DemoSettingsSessionState, serverId: string) {
@@ -273,13 +317,24 @@ export function createDemoConfigHandlers(state: DemoSettingsSessionState) {
 						Code.FailedPrecondition
 					);
 				}
+				if (batch.stagedRuntime) {
+					// A runtime patch can only publish on the next restart, so
+					// retargeting the batch would silently change what the
+					// operator reviewed.
+					throw new ConnectError(
+						`batch ${batch.id} carries a staged runtime change; runtime changes can only wait for the next restart`,
+						Code.FailedPrecondition
+					);
+				}
 				batch.window = normalized.window;
 				batch.applyAtUnix = normalized.applyAtUnix;
 				batch.idleMinutes = normalized.idleMinutes;
 				batch.revision += 1n;
 				return create(UpdateServerConfigResponseSchema, {
 					categories: cloneConfigCategories(categories),
-					staged: true
+					staged: true,
+					batchId: batch.id,
+					batchRevision: batch.revision
 				});
 			}
 
@@ -345,7 +400,9 @@ export function createDemoConfigHandlers(state: DemoSettingsSessionState) {
 
 				return create(UpdateServerConfigResponseSchema, {
 					categories: cloneConfigCategories(categories),
-					staged: true
+					staged: true,
+					batchId: batch.id,
+					batchRevision: batch.revision
 				});
 			}
 
@@ -363,32 +420,16 @@ export function createDemoConfigHandlers(state: DemoSettingsSessionState) {
 			// The fleet owns existence; a deleted server must fail closed even
 			// when this session still has a stale reviewed batch.
 			ensureServerConfig(state, req.serverId);
-			const window = normalizeRuntimeWindow(req.window);
+			const window = normalizeRuntimeWindow(req.window, req.applyAtUnix, req.idleMinutes);
 			const stagedRuntime = runtimePatchFromRequest(req.patch);
 
-			let batch = state.batches.get(req.serverId);
-			if (!batch) {
-				if (req.expectedBatchId.trim() !== '') {
+			// Validate the reviewed identity before admitting capacity, but do
+			// not create the batch until every refusal has passed.
+			const existing = state.batches.get(req.serverId);
+			if (existing) {
+				if (existing.legacyCron) {
 					throw new ConnectError(
-						`reviewed batch ${req.expectedBatchId} is no longer open`,
-						Code.FailedPrecondition
-					);
-				}
-				batch = {
-					id: nextBatchId(state),
-					serverId: req.serverId,
-					window,
-					applyAtUnix: 0n,
-					idleMinutes: 0,
-					revision: 0n,
-					legacyCron: false,
-					items: []
-				};
-				state.batches.set(req.serverId, batch);
-			} else {
-				if (batch.legacyCron) {
-					throw new ConnectError(
-						`batch ${batch.id} has an independently scheduled legacy config row; apply or discard it before staging runtime changes`,
+						`batch ${existing.id} has an independently scheduled legacy config row; apply or discard it before staging runtime changes`,
 						Code.FailedPrecondition
 					);
 				}
@@ -400,12 +441,45 @@ export function createDemoConfigHandlers(state: DemoSettingsSessionState) {
 					);
 				}
 				requireReviewedBatch(state, req.serverId, expectedId, req.expectedBatchRevision);
-				if (batch.window !== ConfigApplyWindow.NEXT_RESTART) {
+				if (existing.window !== ConfigApplyWindow.NEXT_RESTART) {
 					throw new ConnectError(
-						`batch ${batch.id} uses a timed or idle window; runtime changes can only wait for the next restart`,
+						`batch ${existing.id} uses a timed or idle window; runtime changes can only wait for the next restart`,
 						Code.FailedPrecondition
 					);
 				}
+			} else if (req.expectedBatchId.trim() !== '') {
+				throw new ConnectError(
+					`reviewed batch ${req.expectedBatchId} is no longer open`,
+					Code.FailedPrecondition
+				);
+			}
+
+			// Node-capacity admission happens before any batch mutation so a
+			// refused increase leaves no empty batch and no revision bump.
+			const liveMemory = requireNodeMemoryCapacity(state, req.serverId, stagedRuntime.memory);
+
+			// Staging the current live allocation is not a change: report it as
+			// not staged and leave any existing item and revision untouched.
+			if (liveMemory !== undefined && stagedRuntime.memory === liveMemory) {
+				return create(StageServerRuntimeUpdateResponseSchema, {
+					staged: false,
+					batch: batchToResponse(state.batches.get(req.serverId))
+				});
+			}
+
+			let batch = existing;
+			if (!batch) {
+				batch = {
+					id: nextBatchId(state),
+					serverId: req.serverId,
+					window,
+					applyAtUnix: 0n,
+					idleMinutes: 0,
+					revision: 0n,
+					legacyCron: false,
+					items: []
+				};
+				state.batches.set(req.serverId, batch);
 			}
 
 			batch.stagedRuntime = { ...(batch.stagedRuntime ?? {}), ...stagedRuntime };
