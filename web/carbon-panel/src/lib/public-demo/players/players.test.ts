@@ -138,6 +138,37 @@ test('ListPlayers, LookupPlayer and GetPlayer read back one coherent identity', 
 	);
 });
 
+test('GetPlayer resolves only inside the requested demo server', () => {
+	const service = createDemoPlayerService();
+	const known = service.getPlayer(
+		create(GetPlayerRequestSchema, {
+			identityKey: 'demo_ada',
+			serverId: 'demo-server-vanilla'
+		})
+	).detail;
+	assert.equal(known?.ref?.identityKey, 'demo_ada');
+	assert.equal(known?.primaryServerId, 'demo-server-vanilla');
+
+	for (const request of [
+		{ identityKey: 'demo_ada', serverId: 'demo-server-paper' },
+		{ identityKey: 'demo_ada', serverId: 'demo-server-modded' },
+		{ identityKey: 'demo_ada', serverId: 'unknown-demo-server' },
+		{ identityKey: 'missing_player', serverId: 'demo-server-vanilla' }
+	]) {
+		assert.throws(
+			() => service.getPlayer(create(GetPlayerRequestSchema, request)),
+			(error: unknown) => error instanceof ConnectError && error.code === Code.NotFound,
+			`${request.identityKey} must not resolve in ${request.serverId}`
+		);
+	}
+
+	// An empty server_id keeps the documented cross-server detail lookup.
+	const crossServer = service.getPlayer(
+		create(GetPlayerRequestSchema, { identityKey: 'demo_ada' })
+	).detail;
+	assert.equal(crossServer?.ref?.identityKey, 'demo_ada');
+});
+
 test('sessions, access, history, capabilities and deep data are modeled honestly', () => {
 	const service = createDemoPlayerService();
 	const sessions = service.listPlayerSessions(
@@ -186,6 +217,47 @@ test('sessions, access, history, capabilities and deep data are modeled honestly
 	);
 	assert.ok(deep.fields.length > 0);
 	assert.ok(deep.snapshotNote.length > 0);
+});
+
+test('deep data serves seeded advancements and types unknown kinds', () => {
+	const service = createDemoPlayerService();
+	const read = (identityKey: string, kind: string) =>
+		service.getPlayerDeepData(
+			create(GetPlayerDeepDataRequestSchema, {
+				identityKey,
+				serverId: 'demo-server-vanilla',
+				kind
+			})
+		);
+
+	const advancements = read('demo_alex', 'ADVANCEMENTS ');
+	assert.ok(advancements.fields.length > 1);
+	const total = advancements.fields.find((entry) => entry.name === 'advancements');
+	assert.equal(total?.value, '67');
+	assert.equal(total?.unit, 'completed');
+	assert.ok(
+		advancements.fields.some((entry) => entry.name.startsWith('minecraft:')),
+		'the seeded advancement sample names real synthetic milestones'
+	);
+	const stats = read('demo_alex', 'stats');
+	assert.equal(
+		stats.fields.find((entry) => entry.name === 'advancements')?.value,
+		total?.value,
+		'advancement totals agree with the progress snapshot'
+	);
+
+	const ada = read('demo_ada', 'advancements');
+	assert.equal(
+		ada.fields.find((entry) => entry.name === 'advancements')?.value,
+		'52',
+		'each player reports its own seeded completion count'
+	);
+	assert.ok(read('demo_alex', 'character').fields.length > 0);
+
+	assert.throws(
+		() => read('demo_alex', 'inventory'),
+		(error: unknown) => error instanceof ConnectError && error.code === Code.InvalidArgument
+	);
 });
 
 test('the roster and fleet player sample agree while a server runs and stops', () => {
@@ -238,7 +310,7 @@ test('skin assets are bundled PNG bytes with no external URL', () => {
 	const service = createDemoPlayerService();
 	for (const identityKey of DEMO_PLAYER_IDENTITY_KEYS) {
 		const skinRef = `demo-skin-${identityKey}`;
-		for (const kind of ['face', 'skin']) {
+		for (const kind of ['face', 'skin', 'portrait', 'cape']) {
 			const asset = service.getPlayerSkin(
 				create(GetPlayerSkinRequestSchema, {
 					identityKey,
@@ -261,6 +333,34 @@ test('skin assets are bundled PNG bytes with no external URL', () => {
 	);
 	assert.deepEqual([...(lookup.skin?.data.slice(0, 8) ?? [])], PNG_SIGNATURE);
 	assert.ok((lookup.skin?.data.length ?? 0) <= 4096);
+
+	const asset = (kind: string) =>
+		service.getPlayerSkin(
+			create(GetPlayerSkinRequestSchema, {
+				identityKey: 'demo_alex',
+				skinRef: 'demo-skin-demo_alex',
+				kind,
+				serverId: 'demo-server-vanilla'
+			})
+		).asset;
+	const skin = asset('skin');
+	const cape = asset('cape');
+	const face = asset('face');
+	const portrait = asset('portrait');
+	assert.ok(skin && cape && face && portrait);
+	assert.notDeepEqual([...cape.data], [...skin.data], 'cape is not the skin texture');
+	assert.notDeepEqual([...cape.data], [...face.data], 'cape is not the face');
+	assert.notDeepEqual([...cape.data], [...portrait.data], 'cape is not the portrait');
+	assert.throws(
+		() => asset('hat'),
+		(error: unknown) => error instanceof ConnectError && error.code === Code.InvalidArgument,
+		'unknown skin kinds never fall back to a face'
+	);
+	assert.throws(
+		() => asset(''),
+		(error: unknown) => error instanceof ConnectError && error.code === Code.InvalidArgument,
+		'a missing skin kind is not silently accepted'
+	);
 });
 
 test('mutating player procedures stay typed Unimplemented', async () => {
@@ -375,7 +475,7 @@ test('mutating player procedures stay typed Unimplemented', async () => {
 	}
 });
 
-test('player reads and bundled skins are isolated between demo visitors', () => {
+test('player reads, deep data and bundled skins are isolated between demo visitors', () => {
 	const runtimeA = new PublicDemoRuntime();
 	const runtimeB = new PublicDemoRuntime();
 	registerPublicDemoPlayers(runtimeA);
@@ -399,38 +499,75 @@ test('player reads and bundled skins are isolated between demo visitors', () => 
 		original
 	);
 
-	const skinA = serviceA.getPlayerSkin(
-		create(GetPlayerSkinRequestSchema, {
-			identityKey: 'demo_alex',
-			skinRef: 'demo-skin-demo_alex',
-			kind: 'face',
-			serverId: 'demo-server-vanilla'
-		})
-	).asset;
+	const readSkin = (service: DemoPlayerService, kind: string) =>
+		service.getPlayerSkin(
+			create(GetPlayerSkinRequestSchema, {
+				identityKey: 'demo_alex',
+				skinRef: 'demo-skin-demo_alex',
+				kind,
+				serverId: 'demo-server-vanilla'
+			})
+		).asset;
+	const readDetail = (service: DemoPlayerService) =>
+		service.getPlayer(
+			create(GetPlayerRequestSchema, {
+				identityKey: 'demo_alex',
+				serverId: 'demo-server-vanilla'
+			})
+		).detail;
+	const readAdvancements = (service: DemoPlayerService) =>
+		service.getPlayerDeepData(
+			create(GetPlayerDeepDataRequestSchema, {
+				identityKey: 'demo_alex',
+				serverId: 'demo-server-vanilla',
+				kind: 'advancements'
+			})
+		).fields;
+
+	const skinA = readSkin(serviceA, 'face');
 	assert.ok(skinA);
 	skinA.data[0] = 0;
-	const skinB = serviceB.getPlayerSkin(
-		create(GetPlayerSkinRequestSchema, {
-			identityKey: 'demo_alex',
-			skinRef: 'demo-skin-demo_alex',
-			kind: 'face',
-			serverId: 'demo-server-vanilla'
-		})
-	).asset;
-	assert.equal(skinB?.data[0], PNG_SIGNATURE[0]);
-	const rereadSkin = serviceA.getPlayerSkin(
-		create(GetPlayerSkinRequestSchema, {
-			identityKey: 'demo_alex',
-			skinRef: 'demo-skin-demo_alex',
-			kind: 'face',
-			serverId: 'demo-server-vanilla'
-		})
-	).asset;
-	assert.equal(rereadSkin?.data[0], PNG_SIGNATURE[0]);
+	assert.equal(readSkin(serviceB, 'face')?.data[0], PNG_SIGNATURE[0]);
+	assert.equal(readSkin(serviceA, 'face')?.data[0], PNG_SIGNATURE[0]);
+
+	const capeA = readSkin(serviceA, 'cape');
+	assert.ok(capeA);
+	capeA.data[0] = 0;
+	assert.equal(readSkin(serviceB, 'cape')?.data[0], PNG_SIGNATURE[0]);
+	assert.equal(readSkin(serviceA, 'cape')?.data[0], PNG_SIGNATURE[0]);
+
+	const detailA = readDetail(serviceA);
+	const detailB = readDetail(serviceB);
+	assert.notEqual(detailA, detailB);
+	const detailName = detailA?.ref?.name;
+	assert.ok(detailName);
+	if (detailA?.ref) detailA.ref.name = 'tampered-detail';
+	assert.equal(readDetail(serviceA)?.ref?.name, detailName);
+	assert.equal(readDetail(serviceB)?.ref?.name, detailName);
+
+	const advancementsA = readAdvancements(serviceA);
+	const advancementsB = readAdvancements(serviceB);
+	assert.notEqual(advancementsA, advancementsB);
+	const advancementValue = advancementsA[0]?.value;
+	assert.ok(advancementValue);
+	advancementsA[0].value = 'tampered-advancement';
+	assert.equal(readAdvancements(serviceA)[0]?.value, advancementValue);
+	assert.equal(readAdvancements(serviceB)[0]?.value, advancementValue);
 
 	runtimeA.reset();
 	assert.ok(
+		serviceA.listPlayers(create(ListPlayersRequestSchema, {})).players.length > 0,
+		'a reset visitor keeps its read-only player directory'
+	);
+	assert.ok(
 		serviceB.listPlayers(create(ListPlayersRequestSchema, {})).players.length > 0,
 		'resetting one demo visitor must not clear another'
+	);
+	assert.ok(readDetail(serviceA)?.ref?.identityKey, 'detail reads survive a reset');
+	assert.ok(readAdvancements(serviceA).length > 0, 'deep advancement reads survive a reset');
+	assert.deepEqual(
+		[...(readSkin(serviceA, 'cape')?.data.slice(0, 8) ?? [])],
+		PNG_SIGNATURE,
+		'cape reads survive a reset'
 	);
 });

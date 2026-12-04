@@ -50,6 +50,7 @@ import {
 	type LookupPlayerRequest,
 	type LookupPlayerResponse,
 	type PlayerCapabilityStatus,
+	type PlayerField,
 	type PlayerSummary
 } from '../../proto/carbonpanel/v1/player_pb';
 import type { DemoFleet } from '../fleet/types';
@@ -153,8 +154,46 @@ function matchesQuery(record: DemoPlayerRecord, query: string): boolean {
 }
 
 function skinKind(kind: string): DemoSkinKind {
-	const normalized = kind.trim().toLowerCase();
-	return normalized === 'skin' || normalized === 'cape' ? 'skin' : 'face';
+	switch (kind.trim().toLowerCase()) {
+		case 'face':
+			return 'face';
+		case 'skin':
+			return 'skin';
+		case 'portrait':
+			return 'portrait';
+		case 'cape':
+			return 'cape';
+		default:
+			throw new ConnectError(
+				'skin kind must be one of face, skin, portrait or cape',
+				Code.InvalidArgument
+			);
+	}
+}
+
+interface SortableRow {
+	record: DemoPlayerRecord;
+	summary: PlayerSummary;
+}
+
+function primarySort(left: SortableRow, right: SortableRow, sortBy: string): number {
+	switch (sortBy) {
+		case 'server':
+			return (left.record.serverName || left.record.serverId)
+				.toLowerCase()
+				.localeCompare((right.record.serverName || right.record.serverId).toLowerCase());
+		case 'presence':
+			return presenceRank(left.summary.presence) - presenceRank(right.summary.presence);
+		case 'lastSeen':
+			return (
+				Number(left.summary.lastSeen?.seconds ?? 0) - Number(right.summary.lastSeen?.seconds ?? 0)
+			);
+		case 'access':
+			return accessRank(left.record) - accessRank(right.record);
+		case 'name':
+		default:
+			return left.record.ref.name.toLowerCase().localeCompare(right.record.ref.name.toLowerCase());
+	}
 }
 
 /**
@@ -258,36 +297,12 @@ export function createDemoPlayerService(
 
 			const sortBy = request.sortBy.trim();
 			rows.sort((left, right) => {
-				let primary: number;
-				switch (sortBy) {
-					case 'server':
-						primary = (left.record.serverName || left.record.serverId)
-							.toLowerCase()
-							.localeCompare((right.record.serverName || right.record.serverId).toLowerCase());
-						break;
-					case 'presence':
-						primary = presenceRank(left.summary.presence) - presenceRank(right.summary.presence);
-						break;
-					case 'lastSeen': {
-						const leftSeconds = Number(left.summary.lastSeen?.seconds ?? 0);
-						const rightSeconds = Number(right.summary.lastSeen?.seconds ?? 0);
-						primary = leftSeconds - rightSeconds;
-						break;
-					}
-					case 'access':
-						primary = accessRank(left.record) - accessRank(right.record);
-						break;
-					case 'name':
-					default:
-						primary = left.record.ref.name
-							.toLowerCase()
-							.localeCompare(right.record.ref.name.toLowerCase());
-						break;
-				}
-				if (primary === 0) {
-					primary = left.record.ref.identityKey.localeCompare(right.record.ref.identityKey);
-				}
-				return request.sortDescending ? -primary : primary;
+				const primary = primarySort(left, right, sortBy);
+				const ordered =
+					primary === 0
+						? left.record.ref.identityKey.localeCompare(right.record.ref.identityKey)
+						: primary;
+				return request.sortDescending ? -ordered : ordered;
 			});
 
 			const limited = request.limit > 0 ? rows.slice(0, request.limit) : rows;
@@ -299,6 +314,9 @@ export function createDemoPlayerService(
 
 		getPlayer(request: GetPlayerRequest) {
 			const record = requireIdentity(request.identityKey);
+			if (request.serverId && request.serverId !== record.serverId) {
+				throw notFound('player not found on that server');
+			}
 			return create(GetPlayerResponseSchema, { detail: detailFor(record) });
 		},
 
@@ -372,17 +390,23 @@ export function createDemoPlayerService(
 				throw notFound('player not found on that server');
 			}
 			const kind = request.kind.trim().toLowerCase();
-			const fields =
-				kind === 'stats' || kind === 'progress'
-					? record.detail.progress
-					: kind === 'character'
-						? record.detail.character
-						: undefined;
-			if (!fields) {
-				throw new ConnectError(
-					'kind must be one of stats, advancements or character',
-					Code.InvalidArgument
-				);
+			let fields: PlayerField[];
+			switch (kind) {
+				case 'stats':
+				case 'progress':
+					fields = record.detail.progress;
+					break;
+				case 'advancements':
+					fields = record.advancements;
+					break;
+				case 'character':
+					fields = record.detail.character;
+					break;
+				default:
+					throw new ConnectError(
+						'kind must be one of stats, advancements or character',
+						Code.InvalidArgument
+					);
 			}
 			return create(GetPlayerDeepDataResponseSchema, {
 				fields: fields.map((entry) => clone(PlayerFieldSchema, entry)),
