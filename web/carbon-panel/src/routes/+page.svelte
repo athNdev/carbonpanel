@@ -608,9 +608,6 @@ one at https://mozilla.org/MPL/2.0/.
 					<div class="flex items-center justify-between border-b border-border bg-card p-4">
 						<div>
 							<h2 class="font-sans text-base font-semibold text-foreground">Server Overview</h2>
-							<p class="mt-0.5 font-sans text-xs text-muted-foreground">
-								Server telemetry and state across the cluster
-							</p>
 						</div>
 						<a
 							href={resolve('/servers')}
@@ -876,9 +873,6 @@ one at https://mozilla.org/MPL/2.0/.
 				>
 					<div>
 						<h2 class="font-sans text-base font-semibold text-foreground">Nodes</h2>
-						<p class="mt-0.5 font-sans text-xs text-muted-foreground">
-							Docker hosts backing this cluster
-						</p>
 					</div>
 					<CarbonTag
 						type={nodeStats.offline > 0 ? 'yellow' : 'green'}
@@ -922,9 +916,6 @@ one at https://mozilla.org/MPL/2.0/.
 			>
 				<div>
 					<h2 class="font-sans text-base font-semibold text-foreground">System Health</h2>
-					<p class="mt-0.5 font-sans text-xs text-muted-foreground">
-						Underlying daemon and network state
-					</p>
 				</div>
 				<CarbonTag
 					type={serversByStatus.critical.length > 0
