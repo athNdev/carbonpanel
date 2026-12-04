@@ -26,6 +26,7 @@ import {
 import { ListNodesRequestSchema } from '$lib/proto/carbonpanel/v1/node_pb';
 import {
 	ConfigApplyWindow,
+	DiscardUpdateBatchRequestSchema,
 	GetServerConfigRequestSchema,
 	GetUpdateBatchRequestSchema,
 	UpdateServerConfigRequestSchema
@@ -200,6 +201,25 @@ async function motd(runtime: PublicDemoRuntime, serverId: string): Promise<strin
 
 function isCode(code: Code) {
 	return (error: unknown) => error instanceof ConnectError && error.code === code;
+}
+
+/**
+ * Leave Paper with an open 8192 MiB batch that cannot publish after Vanilla
+ * applies 10240 MiB. The refusal is recorded, the live allocation is unchanged
+ * and the reviewed batch stays open for the next assertion.
+ */
+async function refusePaper(runtime: PublicDemoRuntime): Promise<BatchView> {
+	await stageRuntime(runtime, VANILLA, 10240);
+	await stageRuntime(runtime, PAPER, 8192);
+	await restart(runtime, VANILLA);
+	await start(runtime, PAPER);
+
+	const refusal = getDemoSettingsSession(runtime).state.lastBatchApplyError;
+	assert.equal(refusal?.serverId, PAPER);
+	assert.match(refusal?.message ?? '', /memory capacity/);
+	const refused = await batch(runtime, PAPER);
+	assert.equal(refused.open, true, 'the refused batch stays open');
+	return refused;
 }
 
 test('a config stage returns the batch identity the runtime patch joins', async () => {
@@ -435,6 +455,70 @@ test('two staged increases cannot overcommit a node once the first publishes', a
 	assert.equal(refusal?.serverId, PAPER);
 	assert.match(refusal?.message ?? '', /Demo Local/);
 	assert.match(refusal?.message ?? '', /memory capacity/);
+});
+
+test('a successful publish clears the recorded capacity refusal', async () => {
+	const runtime = combinedRuntime();
+	await refusePaper(runtime);
+	const session = getDemoSettingsSession(runtime);
+	assert.equal(session.state.lastBatchApplyError?.serverId, PAPER);
+
+	// The refusal remains a typed admission outcome while the operator retries.
+	await assert.rejects(async () => session.applyOpenBatch(PAPER), isCode(Code.ResourceExhausted));
+	assert.equal((await batch(runtime, PAPER)).open, true);
+	assert.equal(session.state.lastBatchApplyError?.serverId, PAPER);
+
+	// Freeing the earlier allocation lets the reviewed batch publish, which is
+	// the only success path that clears the error.
+	await stageRuntime(runtime, VANILLA, SEED_VANILLA_MEMORY);
+	assert.equal(
+		session.state.lastBatchApplyError?.serverId,
+		PAPER,
+		'staging another server keeps the refusal'
+	);
+	await restart(runtime, VANILLA);
+	assert.equal(session.state.lastBatchApplyError?.serverId, PAPER);
+	// The refused start already left Paper RUNNING; a restart is the retrying
+	// lifecycle action that re-notifies settings.
+	await restart(runtime, PAPER);
+
+	assert.equal((await batch(runtime, PAPER)).open, false);
+	assert.equal(session.state.lastBatchApplyError, undefined);
+	assert.equal((await serverView(runtime, PAPER)).memory, 8192);
+});
+
+test('discarding the refused batch clears the refusal', async () => {
+	const runtime = combinedRuntime();
+	const refused = await refusePaper(runtime);
+	const session = getDemoSettingsSession(runtime);
+
+	await config(runtime).discardUpdateBatch(
+		create(DiscardUpdateBatchRequestSchema, {
+			serverId: PAPER,
+			expectedBatchId: refused.batchId,
+			expectedBatchRevision: refused.revision
+		})
+	);
+
+	assert.equal(session.state.lastBatchApplyError, undefined);
+	assert.equal((await batch(runtime, PAPER)).open, false);
+});
+
+test('staging another change for the refused server clears the refusal', async () => {
+	const runtime = combinedRuntime();
+	const refused = await refusePaper(runtime);
+	const session = getDemoSettingsSession(runtime);
+
+	await stageConfig(runtime, PAPER, 'retry with config', ConfigApplyWindow.NEXT_RESTART, {
+		expectedBatchId: refused.batchId,
+		expectedBatchRevision: refused.revision
+	});
+
+	assert.equal(session.state.lastBatchApplyError, undefined);
+	const stillOpen = await batch(runtime, PAPER);
+	assert.equal(stillOpen.open, true);
+	assert.ok(stillOpen.items.some((item) => item.kind === 'runtime'));
+	assert.ok(stillOpen.items.some((item) => item.kind === 'config'));
 });
 
 test('staging the current live memory is a no-op that reports not staged', async () => {

@@ -46,6 +46,19 @@ function ensureServer(state: DemoSettingsSessionState, serverId: string) {
 	}
 }
 
+/**
+ * By-id reads (task, execution, scheduler) do not name a server, so they must
+ * still re-check the fleet before resolving. Drop every settings/task/batch
+ * record for a server deleted this session instead of letting a stale task or
+ * next-run survive until reset.
+ */
+function pruneDeletedServers(state: DemoSettingsSessionState): void {
+	if (!state.serverExists) return;
+	for (const serverId of new Set([...state.serverConfigs.keys(), ...state.tasks.keys()])) {
+		ensureDemoServerSettings(state, serverId);
+	}
+}
+
 function tasksForServer(state: DemoSettingsSessionState, serverId: string): DemoTaskRecord[] {
 	ensureServer(state, serverId);
 	let records = state.tasks.get(serverId);
@@ -57,6 +70,7 @@ function tasksForServer(state: DemoSettingsSessionState, serverId: string): Demo
 }
 
 function findTask(state: DemoSettingsSessionState, id: string): DemoTaskRecord {
+	pruneDeletedServers(state);
 	for (const records of state.tasks.values()) {
 		const found = records.find((record) => record.task.id === id);
 		if (found) return found;
@@ -182,6 +196,7 @@ export function createDemoTaskHandlers(state: DemoSettingsSessionState) {
 		},
 
 		async deleteTask(req: DeleteTaskRequest) {
+			pruneDeletedServers(state);
 			for (const [serverId, records] of state.tasks.entries()) {
 				const index = records.findIndex((record) => record.task.id === req.id);
 				if (index >= 0) {
@@ -266,6 +281,7 @@ export function createDemoTaskHandlers(state: DemoSettingsSessionState) {
 		},
 
 		async getTaskExecution(req: GetTaskExecutionRequest) {
+			pruneDeletedServers(state);
 			for (const records of state.tasks.values()) {
 				for (const record of records) {
 					const execution = record.executions.find((e) => e.id === req.id);
@@ -278,6 +294,7 @@ export function createDemoTaskHandlers(state: DemoSettingsSessionState) {
 		},
 
 		async cancelExecution(req: CancelExecutionRequest) {
+			pruneDeletedServers(state);
 			for (const records of state.tasks.values()) {
 				for (const record of records) {
 					const execution = record.executions.find((e) => e.id === req.id);
@@ -304,6 +321,7 @@ export function createDemoTaskHandlers(state: DemoSettingsSessionState) {
 		},
 
 		async getSchedulerStatus(_req: GetSchedulerStatusRequest) {
+			pruneDeletedServers(state);
 			let activeTasks = 0;
 			for (const records of state.tasks.values()) {
 				activeTasks += records.filter((r) => r.task.status === TaskStatus.ENABLED).length;

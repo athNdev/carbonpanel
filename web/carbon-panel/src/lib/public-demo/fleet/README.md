@@ -87,10 +87,13 @@ original record without allocating again.
   memory, the seam revalidates the owning node's allocation current at
   publication. If an earlier staged increase already used the headroom, the
   later batch is refused, stays open and leaves the live allocation unchanged
-  instead of claiming an apply.
+  instead of claiming an apply. A published batch also invalidates the shared
+  scheduled-batch view for that server only, so the card and configuration form
+  refresh without a route remount.
 - `deleteServer` removes only that record and its idempotency keys. Settings
-  consults the fleet on every access, so a deleted server's config, tasks and
-  batch stop resolving instead of surviving until reset.
+  consults the fleet on every access, including by-id task, execution and
+  scheduler reads, so a deleted server's config, tasks, next run and batch stop
+  resolving instead of surviving until reset.
 - Create validation covers required name/MC version, non-proxy port, duplicate
   port, known/enabled/online node and node slot/memory capacity. Errors use
   `InvalidArgument`, `NotFound`, `FailedPrecondition` or `ResourceExhausted`.

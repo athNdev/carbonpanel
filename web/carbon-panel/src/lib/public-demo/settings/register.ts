@@ -9,6 +9,7 @@ import { ServerService } from '$lib/proto/carbonpanel/v1/server_pb';
 import { SupportService } from '$lib/proto/carbonpanel/v1/support_pb';
 import { TaskService } from '$lib/proto/carbonpanel/v1/task_pb';
 import { UserService } from '$lib/proto/carbonpanel/v1/user_pb';
+import { notifyScheduledBatchChanged } from '$lib/stores/scheduled-batch-events';
 import type { PublicDemoRuntime } from '../runtime';
 import { getDemoFleet } from '../fleet/register';
 import { findDemoFleet } from '../fleet/registry';
@@ -92,6 +93,9 @@ export function registerPublicDemoSettings(runtime: PublicDemoRuntime): void {
 				if (session.state.lastBatchApplyError?.serverId === serverId) {
 					session.state.lastBatchApplyError = undefined;
 				}
+				// The batch closed in the same lifecycle request. Refresh the
+				// card and configuration form for this server only; no remount.
+				notifyScheduledBatchChanged(serverId);
 			}
 		} catch (error) {
 			// The fleet already committed the lifecycle transition. Keep the
