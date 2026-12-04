@@ -31,8 +31,13 @@ type fakeStagedStore struct {
 
 type fakeLifecycleStore struct {
 	*fakeStagedStore
-	serverConfig *storage.ServerConfig
-	server       *storage.Server
+	serverConfig         *storage.ServerConfig
+	server               *storage.Server
+	runtimeEnginePending bool
+}
+
+func (f *fakeLifecycleStore) HasAppliedRuntimeEngineChange(context.Context, string) (bool, error) {
+	return f.runtimeEnginePending, nil
 }
 
 func (f *fakeLifecycleStore) GetServerConfig(context.Context, string) (*storage.ServerConfig, error) {
