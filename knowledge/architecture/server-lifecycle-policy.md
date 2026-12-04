@@ -47,10 +47,11 @@ are failures. A bounded recovery context saves the observed outcome even after
 request cancellation. Docker and persistence failures are both returned.
 Success status, explicit start intent, staged rollback, journals and events
 remain owned by the existing callers.
-Routing recreation returns a failure when Docker cannot apply its new spec,
-and retains deep sleep when a successful replacement stays stopped. Staged
-start/restart retain their applied recovery marker when Docker succeeds but
-identity persistence fails; they do not roll back only the database.
+Routing recreation fails when Docker cannot apply its new spec and retains deep
+sleep when a successful replacement stays stopped. Recovery/completion writes
+touch only identity/status, so a concurrent claim survives. A definite failure
+restores the pre-claim routing only while the row equals the claimed values; a later edit or reclaimed hostname wins, and uncertain replacement keeps the claim.
+Staged start/restart retain their applied recovery marker when Docker succeeds but identity persistence fails; they do not roll back only the database.
 Explicit starts share failure persistence without advancing LastStarted.
 Restart fallback starts a stopped replacement before recording success; a
 failed start or state save returns failure without a restart event. Primary
