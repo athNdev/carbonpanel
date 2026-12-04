@@ -284,7 +284,7 @@
 		// own request resolved but while a later section's save is still in
 		// flight, so "clean when its save finished" is not enough to claim the
 		// section was fully saved when the whole batch finishes.
-		const savedIds = new Set<string>();
+		const savedIds: string[] = [];
 		let failure: { label: string; reason: string; error: unknown } | null = null;
 		let stoppedByServerChange = false;
 		try {
@@ -330,7 +330,7 @@
 				// A mixed Overview save can leave any unsent draft (runtime/name,
 				// stop-only or an invalid value). Do not count that section as
 				// fully saved in the aggregate.
-				if (!failure && !hasPendingDraft(entry)) savedIds.add(entry.id);
+				if (!failure && !hasPendingDraft(entry)) savedIds.push(entry.id);
 			}
 			// A change observed after the loop must not produce a stale success.
 			if (batchServerId !== undefined && serverId !== batchServerId) {
@@ -341,7 +341,7 @@
 			// while a later save is still in flight, so only the sections that
 			// are clean at this exact point may be reported as fully saved.
 			const liveById = new Map(get(dirtySectionEntries).map((entry) => [entry.id, entry]));
-			const fullySaved = [...savedIds]
+			const fullySaved = savedIds
 				.map((id) => liveById.get(id))
 				.filter((entry): entry is DirtySectionEntry => entry !== undefined)
 				.filter((entry) => !entry.isDirty() && !hasPendingDraft(entry) && !entry.saving());
@@ -379,7 +379,7 @@
 					.map((entry) => {
 						const reason = saveEligibilityOf(entry).reason;
 						if (reason) return `${entry.label}: ${reason}`;
-						return savedIds.has(entry.id)
+						return savedIds.includes(entry.id)
 							? `${entry.label}: earlier fields saved; newer unsaved changes remain.`
 							: '';
 					})
