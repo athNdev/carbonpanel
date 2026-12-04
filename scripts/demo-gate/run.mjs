@@ -134,7 +134,7 @@ async function screenshot(page, file) {
 
 function matrixDrift(matrix) {
   const built = buildMatrix({ root: ROOT, existing: matrix });
-  const issues = validateMatrix(built);
+  const issues = validateMatrix(built, { root: ROOT });
   assert(issues.length === 0, `matrix is invalid: ${issues.join('; ')}`);
   const committed = readFileSync(MATRIX_PATH, 'utf8');
   assert(
@@ -152,7 +152,7 @@ function matrixDrift(matrix) {
 function updateMatrix() {
   const existing = existsSync(MATRIX_PATH) ? readMatrix() : {};
   const matrix = buildMatrix({ root: ROOT, existing });
-  const issues = validateMatrix(matrix);
+  const issues = validateMatrix(matrix, { root: ROOT });
   if (issues.length) throw new Error(`refusing to write invalid matrix: ${issues.join('; ')}`);
   writeFileSync(MATRIX_PATH, `${JSON.stringify(matrix, null, 2)}\n`, 'utf8');
   writeFileSync(MATRIX_DOC_PATH, renderMatrixMarkdown(matrix), 'utf8');
