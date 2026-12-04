@@ -37,6 +37,27 @@
 	let RuntimeIcon = $derived(runtimeIcons[status as keyof typeof runtimeIcons] ?? CircleHelp);
 	let ink = $derived(`var(--tag-${getStatusTagType(status)}-text)`);
 
+	let statusDetail = $derived.by(() => {
+		switch (status) {
+			case ServerStatus.CREATING:
+				return 'Checking the image and provisioning the container.';
+			case ServerStatus.STARTING:
+				return 'Modpack downloads may take several minutes.';
+			case ServerStatus.DEEPSLEEP:
+				return proxied
+					? 'Container stopped. Join through the proxy to wake.'
+					: 'Container stopped. Join on the server port to wake.';
+			case ServerStatus.PAUSED:
+				return 'Resume the current container.';
+			case ServerStatus.UNHEALTHY:
+				return 'Server running but failing health checks';
+			case ServerStatus.ERROR:
+				return exitFailureCopy(statusReason);
+			default:
+				return '';
+		}
+	});
+
 	let previousStatus: ServerStatus | undefined;
 	let shiftedTo = $state<ServerStatus>();
 	$effect(() => {
@@ -121,33 +142,9 @@
 		<p class="text-xl leading-tight font-medium first-letter:uppercase">
 			{getStatusDisplayName(status).toLowerCase()}
 		</p>
-		<p class="text-xs leading-relaxed text-muted-foreground">
-			{#if status === ServerStatus.RUNNING}
-				Server container is running
-			{:else if status === ServerStatus.STOPPED}
-				Container offline
-			{:else if status === ServerStatus.CREATING}
-				Provisioning container & checking image
-			{:else if status === ServerStatus.STARTING}
-				Starting server (modpack downloads may take several minutes)
-			{:else if status === ServerStatus.RESTARTING}
-				Restarting server container
-			{:else if status === ServerStatus.DEEPSLEEP}
-				{proxied
-					? 'Deep sleeping (container stopped, proxy listening for login wake)'
-					: 'Deep sleeping (container stopped, direct port listening for login wake)'}
-			{:else if status === ServerStatus.PAUSED}
-				Paused via cgroup freezer (instant resume available)
-			{:else if status === ServerStatus.UNHEALTHY}
-				Server running but failing health checks
-			{:else if status === ServerStatus.STOPPING}
-				Gracefully shutting down
-			{:else if status === ServerStatus.ERROR}
-				{exitFailureCopy(statusReason)}
-			{:else}
-				Daemon status: {getStatusDisplayName(status)}
-			{/if}
-		</p>
+		{#if statusDetail}
+			<p class="text-xs leading-relaxed text-muted-foreground">{statusDetail}</p>
+		{/if}
 	</div>
 </div>
 
