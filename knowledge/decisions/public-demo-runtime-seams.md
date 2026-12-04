@@ -4,7 +4,7 @@ title: Public demo runtime seams
 description: Non-RPC guard policies, canonical fixture IDs and typed refusals keep the public demo navigable but unable to reach a real origin.
 status: draft
 owners: [oss-runtime]
-code_refs: [web/carbon-panel/src/lib/public-demo/guard.ts, web/carbon-panel/src/lib/public-demo/ids.ts, web/carbon-panel/src/lib/public-demo/boot.ts, web/carbon-panel/src/lib/public-demo/content, web/carbon-panel/src/lib/public-demo/fleet, web/carbon-panel/src/lib/public-demo/settings, web/carbon-panel/src/lib/public-demo/players, web/carbon-panel/src/lib/api/auth-persistence.ts, web/carbon-panel/src/routes/docs/api/+page.svelte, scripts/demo-gate/matrix.json]
+code_refs: [web/carbon-panel/src/lib/public-demo/guard.ts, web/carbon-panel/src/lib/public-demo/ids.ts, web/carbon-panel/src/lib/public-demo/boot.ts, web/carbon-panel/src/lib/public-demo/content, web/carbon-panel/src/lib/public-demo/fleet, web/carbon-panel/src/lib/public-demo/settings, web/carbon-panel/src/lib/public-demo/players, web/carbon-panel/src/lib/public-demo/studio, web/carbon-panel/src/lib/api/auth-persistence.ts, web/carbon-panel/src/routes/docs/api/+page.svelte, scripts/demo-gate/matrix.json]
 ---
 
 # Choice
@@ -28,8 +28,12 @@ The map session uses the bundled `/demo/maps/demo-world.svg`. The fleet adapter 
 
 Players registers only PlayerService reads against a deterministic directory keyed by the canonical server IDs and fleet sample; skins are bundled PNG bytes.
 Ban/kick/pardon/op/allowlist/bulk/undo/refresh stay unmapped as typed Unimplemented.
+Studio REST registers pack list, create, import and read locally; indexer and sync are disabled and a create/import must read back.
 
-See [Public demo fleet honesty](public-demo-fleet-honesty.md) for metadata `UpdateServer`, proxy not-enabled reads and typed refusals.
+See [Public demo Studio REST](public-demo-studio-rest.md) for pack list,
+create/import read-back and disabled indexer/sync, and
+[Public demo fleet honesty](public-demo-fleet-honesty.md) for metadata
+`UpdateServer`, proxy reads and typed refusals.
 
 # Alternatives
 

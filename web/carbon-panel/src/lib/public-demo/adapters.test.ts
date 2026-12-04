@@ -38,6 +38,7 @@ import { registerPublicDemoSettings } from './settings/register';
 import { registerPublicDemoContent } from './content/register';
 import { registerPublicDemoProxy } from './proxy/register';
 import { registerPublicDemoPlayers } from './players/register';
+import { registerPublicDemoStudio } from './studio/register';
 import { LocalDemoSocket } from './socket';
 
 function registered(runtime: PublicDemoRuntime, typeName: string) {
@@ -57,6 +58,7 @@ function combinedRuntime(): PublicDemoRuntime {
 	registerPublicDemoContent(runtime);
 	registerPublicDemoProxy(runtime);
 	registerPublicDemoPlayers(runtime);
+	registerPublicDemoStudio(runtime);
 	return runtime;
 }
 
@@ -71,6 +73,7 @@ test('every slice registers its services and methods on the demo runtime', async
 		['carbonpanel.v1.ServerService', 'startServer'],
 		['carbonpanel.v1.MinecraftService', 'getMinecraftVersions'],
 		['carbonpanel.v1.ModpackService', 'searchModpacks'],
+		['carbonpanel.v1.ModpackService', 'getIndexerStatus'],
 		['carbonpanel.v1.ConfigService', 'getServerConfig'],
 		['carbonpanel.v1.TaskService', 'listTasks'],
 		['carbonpanel.v1.DatapackService', 'searchDatapacks'],

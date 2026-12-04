@@ -46,11 +46,11 @@ non-RPC policies, canonical fixture IDs and typed-refusal rules.
 
 Demo adapters register through `getPublicDemoRuntime().registerService`,
 `registerRestHandler` and `registerPublicDemoService/RestHandler`; their
-properties are published on `globalThis.__CARBON_PUBLIC_DEMO__`. Fleet, settings
-and content each ship a `register.ts` exporting `registerPublicDemoFleet`,
-`registerPublicDemoSettings` or `registerPublicDemoContent`; the demo session
-loads every matching module through a Vite glob, and every demo build must be
-checked for ordinary-build demo absence and real browser rendering.
+properties are published on `globalThis.__CARBON_PUBLIC_DEMO__`. Fleet, settings,
+content, players, proxy and Studio each ship a `register.ts` exporting a
+`registerPublicDemo*` function; the demo session loads every matching module
+through a Vite glob, and every demo build must be checked for ordinary-build
+demo absence and real browser rendering.
 
 `scripts/web-build.sh` refuses and unsets `CARBONPANEL_BUILD_PROFILE=demo` and
 unsets the retired `CARBONPANEL_PUBLIC_DEMO`, so an inherited shell cannot

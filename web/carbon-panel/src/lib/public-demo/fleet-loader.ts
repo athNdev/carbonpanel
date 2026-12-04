@@ -16,7 +16,8 @@ const REGISTRAR_EXPORTS = [
 	'registerPublicDemoSettings',
 	'registerPublicDemoContent',
 	'registerPublicDemoProxy',
-	'registerPublicDemoPlayers'
+	'registerPublicDemoPlayers',
+	'registerPublicDemoStudio'
 ] as const;
 
 export function loadOptionalFleetAdapters(): string[] {
