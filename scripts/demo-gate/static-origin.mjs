@@ -9,7 +9,8 @@
 // UI routes, and no CORS. It is a test fixture for the host contract, not a
 // product server and not a mock of the application's data model.
 
-import { createReadStream, existsSync, statSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { extname, join, resolve, sep } from 'node:path';
 import { isReservedPath } from './allowlist.mjs';
@@ -62,6 +63,33 @@ export const CONTENT_SECURITY_POLICY = [
   "frame-ancestors 'self'",
 ].join('; ');
 
+/**
+ * SvelteKit's static shell embeds one inline bootstrap script. A strict
+ * `script-src 'self'` host would block it, so the disposable origin hashes the
+ * inline scripts it is about to serve instead of allowing `unsafe-inline`.
+ */
+function inlineScriptHashes(root) {
+  const indexPath = join(root, 'index.html');
+  if (!existsSync(indexPath)) return [];
+  const html = readFileSync(indexPath, 'utf8');
+  const hashes = [];
+  const pattern = /<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi;
+  let match;
+  while ((match = pattern.exec(html))) {
+    const body = match[1];
+    if (!body.trim()) continue;
+    hashes.push(createHash('sha256').update(body).digest('base64'));
+  }
+  return hashes;
+}
+
+function contentSecurityPolicy(root) {
+  const hashes = inlineScriptHashes(root);
+  if (hashes.length === 0) return CONTENT_SECURITY_POLICY;
+  const scriptSrc = ["'self'", ...hashes.map((hash) => `'sha256-${hash}'`)].join(' ');
+  return CONTENT_SECURITY_POLICY.replace("script-src 'self'", `script-src ${scriptSrc}`);
+}
+
 const HOST_HEADERS = Object.freeze({
   'Cache-Control': 'no-store',
   'X-Content-Type-Options': 'nosniff',
@@ -105,6 +133,7 @@ export async function startStaticOrigin({ root, csp = true } = {}) {
   if (!root) throw new Error('static origin requires a root directory');
   const absoluteRoot = resolve(root);
   if (!existsSync(absoluteRoot)) throw new Error(`artifact directory does not exist: ${absoluteRoot}`);
+  const policy = csp ? contentSecurityPolicy(absoluteRoot) : null;
   const log = [];
 
   const server = createServer((req, res) => {
@@ -161,7 +190,7 @@ export async function startStaticOrigin({ root, csp = true } = {}) {
       ...HOST_HEADERS,
       'Content-Type': contentType(file),
       'Content-Length': String(stat.size),
-      ...(csp ? { 'Content-Security-Policy': CONTENT_SECURITY_POLICY } : {}),
+      ...(csp ? { 'Content-Security-Policy': policy } : {}),
     };
     entry.status = 200;
     entry.contentType = headers['Content-Type'];

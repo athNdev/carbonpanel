@@ -99,3 +99,22 @@ test('the host contract sends restrictive security headers and no CORS', async (
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('inline boot scripts are allowed by hash without unsafe-inline', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'demo-gate-origin-inline-'));
+  writeFileSync(
+    join(root, 'index.html'),
+    '<!doctype html><html><body><script>window.__boot = 1;</script></body></html>',
+  );
+  const origin = await startStaticOrigin({ root });
+  try {
+    const response = await fetch(`${origin.origin}/`);
+    await response.text();
+    const policy = response.headers.get('content-security-policy');
+    assert.match(policy, /script-src 'self' 'sha256-[A-Za-z0-9+/=]+'/);
+    assert.doesNotMatch(policy, /script-src [^;]*unsafe-inline/);
+  } finally {
+    await origin.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});

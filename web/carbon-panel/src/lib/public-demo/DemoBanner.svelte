@@ -28,10 +28,16 @@ Public-demo banner. Only the demo build aliases to this component.
 >
 	<div class="flex items-start justify-between gap-3">
 		<div class="flex items-center gap-2">
-			<CarbonTag type="blue" size="sm">Demo</CarbonTag>
+			<CarbonTag data-demo-badge type="blue" size="sm" style="text-transform: none">Demo</CarbonTag>
 			<span class="font-mono text-xs text-muted-foreground">synthetic session</span>
 		</div>
-		<CarbonButton kind="tertiary" size="sm" loading={resetting} onclick={handleReset}>
+		<CarbonButton
+			data-demo-reset
+			kind="tertiary"
+			size="sm"
+			loading={resetting}
+			onclick={handleReset}
+		>
 			Reset demo
 		</CarbonButton>
 	</div>

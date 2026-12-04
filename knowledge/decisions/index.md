@@ -62,8 +62,8 @@
 - [Plugin indexer seam](plugin-indexers.md) — Hangar and Modrinth plugin discovery behind a PluginIndexer registry, gated by one loader-capability predicate.
 - [Product integration gate re-baseline (OSS-365)](product-integration-gate.md) — The three product epics are accepted against current main, with merged-vs-qualified evidence kept distinct and unmeasurable renderer claims recorded as blockers rather than promotions.
 - [Provider HTTP credentials](provider-http-policy.md) — Provider credentials stay with the configured origin and never accompany keyless fallback or cross-origin redirects.
-- [Public demo build profile](public-demo-build-profile.md) — The public demo is a separate compile-time build whose demo transport, session and socket adapters are selected by exact import aliases.
 - [Public demo browser gate](public-demo-browser-gate.md) — A disposable gate owns the demo coverage matrix, same-origin static request allowlist and atomic baseline/artifact/public eligibility.
+- [Public demo build profile](public-demo-build-profile.md) — The public demo is a separate compile-time build whose demo transport, session and socket adapters are selected by exact import aliases.
 - [Public runtime profile contract](public-runtime-profile.md) — Effective Docker runtime and storage checks are a public package so callers share one implementation.
 - [Publication gates run from the trusted dispatch revision](publication-gate-provenance.md) — Privileged release gates use trusted code with explicit candidate paths, and registry platform evidence has one strict validator.
 - [Read-only public demo artifact](public-demo-artifact.md) — Exact-main, host-neutral demo packaging with an immutable manifest, live Nightly recheck and retained last-good rollback.

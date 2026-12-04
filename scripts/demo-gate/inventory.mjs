@@ -61,7 +61,7 @@ const ROUTE_MARKERS = Object.freeze({
   '/modpacks': 'Modpacks',
   '/modpacks/studio': 'Modpack Studio',
   '/modules': 'Modules',
-  '/profile': 'Profile',
+  '/profile': 'Manage your user account',
   '/servers': 'Servers',
   '/worlds': 'World',
 });

@@ -481,8 +481,13 @@ export async function runArtifactGate({
       await page.reload({ waitUntil: 'domcontentloaded' });
       await page.locator(config.mutation.startSelector).first().waitFor({ timeout: 20000 });
       const reloaded = await countButtons(page, 'Stop');
-      assert(reloaded === firstStop, `first visitor reloaded to ${reloaded} writes, want ${firstStop}`);
-      return `seed ${seedStop}; visitor A ${firstStop}; visitor B ${secondStop}`;
+      // The demo is per-tab in-memory state: reload starts a fresh visitor and
+      // must not surface the second visitor's writes.
+      assert(
+        reloaded === seedStop,
+        `first visitor reloaded to ${reloaded} running servers, want fresh seed ${seedStop}`,
+      );
+      return `seed ${seedStop}; visitor A ${firstStop}; visitor A reload ${reloaded}; visitor B ${secondStop}`;
     });
 
     let resetStop = 0;

@@ -119,7 +119,7 @@
       "dynamic": false,
       "linkPrefix": null,
       "stage": "artifact",
-      "marker": "Profile",
+      "marker": "Manage your user account",
       "evidence": "artifact.deep-link"
     },
     {
@@ -2704,7 +2704,13 @@
     "reset": {
       "selector": "[data-demo-reset]"
     },
-    "routeSamples": {},
+    "routeSamples": {
+      "/library/:id": "/library/wld-demo-atlas",
+      "/modpacks/studio/:id": "/modpacks/studio/demo-pack",
+      "/players/:key": "/players/demo_ada",
+      "/servers/:id": "/servers/demo-server-vanilla",
+      "/worlds/:server/:world": "/worlds/srv-demo-survival/world"
+    },
     "mutation": {
       "name": "start a seeded stopped server",
       "path": "/servers",
