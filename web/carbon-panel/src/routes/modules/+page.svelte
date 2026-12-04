@@ -26,7 +26,10 @@ one at https://mozilla.org/MPL/2.0/.
 	<title>Modules & Sidecars - Carbon Panel</title>
 </svelte:head>
 
-<div class="h-full flex-1 space-y-6 rounded-none font-sans text-foreground">
+<div
+	class="h-full flex-1 space-y-6 rounded-none font-sans text-foreground"
+	data-testid="showcase-modules-content"
+>
 	<!-- Top Bar -->
 	<CarbonPageHeader
 		title="Modules & Sidecars"

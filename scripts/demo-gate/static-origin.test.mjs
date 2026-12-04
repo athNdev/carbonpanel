@@ -2,9 +2,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { request as httpRequest } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { resolveStaticPath, startStaticOrigin } from './static-origin.mjs';
+
+const WORLD_KEY =
+  '/worlds/demo-server-vanilla/w1.WzIsImRlbW8tc2VydmVyLXZhbmlsbGEiLCJ3b3JsZCIsIiIsIiJd';
 
 function fixture() {
   const root = mkdtempSync(join(tmpdir(), 'demo-gate-origin-'));
@@ -13,6 +17,29 @@ function fixture() {
   mkdirSync(join(root, 'data'));
   writeFileSync(join(root, 'data', 'fleet.json'), '{"servers":[]}');
   return root;
+}
+
+/** Send a raw request target; fetch normalises literal dot segments client-side. */
+function rawGet(origin, path) {
+  const { hostname, port } = new URL(origin);
+  return new Promise((resolveGet, reject) => {
+    const request = httpRequest({ hostname, port, path, method: 'GET' }, (response) => {
+      let body = '';
+      response.setEncoding('utf8');
+      response.on('data', (chunk) => {
+        body += chunk;
+      });
+      response.on('end', () => {
+        resolveGet({
+          status: response.statusCode,
+          contentType: response.headers['content-type'] ?? '',
+          body,
+        });
+      });
+    });
+    request.on('error', reject);
+    request.end();
+  });
 }
 
 test('static origin serves the shell, declared assets and SPA deep links', async () => {
@@ -35,6 +62,57 @@ test('static origin serves the shell, declared assets and SPA deep links', async
     const head = await fetch(`${origin.origin}/app.js`, { method: 'HEAD' });
     assert.equal(head.status, 200);
     assert.equal(await head.text(), '');
+  } finally {
+    await origin.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('the opaque world deep link receives the SPA shell while dot assets stay 404', async () => {
+  const root = fixture();
+  const origin = await startStaticOrigin({ root });
+  try {
+    const world = await fetch(`${origin.origin}${WORLD_KEY}`);
+    assert.equal(world.status, 200);
+    assert.match(world.headers.get('content-type'), /text\/html/);
+    assert.match(await world.text(), /shell/);
+
+    for (const path of [
+      '/assets/x.js',
+      '/x.php',
+      '/nested/missing.json',
+      '/worlds/demo-server-vanilla/w2.unknown-key',
+    ]) {
+      const response = await fetch(`${origin.origin}${path}`);
+      assert.equal(response.status, 404, path);
+      assert.match(response.headers.get('content-type'), /application\/json/, path);
+      assert.doesNotMatch(await response.text(), /<html/, path);
+    }
+  } finally {
+    await origin.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('raw traversal and encoded or NUL paths are refused instead of serving the shell', async () => {
+  const root = fixture();
+  const origin = await startStaticOrigin({ root });
+  try {
+    for (const path of [
+      '/../outside',
+      '/%2e%2e/outside',
+      '/..%2f..%2fetc%2fpasswd',
+      '/%252e%252e/outside',
+    ]) {
+      const response = await rawGet(origin.origin, path);
+      assert.equal(response.status, 404, path);
+      assert.match(response.contentType, /application\/json/, path);
+      assert.doesNotMatch(response.body, /<html/, path);
+    }
+    const nul = await fetch(`${origin.origin}/%00/app.js`);
+    assert.equal(nul.status, 400);
+    assert.match(nul.headers.get('content-type'), /application\/json/);
+    assert.doesNotMatch(await nul.text(), /<html/);
   } finally {
     await origin.close();
     rmSync(root, { recursive: true, force: true });

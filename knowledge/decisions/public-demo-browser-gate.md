@@ -26,34 +26,35 @@ Seeded violation fixtures prove the gate rejects each class, so a green run is
 not merely "no observations".
 
 The coverage matrix is generated from the SvelteKit route tree and protobuf
-contracts; regenerating it is the drift check. Each route and generated method
-carries a stage, status and evidence. Generated methods must be declared
-`modeled` only when a typed handler is registered, or `unavailable` when the
-fail-closed `Code.Unimplemented` guard is the node of truth. Non-pending
-evidence names a concrete handler or guard by repo path, and a missing path or
-handler anchor fails validation. No checked-in method may remain `pending`.
+contracts; regenerating it is the drift check. Routes carry a stable content
+probe selector rather than copy text. `registrations.mjs` resolves the demo
+adapters into the handlers they mount: `modeled` requires that registration,
+`unavailable` requires its absence, and an explicit typed refusal is registered
+and therefore modeled with evidence saying it refuses. Non-pending evidence
+names a repo path and exact handler anchor; a missing path, wrong anchor or
+stale registration fails. No checked-in method may remain `pending`.
 
 Eligibility is atomic per stage. `baseline` needs only harness and matrix
-evidence. `artifact` adds anonymous first visit, badge, every deep link,
-representative write read-back, two independent visitors, reset, reserved-path
-refusal, storage and responsive/theme checks. Each visitor is per-tab in-memory
-state, so a reload returns to the seed rather than showing another visitor's
-writes. `public` adds a manifest digest match to the head under promotion and
-zero pending methods. A missing, failed or skipped required check blocks the
-stage; there is no partial promotion.
+evidence. `artifact` adds first visit, badge, deep links with probes, write
+read-back, two independent visitors, reset, reserved-path refusal, storage and
+responsive/theme checks. Every route must end with zero external requests and
+zero socket attempts, including late font loads. Dynamic samples must resolve to
+seeded content, including the opaque `w1.` world key; the host serves that
+dot-bearing key and extensionless routes as the SPA shell, while missing assets,
+arbitrary dot paths, traversal and reserved prefixes stay JSON refusals. Probes
+require loaded content and reject app-level errors. `public` adds manifest/head
+identity and zero pending methods; any missing, failed or skipped check blocks the stage.
 
 # Alternatives
 
-Embedding demo handlers or a mock transport would make the gate validate its own
-fixture instead of the artifact. A hand-maintained route/RPC list would drift
-silently. A live controller or hosted service would make the gate non-disposable
-and unable to run before the demo exists. A service-worker-only check would miss
-first-load and native-socket attempts.
+Embedding demo handlers would make the gate validate its own fixture. A
+hand-maintained route/RPC list would drift silently. A live controller would make
+the gate non-disposable and unable to run before the demo exists. A
+service-worker-only check would miss first-load and native-socket attempts.
 
 # Consequence
 
 The demo build must expose a manifest, a visible demo badge, a reset control,
 seeded start/stop actions and theme attributes; these are observable hooks, not
-an implementation prescription. Publishing still belongs to the artifact and
-promotion workflow. Baseline evidence never substitutes for artifact or live
-acceptance.
+an implementation prescription. Publishing belongs to the artifact and promotion
+workflow. Baseline evidence never substitutes for artifact or live acceptance.

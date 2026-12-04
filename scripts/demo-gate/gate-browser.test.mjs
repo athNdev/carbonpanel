@@ -50,6 +50,7 @@ test('self-test passes only because every seeded violation is rejected', { timeo
       'baseline.host.headers',
       'baseline.fixture.clean',
       'baseline.fixture.external-fetch',
+      'baseline.fixture.late-external',
       'baseline.fixture.api-fetch',
       'baseline.fixture.websocket',
       'baseline.fixture.credentials',

@@ -108,6 +108,46 @@ test('dynamic routes expose a static link prefix, not a parameterised one', () =
   }
 });
 
+test('deep-link probes are stable selectors and cover the routes the shell used to hide', () => {
+  const matrix = readMatrix();
+  const probes = new Map(matrix.routes.map((route) => [route.path, route.probe]));
+  for (const path of [
+    '/players',
+    '/modpacks/studio',
+    '/worlds',
+    '/worlds/:server/:world',
+    '/settings',
+    '/library',
+    '/docs/api',
+  ]) {
+    assert.ok(probes.get(path), `${path} has no content probe`);
+    assert.match(probes.get(path), /^\[data-/, `${path} probe must be a data hook`);
+  }
+  // Copy text such as "Server Overview" is not a route contract.
+  for (const [path, probe] of probes) {
+    if (!probe) continue;
+    assert.doesNotMatch(probe, /[A-Z][a-z]+ [A-Z]/, `${path} probe looks like copy text`);
+  }
+});
+
+test('dynamic deep-link samples point at real fixtures, including an opaque world key', () => {
+  const samples = readMatrix().artifact.routeSamples;
+  const world = samples['/worlds/:server/:world'];
+  assert.ok(world, 'world sample is configured');
+  const match = /^\/worlds\/([^/]+)\/w1\.([A-Za-z0-9_-]+)$/.exec(world);
+  assert.ok(match, `world sample is an opaque w1 key: ${world}`);
+  const packed = JSON.parse(Buffer.from(match[2], 'base64url').toString('utf8'));
+  assert.deepEqual(packed.slice(0, 3), [2, match[1], 'world']);
+  assert.equal(samples['/modpacks/studio/:id'], '/modpacks/studio/sample');
+});
+
+test('the Studio probe requires loaded pack content, not just the workspace shell', () => {
+  const route = readMatrix().routes.find((item) => item.path === '/modpacks/studio/:id');
+  assert.ok(route?.probe, 'Studio detail has a content probe');
+  assert.match(route.probe, /\[data-testid="showcase-studio-workspace"\]/);
+  assert.match(route.probe, /\bh1\b/, 'probe must wait for the seeded pack heading');
+});
+
 test('status vocabulary is enforced and non-pending entries need evidence', () => {
   const matrix = readMatrix();
   const method = matrix.methods[0];

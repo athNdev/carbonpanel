@@ -22,12 +22,35 @@ import { classifyRequest, classifyRequests } from './allowlist.mjs';
 const BINDING = '__demoGateRecord';
 
 export function attachCapture(context) {
-  const state = { requests: [], sockets: [], policy: [], pageErrors: [], consoleErrors: [], pages: [] };
+  const state = {
+    requests: [],
+    sockets: [],
+    policy: [],
+    pageErrors: [],
+    consoleErrors: [],
+    pages: [],
+    pending: new Set(),
+    activity: 0,
+  };
   context.on('request', (request) => {
     state.requests.push(request);
+    state.pending.add(request);
+    state.activity++;
   });
+  const settled = (request) => {
+    state.pending.delete(request);
+    state.activity++;
+  };
+  // A response header is enough to prove the outbound handshake happened and
+  // the request is no longer a new attempt. Some small fetches never emit
+  // requestfinished when the page does not read the response body, so keep
+  // `pending` about unresolved requests rather than body drain.
+  context.on('response', (response) => settled(response.request()));
+  context.on('requestfinished', settled);
+  context.on('requestfailed', settled);
   context.on('websocket', (socket) => {
     state.sockets.push({ url: socket.url() });
+    state.activity++;
   });
   context.on('page', (page) => {
     state.pages.push(page);
@@ -52,9 +75,12 @@ export async function openObservedContext(browser, { origin, viewport, colorSche
   const state = attachCapture(context);
   await context.exposeBinding(BINDING, (_source, event) => {
     if (!event || typeof event !== 'object') return;
-    if (event.type === 'socket') state.sockets.push({ url: String(event.url) });
-    else if (event.type === 'policy') {
+    if (event.type === 'socket') {
+      state.sockets.push({ url: String(event.url) });
+      state.activity++;
+    } else if (event.type === 'policy') {
       state.policy.push({ blockedURI: String(event.blockedURI ?? ''), directive: String(event.directive ?? '') });
+      state.activity++;
     }
   });
   await context.addInitScript((binding) => {
@@ -101,10 +127,82 @@ function dedupe(violations) {
   });
 }
 
+/** A cursor for "traffic since this navigation" per-route assertions. */
+export function captureCursor(state) {
+  return {
+    requests: state.requests.length,
+    sockets: state.sockets.length,
+    policy: state.policy.length,
+    pageErrors: state.pageErrors.length,
+  };
+}
+
+/** Current network activity used by the quiescent-window assertion. */
+export function networkSnapshot(state) {
+  return {
+    pending: state.pending.size,
+    activity: state.activity,
+    pendingUrls: [...state.pending].map((request) => request.url()),
+  };
+}
+
+/**
+ * Require a quiet window, not a bigger timeout. The loop samples until no
+ * request/socket/policy activity has occurred and no request is pending for the
+ * whole `quietMs` window. A late request inside the window resets it, so it is
+ * observed and classified rather than silently missed.
+ *
+ * `now`/`sleep` are injectable so the unit test can prove a late sample resets
+ * the window without a browser or a real clock.
+ */
+export async function waitForQuiescence(
+  snapshot,
+  { quietMs = 500, timeout = 10000, now = Date.now, sleep = (ms) => new Promise((done) => setTimeout(done, ms)) } = {},
+) {
+  const start = now();
+  let previous = snapshot();
+  let quietSince = previous.pending === 0 ? start : null;
+  while (now() - start < timeout) {
+    await sleep(quietMs);
+    const current = snapshot();
+    if (current.pending > 0 || current.activity !== previous.activity) {
+      previous = current;
+      quietSince = current.pending === 0 ? now() : null;
+      continue;
+    }
+    if (quietSince !== null && now() - quietSince >= quietMs) return current;
+  }
+  throw new Error(
+    `network did not stay quiet for ${quietMs}ms within ${timeout}ms (activity ${previous.activity}, pending ${previous.pending}${
+      previous.pendingUrls?.length ? `: ${previous.pendingUrls.join(', ')}` : ''
+    })`,
+  );
+}
+
+/** Wait for navigation to settle, fonts to resolve, then a quiescent window. */
+export async function settleNetwork(
+  page,
+  state,
+  { quietMs = 500, timeout = 10000 } = {},
+) {
+  await page.waitForLoadState('networkidle', { timeout }).catch(() => {});
+  await page
+    .evaluate(() =>
+      Promise.race([
+        document.fonts?.ready ?? Promise.resolve(),
+        new Promise((done) => setTimeout(done, 2000)),
+      ]),
+    )
+    .catch(() => {});
+  await page.waitForLoadState('networkidle', { timeout }).catch(() => {});
+  return waitForQuiescence(() => networkSnapshot(state), { quietMs, timeout });
+}
+
 /** Materialise the capture and classify every request and socket attempt. */
-export async function evaluateCapture(state, origin) {
+export async function evaluateCapture(state, origin, { since = null } = {}) {
+  const requestSource = since ? state.requests.slice(since.requests) : state.requests;
   const requests = [];
-  for (const request of state.requests) {
+  for (const request of requestSource) {
     const headers = await request.allHeaders().catch(() => request.headers());
     requests.push({
       url: request.url(),
@@ -116,10 +214,12 @@ export async function evaluateCapture(state, origin) {
     });
   }
 
-  const sockets = [...state.sockets];
+  const socketSource = since ? state.sockets.slice(since.sockets) : state.sockets;
+  const sockets = [...socketSource];
   const base = classifyRequests(requests, origin, sockets);
 
-  const blocked = state.policy
+  const policySource = since ? state.policy.slice(since.policy) : state.policy;
+  const blocked = policySource
     .filter((item) => /^(https?|wss?):/i.test(item.blockedURI))
     .map((item) =>
       classifyRequest(
