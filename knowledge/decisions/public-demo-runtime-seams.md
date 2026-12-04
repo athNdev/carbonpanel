@@ -37,7 +37,7 @@ Content writes mutate the model: bind/unbind recomputes every revision's `bound`
 Operations without a journal return typed `Unimplemented`/`valid:false`. Task IDs are scoped per server.
 The map session uses the bundled `/demo/maps/demo-world.svg`. The fleet adapter also registers a deterministic Minecraft catalog and one modpack preset so the create-server wizard can finish a fake create that the Servers list reads back.
 
-Players registers only PlayerService reads against a deterministic directory keyed by the canonical server IDs and fleet sample; skins are bundled PNG bytes.
+Players registers only PlayerService reads against a deterministic directory keyed by the canonical server IDs and fleet sample; stats, advancements and character deep data are synthetic snapshots, `server_id` scopes detail reads, and skins are bundled PNG face/skin/portrait/cape bytes.
 Ban/kick/pardon/op/allowlist/bulk/undo/refresh stay unmapped as typed Unimplemented.
 Studio REST registers pack list, create, import and read locally; indexer and sync are disabled and a create/import must read back.
 

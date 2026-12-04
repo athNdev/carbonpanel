@@ -3,7 +3,12 @@
 // generated PNGs committed with the fixture; the demo never fetches a skin or
 // identity from an external provider.
 
-export type DemoSkinKind = 'face' | 'skin' | 'portrait';
+export type DemoSkinKind = 'face' | 'skin' | 'portrait' | 'cape';
+
+// A bundled synthetic cape texture, deliberately different from every face,
+// portrait and full-skin atlas above. It is decoded fresh on each read.
+const CAPE_BASE64 =
+	'iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAA90lEQVR4nO3YsQ2EQBDF0CmG7FqgQprmCgA2coCFgw2fZE22f47ffq7eth/LZ/djjif84wEM8YS/PYAlnvCXA5jiCT/meMKPOZ7wY44n/JjjCb88wNvjCf94AEM84W8PYIkn/OUApnjCjzme8GOOJ/yY4wm//A6/PZ7w7QHmeMK3B5jjCd8eYI4nfHuAOZ7w7QHmeMK3B5jjCd8eYI4nfHuAOZ7w7QHmeMK3B5jjCd8eYI4nfHuAOZ7w7QHmeMK3B5jjCd8eYI4nfHuAOZ7w7QHmeMK3B5jjCd8eYI4nfHuAOZ7w7QHmeMK3B5jjCd8eYI4n/Of3gD/3T8nDr5HxOwAAAABJRU5ErkJggg==';
 
 interface DemoSkinSet {
 	readonly skin: string;
@@ -68,7 +73,14 @@ function decodeBase64(value: string): Uint8Array {
 export function demoPlayerSkin(identityKey: string, kind: DemoSkinKind): Uint8Array | undefined {
 	const set = SKINS[identityKey];
 	if (!set) return undefined;
-	const encoded = kind === 'face' ? set.face : kind === 'portrait' ? set.portrait : set.skin;
+	const encoded =
+		kind === 'face'
+			? set.face
+			: kind === 'portrait'
+				? set.portrait
+				: kind === 'cape'
+					? CAPE_BASE64
+					: set.skin;
 	return decodeBase64(encoded);
 }
 

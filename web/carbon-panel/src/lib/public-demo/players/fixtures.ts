@@ -58,6 +58,7 @@ export interface DemoPlayerRecord {
 	readonly serverName: string;
 	readonly summary: PlayerSummary;
 	readonly detail: PlayerDetail;
+	readonly advancements: PlayerField[];
 	readonly sessions: PlayerSession[];
 	readonly accessStates: PlayerAccessState[];
 	readonly history: PlayerHistoryEntry[];
@@ -142,6 +143,38 @@ function field(
 		unit,
 		observation: observation(offsetMs, 'read-only demo snapshot', source)
 	});
+}
+
+const ADVANCEMENT_SAMPLE_NAMES = [
+	'minecraft:story/root',
+	'minecraft:story/mine_stone',
+	'minecraft:story/upgrade_tools',
+	'minecraft:story/smelt_iron',
+	'minecraft:story/obtain_armor',
+	'minecraft:story/iron_tools',
+	'minecraft:story/enter_the_nether'
+] as const;
+
+/**
+ * Synthetic advancement snapshot. The completed total matches the same
+ * deterministic count the progress tab exposes; the named entries are a small
+ * seeded sample, not a full player-data read.
+ */
+function advancementFields(seed: PlayerSeed): PlayerField[] {
+	const sampleSize = Math.min(seed.advancements, 4 + (seed.xpLevel % 4));
+	const fields = [
+		field(
+			'advancements',
+			String(seed.advancements),
+			'completed',
+			seed.lastSeenOffsetMs,
+			PlayerDataSource.ON_DISK_JSON
+		)
+	];
+	for (const name of ADVANCEMENT_SAMPLE_NAMES.slice(0, sampleSize)) {
+		fields.push(field(name, 'completed', '', seed.lastSeenOffsetMs, PlayerDataSource.ON_DISK_JSON));
+	}
+	return fields;
 }
 
 function capability(
@@ -529,6 +562,7 @@ function createRecord(seed: PlayerSeed): DemoPlayerRecord {
 		field('mobs killed', String(seed.mobsKilled), '', seed.lastSeenOffsetMs),
 		field('advancements', String(seed.advancements), 'completed', seed.lastSeenOffsetMs)
 	];
+	const advancements = advancementFields(seed);
 	const access: PlayerField[] = [
 		field(
 			'whitelisted',
@@ -603,6 +637,7 @@ function createRecord(seed: PlayerSeed): DemoPlayerRecord {
 		serverName,
 		summary,
 		detail,
+		advancements,
 		sessions,
 		accessStates,
 		history
