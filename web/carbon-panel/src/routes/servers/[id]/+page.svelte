@@ -947,6 +947,7 @@ one at https://mozilla.org/MPL/2.0/.
 								title="Server Settings"
 								description="Modify runtime container settings and server parameters"
 								mode="form"
+								reserveFloatingBar
 							>
 								<ServerSettings {server} onUpdate={loadServer} />
 							</ServerTabPanel>
@@ -1061,6 +1062,17 @@ one at https://mozilla.org/MPL/2.0/.
 				</div>
 			{/if}
 		</div>
+		<!--
+			The fixed Unsaved changes bar overlays the viewport bottom without
+			adding scroll extent. Reserve its published height after the tab
+			content so main can always scroll an in-header refusal reason or a
+			field in the page flow clear of the bar.
+		-->
+		<div
+			class="server-detail-bar-clearance"
+			data-server-detail-bar-clearance
+			aria-hidden="true"
+		></div>
 	</div>
 {:else}
 	<div class="flex h-96 flex-col items-center justify-center gap-4 bg-background p-6">
@@ -1182,5 +1194,26 @@ one at https://mozilla.org/MPL/2.0/.
 	:global([data-testid='runtime-metrics-toggle']:focus) {
 		outline: 2px solid var(--ring);
 		outline-offset: 2px;
+	}
+
+	/*
+	 * The fixed Unsaved changes bar contributes no scroll extent. While it is
+	 * mounted, reserve its published height after the server-detail content and
+	 * in main's scrollport so the page can scroll an in-header reason or a field
+	 * in the page flow fully above the bar. The bar republishes the token on
+	 * mount, resize and layout.
+	 */
+	.server-detail-bar-clearance {
+		display: none;
+	}
+
+	:global(html[data-carbon-floating-bar-visible]) .server-detail-bar-clearance {
+		display: block;
+		flex: none;
+		block-size: calc(var(--carbon-floating-bar-clearance, 0px) + var(--carbon-space-4));
+	}
+
+	:global(html[data-carbon-floating-bar-visible] #carbon-main) {
+		scroll-padding-bottom: calc(var(--carbon-floating-bar-clearance, 0px) + var(--carbon-space-4));
 	}
 </style>

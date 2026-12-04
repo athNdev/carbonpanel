@@ -717,7 +717,7 @@ one at https://mozilla.org/MPL/2.0/.
 	}
 </script>
 
-<div class="h-full space-y-6 overflow-y-auto p-4">
+<div class="server-settings-body h-full space-y-6 overflow-y-auto p-4">
 	{#if !editPlan.cachedStopped}
 		<div
 			role="alert"
@@ -1204,6 +1204,11 @@ one at https://mozilla.org/MPL/2.0/.
 			{saveBlockedReason}
 		</p>
 	{/if}
+	<div
+		class="server-settings-bar-clearance"
+		data-server-settings-bar-clearance
+		aria-hidden="true"
+	></div>
 </div>
 <CarbonConfirm
 	bind:open={confirmOpen}
@@ -1213,3 +1218,19 @@ one at https://mozilla.org/MPL/2.0/.
 	onconfirm={confirmMigrate}
 	onclose={() => (pendingMigrate = null)}
 />
+
+<style>
+	/*
+	 * Overview owns its own scrollport inside the tab panel body. Reserve the
+	 * floating bar's published height here too, so focusing Memory or another
+	 * late field scrolls it clear instead of leaving it behind the bar. The
+	 * surrounding ServerTabPanel also opts into the shared reserve contract.
+	 */
+	.server-settings-body {
+		scroll-padding-bottom: calc(var(--carbon-floating-bar-clearance, 0px) + var(--carbon-space-4));
+	}
+
+	.server-settings-bar-clearance {
+		block-size: calc(var(--carbon-floating-bar-clearance, 0px) + var(--carbon-space-4));
+	}
+</style>
