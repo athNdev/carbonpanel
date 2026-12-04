@@ -37,11 +37,14 @@ var (
 // the claim, and a non-empty hostname is refused while any other server owns it.
 // The conditional UPDATE re-checks the baseline and the claim in the same write,
 // so a concurrent claim cannot be accepted between a read and the write.
+//
+// The claimed hostname is trimmed and lower-cased here, matching the direct
+// path's normalization, so a mixed-case caller cannot store a distinct value.
 func (s *Store) ClaimServerRouting(ctx context.Context, serverID, hostname, listenerID, expectedHostname, expectedListenerID string) (*Server, error) {
 	if strings.TrimSpace(serverID) == "" {
 		return nil, errors.New("server id is required")
 	}
-	hostname = strings.TrimSpace(hostname)
+	hostname = strings.ToLower(strings.TrimSpace(hostname))
 	listenerID = strings.TrimSpace(listenerID)
 	expectedHostname = strings.TrimSpace(expectedHostname)
 	expectedListenerID = strings.TrimSpace(expectedListenerID)
@@ -70,7 +73,7 @@ func (s *Store) ClaimServerRouting(ctx context.Context, serverID, hostname, list
 		if hostname != "" {
 			var owned int64
 			if err := tx.Model(&Server{}).
-				Where("id <> ? AND proxy_hostname = ?", serverID, hostname).
+				Where("id <> ? AND LOWER(proxy_hostname) = ?", serverID, hostname).
 				Count(&owned).Error; err != nil {
 				return err
 			}
@@ -86,7 +89,7 @@ func (s *Store) ClaimServerRouting(ctx context.Context, serverID, hostname, list
 			// Re-check the global claim inside the write itself. SQLite
 			// serializes writers, so the subquery sees the winning claim.
 			query = query.Where(
-				"NOT EXISTS (SELECT 1 FROM servers WHERE servers.id <> ? AND servers.proxy_hostname = ?)",
+				"NOT EXISTS (SELECT 1 FROM servers WHERE servers.id <> ? AND LOWER(servers.proxy_hostname) = ?)",
 				serverID, hostname)
 		}
 		result := query.Updates(map[string]any{
@@ -111,7 +114,7 @@ func (s *Store) ClaimServerRouting(ctx context.Context, serverID, hostname, list
 			if hostname != "" {
 				var owned int64
 				if err := tx.Model(&Server{}).
-					Where("id <> ? AND proxy_hostname = ?", serverID, hostname).
+					Where("id <> ? AND LOWER(proxy_hostname) = ?", serverID, hostname).
 					Count(&owned).Error; err != nil {
 					return err
 				}
@@ -135,4 +138,41 @@ func (s *Store) ClaimServerRouting(ctx context.Context, serverID, hostname, list
 		return nil, err
 	}
 	return claimed, nil
+}
+
+// RestoreServerRouting puts back the reviewed pre-claim routing after a definite
+// failure. It is bounded in both dimensions: the conditional write applies only
+// while the row still holds the values this request claimed, and it refuses to
+// take back a hostname another server has claimed in the meantime. The bool
+// reports whether the restore was applied; false means a later edit won and
+// reconciliation owns the outcome.
+func (s *Store) RestoreServerRouting(ctx context.Context, serverID, claimedHostname, claimedListenerID, restoreHostname, restoreListenerID string) (bool, error) {
+	if strings.TrimSpace(serverID) == "" {
+		return false, errors.New("server id is required")
+	}
+	claimedHostname = strings.TrimSpace(claimedHostname)
+	claimedListenerID = strings.TrimSpace(claimedListenerID)
+	restoreHostname = strings.TrimSpace(restoreHostname)
+	restoreListenerID = strings.TrimSpace(restoreListenerID)
+	if (restoreHostname == "") != (restoreListenerID == "") {
+		return false, errors.New("proxy hostname and listener must be set or cleared together")
+	}
+
+	query := s.db.WithContext(ctx).Model(&Server{}).
+		Where("id = ? AND proxy_hostname = ? AND proxy_listener_id = ?",
+			serverID, claimedHostname, claimedListenerID)
+	if restoreHostname != "" {
+		query = query.Where(
+			"NOT EXISTS (SELECT 1 FROM servers WHERE servers.id <> ? AND LOWER(servers.proxy_hostname) = ?)",
+			serverID, strings.ToLower(restoreHostname))
+	}
+	result := query.Updates(map[string]any{
+		"proxy_hostname":    restoreHostname,
+		"proxy_listener_id": restoreListenerID,
+		"updated_at":        time.Now(),
+	})
+	if result.Error != nil {
+		return false, result.Error
+	}
+	return result.RowsAffected == 1, nil
 }
