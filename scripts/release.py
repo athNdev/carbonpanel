@@ -3532,17 +3532,36 @@ def nightly_activation_decision_cli(args):
     return decision
 
 
-def stable_alias_decision(stable, latest):
-    """Classify each alias independently, including interrupted first-time setup."""
-    info = (latest.get("docker_hub") or ("unknown", {}))[1] or {}
-    digest, revision = info.get("digest", ""), info.get("revision", "")
+def stable_alias_decision(stable, reference, *, expected_digest=None, expected_commit=None):
+    """Classify the stable alias from verified reference observations.
+
+    Docker Hub latest is not part of the OSS-535 stable policy; the stable alias
+    is the only required moving tag. `reference` is an observation map for a
+    verified image (immutable version tag or existing stable alias) that supplies
+    the digest/revision to compare against.
+    """
+    registries = channel_registries("stable", alias_name="stable")
+    info = {}
+    for name in registries:
+        candidate = (reference.get(name) or ("unknown", {}))[1] or {}
+        if valid_digest(candidate.get("digest", "")) and valid_commit(candidate.get("revision", "")):
+            info = candidate
+            break
+    if not info:
+        # Backward compat: older callers passed latest as reference.
+        candidate = ((reference.get("docker_hub") or ("unknown", {}))[1] or {})
+        if valid_digest(candidate.get("digest", "")) and valid_commit(candidate.get("revision", "")):
+            info = candidate
+    digest = expected_digest or info.get("digest", "")
+    revision = expected_commit or info.get("revision", "")
     if not valid_digest(digest) or not valid_commit(revision):
-        return {"action": "refuse", "reason": "latest has no verified digest/revision"}
-    ok, reason = channel_oci_parity(latest, digest, revision)
-    if not ok:
-        return {"action": "refuse", "reason": "latest: " + reason}
+        return {"action": "refuse", "reason": "stable reference has no verified digest/revision"}
+    ok, reason = channel_oci_parity(reference, digest, revision, registries=tuple(
+        name for name in registries if (reference.get(name) or ("unknown",))[0] == "present"))
+    if not ok and any((reference.get(name) or ("unknown",))[0] == "present" for name in registries):
+        return {"action": "refuse", "reason": "reference: " + reason}
     missing = []
-    for name in CHANNEL_REGISTRIES:
+    for name in registries:
         observation = stable.get(name)
         if observation and observation[0] == "absent":
             missing.append(name)
@@ -3551,7 +3570,7 @@ def stable_alias_decision(stable, latest):
         if not ok:
             return {"action": "refuse", "reason": "stable: " + reason}
     return {"action": "first-publish" if missing else "promote",
-            "reason": "latest is verified; each stable alias is absent or matches latest",
+            "reason": "stable alias is absent or matches the verified stable reference",
             "digest": digest, "revision": revision, "first_publication": bool(missing),
             "missing": missing}
 
@@ -3577,8 +3596,14 @@ def establish_stable_baseline(receipt, observe, write_alias):
     if (receipt.get("channel") != "stable" or receipt.get("verified") is not True
             or not valid_commit(receipt.get("revision")) or not valid_digest(receipt.get("digest"))):
         raise ValueError("Initial stable alias setup requires the verified prior receipt")
-    for _ in range(1 + len(CHANNEL_REGISTRIES)):
-        decision = stable_alias_decision(observe("stable"), observe("latest"))
+    registries = channel_registries("stable", alias_name="stable")
+    reference = {name: ["present", {"digest": receipt["digest"], "revision": receipt["revision"],
+                                    "platforms": sorted(REQUIRED_PLATFORMS)}]
+                 for name in registries}
+    for _ in range(1 + len(registries)):
+        decision = stable_alias_decision(observe("stable"), reference,
+                                         expected_digest=receipt["digest"],
+                                         expected_commit=receipt["revision"])
         if (decision["action"] == "refuse" or decision["revision"] != receipt["revision"]
                 or decision["digest"] != receipt["digest"]):
             raise ValueError("Stable setup refused: " + decision["reason"])
@@ -3646,9 +3671,14 @@ def verify_stable_release_site(site, commit, digest, version, repository):
 
 
 def stable_alias_decision_cli(args):
+    reference = json_argument(args.reference, default={}) if args.reference else None
+    if reference is None:
+        reference = json_argument(args.latest, default={}) or {}
     decision = stable_alias_decision(
         json_argument(args.stable, default={}) or {},
-        json_argument(args.latest, default={}) or {})
+        reference,
+        expected_digest=args.digest or None,
+        expected_commit=args.commit or None)
     values = {key: str(value).lower() if isinstance(value, bool) else value
               for key, value in decision.items()}
     print(json.dumps(values, indent=2))
@@ -4283,6 +4313,9 @@ def build_parser():
     alias_decision = commands.add_parser("stable-alias-decision")
     alias_decision.add_argument("--stable", default="{}")
     alias_decision.add_argument("--latest", default="{}")
+    alias_decision.add_argument("--reference", default="")
+    alias_decision.add_argument("--digest", default="")
+    alias_decision.add_argument("--commit", default="")
     stable_site = commands.add_parser("verify-stable-release-site")
     stable_site.add_argument("--site", required=True)
     stable_site.add_argument("--commit", required=True)

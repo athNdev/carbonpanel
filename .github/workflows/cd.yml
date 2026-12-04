@@ -595,7 +595,7 @@ jobs:
             exit 1
           fi
           # OSS-535: immutable sha is pushed to GHCR by build-and-push. Docker Hub
-          # carries only nightly/latest aliases, so there is no Docker Hub sha tag
+          # carries only stable/nightly aliases, so there is no Docker Hub sha tag
           # to mirror. Observe GHCR only.
           OBS=$(python3 scripts/release.py channel-observe --reference "sha-$CHANNEL_COMMIT" --registries ghcr | jq -c .observations)
           if [ "$(printf '%s' "$OBS" | jq -r '.ghcr[0]')" != "present" ]; then

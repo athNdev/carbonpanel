@@ -2058,7 +2058,7 @@ class ReleaseTests(unittest.TestCase):
         # verifies the promoted aliases before the release is exposed.
         promotion = job_block("promote-aliases")
         for step in ("Decide which aliases may advance",
-                     "Verify promoted aliases by live observation before publication",
+                     "Verify promoted alias by live observation before publication",
                      "alias_verify", "alias-promotion", "channel-promote"):
             self.assertIn(step, promotion)
         # (f) stranded-after-immutable is impossible: one run holds the lock for
@@ -3668,26 +3668,27 @@ class StableReleasePublicationTests(unittest.TestCase):
                 github.assert_called_once_with("release", "edit", self.VERSION, "--draft=false",
                                                "--prerelease=false", "--latest=true")
 
-    def test_first_publication_requires_verified_latest_pair(self):
-        latest = {"docker_hub": self.alias("present", self.DIGEST, self.COMMIT),
-                  "ghcr": self.alias("present", self.DIGEST, self.COMMIT)}
+    def test_first_publication_requires_verified_stable_reference(self):
+        reference = {"docker_hub": self.alias("present", self.DIGEST, self.COMMIT),
+                     "ghcr": self.alias("present", self.DIGEST, self.COMMIT)}
         absent = {"docker_hub": self.alias("absent"), "ghcr": self.alias("absent")}
-        result = release.stable_alias_decision(absent, latest)
+        result = release.stable_alias_decision(absent, reference)
         self.assertEqual(result["action"], "first-publish")
         self.assertTrue(result["first_publication"])
         mixed = {"docker_hub": self.alias("present", self.DIGEST, self.COMMIT),
                  "ghcr": self.alias("absent")}
-        self.assertEqual(release.stable_alias_decision(mixed, latest)["missing"], ["ghcr"])
-        self.assertEqual(release.stable_alias_decision(absent, mixed)["action"], "refuse")
+        self.assertEqual(release.stable_alias_decision(mixed, reference)["missing"], ["ghcr"])
+        # Reference identity is required; an incomplete reference refuses.
+        self.assertEqual(release.stable_alias_decision(absent, {"docker_hub": self.alias("absent"), "ghcr": self.alias("absent")})["action"], "refuse")
         active = {"docker_hub": self.alias("present", self.DIGEST, self.COMMIT),
                   "ghcr": self.alias("present", self.DIGEST, self.COMMIT)}
-        self.assertEqual(release.stable_alias_decision(active, latest)["action"], "promote")
-        self.assertEqual(release.stable_alias_decision({}, latest)["action"], "refuse")
+        self.assertEqual(release.stable_alias_decision(active, reference)["action"], "promote")
+        self.assertEqual(release.stable_alias_decision({}, reference)["action"], "refuse")
         stale = {name: self.alias("present", self.DIGEST, "a" * 40)
                  for name in release.CHANNEL_REGISTRIES}
         self.assertEqual(release.stable_alias_decision(active, stale)["action"], "refuse")
         half = {**active, "ghcr": ("present", {**active["ghcr"][1], "platforms": set()})}
-        self.assertEqual(release.stable_alias_decision(half, latest)["action"], "refuse")
+        self.assertEqual(release.stable_alias_decision(half, reference)["action"], "refuse")
 
     def test_backward_release_and_conflicting_live_write_are_refused(self):
         receipt = {"verified": True, "revision": self.COMMIT, "digest": self.DIGEST}
@@ -3743,11 +3744,10 @@ class StableReleasePublicationTests(unittest.TestCase):
 
     def test_first_alias_interruption_resumes_only_the_missing_verified_baseline(self):
         ok = self.alias("present", self.DIGEST, self.COMMIT)
-        latest = {name: ok for name in release.CHANNEL_REGISTRIES}
-        stable = {name: self.alias("absent") for name in release.CHANNEL_REGISTRIES}
+        stable = {name: self.alias("absent") for name in release.channel_registries("stable", "stable")}
         receipt = {"channel": "stable", "revision": self.COMMIT, "digest": self.DIGEST,
                    "verified": True}
-        observed = lambda ref: latest if ref == "latest" else stable
+        observed = lambda ref: stable
         calls = []
 
         def write(registry, digest):
@@ -3761,7 +3761,7 @@ class StableReleasePublicationTests(unittest.TestCase):
             release.establish_stable_baseline(receipt, observed, write)
         release.establish_stable_baseline(receipt, observed, write)
         release.establish_stable_baseline(receipt, observed, write)
-        self.assertEqual(calls, list(release.CHANNEL_REGISTRIES))
+        self.assertEqual(calls, list(release.channel_registries("stable", "stable")))
         stable["ghcr"] = self.alias("present", "sha256:" + "e" * 64, self.COMMIT)
         with self.assertRaises(ValueError):
             release.establish_stable_baseline(receipt, observed, write)

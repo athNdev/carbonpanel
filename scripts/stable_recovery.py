@@ -59,11 +59,13 @@ def authorize(journal, run, repository, run_id, record, latest, prior, target):
 def classify_aliases(prior, target, observe):
     missing = []
     advanced = []
-    for alias in ("latest", "stable"):
+    # OSS-535: Docker Hub application repo keeps only stable/nightly. The stable
+    # alias is the only required moving tag; ignore legacy Docker Hub `latest`.
+    for alias in ("stable",):
         observations = release._coerce_observation_map(observe(alias))
-        for registry in release.CHANNEL_REGISTRIES:
+        for registry in release.channel_registries("stable", alias_name=alias):
             state, _ = observations.get(registry, ("unknown", {}))
-            if state == "absent" and alias == "stable":
+            if state == "absent":
                 missing.append(registry)
                 continue
             for item in (prior, target):
@@ -127,7 +129,7 @@ def recover(args):
     elif advanced:
         release.channel_rollback(journal["prior_receipt"], apply=True, candidate_digest=target["digest"])
     if any(classify_aliases(prior, target, release.channel_observe)):
-        raise ValueError("Prior Stable/latest registry identities did not converge")
+        raise ValueError("Prior Stable registry identities did not converge")
     release.write_output({"restore_pages": str(owned).lower()})
 
 
