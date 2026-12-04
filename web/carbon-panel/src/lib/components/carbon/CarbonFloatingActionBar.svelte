@@ -566,11 +566,19 @@
 						</button>
 					{/if}
 					{#if canAddToBatch}
+						<!-- Keep this action focusable while its own append runs. Staging
+						     flips the section's saving flag, which would otherwise make
+						     the button natively disabled and blur it to document.body
+						     for the whole request. aria-disabled + the addToBatch guard
+						     still reject a second Enter/Space/click. A save started by
+						     another surface (addingToBatch false) keeps the native
+						     disabled state. -->
 						<button
 							type="button"
 							data-add-to-batch="true"
 							class="focus-ring inline-flex min-h-10 w-full cursor-pointer items-center justify-center gap-1.5 border border-border bg-card px-3 font-sans text-xs whitespace-nowrap text-foreground transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-8 sm:w-auto"
-							disabled={savingAll || anySaving || addingToBatch}
+							disabled={savingAll || (anySaving && !addingToBatch)}
+							aria-disabled={addingToBatch ? 'true' : undefined}
 							aria-busy={addingToBatch ? 'true' : undefined}
 							title={scheduleNextRestartOnly && batch.window !== 'next_restart'
 								? 'Scheduled server changes join only a Next restart batch. Review the schedule window first.'
