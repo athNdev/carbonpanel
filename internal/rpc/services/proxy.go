@@ -566,16 +566,30 @@ func (s *ProxyService) UpdateServerRouting(ctx context.Context, req *connect.Req
 		defer release()
 	}
 
-	// Removes old route BEFORE updating server in DB and using its hostname
+	// Claim the routing row before any route is removed or container is
+	// replaced. The claim re-checks the values reviewed above and global
+	// hostname ownership in one write, so two servers cannot both pass the
+	// pre-check above and end up sharing one proxy hostname.
+	claimed, claimErr := s.store.ClaimServerRouting(ctx, server.ID, hostname, listenerID, oldProxyHostname, oldProxyListenerID)
+	if claimErr != nil {
+		switch {
+		case errors.Is(claimErr, storage.ErrRoutingHostnameConflict):
+			return nil, connect.NewError(connect.CodeAlreadyExists, fmt.Errorf("hostname already in use by another server"))
+		case errors.Is(claimErr, storage.ErrRoutingClaimMoved):
+			return nil, connect.NewError(connect.CodeFailedPrecondition, claimErr)
+		default:
+			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to claim server routing: %w", claimErr))
+		}
+	}
+	server = claimed
+
+	// Removes old route after the reviewed routing values have been claimed.
+	// A refusal above therefore leaves the old route and hostname intact.
 	if hostnameChanged && oldProxyHostname != "" && s.proxyManager != nil {
 		if err := s.proxyManager.RemoveRouteByHostname(oldProxyHostname, oldProxyListenerID); err != nil {
 			s.log.Error("Failed to remove old proxy route: %v", err)
 		}
 	}
-
-	// Update server fields
-	server.ProxyHostname = hostname
-	server.ProxyListenerID = listenerID
 
 	// Handle container recreation if needed. The gate acquired above is held
 	// through the replacement and status persistence so a routing-triggered
