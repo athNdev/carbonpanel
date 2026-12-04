@@ -47,6 +47,7 @@ func allModels() []any {
 		&nodeEnrollmentAuthorityState{},
 		&ServerSnapshot{},
 		&StagedConfigChange{},
+		&StagedRuntimeChange{},
 		&ServerUpdateBatch{},
 		&StagedContentChange{},
 		&BackendPortLease{},

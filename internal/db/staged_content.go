@@ -138,6 +138,11 @@ func discardUpdateBatchStateTx(tx *gorm.DB, batchID string) error {
 		Update("status", StagedStatusDiscarded).Error; err != nil {
 		return err
 	}
+	if err := tx.Model(&StagedRuntimeChange{}).
+		Where("batch_id = ? AND status = ?", batchID, StagedStatusStaged).
+		Update("status", StagedStatusDiscarded).Error; err != nil {
+		return err
+	}
 	return tx.Model(&ServerUpdateBatch{}).
 		Where("id = ? AND status = ?", batchID, UpdateBatchOpen).
 		Updates(map[string]any{"status": UpdateBatchDiscarded, "open_key": nil}).Error
@@ -215,15 +220,30 @@ func (s *Store) DiscardBatchItemExpecting(ctx context.Context, serverID, batchID
 		case errors.Is(err, gorm.ErrRecordNotFound):
 			var config StagedConfigChange
 			err = tx.Where("id = ?", itemID).First(&config).Error
-			if err != nil || config.ServerID != serverID || config.BatchID != batchID || config.Status != StagedStatusStaged {
-				if err == nil || errors.Is(err, gorm.ErrRecordNotFound) {
+			if err == nil {
+				if config.ServerID != serverID || config.BatchID != batchID || config.Status != StagedStatusStaged {
 					return ErrStagedItemNotFound
 				}
-				return err
-			}
-			if err := tx.Model(&StagedConfigChange{}).
-				Where("id = ? AND status = ?", itemID, StagedStatusStaged).
-				Update("status", StagedStatusDiscarded).Error; err != nil {
+				if err := tx.Model(&StagedConfigChange{}).
+					Where("id = ? AND status = ?", itemID, StagedStatusStaged).
+					Update("status", StagedStatusDiscarded).Error; err != nil {
+					return err
+				}
+			} else if errors.Is(err, gorm.ErrRecordNotFound) {
+				var runtime StagedRuntimeChange
+				err = tx.Where("id = ?", itemID).First(&runtime).Error
+				if err != nil || runtime.ServerID != serverID || runtime.BatchID != batchID || runtime.Status != StagedStatusStaged {
+					if err == nil || errors.Is(err, gorm.ErrRecordNotFound) {
+						return ErrStagedItemNotFound
+					}
+					return err
+				}
+				if err := tx.Model(&StagedRuntimeChange{}).
+					Where("id = ? AND status = ?", itemID, StagedStatusStaged).
+					Update("status", StagedStatusDiscarded).Error; err != nil {
+					return err
+				}
+			} else {
 				return err
 			}
 		default:
@@ -238,7 +258,11 @@ func (s *Store) DiscardBatchItemExpecting(ctx context.Context, serverID, batchID
 		if err != nil {
 			return err
 		}
-		if !contentLeft && !configLeft {
+		runtimeLeft, err := hasBatchRuntime(tx, batchID)
+		if err != nil {
+			return err
+		}
+		if !contentLeft && !configLeft && !runtimeLeft {
 			return tx.Model(&ServerUpdateBatch{}).
 				Where("id = ? AND status = ?", batchID, UpdateBatchOpen).
 				Updates(map[string]any{"status": UpdateBatchDiscarded, "open_key": nil}).Error
@@ -379,6 +403,13 @@ func hasBatchContent(tx *gorm.DB, batchID string) (bool, error) {
 func hasBatchConfig(tx *gorm.DB, batchID string) (bool, error) {
 	var count int64
 	err := tx.Model(&StagedConfigChange{}).
+		Where("batch_id = ? AND status = ?", batchID, StagedStatusStaged).Count(&count).Error
+	return count > 0, err
+}
+
+func hasBatchRuntime(tx *gorm.DB, batchID string) (bool, error) {
+	var count int64
+	err := tx.Model(&StagedRuntimeChange{}).
 		Where("batch_id = ? AND status = ?", batchID, StagedStatusStaged).Count(&count).Error
 	return count > 0, err
 }

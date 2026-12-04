@@ -1,0 +1,242 @@
+// SPDX-License-Identifier: MPL-2.0
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+package db
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func newRuntimeTestStore(t *testing.T, serverID string) (*Store, *Server) {
+	t.Helper()
+	ctx := context.Background()
+	store := newTestStore(t)
+	t.Cleanup(func() { _ = store.Close() })
+	server := &Server{
+		ID:            serverID,
+		Name:          "Runtime Test",
+		NodeID:        "local",
+		MCVersion:     "1.21.1",
+		ModLoader:     ModLoaderFabric,
+		LoaderVersion: "0.16.10",
+		DockerImage:   "java21",
+		DataPath:      t.TempDir(),
+	}
+	require.NoError(t, store.CreateServer(ctx, server))
+	cfg := store.CreateDefaultServerConfig(serverID)
+	version := "1.21.1"
+	kind := string(ModLoaderFabric)
+	cfg.Version = &version
+	cfg.Type = &kind
+	require.NoError(t, store.SaveServerConfig(ctx, cfg))
+	return store, server
+}
+
+func TestStageServerRuntimeUpdateIsNextRestartOnly(t *testing.T) {
+	ctx := context.Background()
+	store, server := newRuntimeTestStore(t, "runtime-window")
+	when := time.Now().Add(time.Hour).UTC()
+
+	for _, window := range []UpdateWindow{UpdateWindowAtTime, UpdateWindowIdle} {
+		_, err := store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, map[string]any{
+			RuntimeFieldName: "Renamed",
+		}, window, &when, 5, "", 0)
+		require.ErrorIs(t, err, ErrRuntimeWindowUnsupported, "window %s", window)
+	}
+	open, err := store.OpenUpdateBatch(ctx, server.ID)
+	require.NoError(t, err)
+	require.Nil(t, open, "a refused window must not create a batch")
+}
+
+func TestStageServerRuntimeUpdateMergesAndApplies(t *testing.T) {
+	ctx := context.Background()
+	store, server := newRuntimeTestStore(t, "runtime-apply")
+
+	nameRow, err := store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, map[string]any{
+		RuntimeFieldName: "New Display Name",
+	}, UpdateWindowNextRestart, nil, 0, "", 0)
+	require.NoError(t, err)
+	require.NotEmpty(t, nameRow.ID)
+	require.False(t, RuntimePatchEngineChanged(map[string]any{RuntimeFieldName: "x"}))
+
+	batch, err := store.OpenUpdateBatch(ctx, server.ID)
+	require.NoError(t, err)
+	require.NotNil(t, batch)
+	require.Equal(t, string(UpdateWindowNextRestart), batch.Window)
+
+	engineRow, err := store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, map[string]any{
+		RuntimeFieldMCVersion:     "1.20.6",
+		RuntimeFieldModLoader:     string(ModLoaderFabric),
+		RuntimeFieldLoaderVersion: "",
+		RuntimeFieldDockerImage:   "java21",
+	}, UpdateWindowNextRestart, nil, 0, batch.ID, batch.Revision)
+	require.NoError(t, err, "unchanged loader/image values are ignored and the pin clear is explicit")
+	require.Equal(t, nameRow.ID, engineRow.ID, "the one runtime item is merged instead of duplicated")
+
+	rows, err := store.ListBatchRuntime(ctx, batch.ID)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.JSONEq(t, `{"name":"New Display Name","mc_version":"1.20.6","loader_version":""}`, rows[0].Payload)
+	assert.JSONEq(t, `{"name":"Runtime Test","mc_version":"1.21.1","loader_version":"0.16.10"}`, rows[0].BasePayload,
+		"base values stay the reviewed live values for every touched field")
+
+	idempotent, err := store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, map[string]any{
+		RuntimeFieldName: "New Display Name",
+	}, UpdateWindowNextRestart, nil, 0, batch.ID, batch.Revision)
+	require.NoError(t, err)
+	require.Equal(t, nameRow.ID, idempotent.ID)
+
+	// Staging never writes the live row or config.
+	unchanged, err := store.GetServer(ctx, server.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "Runtime Test", unchanged.Name)
+	assert.Equal(t, "1.21.1", unchanged.MCVersion)
+
+	applied, updated, err := store.ApplyStagedRuntimeChange(ctx, rows[0].ID)
+	require.NoError(t, err)
+	require.Equal(t, StagedStatusApplied, applied.Status)
+	require.NotNil(t, applied.AppliedAt)
+	require.NotNil(t, updated)
+	assert.Equal(t, "New Display Name", updated.Name)
+	assert.Equal(t, "1.20.6", updated.MCVersion)
+	assert.Empty(t, updated.LoaderVersion)
+
+	live, err := store.GetServer(ctx, server.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "New Display Name", live.Name)
+	assert.Equal(t, "1.20.6", live.MCVersion)
+	assert.Empty(t, live.LoaderVersion)
+
+	cfg, err := store.GetServerConfig(ctx, server.ID)
+	require.NoError(t, err)
+	require.NotNil(t, cfg.Version)
+	assert.Equal(t, "1.20.6", *cfg.Version, "MC version mirror follows the runtime field")
+	require.NotNil(t, cfg.Type)
+	assert.Equal(t, string(ModLoaderFabric), *cfg.Type)
+
+	reverted, err := store.RevertStagedRuntimeApplyToStaged(ctx, applied.ID)
+	require.NoError(t, err)
+	require.Equal(t, StagedStatusStaged, reverted.Status)
+	restored, err := store.GetServer(ctx, server.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "Runtime Test", restored.Name)
+	assert.Equal(t, "1.21.1", restored.MCVersion)
+	assert.Equal(t, "0.16.10", restored.LoaderVersion)
+	revertedCfg, err := store.GetServerConfig(ctx, server.ID)
+	require.NoError(t, err)
+	require.NotNil(t, revertedCfg.Version)
+	assert.Equal(t, "1.21.1", *revertedCfg.Version)
+}
+
+func TestStageServerRuntimeUpdateRefusesIncompatibleBatchAndStaleFence(t *testing.T) {
+	ctx := context.Background()
+	store, server := newRuntimeTestStore(t, "runtime-fence")
+	when := time.Now().Add(time.Hour).UTC()
+	staged, err := store.StageServerConfigUpdate(ctx, server.ID, map[string]any{"motd": "timed"}, UpdateWindowAtTime, &when, 0)
+	require.NoError(t, err)
+
+	_, err = store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, map[string]any{
+		RuntimeFieldName: "Refused",
+	}, UpdateWindowNextRestart, nil, 0, staged.BatchID, 0)
+	require.ErrorIs(t, err, ErrUpdateBatchConflict, "a timed config batch must not be retargeted")
+
+	// A next-restart config batch is compatible, but a stale revision or a
+	// replacement batch id is refused.
+	batch, err := store.OpenUpdateBatch(ctx, server.ID)
+	require.NoError(t, err)
+	require.NotNil(t, batch)
+	_, err = store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, map[string]any{
+		RuntimeFieldName: "Stale",
+	}, UpdateWindowNextRestart, nil, 0, batch.ID, batch.Revision+1)
+	require.ErrorIs(t, err, ErrUpdateBatchConflict)
+
+	_, err = store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, map[string]any{
+		RuntimeFieldName: "Replacement",
+	}, UpdateWindowNextRestart, nil, 0, "different-batch", batch.Revision)
+	require.ErrorIs(t, err, ErrUpdateBatchConflict)
+
+	rows, err := store.ListBatchRuntime(ctx, batch.ID)
+	require.NoError(t, err)
+	require.Empty(t, rows)
+}
+
+func TestApplyStagedRuntimeChangeRefusesMovedField(t *testing.T) {
+	ctx := context.Background()
+	store, server := newRuntimeTestStore(t, "runtime-moved")
+	row, err := store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, map[string]any{
+		RuntimeFieldName: "Scheduled",
+	}, UpdateWindowNextRestart, nil, 0, "", 0)
+	require.NoError(t, err)
+	require.NoError(t, store.UpdateServerFields(ctx, server.ID, map[string]any{"name": "Someone Else"}))
+
+	_, _, err = store.ApplyStagedRuntimeChange(ctx, row.ID)
+	require.ErrorIs(t, err, ErrStagedRuntimeMoved)
+	live, err := store.GetServer(ctx, server.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "Someone Else", live.Name, "publication must not overwrite the moved value")
+	got, err := store.GetStagedRuntimeChange(ctx, row.ID)
+	require.NoError(t, err)
+	assert.Equal(t, StagedStatusStaged, got.Status, "a refused apply leaves the item retryable")
+}
+
+func TestDiscardRuntimeBatchItemAndWholeBatch(t *testing.T) {
+	ctx := context.Background()
+	store, server := newRuntimeTestStore(t, "runtime-discard")
+	row, err := store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, map[string]any{
+		RuntimeFieldName: "Discard Me",
+	}, UpdateWindowNextRestart, nil, 0, "", 0)
+	require.NoError(t, err)
+	batch, err := store.OpenUpdateBatch(ctx, server.ID)
+	require.NoError(t, err)
+
+	removed, err := store.DiscardBatchItemExpecting(ctx, server.ID, batch.ID, row.ID, batch.Revision)
+	require.NoError(t, err)
+	require.Nil(t, removed, "a runtime item owns no staged bytes")
+	got, err := store.GetStagedRuntimeChange(ctx, row.ID)
+	require.NoError(t, err)
+	assert.Equal(t, StagedStatusDiscarded, got.Status)
+	open, err := store.OpenUpdateBatch(ctx, server.ID)
+	require.NoError(t, err)
+	require.Nil(t, open, "removing the last runtime item closes the batch")
+
+	row, err = store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, map[string]any{
+		RuntimeFieldName: "Whole Batch",
+	}, UpdateWindowNextRestart, nil, 0, "", 0)
+	require.NoError(t, err)
+	batch, err = store.OpenUpdateBatch(ctx, server.ID)
+	require.NoError(t, err)
+	require.NoError(t, store.DiscardOpenUpdateBatchExpecting(ctx, server.ID, batch.ID, batch.Revision))
+	got, err = store.GetStagedRuntimeChange(ctx, row.ID)
+	require.NoError(t, err)
+	assert.Equal(t, StagedStatusDiscarded, got.Status)
+	open, err = store.OpenUpdateBatch(ctx, server.ID)
+	require.NoError(t, err)
+	require.Nil(t, open)
+}
+
+func TestStageServerRuntimeUpdateRejectsUnknownAndEmptyFields(t *testing.T) {
+	ctx := context.Background()
+	store, server := newRuntimeTestStore(t, "runtime-invalid")
+
+	_, err := store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, map[string]any{
+		"motd": "not-runtime",
+	}, UpdateWindowNextRestart, nil, 0, "", 0)
+	require.ErrorContains(t, err, "unknown runtime field")
+
+	_, err = store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, map[string]any{
+		RuntimeFieldName: "  ",
+	}, UpdateWindowNextRestart, nil, 0, "", 0)
+	require.ErrorContains(t, err, "server name is required")
+
+	_, err = store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, map[string]any{
+		RuntimeFieldMCVersion: "1.21.1",
+	}, UpdateWindowNextRestart, nil, 0, "", 0)
+	require.ErrorContains(t, err, "no differences")
+}

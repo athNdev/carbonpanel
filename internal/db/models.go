@@ -587,6 +587,45 @@ type StagedConfigChange struct {
 	Server          *Server         `json:"-" gorm:"foreignKey:ServerID;constraint:OnDelete:CASCADE"`
 }
 
+// Runtime patch field names. They identify Server-owned runtime fields in a
+// StagedRuntimeChange payload and stay separate from ServerConfig json keys.
+const (
+	RuntimeFieldName          = "name"
+	RuntimeFieldMCVersion     = "mc_version"
+	RuntimeFieldModLoader     = "mod_loader"
+	RuntimeFieldLoaderVersion = "loader_version"
+	RuntimeFieldDockerImage   = "docker_image"
+)
+
+// RuntimePatchFields lists every field a typed runtime patch may carry.
+var RuntimePatchFields = []string{
+	RuntimeFieldName,
+	RuntimeFieldMCVersion,
+	RuntimeFieldModLoader,
+	RuntimeFieldLoaderVersion,
+	RuntimeFieldDockerImage,
+}
+
+// StagedRuntimeChange records a typed Server runtime patch waiting in the
+// server's one open update batch. Payload is a JSON object of RuntimeField*
+// keys to values. BasePayload captures the live values of the touched fields
+// at stage time, so publication can refuse a field that moved underneath it.
+// Name-only patches update the display name and never request a recreate;
+// engine patches (version, loader, loader pin, image) do.
+type StagedRuntimeChange struct {
+	ID              string       `json:"id" gorm:"primaryKey"`
+	ServerID        string       `json:"server_id" gorm:"not null;index;column:server_id"`
+	BatchID         string       `json:"batch_id" gorm:"not null;index;column:batch_id"`
+	Payload         string       `json:"payload" gorm:"type:text;column:payload"`
+	BasePayload     string       `json:"base_payload,omitempty" gorm:"type:text;column:base_payload"`
+	PreviousPayload string       `json:"previous_payload,omitempty" gorm:"type:text;column:previous_payload"`
+	Status          StagedStatus `json:"status" gorm:"not null;default:staged;index"`
+	CreatedAt       time.Time    `json:"created_at" gorm:"autoCreateTime;index"`
+	AppliedAt       *time.Time   `json:"applied_at,omitempty" gorm:"column:applied_at"`
+	RolledBackAt    *time.Time   `json:"rolled_back_at,omitempty" gorm:"column:rolled_back_at"`
+	Server          *Server      `json:"-" gorm:"foreignKey:ServerID;constraint:OnDelete:CASCADE"`
+}
+
 // ServerUpdateBatch is the one open set of staged updates for a server.
 // OpenKey is the server id while the batch is open and nil afterward, so two
 // open batches for the same server cannot be inserted.
