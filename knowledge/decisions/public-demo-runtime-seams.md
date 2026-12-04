@@ -36,13 +36,15 @@ pointer-reachable without hiding the banner. Ordinary builds set no inset.
 
 Fleet, settings and content share the OSS-516 canonical IDs
 (`demo-server-vanilla|paper|modded`, `demo-node-local|edge`), and boot handlers
-read the registered fleet instead of a second seed. Content writes mutate the
-model: bind/unbind recomputes every revision's `bound` projection, and
-mod/datapack installs read back. Operations without a journal return typed
-`Unimplemented`/`valid:false`. Task IDs are scoped per server. The map session
-uses the bundled `/demo/maps/demo-world.svg`. The fleet adapter also registers a
-deterministic Minecraft catalog and one modpack preset so the create-server
-wizard can finish a fake create that the Servers list reads back.
+read the registered fleet instead of a second seed. Settings resolve wizard-created
+IDs through that fleet, so they get the same default config categories, tasks and
+closed batch and reset drops them, while unknown IDs stay `NotFound`. Content
+writes mutate the model: bind/unbind recomputes every revision's `bound`
+projection, and mod/datapack installs read back. Operations without a journal
+return typed `Unimplemented`/`valid:false`. Task IDs are scoped per server. The
+map session uses the bundled `/demo/maps/demo-world.svg`. The fleet adapter also
+registers a deterministic Minecraft catalog and one modpack preset so the
+create-server wizard can finish a fake create that the Servers list reads back.
 
 # Alternatives
 

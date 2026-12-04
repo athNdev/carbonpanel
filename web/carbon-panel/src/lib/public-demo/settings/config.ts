@@ -23,6 +23,7 @@ import {
 import {
 	batchToResponse,
 	cloneConfigCategories,
+	ensureDemoServerSettings,
 	type DemoSettingsSessionState,
 	type DemoUpdateBatch,
 	type DemoUpdateBatchItem
@@ -49,6 +50,9 @@ function normalizeWindow(
 }
 
 function ensureServerConfig(state: DemoSettingsSessionState, serverId: string) {
+	if (!ensureDemoServerSettings(state, serverId)) {
+		throw new ConnectError('server not found', Code.NotFound);
+	}
 	const config = state.serverConfigs.get(serverId);
 	if (!config) {
 		throw new ConnectError('server not found', Code.NotFound);
