@@ -330,7 +330,11 @@ test('Overview memory and Configuration start one batch on the acknowledged iden
 		);
 		assert.equal(runtimeRequests.length, 0, 'no stage is sent before the operator triggers it');
 		assert.equal(configRequests.length, 0, 'no config stage is sent before the trigger');
-		assert.equal(immediateWrites.length, 0, 'dirty drafts never write to the live config by themselves');
+		assert.equal(
+			immediateWrites.length,
+			0,
+			'dirty drafts never write to the live config by themselves'
+		);
 		assert.equal(live, 'live', 'the running config is untouched before the trigger');
 
 		button(barTarget, 'Schedule changes')!.click();
@@ -557,9 +561,7 @@ test('foreign and stale stage acknowledgements refuse the rest of the run', asyn
 			/different scheduled batch/
 		);
 		assert.equal(
-			get(dirtySectionEntries).some(
-				(entry) => entry.id === 'configuration' && entry.isDirty()
-			),
+			get(dirtySectionEntries).some((entry) => entry.id === 'configuration' && entry.isDirty()),
 			true,
 			'the other draft remains for a reviewed retry'
 		);
@@ -583,9 +585,7 @@ test('foreign and stale stage acknowledgements refuse the rest of the run', asyn
 			/older schedule revision/
 		);
 		assert.equal(
-			get(dirtySectionEntries).some(
-				(entry) => entry.id === 'configuration' && entry.isDirty()
-			),
+			get(dirtySectionEntries).some((entry) => entry.id === 'configuration' && entry.isDirty()),
 			true,
 			'the other draft survives the stale refusal too'
 		);
