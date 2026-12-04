@@ -1368,6 +1368,240 @@ func (x *UpdateServerResponse) GetServer() *Server {
 	return nil
 }
 
+// ServerRuntimePatch is a typed patch of Server-owned runtime fields. It is
+// deliberately separate from ServerConfig payload keys and uses field presence:
+// an absent field is not supplied, while an explicit empty loader_version
+// clears the pin. A patch that only carries name is display metadata and must
+// not request a container recreation.
+type ServerRuntimePatch struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Name          *string                `protobuf:"bytes,1,opt,name=name,proto3,oneof" json:"name,omitempty"`
+	McVersion     *string                `protobuf:"bytes,2,opt,name=mc_version,json=mcVersion,proto3,oneof" json:"mc_version,omitempty"`
+	ModLoader     *string                `protobuf:"bytes,3,opt,name=mod_loader,json=modLoader,proto3,oneof" json:"mod_loader,omitempty"`
+	LoaderVersion *string                `protobuf:"bytes,4,opt,name=loader_version,json=loaderVersion,proto3,oneof" json:"loader_version,omitempty"`
+	DockerImage   *string                `protobuf:"bytes,5,opt,name=docker_image,json=dockerImage,proto3,oneof" json:"docker_image,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ServerRuntimePatch) Reset() {
+	*x = ServerRuntimePatch{}
+	mi := &file_carbonpanel_v1_server_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ServerRuntimePatch) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ServerRuntimePatch) ProtoMessage() {}
+
+func (x *ServerRuntimePatch) ProtoReflect() protoreflect.Message {
+	mi := &file_carbonpanel_v1_server_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ServerRuntimePatch.ProtoReflect.Descriptor instead.
+func (*ServerRuntimePatch) Descriptor() ([]byte, []int) {
+	return file_carbonpanel_v1_server_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *ServerRuntimePatch) GetName() string {
+	if x != nil && x.Name != nil {
+		return *x.Name
+	}
+	return ""
+}
+
+func (x *ServerRuntimePatch) GetMcVersion() string {
+	if x != nil && x.McVersion != nil {
+		return *x.McVersion
+	}
+	return ""
+}
+
+func (x *ServerRuntimePatch) GetModLoader() string {
+	if x != nil && x.ModLoader != nil {
+		return *x.ModLoader
+	}
+	return ""
+}
+
+func (x *ServerRuntimePatch) GetLoaderVersion() string {
+	if x != nil && x.LoaderVersion != nil {
+		return *x.LoaderVersion
+	}
+	return ""
+}
+
+func (x *ServerRuntimePatch) GetDockerImage() string {
+	if x != nil && x.DockerImage != nil {
+		return *x.DockerImage
+	}
+	return ""
+}
+
+// StageServerRuntimeUpdateRequest records a runtime patch in the server's one
+// open update batch. Only CONFIG_APPLY_WINDOW_NEXT_RESTART or an unspecified
+// window is accepted in this version; timed, idle and legacy cron batches are
+// refused rather than retargeted.
+type StageServerRuntimeUpdateRequest struct {
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	ServerId    string                 `protobuf:"bytes,1,opt,name=server_id,json=serverId,proto3" json:"server_id,omitempty"`
+	Patch       *ServerRuntimePatch    `protobuf:"bytes,2,opt,name=patch,proto3" json:"patch,omitempty"`
+	Window      ConfigApplyWindow      `protobuf:"varint,3,opt,name=window,proto3,enum=carbonpanel.v1.ConfigApplyWindow" json:"window,omitempty"`
+	ApplyAtUnix int64                  `protobuf:"varint,4,opt,name=apply_at_unix,json=applyAtUnix,proto3" json:"apply_at_unix,omitempty"`
+	IdleMinutes int32                  `protobuf:"varint,5,opt,name=idle_minutes,json=idleMinutes,proto3" json:"idle_minutes,omitempty"`
+	// Reviewed batch identity and revision from GetUpdateBatchResponse. Empty
+	// id means the caller reviewed no open batch, so a batch that appeared since
+	// is refused instead of being retargeted.
+	ExpectedBatchId       string `protobuf:"bytes,6,opt,name=expected_batch_id,json=expectedBatchId,proto3" json:"expected_batch_id,omitempty"`
+	ExpectedBatchRevision int64  `protobuf:"varint,7,opt,name=expected_batch_revision,json=expectedBatchRevision,proto3" json:"expected_batch_revision,omitempty"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
+}
+
+func (x *StageServerRuntimeUpdateRequest) Reset() {
+	*x = StageServerRuntimeUpdateRequest{}
+	mi := &file_carbonpanel_v1_server_proto_msgTypes[17]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StageServerRuntimeUpdateRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StageServerRuntimeUpdateRequest) ProtoMessage() {}
+
+func (x *StageServerRuntimeUpdateRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_carbonpanel_v1_server_proto_msgTypes[17]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StageServerRuntimeUpdateRequest.ProtoReflect.Descriptor instead.
+func (*StageServerRuntimeUpdateRequest) Descriptor() ([]byte, []int) {
+	return file_carbonpanel_v1_server_proto_rawDescGZIP(), []int{17}
+}
+
+func (x *StageServerRuntimeUpdateRequest) GetServerId() string {
+	if x != nil {
+		return x.ServerId
+	}
+	return ""
+}
+
+func (x *StageServerRuntimeUpdateRequest) GetPatch() *ServerRuntimePatch {
+	if x != nil {
+		return x.Patch
+	}
+	return nil
+}
+
+func (x *StageServerRuntimeUpdateRequest) GetWindow() ConfigApplyWindow {
+	if x != nil {
+		return x.Window
+	}
+	return ConfigApplyWindow_CONFIG_APPLY_WINDOW_UNSPECIFIED
+}
+
+func (x *StageServerRuntimeUpdateRequest) GetApplyAtUnix() int64 {
+	if x != nil {
+		return x.ApplyAtUnix
+	}
+	return 0
+}
+
+func (x *StageServerRuntimeUpdateRequest) GetIdleMinutes() int32 {
+	if x != nil {
+		return x.IdleMinutes
+	}
+	return 0
+}
+
+func (x *StageServerRuntimeUpdateRequest) GetExpectedBatchId() string {
+	if x != nil {
+		return x.ExpectedBatchId
+	}
+	return ""
+}
+
+func (x *StageServerRuntimeUpdateRequest) GetExpectedBatchRevision() int64 {
+	if x != nil {
+		return x.ExpectedBatchRevision
+	}
+	return 0
+}
+
+// StageServerRuntimeUpdateResponse returns the refreshed open batch after the
+// patch joined it, so the caller does not need a second read to update the UI.
+type StageServerRuntimeUpdateResponse struct {
+	state         protoimpl.MessageState  `protogen:"open.v1"`
+	Staged        bool                    `protobuf:"varint,1,opt,name=staged,proto3" json:"staged,omitempty"`
+	Batch         *GetUpdateBatchResponse `protobuf:"bytes,2,opt,name=batch,proto3" json:"batch,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *StageServerRuntimeUpdateResponse) Reset() {
+	*x = StageServerRuntimeUpdateResponse{}
+	mi := &file_carbonpanel_v1_server_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StageServerRuntimeUpdateResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StageServerRuntimeUpdateResponse) ProtoMessage() {}
+
+func (x *StageServerRuntimeUpdateResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_carbonpanel_v1_server_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StageServerRuntimeUpdateResponse.ProtoReflect.Descriptor instead.
+func (*StageServerRuntimeUpdateResponse) Descriptor() ([]byte, []int) {
+	return file_carbonpanel_v1_server_proto_rawDescGZIP(), []int{18}
+}
+
+func (x *StageServerRuntimeUpdateResponse) GetStaged() bool {
+	if x != nil {
+		return x.Staged
+	}
+	return false
+}
+
+func (x *StageServerRuntimeUpdateResponse) GetBatch() *GetUpdateBatchResponse {
+	if x != nil {
+		return x.Batch
+	}
+	return nil
+}
+
 // Server to delete
 type DeleteServerRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -1384,7 +1618,7 @@ type DeleteServerRequest struct {
 
 func (x *DeleteServerRequest) Reset() {
 	*x = DeleteServerRequest{}
-	mi := &file_carbonpanel_v1_server_proto_msgTypes[16]
+	mi := &file_carbonpanel_v1_server_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1396,7 +1630,7 @@ func (x *DeleteServerRequest) String() string {
 func (*DeleteServerRequest) ProtoMessage() {}
 
 func (x *DeleteServerRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_carbonpanel_v1_server_proto_msgTypes[16]
+	mi := &file_carbonpanel_v1_server_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1409,7 +1643,7 @@ func (x *DeleteServerRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteServerRequest.ProtoReflect.Descriptor instead.
 func (*DeleteServerRequest) Descriptor() ([]byte, []int) {
-	return file_carbonpanel_v1_server_proto_rawDescGZIP(), []int{16}
+	return file_carbonpanel_v1_server_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *DeleteServerRequest) GetId() string {
@@ -1449,7 +1683,7 @@ type DeleteServerResponse struct {
 
 func (x *DeleteServerResponse) Reset() {
 	*x = DeleteServerResponse{}
-	mi := &file_carbonpanel_v1_server_proto_msgTypes[17]
+	mi := &file_carbonpanel_v1_server_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1461,7 +1695,7 @@ func (x *DeleteServerResponse) String() string {
 func (*DeleteServerResponse) ProtoMessage() {}
 
 func (x *DeleteServerResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_carbonpanel_v1_server_proto_msgTypes[17]
+	mi := &file_carbonpanel_v1_server_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1474,7 +1708,7 @@ func (x *DeleteServerResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteServerResponse.ProtoReflect.Descriptor instead.
 func (*DeleteServerResponse) Descriptor() ([]byte, []int) {
-	return file_carbonpanel_v1_server_proto_rawDescGZIP(), []int{17}
+	return file_carbonpanel_v1_server_proto_rawDescGZIP(), []int{20}
 }
 
 // Server to start
@@ -1489,7 +1723,7 @@ type StartServerRequest struct {
 
 func (x *StartServerRequest) Reset() {
 	*x = StartServerRequest{}
-	mi := &file_carbonpanel_v1_server_proto_msgTypes[18]
+	mi := &file_carbonpanel_v1_server_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1501,7 +1735,7 @@ func (x *StartServerRequest) String() string {
 func (*StartServerRequest) ProtoMessage() {}
 
 func (x *StartServerRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_carbonpanel_v1_server_proto_msgTypes[18]
+	mi := &file_carbonpanel_v1_server_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1514,7 +1748,7 @@ func (x *StartServerRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StartServerRequest.ProtoReflect.Descriptor instead.
 func (*StartServerRequest) Descriptor() ([]byte, []int) {
-	return file_carbonpanel_v1_server_proto_rawDescGZIP(), []int{18}
+	return file_carbonpanel_v1_server_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *StartServerRequest) GetId() string {
@@ -1541,7 +1775,7 @@ type StartServerResponse struct {
 
 func (x *StartServerResponse) Reset() {
 	*x = StartServerResponse{}
-	mi := &file_carbonpanel_v1_server_proto_msgTypes[19]
+	mi := &file_carbonpanel_v1_server_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1553,7 +1787,7 @@ func (x *StartServerResponse) String() string {
 func (*StartServerResponse) ProtoMessage() {}
 
 func (x *StartServerResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_carbonpanel_v1_server_proto_msgTypes[19]
+	mi := &file_carbonpanel_v1_server_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1566,7 +1800,7 @@ func (x *StartServerResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StartServerResponse.ProtoReflect.Descriptor instead.
 func (*StartServerResponse) Descriptor() ([]byte, []int) {
-	return file_carbonpanel_v1_server_proto_rawDescGZIP(), []int{19}
+	return file_carbonpanel_v1_server_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *StartServerResponse) GetStatus() string {
@@ -1588,7 +1822,7 @@ type StopServerRequest struct {
 
 func (x *StopServerRequest) Reset() {
 	*x = StopServerRequest{}
-	mi := &file_carbonpanel_v1_server_proto_msgTypes[20]
+	mi := &file_carbonpanel_v1_server_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1600,7 +1834,7 @@ func (x *StopServerRequest) String() string {
 func (*StopServerRequest) ProtoMessage() {}
 
 func (x *StopServerRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_carbonpanel_v1_server_proto_msgTypes[20]
+	mi := &file_carbonpanel_v1_server_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1613,7 +1847,7 @@ func (x *StopServerRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StopServerRequest.ProtoReflect.Descriptor instead.
 func (*StopServerRequest) Descriptor() ([]byte, []int) {
-	return file_carbonpanel_v1_server_proto_rawDescGZIP(), []int{20}
+	return file_carbonpanel_v1_server_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *StopServerRequest) GetId() string {
@@ -1640,7 +1874,7 @@ type StopServerResponse struct {
 
 func (x *StopServerResponse) Reset() {
 	*x = StopServerResponse{}
-	mi := &file_carbonpanel_v1_server_proto_msgTypes[21]
+	mi := &file_carbonpanel_v1_server_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1652,7 +1886,7 @@ func (x *StopServerResponse) String() string {
 func (*StopServerResponse) ProtoMessage() {}
 
 func (x *StopServerResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_carbonpanel_v1_server_proto_msgTypes[21]
+	mi := &file_carbonpanel_v1_server_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1665,7 +1899,7 @@ func (x *StopServerResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StopServerResponse.ProtoReflect.Descriptor instead.
 func (*StopServerResponse) Descriptor() ([]byte, []int) {
-	return file_carbonpanel_v1_server_proto_rawDescGZIP(), []int{21}
+	return file_carbonpanel_v1_server_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *StopServerResponse) GetStatus() string {
@@ -1687,7 +1921,7 @@ type PauseServerRequest struct {
 
 func (x *PauseServerRequest) Reset() {
 	*x = PauseServerRequest{}
-	mi := &file_carbonpanel_v1_server_proto_msgTypes[22]
+	mi := &file_carbonpanel_v1_server_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1699,7 +1933,7 @@ func (x *PauseServerRequest) String() string {
 func (*PauseServerRequest) ProtoMessage() {}
 
 func (x *PauseServerRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_carbonpanel_v1_server_proto_msgTypes[22]
+	mi := &file_carbonpanel_v1_server_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1712,7 +1946,7 @@ func (x *PauseServerRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PauseServerRequest.ProtoReflect.Descriptor instead.
 func (*PauseServerRequest) Descriptor() ([]byte, []int) {
-	return file_carbonpanel_v1_server_proto_rawDescGZIP(), []int{22}
+	return file_carbonpanel_v1_server_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *PauseServerRequest) GetId() string {
@@ -1739,7 +1973,7 @@ type PauseServerResponse struct {
 
 func (x *PauseServerResponse) Reset() {
 	*x = PauseServerResponse{}
-	mi := &file_carbonpanel_v1_server_proto_msgTypes[23]
+	mi := &file_carbonpanel_v1_server_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1751,7 +1985,7 @@ func (x *PauseServerResponse) String() string {
 func (*PauseServerResponse) ProtoMessage() {}
 
 func (x *PauseServerResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_carbonpanel_v1_server_proto_msgTypes[23]
+	mi := &file_carbonpanel_v1_server_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1764,7 +1998,7 @@ func (x *PauseServerResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PauseServerResponse.ProtoReflect.Descriptor instead.
 func (*PauseServerResponse) Descriptor() ([]byte, []int) {
-	return file_carbonpanel_v1_server_proto_rawDescGZIP(), []int{23}
+	return file_carbonpanel_v1_server_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *PauseServerResponse) GetStatus() string {
@@ -1786,7 +2020,7 @@ type DeepSleepServerRequest struct {
 
 func (x *DeepSleepServerRequest) Reset() {
 	*x = DeepSleepServerRequest{}
-	mi := &file_carbonpanel_v1_server_proto_msgTypes[24]
+	mi := &file_carbonpanel_v1_server_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1798,7 +2032,7 @@ func (x *DeepSleepServerRequest) String() string {
 func (*DeepSleepServerRequest) ProtoMessage() {}
 
 func (x *DeepSleepServerRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_carbonpanel_v1_server_proto_msgTypes[24]
+	mi := &file_carbonpanel_v1_server_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1811,7 +2045,7 @@ func (x *DeepSleepServerRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeepSleepServerRequest.ProtoReflect.Descriptor instead.
 func (*DeepSleepServerRequest) Descriptor() ([]byte, []int) {
-	return file_carbonpanel_v1_server_proto_rawDescGZIP(), []int{24}
+	return file_carbonpanel_v1_server_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *DeepSleepServerRequest) GetId() string {
@@ -1838,7 +2072,7 @@ type DeepSleepServerResponse struct {
 
 func (x *DeepSleepServerResponse) Reset() {
 	*x = DeepSleepServerResponse{}
-	mi := &file_carbonpanel_v1_server_proto_msgTypes[25]
+	mi := &file_carbonpanel_v1_server_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1850,7 +2084,7 @@ func (x *DeepSleepServerResponse) String() string {
 func (*DeepSleepServerResponse) ProtoMessage() {}
 
 func (x *DeepSleepServerResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_carbonpanel_v1_server_proto_msgTypes[25]
+	mi := &file_carbonpanel_v1_server_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1863,7 +2097,7 @@ func (x *DeepSleepServerResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeepSleepServerResponse.ProtoReflect.Descriptor instead.
 func (*DeepSleepServerResponse) Descriptor() ([]byte, []int) {
-	return file_carbonpanel_v1_server_proto_rawDescGZIP(), []int{25}
+	return file_carbonpanel_v1_server_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *DeepSleepServerResponse) GetStatus() string {
@@ -1885,7 +2119,7 @@ type RestartServerRequest struct {
 
 func (x *RestartServerRequest) Reset() {
 	*x = RestartServerRequest{}
-	mi := &file_carbonpanel_v1_server_proto_msgTypes[26]
+	mi := &file_carbonpanel_v1_server_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1897,7 +2131,7 @@ func (x *RestartServerRequest) String() string {
 func (*RestartServerRequest) ProtoMessage() {}
 
 func (x *RestartServerRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_carbonpanel_v1_server_proto_msgTypes[26]
+	mi := &file_carbonpanel_v1_server_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1910,7 +2144,7 @@ func (x *RestartServerRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RestartServerRequest.ProtoReflect.Descriptor instead.
 func (*RestartServerRequest) Descriptor() ([]byte, []int) {
-	return file_carbonpanel_v1_server_proto_rawDescGZIP(), []int{26}
+	return file_carbonpanel_v1_server_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *RestartServerRequest) GetId() string {
@@ -1937,7 +2171,7 @@ type RestartServerResponse struct {
 
 func (x *RestartServerResponse) Reset() {
 	*x = RestartServerResponse{}
-	mi := &file_carbonpanel_v1_server_proto_msgTypes[27]
+	mi := &file_carbonpanel_v1_server_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1949,7 +2183,7 @@ func (x *RestartServerResponse) String() string {
 func (*RestartServerResponse) ProtoMessage() {}
 
 func (x *RestartServerResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_carbonpanel_v1_server_proto_msgTypes[27]
+	mi := &file_carbonpanel_v1_server_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1962,7 +2196,7 @@ func (x *RestartServerResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RestartServerResponse.ProtoReflect.Descriptor instead.
 func (*RestartServerResponse) Descriptor() ([]byte, []int) {
-	return file_carbonpanel_v1_server_proto_rawDescGZIP(), []int{27}
+	return file_carbonpanel_v1_server_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *RestartServerResponse) GetStatus() string {
@@ -1982,7 +2216,7 @@ type RecreateServerRequest struct {
 
 func (x *RecreateServerRequest) Reset() {
 	*x = RecreateServerRequest{}
-	mi := &file_carbonpanel_v1_server_proto_msgTypes[28]
+	mi := &file_carbonpanel_v1_server_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1994,7 +2228,7 @@ func (x *RecreateServerRequest) String() string {
 func (*RecreateServerRequest) ProtoMessage() {}
 
 func (x *RecreateServerRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_carbonpanel_v1_server_proto_msgTypes[28]
+	mi := &file_carbonpanel_v1_server_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2007,7 +2241,7 @@ func (x *RecreateServerRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RecreateServerRequest.ProtoReflect.Descriptor instead.
 func (*RecreateServerRequest) Descriptor() ([]byte, []int) {
-	return file_carbonpanel_v1_server_proto_rawDescGZIP(), []int{28}
+	return file_carbonpanel_v1_server_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *RecreateServerRequest) GetId() string {
@@ -2027,7 +2261,7 @@ type RecreateServerResponse struct {
 
 func (x *RecreateServerResponse) Reset() {
 	*x = RecreateServerResponse{}
-	mi := &file_carbonpanel_v1_server_proto_msgTypes[29]
+	mi := &file_carbonpanel_v1_server_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2039,7 +2273,7 @@ func (x *RecreateServerResponse) String() string {
 func (*RecreateServerResponse) ProtoMessage() {}
 
 func (x *RecreateServerResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_carbonpanel_v1_server_proto_msgTypes[29]
+	mi := &file_carbonpanel_v1_server_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2052,7 +2286,7 @@ func (x *RecreateServerResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RecreateServerResponse.ProtoReflect.Descriptor instead.
 func (*RecreateServerResponse) Descriptor() ([]byte, []int) {
-	return file_carbonpanel_v1_server_proto_rawDescGZIP(), []int{29}
+	return file_carbonpanel_v1_server_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *RecreateServerResponse) GetStatus() string {
@@ -2074,7 +2308,7 @@ type SendCommandRequest struct {
 
 func (x *SendCommandRequest) Reset() {
 	*x = SendCommandRequest{}
-	mi := &file_carbonpanel_v1_server_proto_msgTypes[30]
+	mi := &file_carbonpanel_v1_server_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2086,7 +2320,7 @@ func (x *SendCommandRequest) String() string {
 func (*SendCommandRequest) ProtoMessage() {}
 
 func (x *SendCommandRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_carbonpanel_v1_server_proto_msgTypes[30]
+	mi := &file_carbonpanel_v1_server_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2099,7 +2333,7 @@ func (x *SendCommandRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SendCommandRequest.ProtoReflect.Descriptor instead.
 func (*SendCommandRequest) Descriptor() ([]byte, []int) {
-	return file_carbonpanel_v1_server_proto_rawDescGZIP(), []int{30}
+	return file_carbonpanel_v1_server_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *SendCommandRequest) GetId() string {
@@ -2135,7 +2369,7 @@ type SendCommandResponse struct {
 
 func (x *SendCommandResponse) Reset() {
 	*x = SendCommandResponse{}
-	mi := &file_carbonpanel_v1_server_proto_msgTypes[31]
+	mi := &file_carbonpanel_v1_server_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2147,7 +2381,7 @@ func (x *SendCommandResponse) String() string {
 func (*SendCommandResponse) ProtoMessage() {}
 
 func (x *SendCommandResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_carbonpanel_v1_server_proto_msgTypes[31]
+	mi := &file_carbonpanel_v1_server_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2160,7 +2394,7 @@ func (x *SendCommandResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SendCommandResponse.ProtoReflect.Descriptor instead.
 func (*SendCommandResponse) Descriptor() ([]byte, []int) {
-	return file_carbonpanel_v1_server_proto_rawDescGZIP(), []int{31}
+	return file_carbonpanel_v1_server_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *SendCommandResponse) GetSuccess() bool {
@@ -2194,7 +2428,7 @@ type UploadToMCLogsRequest struct {
 
 func (x *UploadToMCLogsRequest) Reset() {
 	*x = UploadToMCLogsRequest{}
-	mi := &file_carbonpanel_v1_server_proto_msgTypes[32]
+	mi := &file_carbonpanel_v1_server_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2206,7 +2440,7 @@ func (x *UploadToMCLogsRequest) String() string {
 func (*UploadToMCLogsRequest) ProtoMessage() {}
 
 func (x *UploadToMCLogsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_carbonpanel_v1_server_proto_msgTypes[32]
+	mi := &file_carbonpanel_v1_server_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2219,7 +2453,7 @@ func (x *UploadToMCLogsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UploadToMCLogsRequest.ProtoReflect.Descriptor instead.
 func (*UploadToMCLogsRequest) Descriptor() ([]byte, []int) {
-	return file_carbonpanel_v1_server_proto_rawDescGZIP(), []int{32}
+	return file_carbonpanel_v1_server_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *UploadToMCLogsRequest) GetId() string {
@@ -2239,7 +2473,7 @@ type UploadToMCLogsResponse struct {
 
 func (x *UploadToMCLogsResponse) Reset() {
 	*x = UploadToMCLogsResponse{}
-	mi := &file_carbonpanel_v1_server_proto_msgTypes[33]
+	mi := &file_carbonpanel_v1_server_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2251,7 +2485,7 @@ func (x *UploadToMCLogsResponse) String() string {
 func (*UploadToMCLogsResponse) ProtoMessage() {}
 
 func (x *UploadToMCLogsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_carbonpanel_v1_server_proto_msgTypes[33]
+	mi := &file_carbonpanel_v1_server_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2264,7 +2498,7 @@ func (x *UploadToMCLogsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UploadToMCLogsResponse.ProtoReflect.Descriptor instead.
 func (*UploadToMCLogsResponse) Descriptor() ([]byte, []int) {
-	return file_carbonpanel_v1_server_proto_rawDescGZIP(), []int{33}
+	return file_carbonpanel_v1_server_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *UploadToMCLogsResponse) GetUrl() string {
@@ -2288,7 +2522,7 @@ type MigrateServerRequest struct {
 
 func (x *MigrateServerRequest) Reset() {
 	*x = MigrateServerRequest{}
-	mi := &file_carbonpanel_v1_server_proto_msgTypes[34]
+	mi := &file_carbonpanel_v1_server_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2300,7 +2534,7 @@ func (x *MigrateServerRequest) String() string {
 func (*MigrateServerRequest) ProtoMessage() {}
 
 func (x *MigrateServerRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_carbonpanel_v1_server_proto_msgTypes[34]
+	mi := &file_carbonpanel_v1_server_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2313,7 +2547,7 @@ func (x *MigrateServerRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MigrateServerRequest.ProtoReflect.Descriptor instead.
 func (*MigrateServerRequest) Descriptor() ([]byte, []int) {
-	return file_carbonpanel_v1_server_proto_rawDescGZIP(), []int{34}
+	return file_carbonpanel_v1_server_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *MigrateServerRequest) GetId() string {
@@ -2359,7 +2593,7 @@ type MigrateServerResponse struct {
 
 func (x *MigrateServerResponse) Reset() {
 	*x = MigrateServerResponse{}
-	mi := &file_carbonpanel_v1_server_proto_msgTypes[35]
+	mi := &file_carbonpanel_v1_server_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2371,7 +2605,7 @@ func (x *MigrateServerResponse) String() string {
 func (*MigrateServerResponse) ProtoMessage() {}
 
 func (x *MigrateServerResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_carbonpanel_v1_server_proto_msgTypes[35]
+	mi := &file_carbonpanel_v1_server_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2384,7 +2618,7 @@ func (x *MigrateServerResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MigrateServerResponse.ProtoReflect.Descriptor instead.
 func (*MigrateServerResponse) Descriptor() ([]byte, []int) {
-	return file_carbonpanel_v1_server_proto_rawDescGZIP(), []int{35}
+	return file_carbonpanel_v1_server_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *MigrateServerResponse) GetSuccess() bool {
@@ -2439,7 +2673,7 @@ type ListServerPlayersRequest struct {
 
 func (x *ListServerPlayersRequest) Reset() {
 	*x = ListServerPlayersRequest{}
-	mi := &file_carbonpanel_v1_server_proto_msgTypes[36]
+	mi := &file_carbonpanel_v1_server_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2451,7 +2685,7 @@ func (x *ListServerPlayersRequest) String() string {
 func (*ListServerPlayersRequest) ProtoMessage() {}
 
 func (x *ListServerPlayersRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_carbonpanel_v1_server_proto_msgTypes[36]
+	mi := &file_carbonpanel_v1_server_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2464,7 +2698,7 @@ func (x *ListServerPlayersRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListServerPlayersRequest.ProtoReflect.Descriptor instead.
 func (*ListServerPlayersRequest) Descriptor() ([]byte, []int) {
-	return file_carbonpanel_v1_server_proto_rawDescGZIP(), []int{36}
+	return file_carbonpanel_v1_server_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *ListServerPlayersRequest) GetServerId() string {
@@ -2485,7 +2719,7 @@ type ListServerPlayersResponse struct {
 
 func (x *ListServerPlayersResponse) Reset() {
 	*x = ListServerPlayersResponse{}
-	mi := &file_carbonpanel_v1_server_proto_msgTypes[37]
+	mi := &file_carbonpanel_v1_server_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2497,7 +2731,7 @@ func (x *ListServerPlayersResponse) String() string {
 func (*ListServerPlayersResponse) ProtoMessage() {}
 
 func (x *ListServerPlayersResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_carbonpanel_v1_server_proto_msgTypes[37]
+	mi := &file_carbonpanel_v1_server_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2510,7 +2744,7 @@ func (x *ListServerPlayersResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListServerPlayersResponse.ProtoReflect.Descriptor instead.
 func (*ListServerPlayersResponse) Descriptor() ([]byte, []int) {
-	return file_carbonpanel_v1_server_proto_rawDescGZIP(), []int{37}
+	return file_carbonpanel_v1_server_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *ListServerPlayersResponse) GetPlayers() []string {
@@ -2539,7 +2773,7 @@ type ExportServerArchiveRequest struct {
 
 func (x *ExportServerArchiveRequest) Reset() {
 	*x = ExportServerArchiveRequest{}
-	mi := &file_carbonpanel_v1_server_proto_msgTypes[38]
+	mi := &file_carbonpanel_v1_server_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2551,7 +2785,7 @@ func (x *ExportServerArchiveRequest) String() string {
 func (*ExportServerArchiveRequest) ProtoMessage() {}
 
 func (x *ExportServerArchiveRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_carbonpanel_v1_server_proto_msgTypes[38]
+	mi := &file_carbonpanel_v1_server_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2564,7 +2798,7 @@ func (x *ExportServerArchiveRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExportServerArchiveRequest.ProtoReflect.Descriptor instead.
 func (*ExportServerArchiveRequest) Descriptor() ([]byte, []int) {
-	return file_carbonpanel_v1_server_proto_rawDescGZIP(), []int{38}
+	return file_carbonpanel_v1_server_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *ExportServerArchiveRequest) GetServerId() string {
@@ -2600,7 +2834,7 @@ type ExportServerArchiveResponse struct {
 
 func (x *ExportServerArchiveResponse) Reset() {
 	*x = ExportServerArchiveResponse{}
-	mi := &file_carbonpanel_v1_server_proto_msgTypes[39]
+	mi := &file_carbonpanel_v1_server_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2612,7 +2846,7 @@ func (x *ExportServerArchiveResponse) String() string {
 func (*ExportServerArchiveResponse) ProtoMessage() {}
 
 func (x *ExportServerArchiveResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_carbonpanel_v1_server_proto_msgTypes[39]
+	mi := &file_carbonpanel_v1_server_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2625,7 +2859,7 @@ func (x *ExportServerArchiveResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExportServerArchiveResponse.ProtoReflect.Descriptor instead.
 func (*ExportServerArchiveResponse) Descriptor() ([]byte, []int) {
-	return file_carbonpanel_v1_server_proto_rawDescGZIP(), []int{39}
+	return file_carbonpanel_v1_server_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *ExportServerArchiveResponse) GetSessionId() string {
@@ -2660,7 +2894,7 @@ type PreviewServerArchiveRequest struct {
 
 func (x *PreviewServerArchiveRequest) Reset() {
 	*x = PreviewServerArchiveRequest{}
-	mi := &file_carbonpanel_v1_server_proto_msgTypes[40]
+	mi := &file_carbonpanel_v1_server_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2672,7 +2906,7 @@ func (x *PreviewServerArchiveRequest) String() string {
 func (*PreviewServerArchiveRequest) ProtoMessage() {}
 
 func (x *PreviewServerArchiveRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_carbonpanel_v1_server_proto_msgTypes[40]
+	mi := &file_carbonpanel_v1_server_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2685,7 +2919,7 @@ func (x *PreviewServerArchiveRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PreviewServerArchiveRequest.ProtoReflect.Descriptor instead.
 func (*PreviewServerArchiveRequest) Descriptor() ([]byte, []int) {
-	return file_carbonpanel_v1_server_proto_rawDescGZIP(), []int{40}
+	return file_carbonpanel_v1_server_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *PreviewServerArchiveRequest) GetUploadId() string {
@@ -2714,7 +2948,7 @@ type ServerArchiveFinding struct {
 
 func (x *ServerArchiveFinding) Reset() {
 	*x = ServerArchiveFinding{}
-	mi := &file_carbonpanel_v1_server_proto_msgTypes[41]
+	mi := &file_carbonpanel_v1_server_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2726,7 +2960,7 @@ func (x *ServerArchiveFinding) String() string {
 func (*ServerArchiveFinding) ProtoMessage() {}
 
 func (x *ServerArchiveFinding) ProtoReflect() protoreflect.Message {
-	mi := &file_carbonpanel_v1_server_proto_msgTypes[41]
+	mi := &file_carbonpanel_v1_server_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2739,7 +2973,7 @@ func (x *ServerArchiveFinding) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ServerArchiveFinding.ProtoReflect.Descriptor instead.
 func (*ServerArchiveFinding) Descriptor() ([]byte, []int) {
-	return file_carbonpanel_v1_server_proto_rawDescGZIP(), []int{41}
+	return file_carbonpanel_v1_server_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *ServerArchiveFinding) GetSeverity() ServerArchiveFindingSeverity {
@@ -2777,7 +3011,7 @@ type ServerArchiveDestination struct {
 
 func (x *ServerArchiveDestination) Reset() {
 	*x = ServerArchiveDestination{}
-	mi := &file_carbonpanel_v1_server_proto_msgTypes[42]
+	mi := &file_carbonpanel_v1_server_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2789,7 +3023,7 @@ func (x *ServerArchiveDestination) String() string {
 func (*ServerArchiveDestination) ProtoMessage() {}
 
 func (x *ServerArchiveDestination) ProtoReflect() protoreflect.Message {
-	mi := &file_carbonpanel_v1_server_proto_msgTypes[42]
+	mi := &file_carbonpanel_v1_server_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2802,7 +3036,7 @@ func (x *ServerArchiveDestination) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ServerArchiveDestination.ProtoReflect.Descriptor instead.
 func (*ServerArchiveDestination) Descriptor() ([]byte, []int) {
-	return file_carbonpanel_v1_server_proto_rawDescGZIP(), []int{42}
+	return file_carbonpanel_v1_server_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *ServerArchiveDestination) GetId() string {
@@ -2846,7 +3080,7 @@ type PreviewServerArchiveResponse struct {
 
 func (x *PreviewServerArchiveResponse) Reset() {
 	*x = PreviewServerArchiveResponse{}
-	mi := &file_carbonpanel_v1_server_proto_msgTypes[43]
+	mi := &file_carbonpanel_v1_server_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2858,7 +3092,7 @@ func (x *PreviewServerArchiveResponse) String() string {
 func (*PreviewServerArchiveResponse) ProtoMessage() {}
 
 func (x *PreviewServerArchiveResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_carbonpanel_v1_server_proto_msgTypes[43]
+	mi := &file_carbonpanel_v1_server_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2871,7 +3105,7 @@ func (x *PreviewServerArchiveResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PreviewServerArchiveResponse.ProtoReflect.Descriptor instead.
 func (*PreviewServerArchiveResponse) Descriptor() ([]byte, []int) {
-	return file_carbonpanel_v1_server_proto_rawDescGZIP(), []int{43}
+	return file_carbonpanel_v1_server_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *PreviewServerArchiveResponse) GetFormat() ServerArchiveFormat {
@@ -2976,7 +3210,7 @@ var File_carbonpanel_v1_server_proto protoreflect.FileDescriptor
 
 const file_carbonpanel_v1_server_proto_rawDesc = "" +
 	"\n" +
-	"\x1bcarbonpanel/v1/server.proto\x12\x0ecarbonpanel.v1\x1a\x1bcarbonpanel/v1/common.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"3\n" +
+	"\x1bcarbonpanel/v1/server.proto\x12\x0ecarbonpanel.v1\x1a\x1bcarbonpanel/v1/common.proto\x1a\x1bcarbonpanel/v1/config.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"3\n" +
 	"\x12ListServersRequest\x12\x1d\n" +
 	"\n" +
 	"full_stats\x18\x01 \x01(\bR\tfullStats\"G\n" +
@@ -3086,7 +3320,31 @@ const file_carbonpanel_v1_server_proto_rawDesc = "" +
 	"\x1b_deep_sleep_timeout_minutesB\x11\n" +
 	"\x0f_loader_version\"F\n" +
 	"\x14UpdateServerResponse\x12.\n" +
-	"\x06server\x18\x01 \x01(\v2\x16.carbonpanel.v1.ServerR\x06server\"y\n" +
+	"\x06server\x18\x01 \x01(\v2\x16.carbonpanel.v1.ServerR\x06server\"\x94\x02\n" +
+	"\x12ServerRuntimePatch\x12\x17\n" +
+	"\x04name\x18\x01 \x01(\tH\x00R\x04name\x88\x01\x01\x12\"\n" +
+	"\n" +
+	"mc_version\x18\x02 \x01(\tH\x01R\tmcVersion\x88\x01\x01\x12\"\n" +
+	"\n" +
+	"mod_loader\x18\x03 \x01(\tH\x02R\tmodLoader\x88\x01\x01\x12*\n" +
+	"\x0eloader_version\x18\x04 \x01(\tH\x03R\rloaderVersion\x88\x01\x01\x12&\n" +
+	"\fdocker_image\x18\x05 \x01(\tH\x04R\vdockerImage\x88\x01\x01B\a\n" +
+	"\x05_nameB\r\n" +
+	"\v_mc_versionB\r\n" +
+	"\v_mod_loaderB\x11\n" +
+	"\x0f_loader_versionB\x0f\n" +
+	"\r_docker_image\"\xde\x02\n" +
+	"\x1fStageServerRuntimeUpdateRequest\x12\x1b\n" +
+	"\tserver_id\x18\x01 \x01(\tR\bserverId\x128\n" +
+	"\x05patch\x18\x02 \x01(\v2\".carbonpanel.v1.ServerRuntimePatchR\x05patch\x129\n" +
+	"\x06window\x18\x03 \x01(\x0e2!.carbonpanel.v1.ConfigApplyWindowR\x06window\x12\"\n" +
+	"\rapply_at_unix\x18\x04 \x01(\x03R\vapplyAtUnix\x12!\n" +
+	"\fidle_minutes\x18\x05 \x01(\x05R\vidleMinutes\x12*\n" +
+	"\x11expected_batch_id\x18\x06 \x01(\tR\x0fexpectedBatchId\x126\n" +
+	"\x17expected_batch_revision\x18\a \x01(\x03R\x15expectedBatchRevision\"x\n" +
+	" StageServerRuntimeUpdateResponse\x12\x16\n" +
+	"\x06staged\x18\x01 \x01(\bR\x06staged\x12<\n" +
+	"\x05batch\x18\x02 \x01(\v2&.carbonpanel.v1.GetUpdateBatchResponseR\x05batch\"y\n" +
 	"\x13DeleteServerRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1d\n" +
 	"\n" +
@@ -3219,7 +3477,7 @@ const file_carbonpanel_v1_server_proto_rawDesc = "" +
 	"*SERVER_ARCHIVE_FINDING_CODE_PROVIDER_SETUP\x10\x02\x122\n" +
 	".SERVER_ARCHIVE_FINDING_CODE_INSUFFICIENT_SPACE\x10\x03\x123\n" +
 	"/SERVER_ARCHIVE_FINDING_CODE_STORAGE_UNAVAILABLE\x10\x04\x122\n" +
-	".SERVER_ARCHIVE_FINDING_CODE_UNSUPPORTED_LOADER\x10\x052\x8b\x0f\n" +
+	".SERVER_ARCHIVE_FINDING_CODE_UNSUPPORTED_LOADER\x10\x052\x8a\x10\n" +
 	"\rServerService\x12V\n" +
 	"\vListServers\x12\".carbonpanel.v1.ListServersRequest\x1a#.carbonpanel.v1.ListServersResponse\x12P\n" +
 	"\tGetServer\x12 .carbonpanel.v1.GetServerRequest\x1a!.carbonpanel.v1.GetServerResponse\x12\\\n" +
@@ -3229,7 +3487,8 @@ const file_carbonpanel_v1_server_proto_rawDesc = "" +
 	"\fCreateServer\x12#.carbonpanel.v1.CreateServerRequest\x1a$.carbonpanel.v1.CreateServerResponse\x12n\n" +
 	"\x13ExportServerArchive\x12*.carbonpanel.v1.ExportServerArchiveRequest\x1a+.carbonpanel.v1.ExportServerArchiveResponse\x12q\n" +
 	"\x14PreviewServerArchive\x12+.carbonpanel.v1.PreviewServerArchiveRequest\x1a,.carbonpanel.v1.PreviewServerArchiveResponse\x12Y\n" +
-	"\fUpdateServer\x12#.carbonpanel.v1.UpdateServerRequest\x1a$.carbonpanel.v1.UpdateServerResponse\x12Y\n" +
+	"\fUpdateServer\x12#.carbonpanel.v1.UpdateServerRequest\x1a$.carbonpanel.v1.UpdateServerResponse\x12}\n" +
+	"\x18StageServerRuntimeUpdate\x12/.carbonpanel.v1.StageServerRuntimeUpdateRequest\x1a0.carbonpanel.v1.StageServerRuntimeUpdateResponse\x12Y\n" +
 	"\fDeleteServer\x12#.carbonpanel.v1.DeleteServerRequest\x1a$.carbonpanel.v1.DeleteServerResponse\x12V\n" +
 	"\vStartServer\x12\".carbonpanel.v1.StartServerRequest\x1a#.carbonpanel.v1.StartServerResponse\x12S\n" +
 	"\n" +
@@ -3256,129 +3515,139 @@ func file_carbonpanel_v1_server_proto_rawDescGZIP() []byte {
 }
 
 var file_carbonpanel_v1_server_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
-var file_carbonpanel_v1_server_proto_msgTypes = make([]protoimpl.MessageInfo, 44)
+var file_carbonpanel_v1_server_proto_msgTypes = make([]protoimpl.MessageInfo, 47)
 var file_carbonpanel_v1_server_proto_goTypes = []any{
-	(ServerArchiveFormat)(0),             // 0: carbonpanel.v1.ServerArchiveFormat
-	(ServerArchiveConsistency)(0),        // 1: carbonpanel.v1.ServerArchiveConsistency
-	(ServerArchiveFindingSeverity)(0),    // 2: carbonpanel.v1.ServerArchiveFindingSeverity
-	(ServerArchiveFindingCode)(0),        // 3: carbonpanel.v1.ServerArchiveFindingCode
-	(*ListServersRequest)(nil),           // 4: carbonpanel.v1.ListServersRequest
-	(*ListServersResponse)(nil),          // 5: carbonpanel.v1.ListServersResponse
-	(*GetServerRequest)(nil),             // 6: carbonpanel.v1.GetServerRequest
-	(*GetServerResponse)(nil),            // 7: carbonpanel.v1.GetServerResponse
-	(*GetServerLogsRequest)(nil),         // 8: carbonpanel.v1.GetServerLogsRequest
-	(*LogEntry)(nil),                     // 9: carbonpanel.v1.LogEntry
-	(*GetServerLogsResponse)(nil),        // 10: carbonpanel.v1.GetServerLogsResponse
-	(*ClearServerLogsRequest)(nil),       // 11: carbonpanel.v1.ClearServerLogsRequest
-	(*ClearServerLogsResponse)(nil),      // 12: carbonpanel.v1.ClearServerLogsResponse
-	(*GetNextAvailablePortRequest)(nil),  // 13: carbonpanel.v1.GetNextAvailablePortRequest
-	(*UsedPort)(nil),                     // 14: carbonpanel.v1.UsedPort
-	(*GetNextAvailablePortResponse)(nil), // 15: carbonpanel.v1.GetNextAvailablePortResponse
-	(*CreateServerRequest)(nil),          // 16: carbonpanel.v1.CreateServerRequest
-	(*CreateServerResponse)(nil),         // 17: carbonpanel.v1.CreateServerResponse
-	(*UpdateServerRequest)(nil),          // 18: carbonpanel.v1.UpdateServerRequest
-	(*UpdateServerResponse)(nil),         // 19: carbonpanel.v1.UpdateServerResponse
-	(*DeleteServerRequest)(nil),          // 20: carbonpanel.v1.DeleteServerRequest
-	(*DeleteServerResponse)(nil),         // 21: carbonpanel.v1.DeleteServerResponse
-	(*StartServerRequest)(nil),           // 22: carbonpanel.v1.StartServerRequest
-	(*StartServerResponse)(nil),          // 23: carbonpanel.v1.StartServerResponse
-	(*StopServerRequest)(nil),            // 24: carbonpanel.v1.StopServerRequest
-	(*StopServerResponse)(nil),           // 25: carbonpanel.v1.StopServerResponse
-	(*PauseServerRequest)(nil),           // 26: carbonpanel.v1.PauseServerRequest
-	(*PauseServerResponse)(nil),          // 27: carbonpanel.v1.PauseServerResponse
-	(*DeepSleepServerRequest)(nil),       // 28: carbonpanel.v1.DeepSleepServerRequest
-	(*DeepSleepServerResponse)(nil),      // 29: carbonpanel.v1.DeepSleepServerResponse
-	(*RestartServerRequest)(nil),         // 30: carbonpanel.v1.RestartServerRequest
-	(*RestartServerResponse)(nil),        // 31: carbonpanel.v1.RestartServerResponse
-	(*RecreateServerRequest)(nil),        // 32: carbonpanel.v1.RecreateServerRequest
-	(*RecreateServerResponse)(nil),       // 33: carbonpanel.v1.RecreateServerResponse
-	(*SendCommandRequest)(nil),           // 34: carbonpanel.v1.SendCommandRequest
-	(*SendCommandResponse)(nil),          // 35: carbonpanel.v1.SendCommandResponse
-	(*UploadToMCLogsRequest)(nil),        // 36: carbonpanel.v1.UploadToMCLogsRequest
-	(*UploadToMCLogsResponse)(nil),       // 37: carbonpanel.v1.UploadToMCLogsResponse
-	(*MigrateServerRequest)(nil),         // 38: carbonpanel.v1.MigrateServerRequest
-	(*MigrateServerResponse)(nil),        // 39: carbonpanel.v1.MigrateServerResponse
-	(*ListServerPlayersRequest)(nil),     // 40: carbonpanel.v1.ListServerPlayersRequest
-	(*ListServerPlayersResponse)(nil),    // 41: carbonpanel.v1.ListServerPlayersResponse
-	(*ExportServerArchiveRequest)(nil),   // 42: carbonpanel.v1.ExportServerArchiveRequest
-	(*ExportServerArchiveResponse)(nil),  // 43: carbonpanel.v1.ExportServerArchiveResponse
-	(*PreviewServerArchiveRequest)(nil),  // 44: carbonpanel.v1.PreviewServerArchiveRequest
-	(*ServerArchiveFinding)(nil),         // 45: carbonpanel.v1.ServerArchiveFinding
-	(*ServerArchiveDestination)(nil),     // 46: carbonpanel.v1.ServerArchiveDestination
-	(*PreviewServerArchiveResponse)(nil), // 47: carbonpanel.v1.PreviewServerArchiveResponse
-	(*Server)(nil),                       // 48: carbonpanel.v1.Server
-	(*timestamppb.Timestamp)(nil),        // 49: google.protobuf.Timestamp
-	(ModLoader)(0),                       // 50: carbonpanel.v1.ModLoader
-	(*AdditionalPort)(nil),               // 51: carbonpanel.v1.AdditionalPort
-	(*DockerOverrides)(nil),              // 52: carbonpanel.v1.DockerOverrides
+	(ServerArchiveFormat)(0),                 // 0: carbonpanel.v1.ServerArchiveFormat
+	(ServerArchiveConsistency)(0),            // 1: carbonpanel.v1.ServerArchiveConsistency
+	(ServerArchiveFindingSeverity)(0),        // 2: carbonpanel.v1.ServerArchiveFindingSeverity
+	(ServerArchiveFindingCode)(0),            // 3: carbonpanel.v1.ServerArchiveFindingCode
+	(*ListServersRequest)(nil),               // 4: carbonpanel.v1.ListServersRequest
+	(*ListServersResponse)(nil),              // 5: carbonpanel.v1.ListServersResponse
+	(*GetServerRequest)(nil),                 // 6: carbonpanel.v1.GetServerRequest
+	(*GetServerResponse)(nil),                // 7: carbonpanel.v1.GetServerResponse
+	(*GetServerLogsRequest)(nil),             // 8: carbonpanel.v1.GetServerLogsRequest
+	(*LogEntry)(nil),                         // 9: carbonpanel.v1.LogEntry
+	(*GetServerLogsResponse)(nil),            // 10: carbonpanel.v1.GetServerLogsResponse
+	(*ClearServerLogsRequest)(nil),           // 11: carbonpanel.v1.ClearServerLogsRequest
+	(*ClearServerLogsResponse)(nil),          // 12: carbonpanel.v1.ClearServerLogsResponse
+	(*GetNextAvailablePortRequest)(nil),      // 13: carbonpanel.v1.GetNextAvailablePortRequest
+	(*UsedPort)(nil),                         // 14: carbonpanel.v1.UsedPort
+	(*GetNextAvailablePortResponse)(nil),     // 15: carbonpanel.v1.GetNextAvailablePortResponse
+	(*CreateServerRequest)(nil),              // 16: carbonpanel.v1.CreateServerRequest
+	(*CreateServerResponse)(nil),             // 17: carbonpanel.v1.CreateServerResponse
+	(*UpdateServerRequest)(nil),              // 18: carbonpanel.v1.UpdateServerRequest
+	(*UpdateServerResponse)(nil),             // 19: carbonpanel.v1.UpdateServerResponse
+	(*ServerRuntimePatch)(nil),               // 20: carbonpanel.v1.ServerRuntimePatch
+	(*StageServerRuntimeUpdateRequest)(nil),  // 21: carbonpanel.v1.StageServerRuntimeUpdateRequest
+	(*StageServerRuntimeUpdateResponse)(nil), // 22: carbonpanel.v1.StageServerRuntimeUpdateResponse
+	(*DeleteServerRequest)(nil),              // 23: carbonpanel.v1.DeleteServerRequest
+	(*DeleteServerResponse)(nil),             // 24: carbonpanel.v1.DeleteServerResponse
+	(*StartServerRequest)(nil),               // 25: carbonpanel.v1.StartServerRequest
+	(*StartServerResponse)(nil),              // 26: carbonpanel.v1.StartServerResponse
+	(*StopServerRequest)(nil),                // 27: carbonpanel.v1.StopServerRequest
+	(*StopServerResponse)(nil),               // 28: carbonpanel.v1.StopServerResponse
+	(*PauseServerRequest)(nil),               // 29: carbonpanel.v1.PauseServerRequest
+	(*PauseServerResponse)(nil),              // 30: carbonpanel.v1.PauseServerResponse
+	(*DeepSleepServerRequest)(nil),           // 31: carbonpanel.v1.DeepSleepServerRequest
+	(*DeepSleepServerResponse)(nil),          // 32: carbonpanel.v1.DeepSleepServerResponse
+	(*RestartServerRequest)(nil),             // 33: carbonpanel.v1.RestartServerRequest
+	(*RestartServerResponse)(nil),            // 34: carbonpanel.v1.RestartServerResponse
+	(*RecreateServerRequest)(nil),            // 35: carbonpanel.v1.RecreateServerRequest
+	(*RecreateServerResponse)(nil),           // 36: carbonpanel.v1.RecreateServerResponse
+	(*SendCommandRequest)(nil),               // 37: carbonpanel.v1.SendCommandRequest
+	(*SendCommandResponse)(nil),              // 38: carbonpanel.v1.SendCommandResponse
+	(*UploadToMCLogsRequest)(nil),            // 39: carbonpanel.v1.UploadToMCLogsRequest
+	(*UploadToMCLogsResponse)(nil),           // 40: carbonpanel.v1.UploadToMCLogsResponse
+	(*MigrateServerRequest)(nil),             // 41: carbonpanel.v1.MigrateServerRequest
+	(*MigrateServerResponse)(nil),            // 42: carbonpanel.v1.MigrateServerResponse
+	(*ListServerPlayersRequest)(nil),         // 43: carbonpanel.v1.ListServerPlayersRequest
+	(*ListServerPlayersResponse)(nil),        // 44: carbonpanel.v1.ListServerPlayersResponse
+	(*ExportServerArchiveRequest)(nil),       // 45: carbonpanel.v1.ExportServerArchiveRequest
+	(*ExportServerArchiveResponse)(nil),      // 46: carbonpanel.v1.ExportServerArchiveResponse
+	(*PreviewServerArchiveRequest)(nil),      // 47: carbonpanel.v1.PreviewServerArchiveRequest
+	(*ServerArchiveFinding)(nil),             // 48: carbonpanel.v1.ServerArchiveFinding
+	(*ServerArchiveDestination)(nil),         // 49: carbonpanel.v1.ServerArchiveDestination
+	(*PreviewServerArchiveResponse)(nil),     // 50: carbonpanel.v1.PreviewServerArchiveResponse
+	(*Server)(nil),                           // 51: carbonpanel.v1.Server
+	(*timestamppb.Timestamp)(nil),            // 52: google.protobuf.Timestamp
+	(ModLoader)(0),                           // 53: carbonpanel.v1.ModLoader
+	(*AdditionalPort)(nil),                   // 54: carbonpanel.v1.AdditionalPort
+	(*DockerOverrides)(nil),                  // 55: carbonpanel.v1.DockerOverrides
+	(ConfigApplyWindow)(0),                   // 56: carbonpanel.v1.ConfigApplyWindow
+	(*GetUpdateBatchResponse)(nil),           // 57: carbonpanel.v1.GetUpdateBatchResponse
 }
 var file_carbonpanel_v1_server_proto_depIdxs = []int32{
-	48, // 0: carbonpanel.v1.ListServersResponse.servers:type_name -> carbonpanel.v1.Server
-	48, // 1: carbonpanel.v1.GetServerResponse.server:type_name -> carbonpanel.v1.Server
-	49, // 2: carbonpanel.v1.LogEntry.timestamp:type_name -> google.protobuf.Timestamp
+	51, // 0: carbonpanel.v1.ListServersResponse.servers:type_name -> carbonpanel.v1.Server
+	51, // 1: carbonpanel.v1.GetServerResponse.server:type_name -> carbonpanel.v1.Server
+	52, // 2: carbonpanel.v1.LogEntry.timestamp:type_name -> google.protobuf.Timestamp
 	9,  // 3: carbonpanel.v1.GetServerLogsResponse.logs:type_name -> carbonpanel.v1.LogEntry
 	14, // 4: carbonpanel.v1.GetNextAvailablePortResponse.used_ports:type_name -> carbonpanel.v1.UsedPort
-	50, // 5: carbonpanel.v1.CreateServerRequest.mod_loader:type_name -> carbonpanel.v1.ModLoader
-	51, // 6: carbonpanel.v1.CreateServerRequest.additional_ports:type_name -> carbonpanel.v1.AdditionalPort
-	52, // 7: carbonpanel.v1.CreateServerRequest.docker_overrides:type_name -> carbonpanel.v1.DockerOverrides
-	48, // 8: carbonpanel.v1.CreateServerResponse.server:type_name -> carbonpanel.v1.Server
-	51, // 9: carbonpanel.v1.UpdateServerRequest.additional_ports:type_name -> carbonpanel.v1.AdditionalPort
-	52, // 10: carbonpanel.v1.UpdateServerRequest.docker_overrides:type_name -> carbonpanel.v1.DockerOverrides
-	48, // 11: carbonpanel.v1.UpdateServerResponse.server:type_name -> carbonpanel.v1.Server
-	48, // 12: carbonpanel.v1.MigrateServerResponse.server:type_name -> carbonpanel.v1.Server
-	0,  // 13: carbonpanel.v1.ExportServerArchiveRequest.format:type_name -> carbonpanel.v1.ServerArchiveFormat
-	1,  // 14: carbonpanel.v1.ExportServerArchiveRequest.consistency:type_name -> carbonpanel.v1.ServerArchiveConsistency
-	2,  // 15: carbonpanel.v1.ServerArchiveFinding.severity:type_name -> carbonpanel.v1.ServerArchiveFindingSeverity
-	3,  // 16: carbonpanel.v1.ServerArchiveFinding.code:type_name -> carbonpanel.v1.ServerArchiveFindingCode
-	0,  // 17: carbonpanel.v1.PreviewServerArchiveResponse.format:type_name -> carbonpanel.v1.ServerArchiveFormat
-	50, // 18: carbonpanel.v1.PreviewServerArchiveResponse.mod_loader:type_name -> carbonpanel.v1.ModLoader
-	45, // 19: carbonpanel.v1.PreviewServerArchiveResponse.findings:type_name -> carbonpanel.v1.ServerArchiveFinding
-	46, // 20: carbonpanel.v1.PreviewServerArchiveResponse.destinations:type_name -> carbonpanel.v1.ServerArchiveDestination
-	4,  // 21: carbonpanel.v1.ServerService.ListServers:input_type -> carbonpanel.v1.ListServersRequest
-	6,  // 22: carbonpanel.v1.ServerService.GetServer:input_type -> carbonpanel.v1.GetServerRequest
-	8,  // 23: carbonpanel.v1.ServerService.GetServerLogs:input_type -> carbonpanel.v1.GetServerLogsRequest
-	11, // 24: carbonpanel.v1.ServerService.ClearServerLogs:input_type -> carbonpanel.v1.ClearServerLogsRequest
-	13, // 25: carbonpanel.v1.ServerService.GetNextAvailablePort:input_type -> carbonpanel.v1.GetNextAvailablePortRequest
-	16, // 26: carbonpanel.v1.ServerService.CreateServer:input_type -> carbonpanel.v1.CreateServerRequest
-	42, // 27: carbonpanel.v1.ServerService.ExportServerArchive:input_type -> carbonpanel.v1.ExportServerArchiveRequest
-	44, // 28: carbonpanel.v1.ServerService.PreviewServerArchive:input_type -> carbonpanel.v1.PreviewServerArchiveRequest
-	18, // 29: carbonpanel.v1.ServerService.UpdateServer:input_type -> carbonpanel.v1.UpdateServerRequest
-	20, // 30: carbonpanel.v1.ServerService.DeleteServer:input_type -> carbonpanel.v1.DeleteServerRequest
-	22, // 31: carbonpanel.v1.ServerService.StartServer:input_type -> carbonpanel.v1.StartServerRequest
-	24, // 32: carbonpanel.v1.ServerService.StopServer:input_type -> carbonpanel.v1.StopServerRequest
-	26, // 33: carbonpanel.v1.ServerService.PauseServer:input_type -> carbonpanel.v1.PauseServerRequest
-	28, // 34: carbonpanel.v1.ServerService.DeepSleepServer:input_type -> carbonpanel.v1.DeepSleepServerRequest
-	30, // 35: carbonpanel.v1.ServerService.RestartServer:input_type -> carbonpanel.v1.RestartServerRequest
-	32, // 36: carbonpanel.v1.ServerService.RecreateServer:input_type -> carbonpanel.v1.RecreateServerRequest
-	34, // 37: carbonpanel.v1.ServerService.SendCommand:input_type -> carbonpanel.v1.SendCommandRequest
-	36, // 38: carbonpanel.v1.ServerService.UploadToMCLogs:input_type -> carbonpanel.v1.UploadToMCLogsRequest
-	38, // 39: carbonpanel.v1.ServerService.MigrateServer:input_type -> carbonpanel.v1.MigrateServerRequest
-	40, // 40: carbonpanel.v1.ServerService.ListServerPlayers:input_type -> carbonpanel.v1.ListServerPlayersRequest
-	5,  // 41: carbonpanel.v1.ServerService.ListServers:output_type -> carbonpanel.v1.ListServersResponse
-	7,  // 42: carbonpanel.v1.ServerService.GetServer:output_type -> carbonpanel.v1.GetServerResponse
-	10, // 43: carbonpanel.v1.ServerService.GetServerLogs:output_type -> carbonpanel.v1.GetServerLogsResponse
-	12, // 44: carbonpanel.v1.ServerService.ClearServerLogs:output_type -> carbonpanel.v1.ClearServerLogsResponse
-	15, // 45: carbonpanel.v1.ServerService.GetNextAvailablePort:output_type -> carbonpanel.v1.GetNextAvailablePortResponse
-	17, // 46: carbonpanel.v1.ServerService.CreateServer:output_type -> carbonpanel.v1.CreateServerResponse
-	43, // 47: carbonpanel.v1.ServerService.ExportServerArchive:output_type -> carbonpanel.v1.ExportServerArchiveResponse
-	47, // 48: carbonpanel.v1.ServerService.PreviewServerArchive:output_type -> carbonpanel.v1.PreviewServerArchiveResponse
-	19, // 49: carbonpanel.v1.ServerService.UpdateServer:output_type -> carbonpanel.v1.UpdateServerResponse
-	21, // 50: carbonpanel.v1.ServerService.DeleteServer:output_type -> carbonpanel.v1.DeleteServerResponse
-	23, // 51: carbonpanel.v1.ServerService.StartServer:output_type -> carbonpanel.v1.StartServerResponse
-	25, // 52: carbonpanel.v1.ServerService.StopServer:output_type -> carbonpanel.v1.StopServerResponse
-	27, // 53: carbonpanel.v1.ServerService.PauseServer:output_type -> carbonpanel.v1.PauseServerResponse
-	29, // 54: carbonpanel.v1.ServerService.DeepSleepServer:output_type -> carbonpanel.v1.DeepSleepServerResponse
-	31, // 55: carbonpanel.v1.ServerService.RestartServer:output_type -> carbonpanel.v1.RestartServerResponse
-	33, // 56: carbonpanel.v1.ServerService.RecreateServer:output_type -> carbonpanel.v1.RecreateServerResponse
-	35, // 57: carbonpanel.v1.ServerService.SendCommand:output_type -> carbonpanel.v1.SendCommandResponse
-	37, // 58: carbonpanel.v1.ServerService.UploadToMCLogs:output_type -> carbonpanel.v1.UploadToMCLogsResponse
-	39, // 59: carbonpanel.v1.ServerService.MigrateServer:output_type -> carbonpanel.v1.MigrateServerResponse
-	41, // 60: carbonpanel.v1.ServerService.ListServerPlayers:output_type -> carbonpanel.v1.ListServerPlayersResponse
-	41, // [41:61] is the sub-list for method output_type
-	21, // [21:41] is the sub-list for method input_type
-	21, // [21:21] is the sub-list for extension type_name
-	21, // [21:21] is the sub-list for extension extendee
-	0,  // [0:21] is the sub-list for field type_name
+	53, // 5: carbonpanel.v1.CreateServerRequest.mod_loader:type_name -> carbonpanel.v1.ModLoader
+	54, // 6: carbonpanel.v1.CreateServerRequest.additional_ports:type_name -> carbonpanel.v1.AdditionalPort
+	55, // 7: carbonpanel.v1.CreateServerRequest.docker_overrides:type_name -> carbonpanel.v1.DockerOverrides
+	51, // 8: carbonpanel.v1.CreateServerResponse.server:type_name -> carbonpanel.v1.Server
+	54, // 9: carbonpanel.v1.UpdateServerRequest.additional_ports:type_name -> carbonpanel.v1.AdditionalPort
+	55, // 10: carbonpanel.v1.UpdateServerRequest.docker_overrides:type_name -> carbonpanel.v1.DockerOverrides
+	51, // 11: carbonpanel.v1.UpdateServerResponse.server:type_name -> carbonpanel.v1.Server
+	20, // 12: carbonpanel.v1.StageServerRuntimeUpdateRequest.patch:type_name -> carbonpanel.v1.ServerRuntimePatch
+	56, // 13: carbonpanel.v1.StageServerRuntimeUpdateRequest.window:type_name -> carbonpanel.v1.ConfigApplyWindow
+	57, // 14: carbonpanel.v1.StageServerRuntimeUpdateResponse.batch:type_name -> carbonpanel.v1.GetUpdateBatchResponse
+	51, // 15: carbonpanel.v1.MigrateServerResponse.server:type_name -> carbonpanel.v1.Server
+	0,  // 16: carbonpanel.v1.ExportServerArchiveRequest.format:type_name -> carbonpanel.v1.ServerArchiveFormat
+	1,  // 17: carbonpanel.v1.ExportServerArchiveRequest.consistency:type_name -> carbonpanel.v1.ServerArchiveConsistency
+	2,  // 18: carbonpanel.v1.ServerArchiveFinding.severity:type_name -> carbonpanel.v1.ServerArchiveFindingSeverity
+	3,  // 19: carbonpanel.v1.ServerArchiveFinding.code:type_name -> carbonpanel.v1.ServerArchiveFindingCode
+	0,  // 20: carbonpanel.v1.PreviewServerArchiveResponse.format:type_name -> carbonpanel.v1.ServerArchiveFormat
+	53, // 21: carbonpanel.v1.PreviewServerArchiveResponse.mod_loader:type_name -> carbonpanel.v1.ModLoader
+	48, // 22: carbonpanel.v1.PreviewServerArchiveResponse.findings:type_name -> carbonpanel.v1.ServerArchiveFinding
+	49, // 23: carbonpanel.v1.PreviewServerArchiveResponse.destinations:type_name -> carbonpanel.v1.ServerArchiveDestination
+	4,  // 24: carbonpanel.v1.ServerService.ListServers:input_type -> carbonpanel.v1.ListServersRequest
+	6,  // 25: carbonpanel.v1.ServerService.GetServer:input_type -> carbonpanel.v1.GetServerRequest
+	8,  // 26: carbonpanel.v1.ServerService.GetServerLogs:input_type -> carbonpanel.v1.GetServerLogsRequest
+	11, // 27: carbonpanel.v1.ServerService.ClearServerLogs:input_type -> carbonpanel.v1.ClearServerLogsRequest
+	13, // 28: carbonpanel.v1.ServerService.GetNextAvailablePort:input_type -> carbonpanel.v1.GetNextAvailablePortRequest
+	16, // 29: carbonpanel.v1.ServerService.CreateServer:input_type -> carbonpanel.v1.CreateServerRequest
+	45, // 30: carbonpanel.v1.ServerService.ExportServerArchive:input_type -> carbonpanel.v1.ExportServerArchiveRequest
+	47, // 31: carbonpanel.v1.ServerService.PreviewServerArchive:input_type -> carbonpanel.v1.PreviewServerArchiveRequest
+	18, // 32: carbonpanel.v1.ServerService.UpdateServer:input_type -> carbonpanel.v1.UpdateServerRequest
+	21, // 33: carbonpanel.v1.ServerService.StageServerRuntimeUpdate:input_type -> carbonpanel.v1.StageServerRuntimeUpdateRequest
+	23, // 34: carbonpanel.v1.ServerService.DeleteServer:input_type -> carbonpanel.v1.DeleteServerRequest
+	25, // 35: carbonpanel.v1.ServerService.StartServer:input_type -> carbonpanel.v1.StartServerRequest
+	27, // 36: carbonpanel.v1.ServerService.StopServer:input_type -> carbonpanel.v1.StopServerRequest
+	29, // 37: carbonpanel.v1.ServerService.PauseServer:input_type -> carbonpanel.v1.PauseServerRequest
+	31, // 38: carbonpanel.v1.ServerService.DeepSleepServer:input_type -> carbonpanel.v1.DeepSleepServerRequest
+	33, // 39: carbonpanel.v1.ServerService.RestartServer:input_type -> carbonpanel.v1.RestartServerRequest
+	35, // 40: carbonpanel.v1.ServerService.RecreateServer:input_type -> carbonpanel.v1.RecreateServerRequest
+	37, // 41: carbonpanel.v1.ServerService.SendCommand:input_type -> carbonpanel.v1.SendCommandRequest
+	39, // 42: carbonpanel.v1.ServerService.UploadToMCLogs:input_type -> carbonpanel.v1.UploadToMCLogsRequest
+	41, // 43: carbonpanel.v1.ServerService.MigrateServer:input_type -> carbonpanel.v1.MigrateServerRequest
+	43, // 44: carbonpanel.v1.ServerService.ListServerPlayers:input_type -> carbonpanel.v1.ListServerPlayersRequest
+	5,  // 45: carbonpanel.v1.ServerService.ListServers:output_type -> carbonpanel.v1.ListServersResponse
+	7,  // 46: carbonpanel.v1.ServerService.GetServer:output_type -> carbonpanel.v1.GetServerResponse
+	10, // 47: carbonpanel.v1.ServerService.GetServerLogs:output_type -> carbonpanel.v1.GetServerLogsResponse
+	12, // 48: carbonpanel.v1.ServerService.ClearServerLogs:output_type -> carbonpanel.v1.ClearServerLogsResponse
+	15, // 49: carbonpanel.v1.ServerService.GetNextAvailablePort:output_type -> carbonpanel.v1.GetNextAvailablePortResponse
+	17, // 50: carbonpanel.v1.ServerService.CreateServer:output_type -> carbonpanel.v1.CreateServerResponse
+	46, // 51: carbonpanel.v1.ServerService.ExportServerArchive:output_type -> carbonpanel.v1.ExportServerArchiveResponse
+	50, // 52: carbonpanel.v1.ServerService.PreviewServerArchive:output_type -> carbonpanel.v1.PreviewServerArchiveResponse
+	19, // 53: carbonpanel.v1.ServerService.UpdateServer:output_type -> carbonpanel.v1.UpdateServerResponse
+	22, // 54: carbonpanel.v1.ServerService.StageServerRuntimeUpdate:output_type -> carbonpanel.v1.StageServerRuntimeUpdateResponse
+	24, // 55: carbonpanel.v1.ServerService.DeleteServer:output_type -> carbonpanel.v1.DeleteServerResponse
+	26, // 56: carbonpanel.v1.ServerService.StartServer:output_type -> carbonpanel.v1.StartServerResponse
+	28, // 57: carbonpanel.v1.ServerService.StopServer:output_type -> carbonpanel.v1.StopServerResponse
+	30, // 58: carbonpanel.v1.ServerService.PauseServer:output_type -> carbonpanel.v1.PauseServerResponse
+	32, // 59: carbonpanel.v1.ServerService.DeepSleepServer:output_type -> carbonpanel.v1.DeepSleepServerResponse
+	34, // 60: carbonpanel.v1.ServerService.RestartServer:output_type -> carbonpanel.v1.RestartServerResponse
+	36, // 61: carbonpanel.v1.ServerService.RecreateServer:output_type -> carbonpanel.v1.RecreateServerResponse
+	38, // 62: carbonpanel.v1.ServerService.SendCommand:output_type -> carbonpanel.v1.SendCommandResponse
+	40, // 63: carbonpanel.v1.ServerService.UploadToMCLogs:output_type -> carbonpanel.v1.UploadToMCLogsResponse
+	42, // 64: carbonpanel.v1.ServerService.MigrateServer:output_type -> carbonpanel.v1.MigrateServerResponse
+	44, // 65: carbonpanel.v1.ServerService.ListServerPlayers:output_type -> carbonpanel.v1.ListServerPlayersResponse
+	45, // [45:66] is the sub-list for method output_type
+	24, // [24:45] is the sub-list for method input_type
+	24, // [24:24] is the sub-list for extension type_name
+	24, // [24:24] is the sub-list for extension extendee
+	0,  // [0:24] is the sub-list for field type_name
 }
 
 func init() { file_carbonpanel_v1_server_proto_init() }
@@ -3387,17 +3656,19 @@ func file_carbonpanel_v1_server_proto_init() {
 		return
 	}
 	file_carbonpanel_v1_common_proto_init()
+	file_carbonpanel_v1_config_proto_init()
 	file_carbonpanel_v1_server_proto_msgTypes[14].OneofWrappers = []any{}
-	file_carbonpanel_v1_server_proto_msgTypes[30].OneofWrappers = []any{}
-	file_carbonpanel_v1_server_proto_msgTypes[34].OneofWrappers = []any{}
-	file_carbonpanel_v1_server_proto_msgTypes[43].OneofWrappers = []any{}
+	file_carbonpanel_v1_server_proto_msgTypes[16].OneofWrappers = []any{}
+	file_carbonpanel_v1_server_proto_msgTypes[33].OneofWrappers = []any{}
+	file_carbonpanel_v1_server_proto_msgTypes[37].OneofWrappers = []any{}
+	file_carbonpanel_v1_server_proto_msgTypes[46].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_carbonpanel_v1_server_proto_rawDesc), len(file_carbonpanel_v1_server_proto_rawDesc)),
 			NumEnums:      4,
-			NumMessages:   44,
+			NumMessages:   47,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

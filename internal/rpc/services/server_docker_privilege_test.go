@@ -68,6 +68,14 @@ func newDockerPrivilegeTestService(t *testing.T) (*ServerService, *rbac.Enforcer
 			_, _ = w.Write([]byte("[]"))
 			return
 		}
+		// A tracked container in this fixture is stopped unless a test says
+		// otherwise. Runtime admission must be able to confirm that state
+		// without turning the unrelated image assertions into refusals.
+		if strings.Contains(r.URL.Path, "/containers/") && strings.HasSuffix(r.URL.Path, "/json") {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"Id":"stopped","State":{"Status":"exited","Running":false,"Paused":false}}`))
+			return
+		}
 		http.NotFound(w, r)
 	}))
 	t.Cleanup(dockerAPI.Close)

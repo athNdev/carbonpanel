@@ -31,20 +31,21 @@ func (s *ConfigService) GetUpdateBatch(ctx context.Context, req *connect.Request
 	if batch == nil {
 		return connect.NewResponse(&v1.GetUpdateBatchResponse{}), nil
 	}
-	resp, err := s.batchResponse(ctx, batch)
+	resp, err := batchResponse(ctx, s.store, batch)
 	if err != nil {
 		return nil, err
 	}
 	return connect.NewResponse(resp), nil
 }
 
-// batchResponse is the single projection shared by reads and schedule edits.
-func (s *ConfigService) batchResponse(ctx context.Context, batch *storage.ServerUpdateBatch) (*v1.GetUpdateBatchResponse, error) {
-	items, err := s.batchItems(ctx, batch.ID)
+// batchResponse is the single projection shared by reads, schedule edits and
+// the typed runtime stage response.
+func batchResponse(ctx context.Context, store *storage.Store, batch *storage.ServerUpdateBatch) (*v1.GetUpdateBatchResponse, error) {
+	items, err := batchItems(ctx, store, batch.ID)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
-	legacyCron, err := s.store.HasBatchCronConfig(ctx, batch.ID)
+	legacyCron, err := store.HasBatchCronConfig(ctx, batch.ID)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
@@ -125,22 +126,34 @@ func (s *ConfigService) runDiscard(ctx context.Context, server *storage.Server, 
 	return connect.NewError(connect.CodeInternal, err)
 }
 
-func (s *ConfigService) batchItems(ctx context.Context, batchID string) ([]*v1.StagedUpdateItem, error) {
-	configs, err := s.store.ListBatchConfig(ctx, batchID)
+func batchItems(ctx context.Context, store *storage.Store, batchID string) ([]*v1.StagedUpdateItem, error) {
+	configs, err := store.ListBatchConfig(ctx, batchID)
 	if err != nil {
 		return nil, err
 	}
-	content, err := s.store.ListBatchContent(ctx, batchID)
+	content, err := store.ListBatchContent(ctx, batchID)
 	if err != nil {
 		return nil, err
 	}
-	items := make([]*v1.StagedUpdateItem, 0, len(configs)+len(content))
+	runtimes, err := store.ListBatchRuntime(ctx, batchID)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]*v1.StagedUpdateItem, 0, len(configs)+len(content)+len(runtimes))
 	for _, cfg := range configs {
 		items = append(items, &v1.StagedUpdateItem{
 			Id:      cfg.ID,
 			Kind:    "config",
 			Action:  "update",
 			Summary: configDiffSummary(cfg.Payload),
+		})
+	}
+	for _, runtimeRow := range runtimes {
+		items = append(items, &v1.StagedUpdateItem{
+			Id:      runtimeRow.ID,
+			Kind:    "runtime",
+			Action:  "update",
+			Summary: storage.RuntimePatchSummary(runtimeRow.Payload),
 		})
 	}
 	for _, row := range content {
