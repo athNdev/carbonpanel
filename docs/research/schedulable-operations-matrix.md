@@ -235,7 +235,7 @@ event. The main UI uses `ConfigService` and the batch paths instead.
 
 | Writable control | Typed path and effect | Class | Permission (default) | Restart / live / rollback |
 | --- | --- | --- | --- | --- |
-| Update server routing | `UpdateServerRouting` changes hostname/listener; a proxy-mode or listener change recreates the container | I | `proxy/update` (admin/subuser) | Immediate route/DB change, optional recreate; no schedule surface |
+| Update server routing | `UpdateServerRouting` changes hostname/listener; a proxy-mode or listener change recreates the container | I | `proxy/update` (admin/subuser) | Immediate route/DB change; a browser save that recreates requires a node-confirmed stop, a hostname-only rename stays live, and no schedule surface exists |
 | Read routing / proxy status | `GetServerRouting`, `GetProxyStatus`, `GetProxyRoutes` | R | `proxy/read` (user) | None |
 
 ## Already-scheduled surfaces in detail

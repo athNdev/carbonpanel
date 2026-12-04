@@ -477,6 +477,17 @@ func (s *ProxyService) GetServerRouting(ctx context.Context, req *connect.Reques
 func (s *ProxyService) UpdateServerRouting(ctx context.Context, req *connect.Request[v1.UpdateServerRoutingRequest]) (*connect.Response[v1.UpdateServerRoutingResponse], error) {
 	msg := req.Msg
 
+	// A browser save opts into the lifecycle gate. It must not race a start or
+	// stop, and it must observe the owning node before a recreation. Legacy
+	// callers that omit the guard keep the historical direct-update behavior.
+	if msg.GetRequireStopped() {
+		transition, err := beginServerLifecycleTransition(msg.ServerId)
+		if err != nil {
+			return nil, err
+		}
+		defer transition.Release()
+	}
+
 	server, err := s.store.GetServer(ctx, msg.ServerId)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("server not found"))
@@ -549,6 +560,16 @@ func (s *ProxyService) UpdateServerRouting(ctx context.Context, req *connect.Req
 
 	// Container recreation needed if proxy mode changes OR listener changes while proxy is enabled
 	needsRecreation := proxyModeChanged || (listenerChanged && hostname != "" && oldProxyHostname != "")
+
+	// The browser save sets the guard on every request, but the effective
+	// update decides whether a stop is required. A stale client that saw a
+	// hostname-only rename cannot turn a now-mode-changing update into a live
+	// recreation without the owning node confirming the stop.
+	if msg.GetRequireStopped() && needsRecreation {
+		if err := s.confirmStoppedForRoutingRecreation(ctx, server); err != nil {
+			return nil, err
+		}
+	}
 
 	// Acquire the node gate before any mutation when recreation will start a
 	// replacement container. An admission refusal must leave the old route and
@@ -669,6 +690,48 @@ func (s *ProxyService) UpdateServerRouting(ctx context.Context, req *connect.Req
 		Hostname:        hostname,
 		ProxyListenerId: listenerID,
 	}), nil
+}
+
+// confirmStoppedForRoutingRecreation mirrors the immediate Configuration
+// admission policy for a routing update that will replace the container. The
+// stored status is only a claim: a stale stopped row whose owning node still
+// runs the container is refused, and an unreachable node cannot prove a stop.
+func (s *ProxyService) confirmStoppedForRoutingRecreation(ctx context.Context, server *storage.Server) error {
+	if server == nil {
+		return connect.NewError(connect.CodeFailedPrecondition, errors.New("server is required"))
+	}
+	if server.Status != storage.StatusStopped {
+		return connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf(
+			"server %s is %q; routing changes that recreate the container require a confirmed stop",
+			server.ID, server.Status))
+	}
+	// A confirmed-stopped server with no container has nothing to replace.
+	if server.ContainerID == "" {
+		return nil
+	}
+	if s.pool == nil {
+		return connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf(
+			"cannot confirm server %s is stopped: docker client pool is not configured", server.ID))
+	}
+	dockerCli, err := s.pool.GetClientStrict(server.NodeID)
+	if err != nil || dockerCli == nil {
+		if err == nil {
+			err = errors.New("no Docker client available")
+		}
+		return connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf(
+			"cannot confirm server %s is stopped on node %s: %w", server.ID, server.NodeID, err))
+	}
+	status, err := dockerCli.GetContainerStatus(ctx, server.ContainerID)
+	if err != nil {
+		return connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf(
+			"cannot confirm server %s is stopped: %w", server.ID, err))
+	}
+	if status != storage.StatusStopped {
+		return connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf(
+			"server %s is not confirmed stopped (container state %q); routing changes that recreate the container require a confirmed stop",
+			server.ID, status))
+	}
+	return nil
 }
 
 // routingClaimError maps the store's claim outcomes to RPC codes. A missing

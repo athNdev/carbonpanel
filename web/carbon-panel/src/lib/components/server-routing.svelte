@@ -51,6 +51,28 @@ one at https://mozilla.org/MPL/2.0/.
 	let routesRead = 0;
 	let saveAttempt = 0;
 
+	// A mode change (enable or disable) recreates the container. A hostname
+	// rename does not, provided the existing listener stays assigned; without a
+	// stored listener the backend resolves a default, which is also a listener
+	// change. The browser always asks the backend to enforce the stop guard, so
+	// this derived value only decides what the section may offer.
+	let confirmedStopped = $derived(server.status === ServerStatus.STOPPED);
+	let recreatesContainer = $derived(
+		hasChanges &&
+			(originalHostname === '' ||
+				hostname === '' ||
+				(hostname !== '' && !routingInfo?.proxyListenerId))
+	);
+	let modeSaveBlockedReason = $derived(
+		recreatesContainer && !confirmedStopped
+			? 'Changing the proxy mode recreates this server’s container. Stop the server before saving.'
+			: ''
+	);
+	let hostnameInvalid = $derived(validateHostnameValue(hostname) !== '');
+	let saveReady = $derived(
+		hasChanges && !hostnameInvalid && hostnameError === '' && modeSaveBlockedReason === ''
+	);
+
 	onMount(() => {
 		if (server && !initialized) {
 			initialized = true;
@@ -120,32 +142,27 @@ one at https://mozilla.org/MPL/2.0/.
 		}
 	}
 
-	function validateHostname(value: string) {
-		if (!value) {
-			hostnameError = '';
-			return true;
-		}
+	function validateHostnameValue(value: string): string {
+		if (!value) return '';
 
 		// Basic hostname validation
 		const hostnameRegex =
 			/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$/i;
-		if (!hostnameRegex.test(value)) {
-			hostnameError = 'Invalid hostname format';
-			return false;
-		}
+		if (!hostnameRegex.test(value)) return 'Invalid hostname format';
 
 		// Check for conflicts
 		const conflict = allRoutes.find(
 			(route) =>
 				route.hostname.toLowerCase() === value.toLowerCase() && route.serverId !== server.id
 		);
-		if (conflict) {
-			hostnameError = 'Hostname already in use by another server';
-			return false;
-		}
+		if (conflict) return 'Hostname already in use by another server';
 
-		hostnameError = '';
-		return true;
+		return '';
+	}
+
+	function validateHostname(value: string) {
+		hostnameError = validateHostnameValue(value);
+		return hostnameError === '';
 	}
 
 	/**
@@ -163,6 +180,11 @@ one at https://mozilla.org/MPL/2.0/.
 			if (rethrow) throw new Error(hostnameError || 'Invalid hostname');
 			return;
 		}
+		if (modeSaveBlockedReason) {
+			toast.error(modeSaveBlockedReason);
+			if (rethrow) throw new Error(modeSaveBlockedReason);
+			return;
+		}
 
 		const sent = hostname;
 		const savedServerId = server.id;
@@ -171,7 +193,12 @@ one at https://mozilla.org/MPL/2.0/.
 		try {
 			await rpcClient.proxy.updateServerRouting({
 				serverId: savedServerId,
-				proxyHostname: sent
+				proxyHostname: sent,
+				// The backend recomputes the effective update and, when it would
+				// recreate the container, requires its owning node to confirm a
+				// stop. Sending this on every browser save closes the stale-client
+				// window where a rename becomes a mode change server-side.
+				requireStopped: true
 			});
 			// The operator may have moved to another server while the request
 			// ran: this hostname baseline belongs to the server that sent it.
@@ -188,8 +215,12 @@ one at https://mozilla.org/MPL/2.0/.
 			// A stale failure belongs to the previous server: it must not write
 			// this server's field error or toast against it.
 			if (server.id !== savedServerId) return;
-			if (error instanceof Error && error.message.includes('Conflict')) {
+			const message = error instanceof Error ? error.message : '';
+			if (message.includes('Conflict') || message.includes('already in use')) {
 				hostnameError = 'Hostname already in use by another server';
+			} else if (message.includes('confirmed stop') || message.includes('recreate the container')) {
+				// The cached status said stopped but the owning node did not.
+				toast.error(message);
 			} else {
 				toast.error('Failed to save routing configuration');
 			}
@@ -237,7 +268,10 @@ one at https://mozilla.org/MPL/2.0/.
 				hostname = originalHostname;
 				hostnameError = '';
 			},
-			saving: () => saving
+			saving: () => saving,
+			// Invalid names and active mode switches keep their draft; a valid
+			// rename with the existing listener stays immediately eligible.
+			saveReady: () => saveReady
 		});
 		return () => dirtySections.unregister('routing');
 	});
@@ -265,7 +299,7 @@ one at https://mozilla.org/MPL/2.0/.
 				kind="primary"
 				size="sm"
 				onclick={() => saveRouting(false)}
-				disabled={!hasChanges || saving || !!hostnameError}
+				disabled={!saveReady || saving}
 			>
 				{#if saving}
 					<Loader2 class="h-4 w-4 animate-spin" />
@@ -388,6 +422,13 @@ one at https://mozilla.org/MPL/2.0/.
 							{/if}
 						</div>
 
+						{#if modeSaveBlockedReason}
+							<Alert variant="destructive">
+								<AlertCircle class="h-4 w-4" />
+								<AlertDescription>{modeSaveBlockedReason}</AlertDescription>
+							</Alert>
+						{/if}
+
 						{#if routingInfo.baseUrl}
 							<Alert>
 								<AlertDescription>
@@ -417,7 +458,7 @@ one at https://mozilla.org/MPL/2.0/.
 								kind="primary"
 								size="md"
 								onclick={() => saveRouting(false)}
-								disabled={!hasChanges || saving || !!hostnameError}
+								disabled={!saveReady || saving}
 							>
 								{#if saving}
 									<Loader2 class="h-4 w-4 animate-spin" />

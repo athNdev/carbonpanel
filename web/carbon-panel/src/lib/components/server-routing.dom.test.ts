@@ -83,16 +83,23 @@ const otherServer = create(ServerSchema, {
 	status: ServerStatus.STOPPED
 });
 
-function routingInfo(hostname: string) {
+const runningServer = create(ServerSchema, {
+	id: 'srv-1',
+	name: 'alpha',
+	status: ServerStatus.RUNNING
+});
+
+function routingInfo(hostname: string, listenerId = 'primary') {
 	return {
 		proxyEnabled: true,
 		proxyHostname: hostname,
+		proxyListenerId: listenerId,
 		suggestedHostname: hostname,
 		listenPort: 25565
 	};
 }
 
-type UpdateRequest = { serverId: string; proxyHostname: string };
+type UpdateRequest = { serverId: string; proxyHostname: string; requireStopped?: boolean };
 
 function installProxy(options: {
 	hostname?: string;
@@ -113,13 +120,13 @@ function installProxy(options: {
 	return { requests };
 }
 
-function mountUi() {
+function mountUi(serverProp = server) {
 	const target = document.createElement('div');
 	document.body.appendChild(target);
 	const ui = createClassComponent({
 		component: ServerRouting as never,
 		target,
-		props: { server, active: true }
+		props: { server: serverProp, active: true }
 	});
 	return {
 		target,
@@ -296,6 +303,10 @@ test('an invalid hostname errors on the field, blocks both save paths and sends 
 		assert.equal(error?.getAttribute('role'), 'alert');
 		assert.equal(error?.textContent?.trim(), 'Invalid hostname format');
 
+		const routing = get(dirtySectionEntries).find((entry) => entry.id === 'routing');
+		assert.ok(routing);
+		assert.equal(routing.saveReady?.(), false, 'an invalid hostname is not immediately savable');
+
 		const saves = saveButtons(view.target);
 		for (const button of saves) {
 			assert.equal(button.disabled, true, 'invalid input disables every save path');
@@ -327,7 +338,9 @@ test('the card save shares the section path, sends the hostname and re-baselines
 		// The card action is the second save in DOM order.
 		saves[1].click();
 		await flush(10);
-		assert.deepEqual(proxy.requests, [{ serverId: 'srv-1', proxyHostname: 'renamed.example.com' }]);
+		assert.deepEqual(proxy.requests, [
+			{ serverId: 'srv-1', proxyHostname: 'renamed.example.com', requireStopped: true }
+		]);
 		for (const button of saveButtons(view.target)) {
 			assert.equal(button.disabled, true, 'an in-flight save disables both paths');
 		}
@@ -365,8 +378,135 @@ test('the floating-bar save path rejects invalid edits and saves valid ones', as
 		typeInto(input, 'gamma.example.com');
 		await flush(10);
 		await routing.save();
-		assert.deepEqual(proxy.requests, [{ serverId: 'srv-1', proxyHostname: 'gamma.example.com' }]);
+		assert.deepEqual(proxy.requests, [
+			{ serverId: 'srv-1', proxyHostname: 'gamma.example.com', requireStopped: true }
+		]);
 		assert.equal(routing.isDirty(), false);
+	} finally {
+		view.destroy();
+	}
+});
+
+test('a valid hostname-only rename stays immediately savable while the server runs', async () => {
+	const proxy = installProxy({ hostname: 'alpha.example.com' });
+	const view = mountUi(runningServer);
+
+	try {
+		await flush();
+		const routing = get(dirtySectionEntries).find((entry) => entry.id === 'routing');
+		assert.ok(routing);
+		assert.equal(routing.saveReady?.(), false, 'a clean section has nothing to save');
+
+		typeInto(hostnameInput(view.target), 'renamed.example.com');
+		await flush(10);
+		assert.equal(routing.isDirty(), true);
+		assert.equal(routing.saveReady?.(), true, 'a rename with the existing listener may save live');
+
+		await routing.save();
+		assert.deepEqual(proxy.requests, [
+			{ serverId: 'srv-1', proxyHostname: 'renamed.example.com', requireStopped: true }
+		]);
+		assert.equal(routing.isDirty(), false);
+	} finally {
+		view.destroy();
+	}
+});
+
+test('a known hostname conflict is not immediately savable and sends no RPC', async () => {
+	const proxy = installProxy({
+		hostname: 'alpha.example.com',
+		routes: [{ hostname: 'taken.example.com', serverId: 'srv-2', active: true }]
+	});
+	const view = mountUi(runningServer);
+
+	try {
+		await flush();
+		const routing = get(dirtySectionEntries).find((entry) => entry.id === 'routing');
+		assert.ok(routing);
+
+		typeInto(hostnameInput(view.target), 'taken.example.com');
+		await flush(10);
+		assert.equal(routing.isDirty(), true);
+		assert.equal(routing.saveReady?.(), false, 'a known conflict is not immediately savable');
+		assert.match(view.target.textContent ?? '', /Hostname already in use by another server/);
+		for (const button of saveButtons(view.target)) {
+			assert.equal(button.disabled, true);
+		}
+
+		await assert.rejects(routing.save(), /Hostname already in use/);
+		assert.equal(proxy.requests.length, 0);
+	} finally {
+		view.destroy();
+	}
+});
+
+test('a proxy-mode switch stays a draft with a reason while the server runs', async () => {
+	const proxy = installProxy({ hostname: 'alpha.example.com' });
+	const view = mountUi(runningServer);
+
+	try {
+		await flush();
+		const routing = get(dirtySectionEntries).find((entry) => entry.id === 'routing');
+		assert.ok(routing);
+
+		typeInto(hostnameInput(view.target), '');
+		await flush(10);
+		assert.equal(routing.isDirty(), true, 'the mode switch remains an unsaved draft');
+		assert.equal(routing.saveReady?.(), false, 'an active server cannot recreate its container');
+		assert.match(view.target.textContent ?? '', /Stop the server before saving/);
+		assert.equal(routing.schedule, undefined, 'routing offers no fictitious scheduling control');
+		assert.equal(routing.scheduleReady, undefined);
+		for (const button of saveButtons(view.target)) {
+			assert.equal(button.disabled, true, 'every save path is disabled while active');
+		}
+
+		await assert.rejects(routing.save(), /Stop the server before saving/);
+		assert.equal(proxy.requests.length, 0, 'the refused draft never reaches the RPC');
+	} finally {
+		view.destroy();
+	}
+});
+
+test('a proxy-mode switch saves when the server is confirmed stopped', async () => {
+	const proxy = installProxy({ hostname: 'alpha.example.com' });
+	const view = mountUi();
+
+	try {
+		await flush();
+		const routing = get(dirtySectionEntries).find((entry) => entry.id === 'routing');
+		assert.ok(routing);
+
+		typeInto(hostnameInput(view.target), '');
+		await flush(10);
+		assert.equal(routing.saveReady?.(), true);
+
+		await routing.save();
+		assert.deepEqual(proxy.requests, [
+			{ serverId: 'srv-1', proxyHostname: '', requireStopped: true }
+		]);
+		assert.equal(routing.isDirty(), false);
+	} finally {
+		view.destroy();
+	}
+});
+
+test('an unchanged hostname is clean and sends no RPC', async () => {
+	const proxy = installProxy({ hostname: 'alpha.example.com' });
+	const view = mountUi(runningServer);
+
+	try {
+		await flush();
+		const routing = get(dirtySectionEntries).find((entry) => entry.id === 'routing');
+		assert.ok(routing);
+
+		typeInto(hostnameInput(view.target), 'alpha.example.com');
+		await flush(10);
+		assert.equal(routing.isDirty(), false);
+		assert.equal(routing.saveReady?.(), false);
+		for (const button of saveButtons(view.target)) {
+			assert.equal(button.disabled, true);
+		}
+		assert.equal(proxy.requests.length, 0);
 	} finally {
 		view.destroy();
 	}
