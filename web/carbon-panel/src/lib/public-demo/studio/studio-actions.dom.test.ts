@@ -44,6 +44,16 @@ mock.module('svelte-sonner', () => ({
 	}
 }));
 
+// Keep the real chunked upload for the demo refusal tests, but let one test
+// make the transfer succeed so it can reach the post-upload import RPC.
+const actualChunkedUpload = await import('$lib/utils/chunked-upload');
+let uploadFileImpl: typeof actualChunkedUpload.uploadFile = actualChunkedUpload.uploadFile;
+mock.module('$lib/utils/chunked-upload', () => ({
+	...actualChunkedUpload,
+	uploadFile: (...args: Parameters<typeof actualChunkedUpload.uploadFile>) =>
+		uploadFileImpl(...args)
+}));
+
 const flush = async (ms = 40) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function waitFor(check: () => boolean, message: string, timeoutMs = 10_000) {
@@ -759,3 +769,59 @@ test('a demo modpack ZIP import shows one honest refusal toast', { timeout: 20_0
 	assert.doesNotMatch(errorToasts.join(' '), /HTTP\s*\d{3}|\[[a-z0-9_]+\]|unimplemented/i);
 	assert.ok(!successToasts.some((message) => message.includes('imported')));
 });
+
+test(
+	'a non-silent import RPC failure after a successful upload shows one toast',
+	{ timeout: 20_000 },
+	async () => {
+		const { authInterceptor } = await import('$lib/api/rpc-client');
+		const { ConnectError, Code } = await import('@connectrpc/connect');
+		const IMPORT_FAILURE = 'Importing this archive failed in the public demo.';
+		const modpackRegistration = runtime
+			.getServiceRegistrations()
+			.find((entry) => entry.service.typeName === 'carbonpanel.v1.ModpackService');
+		assert.ok(modpackRegistration, 'the demo registers ModpackService');
+
+		// Mirror the production transport: the same auth interceptor toasts the
+		// failure and tags it before the page catch runs.
+		const interceptedTransport = createRouterTransport(
+			(router) => {
+				router.service(ModpackService, {
+					...modpackRegistration.implementation,
+					importUploadedModpack() {
+						throw new ConnectError(IMPORT_FAILURE, Code.FailedPrecondition);
+					}
+				} as unknown as Parameters<typeof router.service>[1]);
+			},
+			{ transport: { interceptors: [authInterceptor] } }
+		);
+
+		const originalModpack = rpcClient.modpack;
+		const originalUploadFile = uploadFileImpl;
+		(rpcClient as unknown as Record<string, unknown>).modpack = createClient(
+			ModpackService,
+			interceptedTransport
+		);
+		uploadFileImpl = async () => ({ sessionId: 'demo-upload-session', tempPath: '' });
+		try {
+			const { default: ModpacksList } = await import('../../../routes/modpacks/+page.svelte');
+			await mountComponent(ModpacksList);
+			await waitFor(
+				() => (document.body.textContent ?? '').includes('Atlas Expedition'),
+				'the demo modpack renders'
+			);
+
+			selectFiles([new File(['zip'], 'demo-import.zip', { type: 'application/zip' })]);
+			await waitFor(() => errorToasts.length > 0, 'the import failure toast renders');
+			await flush(40);
+
+			assert.equal(errorToasts.length, 1, 'the interceptor toast is not duplicated');
+			assert.equal(errorToasts[0], IMPORT_FAILURE);
+			assert.doesNotMatch(errorToasts.join(' '), /HTTP\s*\d{3}|\[[a-z0-9_]+\]|unimplemented/i);
+			assert.ok(!successToasts.some((message) => message.includes('imported')));
+		} finally {
+			uploadFileImpl = originalUploadFile;
+			(rpcClient as unknown as Record<string, unknown>).modpack = originalModpack;
+		}
+	}
+);
