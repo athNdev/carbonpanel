@@ -2340,7 +2340,14 @@ func (s *ServerService) StageServerRuntimeUpdate(ctx context.Context, req *conne
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
 	if batch == nil {
-		return nil, connect.NewError(connect.CodeInternal, errors.New("staged runtime change has no open batch"))
+		// Staging the value back to its live base removes the last item and
+		// closes the now-empty batch, matching item discard. Nothing remains
+		// staged, so report that instead of treating the missing batch as an
+		// internal error.
+		return connect.NewResponse(&v1.StageServerRuntimeUpdateResponse{
+			Staged: false,
+			Batch:  &v1.GetUpdateBatchResponse{},
+		}), nil
 	}
 	response, err := batchResponse(ctx, s.store, batch)
 	if err != nil {
@@ -2858,6 +2865,11 @@ func awaitTerminatingContainer(ctx context.Context, dockerCli *docker.Client, co
 func (s *ServerService) StartServer(ctx context.Context, req *connect.Request[v1.StartServerRequest]) (out *connect.Response[v1.StartServerResponse], retErr error) {
 	defer func() {
 		if retErr == nil && out != nil {
+			if _, err := s.store.ConsumeAppliedRuntimeEngineChanges(ctx, req.Msg.GetId()); err != nil {
+				out = nil
+				retErr = connect.NewError(connect.CodeInternal, fmt.Errorf("server lifecycle completed but the applied runtime marker could not be consumed: %w", err))
+				return
+			}
 			if err := staging.FinishNextRestartBatch(ctx, s.store, req.Msg.GetId(), s.storageResolver); err != nil {
 				out = nil
 				retErr = connect.NewError(connect.CodeInternal, fmt.Errorf("server lifecycle completed but the staged batch could not be closed: %w", err))
@@ -3438,6 +3450,11 @@ func (s *ServerService) DeepSleepServer(ctx context.Context, req *connect.Reques
 func (s *ServerService) RestartServer(ctx context.Context, req *connect.Request[v1.RestartServerRequest]) (out *connect.Response[v1.RestartServerResponse], retErr error) {
 	defer func() {
 		if retErr == nil && out != nil {
+			if _, err := s.store.ConsumeAppliedRuntimeEngineChanges(ctx, req.Msg.GetId()); err != nil {
+				out = nil
+				retErr = connect.NewError(connect.CodeInternal, fmt.Errorf("server lifecycle completed but the applied runtime marker could not be consumed: %w", err))
+				return
+			}
 			if err := staging.FinishNextRestartBatch(ctx, s.store, req.Msg.GetId(), s.storageResolver); err != nil {
 				out = nil
 				retErr = connect.NewError(connect.CodeInternal, fmt.Errorf("server lifecycle completed but the staged batch could not be closed: %w", err))
@@ -3830,6 +3847,18 @@ func (s *ServerService) RecreateServer(ctx context.Context, req *connect.Request
 	if err := s.store.ClearEphemeralConfigFields(ctx, server.ID); err != nil {
 		s.log.Error("Failed to clear ephemeral config fields: %v", err)
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("server recreated but temporary config could not be cleared: %w", err))
+	}
+
+	// The manual replacement now runs the applied engine spec. Consume the
+	// crash-window marker so the next Start/Restart does not recreate again,
+	// but keep any unrelated staged item open.
+	if _, err := s.store.ConsumeAppliedRuntimeEngineChanges(ctx, server.ID); err != nil {
+		s.log.Error("Failed to consume applied runtime marker after recreate: %v", err)
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("server recreated but the applied runtime marker could not be consumed: %w", err))
+	}
+	if err := staging.FinishNextRestartBatch(ctx, s.store, server.ID, s.storageResolver); err != nil {
+		s.log.Error("Failed to close staged batch after recreate: %v", err)
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("server recreated but the staged batch could not be closed: %w", err))
 	}
 
 	s.log.Info("Server %s recreated successfully with new container %s", server.Name, result.NewContainerID)

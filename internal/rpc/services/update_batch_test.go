@@ -446,6 +446,45 @@ func TestRuntimeBatchItemsRequireServerUpdatePermission(t *testing.T) {
 	require.Equal(t, "runtime", res.Msg.GetItems()[0].GetKind())
 }
 
+func TestUpdateBatchWindowRequiresRuntimePermissionForRuntimeItems(t *testing.T) {
+	ctx := context.Background()
+	svc, store := setupConfigTestService(t)
+	server := &storage.Server{ID: "batch-runtime-window-auth", Name: "Runtime Window Auth", Status: storage.StatusStopped}
+	require.NoError(t, store.CreateServer(ctx, server))
+	require.NoError(t, store.SaveServerConfig(ctx, store.CreateDefaultServerConfig(server.ID)))
+
+	_, err := store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, map[string]any{
+		storage.RuntimeFieldName: "Scheduled",
+	}, storage.UpdateWindowNextRestart, nil, 0, "", 0)
+	require.NoError(t, err)
+	batch, err := store.OpenUpdateBatch(ctx, server.ID)
+	require.NoError(t, err)
+	require.NotNil(t, batch)
+
+	userCtx := auth.WithUser(context.Background(), &auth.AuthenticatedUser{
+		ID: "u-config-only", Username: "config", Roles: []string{"user"},
+	})
+	svc.SetEnforcer(runtimeBatchAuthorizer{allow: false})
+
+	req := &v1.UpdateServerConfigRequest{
+		ServerId:              server.ID,
+		UpdateBatchWindow:     true,
+		Window:                v1.ConfigApplyWindow_CONFIG_APPLY_WINDOW_NEXT_RESTART,
+		ExpectedBatchId:       batch.ID,
+		ExpectedBatchRevision: batch.Revision,
+	}
+	_, err = svc.UpdateServerConfig(userCtx, connect.NewRequest(req))
+	require.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err), "a config-only grant must not reschedule a runtime batch")
+	open, err := store.OpenUpdateBatch(ctx, server.ID)
+	require.NoError(t, err)
+	require.NotNil(t, open)
+	require.Equal(t, batch.Revision, open.Revision, "the refused reschedule changes nothing")
+
+	svc.SetEnforcer(runtimeBatchAuthorizer{allow: true})
+	_, err = svc.UpdateServerConfig(userCtx, connect.NewRequest(req))
+	require.NoError(t, err, "the runtime-domain grant allows the reschedule")
+}
+
 func TestConfigOnlyBatchDoesNotNeedRuntimePermission(t *testing.T) {
 	ctx := context.Background()
 	svc, store := setupConfigTestService(t)
@@ -460,4 +499,14 @@ func TestConfigOnlyBatchDoesNotNeedRuntimePermission(t *testing.T) {
 	require.NoError(t, err, "a config-only batch keeps the shared batch endpoint's existing permission")
 	require.Len(t, res.Msg.GetItems(), 1)
 	require.Equal(t, "config", res.Msg.GetItems()[0].GetKind())
+
+	_, err = svc.DiscardUpdateBatch(context.Background(), connect.NewRequest(&v1.DiscardUpdateBatchRequest{
+		ServerId:              server.ID,
+		ExpectedBatchId:       res.Msg.GetBatchId(),
+		ExpectedBatchRevision: res.Msg.GetRevision(),
+	}))
+	require.NoError(t, err, "a config-only caller can still discard a config-only batch")
+	open, err := store.OpenUpdateBatch(context.Background(), server.ID)
+	require.NoError(t, err)
+	require.Nil(t, open)
 }

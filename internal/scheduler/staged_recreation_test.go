@@ -170,6 +170,12 @@ func TestRecreateForPendingStagedConfigRecreatesAppliedRuntimeEngine(t *testing.
 	open, err := store.OpenUpdateBatch(ctx, server.ID)
 	require.NoError(t, err)
 	require.Nil(t, open, "the batch closes only after the recreate is resolved")
+	pending, err := store.HasAppliedRuntimeEngineChange(ctx, server.ID)
+	require.NoError(t, err)
+	require.False(t, pending, "the successful recreate consumes the marker")
+	consumed, err := store.GetStagedRuntimeChange(ctx, row.ID)
+	require.NoError(t, err)
+	require.Equal(t, db.StagedStatusConsumed, consumed.Status)
 }
 
 func TestRecreateForPendingStagedConfigIgnoresAppliedRuntimeNameOnly(t *testing.T) {

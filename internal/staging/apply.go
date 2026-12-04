@@ -455,7 +455,8 @@ func (u *NextRestartUndo) Finish() {
 }
 
 // FinishNextRestartBatch closes a next-restart batch once nothing in it is
-// still staged. Time and idle batches are left open.
+// still staged and no applied engine row still owes a replacement. Time and
+// idle batches are left open.
 func FinishNextRestartBatch(ctx context.Context, store *storage.Store, serverID string, resolvers ...*nodestorage.Resolver) error {
 	resolver := firstResolver(resolvers)
 	batch, err := store.OpenUpdateBatch(ctx, serverID)
@@ -475,6 +476,16 @@ func FinishNextRestartBatch(ctx context.Context, store *storage.Store, serverID 
 		return err
 	}
 	if len(content) > 0 || len(configs) > 0 || len(runtimes) > 0 {
+		return nil
+	}
+	// An applied engine row is the crash-window marker and must survive until a
+	// successful replacement consumes it. Closing the batch here would erase
+	// the marker without reconciling the container spec.
+	pendingRuntime, err := store.HasAppliedRuntimeEngineChange(ctx, serverID)
+	if err != nil {
+		return err
+	}
+	if pendingRuntime {
 		return nil
 	}
 	if err := store.CloseUpdateBatch(ctx, batch.ID, storage.UpdateBatchApplied); err != nil {

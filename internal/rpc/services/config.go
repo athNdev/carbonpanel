@@ -350,6 +350,19 @@ func (s *ConfigService) updateBatchWindow(ctx context.Context, config *storage.S
 	if len(msg.GetUpdates()) != 0 {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("a schedule edit cannot carry config updates"))
 	}
+	// Rescheduling follows the same per-item-domain permission as reading or
+	// discarding the batch: a staged or applied runtime item needs servers/update
+	// in addition to the shared server_config grant. Config-only batches keep
+	// their existing permission.
+	hasRuntime, err := s.openBatchHasRuntimeItems(ctx, msg.ServerId)
+	if err != nil {
+		return nil, err
+	}
+	if hasRuntime {
+		if err := s.authorizeRuntimeItems(ctx, msg.ServerId); err != nil {
+			return nil, err
+		}
+	}
 	window, applyAt, idleMinutes, err := configStageWindow(msg)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
