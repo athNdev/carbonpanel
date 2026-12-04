@@ -244,8 +244,13 @@ test('the migrated controls keep labels, accessible names and read-only states',
 
 		assert.match(
 			ui.target.querySelector('[role="alert"]')?.textContent ?? '',
-			/Server must be stopped to modify these settings/,
-			'a running server shows the warning notice'
+			/not confirmed stopped/,
+			'a running server shows the split immediate/scheduled notice'
+		);
+		assert.match(
+			ui.target.querySelector('[role="alert"]')?.textContent ?? '',
+			/Name and description save immediately/,
+			'the notice no longer claims every setting needs a stop'
 		);
 
 		assert.equal(labelFor(ui.target, 'name'), 'Server Name');
@@ -266,10 +271,12 @@ test('the migrated controls keep labels, accessible names and read-only states',
 			'Port cannot be changed for proxy-enabled servers'
 		);
 
-		assert.equal(control<HTMLSelectElement>(ui.target, 'mc_version').disabled, true);
-		assert.equal(control<HTMLSelectElement>(ui.target, 'mod_loader').disabled, true);
-		assert.equal(control<HTMLSelectElement>(ui.target, 'loader_version').disabled, true);
-		assert.equal(control<HTMLSelectElement>(ui.target, 'docker_image').disabled, true);
+		// The four stop-only runtime inputs stay editable while active so their
+		// draft can be scheduled instead of being applied now.
+		assert.equal(control<HTMLSelectElement>(ui.target, 'mc_version').disabled, false);
+		assert.equal(control<HTMLSelectElement>(ui.target, 'mod_loader').disabled, false);
+		assert.equal(control<HTMLSelectElement>(ui.target, 'loader_version').disabled, false);
+		assert.equal(control<HTMLSelectElement>(ui.target, 'docker_image').disabled, false);
 
 		const detached = control(ui.target, 'detached');
 		assert.equal(detached.type, 'checkbox', 'the former switch is a Carbon-native checkbox');

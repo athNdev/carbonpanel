@@ -13,9 +13,10 @@ one at https://mozilla.org/MPL/2.0/.
 	import { rpcClient } from '$lib/api/rpc-client';
 	import { beginLifecycleRequest } from '$lib/lifecycle-request';
 	import { dirtySections } from '$lib/stores/dirty-sections.svelte';
+	import { scheduledBatch } from '$lib/stores/scheduled-batch';
 	import { create } from '@bufbuild/protobuf';
 	import { toast } from 'svelte-sonner';
-	import { Save, AlertCircle, ArrowRightLeft } from '@lucide/svelte';
+	import { Save, AlertCircle, ArrowRightLeft, CalendarClock } from '@lucide/svelte';
 	import type { Server } from '$lib/proto/carbonpanel/v1/common_pb';
 	import {
 		CarbonAccordion,
@@ -54,6 +55,19 @@ one at https://mozilla.org/MPL/2.0/.
 		serverFormDiffersFromBaseline,
 		snapshotServerForm
 	} from '$lib/components/server-settings-snapshot';
+	import {
+		applyImmediateSaveToBaseline,
+		applyScheduleToBaseline,
+		blockedFieldsMessage,
+		buildImmediatePatch,
+		buildServerScheduleIntent,
+		fieldLabels,
+		planServerEdit
+	} from '$lib/features/servers/server-edit-intent';
+	import {
+		ServerFieldSchedulingUnavailableError,
+		serverFieldScheduling
+	} from '$lib/features/servers/server-field-scheduling';
 
 	interface Props {
 		server: Server;
@@ -139,6 +153,54 @@ one at https://mozilla.org/MPL/2.0/.
 	}
 
 	let isDirty = $derived(formDiffersFromBaseline(formData));
+
+	/**
+	 * OSS-511: one changed-field decision for the section footer and the shared
+	 * floating bar. Only `STOPPED` is a confirmed stop; every other cached or
+	 * transitional status keeps the active fail-closed plan.
+	 */
+	let editPlan = $derived(
+		planServerEdit(formData, baseline, {
+			confirmedStopped: server.status === ServerStatus.STOPPED
+		})
+	);
+	let scheduleCapability = $derived(serverFieldScheduling());
+
+	// The footer delegates scheduling to the one bar-owned dialog. It reads the
+	// same store so its label and refusal copy match the bar's action.
+	let batch = $derived($scheduledBatch);
+	let batchBelongs = $derived(batch.serverId === server.id && batch.loaded);
+	let batchLoading = $derived(batch.serverId === server.id && batch.loading);
+	let batchError = $derived(batchBelongs && !!batch.error);
+	let pendingBatch = $derived(batch.serverId === server.id && batch.open);
+
+	let scheduleActionLabel = $derived(pendingBatch ? 'Add to scheduled batch' : 'Schedule changes');
+	let scheduleBlockedReason = $derived.by(() => {
+		if (!editPlan.canSchedule) return '';
+		if (!scheduleCapability.available) {
+			return 'Scheduling server runtime changes is not available in this build yet.';
+		}
+		if (batchLoading || !batchBelongs) {
+			return 'Wait for the scheduled changes to finish loading.';
+		}
+		if (batchError) {
+			return 'Retry the scheduled changes read in the Unsaved changes bar.';
+		}
+		if (pendingBatch && batch.legacyCron) {
+			return 'This batch uses a legacy cron trigger. Review it before adding changes.';
+		}
+		if (pendingBatch && editPlan.includesRuntime && batch.window !== 'next_restart') {
+			return 'Runtime changes join only a Next restart batch. Change its window in Scheduled update above the tabs.';
+		}
+		return '';
+	});
+	let canRequestSchedule = $derived(editPlan.canSchedule && scheduleBlockedReason === '');
+
+	let saveLabel = $derived(
+		!editPlan.confirmedStopped && editPlan.canSaveImmediately && editPlan.leftovers.length > 0
+			? 'Save available changes'
+			: 'Save Changes'
+	);
 
 	// Available options
 	let minecraftVersions = $state<GetMinecraftVersionsResponse | null>(null);
@@ -433,6 +495,17 @@ one at https://mozilla.org/MPL/2.0/.
 	 */
 	async function saveSettings(rethrow: boolean): Promise<void> {
 		if (!isDirty) return;
+		// Capture the decision this request is based on: edits typed while it is
+		// in flight must stay dirty, and a stale plan must not re-baseline them.
+		const attemptPlan = editPlan;
+		if (!attemptPlan.canSaveImmediately) {
+			const reason = attemptPlan.blocked.length
+				? blockedFieldsMessage(attemptPlan.blocked)
+				: 'These changes apply on the next restart. Schedule them instead of saving now.';
+			toast.error(reason);
+			if (rethrow) throw new Error(reason);
+			return;
+		}
 		const savedServerId = server.id;
 		const attempt = ++saveAttempt;
 		saving = true;
@@ -443,13 +516,34 @@ one at https://mozilla.org/MPL/2.0/.
 			// `saving` in `finally` and shows the failure toast instead of wedging
 			// the Save button and the editor.
 			const sent = snapshotForm(formData);
-			const request = create(UpdateServerRequestSchema, formData);
+			// While stopped the historical whole-form save is preserved. While
+			// active only safe metadata keys are sent, so an unchanged positive
+			// max-players (or an unsent port/memory/override draft) cannot recreate
+			// the container and the remaining draft stays live.
+			const request = attemptPlan.confirmedStopped
+				? create(UpdateServerRequestSchema, formData)
+				: buildImmediatePatch(formData, attemptPlan);
 			await rpcClient.server.updateServer(request);
 			// The operator may have moved to another server while the request
 			// ran: its baseline belongs to the server that sent it.
 			if (server.id !== savedServerId) return;
-			baseline = sent;
-			toast.success('Server settings updated. Restart the server to apply changes.');
+			if (attemptPlan.confirmedStopped) {
+				baseline = sent;
+			} else {
+				baseline = applyImmediateSaveToBaseline(baseline, sent, attemptPlan.immediate);
+			}
+			const saved = fieldLabels(attemptPlan.immediate);
+			if (attemptPlan.confirmedStopped) {
+				toast.success('Server settings updated. Restart the server to apply changes.');
+			} else if (attemptPlan.blocked.length > 0) {
+				toast.success(`Saved ${saved.join(', ')}. ${blockedFieldsMessage(attemptPlan.blocked)}`);
+			} else if (attemptPlan.schedulable.length > 0) {
+				toast.success(
+					`Saved ${saved.join(', ')}. Schedule the remaining changes for the next restart.`
+				);
+			} else {
+				toast.success('Server settings updated.');
+			}
 			onUpdate?.();
 		} catch (error) {
 			toast.error('Failed to update server settings');
@@ -459,6 +553,12 @@ one at https://mozilla.org/MPL/2.0/.
 		} finally {
 			if (attempt === saveAttempt) saving = false;
 		}
+	}
+
+	/** The footer delegates the one schedule action to the shared floating bar. */
+	function requestSchedule() {
+		if (!canRequestSchedule) return;
+		dirtySections.requestSchedule('overview');
 	}
 
 	async function handleSave() {
@@ -479,7 +579,36 @@ one at https://mozilla.org/MPL/2.0/.
 				formData = snapshotForm(baseline);
 				syncNumericTexts();
 			},
-			saving: () => saving
+			saving: () => saving,
+			// The bar must not call save() when only stop-only fields changed.
+			saveReady: () => editPlan.canSaveImmediately,
+			// The typed Server patch contract is the only way to stage Overview
+			// runtime fields. When the OSS-510 adapter is not installed the action
+			// is not offered, so no edit is silently applied or lost.
+			scheduleReady: () => editPlan.canSchedule && serverFieldScheduling().available,
+			scheduleWindowPolicy: () => (editPlan.includesRuntime ? 'next_restart' : 'any'),
+			schedule: async (window, expectedRevision, expectedBatchId, options) => {
+				const capability = serverFieldScheduling();
+				if (!capability.available) throw new ServerFieldSchedulingUnavailableError();
+				const attemptPlan = editPlan;
+				const intent = buildServerScheduleIntent(formData, baseline, attemptPlan);
+				if (intent.changes.length === 0) {
+					throw new Error('No server settings changes can be scheduled.');
+				}
+				const savedServerId = server.id;
+				const sent = snapshotForm(formData);
+				await capability.stage(intent, {
+					window,
+					expectedBatchId: expectedBatchId ?? '',
+					expectedRevision: expectedRevision ?? 0,
+					silent: options?.silent
+				});
+				if (server.id !== savedServerId) return;
+				// Stage only the reviewed fields; other drafts stay live.
+				baseline = applyScheduleToBaseline(baseline, sent, intent);
+				if (!options?.silent) toast.success('Server settings scheduled');
+				onUpdate?.();
+			}
 		});
 		return () => dirtySections.unregister('overview');
 	});
@@ -492,14 +621,16 @@ one at https://mozilla.org/MPL/2.0/.
 </script>
 
 <div class="h-full space-y-6 overflow-y-auto p-4">
-	{#if server.status !== ServerStatus.STOPPED}
+	{#if !editPlan.confirmedStopped}
 		<div
 			role="alert"
 			class="flex items-start gap-3 border border-warning/50 bg-warning/10 px-4 py-3"
 		>
 			<AlertCircle class="mt-0.5 h-4 w-4 shrink-0 text-warning-text" aria-hidden="true" />
 			<p class="text-sm text-foreground">
-				Server must be stopped to modify these settings. Changes will take effect after restart.
+				This server is not confirmed stopped. Name and description save immediately. Minecraft
+				version, mod loader, loader pin and Docker image can be scheduled for the next restart.
+				Ports, memory and max players need a stopped server.
 			</p>
 		</div>
 	{/if}
@@ -565,7 +696,7 @@ one at https://mozilla.org/MPL/2.0/.
 			<CarbonSelect
 				id="mc_version"
 				label="Minecraft Version"
-				disabled={loadingOptions || server.status !== ServerStatus.STOPPED}
+				disabled={loadingOptions}
 				value={formData.mcVersion}
 				onchange={(event) => (formData.mcVersion = event.currentTarget.value)}
 			>
@@ -585,7 +716,7 @@ one at https://mozilla.org/MPL/2.0/.
 			<CarbonSelect
 				id="mod_loader"
 				label="Mod Loader"
-				disabled={loadingOptions || server.status !== ServerStatus.STOPPED}
+				disabled={loadingOptions}
 				value={formData.modLoader}
 				onchange={(event) => (formData.modLoader = event.currentTarget.value)}
 			>
@@ -606,9 +737,7 @@ one at https://mozilla.org/MPL/2.0/.
 				<CarbonSelect
 					id="loader_version"
 					label="Loader Version"
-					disabled={loadingOptions ||
-						loadingLoaderVersions ||
-						server.status !== ServerStatus.STOPPED}
+					disabled={loadingOptions || loadingLoaderVersions}
 					value={formData.loaderVersion || '__latest__'}
 					onchange={(event) => {
 						formData.loaderVersion =
@@ -633,7 +762,7 @@ one at https://mozilla.org/MPL/2.0/.
 			<CarbonSelect
 				id="docker_image"
 				label="Docker Image (Advanced)"
-				disabled={loadingOptions || server.status !== ServerStatus.STOPPED}
+				disabled={loadingOptions}
 				value={formData.dockerImage}
 				onchange={(event) => (formData.dockerImage = event.currentTarget.value)}
 			>
@@ -924,22 +1053,53 @@ one at https://mozilla.org/MPL/2.0/.
 
 	<hr class="my-4 border-t border-border" />
 
-	<div class="flex justify-end pt-2">
+	<div class="flex flex-col items-stretch justify-end gap-2 pt-2 sm:flex-row sm:items-center">
+		{#if editPlan.canSchedule}
+			<CarbonButton
+				kind="secondary"
+				size="sm"
+				class="gap-2"
+				onclick={requestSchedule}
+				disabled={!canRequestSchedule || saving}
+				title={scheduleBlockedReason ||
+					(pendingBatch
+						? 'Add these server settings to the reviewed scheduled batch'
+						: 'Stage these server settings for the next restart')}
+			>
+				<CalendarClock class="h-4 w-4" />
+				{scheduleActionLabel}
+			</CarbonButton>
+		{/if}
 		<CarbonButton
 			kind="primary"
 			size="sm"
 			class="min-w-[120px] gap-2"
 			onclick={handleSave}
-			disabled={!isDirty || saving}
+			disabled={!editPlan.canSaveImmediately || saving}
+			title={!editPlan.canSaveImmediately && editPlan.changed.length > 0
+				? editPlan.blocked.length > 0
+					? blockedFieldsMessage(editPlan.blocked)
+					: 'These changes apply on the next restart. Schedule them instead of saving now.'
+				: 'Save the settings that can be applied now'}
 		>
 			{#if saving}
 				<CarbonSpinner size="sm" label="Saving" />
 			{:else}
 				<Save class="h-4 w-4" />
 			{/if}
-			Save Changes
+			{saveLabel}
 		</CarbonButton>
 	</div>
+	{#if editPlan.canSchedule && scheduleBlockedReason}
+		<p class="pt-2 text-right text-xs text-muted-foreground" role="status">
+			{scheduleBlockedReason}
+		</p>
+	{/if}
+	{#if editPlan.blocked.length > 0}
+		<p class="pt-2 text-right text-xs text-warning-text" role="status">
+			{blockedFieldsMessage(editPlan.blocked)}
+		</p>
+	{/if}
 </div>
 <CarbonConfirm
 	bind:open={confirmOpen}
