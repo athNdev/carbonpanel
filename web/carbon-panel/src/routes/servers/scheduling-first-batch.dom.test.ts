@@ -602,25 +602,12 @@ test('foreign and stale stage acknowledgements refuse the rest of the run', asyn
 	}
 });
 
-test('a final append whose runtime revert closes the batch reports success', async () => {
+test('a final append that reverts live memory closes the batch and reports success', async () => {
 	installOptions();
 	const live = 'live';
-	let batch: FakeBatch = {
-		open: true,
-		batchId: 'batch-runtime',
-		window: ConfigApplyWindow.NEXT_RESTART,
-		applyAtUnix: 0n,
-		idleMinutes: 0,
-		revision: 7n,
-		items: [
-			{
-				id: 'runtime-1',
-				kind: 'runtime',
-				action: 'update',
-				summary: 'Memory: 2045 MB'
-			}
-		]
-	};
+	const liveMemory = 2048;
+	let stagedMemory: number | null = null;
+	let batch: FakeBatch = closedBatch();
 	const runtimeRequests: Array<Record<string, unknown>> = [];
 	const configWrites: Array<Record<string, unknown>> = [];
 
@@ -635,13 +622,49 @@ test('a final append whose runtime revert closes the batch reports success', asy
 	};
 	(rpcClient as unknown as { server: Record<string, unknown> }).server = {
 		stageServerRuntimeUpdate: async (request: Record<string, unknown>) => {
-			assert.equal(request.expectedBatchId, 'batch-runtime');
-			assert.equal(request.expectedBatchRevision, 7n);
+			const memory = (request.patch as { memory?: number }).memory;
+			const expectedId = String(request.expectedBatchId ?? '');
+			const expectedRevision = Number(request.expectedBatchRevision ?? 0);
+			if (stagedMemory === null) {
+				assert.equal(expectedId, '', 'the first stage starts an empty reviewed batch');
+				assert.equal(expectedRevision, 0);
+			} else {
+				assert.equal(expectedId, 'batch-runtime', 'the revert joins the reviewed batch');
+				assert.equal(expectedRevision, 8);
+			}
 			runtimeRequests.push(request);
-			// The real full revert removes the last item and closes the batch;
-			// StageServerRuntimeUpdate then acknowledges it with an empty batch.
-			batch = closedBatch();
-			return { staged: false, batch: closedBatch() };
+			if (memory === liveMemory && stagedMemory !== null) {
+				// The real full revert returns the only staged field to its live
+				// value, drops the last item and closes the batch. The backend then
+				// acknowledges it with an empty batch.
+				stagedMemory = null;
+				batch = closedBatch();
+				return { staged: false, batch: closedBatch() };
+			}
+			stagedMemory = memory ?? null;
+			if (!batch.open) {
+				batch = {
+					open: true,
+					batchId: 'batch-runtime',
+					window: ConfigApplyWindow.NEXT_RESTART,
+					applyAtUnix: 0n,
+					idleMinutes: 0,
+					revision: 8n,
+					items: []
+				};
+			}
+			batch = {
+				...batch,
+				items: [
+					{
+						id: 'runtime-1',
+						kind: 'runtime',
+						action: 'update',
+						summary: `Memory: ${String(memory)} MB`
+					}
+				]
+			};
+			return { staged: true, batch: { ...batch, items: [...batch.items] } };
 		}
 	};
 
@@ -659,15 +682,41 @@ test('a final append whose runtime revert closes the batch reports success', asy
 
 	try {
 		await flush();
+		const overview = get(dirtySectionEntries).find((entry) => entry.id === 'overview');
+		assert.ok(overview);
+
+		// Stage 2045 first so the section baseline is the staged value and the
+		// live 2048 becomes a genuine revert draft rather than an unchanged field.
 		editInput(settingsTarget, 'memory', '2045');
 		await flush(40);
+		assert.equal(overview.isDirty(), true);
+		await overview.schedule!({ choice: 'next_restart', applyAtUnix: 0, idleMinutes: 0 }, 0, '', {
+			silent: true
+		});
+		await flush();
+		assert.equal(runtimeRequests.length, 1, 'the staged 2045 change was sent');
+		assert.equal((runtimeRequests[0].patch as { memory?: number }).memory, 2045);
+		assert.equal(stagedMemory, 2045);
+		assert.equal(overview.isDirty(), false, 'the staged value becomes the section baseline');
 
+		await loadScheduledBatch(server.id);
+		await flush();
+
+		editInput(settingsTarget, 'memory', '2048');
+		await flush(40);
+		assert.equal(overview.isDirty(), true, 'restoring the live value is a new draft');
 		const add = button(barTarget, 'Add to scheduled batch');
 		assert.ok(add, 'the reviewed runtime batch offers an append');
 		add.click();
 		await flush(200);
 
-		assert.equal(runtimeRequests.length, 1, 'the reviewed runtime draft is sent once');
+		assert.equal(runtimeRequests.length, 2, 'the revert is sent once');
+		assert.equal(
+			(runtimeRequests[1].patch as { memory?: number }).memory,
+			2048,
+			'the outbound patch restores the live memory, not the staged value'
+		);
+		assert.equal(stagedMemory, null, 'the batch item was reverted');
 		assert.deepEqual(
 			toasts.filter((entry) => entry.startsWith('error:')),
 			[],
@@ -680,10 +729,11 @@ test('a final append whose runtime revert closes the batch reports success', asy
 		assert.deepEqual(
 			get(dirtySectionEntries).filter((entry) => entry.isDirty()),
 			[],
-			'the staged draft is clean after the successful close'
+			'the reverted draft is clean after the successful close'
 		);
 		assert.equal(get(scheduledBatch).open, false, 'the refreshed schedule is closed');
 		assert.equal(get(scheduledBatch).loaded, true, 'the closed schedule read is settled');
+		assert.deepEqual(get(scheduledBatch).items, [], 'the closed batch retains no reverted item');
 		assert.equal(button(barTarget, 'Add to scheduled batch'), undefined);
 		assert.equal(configWrites.length, 0, 'the close never writes the live configuration');
 		assert.equal(live, 'live');
