@@ -251,6 +251,55 @@ func hostPorts(ports []*v1.AdditionalPort, proxied bool) []storage.HostPort {
 	return out
 }
 
+// additionalPortRuntimeChanged compares the fields that change the container's
+// published ports. A label-only edit is still persisted, but it does not need
+// a Docker check, lease replacement or recreation.
+func additionalPortRuntimeChanged(current, requested []*v1.AdditionalPort) bool {
+	return !slices.Equal(additionalPortRuntimeKeys(current), additionalPortRuntimeKeys(requested))
+}
+
+func additionalPortRuntimeKeys(ports []*v1.AdditionalPort) []string {
+	keys := make([]string, 0, len(ports))
+	for _, port := range ports {
+		if port == nil {
+			continue
+		}
+		protocol := strings.ToLower(strings.TrimSpace(port.GetProtocol()))
+		if protocol == "" {
+			protocol = "tcp"
+		}
+		keys = append(keys, fmt.Sprintf("%d/%d/%s/%t", port.GetContainerPort(), port.GetHostPort(), protocol, port.GetExposePublic()))
+	}
+	slices.Sort(keys)
+	return keys
+}
+
+// dockerOverridesEqual treats absent and empty overrides as the same effective
+// container spec. A whole-form client can therefore echo either shape without
+// forcing a recreation.
+func dockerOverridesEqual(current, requested *v1.DockerOverrides) bool {
+	if current == nil {
+		current = &v1.DockerOverrides{}
+	}
+	if requested == nil {
+		requested = &v1.DockerOverrides{}
+	}
+	return proto.Equal(current, requested)
+}
+
+// recreationRetryRequired reports whether an update must re-attempt a failed
+// recreation even though the stored row already matches the request. UpdateServer
+// persists the requested runtime values before Docker replaces the container, so
+// a failed recreation leaves the desired state ahead of the running container. An
+// operator retry of the same request must therefore try the replacement again
+// instead of treating those values as unchanged.
+func recreationRetryRequired(server *storage.Server, msg *v1.UpdateServerRequest) bool {
+	if server.Status != storage.StatusError {
+		return false
+	}
+	return msg.GetMaxPlayers() > 0 || len(msg.GetAdditionalPorts()) > 0 || msg.GetDockerOverrides() != nil
+}
+
 func (s *ServerService) checkAdditionalHostPorts(ctx context.Context, nodeID string, ports []*v1.AdditionalPort) error {
 	for _, extra := range ports {
 		protocol := extra.GetProtocol()
@@ -2035,7 +2084,7 @@ func (s *ServerService) UpdateServer(ctx context.Context, req *connect.Request[v
 		server.Port = newPort
 		needsRecreation = true
 	}
-	if msg.MaxPlayers > 0 {
+	if msg.MaxPlayers > 0 && int(msg.MaxPlayers) != server.MaxPlayers {
 		server.MaxPlayers = int(msg.MaxPlayers)
 		needsRecreation = true
 	}
@@ -2157,44 +2206,61 @@ func (s *ServerService) UpdateServer(ctx context.Context, req *connect.Request[v
 			})
 		}
 
-		if err := s.checkAdditionalHostPorts(ctx, server.NodeID, additionalPorts); err != nil {
-			return nil, err
-		}
-		proxied := server.ProxyHostname != ""
-		previousPorts := hostPorts(server.AdditionalPorts, proxied)
-		if err := s.store.ReplaceAdditionalPortLeases(ctx, server.NodeID, server.ID, hostPorts(additionalPorts, proxied)); err != nil {
-			if errors.Is(err, storage.ErrPortLeaseHeld) {
-				return nil, connect.NewError(connect.CodeInvalidArgument, err)
+		// A whole-form client may send the ports it loaded unchanged. Only an
+		// effective runtime change needs a host port check, lease replacement
+		// and container recreation; a renamed port label is persisted without
+		// touching Docker.
+		if additionalPortRuntimeChanged(server.AdditionalPorts, additionalPorts) {
+			if err := s.checkAdditionalHostPorts(ctx, server.NodeID, additionalPorts); err != nil {
+				return nil, err
 			}
-			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to reserve additional ports: %w", err))
-		}
-		rollbackAdditional = true
-		defer func() {
-			if rollbackAdditional {
-				_ = s.store.ReplaceAdditionalPortLeases(context.WithoutCancel(ctx), server.NodeID, server.ID, previousPorts)
+			proxied := server.ProxyHostname != ""
+			previousPorts := hostPorts(server.AdditionalPorts, proxied)
+			if err := s.store.ReplaceAdditionalPortLeases(ctx, server.NodeID, server.ID, hostPorts(additionalPorts, proxied)); err != nil {
+				if errors.Is(err, storage.ErrPortLeaseHeld) {
+					return nil, connect.NewError(connect.CodeInvalidArgument, err)
+				}
+				return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to reserve additional ports: %w", err))
 			}
-		}()
+			rollbackAdditional = true
+			defer func() {
+				if rollbackAdditional {
+					_ = s.store.ReplaceAdditionalPortLeases(context.WithoutCancel(ctx), server.NodeID, server.ID, previousPorts)
+				}
+			}()
+			needsRecreation = true
+		}
 		server.AdditionalPorts = additionalPorts
-		needsRecreation = true
 	}
 
 	// Handle docker overrides update
 	if msg.DockerOverrides != nil {
-		if err := s.checkDockerPrivilegedOverrides(ctx, msg.DockerOverrides); err != nil {
-			return nil, err
-		}
-		if err := s.checkDockerOverridesConfinement(msg.DockerOverrides, server.DataPath); err != nil {
-			return nil, err
-		}
-
-		// Check that labels do not start with "carbon-panel."
-		for key := range msg.DockerOverrides.Labels {
-			if strings.HasPrefix(key, "carbon-panel.") {
-				return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("docker label keys cannot start with 'carbon-panel.', namespace reserved for internal management"))
+		// A whole-form client re-sends the overrides it loaded. Compare the
+		// effective message first so an unchanged copy neither revalidates nor
+		// triggers recreation.
+		if !dockerOverridesEqual(server.DockerOverrides, msg.DockerOverrides) {
+			if err := s.checkDockerPrivilegedOverrides(ctx, msg.DockerOverrides); err != nil {
+				return nil, err
 			}
-		}
+			if err := s.checkDockerOverridesConfinement(msg.DockerOverrides, server.DataPath); err != nil {
+				return nil, err
+			}
 
-		server.DockerOverrides = msg.DockerOverrides
+			// Check that labels do not start with "carbon-panel."
+			for key := range msg.DockerOverrides.Labels {
+				if strings.HasPrefix(key, "carbon-panel.") {
+					return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("docker label keys cannot start with 'carbon-panel.', namespace reserved for internal management"))
+				}
+			}
+
+			server.DockerOverrides = msg.DockerOverrides
+			needsRecreation = true
+		}
+	}
+
+	// A failed recreation leaves the desired runtime state persisted while the
+	// container still runs the old configuration, so retry the replacement.
+	if recreationRetryRequired(server, msg) {
 		needsRecreation = true
 	}
 
