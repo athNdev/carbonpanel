@@ -365,10 +365,11 @@
 			if (appendFailed) {
 				// The refresh can briefly unmount the action while the batch read
 				// settles. Wait for the final render, then restore focus to the
-				// action (or the persistent anchor if the edit became clean).
+				// action (or the persistent anchor if the edit became clean or the
+				// action is disabled by another in-flight save).
 				await tick();
 				const action = barHost?.querySelector<HTMLButtonElement>('[data-add-to-batch]');
-				if (action?.isConnected) action.focus();
+				if (action?.isConnected && !action.disabled) action.focus();
 				else focusTarget?.focus();
 			}
 		}

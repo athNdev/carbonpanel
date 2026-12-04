@@ -176,7 +176,8 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	/**
 	 * Cancelling replaces the confirmation with the original control. Re-query
 	 * that control after the branch change and return focus to it rather than
-	 * letting focus fall to the modal's first control.
+	 * letting focus fall to the modal's first control. A replacement batch can
+	 * remove the original control, so fall back to the review heading.
 	 */
 	async function cancelConfirmation() {
 		const kind = pendingFocusKind;
@@ -186,14 +187,17 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		pendingFocusKind = null;
 		await tick();
 		if (kind === 'batch') {
-			reviewSection?.querySelector<HTMLButtonElement>('[data-delete-batch]')?.focus();
+			const deleteControl = reviewSection?.querySelector<HTMLButtonElement>('[data-delete-batch]');
+			if (deleteControl) deleteControl.focus();
+			else await focusAfterRemoval();
 			return;
 		}
 		if (kind !== 'item' || !itemId) return;
 		const control = Array.from(
 			reviewSection?.querySelectorAll<HTMLButtonElement>('[data-remove-id]') ?? []
 		).find((candidate) => candidate.dataset.removeId === itemId);
-		control?.focus();
+		if (control) control.focus();
+		else await focusAfterRemoval();
 	}
 
 	async function performRemove(itemId: string, wholeBatch = false) {
