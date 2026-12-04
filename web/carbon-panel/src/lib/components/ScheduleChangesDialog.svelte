@@ -284,10 +284,12 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		const changes = count === 1 ? 'staged change' : `${count} staged changes`;
 		if (isEdit && legacy)
 			return `Review the ${changes} or delete them. This batch uses a legacy cron trigger, so its window cannot be changed here.`;
+		if (isEdit && nextRestartOnly)
+			return `Review the ${changes} or remove any you no longer want. This batch contains server changes that apply only with the next restart, so its window stays there.`;
 		if (isEdit)
 			return `Review the ${changes}, remove any you no longer want, or change when they apply.`;
 		if (nextRestartOnly)
-			return 'These stop-only server changes wait for the next restart. Nothing is written to the live server yet.';
+			return 'These server changes wait for the next restart. Nothing is written to the live server yet.';
 		return 'Choose when the unsaved configuration changes apply. Nothing is written to the live server yet.';
 	});
 </script>
@@ -498,8 +500,8 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 					</div>
 					{#if nextRestartOnly}
 						<p class="field-help" role="note" data-testid="runtime-window-note">
-							Runtime changes are applied by the restart that commits this batch. Timed and idle
-							windows stay available for configuration-only batches.
+							Scheduled server changes are applied by the restart that commits this batch. Timed and
+							idle windows stay available for configuration-only batches.
 						</p>
 					{/if}
 				</fieldset>

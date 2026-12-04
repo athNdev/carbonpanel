@@ -27,7 +27,8 @@
 	import {
 		dirtySectionEntries,
 		dirtySectionScheduleRequest,
-		dirtySectionShakeTick
+		dirtySectionShakeTick,
+		dirtySections
 	} from '../../stores/dirty-sections.svelte';
 	import {
 		loadScheduledBatch,
@@ -110,6 +111,19 @@
 			!batchLegacy &&
 			(schedulable.length > 0 || addingToBatch)
 	);
+
+	/**
+	 * The bar can stage, append or save a section from its own controls. Mark
+	 * those sections in flight in the shared registry so the section footer
+	 * cannot submit a racing action while the bar's run is unresolved.
+	 */
+	function claimSections(entries: readonly { id: string }[]) {
+		for (const entry of entries) dirtySections.setInFlight(entry.id, true);
+	}
+
+	function releaseSections(entries: readonly { id: string }[]) {
+		for (const entry of entries) dirtySections.setInFlight(entry.id, false);
+	}
 
 	onMount(() => {
 		if (serverId) void loadScheduledBatch(serverId);
@@ -217,6 +231,7 @@
 			return;
 		}
 		savingAll = true;
+		claimSections(entries);
 		// Each entry's save closure reads the live section state, so a route
 		// change between entries would save server B's form with server A's
 		// values. Bind the run to the server it started on and stop on a change.
@@ -257,7 +272,9 @@
 					stoppedByServerChange = true;
 					break;
 				}
-				if (!failure) saved.push(entry.label);
+				// A mixed Overview save can leave its schedulable runtime/name draft
+				// dirty. Do not count that section as fully saved in the aggregate.
+				if (!failure && !entry.hasPendingSchedule?.()) saved.push(entry.label);
 			}
 			// A change observed after the loop must not produce a stale success.
 			if (batchServerId !== undefined && serverId !== batchServerId) {
@@ -289,6 +306,7 @@
 				announcement = announcement ? `${announcement} ${message}` : message;
 			}
 		} finally {
+			releaseSections(entries);
 			savingAll = false;
 		}
 	}
@@ -329,6 +347,7 @@
 			);
 		}
 		let attemptedStage = false;
+		let claimed: typeof schedulable = [];
 		try {
 			// The dialog is long-lived: another surface can open a batch while it
 			// is up. Re-read immediately before staging and refuse rather than
@@ -349,6 +368,8 @@
 			}
 			const entries = schedulable.filter((entry) => entry.isDirty() && !entry.saving());
 			if (entries.length === 0) throw new Error('No unsaved changes can be scheduled.');
+			claimed = entries;
+			claimSections(claimed);
 			for (const entry of entries) {
 				attemptedStage = true;
 				await entry.schedule!(window, reviewed.revision, reviewed.batchId, { silent: true });
@@ -368,6 +389,8 @@
 			if (attemptedStage && !wasRpcErrorToasted(error)) toast.error(message);
 			if (serverId) await refreshScheduledBatch(serverId).catch(() => {});
 			throw new Error(message, { cause: error });
+		} finally {
+			releaseSections(claimed);
 		}
 	}
 
@@ -392,12 +415,13 @@
 		// Never move a reviewed batch's window just to make an engine field fit.
 		if (scheduleNextRestartOnly && expectedWindow !== 'next_restart') {
 			const message =
-				'Runtime changes join only a Next restart batch. Change its window in the Scheduled update card, then add again.';
+				'Scheduled server changes join only a Next restart batch. Change its window in the Scheduled update card, then add again.';
 			toast.error(message);
 			announcement = message;
 			return;
 		}
 		addingToBatch = true;
+		claimSections(entries);
 		let appendFailed = false;
 		try {
 			let staged = 0;
@@ -433,6 +457,7 @@
 			}
 			appendFailed = true;
 		} finally {
+			releaseSections(entries);
 			addingToBatch = false;
 			if (appendFailed) {
 				// The refresh can briefly unmount the action while the batch read
@@ -548,7 +573,7 @@
 							disabled={savingAll || anySaving || addingToBatch}
 							aria-busy={addingToBatch ? 'true' : undefined}
 							title={scheduleNextRestartOnly && batch.window !== 'next_restart'
-								? 'Runtime changes join only a Next restart batch. Review the schedule window first.'
+								? 'Scheduled server changes join only a Next restart batch. Review the schedule window first.'
 								: 'Add these eligible changes to the scheduled batch'}
 							onclick={addToBatch}
 						>

@@ -55,11 +55,18 @@ export interface DirtySectionEntry {
 	/** False when the section has no eligible edits to add to a batch. */
 	readonly scheduleReady?: () => boolean;
 	/**
-	 * Optional: 'next_restart' when this section's pending schedule contains a
-	 * stop-only runtime field. A new batch is then locked to Next restart, and
-	 * an open batch on another window refuses the append.
+	 * Optional: 'next_restart' when this section's pending schedule travels
+	 * through the typed Server patch (name or a stop-only runtime field). A new
+	 * batch is then locked to Next restart, and an open batch on another window
+	 * refuses the append.
 	 */
 	readonly scheduleWindowPolicy?: () => 'any' | 'next_restart';
+	/**
+	 * Optional: true when the section still holds a draft that its immediate
+	 * save deliberately did not send. The bar must not count that section as
+	 * fully saved in its aggregate message.
+	 */
+	readonly hasPendingSchedule?: () => boolean;
 }
 
 interface RegistryState {
@@ -78,6 +85,13 @@ const registry = writable<RegistryState>({
 	shakeTick: 0,
 	scheduleRequest: { tick: 0, sectionId: '' }
 });
+
+/**
+ * Per-section work owned by another surface (the bar's stage/append/save run).
+ * This lives outside the entry registry so changing it cannot re-run consumers
+ * that only react to the registered sections.
+ */
+const inFlight = writable<Readonly<Record<string, boolean>>>({});
 
 export const dirtySections = {
 	/** Idempotent by id: registering a live id replaces the earlier entry. */
@@ -110,6 +124,16 @@ export const dirtySections = {
 			...state,
 			scheduleRequest: { tick: state.scheduleRequest.tick + 1, sectionId }
 		}));
+	},
+	/**
+	 * Mark a section busy in a surface that is not its own save closure (the
+	 * shared bar's stage, append or save-all run). The footer disables its
+	 * actions while this is true for its id.
+	 */
+	setInFlight(id: string, value: boolean): void {
+		inFlight.update((current) =>
+			current[id] === value ? current : { ...current, [id]: value }
+		);
 	}
 };
 
@@ -124,6 +148,11 @@ export const dirtySectionScheduleRequest = derived(
 	registry,
 	($registry) => $registry.scheduleRequest
 );
+
+/** Per-section in-flight flags owned by another surface. */
+export const dirtySectionInFlight = {
+	subscribe: inFlight.subscribe
+};
 
 /** Labels of the sections that currently hold unsaved edits, read at decision time. */
 export function dirtySectionLabels(): string[] {

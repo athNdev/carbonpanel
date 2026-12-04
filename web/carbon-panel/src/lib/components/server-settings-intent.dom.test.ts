@@ -42,7 +42,7 @@ mock.module('svelte-sonner', () => ({
 const { mount, unmount } = await import('svelte');
 const { create } = await import('@bufbuild/protobuf');
 const { rpcClient } = await import('$lib/api/rpc-client');
-const { ServerSchema, ServerStatus } = await import('$lib/proto/carbonpanel/v1/common_pb');
+const { ServerSchema, ServerStatus, ModLoader } = await import('$lib/proto/carbonpanel/v1/common_pb');
 const { NodeSchema, NodeStatus } = await import('$lib/proto/carbonpanel/v1/node_pb');
 const { ConfigApplyWindow } = await import('$lib/proto/carbonpanel/v1/config_pb');
 const { default: ServerSettings } = await import('./server-settings.svelte');
@@ -147,7 +147,12 @@ function installBase(batch: Record<string, unknown> = closedBatch()) {
 				{ id: '1.20.6', type: 'release' }
 			]
 		}),
-		getModLoaders: async () => ({ modloaders: [{ name: 'fabric', displayName: 'Fabric' }] }),
+		getModLoaders: async () => ({
+			modloaders: [
+				{ name: 'fabric', displayName: 'Fabric' },
+				{ name: 'vanilla', displayName: 'Vanilla' }
+			]
+		}),
 		getDockerImages: async () => ({ images: [{ tag: 'image:one', displayName: 'One' }] }),
 		getLoaderVersions: async () => ({ versions: ['0.16.5', '0.16.4', 'latest'] })
 	};
@@ -171,17 +176,17 @@ function closedBatch() {
 	};
 }
 
-function mountBoth() {
+function mountBoth(source = server) {
 	const settingsTarget = document.createElement('div');
 	const barTarget = document.createElement('div');
 	document.body.append(settingsTarget, barTarget);
 	const settings = mount(ServerSettings as never, {
 		target: settingsTarget,
-		props: { server }
+		props: { server: source }
 	});
 	const bar = mount(CarbonFloatingActionBar as never, {
 		target: barTarget,
-		props: { serverId: server.id }
+		props: { serverId: source.id }
 	});
 	return {
 		settingsTarget,
@@ -317,7 +322,7 @@ test('an active runtime edit schedules Next restart through the typed fixture', 
 	}
 });
 
-test('a name-only schedule keeps every existing configuration window', async () => {
+test('a name-only schedule is locked to Next restart because it uses the typed patch', async () => {
 	installBase();
 	const stages = installStageFixture();
 	const ui = mountBoth();
@@ -330,15 +335,16 @@ test('a name-only schedule keeps every existing configuration window', async () 
 		await flush(120);
 		const scheduleDialog = dialog('Schedule changes');
 		assert.ok(scheduleDialog);
-		assert.equal(
+		assert.ok(
 			scheduleDialog.querySelector('[data-testid="runtime-window-note"]'),
-			null,
-			'a name-only schedule is not restricted to Next restart'
+			'a name-only typed patch explains the Next restart constraint'
 		);
 		const windows = Array.from(
 			scheduleDialog.querySelectorAll<HTMLInputElement>('input[type="radio"][name$="-window"]')
 		).map((input) => input.value);
-		assert.deepEqual(windows, ['next_restart', 'idle', 'at_time']);
+		assert.deepEqual(windows, ['next_restart'], 'name is staged through the typed runtime patch');
+		assert.equal(scheduleDialog.querySelector('input[value="idle"]'), null);
+		assert.equal(scheduleDialog.querySelector('input[value="at_time"]'), null);
 
 		// The footer delegates to the bar-owned dialog, so Escape must return to
 		// the bar's persistent anchor rather than dropping focus to the body.
@@ -441,6 +447,16 @@ test('without the typed schedule contract the runtime draft fails closed', async
 		assert.ok(schedule, 'the action is still accounted for');
 		assert.equal(schedule.disabled, true);
 		assert.match(ui.settingsTarget.textContent ?? '', /not available in this build yet/);
+		assert.match(
+			ui.settingsTarget.textContent ?? '',
+			/once the\s+typed schedule contract is available in this build/,
+			'the notice does not promise a schedule path this build cannot offer'
+		);
+		assert.doesNotMatch(
+			ui.settingsTarget.textContent ?? '',
+			/can be scheduled for the next restart/,
+			'the fail-closed copy is gated on adapter availability'
+		);
 		assert.equal(updates.length, 0);
 	} finally {
 		ui.destroy();
@@ -506,7 +522,7 @@ test('an engine append to a non-restart batch is refused without writing', async
 
 		assert.match(
 			ui.settingsTarget.textContent ?? '',
-			/Runtime changes join only a Next restart batch/
+			/Scheduled server changes from this section join only a Next restart batch/
 		);
 		const append = button(ui.barTarget, 'Add to scheduled batch');
 		assert.ok(append, 'the bar still reports the reviewed-batch action');
@@ -515,9 +531,191 @@ test('an engine append to a non-restart batch is refused without writing', async
 
 		assert.equal(stages.length, 0, 'the incompatible batch is never retargeted');
 		assert.ok(
-			toasts.some((entry) => entry.includes('Runtime changes join only a Next restart batch')),
+			toasts.some((entry) =>
+				entry.includes('Scheduled server changes join only a Next restart batch')
+			),
 			'the refusal names the window mismatch'
 		);
+	} finally {
+		ui.destroy();
+	}
+});
+
+test('a late typed-schedule adapter install re-enables the footer without remounting', async () => {
+	installBase();
+	const ui = mountBoth();
+	try {
+		await flush();
+		change(control<HTMLSelectElement>(ui.settingsTarget, 'mc_version'), '1.20.6');
+		await flush();
+
+		const before = button(ui.settingsTarget, 'Schedule changes');
+		assert.ok(before, 'the runtime action is accounted for');
+		assert.equal(before.disabled, true, 'the unavailable adapter keeps it disabled');
+		assert.match(ui.settingsTarget.textContent ?? '', /not available in this build yet/);
+		assert.equal(
+			button(ui.barTarget, 'Schedule changes'),
+			undefined,
+			'the bar does not offer an unavailable stage'
+		);
+
+		// OSS-510 installs after the section mounted. Availability is reactive,
+		// so the same mounted footer must enable.
+		installStageFixture();
+		await flush();
+
+		const after = button(ui.settingsTarget, 'Schedule changes');
+		assert.ok(after);
+		assert.equal(after.disabled, false, 'the late-installed adapter enables the footer');
+		assert.ok(
+			button(ui.barTarget, 'Schedule changes'),
+			'the bar follows the same reactive availability'
+		);
+	} finally {
+		ui.destroy();
+	}
+});
+
+test('the footer refuses to save or schedule while the bar stages that section', async () => {
+	const updates = installBase({
+		open: true,
+		batchId: 'batch-restart',
+		window: ConfigApplyWindow.NEXT_RESTART,
+		applyAtUnix: 0n,
+		idleMinutes: 0,
+		revision: 3n,
+		items: [{ id: 'item-1', kind: 'config', action: 'update', summary: 'config: motd' }]
+	});
+	let release!: () => void;
+	const gate = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	let stageCalls = 0;
+	setServerFieldSchedulingAdapter({
+		available: true,
+		async stage(_intent, options) {
+			stageCalls += 1;
+			await gate;
+			return { batchId: options.expectedBatchId || 'batch-restart', revision: 4 };
+		}
+	});
+	const ui = mountBoth();
+	try {
+		await flush();
+		type(control(ui.settingsTarget, 'name'), 'renamed');
+		change(control<HTMLSelectElement>(ui.settingsTarget, 'mc_version'), '1.20.6');
+		await flush();
+
+		const append = button(ui.settingsTarget, 'Add to scheduled batch');
+		const save = button(ui.settingsTarget, 'Save available changes');
+		assert.ok(append && save, 'the mixed draft owns both footer actions');
+		assert.equal(append.disabled, false);
+		assert.equal(save.disabled, false);
+
+		append.click();
+		await flush(40);
+
+		assert.equal(stageCalls, 1, 'the bar owns the in-flight stage');
+		const appendBusy = button(ui.settingsTarget, 'Add to scheduled batch');
+		const saveBusy = button(ui.settingsTarget, 'Save available changes');
+		assert.equal(appendBusy?.disabled, true, 'the footer cannot start a second stage');
+		assert.equal(saveBusy?.disabled, true, 'the footer cannot save while the stage is in flight');
+		saveBusy?.click();
+		await flush(20);
+		assert.equal(updates.length, 0, 'a racing footer save never reaches the immediate endpoint');
+
+		release();
+		await flush(160);
+		assert.equal(updates.length, 0);
+	} finally {
+		release();
+		ui.destroy();
+	}
+});
+
+test('switching a pinned fabric server to vanilla schedules an explicit pin clear', async () => {
+	installBase();
+	const stages = installStageFixture();
+	const pinned = create(ServerSchema, {
+		id: 'srv-pinned',
+		name: 'pinned',
+		description: '',
+		port: 25565,
+		maxPlayers: 20,
+		memory: 4096,
+		modLoader: ModLoader.FABRIC,
+		mcVersion: '1.21.1',
+		loaderVersion: '0.16.5',
+		dockerImage: 'image:one',
+		status: ServerStatus.RUNNING
+	});
+	const ui = mountBoth(pinned);
+	try {
+		await flush();
+		change(control<HTMLSelectElement>(ui.settingsTarget, 'mod_loader'), 'vanilla');
+		await flush();
+
+		assert.equal(
+			ui.settingsTarget.querySelector('#loader_version'),
+			null,
+			'the destination loader hides the pin control'
+		);
+		assert.equal(
+			button(ui.settingsTarget, 'Save Changes')?.disabled,
+			true,
+			'a loader switch has no immediate path while active'
+		);
+
+		button(ui.settingsTarget, 'Schedule changes')!.click();
+		await flush(120);
+		const scheduleDialog = dialog('Schedule changes');
+		assert.ok(scheduleDialog);
+		button(scheduleDialog, 'Schedule changes')!.click();
+		await flush(160);
+
+		assert.equal(stages.length, 1);
+		assert.deepEqual(stages[0].intent.changes, [
+			{
+				field: 'modLoader',
+				label: 'Mod Loader',
+				value: 'vanilla',
+				original: 'fabric'
+			},
+			{
+				field: 'loaderVersion',
+				label: 'Loader Version',
+				value: '',
+				original: '0.16.5'
+			}
+		]);
+	} finally {
+		ui.destroy();
+	}
+});
+
+test('a whitespace-only Overview name cannot be scheduled', async () => {
+	installBase();
+	const stages = installStageFixture();
+	const ui = mountBoth();
+	try {
+		await flush();
+		type(control(ui.settingsTarget, 'name'), '   ');
+		await flush();
+
+		assert.match(
+			ui.settingsTarget.textContent ?? '',
+			/Enter a server name before scheduling\./,
+			'the local validation explains the required name'
+		);
+		const schedule = button(ui.settingsTarget, 'Schedule changes');
+		assert.ok(schedule, 'the action is still accounted for');
+		assert.equal(schedule.disabled, true, 'the empty name blocks the action');
+		assert.equal(
+			button(ui.barTarget, 'Schedule changes'),
+			undefined,
+			'the bar does not offer an invalid stage'
+		);
+		assert.equal(stages.length, 0);
 	} finally {
 		ui.destroy();
 	}

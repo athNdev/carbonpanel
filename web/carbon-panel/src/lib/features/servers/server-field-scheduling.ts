@@ -15,6 +15,7 @@
  * startup) once the generated request/response types exist.
  */
 
+import { derived, get, writable } from 'svelte/store';
 import type { ServerScheduleIntent } from './server-edit-intent';
 import type { ScheduleWindowDraft } from './schedule-window';
 
@@ -55,18 +56,34 @@ const unavailableAdapter: ServerFieldSchedulingAdapter = {
 	}
 };
 
-let adapter: ServerFieldSchedulingAdapter = unavailableAdapter;
+/**
+ * The adapter is a store, not a plain module variable, so a component that
+ * mounts before OSS-510 installs the real adapter re-renders its availability
+ * instead of staying permanently disabled.
+ */
+const adapterStore = writable<ServerFieldSchedulingAdapter>(unavailableAdapter);
 
-/** The active adapter. Components read `available` before exposing an action. */
+/** Read-only reactive view for components that render availability. */
+export const serverFieldSchedulingState = {
+	subscribe: adapterStore.subscribe
+};
+
+/** Reactive `available` flag for a cheap template/derived read. */
+export const serverFieldSchedulingAvailable = derived(
+	adapterStore,
+	(current) => current.available
+);
+
+/** The active adapter, read imperatively at request time. */
 export function serverFieldScheduling(): ServerFieldSchedulingAdapter {
-	return adapter;
+	return get(adapterStore);
 }
 
 /** Test/OSS-510 integration seam. */
 export function setServerFieldSchedulingAdapter(next: ServerFieldSchedulingAdapter): void {
-	adapter = next;
+	adapterStore.set(next);
 }
 
 export function resetServerFieldSchedulingAdapter(): void {
-	adapter = unavailableAdapter;
+	adapterStore.set(unavailableAdapter);
 }

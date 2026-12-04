@@ -244,7 +244,7 @@ test('the migrated controls keep labels, accessible names and read-only states',
 
 		assert.match(
 			ui.target.querySelector('[role="alert"]')?.textContent ?? '',
-			/not confirmed stopped/,
+			/not stopped; the panel re-checks/,
 			'a running server shows the split immediate/scheduled notice'
 		);
 		assert.match(
@@ -481,6 +481,44 @@ test('a configured Mod Loader stays visible and saved when Minecraft Version is 
 		assert.equal(updates.length, 1, 'the form sends exactly one update');
 		assert.equal(updates[0].modLoader, 'fabric', 'saving keeps the configured loader');
 		assert.equal(updates[0].mcVersion, '', 'the empty Minecraft Version is preserved');
+	} finally {
+		ui.destroy();
+	}
+});
+
+test('a cached STOPPED keeps the whole-form save without claiming authoritative confirmation', async () => {
+	installOptions();
+	const updates: Array<Record<string, unknown>> = [];
+	(rpcClient as unknown as { server: Record<string, unknown> }).server = {
+		updateServer: async (request: Record<string, unknown>) => {
+			updates.push(request);
+			return {};
+		}
+	};
+
+	// editableServer is cached STOPPED. The UI does not call that authoritative;
+	// it keeps the historical whole-form path and the backend re-checks the node.
+	const ui = mountUi();
+	try {
+		await flush();
+		assert.equal(
+			ui.target.querySelector('[role="alert"]'),
+			null,
+			'a cached stopped server shows no active-only notice'
+		);
+		type(control(ui.target, 'name'), 'renamed');
+		type(control(ui.target, 'memory'), '8192');
+		await flush(10);
+		saveButton(ui.target).click();
+		await flush();
+
+		assert.equal(updates.length, 1);
+		assert.equal(updates[0].name, 'renamed');
+		assert.equal(
+			updates[0].memory,
+			8192,
+			'the cached stopped path still carries stop-only fields to backend admission'
+		);
 	} finally {
 		ui.destroy();
 	}

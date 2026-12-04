@@ -12,8 +12,10 @@ import {
 	applyImmediateSaveToBaseline,
 	buildImmediatePatch,
 	buildServerScheduleIntent,
-	isConfirmedStopped,
+	isCachedStopped,
+	modLoaderTakesVersion,
 	planServerEdit,
+	serverScheduleIntentError,
 	type ServerEditField
 } from './server-edit-intent';
 
@@ -39,11 +41,11 @@ function baseForm() {
 	});
 }
 
-const stopped = { confirmedStopped: true };
-const active = { confirmedStopped: false };
+const stopped = { cachedStopped: true };
+const active = { cachedStopped: false };
 
-test('only a confirmed stopped status selects the stopped plan', () => {
-	assert.equal(isConfirmedStopped(ServerStatus.STOPPED, ServerStatus.STOPPED), true);
+test('only the cached STOPPED status selects the stopped plan', () => {
+	assert.equal(isCachedStopped(ServerStatus.STOPPED, ServerStatus.STOPPED), true);
 	for (const status of [
 		ServerStatus.UNSPECIFIED,
 		ServerStatus.RUNNING,
@@ -54,10 +56,36 @@ test('only a confirmed stopped status selects the stopped plan', () => {
 		ServerStatus.ERROR
 	] as const) {
 		assert.equal(
-			isConfirmedStopped(status, ServerStatus.STOPPED),
+			isCachedStopped(status, ServerStatus.STOPPED),
 			false,
-			`status ${ServerStatus[status]} is not a confirmed stop`
+			`status ${ServerStatus[status]} is not a cached stop`
 		);
+	}
+});
+
+test('a stale cached STOPPED still selects the stopped plan; the backend re-checks admission', () => {
+	const baseline = baseForm();
+	const form = snapshotServerForm(baseline);
+	form.memory = 8192;
+
+	// The UI cannot prove a stop from the cached enum. It keeps the historical
+	// whole-form path, and OSS-510's authoritative admission refuses the write
+	// if the owning node reports anything but stopped.
+	const plan = planServerEdit(form, baseline, { cachedStopped: true });
+
+	assert.equal(plan.cachedStopped, true);
+	assert.deepEqual(plan.immediate, ['memory']);
+	assert.deepEqual(plan.blocked, []);
+	assert.equal(plan.canSchedule, false);
+	assert.equal(plan.nextRestartOnly, false, 'a cached stop has no typed schedule window');
+});
+
+test('loaders that take a build pin are the only ones that keep Loader Version', () => {
+	for (const loader of ['neoforge', 'forge', 'fabric', 'quilt']) {
+		assert.equal(modLoaderTakesVersion(loader), true, loader);
+	}
+	for (const loader of ['vanilla', 'paper', 'spigot', 'bukkit', 'purpur', '']) {
+		assert.equal(modLoaderTakesVersion(loader), false, loader);
 	}
 });
 
@@ -98,13 +126,14 @@ test('stopped keeps the whole historical form save', () => {
 
 	const plan = planServerEdit(form, baseline, stopped);
 
-	assert.equal(plan.confirmedStopped, true);
+	assert.equal(plan.cachedStopped, true);
 	assert.deepEqual(plan.immediate, ['name', 'memory', 'mcVersion']);
 	assert.deepEqual(plan.schedulable, []);
 	assert.deepEqual(plan.blocked, []);
 	assert.deepEqual(plan.leftovers, []);
 	assert.equal(plan.canSaveImmediately, true);
 	assert.equal(plan.canSchedule, false);
+	assert.equal(plan.nextRestartOnly, false);
 });
 
 test('active runtime-only edits have no immediate or blocked path, only a schedule', () => {
@@ -120,6 +149,7 @@ test('active runtime-only edits have no immediate or blocked path, only a schedu
 	assert.deepEqual(plan.blocked, []);
 	assert.equal(plan.canSaveImmediately, false, 'no Apply now path for a stop-only edit');
 	assert.equal(plan.canSchedule, true);
+	assert.equal(plan.nextRestartOnly, true);
 	assert.equal(plan.includesRuntime, true);
 });
 
@@ -139,9 +169,10 @@ test('active mixed drafts save only safe metadata and keep the other draft', () 
 	assert.deepEqual(plan.leftovers, ['memory', 'mcVersion']);
 	assert.equal(plan.canSaveImmediately, true);
 	assert.equal(plan.includesRuntime, true);
+	assert.equal(plan.nextRestartOnly, true);
 });
 
-test('active name-only edits expose both an immediate save and optional scheduling', () => {
+test('active name-only edits save immediately or join the typed Next restart schedule', () => {
 	const baseline = baseForm();
 	const form = snapshotServerForm(baseline);
 	form.name = 'renamed';
@@ -154,6 +185,11 @@ test('active name-only edits expose both an immediate save and optional scheduli
 	assert.equal(plan.canSaveImmediately, true);
 	assert.equal(plan.canSchedule, true);
 	assert.equal(plan.includesRuntime, false, 'a name-only schedule never asks for a recreation');
+	assert.equal(
+		plan.nextRestartOnly,
+		true,
+		'name travels through the typed patch, whose only window is Next restart'
+	);
 });
 
 test('the immediate patch sends no unchanged positive max-players or runtime keys', () => {
@@ -206,6 +242,44 @@ test('the typed schedule intent carries presence and original values', () => {
 		value: '',
 		original: '0.16.5'
 	});
+});
+
+test('a fabric pin switched to vanilla carries an explicit empty loader version', () => {
+	const baseline = baseForm();
+	const form = snapshotServerForm(baseline);
+	form.modLoader = 'vanilla';
+	// The component clears the hidden pin when the destination loader takes no
+	// version; without this the intent would omit the clear and OSS-510 refuses.
+	form.loaderVersion = '';
+
+	const plan = planServerEdit(form, baseline, active);
+	const intent = buildServerScheduleIntent(form, baseline, plan);
+
+	assert.deepEqual(
+		intent.changes.map((change) => change.field),
+		['modLoader', 'loaderVersion']
+	);
+	assert.equal(
+		intent.changes.find((change) => change.field === 'loaderVersion')?.value,
+		'',
+		'the clear is an explicit empty value, not an absent field'
+	);
+	assert.equal(
+		serverScheduleIntentError(intent),
+		'',
+		'a deliberate pin clear is not an invalid name'
+	);
+});
+
+test('a whitespace-only name is refused before scheduling', () => {
+	const baseline = baseForm();
+	const form = snapshotServerForm(baseline);
+	form.name = '   ';
+
+	const plan = planServerEdit(form, baseline, active);
+	const intent = buildServerScheduleIntent(form, baseline, plan);
+
+	assert.equal(serverScheduleIntentError(intent), 'Enter a server name before scheduling.');
 });
 
 test('an immediate save re-baselines only the sent fields', () => {

@@ -626,6 +626,49 @@ test('focusing the skip anchor never reflows and a following click still lands',
 	}
 });
 
+test('save all does not count a section whose schedulable draft intentionally remains', async () => {
+	setBatch(closedBatch());
+	const settings = makeSection('overview', 'Server Settings');
+	const configuration = makeSection('configuration', 'Server Configuration');
+	// Overview saved its immediate metadata but still holds a runtime draft that
+	// only the typed schedule can send. It must not inflate the aggregate count.
+	dirtySections.register({
+		id: settings.id,
+		label: settings.label,
+		isDirty: () => settings.flags.dirty,
+		saving: () => settings.flags.saving,
+		save: async () => {
+			settings.saves += 1;
+		},
+		undo: () => {
+			settings.undos += 1;
+		},
+		hasPendingSchedule: () => true
+	});
+	const toasts = captureToasts();
+	const ui = mountUi(CarbonFloatingActionBar, { onSelectSection: () => {} });
+	try {
+		await flush();
+		findButton(barElement(), 'Save all')?.click();
+		await flush(100);
+
+		assert.equal(settings.saves, 1, 'the safe metadata save still ran');
+		assert.equal(configuration.saves, 1, 'the configuration save ran');
+		assert.equal(
+			announcement(),
+			'Saved Server Configuration.',
+			'the pending runtime draft is not reported as a fully saved section'
+		);
+		assert.deepEqual(toasts.successes, [], 'no misleading Saved 2 sections aggregate');
+	} finally {
+		toasts.restore();
+		dirtySections.unregister('overview');
+		dirtySections.unregister('configuration');
+		ui.unmount();
+		resetScheduledBatch();
+	}
+});
+
 test('a server change during the last section save does not announce stale success', async () => {
 	const settings = makeSection('overview', 'Server Settings');
 	const configuration = makeSection('configuration', 'Server Configuration');
