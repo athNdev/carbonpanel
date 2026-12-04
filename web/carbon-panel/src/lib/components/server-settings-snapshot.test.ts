@@ -13,12 +13,13 @@ import { readFileSync } from 'node:fs';
 import { proxy } from 'svelte/internal/client';
 import { create } from '@bufbuild/protobuf';
 import type { DockerOverrides } from '$lib/proto/carbonpanel/v1/common_pb';
-import { DockerOverridesSchema } from '$lib/proto/carbonpanel/v1/common_pb';
+import { AdditionalPortSchema, DockerOverridesSchema } from '$lib/proto/carbonpanel/v1/common_pb';
 import type { UpdateServerRequest } from '$lib/proto/carbonpanel/v1/server_pb';
 import { UpdateServerRequestSchema } from '$lib/proto/carbonpanel/v1/server_pb';
 import {
 	dockerOverridesFingerprint,
 	serverFormDiffersFromBaseline,
+	serverUpdateRequestForSave,
 	snapshotServerForm
 } from './server-settings-snapshot';
 
@@ -301,6 +302,115 @@ test('changing only Loader Version is dirty and reverting it is clean', () => {
 	);
 });
 
+function completeForm(): UpdateServerRequest {
+	return create(UpdateServerRequestSchema, {
+		id: 'server-1',
+		name: 'alpha',
+		description: 'description',
+		port: 25565,
+		maxPlayers: 20,
+		memory: 4096,
+		modLoader: 'fabric',
+		mcVersion: '1.21.1',
+		loaderVersion: '0.16.5',
+		dockerImage: 'image:one',
+		detached: false,
+		autoStart: true,
+		tpsCommand: 'tps',
+		autoHibernate: false,
+		idleTimeoutMinutes: 10,
+		autoDeepSleep: false,
+		deepSleepTimeoutMinutes: 30,
+		additionalPorts: [
+			create(AdditionalPortSchema, {
+				name: 'BlueMap',
+				containerPort: 8100,
+				hostPort: 28100,
+				protocol: 'tcp',
+				exposePublic: true
+			})
+		],
+		dockerOverrides: create(DockerOverridesSchema, {
+			environment: { VIEW_DISTANCE: '12' }
+		})
+	});
+}
+
+test('a rename-only save omits unchanged recreation-triggering fields', () => {
+	const baseline = completeForm();
+	const form = snapshotServerForm(baseline);
+	form.name = 'renamed';
+
+	const request = serverUpdateRequestForSave(form, baseline);
+	assert.equal(request.id, 'server-1');
+	assert.equal(request.name, 'renamed');
+	assert.equal(request.maxPlayers, 0, 'unchanged max players is omitted (zero is not a write)');
+	assert.deepEqual(request.additionalPorts, [], 'unchanged additional ports are omitted');
+	assert.equal(request.dockerOverrides, undefined, 'unchanged Docker overrides are omitted');
+	assert.equal(request.port, undefined, 'unchanged optional port is absent');
+	assert.equal(request.autoStart, undefined, 'unchanged optional booleans are absent');
+	assert.equal(
+		request.loaderVersion,
+		undefined,
+		'an unrelated edit cannot resend or clear the pin'
+	);
+});
+
+test('a changed stop-bound field is the only recreation-triggering value sent', () => {
+	const baseline = completeForm();
+	const form = snapshotServerForm(baseline);
+	form.maxPlayers = 30;
+
+	const request = serverUpdateRequestForSave(form, baseline);
+	assert.equal(request.maxPlayers, 30);
+	assert.deepEqual(request.additionalPorts, []);
+	assert.equal(request.dockerOverrides, undefined);
+	assert.equal(request.name, '', 'unchanged name is omitted');
+});
+
+test('an additional port label edit is sent without other fields', () => {
+	const baseline = completeForm();
+	const form = snapshotServerForm(baseline);
+	form.additionalPorts[0].name = 'Map';
+
+	const request = serverUpdateRequestForSave(form, baseline);
+	assert.equal(request.additionalPorts.length, 1);
+	assert.equal(request.additionalPorts[0].name, 'Map');
+	assert.equal(request.additionalPorts[0].hostPort, 28100);
+	assert.equal(request.maxPlayers, 0);
+	assert.equal(request.dockerOverrides, undefined);
+});
+
+test('Docker override edits and clears keep their explicit presence', () => {
+	const baseline = completeForm();
+	const changed = snapshotServerForm(baseline);
+	changed.dockerOverrides = create(DockerOverridesSchema, {
+		environment: { VIEW_DISTANCE: '16' }
+	});
+	const changedRequest = serverUpdateRequestForSave(changed, baseline);
+	assert.equal(changedRequest.dockerOverrides?.environment.VIEW_DISTANCE, '16');
+	assert.equal(changedRequest.maxPlayers, 0);
+	assert.deepEqual(changedRequest.additionalPorts, []);
+
+	const cleared = snapshotServerForm(baseline);
+	cleared.dockerOverrides = undefined;
+	const clearedRequest = serverUpdateRequestForSave(cleared, baseline);
+	assert.ok(
+		clearedRequest.dockerOverrides,
+		'clearing every override sends an empty message instead of omitting the field'
+	);
+	assert.deepEqual(clearedRequest.dockerOverrides.environment, {});
+});
+
+test('a changed optional boolean keeps an explicit false', () => {
+	const baseline = completeForm();
+	const form = snapshotServerForm(baseline);
+	form.autoStart = false;
+
+	const request = serverUpdateRequestForSave(form, baseline);
+	assert.equal(request.autoStart, false);
+});
+
 test('a snapshot failure cannot wedge Save because saving is cleared in finally', () => {
 	const component = readFileSync(new URL('./server-settings.svelte', import.meta.url), 'utf8');
 	const start = component.indexOf('async function saveSettings');
@@ -355,6 +465,11 @@ test('the settings form hands the reactive source straight to the snapshot helpe
 	// in the shared helper the component delegates to.
 	assert.doesNotMatch(component, /\$state\.snapshot\([^)]*dockerOverrides/);
 	assert.match(component, /serverFormDiffersFromBaseline\(form, baseline\)/);
+	assert.match(
+		component,
+		/serverUpdateRequestForSave\(sent, baseline\)/,
+		'the save path must send only the fields that changed from the sent baseline'
+	);
 	const helper = readFileSync(new URL('./server-settings-snapshot.ts', import.meta.url), 'utf8');
 	assert.match(helper, /dockerOverridesFingerprint\(form\.dockerOverrides\)/);
 	assert.match(helper, /dockerOverridesFingerprint\(baseline\.dockerOverrides\)/);
