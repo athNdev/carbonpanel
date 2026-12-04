@@ -28,7 +28,9 @@
 		dirtySectionEntries,
 		dirtySectionScheduleRequest,
 		dirtySectionShakeTick,
-		dirtySections
+		dirtySections,
+		type DirtySectionEntry,
+		type DirtySectionSaveEligibility
 	} from '../../stores/dirty-sections.svelte';
 	import {
 		loadScheduledBatch,
@@ -56,6 +58,21 @@
 	/** Two carbon-shake cycles at --motion-slow (300ms each). */
 	const shakeMs = 600;
 
+	/**
+	 * The section owns its changed-field classification. The bar only consumes
+	 * the eligibility it registers, falling back to the older boolean for a
+	 * section that has not adopted the richer contract yet.
+	 */
+	function saveEligibilityOf(entry: DirtySectionEntry): DirtySectionSaveEligibility {
+		if (entry.saveEligibility) return entry.saveEligibility();
+		const ready = entry.saveReady?.() !== false;
+		return { canSave: ready, partial: !ready, reason: '' };
+	}
+
+	function hasPendingDraft(entry: DirtySectionEntry): boolean {
+		return entry.hasPendingDraft?.() ?? entry.hasPendingSchedule?.() ?? false;
+	}
+
 	let savingAll = $state(false);
 	let scheduleOpen = $state(false);
 	let addingToBatch = $state(false);
@@ -82,9 +99,31 @@
 		dirtyList.filter((entry) => entry.schedule && entry.scheduleReady?.() !== false)
 	);
 	/** Sections with at least one field the immediate save may write now. */
-	const savable = $derived(dirtyList.filter((entry) => entry.saveReady?.() !== false));
+	const savable = $derived(dirtyList.filter((entry) => saveEligibilityOf(entry).canSave));
+	/** Dirty sections whose eligible subset is only part of their changed fields. */
+	const constrained = $derived(
+		dirtyList.filter((entry) => {
+			const eligibility = saveEligibilityOf(entry);
+			return eligibility.partial || !eligibility.canSave;
+		})
+	);
 	const canSave = $derived(savable.length > 0);
-	const hasUnsavable = $derived(dirtyList.some((entry) => entry.saveReady?.() === false));
+	/** Some changed field anywhere cannot be written by this immediate save. */
+	const hasUnsavable = $derived(constrained.length > 0);
+	/**
+	 * Precise reasons from the sections themselves. A disabled Save explains
+	 * the actual blocker (validation, stop-only or next-restart) instead of a
+	 * blanket "stop or schedule" instruction.
+	 */
+	const saveConstraintReason = $derived(
+		[
+			...new Set(
+				constrained
+					.map((entry) => saveEligibilityOf(entry).reason)
+					.filter((reason) => reason !== '')
+			)
+		].join(' ')
+	);
 	/**
 	 * A pending typed Server patch that contains a stop-only runtime field can
 	 * only publish on Next restart. Configuration-only batches keep every
@@ -216,16 +255,16 @@
 	});
 
 	async function saveAll() {
-		if (savingAll || addingToBatch || dirtyCount === 0) return;
+		if (savingAll || addingToBatch || anySaving || dirtyCount === 0) return;
 		// Preserve the sections' own exit paths: an entry with no immediately
 		// safe field keeps its draft and is not asked to save a whole form.
 		const entries = [...savable];
-		const skipped = dirtyList.filter((entry) => entry.saveReady?.() === false);
+		const skipped = [...constrained];
 		if (entries.length === 0) {
-			const reason =
-				skipped.length > 0
-					? 'Stop the server before saving these changes, or schedule them.'
-					: 'No changes can be saved.';
+			const reasons = [
+				...new Set(skipped.map((entry) => saveEligibilityOf(entry).reason).filter(Boolean))
+			];
+			const reason = reasons.length > 0 ? reasons.join(' ') : 'No changes can be saved.';
 			toast.error(reason);
 			announcement = reason;
 			return;
@@ -255,6 +294,12 @@
 				// A save already in flight from the section itself is skipped, not
 				// double-submitted; it stays dirty until its own request settles.
 				if (entry.saving()) continue;
+				// The live decision can change between the click and this turn:
+				// an effect or another action may have made the remaining draft
+				// invalid or unsavable. Re-read it and leave those edits intact
+				// instead of starting a request that cannot carry them.
+				const live = saveEligibilityOf(entry);
+				if (!live.canSave) continue;
 				try {
 					await entry.save();
 				} catch (error) {
@@ -272,9 +317,10 @@
 					stoppedByServerChange = true;
 					break;
 				}
-				// A mixed Overview save can leave its schedulable runtime/name draft
-				// dirty. Do not count that section as fully saved in the aggregate.
-				if (!failure && !entry.hasPendingSchedule?.()) saved.push(entry.label);
+				// A mixed Overview save can leave any unsent draft (runtime/name,
+				// stop-only or an invalid value). Do not count that section as
+				// fully saved in the aggregate.
+				if (!failure && !hasPendingDraft(entry)) saved.push(entry.label);
 			}
 			// A change observed after the loop must not produce a stale success.
 			if (batchServerId !== undefined && serverId !== batchServerId) {
@@ -289,21 +335,32 @@
 				// The guard skipped the remaining sections; say so instead of
 				// reporting a partial batch as a completed save.
 				announcement = 'Save all stopped because the server changed.';
-			} else if (saved.length >= 2) {
-				// Single-section saves keep their own success toasts (restart hints,
-				// staging windows); the aggregate is only worth a toast for several.
-				toast.success(`Saved ${saved.length} sections.`);
-				announcement = `Saved ${saved.length} sections.`;
-			} else if (saved.length === 1) {
-				announcement = `Saved ${saved[0]}.`;
-			}
-			// A mixed bar (Configuration plus stop-only Overview drafts) saves
-			// the safe sections and leaves the stop-only draft untouched.
-			if (skipped.length > 0 && !failure) {
-				const labels = skipped.map((entry) => entry.label).join(', ');
-				const message = `${labels} still needs the server stopped, or scheduled.`;
-				toast.info(message);
-				announcement = announcement ? `${announcement} ${message}` : message;
+			} else {
+				if (saved.length >= 2) {
+					// Single-section saves keep their own success toasts (restart
+					// hints, staging windows); the aggregate is only worth a toast for
+					// several.
+					toast.success(`Saved ${saved.length} sections.`);
+					announcement = `Saved ${saved.length} sections.`;
+				} else if (saved.length === 1) {
+					announcement = `Saved ${saved[0]}.`;
+				}
+				// Name every draft that still needs another action. A section can
+				// keep a schedulable runtime/name draft, a stop-only draft or an
+				// invalid value; the section reports the precise reason through
+				// its eligibility closure.
+				const remaining = dirtyList
+					.filter((entry) => entry.isDirty())
+					.map((entry) => {
+						const reason = saveEligibilityOf(entry).reason;
+						return reason ? `${entry.label}: ${reason}` : '';
+					})
+					.filter(Boolean);
+				if (remaining.length > 0) {
+					const message = `Some changes still need another action. ${remaining.join(' ')}`;
+					toast.info(message);
+					announcement = announcement ? `${announcement} ${message}` : message;
+				}
 			}
 		} finally {
 			releaseSections(entries);
@@ -533,7 +590,7 @@
 						{#each dirtyList as entry (entry.id)}
 							<button
 								type="button"
-								class="focus-ring inline-flex min-h-10 max-w-full items-center gap-1.5 border border-border bg-background px-2.5 font-mono text-xs text-foreground transition-colors hover:bg-accent sm:min-h-8"
+								class="focus-ring inline-flex min-h-10 max-w-full items-center gap-[var(--carbon-button-icon-gap)] border border-border bg-background px-2.5 font-mono text-xs text-foreground transition-colors hover:bg-accent sm:min-h-8"
 								title="Review unsaved changes in {entry.label}"
 								onclick={() => onSelectSection?.(entry.id)}
 							>
@@ -556,7 +613,7 @@
 					{#if canSchedule}
 						<button
 							type="button"
-							class="focus-ring inline-flex min-h-10 w-full cursor-pointer items-center justify-center gap-1.5 border border-border bg-card px-3 font-sans text-xs whitespace-nowrap text-foreground transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-8 sm:w-auto"
+							class="focus-ring inline-flex min-h-10 w-full cursor-pointer items-center justify-center gap-[var(--carbon-button-icon-gap)] border border-border bg-card px-3 font-sans text-xs whitespace-nowrap text-foreground transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-8 sm:w-auto"
 							disabled={savingAll || anySaving || addingToBatch}
 							title="Stage these changes and choose when they apply"
 							onclick={() => (scheduleOpen = true)}
@@ -576,7 +633,7 @@
 						<button
 							type="button"
 							data-add-to-batch="true"
-							class="focus-ring inline-flex min-h-10 w-full cursor-pointer items-center justify-center gap-1.5 border border-border bg-card px-3 font-sans text-xs whitespace-nowrap text-foreground transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-8 sm:w-auto"
+							class="focus-ring inline-flex min-h-10 w-full cursor-pointer items-center justify-center gap-[var(--carbon-button-icon-gap)] border border-border bg-card px-3 font-sans text-xs whitespace-nowrap text-foreground transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-8 sm:w-auto"
 							disabled={savingAll || (anySaving && !addingToBatch)}
 							aria-disabled={addingToBatch ? 'true' : undefined}
 							aria-busy={addingToBatch ? 'true' : undefined}
@@ -595,7 +652,7 @@
 					{/if}
 					<button
 						type="button"
-						class="focus-ring inline-flex min-h-10 w-full cursor-pointer items-center justify-center gap-1.5 border border-border bg-card px-3 font-sans text-xs whitespace-nowrap text-foreground transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-8 sm:w-auto"
+						class="focus-ring inline-flex min-h-10 w-full cursor-pointer items-center justify-center gap-[var(--carbon-button-icon-gap)] border border-border bg-card px-3 font-sans text-xs whitespace-nowrap text-foreground transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-8 sm:w-auto"
 						disabled={savingAll || anySaving || addingToBatch}
 						title={anySaving
 							? 'Wait for the save in flight to finish before undoing'
@@ -609,15 +666,17 @@
 					</button>
 					<button
 						type="button"
-						class="focus-ring inline-flex min-h-10 w-full cursor-pointer items-center justify-center gap-1.5 bg-primary px-3 font-sans text-xs whitespace-nowrap text-primary-foreground transition-colors hover:bg-[var(--button-primary-hover)] disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-8 sm:w-auto"
-						disabled={savingAll || addingToBatch || !canSave}
-						title={!canSave
-							? 'Stop the server to apply these changes, or schedule them'
-							: pendingBatch
-								? 'Save and apply these edits now; the scheduled batch is not published'
+						class="focus-ring inline-flex min-h-10 w-full cursor-pointer items-center justify-center gap-[var(--carbon-button-icon-gap)] bg-primary px-3 font-sans text-xs whitespace-nowrap text-primary-foreground transition-colors hover:bg-[var(--button-primary-hover)] disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-8 sm:w-auto"
+						disabled={savingAll || anySaving || addingToBatch || !canSave}
+						title={anySaving
+							? 'Wait for the save in flight to finish'
+							: !canSave
+								? saveConstraintReason || 'No changed fields can be applied now.'
 								: hasUnsavable
-									? 'Save the sections that have fields safe to apply now'
-									: 'Save the unsaved changes'}
+									? `Save the fields that can be applied now. ${saveConstraintReason}`.trim()
+									: pendingBatch
+										? 'Save and apply these edits now; the scheduled batch is not published'
+										: 'Save the unsaved changes'}
 						onclick={saveAll}
 					>
 						{#if savingAll}
@@ -629,7 +688,9 @@
 							>{!canSave
 								? 'Save'
 								: pendingBatch
-									? 'Apply now'
+									? hasUnsavable
+										? 'Apply available'
+										: 'Apply now'
 									: hasUnsavable
 										? 'Save available'
 										: dirtyCount > 1

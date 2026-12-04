@@ -33,6 +33,7 @@
 - [Homepage UI fragments — Decision](homepage-fragments-decision.md) — The homepage reuses feature components consumed by the installed panel. It
 - [Homepage UI fragments — Decision (part 2)](homepage-fragments-decision-2.md) — Prerendered declarative shadow roots contain the actual component HTML and
 - [Image digest provenance](image-digest-provenance.md) — Resolved registry digests are recorded for every image; strict pinning is an opt-in runtime preflight, never a default.
+- [Immediate save eligibility and partial actions](immediate-save-eligibility.md) — The shared Unsaved changes bar saves only changed fields whose value is a valid immediate write, labels partial saves, and explains each excluded field.
 - [Instance owned proxy test sockets](test-listeners.md) — Proxy tests inject instance-owned socket factories and reject non-loopback binds before reaching the operating system.
 - [Library adoption fencing](library-adoption-fencing.md) — Compatibility approval is tuple-bound, binding outcomes keep their reported label, and an unmanaged target is never guessed from a folder name.
 - [Maintained guide publication — Decision](maintained-guide-publication.md) — Automatic docs-only publication of release-independent operational guides

@@ -7,10 +7,12 @@ owners: [oss-runtime]
 code_refs:
   - web/carbon-panel/src/lib/features/servers/server-edit-intent.ts
   - web/carbon-panel/src/lib/features/servers/server-field-scheduling.ts
+  - web/carbon-panel/src/lib/components/server-settings-snapshot.ts
   - web/carbon-panel/src/lib/components/server-settings.svelte
   - web/carbon-panel/src/lib/components/carbon/CarbonFloatingActionBar.svelte
   - web/carbon-panel/src/lib/components/ScheduleChangesDialog.svelte
   - web/carbon-panel/src/lib/stores/dirty-sections.svelte.ts
+  - web/carbon-panel/src/lib/features/servers/server-edit-intent.test.ts
 sources:
   - title: Stable 2.2 schedule-only design
     resource: https://carbonpanel.atlassian.net/browse/OSS-511
@@ -41,12 +43,15 @@ editor to Next restart. Configuration-only batches keep `next_restart`,
 `at_time` and `idle`.
 
 The footer and floating bar read one plan. The registry exposes `saveReady`,
-`scheduleReady`, `scheduleWindowPolicy`, `hasPendingSchedule` and a shared
-per-section in-flight flag, so a runtime-only draft gets no whole-form save and a
-footer action cannot race a bar-owned stage. Availability is a Svelte store, so a
-late adapter install re-enables the action without a remount. The schedule closure
-builds a reviewed field-presence intent with an explicit empty loader-pin clear;
-an empty name or non-int32 memory draft is refused before staging.
+`saveEligibility`, `scheduleReady`, `scheduleWindowPolicy`, `hasPendingDraft`,
+`hasPendingSchedule` and a shared per-section in-flight flag, so a runtime-only
+draft gets no whole-form save and a footer action cannot race a bar-owned stage.
+Availability is a Svelte store, so a late adapter install re-enables the action
+without a remount. The schedule closure builds a reviewed field-presence intent
+with an explicit empty loader-pin clear; an empty name or non-int32 memory draft
+is refused before staging. See
+[Immediate save eligibility and partial actions](immediate-save-eligibility.md)
+for valid-write filtering, partial labels, precise reasons and busy guards.
 
 # Consequences
 

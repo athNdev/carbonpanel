@@ -336,6 +336,12 @@ for (const status of [ServerStatus.RUNNING, ServerStatus.PAUSED, ServerStatus.DE
 			const entry = configurationEntry();
 			assert.equal(entry.isDirty(), true);
 			assert.equal(entry.saveReady?.(), false, 'the bar must not offer an immediate save');
+			assert.deepEqual(entry.saveEligibility?.(), {
+				canSave: false,
+				partial: true,
+				reason:
+					'The server is not confirmed stopped. Schedule these configuration changes instead of applying them now.'
+			});
 			assert.equal(entry.scheduleReady?.(), true, 'the bar can still stage this section');
 
 			await assert.rejects(entry.save(), /not confirmed stopped/);
@@ -381,6 +387,12 @@ test('Apply now is an immediate save and never stages a window', async () => {
 		await flush(10);
 		const applyNow = button(target, 'Apply now');
 		assert.ok(applyNow, 'the section exposes immediate apply');
+		const entry = configurationEntry();
+		assert.deepEqual(entry.saveEligibility?.(), {
+			canSave: true,
+			partial: false,
+			reason: ''
+		});
 		applyNow.click();
 		await flush();
 

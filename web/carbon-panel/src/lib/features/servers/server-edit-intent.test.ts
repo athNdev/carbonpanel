@@ -4,6 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { create } from '@bufbuild/protobuf';
 import { ServerStatus } from '$lib/proto/carbonpanel/v1/common_pb';
+import { AdditionalPortSchema, DockerOverridesSchema } from '$lib/proto/carbonpanel/v1/common_pb';
 import { UpdateServerRequestSchema } from '$lib/proto/carbonpanel/v1/server_pb';
 import { snapshotServerForm } from '$lib/components/server-settings-snapshot';
 import {
@@ -11,10 +12,14 @@ import {
 	SERVER_EDIT_FIELD_RULES,
 	applyImmediateSaveToBaseline,
 	buildImmediatePatch,
+	buildImmediateRequest,
 	buildServerScheduleIntent,
 	isCachedStopped,
 	modLoaderTakesVersion,
 	planServerEdit,
+	serverEditEligibility,
+	serverEditFieldError,
+	serverEditRemainingMessage,
 	serverScheduleIntentError,
 	validateServerMemoryMb,
 	type ServerEditField
@@ -342,6 +347,11 @@ test('memory schedules the exact MB value and refuses any non-int32 draft', () =
 			'Enter a whole-number Memory (MB) value from 1 to 2147483647 before scheduling.',
 			`${String(invalidValue)} is refused`
 		);
+		assert.equal(
+			serverEditEligibility(invalidPlan, form).reason,
+			'Enter a whole-number Memory (MB) value from 1 to 2147483647 before scheduling.',
+			'the bar names the memory validation instead of suggesting an impossible schedule'
+		);
 	}
 });
 
@@ -358,4 +368,182 @@ test('an immediate save re-baselines only the sent fields', () => {
 	assert.equal(next.name, 'renamed');
 	assert.equal(next.memory, 4096, 'the unsent runtime draft stays dirty');
 	assert.equal(next.mcVersion, '1.21.1');
+});
+
+test('active description plus memory saves the description and keeps memory schedulable', () => {
+	const baseline = baseForm();
+	const form = snapshotServerForm(baseline);
+	form.description = 'edited description';
+	form.memory = 8192;
+
+	const plan = planServerEdit(form, baseline, active);
+	const eligibility = serverEditEligibility(plan);
+	const request = buildImmediateRequest(form, baseline, plan);
+
+	assert.deepEqual(plan.immediate, ['description']);
+	assert.deepEqual(plan.invalid, []);
+	assert.deepEqual(plan.leftovers, ['memory']);
+	assert.deepEqual(plan.blocked, []);
+	assert.equal(eligibility.canSave, true);
+	assert.equal(eligibility.partial, true, 'the same section still has an unsent memory draft');
+	assert.equal(eligibility.reason, 'Schedule the remaining changes for the next restart.');
+	assert.equal(request.description, 'edited description');
+	assert.equal(request.memory, 0, 'the runtime draft is never in the immediate request');
+});
+
+test('a blank name is excluded while a valid description in the same section still saves', () => {
+	const baseline = baseForm();
+	const form = snapshotServerForm(baseline);
+	form.name = '   ';
+	form.description = 'edited description';
+
+	const plan = planServerEdit(form, baseline, active);
+	const eligibility = serverEditEligibility(plan);
+	const sent = buildImmediateRequest(form, baseline, plan);
+
+	assert.deepEqual(plan.immediate, ['description']);
+	assert.deepEqual(plan.invalid, ['name']);
+	assert.equal(plan.leftovers.includes('name'), true);
+	assert.equal(eligibility.canSave, true);
+	assert.equal(eligibility.partial, true);
+	assert.equal(eligibility.reason, 'Enter a server name before saving.');
+	assert.equal(sent.name, '', 'the blank name is not sent');
+	assert.equal(sent.description, 'edited description');
+});
+
+test('a section with only a blank name has no immediate write and an exact reason', () => {
+	const baseline = baseForm();
+	const form = snapshotServerForm(baseline);
+	form.name = '   ';
+
+	const plan = planServerEdit(form, baseline, active);
+	const eligibility = serverEditEligibility(plan);
+
+	assert.deepEqual(plan.immediate, []);
+	assert.deepEqual(plan.invalid, ['name']);
+	assert.equal(plan.canSaveImmediately, false);
+	assert.deepEqual(eligibility, {
+		canSave: false,
+		partial: true,
+		reason: 'Enter a server name before saving.'
+	});
+});
+
+test('a description clear is a wire no-op and is excluded from the immediate subset', () => {
+	const baseline = baseForm();
+	const form = snapshotServerForm(baseline);
+	form.description = '';
+
+	const plan = planServerEdit(form, baseline, active);
+	const eligibility = serverEditEligibility(plan);
+	const request = buildImmediateRequest(form, baseline, plan);
+
+	assert.deepEqual(plan.immediate, []);
+	assert.deepEqual(plan.invalid, ['description']);
+	assert.equal(eligibility.canSave, false);
+	assert.equal(
+		eligibility.reason,
+		'Description cannot be cleared with an immediate save. Enter a value or undo this edit.'
+	);
+	assert.equal(request.description, '', 'the no-op clear is not sent as a real update');
+});
+
+test('stopped runtime fields stay immediate while an invalid name in the same draft is excluded', () => {
+	const baseline = baseForm();
+	const form = snapshotServerForm(baseline);
+	form.name = '   ';
+	form.memory = 8192;
+
+	const plan = planServerEdit(form, baseline, stopped);
+	const request = buildImmediateRequest(form, baseline, plan);
+
+	assert.deepEqual(plan.immediate, ['memory']);
+	assert.deepEqual(plan.invalid, ['name']);
+	assert.equal(plan.canSaveImmediately, true);
+	assert.equal(plan.leftovers.includes('name'), true);
+	assert.equal(request.memory, 8192, 'a confirmed-stopped runtime edit keeps its immediate path');
+	assert.equal(request.name, '', 'the invalid name is not sent');
+});
+
+test('numeric sentinels and an empty additional-port list are not immediate writes', () => {
+	const baseline = baseForm();
+	baseline.additionalPorts = [
+		create(AdditionalPortSchema, {
+			name: 'map',
+			containerPort: 8100,
+			hostPort: 28100,
+			protocol: 'tcp',
+			exposePublic: true
+		})
+	];
+	const form = snapshotServerForm(baseline);
+	form.port = undefined;
+	form.memory = 0;
+	form.additionalPorts = [];
+
+	assert.equal(
+		serverEditFieldError('port', form),
+		'Enter a Port between 1 and 65535 before saving.'
+	);
+	assert.equal(
+		serverEditFieldError('memory', form),
+		'Enter a whole-number Memory (MB) value from 1 to 2147483647 before scheduling.'
+	);
+	assert.equal(
+		serverEditFieldError('additionalPorts', form),
+		'Additional Ports cannot be cleared with an immediate save. Keep at least one port or undo this edit.'
+	);
+
+	const plan = planServerEdit(form, baseline, stopped);
+	assert.deepEqual(plan.immediate, []);
+	assert.deepEqual(plan.invalid, ['port', 'memory', 'additionalPorts']);
+	assert.equal(serverEditEligibility(plan).canSave, false);
+	assert.match(serverEditRemainingMessage(plan), /Port between 1 and 65535/);
+	assert.match(serverEditRemainingMessage(plan), /whole-number Memory/);
+	assert.match(serverEditRemainingMessage(plan), /Additional Ports cannot be cleared/);
+});
+
+test('a runtime-only active plan explains the next-restart path without a blanket stop', () => {
+	const baseline = baseForm();
+	const form = snapshotServerForm(baseline);
+	form.memory = 2045;
+
+	const plan = planServerEdit(form, baseline, active);
+	const eligibility = serverEditEligibility(plan);
+
+	assert.deepEqual(plan.immediate, []);
+	assert.equal(eligibility.canSave, false);
+	assert.equal(eligibility.partial, true);
+	assert.equal(eligibility.reason, 'Schedule the remaining changes for the next restart.');
+	assert.doesNotMatch(eligibility.reason, /stop/i);
+});
+
+test('cleared Docker overrides are an explicit write while an empty port list is a no-op', () => {
+	const baseline = baseForm();
+	baseline.dockerOverrides = create(DockerOverridesSchema, {
+		environment: { VIEW_DISTANCE: '12' }
+	});
+	baseline.additionalPorts = [
+		create(AdditionalPortSchema, {
+			name: 'map',
+			containerPort: 8100,
+			hostPort: 28100,
+			protocol: 'tcp',
+			exposePublic: true
+		})
+	];
+	const form = snapshotServerForm(baseline);
+	form.dockerOverrides = undefined;
+	form.additionalPorts = [];
+
+	const plan = planServerEdit(form, baseline, stopped);
+	const request = buildImmediateRequest(form, baseline, plan);
+
+	assert.equal(serverEditFieldError('dockerOverrides', form), '');
+	assert.equal(plan.immediate.includes('dockerOverrides'), true);
+	assert.equal(plan.immediate.includes('additionalPorts'), false);
+	assert.equal(plan.invalid.includes('additionalPorts'), true);
+	assert.ok(request.dockerOverrides, 'the clear is sent as an empty message');
+	assert.deepEqual(request.dockerOverrides.environment, {});
+	assert.deepEqual(request.additionalPorts, [], 'the unencodable port clear stays a no-op');
 });

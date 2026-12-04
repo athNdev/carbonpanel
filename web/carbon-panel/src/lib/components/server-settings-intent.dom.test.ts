@@ -45,8 +45,10 @@ const { rpcClient } = await import('$lib/api/rpc-client');
 const { ServerSchema, ServerStatus, ModLoader } =
 	await import('$lib/proto/carbonpanel/v1/common_pb');
 const { NodeSchema, NodeStatus } = await import('$lib/proto/carbonpanel/v1/node_pb');
-const { ConfigApplyWindow } = await import('$lib/proto/carbonpanel/v1/config_pb');
+const { ConfigApplyWindow, ConfigCategorySchema, ConfigPropertySchema } =
+	await import('$lib/proto/carbonpanel/v1/config_pb');
 const { default: ServerSettings } = await import('./server-settings.svelte');
+const { default: ServerConfiguration } = await import('./server-configuration.svelte');
 const { default: CarbonFloatingActionBar } =
 	await import('./carbon/CarbonFloatingActionBar.svelte');
 const { resetScheduledBatch } = await import('$lib/stores/scheduled-batch');
@@ -177,6 +179,34 @@ function closedBatch() {
 	};
 }
 
+function activeConfig(value: string) {
+	return [
+		create(ConfigCategorySchema, {
+			name: 'Gameplay',
+			properties: [
+				create(ConfigPropertySchema, {
+					key: 'motd',
+					label: 'MOTD',
+					value,
+					type: 'text',
+					required: false,
+					system: false,
+					ephemeral: false,
+					envVar: 'MOTD',
+					options: []
+				})
+			]
+		})
+	];
+}
+
+function editMotd(target: HTMLElement, value: string) {
+	const motd = target.querySelector('input[id$="-motd"]') as HTMLInputElement | null;
+	assert.ok(motd, 'the configuration field renders');
+	motd.value = value;
+	motd.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true }));
+}
+
 function mountBoth(source = server) {
 	const settingsTarget = document.createElement('div');
 	const barTarget = document.createElement('div');
@@ -272,10 +302,13 @@ test('an active runtime edit schedules Next restart through the typed fixture', 
 		const save = button(ui.settingsTarget, 'Save Changes');
 		assert.ok(save);
 		assert.equal(save.disabled, true, 'a runtime-only edit has no immediate save');
+		const barSave = button(ui.barTarget, 'Save');
+		assert.ok(barSave);
+		assert.equal(barSave.disabled, true, 'the shared bar uses the same no-immediate decision');
 		assert.equal(
-			button(ui.barTarget, 'Save')?.disabled,
-			true,
-			'the shared bar uses the same no-immediate decision'
+			barSave.title,
+			'Schedule the remaining changes for the next restart.',
+			'the bar names the next-restart path instead of a blanket stop-or-schedule reason'
 		);
 		const schedule = button(ui.settingsTarget, 'Schedule changes');
 		assert.ok(schedule);
@@ -851,6 +884,348 @@ test('a whitespace-only Overview name cannot be scheduled', async () => {
 			'the bar does not offer an invalid stage'
 		);
 		assert.equal(stages.length, 0);
+	} finally {
+		ui.destroy();
+	}
+});
+
+test('active description plus memory saves only the description and keeps memory editable', async () => {
+	const updates = installBase();
+	const stages = installStageFixture();
+	const ui = mountBoth();
+	try {
+		await flush();
+		type(control(ui.settingsTarget, 'description'), 'edited description');
+		type(control(ui.settingsTarget, 'memory'), '2045');
+		await flush();
+
+		const save = button(ui.barTarget, 'Save available');
+		assert.ok(save, 'the same section exposes its safe subset');
+		assert.equal(save.disabled, false);
+		assert.match(save.title, /Schedule the remaining changes for the next restart/);
+		save.click();
+		await flush();
+
+		assert.equal(updates.length, 1);
+		assert.equal(updates[0].description, 'edited description');
+		assert.equal(updates[0].memory, 0, 'memory never enters the immediate request');
+		assert.equal(
+			control(ui.settingsTarget, 'memory').value,
+			'2045',
+			'the unsent memory draft stays editable'
+		);
+		const remaining = button(ui.barTarget, 'Save');
+		assert.ok(remaining, 'the bar stays for the remaining draft');
+		assert.equal(remaining.disabled, true, 'no second immediate write remains');
+		assert.match(remaining.title, /Schedule the remaining changes/);
+		assert.ok(button(ui.barTarget, 'Schedule changes'), 'the schedule path stays available');
+		assert.equal(stages.length, 0, 'saving metadata never stages the batch');
+	} finally {
+		ui.destroy();
+	}
+});
+
+test('active metadata-only edits keep the plain Save action and send the safe value', async () => {
+	const updates = installBase();
+	const ui = mountBoth();
+	try {
+		await flush();
+		type(control(ui.settingsTarget, 'name'), 'renamed');
+		await flush();
+
+		const save = button(ui.barTarget, 'Save');
+		assert.ok(save, 'a fully immediate section uses the plain Save label');
+		assert.equal(save.disabled, false);
+		save.click();
+		await flush();
+
+		assert.equal(updates.length, 1);
+		assert.equal(updates[0].name, 'renamed');
+		assert.equal(updates[0].memory, 0);
+		assert.equal(ui.barTarget.querySelector('[data-carbon-floating-action-bar]'), null);
+	} finally {
+		ui.destroy();
+	}
+});
+
+test('a stopped Overview keeps the whole-form immediate save with its runtime fields', async () => {
+	const updates = installBase();
+	const stoppedServer = create(ServerSchema, {
+		id: 'srv-stopped',
+		name: 'stopped',
+		description: 'description',
+		port: 25565,
+		maxPlayers: 20,
+		memory: 4096,
+		mcVersion: '1.21.1',
+		loaderVersion: '',
+		dockerImage: 'image:one',
+		status: ServerStatus.STOPPED
+	});
+	const ui = mountBoth(stoppedServer);
+	try {
+		await flush();
+		type(control(ui.settingsTarget, 'name'), 'renamed');
+		type(control(ui.settingsTarget, 'memory'), '8192');
+		await flush();
+
+		const save = button(ui.barTarget, 'Save');
+		assert.ok(save, 'a stopped server keeps the immediate path');
+		assert.equal(save.disabled, false);
+		assert.equal(
+			button(ui.barTarget, 'Schedule changes'),
+			undefined,
+			'a stopped whole-form save has nothing to schedule'
+		);
+		save.click();
+		await flush();
+
+		assert.equal(updates.length, 1);
+		assert.equal(updates[0].name, 'renamed');
+		assert.equal(updates[0].memory, 8192, 'the stopped runtime value is sent immediately');
+	} finally {
+		ui.destroy();
+	}
+});
+
+test('a blank name is excluded while the valid description saves and stays editable', async () => {
+	const updates = installBase();
+	const ui = mountBoth();
+	try {
+		await flush();
+		type(control(ui.settingsTarget, 'name'), '   ');
+		type(control(ui.settingsTarget, 'description'), 'edited description');
+		await flush();
+
+		const save = button(ui.barTarget, 'Save available');
+		assert.ok(save);
+		assert.match(save.title, /Enter a server name before saving\./);
+		save.click();
+		await flush();
+
+		assert.equal(updates.length, 1);
+		assert.equal(updates[0].description, 'edited description');
+		assert.equal(updates[0].name, '', 'the empty name is not sent as a write');
+		assert.equal(
+			control(ui.settingsTarget, 'name').value,
+			'   ',
+			'the invalid field stays editable'
+		);
+		assert.match(
+			ui.settingsTarget.textContent ?? '',
+			/Enter a server name before saving\./,
+			'the section explains why the name was excluded'
+		);
+	} finally {
+		ui.destroy();
+	}
+});
+
+test('a stopped partial save keeps the excluded invalid name dirty', async () => {
+	const updates = installBase();
+	const stoppedServer = create(ServerSchema, {
+		id: 'srv-stopped-partial',
+		name: 'stopped',
+		description: 'description',
+		port: 25565,
+		maxPlayers: 20,
+		memory: 4096,
+		mcVersion: '1.21.1',
+		loaderVersion: '',
+		dockerImage: 'image:one',
+		status: ServerStatus.STOPPED
+	});
+	const ui = mountBoth(stoppedServer);
+	try {
+		await flush();
+		type(control(ui.settingsTarget, 'name'), '   ');
+		type(control(ui.settingsTarget, 'memory'), '8192');
+		await flush();
+
+		const save = button(ui.barTarget, 'Save available');
+		assert.ok(save, 'the valid memory write is still offered');
+		save.click();
+		await flush();
+
+		assert.equal(updates.length, 1);
+		assert.equal(updates[0].memory, 8192);
+		assert.equal(updates[0].name, '', 'the invalid name is not sent');
+		assert.equal(
+			control(ui.settingsTarget, 'name').value,
+			'   ',
+			'the excluded name is not re-baselined as saved'
+		);
+		const remaining = button(ui.barTarget, 'Save');
+		assert.ok(remaining);
+		assert.equal(remaining.disabled, true, 'only the invalid draft remains');
+		assert.match(remaining.title, /Enter a server name before saving\./);
+	} finally {
+		ui.destroy();
+	}
+});
+
+test('clearing the description is refused with the exact no-op reason', async () => {
+	installBase();
+	const ui = mountBoth();
+	try {
+		await flush();
+		type(control(ui.settingsTarget, 'description'), '');
+		await flush();
+
+		const save = button(ui.barTarget, 'Save');
+		assert.ok(save);
+		assert.equal(save.disabled, true, 'a blank description cannot clear the stored value');
+		assert.equal(
+			save.title,
+			'Description cannot be cleared with an immediate save. Enter a value or undo this edit.'
+		);
+		assert.match(
+			ui.settingsTarget.textContent ?? '',
+			/Description cannot be cleared with an immediate save/,
+			'the section shows the same precise reason'
+		);
+	} finally {
+		ui.destroy();
+	}
+});
+
+test('a failed metadata save keeps the draft and retry succeeds', async () => {
+	const updates = installBase();
+	let fail = true;
+	(rpcClient as unknown as { server: Record<string, unknown> }).server = {
+		updateServer: async (request: Record<string, unknown>) => {
+			if (fail) {
+				fail = false;
+				throw new Error('permission denied');
+			}
+			updates.push(request);
+			return {};
+		}
+	};
+	const ui = mountBoth();
+	try {
+		await flush();
+		type(control(ui.settingsTarget, 'name'), 'renamed');
+		await flush();
+
+		button(ui.barTarget, 'Save')!.click();
+		await flush();
+		assert.equal(updates.length, 0);
+		assert.ok(
+			toasts.some((entry) => entry.includes('Failed to update server settings')),
+			'the existing failed-RPC handling is preserved'
+		);
+		assert.equal(control(ui.settingsTarget, 'name').value, 'renamed', 'the draft is kept');
+
+		button(ui.barTarget, 'Save')!.click();
+		await flush();
+		assert.equal(updates.length, 1, 'the retry sends the same unchanged draft once');
+		assert.equal(updates[0].name, 'renamed');
+	} finally {
+		ui.destroy();
+	}
+});
+
+test('an active Configuration section is never counted as saved by a mixed immediate action', async () => {
+	const updates = installBase();
+	const configRequests: Array<Record<string, unknown>> = [];
+	(rpcClient as unknown as { config: Record<string, unknown> }).config = {
+		getServerConfig: async () => ({ categories: activeConfig('live') }),
+		getUpdateBatch: async () => closedBatch(),
+		updateServerConfig: async (request: Record<string, unknown>) => {
+			configRequests.push(request);
+			return { categories: activeConfig('live') };
+		},
+		discardUpdateBatch: async () => ({})
+	};
+
+	const settingsTarget = document.createElement('div');
+	const configTarget = document.createElement('div');
+	const barTarget = document.createElement('div');
+	document.body.append(settingsTarget, configTarget, barTarget);
+	const settingsUi = mount(ServerSettings as never, {
+		target: settingsTarget,
+		props: { server }
+	});
+	const configUi = mount(ServerConfiguration as never, {
+		target: configTarget,
+		props: { server }
+	});
+	const barUi = mount(CarbonFloatingActionBar as never, {
+		target: barTarget,
+		props: { serverId: server.id }
+	});
+	try {
+		await flush();
+		type(control(settingsTarget, 'name'), 'renamed');
+		editMotd(configTarget, 'scheduled-only');
+		await flush();
+
+		const save = button(barTarget, 'Save available');
+		assert.ok(save, 'the mixed action labels its partial scope');
+		assert.match(save.title, /not confirmed stopped/);
+		save.click();
+		await flush();
+
+		assert.equal(updates.length, 1, 'the safe Overview metadata saved');
+		assert.equal(updates[0].name, 'renamed');
+		assert.equal(configRequests.length, 0, 'the active Configuration section never applies now');
+		assert.ok(barTarget.querySelector('[data-carbon-floating-action-bar]'));
+		assert.match(
+			barTarget.querySelector('[role="status"]')?.textContent ?? '',
+			/Server Configuration: The server is not confirmed stopped/,
+			'the aggregate names the still-unsaved section and its reason'
+		);
+		assert.ok(button(barTarget, 'Schedule changes'), 'the configuration schedule stays available');
+	} finally {
+		unmount(settingsUi);
+		unmount(configUi);
+		unmount(barUi);
+		dirtySections.unregister('overview');
+		dirtySections.unregister('configuration');
+		settingsTarget.remove();
+		configTarget.remove();
+		barTarget.remove();
+	}
+});
+
+test('an edit typed while a metadata save is in flight stays dirty', async () => {
+	const updates: Array<Record<string, unknown>> = [];
+	let release!: () => void;
+	const gate = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	installBase();
+	(rpcClient as unknown as { server: Record<string, unknown> }).server = {
+		updateServer: async (request: Record<string, unknown>) => {
+			updates.push(request);
+			await gate;
+			return {};
+		}
+	};
+	const ui = mountBoth();
+	try {
+		await flush();
+		type(control(ui.settingsTarget, 'name'), 'saved name');
+		await flush();
+		button(ui.barTarget, 'Save')!.click();
+		await flush(20);
+		type(control(ui.settingsTarget, 'description'), 'typed during save');
+		await flush(10);
+		release();
+		await flush();
+
+		assert.equal(updates.length, 1);
+		assert.equal(updates[0].name, 'saved name');
+		assert.equal(updates[0].description, '', 'the in-flight save carries the click-time snapshot');
+		assert.equal(
+			control(ui.settingsTarget, 'description').value,
+			'typed during save',
+			'the concurrent edit is not dropped'
+		);
+		const save = button(ui.barTarget, 'Save');
+		assert.ok(save, 'the concurrent edit keeps the bar available');
+		assert.equal(save.disabled, false);
 	} finally {
 		ui.destroy();
 	}

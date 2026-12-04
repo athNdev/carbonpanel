@@ -526,6 +526,15 @@ one at https://mozilla.org/MPL/2.0/.
 			// While an instance is active the bar must not offer an immediate
 			// apply for this section; its only path is the schedule closure.
 			saveReady: () => confirmedStopped,
+			saveEligibility: () =>
+				confirmedStopped
+					? { canSave: hasChanges, partial: false, reason: '' }
+					: {
+							canSave: false,
+							partial: true,
+							reason:
+								'The server is not confirmed stopped. Schedule these configuration changes instead of applying them now.'
+						},
 			scheduleReady: () => hasChanges && !isSaving,
 			schedule: (window, expectedRevision, expectedBatchId, options) =>
 				runPersist(

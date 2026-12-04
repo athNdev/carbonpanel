@@ -20,6 +20,20 @@
 import { derived, get, writable } from 'svelte/store';
 import type { ScheduleWindowDraft } from '$lib/features/servers/schedule-window';
 
+/**
+ * One section's immediate-save decision. `canSave` means at least one changed
+ * field can travel in a valid immediate request now. `partial` means the
+ * section still has changed fields the immediate request deliberately leaves
+ * out (a schedule-only runtime field, a stop-only field, or an invalid value).
+ * `reason` is the precise operator-facing constraint for the excluded fields;
+ * the bar never re-classifies fields itself.
+ */
+export interface DirtySectionSaveEligibility {
+	readonly canSave: boolean;
+	readonly partial: boolean;
+	readonly reason: string;
+}
+
 export interface DirtySectionEntry {
 	/** Stable id — doubles as the server-view tab id so bar chips can deep-link. */
 	readonly id: string;
@@ -35,10 +49,18 @@ export interface DirtySectionEntry {
 	readonly saving: () => boolean;
 	/**
 	 * Optional: false when the section has no changed field it may write now
-	 * (for example, Overview with only stop-only runtime edits). The bar must
-	 * not call `save()` in that state.
+	 * (for example, Overview with only stop-only runtime edits). Kept for
+	 * sections/tests that predate `saveEligibility`; the bar prefers the
+	 * richer eligibility when it is registered.
 	 */
 	readonly saveReady?: () => boolean;
+	/**
+	 * Optional: one immediate-save decision for the bar. It reports both
+	 * whether anything is writable and why other changed fields are excluded,
+	 * so the bar can label a partial save and explain a disabled one without
+	 * owning a second field classification.
+	 */
+	readonly saveEligibility?: () => DirtySectionSaveEligibility;
 	/**
 	 * Optional: stage this section's current edits on an apply window without
 	 * applying them. Only sections whose writes the batch can carry register it.
@@ -67,6 +89,13 @@ export interface DirtySectionEntry {
 	 * fully saved in its aggregate message.
 	 */
 	readonly hasPendingSchedule?: () => boolean;
+	/**
+	 * Optional: the complete leftover-draft flag. It is true for any changed
+	 * field the immediate save leaves behind, including a non-schedulable
+	 * stop-only field or an invalid value, not just a schedulable runtime/name
+	 * draft. The bar prefers it over `hasPendingSchedule`.
+	 */
+	readonly hasPendingDraft?: () => boolean;
 }
 
 interface RegistryState {

@@ -447,8 +447,11 @@ test('a snapshot failure cannot wedge Save because saving is cleared in finally'
 	assert.ok(close > open, 'the finally block must be balanced');
 	assert.match(body.slice(open + 1, close), /saving = false/);
 
-	// The successful save still moves the baseline to the sent snapshot.
-	assert.match(body, /await rpcClient\.server\.updateServer\(request\);[\s\S]*baseline = sent;/);
+	// The successful save still moves the baseline to the sent values.
+	assert.match(
+		body,
+		/await rpcClient\.server\.updateServer\(request\);[\s\S]*baseline = applyImmediateSaveToBaseline\(baseline, sent, attemptPlan\.immediate\);/
+	);
 });
 
 test('the settings form hands the reactive source straight to the snapshot helpers', () => {
@@ -467,10 +470,19 @@ test('the settings form hands the reactive source straight to the snapshot helpe
 	assert.match(component, /serverFormDiffersFromBaseline\(form, baseline\)/);
 	assert.match(
 		component,
-		/serverUpdateRequestForSave\(sent, baseline\)/,
-		'the save path must send only the fields that changed from the sent baseline'
+		/buildImmediateRequest\(sent, baseline, attemptPlan\)/,
+		'the save path must send only the writable fields that changed from the sent baseline'
 	);
 	const helper = readFileSync(new URL('./server-settings-snapshot.ts', import.meta.url), 'utf8');
 	assert.match(helper, /dockerOverridesFingerprint\(form\.dockerOverrides\)/);
 	assert.match(helper, /dockerOverridesFingerprint\(baseline\.dockerOverrides\)/);
+	const intent = readFileSync(
+		new URL('../features/servers/server-edit-intent.ts', import.meta.url),
+		'utf8'
+	);
+	assert.match(
+		intent,
+		/serverUpdateRequestForSave\(form, baseline\)/,
+		'the stopped branch keeps the historical whole-form diff before stripping excluded fields'
+	);
 });

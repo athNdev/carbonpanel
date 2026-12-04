@@ -27,6 +27,7 @@ import type { UpdateServerRequest } from '$lib/proto/carbonpanel/v1/server_pb';
 import { UpdateServerRequestSchema } from '$lib/proto/carbonpanel/v1/server_pb';
 import {
 	dockerOverridesFingerprint,
+	serverUpdateRequestForSave,
 	snapshotServerForm
 } from '$lib/components/server-settings-snapshot';
 
@@ -147,6 +148,14 @@ export interface ServerEditPlan {
 	readonly schedulable: readonly ServerEditField[];
 	/** Changed fields that need a stopped server and have no schedule path. */
 	readonly blocked: readonly ServerEditField[];
+	/**
+	 * Changed fields excluded from `immediate` because their current value
+	 * cannot be encoded as a real write (empty name, blank description clear,
+	 * a numeric sentinel, an attempted clear of every additional port).
+	 */
+	readonly invalid: readonly ServerEditField[];
+	/** Operator-facing reasons for `invalid` and `blocked`, in field order. */
+	readonly problems: readonly ServerEditFieldProblem[];
 	/** Immediate save leaves these drafts in place for a later action. */
 	readonly leftovers: readonly ServerEditField[];
 	/** True when the section or bar can save at least one safe field now. */
@@ -161,6 +170,19 @@ export interface ServerEditPlan {
 	readonly nextRestartOnly: boolean;
 	/** True when the schedule intent contains a stop-only runtime field. */
 	readonly includesRuntime: boolean;
+}
+
+/** A changed field the immediate request must leave out, with operator copy. */
+export interface ServerEditFieldProblem {
+	readonly field: ServerEditField;
+	readonly message: string;
+}
+
+/** The register-facing immediate-save decision for one section. */
+export interface ServerEditEligibility {
+	readonly canSave: boolean;
+	readonly partial: boolean;
+	readonly reason: string;
 }
 
 function sameSerialized(left: unknown, right: unknown): boolean {
@@ -204,14 +226,87 @@ export function isCachedStopped(status: number, stoppedStatus: number): boolean 
 	return status === stoppedStatus;
 }
 
+function nonEmpty(value: string | undefined): boolean {
+	return (value ?? '').trim() !== '';
+}
+
+function isPort(value: number | undefined): boolean {
+	return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 65535;
+}
+
+function isPositiveInteger(value: number | undefined): boolean {
+	return typeof value === 'number' && Number.isInteger(value) && value > 0;
+}
+
+function isNonNegativeInteger(value: number | undefined): boolean {
+	return typeof value === 'number' && Number.isInteger(value) && value >= 0;
+}
+
+/**
+ * Why a changed field cannot travel in a valid immediate request. The
+ * `UpdateServer` wire format uses several sentinels ("absent string",
+ * `max_players = 0`, `memory = 0`, empty additional ports) that mean "leave
+ * the stored value alone", so a draft that lands on one of them would be a
+ * silent no-op. Empty names and blank descriptions are ignored for the same
+ * reason. Returns an empty string when the value is writable.
+ */
+export function serverEditFieldError(field: ServerEditField, form: UpdateServerRequest): string {
+	switch (field) {
+		case 'name':
+			return nonEmpty(form.name) ? '' : 'Enter a server name before saving.';
+		case 'description':
+			return (form.description ?? '') !== ''
+				? ''
+				: 'Description cannot be cleared with an immediate save. Enter a value or undo this edit.';
+		case 'port':
+			return isPort(form.port) ? '' : 'Enter a Port between 1 and 65535 before saving.';
+		case 'maxPlayers':
+			return isPositiveInteger(form.maxPlayers)
+				? ''
+				: 'Enter a Max Players value greater than 0 before saving.';
+		case 'memory':
+			// One parser for the raw control, the typed stage and this eligibility:
+			// an empty, fractional or out-of-int32 draft keeps its raw text and is
+			// never coerced into a different allocation.
+			return validateServerMemoryMb(form.memory).error;
+		case 'modLoader':
+			return nonEmpty(form.modLoader) ? '' : 'Choose a Mod Loader before saving.';
+		case 'mcVersion':
+			return nonEmpty(form.mcVersion) ? '' : 'Choose a Minecraft Version before saving.';
+		case 'dockerImage':
+			return nonEmpty(form.dockerImage) ? '' : 'Enter a Docker Image before saving.';
+		case 'idleTimeoutMinutes':
+			return isNonNegativeInteger(form.idleTimeoutMinutes)
+				? ''
+				: 'Idle minutes before freeze must be zero or greater.';
+		case 'deepSleepTimeoutMinutes':
+			return isNonNegativeInteger(form.deepSleepTimeoutMinutes)
+				? ''
+				: 'Idle minutes before deep sleep must be zero or greater.';
+		case 'additionalPorts':
+			return form.additionalPorts.length > 0
+				? ''
+				: 'Additional Ports cannot be cleared with an immediate save. Keep at least one port or undo this edit.';
+		default:
+			return '';
+	}
+}
+
+function problemFor(field: ServerEditField, form: UpdateServerRequest): ServerEditFieldProblem[] {
+	const message = serverEditFieldError(field, form);
+	return message ? [{ field, message }] : [];
+}
+
 /**
  * Decide what can be saved now, what must be scheduled and what stays a draft.
  *
  * While the cached status is stopped the whole historical form save remains
- * available, so every changed field is immediate and nothing is scheduled or
- * blocked; the backend still re-checks admission. While active only metadata is
- * immediate: runtime fields are scheduled and the remaining stop-only fields
- * stay dirty with an explicit refusal.
+ * available, so every changed field is an immediate candidate; otherwise only
+ * metadata is. A candidate whose value cannot be encoded as a real write (for
+ * example an empty name, a blank description clear, or a numeric sentinel) is
+ * excluded from `immediate` and reported in `problems`, so one invalid field
+ * never blocks saving a valid one in the same section. The backend still
+ * re-checks stop admission for the stopped branch.
  */
 export function planServerEdit(
 	form: UpdateServerRequest,
@@ -223,14 +318,28 @@ export function planServerEdit(
 	);
 
 	if (options.cachedStopped) {
+		const immediate: ServerEditField[] = [];
+		const invalid: ServerEditField[] = [];
+		const problems: ServerEditFieldProblem[] = [];
+		for (const field of changed) {
+			const fieldProblems = problemFor(field, form);
+			if (fieldProblems.length > 0) {
+				invalid.push(field);
+				problems.push(...fieldProblems);
+			} else {
+				immediate.push(field);
+			}
+		}
 		return {
 			cachedStopped: true,
 			changed,
-			immediate: changed,
+			immediate,
 			schedulable: [],
 			blocked: [],
-			leftovers: [],
-			canSaveImmediately: changed.length > 0,
+			invalid,
+			problems,
+			leftovers: changed.filter((field) => !immediate.includes(field)),
+			canSaveImmediately: immediate.length > 0,
 			canSchedule: false,
 			nextRestartOnly: false,
 			includesRuntime: false
@@ -240,16 +349,25 @@ export function planServerEdit(
 	const immediate: ServerEditField[] = [];
 	const schedulable: ServerEditField[] = [];
 	const blocked: ServerEditField[] = [];
+	const invalid: ServerEditField[] = [];
+	const problems: ServerEditFieldProblem[] = [];
 
 	for (const field of changed) {
 		const rule = SERVER_EDIT_FIELD_RULES[field];
 		if (rule.effect === 'metadata') {
-			immediate.push(field);
+			const fieldProblems = problemFor(field, form);
+			if (fieldProblems.length > 0) {
+				invalid.push(field);
+				problems.push(...fieldProblems);
+			} else {
+				immediate.push(field);
+			}
 			if (rule.schedulable) schedulable.push(field);
 		} else if (rule.effect === 'runtime' && rule.schedulable) {
 			schedulable.push(field);
 		} else {
 			blocked.push(field);
+			problems.push({ field, message: blockedFieldsMessage([field]) });
 		}
 	}
 
@@ -263,6 +381,8 @@ export function planServerEdit(
 		immediate,
 		schedulable,
 		blocked,
+		invalid,
+		problems,
 		leftovers: changed.filter((field) => !immediate.includes(field)),
 		canSaveImmediately: immediate.length > 0,
 		canSchedule: schedulable.length > 0,
@@ -270,6 +390,64 @@ export function planServerEdit(
 		// patch, whose admission accepts only Next restart.
 		nextRestartOnly: schedulable.length > 0,
 		includesRuntime
+	};
+}
+
+/**
+ * Precise copy for everything an immediate save leaves behind. Invalid fields
+ * keep their own message; a schedulable field that is valid but not immediate
+ * is pointed at the schedule action. When the current form is supplied, a
+ * schedulable value that cannot be staged (for example non-positive memory) is
+ * named instead of suggesting the schedule action.
+ */
+export function serverEditRemainingMessage(
+	plan: ServerEditPlan,
+	form?: UpdateServerRequest
+): string {
+	const messages = plan.problems.map((problem) => problem.message);
+	const schedulableInvalid = form
+		? plan.schedulable.some(
+				(field) =>
+					!plan.invalid.includes(field) &&
+					(field === 'name'
+						? !nonEmpty(form.name)
+						: field === 'memory'
+							? validateServerMemoryMb(form.memory).value === null
+							: false)
+			)
+		: false;
+	if (form) {
+		if (
+			plan.schedulable.includes('name') &&
+			!plan.invalid.includes('name') &&
+			!nonEmpty(form.name)
+		) {
+			messages.push('Enter a server name before scheduling.');
+		}
+		if (plan.schedulable.includes('memory') && !plan.invalid.includes('memory')) {
+			const memoryError = validateServerMemoryMb(form.memory).error;
+			if (memoryError) messages.push(memoryError);
+		}
+	}
+	const invalidSchedulable = plan.invalid.some((field) => plan.schedulable.includes(field));
+	const schedulableLeft = plan.schedulable.some(
+		(field) => !plan.immediate.includes(field) && !plan.invalid.includes(field)
+	);
+	if (schedulableLeft && !invalidSchedulable && !schedulableInvalid) {
+		messages.push('Schedule the remaining changes for the next restart.');
+	}
+	return [...new Set(messages)].join(' ');
+}
+
+/** One register-facing decision for the section footer and the shared bar. */
+export function serverEditEligibility(
+	plan: ServerEditPlan,
+	form?: UpdateServerRequest
+): ServerEditEligibility {
+	return {
+		canSave: plan.canSaveImmediately,
+		partial: plan.leftovers.length > 0,
+		reason: serverEditRemainingMessage(plan, form)
 	};
 }
 
@@ -326,7 +504,42 @@ export function buildImmediatePatch(
 	});
 }
 
-/** One explicitly selected field in a typed Server patch. */
+/**
+ * The immediate request for either branch. The active branch sends only the
+ * safe metadata subset. The stopped branch keeps the historical whole-form
+ * diff, then strips every field the plan excluded so an invalid no-op value is
+ * never sent alongside a valid one.
+ */
+export function buildImmediateRequest(
+	form: UpdateServerRequest,
+	baseline: UpdateServerRequest,
+	plan: ServerEditPlan
+): UpdateServerRequest {
+	if (!plan.cachedStopped) return buildImmediatePatch(form, plan);
+
+	const request = serverUpdateRequestForSave(form, baseline);
+	const includes = (field: ServerEditField) => plan.immediate.includes(field);
+	if (!includes('name')) request.name = '';
+	if (!includes('description')) request.description = '';
+	if (!includes('port')) request.port = undefined;
+	if (!includes('maxPlayers')) request.maxPlayers = 0;
+	if (!includes('memory')) request.memory = 0;
+	if (!includes('modLoader')) request.modLoader = '';
+	if (!includes('mcVersion')) request.mcVersion = '';
+	if (!includes('loaderVersion')) request.loaderVersion = undefined;
+	if (!includes('dockerImage')) request.dockerImage = '';
+	if (!includes('autoStart')) request.autoStart = undefined;
+	if (!includes('detached')) request.detached = undefined;
+	if (!includes('tpsCommand')) request.tpsCommand = undefined;
+	if (!includes('autoHibernate')) request.autoHibernate = undefined;
+	if (!includes('idleTimeoutMinutes')) request.idleTimeoutMinutes = undefined;
+	if (!includes('autoDeepSleep')) request.autoDeepSleep = undefined;
+	if (!includes('deepSleepTimeoutMinutes')) request.deepSleepTimeoutMinutes = undefined;
+	if (!includes('additionalPorts')) request.additionalPorts = [];
+	if (!includes('dockerOverrides')) request.dockerOverrides = undefined;
+	return request;
+}
+
 export interface ScheduledServerFieldChange {
 	readonly field: SchedulableServerField;
 	readonly label: string;
