@@ -1557,7 +1557,7 @@ one at https://mozilla.org/MPL/2.0/.
 								</div>
 							{:else if scheduleType === ScheduleType.EVENT}
 								<div class="space-y-3">
-									<Label>Events *</Label>
+									<Label>Run on any selected event *</Label>
 									<div
 										class="grid grid-cols-1 gap-2 rounded-lg border border-border/50 bg-muted/20 p-3"
 									>
