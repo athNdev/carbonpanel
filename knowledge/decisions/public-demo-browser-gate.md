@@ -39,11 +39,11 @@ evidence. `artifact` adds first visit, badge, deep links with probes, write
 read-back, two independent visitors, reset, reserved-path refusal, storage and
 responsive/theme checks. Every route must end with zero external requests and
 zero socket attempts, including late font loads. Dynamic samples must resolve to
-seeded content, including the opaque `w1.` world key; the host serves that
-dot-bearing key and extensionless routes as the SPA shell, while missing assets,
-arbitrary dot paths, traversal and reserved prefixes stay JSON refusals. Probes
-require loaded content and reject app-level errors. `public` adds manifest/head
-identity and zero pending methods; any missing, failed or skipped check blocks the stage.
+seeded content, including the opaque `w1.` world key; the host serves that dot-bearing
+key and extensionless routes (even under a dotted parent) as the SPA shell, while
+missing assets, dot-bearing final segments, traversal and reserved prefixes stay JSON
+refusals. Probes require loaded content and reject app-level errors, and `public` adds
+manifest/head identity and zero pending methods; any missing, failed or skipped check blocks the stage.
 
 # Alternatives
 

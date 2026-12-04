@@ -54,10 +54,10 @@ skipped check makes the whole target ineligible; there is no partial pass. See
 ## What the baseline proves
 
 - `static-origin.mjs` is the host contract: loopback only, `GET`/`HEAD` only,
-  SPA fallback for extensionless UI routes and the opaque dot-bearing `w1.` world
-  key, JSON `404` for reserved prefixes, missing assets, arbitrary dot paths and
-  traversal, refusal of NUL/ambiguous encodings, no CORS, `nosniff`, and a
-  restrictive CSP.
+  SPA fallback for extensionless UI routes (including under a dotted parent such
+  as `/foo.bar/baz`) and the opaque dot-bearing `w1.` world key, JSON `404` for
+  reserved prefixes, missing assets, dot-bearing final segments and traversal,
+  refusal of NUL/ambiguous encodings, no CORS, `nosniff`, and a restrictive CSP.
 - `allowlist.mjs` is the single request policy: same-origin navigations and
   declared static/data types are allowed; external origins, native WebSockets,
   reserved backend prefixes, `Authorization`/`Cookie`/URL credentials, mutations

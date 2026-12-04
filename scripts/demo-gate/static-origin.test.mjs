@@ -94,6 +94,25 @@ test('the opaque world deep link receives the SPA shell while dot assets stay 40
   }
 });
 
+test('a dotted parent directory does not turn an extensionless final segment into an asset', async () => {
+  const root = fixture();
+  const origin = await startStaticOrigin({ root });
+  try {
+    const shell = await fetch(`${origin.origin}/foo.bar/baz`);
+    assert.equal(shell.status, 200);
+    assert.match(shell.headers.get('content-type'), /text\/html/);
+    assert.match(await shell.text(), /shell/);
+
+    const asset = await fetch(`${origin.origin}/foo.bar/baz.js`);
+    assert.equal(asset.status, 404);
+    assert.match(asset.headers.get('content-type'), /application\/json/);
+    assert.doesNotMatch(await asset.text(), /<html/);
+  } finally {
+    await origin.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('raw traversal and encoded or NUL paths are refused instead of serving the shell', async () => {
   const root = fixture();
   const origin = await startStaticOrigin({ root });
