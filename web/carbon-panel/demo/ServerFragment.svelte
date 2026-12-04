@@ -4,6 +4,10 @@
 	import { RotateCcw } from '@lucide/svelte';
 	import ServerLifecycleActions from '$lib/components/fragments/ServerLifecycleActions.svelte';
 	import CarbonTag from '$lib/components/carbon/CarbonTag.svelte';
+	import {
+		serverStatusLabel as getStatusDisplayName,
+		serverStatusTone as getStatusTagType
+	} from '$lib/features/servers/presentation';
 	import { ServerStatus } from '$lib/proto/carbonpanel/v1/common_pb';
 	let ready = $state(false);
 	let status = $state(ServerStatus.RUNNING);
@@ -80,21 +84,11 @@
 				<p>Paper · Minecraft 1.21.1</p>
 			</div>
 			<div class="demo-heading-actions">
-				<CarbonTag
-					type={status === ServerStatus.RUNNING
-						? 'green'
-						: status === ServerStatus.STOPPED
-							? 'gray'
-							: 'blue'}
-					>{status === ServerStatus.RUNNING
-						? 'Running'
-						: status === ServerStatus.STOPPED
-							? 'Stopped'
-							: status === ServerStatus.STOPPING
-								? 'Stopping'
-								: 'Starting'}</CarbonTag
-				><button class="demo-reset" onclick={reset} aria-label="Reset example" title="Reset example"
-					><RotateCcw size={15} aria-hidden="true" /></button
+				<CarbonTag type={getStatusTagType(status)}>{getStatusDisplayName(status)}</CarbonTag><button
+					class="demo-reset"
+					onclick={reset}
+					aria-label="Reset example"
+					title="Reset example"><RotateCcw size={15} aria-hidden="true" /></button
 				>
 			</div>
 		</header>
