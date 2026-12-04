@@ -7,7 +7,7 @@
   },
   "deviceScaleFactor": 2,
   "colorScheme": "dark",
-  "docs": "Capture the real packaged application from a disposable seeded stack. Screenshots prefer complete app windows in dark mode, with a full light dashboard alternate. Core images (dashboard, console, Studio, modpacks) are always captured. Feature-tagged images require an explicit --features selection; the same selection gates the published manifest. The embedded World View requires the seeded BlueMap terrain fixture. No repainted UI, mockups or invented metrics. Credentials come from PANEL_REVIEW_USER / PANEL_REVIEW_PASSWORD.",
+  "docs": "Capture the real packaged application from a disposable seeded stack. Screenshots prefer complete app windows in dark mode, with a full light dashboard alternate. Core images (dashboard, console, Studio, modpacks, the shared Schedule changes dialog and a prepared stopped-server archive) are always captured. The schedule scene stages a real configuration edit, then cancels and discards it; the archive scene exports the stopped seeded review-creative server and starts no download. Feature-tagged images require an explicit --features selection; the same selection gates the published manifest. The embedded World View requires the seeded BlueMap terrain fixture. No repainted UI, mockups or invented metrics. Credentials come from PANEL_REVIEW_USER / PANEL_REVIEW_PASSWORD.",
   "bootstrap": {
     "path": "/login",
     "detectSelector": "[data-testid=\"auth-login-username\"]",
@@ -139,6 +139,162 @@
     {
       "click": "button[aria-controls=\"server-runtime-metrics\"][aria-expanded=\"false\"]",
       "name": "restore runtime metrics for the map card captures",
+      "required": true
+    },
+    {
+      "setViewport": { "width": 1440, "height": 1080 },
+      "name": "return to the standard desktop viewport for the schedule dialog"
+    },
+    {
+      "click": "#server-detail-tabs-tab-configuration",
+      "name": "open server configuration for a real staged change",
+      "required": true
+    },
+    {
+      "waitFor": "#server-detail-tabs-panel-configuration",
+      "name": "configuration panel renders",
+      "required": true
+    },
+    {
+      "waitFor": "[data-field][id=\"motd\"] input",
+      "name": "the MOTD configuration field is available",
+      "required": true
+    },
+    {
+      "fill": "[data-field][id=\"motd\"] input",
+      "value": "Review fixture MOTD",
+      "name": "stage a real configuration edit in the seeded server",
+      "required": true
+    },
+    {
+      "waitFor": "[data-carbon-floating-action-bar]",
+      "name": "the shared unsaved changes bar appears",
+      "required": true
+    },
+    {
+      "click": "[data-carbon-floating-action-bar] button:has-text(\"Schedule changes\")",
+      "name": "open the shared Schedule changes dialog",
+      "required": true
+    },
+    {
+      "waitFor": "[role=\"dialog\"] h3:has-text(\"Schedule changes\")",
+      "name": "the shared schedule dialog renders",
+      "required": true
+    },
+    {
+      "assertVisible": "[role=\"dialog\"]:has-text(\"When should these changes apply?\"):has-text(\"Next restart\"):has-text(\"When empty\"):has-text(\"Pick a time\")",
+      "name": "the shared dialog offers the apply window and all three choices",
+      "required": true
+    },
+    {
+      "assertVisible": "[role=\"dialog\"]:has-text(\"Nothing is written to the live server yet.\")",
+      "name": "the dialog states that the live server is unchanged",
+      "required": true
+    },
+    {
+      "screenshot": "showcase-schedule-dialog",
+      "name": "shared Schedule changes dialog over the server configuration",
+      "alt": "Server Configuration in dark mode with a staged MOTD edit and the shared Schedule changes dialog offering Next restart, When empty and Pick a time, with the unchanged live-server statement",
+      "focus": "The staged change review, apply-window choices and the unchanged live-server statement",
+      "required": true
+    },
+    {
+      "click": "[role=\"dialog\"] button:has-text(\"Cancel\")",
+      "name": "close the schedule dialog without staging",
+      "required": true
+    },
+    {
+      "click": "[data-carbon-floating-action-bar] button:has-text(\"Undo\")",
+      "name": "discard the staged configuration edit",
+      "required": true
+    },
+    {
+      "assertHidden": "[data-carbon-floating-action-bar]",
+      "name": "the unsaved changes bar is gone",
+      "required": true
+    },
+    {
+      "goto": "/servers",
+      "waitFor": "a[href^=\"/servers/\"]",
+      "name": "open the server fleet for the archive export scene",
+      "required": true
+    },
+    {
+      "click": "a[href^=\"/servers/\"]:has-text(\"review-creative\")",
+      "name": "open the stopped seeded creative server",
+      "required": true
+    },
+    {
+      "waitFor": "[data-testid=\"server-actions-menu\"]",
+      "name": "the server actions menu renders",
+      "required": true
+    },
+    {
+      "wait": 1500,
+      "name": "let the server detail settle",
+      "required": true
+    },
+    {
+      "click": "[data-testid=\"server-actions-menu\"]",
+      "name": "open the server actions menu",
+      "required": true
+    },
+    {
+      "waitFor": "[data-testid=\"server-export-archive\"]",
+      "name": "the archive export action is available",
+      "required": true
+    },
+    {
+      "click": "[data-testid=\"server-export-archive\"]",
+      "name": "open the export archive dialog",
+      "required": true
+    },
+    {
+      "waitFor": "[role=\"dialog\"] h3:has-text(\"Export server archive\")",
+      "name": "the archive export dialog renders",
+      "required": true
+    },
+    {
+      "waitFor": "[data-testid=\"archive-export-panel\"]",
+      "name": "the stopped-server archive panel renders",
+      "required": true
+    },
+    {
+      "assertHidden": "[data-testid=\"archive-export-running\"]",
+      "name": "the seeded creative server is actually stopped",
+      "required": true
+    },
+    {
+      "assertVisible": "[data-testid=\"archive-export-formats\"] [role=\"radio\"]",
+      "name": "zip and tar.gz formats are offered",
+      "required": true
+    },
+    {
+      "click": "[data-testid=\"archive-prepare\"]",
+      "name": "prepare a real archive of the stopped seeded server",
+      "required": true
+    },
+    {
+      "waitFor": "[data-testid=\"archive-export-ready\"]",
+      "timeout": 180000,
+      "name": "the archive is prepared with its real filename and size",
+      "required": true
+    },
+    {
+      "assertVisible": "[data-testid=\"archive-disclosure\"]",
+      "name": "the credential disclosure is shown before download",
+      "required": true
+    },
+    {
+      "screenshot": "showcase-server-archive",
+      "name": "export archive dialog with a prepared stopped-server archive",
+      "alt": "Export server archive dialog in dark mode for the stopped review-creative server, with ZIP and tar.gz format choices, stopped-server consistency, the prepared archive filename and size, and the credential disclosure",
+      "focus": "The prepared archive, format and consistency choices, and the disclosure shown before download",
+      "required": true
+    },
+    {
+      "click": "[role=\"dialog\"] button[aria-label=\"Close modal\"]",
+      "name": "close the archive export dialog",
       "required": true
     },
     {

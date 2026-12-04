@@ -363,6 +363,7 @@ jobs:
           for name in \
             showcase-dashboard showcase-dashboard-full showcase-server-detail showcase-studio showcase-modpacks \
             showcase-library showcase-library-revisions showcase-player-allowlist \
+            showcase-schedule-dialog showcase-server-archive \
             showcase-worlds-list showcase-world-tab showcase-world-view
           do
             if [ ! -s "/tmp/showcase-artifact/bundle/${name}.png" ]; then
