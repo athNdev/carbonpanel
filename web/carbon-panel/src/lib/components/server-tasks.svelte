@@ -1557,7 +1557,7 @@ one at https://mozilla.org/MPL/2.0/.
 								</div>
 							{:else if scheduleType === ScheduleType.EVENT}
 								<div class="space-y-3">
-									<Label>Events *</Label>
+									<Label>Run on any selected event *</Label>
 									<div
 										class="grid grid-cols-1 gap-2 rounded-lg border border-border/50 bg-muted/20 p-3"
 									>
@@ -1576,9 +1576,6 @@ one at https://mozilla.org/MPL/2.0/.
 											</label>
 										{/each}
 									</div>
-									<p class="text-sm text-muted-foreground">
-										The task runs whenever any selected event fires.
-									</p>
 								</div>
 							{/if}
 						{:else if activeSection === 'advanced'}
@@ -1717,7 +1714,7 @@ one at https://mozilla.org/MPL/2.0/.
 	<Dialog.Content class="max-h-[80vh] max-w-2xl overflow-y-auto">
 		<Dialog.Header>
 			<Dialog.Title>Task History: {selectedTask?.name}</Dialog.Title>
-			<Dialog.Description>Recent execution history for this task</Dialog.Description>
+			<Dialog.Description>Up to 50 recent executions.</Dialog.Description>
 		</Dialog.Header>
 
 		{#if historyLoading}

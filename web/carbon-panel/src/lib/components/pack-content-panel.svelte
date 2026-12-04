@@ -118,7 +118,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 					title: 'Datapacks',
 					singular: 'datapack',
 					description:
-						'World data packs bundled with the pack. Set the install folder to match your datapack loader (OpenLoader, Paxi, or a datapacks/ override).',
+						'Datapacks bundled with the pack. Set the install folder to match your datapack loader (OpenLoader, Paxi, or a datapacks/ override).',
 					icon: Database,
 					defaultSide: 'server' as Side,
 					accept: '.zip'

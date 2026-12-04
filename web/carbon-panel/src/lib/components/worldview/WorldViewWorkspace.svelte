@@ -723,7 +723,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			if (!current()) return;
 			// servers/command denial is separate from world_view/read; keep the map usable.
 			adminError = isPermissionDenied(error)
-				? 'Permission denied: your account cannot run commands on this server. A map session cannot grant this.'
+				? 'Commands are not permitted for this account on this server. A map session cannot grant them.'
 				: formatRpcError(error, 'The command could not be sent.');
 		} finally {
 			adminBusy = false;
@@ -911,7 +911,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		{:else if !canRead || denied}
 			<CarbonEmptyState
 				title="No world-view access"
-				description="Your account needs world_view/read on this server. No map frame is loaded for this session. Ask an administrator for access."
+				description="This account needs world_view/read on this server, so no map is loaded. Ask an administrator for access."
 			>
 				{#snippet icon()}
 					<Lock class="h-6 w-6" />

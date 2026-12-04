@@ -152,10 +152,10 @@ one at https://mozilla.org/MPL/2.0/.
 		deletingTokenId = id;
 		try {
 			await rpcClient.auth.deleteAPIToken({ id });
-			toast.success('API token deleted');
+			toast.success('API token revoked');
 			await loadTokens();
 		} catch (error: unknown) {
-			toast.error(error instanceof Error ? error.message : 'Failed to delete API token');
+			toast.error(error instanceof Error ? error.message : 'Failed to revoke API token');
 		} finally {
 			deletingTokenId = null;
 			pendingDeleteToken = null;
@@ -238,14 +238,14 @@ one at https://mozilla.org/MPL/2.0/.
 	{#if !user}
 		<CarbonErrorState
 			title="Failed to load profile"
-			message="Your account details could not be loaded. Retry, or sign in again if it persists."
+			message="Account details could not be loaded. Retry, or sign in again if it persists."
 			onretry={() => window.location.reload()}
 		/>
 	{:else}
 		<!-- Header -->
 		<CarbonPageHeader
 			title={user.username}
-			description="Manage your user account credentials, security, and API tokens"
+			description="Manage account details, security, and API tokens"
 		>
 			{#snippet tag()}
 				<CarbonTag type={getRoleTagType(primaryRole)} size="md">{primaryRole}</CarbonTag>
@@ -262,7 +262,7 @@ one at https://mozilla.org/MPL/2.0/.
 						<User class="h-4 w-4" />
 					</div>
 					<div>
-						<h2 class="text-base font-semibold text-foreground">Account Information</h2>
+						<h2 class="text-base font-semibold text-foreground">Account information</h2>
 						<p class="text-xs text-muted-foreground">Identity and profile configuration</p>
 					</div>
 				</div>
@@ -285,7 +285,7 @@ one at https://mozilla.org/MPL/2.0/.
 					>
 						<div class="flex items-center gap-2 text-xs text-muted-foreground">
 							<Shield class="h-3.5 w-3.5 text-muted-foreground" />
-							<span>Auth Provider</span>
+							<span>Auth provider</span>
 						</div>
 						<CarbonTag type="blue" size="sm">{providerLabel}</CarbonTag>
 					</div>
@@ -329,7 +329,7 @@ one at https://mozilla.org/MPL/2.0/.
 					>
 						<div class="flex items-center gap-2 text-xs text-muted-foreground">
 							<Calendar class="h-3.5 w-3.5 text-muted-foreground" />
-							<span>Member Since</span>
+							<span>Member since</span>
 						</div>
 						<span class="text-xs text-muted-foreground">{memberSince}</span>
 					</div>
@@ -341,7 +341,7 @@ one at https://mozilla.org/MPL/2.0/.
 						>
 							<div class="flex items-center gap-2 text-xs text-muted-foreground">
 								<Clock class="h-3.5 w-3.5 text-muted-foreground" />
-								<span>Last Active</span>
+								<span>Last active</span>
 							</div>
 							<span class="text-xs text-muted-foreground">{lastActive}</span>
 						</div>
@@ -353,7 +353,7 @@ one at https://mozilla.org/MPL/2.0/.
 					>
 						<div class="flex items-center gap-2 text-xs text-muted-foreground">
 							<Activity class="h-3.5 w-3.5 text-muted-foreground" />
-							<span>Account Status</span>
+							<span>Account status</span>
 						</div>
 						<CarbonTag type={user.isActive ? 'green' : 'red'} size="sm">
 							{user.isActive ? 'Active' : 'Inactive'}
@@ -371,7 +371,7 @@ one at https://mozilla.org/MPL/2.0/.
 						<Key class="h-4 w-4" />
 					</div>
 					<div>
-						<h2 class="text-base font-semibold text-foreground">Security & Password</h2>
+						<h2 class="text-base font-semibold text-foreground">Security and password</h2>
 						<p class="text-xs text-muted-foreground">Manage credentials and session access</p>
 					</div>
 				</div>
@@ -380,13 +380,13 @@ one at https://mozilla.org/MPL/2.0/.
 					<div
 						class="flex items-center justify-between rounded-none border border-border bg-background p-3"
 					>
-						<span class="text-xs text-muted-foreground">Active Session Provider</span>
+						<span class="text-xs text-muted-foreground">Active session provider</span>
 						<CarbonTag type="blue" size="sm">{providerLabel}</CarbonTag>
 					</div>
 
 					{#if user.authProvider === 'local' || !user.authProvider}
 						<div class="pt-2">
-							<h3 class="mb-3 text-sm font-semibold text-foreground">Change Password</h3>
+							<h3 class="mb-3 text-sm font-semibold text-foreground">Change password</h3>
 							<form
 								onsubmit={(e) => {
 									e.preventDefault();
@@ -444,9 +444,9 @@ one at https://mozilla.org/MPL/2.0/.
 						>
 							<Key class="mx-auto mb-2 h-6 w-6 text-muted-foreground" />
 							<p class="text-xs text-muted-foreground">
-								Your account is authenticated via <span class="font-semibold text-foreground"
+								This account signs in through <span class="font-semibold text-foreground"
 									>{providerLabel}</span
-								> SSO. Password changes must be performed through your identity provider.
+								> SSO. Change the password in the identity provider.
 							</p>
 						</div>
 					{/if}
@@ -470,7 +470,7 @@ one at https://mozilla.org/MPL/2.0/.
 				<th scope="col" class="px-4 py-3 text-xs font-semibold tracking-wider uppercase">Expires</th
 				>
 				<th scope="col" class="px-4 py-3 text-xs font-semibold tracking-wider uppercase"
-					>Last Used</th
+					>Last used</th
 				>
 				<th
 					scope="col"
@@ -482,8 +482,8 @@ one at https://mozilla.org/MPL/2.0/.
 
 		<CarbonTile class="overflow-hidden rounded-none p-0">
 			<CarbonDataTable
-				title="API Tokens"
-				description="Programmatic bearer tokens that inherit your user identity and permissions"
+				title="API tokens"
+				description="Programmatic bearer tokens that inherit this account's roles and permissions"
 				toolbar={tokenToolbar}
 				header={tokenHeader}
 				class="border-0"
@@ -510,10 +510,9 @@ one at https://mozilla.org/MPL/2.0/.
 					<tr>
 						<td colspan="5" class="py-12 text-center text-muted-foreground">
 							<KeyRound class="mx-auto mb-2 h-8 w-8 text-muted-foreground" />
-							<p class="text-sm font-medium text-muted-foreground">No API tokens generated</p>
+							<p class="text-sm font-medium text-muted-foreground">No API tokens</p>
 							<p class="mt-1 text-xs text-muted-foreground">
-								Generate a token to interact with the Carbon Panel gRPC/Connect API
-								programmatically.
+								Create a token to call the Carbon Panel gRPC/Connect API.
 							</p>
 						</td>
 					</tr>
@@ -549,8 +548,8 @@ one at https://mozilla.org/MPL/2.0/.
 									class="rounded-none text-destructive-text hover:bg-destructive/20"
 									onclick={() => deleteToken(token)}
 									disabled={deletingTokenId === token.id}
-									title="Delete token"
-									aria-label="Delete token"
+									title="Revoke token"
+									aria-label="Revoke token"
 								>
 									{#if deletingTokenId === token.id}
 										<Loader2 class="h-3.5 w-3.5 animate-spin" />
@@ -573,7 +572,7 @@ one at https://mozilla.org/MPL/2.0/.
 	title={createdToken ? 'Token created' : 'Create new API token'}
 	description={createdToken
 		? 'Copy your token now — it will not be displayed again'
-		: 'Provision a new programmatic access token'}
+		: 'For scripts and automation'}
 	hasFooter={false}
 	onclose={closeCreateDialog}
 	size="3xl"
@@ -584,8 +583,8 @@ one at https://mozilla.org/MPL/2.0/.
 				class="space-y-2 rounded-none border-l-4 border-primary bg-primary/10 p-4 text-xs text-foreground"
 			>
 				<div class="flex items-center gap-2 font-semibold text-accent-text">
-					<Check class="h-4 w-4" />
-					<span>API Token Generated</span>
+					<Check class="h-4 w-4" aria-hidden="true" />
+					<span>Token</span>
 				</div>
 				<div class="relative mt-2">
 					<div
@@ -622,7 +621,7 @@ one at https://mozilla.org/MPL/2.0/.
 			</div>
 
 			<div class="space-y-1.5 pt-2">
-				<span class="text-xs font-semibold text-muted-foreground">Example Usage</span>
+				<span class="text-xs font-semibold text-muted-foreground">Example usage</span>
 				<pre
 					class="overflow-x-auto rounded-none border border-border bg-background p-3 font-mono text-xs text-muted-foreground">curl {typeof window !==
 					'undefined'
@@ -653,10 +652,10 @@ one at https://mozilla.org/MPL/2.0/.
 		<div class="space-y-4">
 			<CarbonTextInput
 				label="Token name *"
-				placeholder="e.g. CI/CD Deployment, Monitoring Bot"
+				placeholder="e.g. CI deployment, monitoring bot"
 				bind:value={newTokenForm.name}
 				disabled={creatingToken}
-				helperText="A descriptive identifier for tracking this token's purpose"
+				helperText="Shown in the token list"
 			/>
 
 			<CarbonSelect
@@ -667,11 +666,11 @@ one at https://mozilla.org/MPL/2.0/.
 					? `Token will expire after ${newTokenForm.expiresInDays} days`
 					: 'Token will never expire unless revoked'}
 			>
-				<option value="">No expiration (Never)</option>
+				<option value="">No expiration</option>
 				<option value="7">7 days</option>
 				<option value="30">30 days</option>
 				<option value="90">90 days</option>
-				<option value="365">1 year (365 days)</option>
+				<option value="365">1 year</option>
 			</CarbonSelect>
 
 			<div
@@ -679,8 +678,8 @@ one at https://mozilla.org/MPL/2.0/.
 			>
 				<p class="font-semibold text-foreground">Security note:</p>
 				<p>
-					This token inherits all permissions and roles granted to your account ({user?.username}).
-					Treat it with the same confidentiality as your password.
+					This token inherits all roles and permissions from this account ({user?.username}). Treat
+					it like a password.
 				</p>
 			</div>
 

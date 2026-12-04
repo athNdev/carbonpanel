@@ -105,11 +105,11 @@ one at https://mozilla.org/MPL/2.0/.
 				.then((valid) => {
 					loading = false;
 					if (valid) return goto(resolve('/'));
-					return showError('Session validation failed. Please try again.');
+					return showError('Session validation failed. Try again.');
 				})
 				.catch(() => {
 					loading = false;
-					return showError('SSO sign-in could not be completed. Please try again.');
+					return showError('SSO sign-in could not be completed. Try again.');
 				});
 		}
 
@@ -257,22 +257,22 @@ one at https://mozilla.org/MPL/2.0/.
 	// Canonical, operator-safe messages for OIDC callback errors. Raw IdP error
 	// descriptions and claim values are never rendered.
 	const oidcErrorMessages: Record<string, string> = {
-		invalid_state: 'The sign-in request expired or was already used. Please try again.',
-		expired_login: 'The sign-in request expired. Please try again.',
+		invalid_state: 'The sign-in request expired or was already used. Try again.',
+		expired_login: 'The sign-in request expired. Try again.',
 		invalid_issuer: 'The identity provider did not match the configured issuer.',
 		access_denied: 'Access was denied by the identity provider.',
-		no_mapped_roles: 'Your account has no mapped Carbon Panel role. Ask an administrator.',
-		membership_check_failed: 'Could not verify your group membership. Please try again.',
+		no_mapped_roles: 'This account has no mapped Carbon Panel role. Ask an administrator.',
+		membership_check_failed: 'Could not verify group membership. Try again.',
 		oidc_degraded: 'SSO is temporarily unavailable. A local administrator can still sign in.',
-		locked_out: 'Too many sign-in attempts. Please wait before retrying.',
-		link_invalid: 'The link request expired or your session changed. Sign in locally to try again.',
+		locked_out: 'Too many sign-in attempts. Wait before retrying.',
+		link_invalid: 'The link request expired or the session changed. Sign in locally to try again.',
 		link_required: 'This identity requires an administrator to link it to an account.',
 		role_conflict: 'A role conflict blocked sign-in. Ask an administrator to review role mapping.',
 		account_disabled: 'This account is disabled.'
 	};
 
 	function oidcErrorMessage(code: string): string {
-		return oidcErrorMessages[code] ?? 'SSO sign-in failed. Please try again.';
+		return oidcErrorMessages[code] ?? 'SSO sign-in failed. Try again.';
 	}
 </script>
 
@@ -299,7 +299,7 @@ one at https://mozilla.org/MPL/2.0/.
 			{#if authStatus.firstUserSetup}
 				<p class="text-xs text-muted-foreground">Create the initial administrator account.</p>
 			{:else}
-				<p class="text-xs text-muted-foreground">Sign in to manage your Minecraft servers</p>
+				<p class="text-xs text-muted-foreground">Minecraft server management</p>
 			{/if}
 		</div>
 
@@ -369,7 +369,7 @@ one at https://mozilla.org/MPL/2.0/.
 						A local admin account is required for initial setup, even with SSO enabled, so the panel
 						stays manageable if the identity provider is unavailable.
 					{:else}
-						This account will have full administrator permissions and access to the control panel.
+						This account will have full administrator permissions.
 					{/if}
 				</div>
 
@@ -550,7 +550,7 @@ one at https://mozilla.org/MPL/2.0/.
 					type="password"
 					label="Recovery Key"
 					autocomplete="off"
-					placeholder="Paste your emergency recovery key"
+					placeholder="Paste the recovery key"
 					bind:value={recoveryKey}
 					disabled={loading}
 				/>

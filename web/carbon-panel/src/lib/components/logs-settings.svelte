@@ -99,7 +99,7 @@ one at https://mozilla.org/MPL/2.0/.
 			<div class="min-w-0">
 				<h2 class="font-sans text-base font-semibold text-foreground">Application Logs</h2>
 				<p class="mt-1 font-sans text-xs text-muted-foreground">
-					View real-time Carbon Panel application logs for debugging and monitoring.
+					Live logs for debugging and monitoring.
 				</p>
 			</div>
 			{#if filename}
@@ -167,8 +167,8 @@ one at https://mozilla.org/MPL/2.0/.
 			<div class="space-y-1 font-sans text-xs text-muted-foreground">
 				<p class="font-medium text-foreground">Log Information</p>
 				<p class="leading-relaxed">
-					Showing the last 500 lines of application logs. Logs auto-refresh every 5 seconds. For
-					complete logs, use the Support tab to generate a support bundle or click Download.
+					Showing the last 500 lines. Auto-refreshes every 5 seconds. For complete logs, generate a
+					support bundle in Support or use Download.
 				</p>
 			</div>
 		</div>

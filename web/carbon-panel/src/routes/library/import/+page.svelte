@@ -217,7 +217,7 @@ SPDX-License-Identifier: MPL-2.0
 		{/if}
 		{#if artifacts.rateLimited}
 			<p class="text-xs text-warning-text" role="status">
-				The provider is rate limiting requests. Try again later; no results were invented.
+				The provider is rate limiting requests. Try again later.
 			</p>
 		{/if}
 
@@ -294,8 +294,7 @@ SPDX-License-Identifier: MPL-2.0
 		</div>
 		<p class="border border-border bg-background p-3 text-xs text-muted-foreground" role="status">
 			<strong class="text-foreground">No automated prebuilt-world discovery.</strong>
-			{manualProviders.join(', ')} are manual URL/file import only. This is investigation gate D11: there
-			is no world-project category to search, so nothing is queried on your behalf.
+			{manualProviders.join(', ')} are manual URL/file import only.
 		</p>
 
 		{#if capabilityError}

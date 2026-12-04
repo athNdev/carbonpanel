@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 // @ts-expect-error -- Bun supplies this test-only module; the app tsconfig omits Bun types.
 import { mock } from 'bun:test';
 import { create } from '@bufbuild/protobuf';
-import { derived, readable } from 'svelte/store';
+import { derived, writable } from 'svelte/store';
 import {
 	GetDockerImagesResponseSchema,
 	GetLoaderVersionsResponseSchema,
@@ -78,7 +78,8 @@ const server = {
 	resourceEnforcement: undefined
 };
 
-const serversStore = readable([server]);
+const originalStoresModule = { ...(await import('$lib/stores/servers')) };
+const serversStore = writable([server]);
 mock.module('$lib/stores/servers', () => ({
 	serversStore,
 	runningServers: derived(serversStore, () => []),
@@ -180,11 +181,13 @@ afterEach(async () => {
 	}
 	target?.remove();
 	target = null;
+	serversStore.set([server]);
 	batchMode = 'open';
 	resetScheduledBatch();
 });
 
 after(() => {
+	mock.module('$lib/stores/servers', () => originalStoresModule);
 	(rpcClient as unknown as { config: typeof originalConfig }).config = originalConfig;
 	rpcClient.proxy.getProxyStatus = originalProxyGetProxyStatus;
 	rpcClient.node.listNodes = originalNodeListNodes;
@@ -294,4 +297,33 @@ test('a read error renders a retry card instead of a stale schedule', async () =
 		'no stale window is shown'
 	);
 	assert.equal(root.querySelector('[data-testid="scheduled-changes"]'), null);
+});
+
+test('stale player telemetry shows Unavailable without an explanatory sentence', async () => {
+	serversStore.set([
+		{
+			...server,
+			status: ServerStatus.RUNNING,
+			joinObservationKind: 'stale',
+			playersOnline: 27
+		}
+	]);
+	const root = await mountPage();
+	const card = root.querySelector<HTMLElement>('[data-testid="resource-telemetry-heading"]')
+		?.parentElement?.parentElement;
+	assert.ok(card, 'the telemetry card renders');
+	const playersLabel = Array.from(card.querySelectorAll('dt')).find(
+		(candidate) => candidate.textContent?.trim() === 'Players'
+	);
+	assert.ok(playersLabel, 'the Players row renders');
+	assert.equal(
+		playersLabel.nextElementSibling?.textContent?.trim(),
+		'Unavailable',
+		'a stale reading has no current count'
+	);
+	assert.doesNotMatch(
+		card.textContent ?? '',
+		/last server reading is too old/i,
+		'the row value carries the state without a second explanation'
+	);
 });

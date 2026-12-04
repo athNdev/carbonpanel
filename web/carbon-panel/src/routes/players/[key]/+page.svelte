@@ -564,9 +564,6 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 									>
 										Presence and sessions
 									</h2>
-									<p class="mt-0.5 text-xs text-muted-foreground">
-										The current state, the evidence behind it, and every session the panel recorded.
-									</p>
 								</div>
 								<PresenceTag presence={detail.presence} lastSeen={detail.lastSeen} size="sm" />
 							</header>

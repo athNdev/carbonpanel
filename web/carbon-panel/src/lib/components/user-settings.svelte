@@ -602,7 +602,7 @@ one at https://mozilla.org/MPL/2.0/.
 <CarbonModal
 	bind:open={showCreateDialog}
 	title="Create User"
-	description="Add a new user to the system"
+	description="Add a local user account."
 	size="3xl"
 >
 	<div class="grid gap-6 md:grid-cols-[220px,1fr]">
@@ -893,8 +893,7 @@ one at https://mozilla.org/MPL/2.0/.
 			<div class="border-t border-border pt-3">
 				<p class="mb-1 text-sm font-medium text-foreground">How it works</p>
 				<p class="text-xs text-muted-foreground">
-					After creation, the invite URL is copied to your clipboard. Share it with the person you
-					want to invite.
+					After creation, the invite URL is copied to the clipboard. Share it with the invitee.
 				</p>
 			</div>
 		</aside>

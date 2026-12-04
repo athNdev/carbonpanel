@@ -173,9 +173,7 @@ one at https://mozilla.org/MPL/2.0/.
 				<td colspan="6" class="py-16 text-center text-muted-foreground">
 					<Layers class="mx-auto mb-3 h-10 w-10 text-muted-foreground" />
 					<p class="text-sm font-semibold text-foreground">No module templates found</p>
-					<p class="mt-1 text-xs text-muted-foreground">
-						Create your first custom module blueprint to get started.
-					</p>
+					<p class="mt-1 text-xs text-muted-foreground">Create a custom module blueprint.</p>
 					<div class="mt-4">
 						<CarbonButton size="sm" class="rounded-none" onclick={() => (createDialogOpen = true)}>
 							<Plus class="h-4 w-4" />

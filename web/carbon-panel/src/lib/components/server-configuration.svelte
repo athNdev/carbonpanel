@@ -485,7 +485,7 @@ one at https://mozilla.org/MPL/2.0/.
 
 	async function handleSyncToAllServers(opsAndWhitelistOnly: boolean) {
 		if (hasChanges) {
-			toast.error('Please save your pending changes first before syncing to servers');
+			toast.error('Save pending changes before syncing to servers.');
 			return;
 		}
 		syncing = true;

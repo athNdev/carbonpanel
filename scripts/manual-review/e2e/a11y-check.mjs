@@ -1924,7 +1924,7 @@ async function runModpacksJourney(browser, base, theme = 'light', width = 1440) 
 			state.modpacks = 'populated';
 			await page.goto(root + '/modpacks/studio', { waitUntil: 'domcontentloaded' });
 			await page.getByRole('heading', { name: 'Modpack Studio', level: 1 }).waitFor();
-			await page.getByText('Visual workspace for custom modpacks:', { exact: false }).first().waitFor();
+			await page.getByText('Workspace for custom modpacks:', { exact: false }).first().waitFor();
 			await page.getByRole('button', { name: 'Create Modpack' }).first().waitFor();
 			await page.getByRole('button', { name: 'Import modpack' }).first().waitFor();
 			await page.getByRole('link', { name: 'Browse Modpacks' }).first().waitFor();

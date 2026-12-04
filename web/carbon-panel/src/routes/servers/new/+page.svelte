@@ -968,7 +968,7 @@ one at https://mozilla.org/MPL/2.0/.
 		}
 		if (step === 2) {
 			if (!useProxyMode && !validatePort(formData.port)) {
-				toast.error('Please enter a valid, available port');
+				toast.error('Enter a valid, available port');
 				return false;
 			}
 		}
@@ -1263,7 +1263,7 @@ one at https://mozilla.org/MPL/2.0/.
 		}
 
 		if (!useProxyMode && !validatePort(formData.port)) {
-			toast.error('Please select a valid port');
+			toast.error('Select a valid port');
 			currentStep = 2;
 			return;
 		}
@@ -1422,7 +1422,7 @@ one at https://mozilla.org/MPL/2.0/.
 		} catch (error) {
 			toast.error(
 				submission
-					? `Create from archive failed: ${error instanceof Error ? error.message : 'Unknown error'}. The uploaded archive was kept; you can retry with the same submission.`
+					? `Create from archive failed: ${error instanceof Error ? error.message : 'Unknown error'}. The uploaded archive was kept; retry with the same submission.`
 					: `Failed to create server: ${error instanceof Error ? error.message : 'Unknown error'}`
 			);
 		} finally {
@@ -1621,7 +1621,7 @@ one at https://mozilla.org/MPL/2.0/.
 									<h4 class="text-sm font-semibold text-foreground">Manual Configuration</h4>
 								</div>
 								<p class="mt-1 text-xs text-muted-foreground">
-									Start with clean Minecraft server settings and custom modloaders.
+									Start with vanilla settings and pick a mod loader.
 								</p>
 							</button>
 
@@ -2065,11 +2065,11 @@ one at https://mozilla.org/MPL/2.0/.
 							</p>
 						{:else if formData.modLoader === ModLoader.VANILLA}
 							<p class="mt-1 font-sans text-xs text-muted-foreground">
-								Vanilla Minecraft server binary with no mod dependencies.
+								Vanilla server with no mods.
 							</p>
 						{:else}
 							<p class="mt-1 font-sans text-xs text-success-text">
-								Supports runtime mod jar injection and server extensions.
+								Supports loading mods at runtime.
 							</p>
 						{/if}
 					</div>
@@ -2443,14 +2443,12 @@ one at https://mozilla.org/MPL/2.0/.
 							>
 								<div class="flex items-center gap-2">
 									<Activity class="h-4 w-4 text-accent-text" />
-									<h4 class="text-sm font-semibold text-foreground">
-										Auto-Placement (Load Balanced)
-									</h4>
+									<h4 class="text-sm font-semibold text-foreground">Auto-Placement</h4>
 								</div>
 								<p class="mt-1 text-xs {archiveMode ? 'text-foreground' : 'text-muted-foreground'}">
 									{archiveMode
 										? 'Unavailable for archives: preview and create must bind the same node so storage is verified.'
-										: 'Cluster scheduler selects optimal worker node based on available memory and active workload.'}
+										: 'The scheduler picks a node using the placement strategy below.'}
 								</p>
 							</button>
 
@@ -2469,7 +2467,7 @@ one at https://mozilla.org/MPL/2.0/.
 									<h4 class="text-sm font-semibold text-foreground">Target Specific Node</h4>
 								</div>
 								<p class="mt-1 text-xs text-muted-foreground">
-									Pin this Minecraft container instance to a designated Docker host machine.
+									Pin this server to a specific Docker node.
 								</p>
 							</button>
 						</div>
@@ -2859,9 +2857,9 @@ one at https://mozilla.org/MPL/2.0/.
 						>
 							<p class="text-sm font-semibold text-foreground">Standalone add-ons are disabled</p>
 							<p class="mt-1 font-sans text-xs text-muted-foreground">
-								The archive already contains its mods, plugins, datapacks and configuration. Archive
-								creation uses the verified runtime, so separate add-on setup is skipped here. Manage
-								individual add-ons from the server page after it is created.
+								The archive already contains its mods, plugins, datapacks, and configuration, so
+								separate add-on setup is skipped. Manage individual add-ons from the server page
+								after creation.
 							</p>
 						</div>
 					{:else}
@@ -3225,7 +3223,7 @@ one at https://mozilla.org/MPL/2.0/.
 <CarbonModal
 	bind:open={showModpackDialog}
 	title="Choose a modpack"
-	description="Select a preset from the Modpacks Library or your favorites."
+	description="Select a preset from the Modpacks Library or Favorites."
 	size="2xl"
 	hasFooter={false}
 >

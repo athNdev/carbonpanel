@@ -106,7 +106,7 @@ test('map admin actions stay separated, confirmed, and user-scoped', () => {
 		!confirm.includes('handleError(error)'),
 		'admin permission/runtime failures must not revoke the read view'
 	);
-	assert.match(confirm, /Permission denied:[\s\S]*cannot run commands on this server/);
+	assert.match(confirm, /Commands are not permitted for this account[\s\S]*cannot grant them/);
 	assert.ok(
 		source.includes('{matrix.players(canObserve).reason}'),
 		'observe boundary is explained when unavailable'

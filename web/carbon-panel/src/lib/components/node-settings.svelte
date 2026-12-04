@@ -659,9 +659,6 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 					<Server class="h-6 w-6 text-muted-foreground" />
 				</div>
 				<div class="space-y-1">
-					<p class="font-mono text-[11px] tracking-wider text-muted-foreground uppercase">
-						No nodes registered
-					</p>
 					<h3 class="font-sans text-base font-semibold text-foreground">No Docker nodes found</h3>
 					<p class="mx-auto max-w-md font-sans text-xs text-muted-foreground">
 						Add a remote Docker host to scale servers across multiple physical machines, or

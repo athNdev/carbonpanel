@@ -650,7 +650,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 							class="inline-flex cursor-pointer items-center rounded-none px-2.5 py-0.5 font-mono text-xs font-semibold transition-colors {filterByVersion
 								? 'bg-secondary text-secondary-foreground hover:bg-secondary/80'
 								: 'border border-dashed bg-muted text-muted-foreground hover:text-foreground'}"
-							title="Click to toggle version filter"
+							title="Toggle version filter"
 						>
 							MC {server.mcVersion}
 							{filterByVersion ? '✓' : '(any)'}

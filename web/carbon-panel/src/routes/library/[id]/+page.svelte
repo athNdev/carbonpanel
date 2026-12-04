@@ -408,7 +408,7 @@ SPDX-License-Identifier: MPL-2.0
 						{#if revisions.length === 0}
 							<CarbonEmptyState
 								title="No revisions"
-								description="This entry has no immutable revisions yet."
+								description="This entry has no revisions yet."
 							/>
 						{:else}
 							<ul class="divide-y divide-border md:hidden">
