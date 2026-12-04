@@ -7,7 +7,7 @@ Design baseline: `40bc3a0e09675299195bda5a9083c84289c3cfac`
 
 - Routes: 21
 - Services: 28
-- Generated methods: 256 (80 modeled, 176 unavailable, 0 pending)
+- Generated methods: 256 (94 modeled, 162 unavailable, 0 pending)
 
 ## Stages
 
@@ -219,16 +219,16 @@ Design baseline: `40bc3a0e09675299195bda5a9083c84289c3cfac`
 | `PackwizService.UpdatePackMod` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (packwiz pack editing is not modeled) |
 | `PlayerService.BanPlayer` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (player administration is not modeled) |
 | `PlayerService.BulkPlayerAction` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (player administration is not modeled) |
-| `PlayerService.GetPlayer` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (player administration is not modeled) |
-| `PlayerService.GetPlayerDeepData` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (player administration is not modeled) |
-| `PlayerService.GetPlayerSkin` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (player administration is not modeled) |
+| `PlayerService.GetPlayer` | unary | modeled | web/carbon-panel/src/lib/public-demo/players/service.ts#createDemoPlayerService.getPlayer |
+| `PlayerService.GetPlayerDeepData` | unary | modeled | web/carbon-panel/src/lib/public-demo/players/service.ts#createDemoPlayerService.getPlayerDeepData |
+| `PlayerService.GetPlayerSkin` | unary | modeled | web/carbon-panel/src/lib/public-demo/players/service.ts#createDemoPlayerService.getPlayerSkin |
 | `PlayerService.KickPlayer` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (player administration is not modeled) |
-| `PlayerService.ListPlayerAccess` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (player administration is not modeled) |
-| `PlayerService.ListPlayerCapabilities` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (player administration is not modeled) |
-| `PlayerService.ListPlayerHistory` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (player administration is not modeled) |
-| `PlayerService.ListPlayerSessions` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (player administration is not modeled) |
-| `PlayerService.ListPlayers` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (player administration is not modeled) |
-| `PlayerService.LookupPlayer` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (player administration is not modeled) |
+| `PlayerService.ListPlayerAccess` | unary | modeled | web/carbon-panel/src/lib/public-demo/players/service.ts#createDemoPlayerService.listPlayerAccess |
+| `PlayerService.ListPlayerCapabilities` | unary | modeled | web/carbon-panel/src/lib/public-demo/players/service.ts#createDemoPlayerService.listPlayerCapabilities |
+| `PlayerService.ListPlayerHistory` | unary | modeled | web/carbon-panel/src/lib/public-demo/players/service.ts#createDemoPlayerService.listPlayerHistory |
+| `PlayerService.ListPlayerSessions` | unary | modeled | web/carbon-panel/src/lib/public-demo/players/service.ts#createDemoPlayerService.listPlayerSessions |
+| `PlayerService.ListPlayers` | unary | modeled | web/carbon-panel/src/lib/public-demo/players/service.ts#createDemoPlayerService.listPlayers |
+| `PlayerService.LookupPlayer` | unary | modeled | web/carbon-panel/src/lib/public-demo/players/service.ts#createDemoPlayerService.lookupPlayer |
 | `PlayerService.PardonPlayer` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (player administration is not modeled) |
 | `PlayerService.RefreshPlayerSkin` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (player administration is not modeled) |
 | `PlayerService.SetOperator` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (player administration is not modeled) |
@@ -236,10 +236,10 @@ Design baseline: `40bc3a0e09675299195bda5a9083c84289c3cfac`
 | `PlayerService.UndoPlayerAction` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (player administration is not modeled) |
 | `ProxyService.CreateProxyListener` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (proxy configuration is not modeled) |
 | `ProxyService.DeleteProxyListener` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (proxy configuration is not modeled) |
-| `ProxyService.GetProxyListeners` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (proxy configuration is not modeled) |
-| `ProxyService.GetProxyRoutes` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (proxy configuration is not modeled) |
-| `ProxyService.GetProxyStatus` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (proxy configuration is not modeled) |
-| `ProxyService.GetServerRouting` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (proxy configuration is not modeled) |
+| `ProxyService.GetProxyListeners` | unary | modeled | web/carbon-panel/src/lib/public-demo/proxy/proxy-service.ts#createDemoProxyService.getProxyListeners |
+| `ProxyService.GetProxyRoutes` | unary | modeled | web/carbon-panel/src/lib/public-demo/proxy/proxy-service.ts#createDemoProxyService.getProxyRoutes |
+| `ProxyService.GetProxyStatus` | unary | modeled | web/carbon-panel/src/lib/public-demo/proxy/proxy-service.ts#createDemoProxyService.getProxyStatus |
+| `ProxyService.GetServerRouting` | unary | modeled | web/carbon-panel/src/lib/public-demo/proxy/proxy-service.ts#createDemoProxyService.getServerRouting |
 | `ProxyService.GetVelocitySecret` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (proxy configuration is not modeled) |
 | `ProxyService.RotateVelocitySecret` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (proxy configuration is not modeled) |
 | `ProxyService.SyncVelocitySecretToServer` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (proxy configuration is not modeled) |
@@ -275,7 +275,7 @@ Design baseline: `40bc3a0e09675299195bda5a9083c84289c3cfac`
 | `ServerService.StageServerRuntimeUpdate` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — StageServerRuntimeUpdate is not registered by the post-restack demo runtime; the Connect router fails closed with Code.Unimplemented (timed/idle runtime staging is not simulated; NEXT_RESTART batches use ConfigService.UpdateServerConfig) |
 | `ServerService.StartServer` | unary | modeled | web/carbon-panel/src/lib/public-demo/fleet/fleet.ts#serverService.startServer |
 | `ServerService.StopServer` | unary | modeled | web/carbon-panel/src/lib/public-demo/fleet/fleet.ts#serverService.stopServer |
-| `ServerService.UpdateServer` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (archive, migration, update and MCLogs writes are outside the synthetic fleet) |
+| `ServerService.UpdateServer` | unary | modeled | web/carbon-panel/src/lib/public-demo/fleet/fleet.ts#serverService.updateServer |
 | `ServerService.UploadToMCLogs` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (archive, migration, update and MCLogs writes are outside the synthetic fleet) |
 | `StagedConfigService.ApplyStagedChange` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (staged changes use ConfigService batches; no StagedConfigService handler is registered) |
 | `StagedConfigService.DiscardStagedChange` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (staged changes use ConfigService batches; no StagedConfigService handler is registered) |
