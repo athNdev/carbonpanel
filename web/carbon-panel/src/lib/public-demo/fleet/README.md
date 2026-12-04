@@ -80,13 +80,23 @@ original record without allocating again.
   soft failure (`success: false`) and never reach an interpreter.
 - `recreateServer` replaces the container id, clears that log stream and starts
   a fresh synthetic log.
-- `deleteServer` removes only that record and its idempotency keys.
+- Start, restart and recreate commit `RUNNING` synchronously and then notify
+  `onServerRunning` listeners with the server id and reason. Settings uses that
+  local seam to apply only `NEXT_RESTART` batches; the listeners survive
+  `reset()` because the registered handlers do.
+- `deleteServer` removes only that record and its idempotency keys. Settings
+  consults the fleet on every access, so a deleted server's config, tasks and
+  batch stop resolving instead of surviving until reset.
 - Create validation covers required name/MC version, non-proxy port, duplicate
   port, known/enabled/online node and node slot/memory capacity. Errors use
   `InvalidArgument`, `NotFound`, `FailedPrecondition` or `ResourceExhausted`.
 - Logs are bounded to `DEMO_MAX_LOG_LINES` (250) per server.
 
 ## Event contract
+
+`onServerRunning(listener)` receives `{ serverId, reason }` after a start,
+restart or recreate commits `RUNNING`. It is a local registration seam for demo
+adapters, not a WebSocket event.
 
 `events.subscribe(listener)` receives:
 

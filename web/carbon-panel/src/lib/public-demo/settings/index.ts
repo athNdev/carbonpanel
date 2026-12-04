@@ -7,6 +7,7 @@ import { createDemoConfigHandlers, type DemoConfigHandlers, applyDemoUpdateBatch
 import { createDemoTaskHandlers, type DemoTaskHandlers } from './tasks';
 import {
 	createDemoSettingsSessionState,
+	type DemoSettingsServerExists,
 	type DemoSettingsSessionState,
 	DEFAULT_DEMO_SERVER_ID
 } from './state';
@@ -23,8 +24,11 @@ export interface DemoSettingsSession {
  * Create per-visitor demo settings/scheduling state. Each visitor/session gets
  * its own instance so demo interactions never leak across visitors.
  */
-export function createDemoSettingsSession(serverIds?: string[]): DemoSettingsSession {
-	const state = createDemoSettingsSessionState(serverIds);
+export function createDemoSettingsSession(
+	serverIds?: string[],
+	serverExists?: DemoSettingsServerExists
+): DemoSettingsSession {
+	const state = createDemoSettingsSessionState(serverIds, serverExists);
 	const config = createDemoConfigHandlers(state);
 	const tasks = createDemoTaskHandlers(state);
 	return {

@@ -68,6 +68,9 @@ export interface DemoTaskRecord {
 	executions: TaskExecution[];
 }
 
+/** Downstream existence check for servers created after the settings seed. */
+export type DemoSettingsServerExists = (serverId: string) => boolean;
+
 export interface DemoSettingsSessionState {
 	serverConfigs: Map<string, ConfigCategory[]>;
 	globalSettings: ConfigCategory[];
@@ -77,6 +80,12 @@ export interface DemoSettingsSessionState {
 	nextItemSeq: number;
 	nextTaskSeq: number;
 	nextExecutionSeq: number;
+	/**
+	 * The runtime/fleet owns server creation. Settings only consults this
+	 * resolver when a request names a server outside the seeded set, so an ID
+	 * that never existed still fails closed with NotFound.
+	 */
+	serverExists?: DemoSettingsServerExists;
 }
 
 function cloneProperty(seed: DemoConfigPropertySeed): ConfigProperty {
@@ -280,26 +289,57 @@ function seedExecution(serverId: string, taskId: string): TaskExecution {
 	});
 }
 
-export function createDemoSettingsSessionState(
-	serverIds: string[] = [DEFAULT_DEMO_SERVER_ID]
-): DemoSettingsSessionState {
-	const serverConfigs = new Map<string, ConfigCategory[]>();
-	const tasks = new Map<string, DemoTaskRecord[]>();
-	for (const serverId of serverIds) {
-		serverConfigs.set(serverId, createDefaultDemoServerConfig());
-		const task = seedTask(serverId);
-		tasks.set(serverId, [{ task, executions: [seedExecution(serverId, task.id)] }]);
+function seedServerSettings(state: DemoSettingsSessionState, serverId: string): void {
+	state.serverConfigs.set(serverId, createDefaultDemoServerConfig());
+	const task = seedTask(serverId);
+	state.tasks.set(serverId, [{ task, executions: [seedExecution(serverId, task.id)] }]);
+}
+
+/**
+ * Resolve settings for a seeded server or one created later in the fleet. The
+ * default config and task seeds are reused verbatim; an ID the runtime does not
+ * know about returns false so callers keep throwing NotFound.
+ */
+export function ensureDemoServerSettings(
+	state: DemoSettingsSessionState,
+	serverId: string
+): boolean {
+	const known = state.serverConfigs.has(serverId);
+	if (state.serverExists) {
+		// The fleet owns existence. Consulting it on every access also drops
+		// stale settings/tasks/batches for a server deleted this session.
+		if (!state.serverExists(serverId)) {
+			state.serverConfigs.delete(serverId);
+			state.tasks.delete(serverId);
+			state.batches.delete(serverId);
+			return false;
+		}
+		if (!known) seedServerSettings(state, serverId);
+		return true;
 	}
-	return {
-		serverConfigs,
+	// A standalone session without a runtime resolver only knows its seed.
+	return known;
+}
+
+export function createDemoSettingsSessionState(
+	serverIds: string[] = [DEFAULT_DEMO_SERVER_ID],
+	serverExists?: DemoSettingsServerExists
+): DemoSettingsSessionState {
+	const state: DemoSettingsSessionState = {
+		serverConfigs: new Map<string, ConfigCategory[]>(),
 		globalSettings: createDefaultDemoGlobalSettings(),
 		batches: new Map<string, DemoUpdateBatch>(),
-		tasks,
+		tasks: new Map<string, DemoTaskRecord[]>(),
 		nextBatchSeq: 1,
 		nextItemSeq: 1,
 		nextTaskSeq: 1,
-		nextExecutionSeq: 1
+		nextExecutionSeq: 1,
+		serverExists
 	};
+	for (const serverId of serverIds) {
+		seedServerSettings(state, serverId);
+	}
+	return state;
 }
 
 export function batchToResponse(batch: DemoUpdateBatch | undefined): GetUpdateBatchResponse {

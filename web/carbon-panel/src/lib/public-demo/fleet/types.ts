@@ -96,6 +96,17 @@ export type DemoFleetEvent =
 
 export type DemoFleetListener = (event: DemoFleetEvent) => void;
 
+/** Why the fleet put a server into RUNNING. */
+export type DemoServerRunningReason = 'start' | 'restart' | 'recreate';
+
+/** Delivered synchronously after a start, restart or recreate commits RUNNING. */
+export interface DemoServerRunningEvent {
+	readonly serverId: string;
+	readonly reason: DemoServerRunningReason;
+}
+
+export type DemoServerRunningListener = (event: DemoServerRunningEvent) => void;
+
 export interface DemoFleetEvents {
 	/** Subscribe to every event on this fleet instance. */
 	subscribe(listener: DemoFleetListener): () => void;
@@ -158,6 +169,12 @@ export interface DemoFleet {
 	readonly serverService: DemoServerServiceHandlers;
 	readonly state: DemoFleetState;
 	readonly events: DemoFleetEvents;
+	/**
+	 * Notify when a server reaches RUNNING through start, restart or recreate.
+	 * Settings uses this local seam to apply only NEXT_RESTART batches. Listeners
+	 * persist across `reset()`, like the registered service handlers.
+	 */
+	onServerRunning(listener: DemoServerRunningListener): () => void;
 	/** Rebuild the documented seed, invalidate created IDs and emit `reset`. */
 	reset(): void;
 }

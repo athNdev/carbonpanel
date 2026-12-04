@@ -23,6 +23,7 @@ import {
 import {
 	batchToResponse,
 	cloneConfigCategories,
+	ensureDemoServerSettings,
 	type DemoSettingsSessionState,
 	type DemoUpdateBatch,
 	type DemoUpdateBatchItem
@@ -49,6 +50,9 @@ function normalizeWindow(
 }
 
 function ensureServerConfig(state: DemoSettingsSessionState, serverId: string) {
+	if (!ensureDemoServerSettings(state, serverId)) {
+		throw new ConnectError('server not found', Code.NotFound);
+	}
 	const config = state.serverConfigs.get(serverId);
 	if (!config) {
 		throw new ConnectError('server not found', Code.NotFound);
@@ -392,7 +396,7 @@ export function createDemoConfigHandlers(state: DemoSettingsSessionState) {
 
 export type DemoConfigHandlers = ReturnType<typeof createDemoConfigHandlers>;
 
-export function applyDemoUpdateBatch(state: DemoSettingsSessionState, serverId: string): boolean {
+function commitDemoUpdateBatch(state: DemoSettingsSessionState, serverId: string): boolean {
 	const batch = state.batches.get(serverId);
 	if (!batch) return false;
 	if (batch.stagedConfig) {
@@ -403,4 +407,22 @@ export function applyDemoUpdateBatch(state: DemoSettingsSessionState, serverId: 
 	}
 	state.batches.delete(serverId);
 	return true;
+}
+
+/** Apply-now: commit the open batch regardless of its reviewed window. */
+export function applyDemoUpdateBatch(state: DemoSettingsSessionState, serverId: string): boolean {
+	return commitDemoUpdateBatch(state, serverId);
+}
+
+/**
+ * Apply on a fleet start/restart. Only NEXT_RESTART batches are committed;
+ * AT_TIME and IDLE stay staged so the demo never claims an early apply.
+ */
+export function applyDemoNextRestartBatch(
+	state: DemoSettingsSessionState,
+	serverId: string
+): boolean {
+	const batch = state.batches.get(serverId);
+	if (!batch || batch.window !== ConfigApplyWindow.NEXT_RESTART) return false;
+	return commitDemoUpdateBatch(state, serverId);
 }

@@ -34,10 +34,14 @@ import {
 	type UpdateTaskRequest,
 	UpdateTaskResponseSchema
 } from '$lib/proto/carbonpanel/v1/task_pb';
-import type { DemoSettingsSessionState, DemoTaskRecord } from './state';
+import {
+	ensureDemoServerSettings,
+	type DemoSettingsSessionState,
+	type DemoTaskRecord
+} from './state';
 
 function ensureServer(state: DemoSettingsSessionState, serverId: string) {
-	if (!state.serverConfigs.has(serverId)) {
+	if (!ensureDemoServerSettings(state, serverId)) {
 		throw new ConnectError('server not found', Code.NotFound);
 	}
 }

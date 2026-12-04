@@ -31,28 +31,30 @@ anchor clicks are classified and recorded, including a submitter's
 and the demo session persists no credentials (`PERSIST_BROWSER_SESSION = false`).
 
 The fixed banner publishes its height plus bottom gap as `--carbon-bottom-inset`;
-the shell reserves that band on its scrolling main column, so wizard actions stay
-pointer-reachable without hiding the banner. Ordinary builds set no inset.
+the shell reserves that band so wizard actions stay pointer-reachable. Ordinary
+builds set no inset.
 
 Fleet, settings and content share the OSS-516 canonical IDs
 (`demo-server-vanilla|paper|modded`, `demo-node-local|edge`), and boot handlers
-read the registered fleet instead of a second seed. Content writes mutate the
-model: bind/unbind recomputes every revision's `bound` projection, and
+read the registered fleet instead of a second seed. Settings resolve wizard-created
+IDs through that fleet, so they get the same default config categories, tasks and
+closed batch and reset drops them, while unknown IDs stay `NotFound`. A fleet
+start/restart/recreate notifies settings through `onServerRunning`, which applies only
+`NEXT_RESTART` batches; `AT_TIME`/`IDLE` stay staged and deleted servers fail closed.
+Content writes
+mutate the model: bind/unbind recomputes every revision's `bound` projection, and
 mod/datapack installs read back. Operations without a journal return typed
 `Unimplemented`/`valid:false`. Task IDs are scoped per server. The map session
 uses the bundled `/demo/maps/demo-world.svg`. The fleet adapter also registers a
-deterministic Minecraft catalog and one modpack preset so the create-server
-wizard can finish a fake create that the Servers list reads back.
+deterministic Minecraft catalog and one modpack preset so the create-server wizard
+can finish a fake create that the Servers list reads back.
 
 # Alternatives
 
-- A permissive navigation policy reaches the SPA shell, and raw-pathname prefix
-  checks let encoded or backslash paths look like static assets.
+- A permissive policy and raw-pathname prefix checks let encoded paths look static.
 
 # Consequence
 
 The browser gate must serve the SPA fallback for UI routes, refuse reserved
 prefixes and missing assets, and observe no unexpected network requests. The
-matrix route sample for `/worlds/:server/:world` cannot use a real encoded
-world key because the disposable host treats dotted last segments as assets;
-the real iframe render is verified by in-app navigation from `/worlds`.
+`/worlds/:server/:world` uses in-app navigation because dotted last segments look like assets.

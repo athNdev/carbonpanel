@@ -75,6 +75,8 @@ import type {
 	DemoFleetState,
 	DemoNodeServiceHandlers,
 	DemoServerMetrics,
+	DemoServerRunningListener,
+	DemoServerRunningReason,
 	DemoServerServiceHandlers
 } from './types';
 
@@ -249,6 +251,7 @@ export function createDemoFleet(): DemoFleet {
 	let generation = 0;
 	let revision = 0;
 	const listeners = new Set<DemoFleetListener>();
+	const runningListeners = new Set<DemoServerRunningListener>();
 
 	function bump(target: DemoFleetModel = model): number {
 		revision++;
@@ -272,6 +275,17 @@ export function createDemoFleet(): DemoFleet {
 
 	function emit(event: DemoFleetEvent): void {
 		for (const listener of [...listeners]) deliver(listener, event);
+	}
+
+	function notifyRunning(record: DemoServerRecord, reason: DemoServerRunningReason): void {
+		const event = { serverId: record.server.id, reason };
+		for (const listener of [...runningListeners]) {
+			try {
+				listener(event);
+			} catch {
+				// A local settings listener must not break the lifecycle handler.
+			}
+		}
 	}
 
 	function metricsFor(record: DemoServerRecord, fallbackMs: number): DemoServerMetrics {
@@ -325,7 +339,11 @@ export function createDemoFleet(): DemoFleet {
 		for (const entry of entries) appendLog(record, entry);
 	}
 
-	function setRunning(record: DemoServerRecord, keepPlayers: boolean): void {
+	function setRunning(
+		record: DemoServerRecord,
+		keepPlayers: boolean,
+		reason: DemoServerRunningReason
+	): void {
 		const stamp = now(model);
 		const server = record.server;
 		server.status = ServerStatus.RUNNING;
@@ -342,6 +360,7 @@ export function createDemoFleet(): DemoFleet {
 		server.joinObservedAt = stamp;
 		server.lastGoodJoinAt = stamp;
 		server.updatedAt = stamp;
+		notifyRunning(record, reason);
 	}
 
 	function setStopped(record: DemoServerRecord, persistedContainer: boolean): void {
@@ -652,7 +671,7 @@ export function createDemoFleet(): DemoFleet {
 				);
 			}
 			const keepPlayers = record.server.status === ServerStatus.PAUSED;
-			setRunning(record, keepPlayers);
+			setRunning(record, keepPlayers, 'start');
 			appendStartLogs(record);
 			emitMetrics(record);
 			return create(StartServerResponseSchema, { status: 'starting' });
@@ -701,7 +720,7 @@ export function createDemoFleet(): DemoFleet {
 		},
 		restartServer(request: RestartServerRequest) {
 			const record = requireServer(model, request.id);
-			setRunning(record, false);
+			setRunning(record, false, 'restart');
 			appendLogs(record, [
 				makeLog('INFO', 'server', 'Restarting the server...'),
 				makeLog('INFO', 'server', 'Done (2.381s)! For help, type "help"')
@@ -715,7 +734,7 @@ export function createDemoFleet(): DemoFleet {
 			record.logs = [];
 			bump();
 			emit({ type: 'logs', serverId: record.server.id, logs: [], source: 'clear' });
-			setRunning(record, false);
+			setRunning(record, false, 'recreate');
 			appendStartLogs(record);
 			emitMetrics(record);
 			return create(RecreateServerResponseSchema, { status: 'recreated' });
@@ -865,6 +884,10 @@ export function createDemoFleet(): DemoFleet {
 		serverService,
 		state,
 		events,
+		onServerRunning(listener: DemoServerRunningListener) {
+			runningListeners.add(listener);
+			return () => runningListeners.delete(listener);
+		},
 		reset() {
 			model = createSeedModel();
 			generation++;
