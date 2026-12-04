@@ -7,7 +7,7 @@
       "dynamic": false,
       "linkPrefix": null,
       "stage": "artifact",
-      "marker": "Server Overview",
+      "probe": "[data-testid=\"showcase-dashboard-content\"]",
       "evidence": "artifact.deep-link"
     },
     {
@@ -15,7 +15,7 @@
       "dynamic": false,
       "linkPrefix": null,
       "stage": "artifact",
-      "marker": null,
+      "probe": null,
       "evidence": "artifact.deep-link"
     },
     {
@@ -23,7 +23,7 @@
       "dynamic": false,
       "linkPrefix": null,
       "stage": "artifact",
-      "marker": null,
+      "probe": "[data-testid=\"public-demo-api-notice\"]",
       "evidence": "artifact.deep-link"
     },
     {
@@ -31,7 +31,7 @@
       "dynamic": false,
       "linkPrefix": null,
       "stage": "artifact",
-      "marker": null,
+      "probe": "[data-testid=\"showcase-library-content\"]",
       "evidence": "artifact.deep-link"
     },
     {
@@ -39,7 +39,7 @@
       "dynamic": true,
       "linkPrefix": "/library/",
       "stage": "artifact",
-      "marker": null,
+      "probe": "[data-testid=\"showcase-library-detail-content\"]",
       "evidence": "artifact.deep-link"
     },
     {
@@ -47,7 +47,7 @@
       "dynamic": false,
       "linkPrefix": null,
       "stage": "artifact",
-      "marker": null,
+      "probe": null,
       "evidence": "artifact.deep-link"
     },
     {
@@ -55,7 +55,7 @@
       "dynamic": false,
       "linkPrefix": null,
       "stage": "artifact",
-      "marker": null,
+      "probe": null,
       "evidence": "artifact.deep-link"
     },
     {
@@ -63,7 +63,7 @@
       "dynamic": false,
       "linkPrefix": null,
       "stage": "artifact",
-      "marker": null,
+      "probe": null,
       "evidence": "artifact.deep-link"
     },
     {
@@ -71,7 +71,7 @@
       "dynamic": false,
       "linkPrefix": null,
       "stage": "artifact",
-      "marker": "Modpacks",
+      "probe": "[data-testid=\"showcase-modpacks-content\"]",
       "evidence": "artifact.deep-link"
     },
     {
@@ -79,7 +79,7 @@
       "dynamic": false,
       "linkPrefix": null,
       "stage": "artifact",
-      "marker": "Modpack Studio",
+      "probe": "[data-testid=\"showcase-studio-content\"]",
       "evidence": "artifact.deep-link"
     },
     {
@@ -87,7 +87,7 @@
       "dynamic": true,
       "linkPrefix": "/modpacks/studio/",
       "stage": "artifact",
-      "marker": null,
+      "probe": "[data-testid=\"showcase-studio-workspace\"]",
       "evidence": "artifact.deep-link"
     },
     {
@@ -95,7 +95,7 @@
       "dynamic": false,
       "linkPrefix": null,
       "stage": "artifact",
-      "marker": "Modules",
+      "probe": "[data-testid=\"showcase-modules-content\"]",
       "evidence": "artifact.deep-link"
     },
     {
@@ -103,7 +103,7 @@
       "dynamic": false,
       "linkPrefix": null,
       "stage": "artifact",
-      "marker": null,
+      "probe": "[data-testid=\"showcase-players-content\"]",
       "evidence": "artifact.deep-link"
     },
     {
@@ -111,7 +111,7 @@
       "dynamic": true,
       "linkPrefix": "/players/",
       "stage": "artifact",
-      "marker": null,
+      "probe": "[data-testid=\"showcase-player-detail-content\"]",
       "evidence": "artifact.deep-link"
     },
     {
@@ -119,7 +119,7 @@
       "dynamic": false,
       "linkPrefix": null,
       "stage": "artifact",
-      "marker": "Manage account details, security, and API tokens",
+      "probe": "[data-testid=\"showcase-profile-content\"]",
       "evidence": "artifact.deep-link"
     },
     {
@@ -127,7 +127,7 @@
       "dynamic": false,
       "linkPrefix": null,
       "stage": "artifact",
-      "marker": "Servers",
+      "probe": "[data-testid=\"showcase-servers-content\"]",
       "evidence": "artifact.deep-link"
     },
     {
@@ -135,7 +135,7 @@
       "dynamic": true,
       "linkPrefix": "/servers/",
       "stage": "artifact",
-      "marker": null,
+      "probe": "[data-testid=\"showcase-server-detail\"]",
       "evidence": "artifact.deep-link"
     },
     {
@@ -143,7 +143,7 @@
       "dynamic": false,
       "linkPrefix": null,
       "stage": "artifact",
-      "marker": null,
+      "probe": null,
       "evidence": "artifact.deep-link"
     },
     {
@@ -151,7 +151,7 @@
       "dynamic": false,
       "linkPrefix": null,
       "stage": "artifact",
-      "marker": null,
+      "probe": "[data-testid=\"showcase-settings-content\"]",
       "evidence": "artifact.deep-link"
     },
     {
@@ -159,7 +159,7 @@
       "dynamic": false,
       "linkPrefix": null,
       "stage": "artifact",
-      "marker": "World",
+      "probe": "[data-testid=\"showcase-worlds-content\"]",
       "evidence": "artifact.deep-link"
     },
     {
@@ -167,7 +167,7 @@
       "dynamic": true,
       "linkPrefix": "/worlds/",
       "stage": "artifact",
-      "marker": null,
+      "probe": "[data-testid=\"showcase-world-map-content\"][data-demo-world-state=\"ready\"]",
       "evidence": "artifact.deep-link"
     }
   ],
@@ -973,8 +973,8 @@
       "method": "InstallMods",
       "proto": "mod_browse.proto",
       "stream": "unary",
-      "status": "modeled",
-      "evidence": "web/carbon-panel/src/lib/public-demo/content/catalog-service.ts#DemoCatalogService.installMods"
+      "status": "unavailable",
+      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (the read-only installed-mod fixtures cannot read a browser install back, so install is deliberately absent)"
     },
     {
       "key": "ModBrowseService.SearchMods",
@@ -1171,7 +1171,7 @@
       "method": "SyncModpacks",
       "proto": "modpack.proto",
       "stream": "unary",
-      "status": "unavailable",
+      "status": "modeled",
       "evidence": "web/carbon-panel/src/lib/public-demo/studio/register.ts#syncModpacks — registered explicit FailedPrecondition refusal; no provider sync is performed"
     },
     {
@@ -2611,8 +2611,8 @@
       "method": "ResolveWorldOperation",
       "proto": "world.proto",
       "stream": "unary",
-      "status": "unavailable",
-      "evidence": "web/carbon-panel/src/lib/public-demo/content/world-library-service.ts#DemoWorldLibraryServiceImpl.resolveWorldOperation — explicit Code.Unimplemented guard; the demo has no operation journal"
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/content/world-library-service.ts#DemoWorldLibraryServiceImpl.resolveWorldOperation — registered explicit Code.Unimplemented refusal; the demo has no operation journal"
     },
     {
       "key": "WorldService.SearchWorldArtifacts",
@@ -2954,8 +2954,8 @@
       "evidence": "web/carbon-panel/src/lib/public-demo/content/catalog-service.ts#DemoCatalogService.getModVersions"
     },
     "ModBrowseService.InstallMods": {
-      "status": "modeled",
-      "evidence": "web/carbon-panel/src/lib/public-demo/content/catalog-service.ts#DemoCatalogService.installMods"
+      "status": "unavailable",
+      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (the read-only installed-mod fixtures cannot read a browser install back, so install is deliberately absent)"
     },
     "ModBrowseService.SearchMods": {
       "status": "modeled",
@@ -3042,7 +3042,7 @@
       "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (remote indexer, import and sync operations are outside the synthetic catalog)"
     },
     "ModpackService.SyncModpacks": {
-      "status": "unavailable",
+      "status": "modeled",
       "evidence": "web/carbon-panel/src/lib/public-demo/studio/register.ts#syncModpacks — registered explicit FailedPrecondition refusal; no provider sync is performed"
     },
     "ModpackService.ToggleFavorite": {
@@ -3678,8 +3678,8 @@
       "evidence": "web/carbon-panel/src/lib/public-demo/content/register.ts#createWorldService.previewWorldConfig"
     },
     "WorldService.ResolveWorldOperation": {
-      "status": "unavailable",
-      "evidence": "web/carbon-panel/src/lib/public-demo/content/world-library-service.ts#DemoWorldLibraryServiceImpl.resolveWorldOperation — explicit Code.Unimplemented guard; the demo has no operation journal"
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/content/world-library-service.ts#DemoWorldLibraryServiceImpl.resolveWorldOperation — registered explicit Code.Unimplemented refusal; the demo has no operation journal"
     },
     "WorldService.SearchWorldArtifacts": {
       "status": "modeled",
@@ -3744,10 +3744,10 @@
     },
     "routeSamples": {
       "/library/:id": "/library/wld-demo-atlas",
-      "/modpacks/studio/:id": "/modpacks/studio/demo-pack",
+      "/modpacks/studio/:id": "/modpacks/studio/demo-studio-starter",
       "/players/:key": "/players/demo_ada",
       "/servers/:id": "/servers/demo-server-vanilla",
-      "/worlds/:server/:world": "/worlds/demo-server-vanilla/demo-world"
+      "/worlds/:server/:world": "/worlds/demo-server-vanilla/w1.WzIsImRlbW8tc2VydmVyLXZhbmlsbGEiLCJ3b3JsZCIsIiIsIiJd"
     },
     "mutation": {
       "name": "start a seeded stopped server",

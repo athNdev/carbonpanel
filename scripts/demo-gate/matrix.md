@@ -7,7 +7,7 @@ Design baseline: `40bc3a0e09675299195bda5a9083c84289c3cfac`
 
 - Routes: 21
 - Services: 28
-- Generated methods: 256 (105 modeled, 151 unavailable, 0 pending)
+- Generated methods: 256 (106 modeled, 150 unavailable, 0 pending)
 
 ## Stages
 
@@ -19,29 +19,29 @@ Design baseline: `40bc3a0e09675299195bda5a9083c84289c3cfac`
 
 ## Navigable routes
 
-| Route | Kind | Stage | Check | Marker |
+| Route | Kind | Stage | Check | Content probe |
 | --- | --- | --- | --- | --- |
-| `/` | static | artifact | artifact.deep-link | Server Overview |
+| `/` | static | artifact | artifact.deep-link | [data-testid="showcase-dashboard-content"] |
 | `/changelog` | static | artifact | artifact.deep-link |  |
-| `/docs/api` | static | artifact | artifact.deep-link |  |
-| `/library` | static | artifact | artifact.deep-link |  |
-| `/library/:id` | dynamic | artifact | artifact.deep-link |  |
+| `/docs/api` | static | artifact | artifact.deep-link | [data-testid="public-demo-api-notice"] |
+| `/library` | static | artifact | artifact.deep-link | [data-testid="showcase-library-content"] |
+| `/library/:id` | dynamic | artifact | artifact.deep-link | [data-testid="showcase-library-detail-content"] |
 | `/library/import` | static | artifact | artifact.deep-link |  |
 | `/library/new` | static | artifact | artifact.deep-link |  |
 | `/login` | static | artifact | artifact.deep-link |  |
-| `/modpacks` | static | artifact | artifact.deep-link | Modpacks |
-| `/modpacks/studio` | static | artifact | artifact.deep-link | Modpack Studio |
-| `/modpacks/studio/:id` | dynamic | artifact | artifact.deep-link |  |
-| `/modules` | static | artifact | artifact.deep-link | Modules |
-| `/players` | static | artifact | artifact.deep-link |  |
-| `/players/:key` | dynamic | artifact | artifact.deep-link |  |
-| `/profile` | static | artifact | artifact.deep-link | Manage account details, security, and API tokens |
-| `/servers` | static | artifact | artifact.deep-link | Servers |
-| `/servers/:id` | dynamic | artifact | artifact.deep-link |  |
+| `/modpacks` | static | artifact | artifact.deep-link | [data-testid="showcase-modpacks-content"] |
+| `/modpacks/studio` | static | artifact | artifact.deep-link | [data-testid="showcase-studio-content"] |
+| `/modpacks/studio/:id` | dynamic | artifact | artifact.deep-link | [data-testid="showcase-studio-workspace"] |
+| `/modules` | static | artifact | artifact.deep-link | [data-testid="showcase-modules-content"] |
+| `/players` | static | artifact | artifact.deep-link | [data-testid="showcase-players-content"] |
+| `/players/:key` | dynamic | artifact | artifact.deep-link | [data-testid="showcase-player-detail-content"] |
+| `/profile` | static | artifact | artifact.deep-link | [data-testid="showcase-profile-content"] |
+| `/servers` | static | artifact | artifact.deep-link | [data-testid="showcase-servers-content"] |
+| `/servers/:id` | dynamic | artifact | artifact.deep-link | [data-testid="showcase-server-detail"] |
 | `/servers/new` | static | artifact | artifact.deep-link |  |
-| `/settings` | static | artifact | artifact.deep-link |  |
-| `/worlds` | static | artifact | artifact.deep-link | World |
-| `/worlds/:server/:world` | dynamic | artifact | artifact.deep-link |  |
+| `/settings` | static | artifact | artifact.deep-link | [data-testid="showcase-settings-content"] |
+| `/worlds` | static | artifact | artifact.deep-link | [data-testid="showcase-worlds-content"] |
+| `/worlds/:server/:world` | dynamic | artifact | artifact.deep-link | [data-testid="showcase-world-map-content"][data-demo-world-state="ready"] |
 
 ## Services
 
@@ -144,7 +144,7 @@ Design baseline: `40bc3a0e09675299195bda5a9083c84289c3cfac`
 | `MinecraftService.GetMinecraftVersions` | unary | modeled | web/carbon-panel/src/lib/public-demo/fleet/minecraft.ts#demoMinecraftHandlers.getMinecraftVersions |
 | `MinecraftService.GetModLoaders` | unary | modeled | web/carbon-panel/src/lib/public-demo/fleet/minecraft.ts#demoMinecraftHandlers.getModLoaders |
 | `ModBrowseService.GetModVersions` | unary | modeled | web/carbon-panel/src/lib/public-demo/content/catalog-service.ts#DemoCatalogService.getModVersions |
-| `ModBrowseService.InstallMods` | unary | modeled | web/carbon-panel/src/lib/public-demo/content/catalog-service.ts#DemoCatalogService.installMods |
+| `ModBrowseService.InstallMods` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (the read-only installed-mod fixtures cannot read a browser install back, so install is deliberately absent) |
 | `ModBrowseService.SearchMods` | unary | modeled | web/carbon-panel/src/lib/public-demo/content/catalog-service.ts#DemoCatalogService.searchMods |
 | `ModService.DeleteMod` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (no installed-mod service is modeled) |
 | `ModService.GetFabricOptimizationStack` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (no installed-mod service is modeled) |
@@ -166,7 +166,7 @@ Design baseline: `40bc3a0e09675299195bda5a9083c84289c3cfac`
 | `ModpackService.ListFavorites` | unary | modeled | web/carbon-panel/src/lib/public-demo/fleet/minecraft.ts#demoModpackHandlers.listFavorites |
 | `ModpackService.SearchModpacks` | unary | modeled | web/carbon-panel/src/lib/public-demo/fleet/minecraft.ts#demoModpackHandlers.searchModpacks |
 | `ModpackService.SyncModpackFiles` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (remote indexer, import and sync operations are outside the synthetic catalog) |
-| `ModpackService.SyncModpacks` | unary | unavailable | web/carbon-panel/src/lib/public-demo/studio/register.ts#syncModpacks — registered explicit FailedPrecondition refusal; no provider sync is performed |
+| `ModpackService.SyncModpacks` | unary | modeled | web/carbon-panel/src/lib/public-demo/studio/register.ts#syncModpacks — registered explicit FailedPrecondition refusal; no provider sync is performed |
 | `ModpackService.ToggleFavorite` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (remote indexer, import and sync operations are outside the synthetic catalog) |
 | `ModuleService.CreateModule` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (modules are not modeled) |
 | `ModuleService.CreateModuleTemplate` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (modules are not modeled) |
@@ -326,7 +326,7 @@ Design baseline: `40bc3a0e09675299195bda5a9083c84289c3cfac`
 | `WorldService.ListRevisions` | unary | modeled | web/carbon-panel/src/lib/public-demo/content/register.ts#createWorldService.listRevisions |
 | `WorldService.ListWorldEntries` | unary | modeled | web/carbon-panel/src/lib/public-demo/content/register.ts#createWorldService.listWorldEntries |
 | `WorldService.PreviewWorldConfig` | unary | modeled | web/carbon-panel/src/lib/public-demo/content/register.ts#createWorldService.previewWorldConfig |
-| `WorldService.ResolveWorldOperation` | unary | unavailable | web/carbon-panel/src/lib/public-demo/content/world-library-service.ts#DemoWorldLibraryServiceImpl.resolveWorldOperation — explicit Code.Unimplemented guard; the demo has no operation journal |
+| `WorldService.ResolveWorldOperation` | unary | modeled | web/carbon-panel/src/lib/public-demo/content/world-library-service.ts#DemoWorldLibraryServiceImpl.resolveWorldOperation — registered explicit Code.Unimplemented refusal; the demo has no operation journal |
 | `WorldService.SearchWorldArtifacts` | unary | modeled | web/carbon-panel/src/lib/public-demo/content/register.ts#createWorldService.searchWorldArtifacts |
 | `WorldService.UnbindWorld` | unary | modeled | web/carbon-panel/src/lib/public-demo/content/register.ts#createWorldService.unbindWorld |
 | `WorldViewService.GetWorldViewSession` | unary | modeled | web/carbon-panel/src/lib/public-demo/content/worldview-service.ts#DemoWorldViewServiceImpl.getWorldViewSession |

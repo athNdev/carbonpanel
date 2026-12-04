@@ -16,6 +16,11 @@ import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { ARTIFACT_METADATA_FILES, DEMO_MANIFEST_FILE } from './artifact.mjs';
+import {
+  declarationRegistrationIssues,
+  handlerName,
+  scanRegistrations,
+} from './registrations.mjs';
 
 export const DESIGN_BASELINE = '40bc3a0e09675299195bda5a9083c84289c3cfac';
 export const MATRIX_PATH = fileURLToPath(new URL('./matrix.json', import.meta.url));
@@ -55,17 +60,28 @@ export const SERVICE_SURFACES = Object.freeze({
   WorldViewService: ['/worlds/:server/:world', '/servers/:id', '/library/:id'],
 });
 
-// Route-specific text a visitor can point at. Routes without a marker still
-// get the generic shell/error assertions; a marker makes the deep-link check
-// say "the dashboard rendered", not "something rendered".
-const ROUTE_MARKERS = Object.freeze({
-  '/': 'Server Overview',
-  '/modpacks': 'Modpacks',
-  '/modpacks/studio': 'Modpack Studio',
-  '/modules': 'Modules',
-  '/profile': 'Manage account details, security, and API tokens',
-  '/servers': 'Servers',
-  '/worlds': 'World',
+// Stable content hooks a visitor can point at. Routes without a probe still
+// get the generic shell/error assertions; a probe makes the deep-link check
+// say "this specific view rendered", not "some shell appeared". Selectors and
+// attribute values are stable contracts; do not use copy text here.
+const ROUTE_PROBES = Object.freeze({
+  '/': '[data-testid="showcase-dashboard-content"]',
+  '/docs/api': '[data-testid="public-demo-api-notice"]',
+  '/library': '[data-testid="showcase-library-content"]',
+  '/library/:id': '[data-testid="showcase-library-detail-content"]',
+  '/modpacks': '[data-testid="showcase-modpacks-content"]',
+  '/modpacks/studio': '[data-testid="showcase-studio-content"]',
+  '/modpacks/studio/:id': '[data-testid="showcase-studio-workspace"]',
+  '/modules': '[data-testid="showcase-modules-content"]',
+  '/players': '[data-testid="showcase-players-content"]',
+  '/players/:key': '[data-testid="showcase-player-detail-content"]',
+  '/profile': '[data-testid="showcase-profile-content"]',
+  '/servers': '[data-testid="showcase-servers-content"]',
+  '/servers/:id': '[data-testid="showcase-server-detail"]',
+  '/settings': '[data-testid="showcase-settings-content"]',
+  '/worlds': '[data-testid="showcase-worlds-content"]',
+  '/worlds/:server/:world':
+    '[data-testid="showcase-world-map-content"][data-demo-world-state="ready"]',
 });
 
 export const METHOD_STATUSES = Object.freeze(['pending', 'modeled', 'unavailable']);
@@ -78,6 +94,17 @@ const EVIDENCE_PATH = /^([A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)+)/;
 export function declarationEvidencePath(evidence) {
   if (typeof evidence !== 'string') return null;
   const match = EVIDENCE_PATH.exec(evidence.trim());
+  return match ? match[1] : null;
+}
+
+/**
+ * The handler token in evidence such as `path#handler` or
+ * `path#factory.handler`. A modeled declaration must name the exact generated
+ * method's handler, so a stale anchor cannot stand in for registration.
+ */
+export function declarationHandlerToken(evidence) {
+  if (typeof evidence !== 'string') return null;
+  const match = /#([A-Za-z0-9_$.[\]]+)/.exec(evidence);
   return match ? match[1] : null;
 }
 
@@ -126,7 +153,7 @@ export function scanRoutes(root) {
         dynamic,
         linkPrefix: dynamic ? staticPrefix : null,
         stage: 'artifact',
-        marker: ROUTE_MARKERS[path] ?? null,
+        probe: ROUTE_PROBES[path] ?? null,
         evidence: 'artifact.deep-link',
       };
     })
@@ -264,12 +291,29 @@ export function validateMatrix(matrix, { root = null } = {}) {
     if (route.stage !== 'artifact') issues.push(`route ${route.path} has unknown stage ${route.stage}`);
   }
   const methods = matrix?.methods ?? [];
+  const declarations = matrix?.declarations ?? {};
   const methodKeys = new Set();
   for (const method of methods) {
     if (methodKeys.has(method.key)) issues.push(`duplicate method ${method.key}`);
     methodKeys.add(method.key);
     if (!METHOD_STATUSES.includes(method.status)) {
       issues.push(`method ${method.key} has unknown status ${method.status}`);
+    }
+    const declaration = declarations[method.key];
+    if (!declaration) {
+      // A newly generated method starts pending until a disposition is added.
+      if (method.status !== 'pending') {
+        issues.push(`method ${method.key} is ${method.status} but has no declaration`);
+      }
+    } else {
+      if (declaration.status !== method.status) {
+        issues.push(
+          `method ${method.key} status ${method.status} does not match declaration status ${declaration.status}`,
+        );
+      }
+      if ((declaration.evidence ?? '') !== (method.evidence ?? '')) {
+        issues.push(`method ${method.key} evidence does not match its declaration`);
+      }
     }
     if (method.status !== 'pending') {
       if (!method.evidence) {
@@ -282,13 +326,32 @@ export function validateMatrix(matrix, { root = null } = {}) {
           issues.push(`method ${method.key} evidence path does not exist: ${evidencePath}`);
         }
       }
+      if (method.status === 'modeled') {
+        const token = declarationHandlerToken(method.evidence);
+        if (!token) {
+          issues.push(`modeled method ${method.key} evidence has no handler token`);
+        } else if (token.split('.').at(-1) !== handlerName(method.method)) {
+          issues.push(
+            `modeled method ${method.key} evidence token ${token} does not name handler ${handlerName(method.method)}`,
+          );
+        }
+      }
     }
   }
-  for (const key of Object.keys(matrix?.declarations ?? {})) {
+  for (const key of Object.keys(declarations)) {
     if (!methodKeys.has(key)) issues.push(`declaration ${key} does not match a generated method`);
   }
   for (const argument of ['artifact', 'declarations']) {
     if (!matrix?.[argument]) issues.push(`matrix is missing ${argument}`);
+  }
+  if (root) {
+    const knownServices = new Set([
+      ...(matrix?.services ?? []).map((service) => service.name),
+      ...methods.map((method) => method.service),
+    ]);
+    const registration = scanRegistrations(root, { knownServices });
+    issues.push(...registration.issues);
+    issues.push(...declarationRegistrationIssues(matrix, registration.services));
   }
   return issues;
 }
@@ -323,11 +386,11 @@ export function renderMatrixMarkdown(matrix) {
     '',
     '## Navigable routes',
     '',
-    '| Route | Kind | Stage | Check | Marker |',
+    '| Route | Kind | Stage | Check | Content probe |',
     '| --- | --- | --- | --- | --- |',
     ...matrix.routes.map(
       (route) =>
-        `| \`${route.path}\` | ${route.dynamic ? 'dynamic' : 'static'} | ${route.stage} | ${route.evidence} | ${route.marker ?? ''} |`,
+        `| \`${route.path}\` | ${route.dynamic ? 'dynamic' : 'static'} | ${route.stage} | ${route.evidence} | ${route.probe ?? ''} |`,
     ),
     '',
     '## Services',

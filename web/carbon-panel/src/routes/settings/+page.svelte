@@ -117,7 +117,10 @@ one at https://mozilla.org/MPL/2.0/.
 	});
 </script>
 
-<div class="min-h-full flex-1 space-y-6 bg-background text-foreground">
+<div
+	class="min-h-full flex-1 space-y-6 bg-background text-foreground"
+	data-testid="showcase-settings-content"
+>
 	<CarbonPageHeader
 		title="Settings"
 		description="Configure Carbon Panel and default server settings"

@@ -310,7 +310,10 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	<title>Modpack Studio - Carbon Panel</title>
 </svelte:head>
 
-<div class="h-full flex-1 space-y-6 rounded-none font-sans text-foreground">
+<div
+	class="h-full flex-1 space-y-6 rounded-none font-sans text-foreground"
+	data-testid="showcase-studio-content"
+>
 	<!-- Top Bar -->
 	<CarbonPageHeader
 		title="Modpack Studio"

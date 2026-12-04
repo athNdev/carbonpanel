@@ -26,7 +26,12 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { launchReviewBrowser } from '../review/browser.mjs';
-import { evaluateCapture, openObservedContext } from './capture.mjs';
+import {
+  captureCursor,
+  evaluateCapture,
+  openObservedContext,
+  settleNetwork,
+} from './capture.mjs';
 import { evaluateEligibility, formatEligibility } from './eligibility.mjs';
 import {
   buildMatrix,
@@ -52,6 +57,7 @@ const DEFAULT_OUT = join(ROOT, 'tmp', 'demo-gate-output', new Date().toISOString
 const FIXTURES = [
   { name: 'clean', expect: null },
   { name: 'external-fetch', expect: 'external' },
+  { name: 'late-external', expect: 'external' },
   { name: 'api-fetch', expect: 'reserved' },
   { name: 'websocket', expect: 'websocket' },
   { name: 'credentials', expect: 'credentials' },
@@ -99,11 +105,40 @@ function assert(condition, message) {
   if (!condition) throw new Error(message);
 }
 
-async function settle(page, timeout = 15000) {
-  await page.waitForLoadState('networkidle', { timeout }).catch(() => {});
-  // A CSP refusal is delivered on the document event loop, not as a network
-  // request, so give the recorder one turn before reading it.
-  await page.waitForTimeout(250);
+/**
+ * Assert the settled traffic for one navigation. A route passes only when the
+ * quiescent capture contains no external request, no socket attempt and no
+ * other allowlist violation. Navigation documents and same-origin assets are
+ * the expected traffic.
+ */
+function assertRouteNetwork(capture, label) {
+  const external = capture.counts.external ?? 0;
+  const sockets = capture.counts.websocket ?? 0;
+  assert(
+    capture.violations.length === 0,
+    `${label} produced ${capture.violations.length} network violation(s): ${capture.violations
+      .slice(0, 5)
+      .map((item) => `${item.kind} ${item.request.url}`)
+      .join('; ')}`,
+  );
+  assert(external === 0, `${label} made ${external} external request(s)`);
+  assert(sockets === 0, `${label} made ${sockets} socket attempt(s)`);
+  return `${capture.evaluated.length} same-origin requests; 0 external, 0 socket attempts`;
+}
+
+/**
+ * Navigate, wait for fonts and a quiescent network window, then classify only
+ * the traffic this navigation caused. Used for every route the gate visits.
+ */
+async function navigateObserved(page, state, origin, path) {
+  const since = captureCursor(state);
+  const response = await page.goto(`${origin}${path}`, {
+    waitUntil: 'domcontentloaded',
+    timeout: 30000,
+  });
+  await settleNetwork(page, state);
+  const capture = await evaluateCapture(state, origin, { since });
+  return { response, capture };
 }
 
 async function assertNoErrorPage(page) {
@@ -177,7 +212,7 @@ async function runFixture(browser, name) {
   const { context, page, state } = await openObservedContext(browser, { origin: origin.origin });
   try {
     await page.goto(`${origin.origin}/`, { waitUntil: 'domcontentloaded', timeout: 30000 });
-    await settle(page);
+    await settleNetwork(page, state);
     const capture = await evaluateCapture(state, origin.origin);
     const hostLog = [...origin.log];
     return { capture, hostLog };
@@ -338,13 +373,14 @@ async function waitForCount(page, title, target, timeout) {
   );
 }
 
-async function deepLinkTarget(page, origin, route, staticPaths, routeSamples = {}) {
+async function deepLinkTarget(page, state, origin, route, staticPaths, routeSamples = {}) {
   if (Object.hasOwn(routeSamples, route.path)) return routeSamples[route.path];
   if (!route.dynamic) return route.path;
   const segments = route.path.split('/').filter(Boolean);
   const firstDynamic = segments.findIndex((segment) => segment.startsWith(':') || segment.startsWith('*'));
   const parent = `/${segments.slice(0, firstDynamic).join('/')}`;
-  await page.goto(`${origin}${parent}`, { waitUntil: 'domcontentloaded' });
+  const { capture } = await navigateObserved(page, state, origin, parent);
+  assertRouteNetwork(capture, `link discovery for ${route.path}`);
   const links = page.locator(`a[href^="${route.linkPrefix}"]`);
   const total = await links.count();
   for (let index = 0; index < total; index++) {
@@ -419,7 +455,7 @@ export async function runArtifactGate({
     const origin = server.origin;
 
     await record(checks, 'artifact.first-visit', 'artifact', async () => {
-      const response = await page.goto(`${origin}/`, { waitUntil: 'domcontentloaded', timeout: 30000 });
+      const { response, capture } = await navigateObserved(page, state, origin, '/');
       assert(response?.status() === 200, `first visit returned ${response?.status()}`);
       await page.locator(config.badge.selector).first().waitFor({ timeout: 20000 });
       await page.locator('#carbon-main, main').first().waitFor({ timeout: 20000 });
@@ -428,9 +464,10 @@ export async function runArtifactGate({
         .first()
         .waitFor({ timeout: 20000 });
       await assertNoErrorPage(page);
+      const network = assertRouteNetwork(capture, '/ first visit');
       shots.push(join(outDir, 'first-visit.png'));
       await screenshot(page, shots.at(-1));
-      return 'rendered without credentials';
+      return `rendered without credentials; ${network}`;
     });
 
     await record(checks, 'artifact.badge', 'artifact', async () => {
@@ -444,35 +481,42 @@ export async function runArtifactGate({
 
     const staticPaths = new Set(matrix.routes.filter((route) => !route.dynamic).map((route) => route.path));
     for (const route of matrix.routes) {
+      let routeCapture = null;
       await record(checks, `artifact.deep-link.${route.path}`, 'artifact', async () => {
         const href = await deepLinkTarget(
           page,
+          state,
           origin,
           route,
           staticPaths,
           config.routeSamples ?? {},
         );
-        const response = await page.goto(`${origin}${href}`, { waitUntil: 'domcontentloaded', timeout: 30000 });
+        const { response, capture } = await navigateObserved(page, state, origin, href);
+        routeCapture = capture;
         assert(response?.status() === 200, `${route.path} returned ${response?.status()}`);
         await page.locator('#carbon-main, main').first().waitFor({ timeout: 20000 });
         await assertNoErrorPage(page);
-        if (route.marker) {
-          const body = await page.locator('body').innerText();
-          assert(body.includes(route.marker), `${route.path} lacks marker ${route.marker}`);
+        if (route.probe) {
+          await page.locator(route.probe).first().waitFor({ state: 'visible', timeout: 20000 });
         }
-        return `${href} rendered`;
+        return route.probe ? `${href} rendered with ${route.probe}` : `${href} rendered`;
+      });
+      await record(checks, `artifact.route-network.${route.path}`, 'artifact', async () => {
+        assert(routeCapture, `${route.path} navigation did not complete, so no settled traffic was captured`);
+        return assertRouteNetwork(routeCapture, route.path);
       });
     }
 
     let seedStop = 0;
     await record(checks, 'artifact.isolation.declared-visit', 'artifact', async () => {
-      await page.goto(`${origin}${config.mutation.path}`, { waitUntil: 'domcontentloaded' });
+      const { capture } = await navigateObserved(page, state, origin, config.mutation.path);
       await page.locator(config.mutation.startSelector).first().waitFor({ timeout: 20000 });
       seedStop = await countButtons(page, 'Stop');
       await page.locator(config.mutation.stopSelector).first().waitFor({ timeout: 20000 });
+      const network = assertRouteNetwork(capture, config.mutation.path);
       shots.push(join(outDir, 'isolation-a-seed.png'));
       await screenshot(page, shots.at(-1));
-      return `seed shows ${seedStop} running server actions`;
+      return `seed shows ${seedStop} running server actions; ${network}`;
     });
 
     const second = await openObservedContext(browser, { origin });
@@ -480,7 +524,8 @@ export async function runArtifactGate({
     let firstStop = 0;
     let secondStop = 0;
     await record(checks, 'artifact.isolation.two-contexts', 'artifact', async () => {
-      await second.page.goto(`${origin}${config.mutation.path}`, { waitUntil: 'domcontentloaded' });
+      const secondVisit = await navigateObserved(second.page, second.state, origin, config.mutation.path);
+      assertRouteNetwork(secondVisit.capture, `visitor B ${config.mutation.path}`);
       await second.page.locator(config.mutation.startSelector).first().waitFor({ timeout: 20000 });
       assert((await countButtons(second.page, 'Stop')) === seedStop, 'second context did not start at the seed');
 
@@ -500,7 +545,13 @@ export async function runArtifactGate({
       shots.push(join(outDir, 'isolation-b-mutated.png'));
       await screenshot(second.page, shots.at(-1));
 
+      const reloadSince = captureCursor(state);
       await page.reload({ waitUntil: 'domcontentloaded' });
+      await settleNetwork(page, state);
+      assertRouteNetwork(
+        await evaluateCapture(state, origin, { since: reloadSince }),
+        `visitor A reload ${config.mutation.path}`,
+      );
       await page.locator(config.mutation.startSelector).first().waitFor({ timeout: 20000 });
       const reloaded = await countButtons(page, 'Stop');
       // The demo is per-tab in-memory state: reload starts a fresh visitor and
@@ -568,9 +619,10 @@ export async function runArtifactGate({
           const view = await openObservedContext(browser, { origin, viewport, colorScheme: theme });
           contextState.push({ name: `${viewport.name}-${theme}`, state: view.state, context: view.context });
           try {
-            await view.page.goto(`${origin}/`, { waitUntil: 'domcontentloaded', timeout: 30000 });
+            const { capture } = await navigateObserved(view.page, view.state, origin, '/');
             await view.page.locator(config.badge.selector).first().waitFor({ timeout: 20000 });
             await view.page.locator(`html[data-carbon-theme="${theme}"]`).waitFor({ timeout: 20000 });
+            assertRouteNetwork(capture, `${viewport.name}-${theme} /`);
             await assertNoHorizontalOverflow(view.page);
             const file = join(outDir, `home-${viewport.name}-${theme}.png`);
             shots.push(file);

@@ -41,8 +41,8 @@ overrides the directory. Exit code is `0` when the requested stage is eligible,
 
 | Stage | Required evidence |
 | --- | --- |
-| `baseline` | Static-origin contract, request allowlist, every seeded violation rejected, two-context isolation, no credentials, generated matrix exactly in sync with routes and protobuf contracts. |
-| `artifact` | Baseline plus: anonymous first visit, visible demo badge, every route direct-loads, a representative write reads back, two visitors stay independent across reload, reset restores the seed, reserved paths fail closed, no cookies or token storage, desktop/narrow and light/dark render without overflow, every browser request stays on the same-origin static allowlist. |
+| `baseline` | Static-origin contract, request allowlist, every seeded violation rejected (including a request that arrives after initial idle), two-context isolation, no credentials, generated matrix exactly in sync with routes and protobuf contracts, and every modeled/unavailable declaration matching a resolved service registration. |
+| `artifact` | Baseline plus: anonymous first visit, visible demo badge, every route direct-loads and shows its content probe, a representative write reads back, two visitors stay independent across reload, reset restores the seed, reserved paths fail closed, no cookies or token storage, desktop/narrow and light/dark render without overflow, and every navigated route has a settled network window with zero external requests and zero socket attempts. |
 | `public` | Artifact plus: every generated method has a modeled or explicitly unavailable disposition and the manifest source commit still matches the head under promotion. |
 
 Eligibility is atomic: every check required by the target stage must be present
@@ -69,7 +69,17 @@ skipped check makes the whole target ineligible; there is no partial pass. See
 - `matrix.json`/`matrix.md` regenerate byte-for-byte from
   `web/carbon-panel/src/routes` and `proto/carbonpanel/v1`. A new or renamed
   route or RPC fails the gate until the matrix is regenerated and the
-  disposition is decided.
+  disposition is decided. Each route's `probe` is a stable selector (usually a
+  `data-testid`) or an attribute selector, never copy text. Dynamic-route
+  samples must resolve to real seeded content; `matrix.json` names the opaque
+  world key and the Studio project id rather than a guaranteed-invalid path.
+- `registrations.mjs` resolves the public-demo `boot.ts` and package
+  `register.ts` adapters into the handler names they actually mount. A modeled
+  declaration must be present there; an unavailable declaration must be
+  absent. An explicit typed refusal handler is registered, so it is modeled
+  with evidence that says it refuses, while unavailable means Connect's
+  unregistered `Code.Unimplemented` path. Unresolvable registration code fails
+  closed rather than being assumed mounted.
 
 ## Demo build contract
 
@@ -94,6 +104,12 @@ transport. A build that wants artifact-stage coverage must provide:
   representative write used for read-back, isolation and reset.
 - `html[data-carbon-theme="light|dark"]` follows the emulated colour scheme.
 - A link for every dynamic route, or `artifact.routeSamples` in `matrix.json`.
+  A sample must resolve to seeded content (for example an opaque `w1.` world key
+  and an existing Studio project id), not merely return HTTP 200.
+- For probed routes, the stable selector in `matrix.json`'s route `probe` (for
+  example `[data-testid="showcase-players-content"]`) must be visible after the
+  route loads. The world view probe also requires
+  `data-demo-world-state="ready"`, so an invalid world key fails the gate.
 
 These hooks and the mutation scenario are configuration in `matrix.json`'s
 `artifact` block, preserved by regeneration. They are the minimum observable
@@ -108,10 +124,11 @@ with stream kind, status and evidence. Statuses are `pending`, `modeled` or
 status, and non-pending evidence must start with a repo-relative path to the
 concrete handler or fail-closed guard, optionally followed by `#function`. A
 `modeled` method names the typed handler that is actually registered. An
-`unavailable` method names the fail-closed `Code.Unimplemented` guard (`transport.ts`
-for an unregistered handler, or an explicit guard in the handler file) and a
-short reason. Declarations are recorded in `declarations`, keyed by
-`Service.Method`:
+`unavailable` method has no registration and names `transport.ts`'s fail-closed
+`Code.Unimplemented` path plus a short reason. A registered handler that
+explicitly refuses is `modeled`: the disposition says a typed handler exists,
+and its evidence says the handler refuses rather than pretending to succeed.
+Declarations are recorded in `declarations`, keyed by `Service.Method`:
 
 ```json
 "declarations": {
@@ -152,7 +169,8 @@ method is `pending`. Do not hand-edit the generated method or route tables; run
 | `allowlist.mjs`, `allowlist.test.mjs` | Request policy shared by the host and capture. |
 | `static-origin.mjs`, `static-origin.test.mjs` | Disposable loopback static host contract. |
 | `artifact.mjs`, `artifact.test.mjs` | Deterministic artifact digest and manifest validation. |
-| `capture.mjs` | Playwright request/socket/CSP observation. |
+| `capture.mjs`, `capture.test.mjs` | Playwright request/socket/CSP observation, settled-network window and per-route traffic classification. |
+| `registrations.mjs`, `registrations.test.mjs` | Static resolution of the mounted public-demo handlers and declaration drift comparison. |
 | `inventory.mjs`, `matrix.json`, `matrix.md` | Generated route and RPC coverage matrix. |
 | `eligibility.mjs` | Atomic stage predicate. |
 | `run.mjs` | CLI, self-test fixtures, artifact journey and reports. |

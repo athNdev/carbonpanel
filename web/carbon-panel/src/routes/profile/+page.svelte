@@ -234,7 +234,10 @@ one at https://mozilla.org/MPL/2.0/.
 	<title>Profile - Carbon Panel</title>
 </svelte:head>
 
-<div class="flex-1 space-y-6 rounded-none font-sans text-foreground">
+<div
+	class="flex-1 space-y-6 rounded-none font-sans text-foreground"
+	data-testid="showcase-profile-content"
+>
 	{#if !user}
 		<CarbonErrorState
 			title="Failed to load profile"
