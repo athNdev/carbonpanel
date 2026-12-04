@@ -5,6 +5,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [2.2.0] - TBD
+
 ### Added
 
 - Paper, Purpur, Pufferfish, Folia, Spigot and Bukkit servers can browse and install plugins from Hangar (merged with Modrinth plugin results), with versions filtered by the server's Minecraft version and downloads written to the server's `plugins/` directory. Uploaded plugin jars are classified by their `plugin.yml` / `paper-plugin.yml` metadata.
@@ -17,6 +19,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - World View opens saved terrain and markers in The End for qualified controller-local Vanilla Java 1.21.9 saves. Shared map links reopen the selected dimension.
 
 ### Changed
+
+- The Runtime status card uses an animated block conveyor, with a static presentation when reduced motion is enabled.
 
 - The mods browser shows what was added during the session: a count chip in the header, a collapsible "Added this session" summary, clearer installed badges and an explicit selected-version indicator.
 - Loading indicators use a theme-consistent Carbon arc spinner everywhere, including buttons, inline states, the app boot screen and the server view. Page-level section grids fade in without vertical movement, and the boot screen reserves the app header's height so the swap does not shift layout.
@@ -171,7 +175,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Web UI with Carbon Design System.
 - Docker-based server isolation.
 
-[Unreleased]: https://github.com/athNdev/carbonpanel/compare/carbonpanel-v2.1.0...HEAD
+[Unreleased]: https://github.com/athNdev/carbonpanel/compare/carbonpanel-v2.2.0...HEAD
+[2.2.0]: https://github.com/athNdev/carbonpanel/compare/carbonpanel-v2.1.0...carbonpanel-v2.2.0
 [2.1.0]: https://github.com/athNdev/carbonpanel/compare/carbonpanel-v2.0.1...carbonpanel-v2.1.0
 [2.0.1]: https://github.com/athNdev/carbonpanel/compare/v1.0.40...carbonpanel-v2.0.1
 [1.0.40]: https://github.com/athNdev/carbonpanel/releases/tag/v1.0.40
