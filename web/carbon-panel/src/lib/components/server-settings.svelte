@@ -480,9 +480,9 @@ one at https://mozilla.org/MPL/2.0/.
 		const input = e.currentTarget as HTMLInputElement;
 		const value = Number(input.value);
 
-		// The confirmed-stopped path keeps its historical fallback. The active
-		// schedule path validates the raw draft below, so it must never see a
-		// rewritten or truncated value.
+		// The confirmed-stopped path keeps its historical negative fallback. The
+		// active schedule path validates the raw draft below, so it must never
+		// see a rewritten or truncated value.
 		if (editPlan.cachedStopped) {
 			if (value < 0) {
 				memoryText = '512';
@@ -491,7 +491,11 @@ one at https://mozilla.org/MPL/2.0/.
 				return;
 			}
 			memoryText = input.value;
-			formData.memory = Number.isFinite(value) ? value : 0;
+			// Keep the operator's raw draft, but never store a value the int32
+			// wire field cannot encode. An unencodable draft becomes the same
+			// wire-safe sentinel the active branch uses, so a valid peer edit in
+			// the stopped form can still snapshot and save.
+			formData.memory = Number.isFinite(value) && isInt32(value) ? value : 0;
 			return;
 		}
 

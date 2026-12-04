@@ -59,6 +59,54 @@ test('a closed batch refuses the rest of an append to that batch', () => {
 	);
 });
 
+test('a final stage may acknowledge that its mutation closed the reviewed batch', () => {
+	const identity = acknowledgeStageIdentity({
+		current: { batchId: 'batch-1', revision: 3 },
+		receipt: { batchId: '', revision: 0 },
+		moreRemaining: false
+	});
+	assert.deepEqual(identity, { batchId: '', revision: 0 });
+});
+
+test('an empty batch id with a revision is invalid at any stage', () => {
+	for (const moreRemaining of [true, false]) {
+		assert.throws(
+			() =>
+				acknowledgeStageIdentity({
+					current: { batchId: 'batch-1', revision: 3 },
+					receipt: { batchId: '', revision: 4 },
+					moreRemaining
+				}),
+			(error: unknown) =>
+				error instanceof ScheduleIdentityError &&
+				/invalid scheduled batch revision/.test(error.message)
+		);
+	}
+});
+
+test('a final stage still refuses a foreign or older acknowledgement', () => {
+	assert.throws(
+		() =>
+			acknowledgeStageIdentity({
+				current: { batchId: 'batch-1', revision: 3 },
+				receipt: { batchId: 'batch-2', revision: 3 },
+				moreRemaining: false
+			}),
+		(error: unknown) =>
+			error instanceof ScheduleIdentityError && /different scheduled batch/.test(error.message)
+	);
+	assert.throws(
+		() =>
+			acknowledgeStageIdentity({
+				current: { batchId: 'batch-1', revision: 3 },
+				receipt: { batchId: 'batch-1', revision: 2 },
+				moreRemaining: false
+			}),
+		(error: unknown) =>
+			error instanceof ScheduleIdentityError && /older schedule revision/.test(error.message)
+	);
+});
+
 test('a first-batch run may continue after its mutation closed the empty batch', () => {
 	const identity = acknowledgeStageIdentity({
 		current: { batchId: '', revision: 0 },

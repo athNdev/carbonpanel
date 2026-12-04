@@ -279,8 +279,13 @@
 		// change between entries would save server B's form with server A's
 		// values. Bind the run to the server it started on and stop on a change.
 		const batchServerId = serverId;
-		const saved: string[] = [];
-		let failure: { label: string; reason: string } | null = null;
+		// Remember which sections completed a save cleanly. The aggregate below
+		// re-checks their live state: a newer edit can arrive after a section's
+		// own request resolved but while a later section's save is still in
+		// flight, so "clean when its save finished" is not enough to claim the
+		// section was fully saved when the whole batch finishes.
+		const savedIds: string[] = [];
+		let failure: { label: string; reason: string; error: unknown } | null = null;
 		let stoppedByServerChange = false;
 		try {
 			// Sequential by design: the first failure stops the run and reports.
@@ -309,7 +314,8 @@
 				} catch (error) {
 					failure = {
 						label: entry.label,
-						reason: error instanceof Error && error.message ? error.message : 'Unknown error'
+						reason: error instanceof Error && error.message ? error.message : 'Unknown error',
+						error
 					};
 				}
 				// The route can switch servers while the entry's save is in flight,
@@ -324,40 +330,58 @@
 				// A mixed Overview save can leave any unsent draft (runtime/name,
 				// stop-only or an invalid value). Do not count that section as
 				// fully saved in the aggregate.
-				if (!failure && !hasPendingDraft(entry)) saved.push(entry.label);
+				if (!failure && !hasPendingDraft(entry)) savedIds.push(entry.id);
 			}
 			// A change observed after the loop must not produce a stale success.
 			if (batchServerId !== undefined && serverId !== batchServerId) {
 				stoppedByServerChange = true;
 			}
+			// Re-read every section that saved cleanly before the aggregate. A
+			// newer edit can arrive after that section's request resolved but
+			// while a later save is still in flight, so only the sections that
+			// are clean at this exact point may be reported as fully saved.
+			const liveById = new Map(get(dirtySectionEntries).map((entry) => [entry.id, entry]));
+			const fullySaved = savedIds
+				.map((id) => liveById.get(id))
+				.filter((entry): entry is DirtySectionEntry => entry !== undefined)
+				.filter((entry) => !entry.isDirty() && !hasPendingDraft(entry) && !entry.saving());
+			const savedLabels = fullySaved.map((entry) => entry.label);
 			if (failure) {
-				const done = saved.length > 0 ? `Saved ${saved.join(', ')}. ` : '';
+				const done = savedLabels.length > 0 ? `Saved ${savedLabels.join(', ')}. ` : '';
 				const message = `${done}${failure.label} failed: ${failure.reason}`;
-				toast.error(message);
+				// The RPC interceptor (or a section that already reported the same
+				// tagged refusal) owns the single visible message. Keep the
+				// aggregate announcement for assistive technology either way.
+				if (!wasRpcErrorToasted(failure.error)) toast.error(message);
 				announcement = message;
 			} else if (stoppedByServerChange) {
 				// The guard skipped the remaining sections; say so instead of
 				// reporting a partial batch as a completed save.
 				announcement = 'Save all stopped because the server changed.';
 			} else {
-				if (saved.length >= 2) {
+				if (savedLabels.length >= 2) {
 					// Single-section saves keep their own success toasts (restart
 					// hints, staging windows); the aggregate is only worth a toast for
 					// several.
-					toast.success(`Saved ${saved.length} sections.`);
-					announcement = `Saved ${saved.length} sections.`;
-				} else if (saved.length === 1) {
-					announcement = `Saved ${saved[0]}.`;
+					toast.success(`Saved ${savedLabels.length} sections.`);
+					announcement = `Saved ${savedLabels.length} sections.`;
+				} else if (savedLabels.length === 1) {
+					announcement = `Saved ${savedLabels[0]}.`;
 				}
 				// Name every draft that still needs another action. A section can
 				// keep a schedulable runtime/name draft, a stop-only draft or an
 				// invalid value; the section reports the precise reason through
-				// its eligibility closure.
+				// its eligibility closure. A section that saved earlier and then
+				// received a newer valid edit has no excluded-field reason, so
+				// keep that applied-then-edited feedback instead of going silent.
 				const remaining = dirtyList
 					.filter((entry) => entry.isDirty())
 					.map((entry) => {
 						const reason = saveEligibilityOf(entry).reason;
-						return reason ? `${entry.label}: ${reason}` : '';
+						if (reason) return `${entry.label}: ${reason}`;
+						return savedIds.includes(entry.id)
+							? `${entry.label}: earlier fields saved; newer unsaved changes remain.`
+							: '';
 					})
 					.filter(Boolean);
 				if (remaining.length > 0) {

@@ -1155,8 +1155,12 @@ type UpdateServerRoutingRequest struct {
 	ServerId        string                 `protobuf:"bytes,1,opt,name=server_id,json=serverId,proto3" json:"server_id,omitempty"`
 	ProxyHostname   string                 `protobuf:"bytes,2,opt,name=proxy_hostname,json=proxyHostname,proto3" json:"proxy_hostname,omitempty"`
 	ProxyListenerId string                 `protobuf:"bytes,3,opt,name=proxy_listener_id,json=proxyListenerId,proto3" json:"proxy_listener_id,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// When true, an update that would recreate the container requires the
+	// owning node to confirm the server is stopped. Browser saves set this;
+	// legacy callers may omit it to keep the historical direct-update behavior.
+	RequireStopped bool `protobuf:"varint,4,opt,name=require_stopped,json=requireStopped,proto3" json:"require_stopped,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *UpdateServerRoutingRequest) Reset() {
@@ -1208,6 +1212,13 @@ func (x *UpdateServerRoutingRequest) GetProxyListenerId() string {
 		return x.ProxyListenerId
 	}
 	return ""
+}
+
+func (x *UpdateServerRoutingRequest) GetRequireStopped() bool {
+	if x != nil {
+		return x.RequireStopped
+	}
+	return false
 }
 
 // Routing update result
@@ -1688,11 +1699,12 @@ const file_carbonpanel_v1_proxy_proto_rawDesc = "" +
 	"listenPort\x12E\n" +
 	"\rcurrent_route\x18\x06 \x01(\v2\x1b.carbonpanel.v1.ServerRouteH\x00R\fcurrentRoute\x88\x01\x01\x12*\n" +
 	"\x11proxy_listener_id\x18\a \x01(\tR\x0fproxyListenerIdB\x10\n" +
-	"\x0e_current_route\"\x8c\x01\n" +
+	"\x0e_current_route\"\xb5\x01\n" +
 	"\x1aUpdateServerRoutingRequest\x12\x1b\n" +
 	"\tserver_id\x18\x01 \x01(\tR\bserverId\x12%\n" +
 	"\x0eproxy_hostname\x18\x02 \x01(\tR\rproxyHostname\x12*\n" +
-	"\x11proxy_listener_id\x18\x03 \x01(\tR\x0fproxyListenerId\"}\n" +
+	"\x11proxy_listener_id\x18\x03 \x01(\tR\x0fproxyListenerId\x12'\n" +
+	"\x0frequire_stopped\x18\x04 \x01(\bR\x0erequireStopped\"}\n" +
 	"\x1bUpdateServerRoutingResponse\x12\x16\n" +
 	"\x06status\x18\x01 \x01(\tR\x06status\x12\x1a\n" +
 	"\bhostname\x18\x02 \x01(\tR\bhostname\x12*\n" +

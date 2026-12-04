@@ -2401,31 +2401,55 @@ func (s *ServerService) StageServerRuntimeUpdate(ctx context.Context, req *conne
 	if err := s.confirmScheduledMemoryCapacity(ctx, server, patch); err != nil {
 		return nil, err
 	}
-	if _, err := s.store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, patch, window, applyAt, idleMinutes, req.Msg.GetExpectedBatchId(), req.Msg.GetExpectedBatchRevision()); err != nil {
+	_, receipt, err := s.store.StageServerRuntimeUpdateExpectingRevisionReceipt(ctx, server.ID, patch, window, applyAt, idleMinutes, req.Msg.GetExpectedBatchId(), req.Msg.GetExpectedBatchRevision())
+	if err != nil {
 		return nil, connect.NewError(runtimeStageErrorCode(err), err)
 	}
-	batch, err := s.store.OpenUpdateBatch(ctx, server.ID)
-	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
-	}
-	if batch == nil {
-		// Staging the value back to its live base removes the last item and
-		// closes the now-empty batch, matching item discard. Nothing remains
-		// staged, so report that instead of treating the missing batch as an
-		// internal error.
-		return connect.NewResponse(&v1.StageServerRuntimeUpdateResponse{
-			Staged: false,
-			Batch:  &v1.GetUpdateBatchResponse{},
-		}), nil
-	}
-	response, err := batchResponse(ctx, s.store, batch)
+	response, staged, err := s.stageRuntimeBatchResponse(ctx, server.ID, receipt)
 	if err != nil {
 		return nil, err
 	}
 	return connect.NewResponse(&v1.StageServerRuntimeUpdateResponse{
-		Staged: true,
+		Staged: staged,
 		Batch:  response,
 	}), nil
+}
+
+// stageRuntimeBatchResponse projects the receipt captured by the staging
+// transaction. It reads the exact committed batch by id, never the server's
+// current open batch: another writer may have discarded or replaced that batch
+// between the commit and this response. An empty receipt is the durable no-op
+// outcome of a final full revert.
+func (s *ServerService) stageRuntimeBatchResponse(ctx context.Context, serverID string, receipt storage.UpdateBatchReceipt) (*v1.GetUpdateBatchResponse, bool, error) {
+	if receipt.BatchID == "" {
+		// Staging the value back to its live base removes the last item and
+		// closes the now-empty batch, matching item discard. Nothing remains
+		// staged, so report that instead of treating the missing batch as an
+		// internal error.
+		return &v1.GetUpdateBatchResponse{}, false, nil
+	}
+	batch, err := s.store.GetUpdateBatch(ctx, receipt.BatchID)
+	if err != nil {
+		return nil, false, connect.NewError(connect.CodeInternal, err)
+	}
+	if batch.ServerID != serverID {
+		return nil, false, connect.NewError(connect.CodeInternal, errors.New("staged runtime batch belongs to another server"))
+	}
+	response, err := batchResponse(ctx, s.store, batch)
+	if err != nil {
+		return nil, false, err
+	}
+	// Report the identity this mutation committed, even if a later writer moved
+	// the revision. A stale acknowledgement must be refused by the next stage.
+	response.BatchId = receipt.BatchID
+	response.Revision = receipt.Revision
+	if batch.Status != storage.UpdateBatchOpen {
+		// A concurrent discard or publish closed the batch after our commit.
+		// Keep its receipt identity so the caller fails closed on the next
+		// stage instead of adopting a replacement batch.
+		response.Open = false
+	}
+	return response, true, nil
 }
 
 // confirmScheduledMemoryCapacity admits a memory stage only when the owning
