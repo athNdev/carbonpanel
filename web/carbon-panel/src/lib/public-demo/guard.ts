@@ -9,14 +9,22 @@
 // cannot fall through to a real origin. Only the demo build imports it.
 import type { PublicDemoRuntime } from './runtime';
 
+// Aligned with the host gate's allowlist (scripts/demo-gate/allowlist.mjs) so a
+// path the browser accepts cannot be a prefix the host treats as backend. The
+// host also refuses these before SPA fallback; this list is the client-side
+// companion to that host-level rule.
 const RESERVED_PREFIXES = [
 	'/api',
-	'/carbonpanel.v1',
-	'/grpc.reflection',
-	'/connect',
 	'/ws',
+	'/rpc',
+	'/connect',
+	'/grpc',
 	'/healthz',
-	'/metrics'
+	'/readyz',
+	'/metrics',
+	'/openapi',
+	'/carbonpanel.',
+	'/api.v1.'
 ];
 
 const STATIC_ROOTS = ['/_app/', '/assets/', '/fonts/', '/icons/', '/images/', '/static/'];
@@ -64,6 +72,10 @@ function parseUrl(input: RequestInfo | URL): URL | null {
  * Decode a pathname until it stops changing. `/%61pi/v1/x.json` and the
  * double-encoded `/%2561pi/...` must be classified as the reserved `/api`
  * prefix rather than falling through as a static `.json` resource.
+ *
+ * A backslash is a path separator to WHATWG URL parsing in browsers, so a
+ * decoded `\` would turn `/%5Capi` into `//api` and be re-read as another host
+ * with path `/`. Such a path is ambiguous; refuse it instead of guessing.
  */
 function decodePathname(pathname: string): string | null {
 	let current = pathname;
@@ -74,6 +86,7 @@ function decodePathname(pathname: string): string | null {
 		} catch {
 			return null;
 		}
+		if (next.includes('\\') || next.includes('\0')) return null;
 		if (next === current) return current;
 		current = next;
 	}
@@ -85,21 +98,25 @@ function decodePathname(pathname: string): string | null {
 function normalizedPathname(pathname: string): string | null {
 	const decoded = decodePathname(pathname);
 	if (decoded === null) return null;
-	const collapsed = decoded.replace(/^\/+/, '/');
+	const collapsed = `/${decoded}`.replace(/^\/+/, '/');
 	try {
-		return new URL(collapsed, 'http://demo.invalid').pathname.replace(/^\/+/, '/');
+		// Parse with a fixed origin + path: `new URL('//api', base)` would treat
+		// `api` as the host and lose the prefix.
+		return new URL(`http://demo.invalid${collapsed}`).pathname;
 	} catch {
 		return null;
 	}
 }
 
 function reservedPrefix(pathname: string): string | null {
+	const candidate = pathname.toLowerCase();
 	return (
 		RESERVED_PREFIXES.find(
 			(prefix) =>
-				pathname === prefix ||
-				pathname.startsWith(`${prefix}/`) ||
-				pathname.startsWith(`${prefix}.`)
+				candidate === prefix ||
+				candidate.startsWith(`${prefix}/`) ||
+				candidate.startsWith(`${prefix}.`) ||
+				(prefix.endsWith('.') && candidate.startsWith(prefix))
 		) ?? null
 	);
 }
@@ -432,8 +449,13 @@ export function installPublicDemoNetworkGuard(runtime: PublicDemoRuntime): boole
 
 	const onSubmit = (event: Event): void => {
 		const form = event.target as HTMLFormElement | null;
-		const action = form?.getAttribute('action') ?? null;
-		const method = (form?.getAttribute('method') || 'get').toLowerCase();
+		// A submitter's formaction/formmethod overrides the form's attributes.
+		// Reading only the form would let a demo page post to a reserved path.
+		const submitter = (event as SubmitEvent).submitter;
+		const submitterAction = submitter?.getAttribute('formaction') ?? null;
+		const submitterMethod = submitter?.getAttribute('formmethod') ?? null;
+		const action = submitterAction ?? form?.getAttribute('action') ?? null;
+		const method = (submitterMethod || form?.getAttribute('method') || 'get').toLowerCase();
 		// A form without an action submits to the current document. There is no
 		// demo backend for that write, so classify it as a refusal instead of
 		// silently letting the browser reload the SPA.

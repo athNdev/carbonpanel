@@ -283,6 +283,61 @@ test('world library bind and unbind mutate the model and list bindings agree', a
 	);
 });
 
+test('bound flags follow every binding, including two servers and two revisions', async () => {
+	const svc = createDemoWorldLibraryService();
+
+	// The vanilla server is seeded on atlas revision 2. Move the Paper server
+	// (seeded on the creative revision) onto revision 1 of the same atlas entry.
+	const bound = await svc.bindWorld({
+		serverId: DEMO_SERVER_PAPER_ID,
+		levelName: 'world',
+		revisionId: 'rev-demo-atlas-1',
+		window: 'now',
+		requestId: 'bind-atlas-1'
+	});
+	assert.equal(bound.outcome, 'applied');
+
+	// Revision 2 is still bound by the vanilla server; binding revision 1 must
+	// not clear it. Both revisions of the entry report bound.
+	assert.equal((await svc.getRevision('rev-demo-atlas-2'))?.bound, true);
+	assert.equal((await svc.getRevision('rev-demo-atlas-1'))?.bound, true);
+	const vanilla = await svc.listBindings({ serverId: DEMO_SERVER_VANILLA_ID });
+	assert.equal(vanilla[0]?.revisionId, 'rev-demo-atlas-2');
+	const paper = await svc.listBindings({ serverId: DEMO_SERVER_PAPER_ID });
+	assert.equal(paper[0]?.revisionId, 'rev-demo-atlas-1');
+
+	// Unbinding one of two servers on the same revision keeps the flag set.
+	await svc.bindWorld({
+		serverId: DEMO_SERVER_MODDED_ID,
+		levelName: 'world',
+		revisionId: 'rev-demo-atlas-2',
+		window: 'now',
+		requestId: 'bind-second'
+	});
+	await svc.unbindWorld({
+		serverId: DEMO_SERVER_VANILLA_ID,
+		levelName: 'world',
+		requestId: 'unbind-first'
+	});
+	assert.equal(
+		(await svc.getRevision('rev-demo-atlas-2'))?.bound,
+		true,
+		'another server still binds revision 2'
+	);
+
+	await svc.unbindWorld({
+		serverId: DEMO_SERVER_MODDED_ID,
+		levelName: 'world',
+		requestId: 'unbind-last'
+	});
+	assert.equal(
+		(await svc.getRevision('rev-demo-atlas-2'))?.bound,
+		false,
+		'the last binding of revision 2 clears the flag'
+	);
+	assert.equal((await svc.getRevision('rev-demo-atlas-1'))?.bound, true);
+});
+
 test('installed mod state reads back after install and resets with the catalog', async () => {
 	const svc = createDemoCatalogService();
 	assert.deepEqual(svc.listInstalledMods(DEMO_SERVER_PAPER_ID), []);

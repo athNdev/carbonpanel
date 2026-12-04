@@ -160,9 +160,7 @@ export class DemoWorldLibraryServiceImpl implements DemoWorldLibraryService {
 			),
 			binding
 		];
-		for (const candidate of this.seed.revisions[revision.worldEntryId] ?? []) {
-			candidate.bound = candidate.id === input.revisionId;
-		}
+		this.refreshBoundFlags();
 		return create(BindWorldResponseSchema, {
 			operationId: `op-${input.requestId}`,
 			outcome: 'applied',
@@ -175,15 +173,24 @@ export class DemoWorldLibraryServiceImpl implements DemoWorldLibraryService {
 			(binding) => binding.serverId === input.serverId && binding.levelName === input.levelName
 		);
 		if (index < 0) return { removed: false };
-		const [removed] = this.seed.bindings.splice(index, 1);
-		const stillBound = this.seed.bindings.some(
-			(binding) => binding.revisionId === removed.revisionId
-		);
-		if (!stillBound) {
-			const revision = this.findRevision(removed.revisionId);
-			if (revision) revision.bound = false;
-		}
+		this.seed.bindings.splice(index, 1);
+		this.refreshBoundFlags();
 		return { removed: true };
+	}
+
+	/**
+	 * `bound` is a projection of the binding table, not a per-entry owner flag.
+	 * Recompute it for every revision after each mutation: rebinding one server
+	 * to a different revision must not clear a revision another server still
+	 * binds (the library would then render it as UNBOUND).
+	 */
+	private refreshBoundFlags(): void {
+		const bound = new Set(this.seed.bindings.map((binding) => binding.revisionId));
+		for (const list of Object.values(this.seed.revisions)) {
+			for (const revision of list) {
+				revision.bound = bound.has(revision.id);
+			}
+		}
 	}
 
 	async resolveWorldOperation(_input: ResolveOperationInput): Promise<{ outcome: string }> {

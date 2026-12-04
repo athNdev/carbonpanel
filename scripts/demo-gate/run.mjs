@@ -190,6 +190,13 @@ async function assertReservedPaths(originUrl) {
     '/ws',
     '/carbonpanel.v1.ServerService/ListServers',
     '/missing-asset.js',
+    '/%5Capi/v1',
+    '/%5capi',
+    '/%5C%5Capi/v1',
+    '/%5Cws',
+    '//api/health',
+    '/API/health',
+    '/%2561pi/health',
   ]) {
     const result = await request(path);
     assert(result.status === 404, `${path} returned ${result.status}, want 404`);

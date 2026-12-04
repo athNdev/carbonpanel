@@ -65,6 +65,8 @@ test('every slice registers its services and methods on the demo runtime', async
 	const expected: Array<[string, string]> = [
 		['carbonpanel.v1.NodeService', 'pingNode'],
 		['carbonpanel.v1.ServerService', 'startServer'],
+		['carbonpanel.v1.MinecraftService', 'getMinecraftVersions'],
+		['carbonpanel.v1.ModpackService', 'searchModpacks'],
 		['carbonpanel.v1.ConfigService', 'getServerConfig'],
 		['carbonpanel.v1.TaskService', 'listTasks'],
 		['carbonpanel.v1.DatapackService', 'searchDatapacks'],
@@ -86,6 +88,36 @@ test('every slice registers its services and methods on the demo runtime', async
 		create(StartServerRequestSchema, { id: 'demo-server-paper' })
 	)) as { status: string };
 	assert.equal(started.status, 'starting');
+
+	const minecraft = implementation(runtime, 'carbonpanel.v1.MinecraftService');
+	const versions = (await minecraft.getMinecraftVersions({})) as {
+		versions: Array<{ id: string }>;
+		latest: string;
+	};
+	assert.ok(versions.versions.length >= 3);
+	assert.equal(versions.latest, versions.versions[0]?.id);
+	const loaders = (await minecraft.getModLoaders({})) as {
+		modloaders: Array<{ name: string }>;
+	};
+	assert.ok(loaders.modloaders.some((loader) => loader.name === 'fabric'));
+	const builds = (await minecraft.getLoaderVersions({
+		loader: 'fabric',
+		mcVersion: versions.latest
+	})) as { versions: string[] };
+	assert.ok(builds.versions.length >= 1);
+
+	const modpacks = implementation(runtime, 'carbonpanel.v1.ModpackService');
+	const library = (await modpacks.searchModpacks({
+		query: '',
+		page: 1,
+		pageSize: 10
+	})) as { modpacks: Array<{ id: string; name: string }>; total: number };
+	assert.equal(library.total, 1);
+	assert.equal(library.modpacks[0]?.name, 'Atlas Expedition');
+	const packVersions = (await modpacks.getModpackVersions({
+		id: library.modpacks[0]!.id
+	})) as { versions: Array<{ id: string; gameVersions: string[] }> };
+	assert.ok(packVersions.versions[0]?.gameVersions.includes('1.21.1'));
 
 	const config = implementation(runtime, 'carbonpanel.v1.ConfigService');
 	const edited = (await config.getServerConfig(

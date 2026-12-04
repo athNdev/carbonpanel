@@ -13,7 +13,7 @@ import { createHash } from 'node:crypto';
 import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { extname, join, resolve, sep } from 'node:path';
-import { isReservedPath } from './allowlist.mjs';
+import { isReservedPath, normalizeRequestPath } from './allowlist.mjs';
 
 const MIME = new Map([
   ['.html', 'text/html; charset=utf-8'],
@@ -138,13 +138,10 @@ export async function startStaticOrigin({ root, csp = true } = {}) {
 
   const server = createServer((req, res) => {
     const method = (req.method ?? 'GET').toUpperCase();
-    let pathname = '/';
-    try {
-      pathname = decodeURIComponent(new URL(req.url ?? '/', 'http://127.0.0.1').pathname);
-    } catch {
-      pathname = req.url ?? '/';
-    }
-    const entry = { method, path: pathname, status: 0 };
+    // Treat the request target as a path, never as a URL with an authority: a
+    // leading `//` or `/\` must not become another host and hide its prefix.
+    const pathname = normalizeRequestPath(req.url ?? '/');
+    const entry = { method, path: pathname ?? req.url ?? '/', status: 0 };
     log.push(entry);
 
     const finish = (status, headers, body) => {
@@ -161,6 +158,11 @@ export async function startStaticOrigin({ root, csp = true } = {}) {
 
     if (method !== 'GET' && method !== 'HEAD') {
       return json(405, { error: 'method_not_allowed' });
+    }
+    if (pathname === null) {
+      // Ambiguous encodings are refused before any static resolution, so they
+      // can never fall through to the SPA shell.
+      return json(400, { error: 'bad_request' });
     }
     if (isReservedPath(pathname)) {
       // A reserved prefix is an explicit refusal, never SPA HTML. A 200 here

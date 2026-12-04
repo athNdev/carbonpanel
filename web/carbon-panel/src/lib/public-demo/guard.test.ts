@@ -125,6 +125,47 @@ test('encoded reserved paths cannot masquerade as static resources', async () =>
 	assert.ok(runtime.properties().deniedRequests.length >= 3);
 });
 
+test('encoded backslashes, authority forms and case variants stay refused', () => {
+	const base = 'http://localhost/';
+	for (const path of [
+		'/%5Capi/v1',
+		'/%5capi',
+		'/%5C%5Capi/v1',
+		'/%5Cws',
+		'/%5Ccarbonpanel.v1.ServerService/ListServers',
+		'/API/health',
+		'/%2561pi/health',
+		'/rpc/v1',
+		'/grpc.reflection.v1.ServerReflection',
+		'/readyz',
+		'/openapi.json',
+		'/api.v1.ServerService/ListServers'
+	]) {
+		assert.equal(classifyPublicDemoNavigation(new URL(path, base)).allowed, false, path);
+		assert.equal(classifyPublicDemoRequest(new URL(path, base), 'GET').allowed, false, path);
+	}
+
+	// A protocol-relative target is parsed as another origin by the URL
+	// constructor, so both policies refuse it before it can reach a host.
+	assert.equal(classifyPublicDemoNavigation(new URL('//api/health', base)).allowed, false);
+	assert.equal(classifyPublicDemoRequest(new URL('//api/health', base), 'GET').allowed, false);
+});
+
+test('fetch refuses encoded backslash resources instead of treating them as assets', async () => {
+	let staticCalls = 0;
+	globalThis.fetch = (async () => {
+		staticCalls++;
+		return new Response('static', { status: 200 });
+	}) as typeof fetch;
+	installPublicDemoNetworkGuard(runtime);
+
+	for (const path of ['/%5Capi/app.js', '/%5capi', '/%5Cws']) {
+		const response = await fetch(path);
+		assert.notEqual(response.status, 200, path);
+	}
+	assert.equal(staticCalls, 0, 'no encoded reserved path reaches the real fetch');
+});
+
 test('beacons, actionless forms and detached downloads are blocked and recorded', async () => {
 	globalThis.fetch = originals.fetch;
 	installPublicDemoNetworkGuard(runtime);
@@ -154,6 +195,40 @@ test('beacons, actionless forms and detached downloads are blocked and recorded'
 	detached.setAttribute('href', '/api/v1/download/session');
 	detached.click();
 	assert.equal(runtime.properties().deniedRequests.length, count + 1);
+});
+
+test('a submitter formaction/formmethod override cannot reach a reserved or write target', () => {
+	installPublicDemoNetworkGuard(runtime);
+
+	const form = document.createElement('form');
+	form.setAttribute('action', '/servers');
+	form.setAttribute('method', 'get');
+	const submitter = document.createElement('button');
+	submitter.setAttribute('type', 'submit');
+	submitter.setAttribute('formaction', '/api/v1/form');
+	form.append(submitter);
+	document.body.append(form);
+
+	const submit = new Event('submit', { bubbles: true, cancelable: true });
+	Object.defineProperty(submit, 'submitter', { value: submitter });
+	form.dispatchEvent(submit);
+	assert.equal(submit.defaultPrevented, true, 'a reserved formaction is refused');
+	assert.ok(
+		runtime.properties().deniedRequests.some((entry) => entry.url.endsWith('/api/v1/form'))
+	);
+
+	submitter.setAttribute('formaction', '/servers');
+	submitter.setAttribute('formmethod', 'post');
+	const write = new Event('submit', { bubbles: true, cancelable: true });
+	Object.defineProperty(write, 'submitter', { value: submitter });
+	form.dispatchEvent(write);
+	assert.equal(write.defaultPrevented, true, 'a submitter POST is refused');
+
+	submitter.setAttribute('formmethod', 'get');
+	const allowed = new Event('submit', { bubbles: true, cancelable: true });
+	Object.defineProperty(allowed, 'submitter', { value: submitter });
+	form.dispatchEvent(allowed);
+	assert.equal(allowed.defaultPrevented, false, 'a same-origin GET formaction still runs');
 });
 
 test('window.location.assign refuses reserved paths with a typed error', () => {

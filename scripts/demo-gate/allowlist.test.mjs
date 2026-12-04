@@ -6,6 +6,7 @@ import {
   classifyRequests,
   isReservedPath,
   isStaticPath,
+  normalizeRequestPath,
 } from './allowlist.mjs';
 
 const ORIGIN = 'http://127.0.0.1:4173';
@@ -93,6 +94,38 @@ test('reserved and static path helpers match whole segments and real extensions'
   assert.equal(isStaticPath('/_app/app.js'), true);
   assert.equal(isStaticPath('/servers'), false);
   assert.equal(isStaticPath('/data.json'), true);
+});
+
+test('encoded backslashes, authority-like slashes, case and double encoding stay reserved', () => {
+  const reserved = [
+    '/%5Capi/v1',
+    '/%5capi',
+    '/%5C%5Capi/v1',
+    '/%5Cws',
+    '/%5Ccarbonpanel.v1.ServerService/ListServers',
+    '//api/health',
+    '/API/health',
+    '/%2561pi/health',
+    '/rpc/v1',
+    '/grpc.reflection.v1.ServerReflection',
+    '/readyz',
+    '/openapi.json',
+    '/api.v1.ServerService/ListServers',
+  ];
+  for (const path of reserved) {
+    const normalized = normalizeRequestPath(path);
+    assert.ok(normalized !== null, `${path} normalizes`);
+    assert.equal(isReservedPath(normalized), true, `${path} => ${normalized}`);
+    const result = classifyRequest(
+      request({ url: `${ORIGIN}${path}`, resourceType: 'fetch', isNavigation: false }),
+      ORIGIN,
+    );
+    assert.equal(result.allowed, false, path);
+    assert.equal(result.kind, 'reserved', `${path} => ${result.kind}`);
+  }
+  assert.equal(normalizeRequestPath('/servers//new'), '/servers//new');
+  assert.equal(normalizeRequestPath('/%zz'), null);
+  assert.equal(normalizeRequestPath('/%00'), null);
 });
 
 test('classification reports every violation and counts kinds, including sockets', () => {

@@ -52,6 +52,17 @@ test('reserved prefixes, missing assets and mutations never receive SPA HTML', a
       '/carbonpanel.v1.ServerService/ListServers',
       '/missing-asset.js',
       '/nested/missing.json',
+      '/%5Capi/v1',
+      '/%5capi',
+      '/%5C%5Capi/v1',
+      '/%5Cws',
+      '/%5Ccarbonpanel.v1.ServerService/ListServers',
+      '//api/health',
+      '/API/health',
+      '/%2561pi/health',
+      '/rpc/v1',
+      '/readyz',
+      '/openapi.json',
     ]) {
       const response = await fetch(`${origin.origin}${path}`);
       assert.equal(response.status, 404, path);

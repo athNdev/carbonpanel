@@ -75,10 +75,60 @@ function normaliseHeaders(headers) {
   return result;
 }
 
+/**
+ * Normalise a request target into the pathname a browser would navigate to.
+ *
+ * Browsers treat `\` as `/` and decode percent escapes before routing, so a raw
+ * request target of `/%5Capi`, `//api` or `/%2561pi` must be classified as the
+ * same `/api` prefix. Decode until stable (bounded), turn backslashes into
+ * separators, then resolve dot segments against a fixed origin so a leading
+ * `//` or `/\` cannot be read as another authority. Returns `null` for an
+ * ambiguous target; callers must fail closed.
+ */
+export function normalizeRequestPath(target) {
+  let path = String(target ?? '/');
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(path)) {
+    try {
+      path = new URL(path).pathname;
+    } catch {
+      return null;
+    }
+  }
+  path = path.split('?')[0].split('#')[0];
+  let stable = false;
+  for (let round = 0; round < 4; round++) {
+    const separated = path.replace(/\\/g, '/');
+    let next;
+    try {
+      next = decodeURIComponent(separated);
+    } catch {
+      return null;
+    }
+    if (next.includes('\0')) return null;
+    if (next === path) {
+      stable = true;
+      break;
+    }
+    path = next;
+  }
+  if (!stable) return null;
+  const collapsed = `/${path}`.replace(/^\/+/, '/');
+  try {
+    return new URL(`http://demo.invalid${collapsed}`).pathname;
+  } catch {
+    return null;
+  }
+}
+
 export function isReservedPath(pathname) {
-  return RESERVED_PREFIXES.some(
-    (prefix) => pathname === prefix || pathname.startsWith(prefix.endsWith('.') ? prefix : `${prefix}/`),
-  );
+  // Reserved prefixes are matched case-insensitively: the demo host fails
+  // closed on `/API` even though a real controller's router would not.
+  const candidate = String(pathname).toLowerCase();
+  return RESERVED_PREFIXES.some((prefix) => {
+    const lower = prefix.toLowerCase();
+    if (lower.endsWith('.')) return candidate.startsWith(lower);
+    return candidate === lower || candidate.startsWith(`${lower}/`) || candidate.startsWith(`${lower}.`);
+  });
 }
 
 export function isStaticPath(pathname) {
@@ -135,11 +185,9 @@ export function classifyRequest(request, origin) {
   if (upper !== 'GET' && upper !== 'HEAD') {
     return violation('mutation', `${upper} is not a static read`, request);
   }
-  let pathname = parsed.pathname;
-  try {
-    pathname = decodeURIComponent(pathname);
-  } catch {
-    return violation('malformed', 'path is not valid percent-encoding', request);
+  const pathname = normalizeRequestPath(parsed.pathname);
+  if (pathname === null) {
+    return violation('malformed', 'path is ambiguous after decoding', request);
   }
   if (isReservedPath(pathname)) {
     return violation('reserved', `path ${pathname} is a reserved backend prefix`, request);

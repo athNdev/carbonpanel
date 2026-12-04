@@ -17,39 +17,37 @@ code_refs:
 
 # Choice
 
-Guard seams have two policies. Fetch, XHR, resource elements, sockets and
-beacons stay strict: only same-origin static assets and registered local REST
-routes pass. Pathnames are decoded repeatedly and dot-normalized before
-reserved-prefix checks, so `/%61pi/...`, double-encoded `/%2561pi/...` and
-`//api` fail closed. Document navigation is separate: same-origin UI routes such
-as `/servers` reach SvelteKit normally, while reserved prefixes, cross-origin
-targets and ambiguous encodings are blocked. Native form writes, actionless
-forms, `sendBeacon` and detached anchor clicks are classified and recorded; the
-Navigation API cancels direct `location.assign`/`replace` to reserved paths.
-Synthetic downloads resolve to a local Blob URL, not `/api/v1/download`.
+Guard seams have two policies. Fetch, XHR, resources, sockets and beacons stay
+strict: only same-origin static assets and registered local REST routes pass.
+Paths are decoded repeatedly and normalized before reserved-prefix checks
+(backslashes become separators, leading `//` cannot become an authority, prefixes
+match case-insensitively), so `/%61pi/...`, `/%2561pi/...`, `/%5Capi/...`,
+`//api` and `/API` fail closed. Navigation is separate: same-origin UI routes
+reach SvelteKit; reserved prefixes, cross-origin targets and ambiguous encodings
+are blocked. Native form writes, actionless forms, `sendBeacon` and detached
+anchor clicks are classified and recorded, including a submitter's
+`formaction`/`formmethod` override; the Navigation API cancels direct
+`location.assign`/`replace` to reserved paths. Synthetic downloads use Blob URLs,
+and the demo session persists no credentials (`PERSIST_BROWSER_SESSION = false`).
 
-The synthetic session never persists credentials: the demo build selects
-`PERSIST_BROWSER_SESSION = false`, so login renewal, token setters and reset
-cannot write `cp_session` or `auth_token`.
+The fixed banner publishes its height plus bottom gap as `--carbon-bottom-inset`;
+the shell reserves that band on its scrolling main column, so wizard actions stay
+pointer-reachable without hiding the banner. Ordinary builds set no inset.
 
 Fleet, settings and content share the OSS-516 canonical IDs
-(`demo-server-vanilla|paper|modded`, `demo-node-local|edge`). Boot handlers read
-the registered fleet when present instead of a second stale seed, and content
-fixtures/tests use the same IDs. Content writes mutate the in-memory model:
-bind/unbind changes bindings and revision flags, and mod/datapack installs are
-readable back. Operations without a journal (world-operation recovery, provider
-key validation) return typed `Unimplemented`/`valid:false` rather than success.
-Task IDs and seeded executions are scoped per server so lookups cannot cross
-servers. The demo map session points at the bundled
-`/demo/maps/demo-world.svg` asset and uses a short real-time renewal window so
-iframes render without a timeout-overflow reload loop.
+(`demo-server-vanilla|paper|modded`, `demo-node-local|edge`), and boot handlers
+read the registered fleet instead of a second seed. Content writes mutate the
+model: bind/unbind recomputes every revision's `bound` projection, and
+mod/datapack installs read back. Operations without a journal return typed
+`Unimplemented`/`valid:false`. Task IDs are scoped per server. The map session
+uses the bundled `/demo/maps/demo-world.svg`. The fleet adapter also registers a
+deterministic Minecraft catalog and one modpack preset so the create-server
+wizard can finish a fake create that the Servers list reads back.
 
 # Alternatives
 
-- Allowing all same-origin navigation in the fetch policy would make resource
-  loads and XHR reach the SPA shell or a reserved endpoint.
-- Prefix checks on the raw pathname let encoded reserved paths look like static
-  `.json` assets; success without mutation makes a later read disagree.
+- A permissive navigation policy reaches the SPA shell, and raw-pathname prefix
+  checks let encoded or backslash paths look like static assets.
 
 # Consequence
 
