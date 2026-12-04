@@ -6,6 +6,7 @@
 import { clone, create } from '@bufbuild/protobuf';
 import type { UpdateServerRequest } from '$lib/proto/carbonpanel/v1/server_pb';
 import { UpdateServerRequestSchema } from '$lib/proto/carbonpanel/v1/server_pb';
+import { DockerOverridesSchema } from '$lib/proto/carbonpanel/v1/common_pb';
 
 /**
  * Independent deep snapshot of the form state, built with protobuf-es's own
@@ -25,6 +26,55 @@ export function snapshotServerForm(source: UpdateServerRequest): UpdateServerReq
 	const init = { ...source };
 	delete (init as { $typeName?: string }).$typeName;
 	return clone(UpdateServerRequestSchema, create(UpdateServerRequestSchema, init));
+}
+
+/**
+ * Build the Overview save payload from the fields that actually changed since
+ * the captured baseline. OSS-509: a metadata-only edit (for example a rename)
+ * must not re-send unchanged max players, additional ports or Docker overrides,
+ * because legacy UpdateServer treated those as recreation triggers.
+ *
+ * Legacy clients still send the whole form; UpdateServer compares effective
+ * values for them. This helper is the Overview side of the same contract and
+ * leaves fields the operator did not touch out of the request entirely.
+ */
+export function serverUpdateRequestForSave(
+	form: UpdateServerRequest,
+	baseline: UpdateServerRequest
+): UpdateServerRequest {
+	const request = create(UpdateServerRequestSchema, { id: form.id });
+	if (form.name !== baseline.name) request.name = form.name;
+	if (form.description !== baseline.description) request.description = form.description;
+	if (form.port !== baseline.port) request.port = form.port;
+	if (form.maxPlayers !== baseline.maxPlayers) request.maxPlayers = form.maxPlayers;
+	if (form.memory !== baseline.memory) request.memory = form.memory;
+	if (form.modLoader !== baseline.modLoader) request.modLoader = form.modLoader;
+	if (form.mcVersion !== baseline.mcVersion) request.mcVersion = form.mcVersion;
+	if (form.loaderVersion !== baseline.loaderVersion) request.loaderVersion = form.loaderVersion;
+	if (form.dockerImage !== baseline.dockerImage) request.dockerImage = form.dockerImage;
+	if (form.detached !== baseline.detached) request.detached = form.detached;
+	if (form.autoStart !== baseline.autoStart) request.autoStart = form.autoStart;
+	if (form.tpsCommand !== baseline.tpsCommand) request.tpsCommand = form.tpsCommand;
+	if (form.autoHibernate !== baseline.autoHibernate) request.autoHibernate = form.autoHibernate;
+	if (form.idleTimeoutMinutes !== baseline.idleTimeoutMinutes)
+		request.idleTimeoutMinutes = form.idleTimeoutMinutes;
+	if (form.autoDeepSleep !== baseline.autoDeepSleep) request.autoDeepSleep = form.autoDeepSleep;
+	if (form.deepSleepTimeoutMinutes !== baseline.deepSleepTimeoutMinutes)
+		request.deepSleepTimeoutMinutes = form.deepSleepTimeoutMinutes;
+
+	const next = snapshotServerForm(form);
+	if (safeString(form.additionalPorts) !== safeString(baseline.additionalPorts)) {
+		request.additionalPorts = next.additionalPorts;
+	}
+	if (
+		dockerOverridesFingerprint(form.dockerOverrides) !==
+		dockerOverridesFingerprint(baseline.dockerOverrides)
+	) {
+		// Clearing every override is a real write; send an empty message rather
+		// than omitting the field (which means "keep the stored value").
+		request.dockerOverrides = next.dockerOverrides ?? create(DockerOverridesSchema, {});
+	}
+	return request;
 }
 
 /**

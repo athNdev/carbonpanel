@@ -52,6 +52,7 @@ one at https://mozilla.org/MPL/2.0/.
 	import { enumToString } from '$lib/utils';
 	import {
 		serverFormDiffersFromBaseline,
+		serverUpdateRequestForSave,
 		snapshotServerForm
 	} from '$lib/components/server-settings-snapshot';
 
@@ -443,7 +444,7 @@ one at https://mozilla.org/MPL/2.0/.
 			// `saving` in `finally` and shows the failure toast instead of wedging
 			// the Save button and the editor.
 			const sent = snapshotForm(formData);
-			const request = create(UpdateServerRequestSchema, formData);
+			const request = serverUpdateRequestForSave(sent, baseline);
 			await rpcClient.server.updateServer(request);
 			// The operator may have moved to another server while the request
 			// ran: its baseline belongs to the server that sent it.
