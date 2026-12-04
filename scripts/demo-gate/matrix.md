@@ -31,7 +31,7 @@ Design baseline: `40bc3a0e09675299195bda5a9083c84289c3cfac`
 | `/login` | static | artifact | artifact.deep-link |  |
 | `/modpacks` | static | artifact | artifact.deep-link | [data-testid="showcase-modpacks-content"] |
 | `/modpacks/studio` | static | artifact | artifact.deep-link | [data-testid="showcase-studio-content"] |
-| `/modpacks/studio/:id` | dynamic | artifact | artifact.deep-link | [data-testid="showcase-studio-workspace"] |
+| `/modpacks/studio/:id` | dynamic | artifact | artifact.deep-link | [data-testid="showcase-studio-workspace"] h1 |
 | `/modules` | static | artifact | artifact.deep-link | [data-testid="showcase-modules-content"] |
 | `/players` | static | artifact | artifact.deep-link | [data-testid="showcase-players-content"] |
 | `/players/:key` | dynamic | artifact | artifact.deep-link | [data-testid="showcase-player-detail-content"] |

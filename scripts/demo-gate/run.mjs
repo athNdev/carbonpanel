@@ -141,14 +141,30 @@ async function navigateObserved(page, state, origin, path) {
   return { response, capture };
 }
 
-async function assertNoErrorPage(page) {
+const SVELTE_ERROR_HEADING = /^Page not found$|^Page failed to load$/;
+// CarbonErrorState renders `role="alert"`. A 200 route with a valid outer shell
+// can still be an app-level failure, so the deep-link check must reject known
+// error-state text instead of trusting the SvelteKit headings alone.
+const APP_ERROR_ALERT = /^Failed to load\b|This modpack is not available in the public demo\./;
+
+export async function assertNoErrorPage(page) {
   const heading = page.locator('h1').first();
-  if ((await heading.count()) === 0) return;
-  const text = (await heading.innerText().catch(() => '')).trim();
-  assert(
-    !/^Page not found$|^Page failed to load$/.test(text),
-    `route rendered the error page: ${text || '(empty heading)'}`,
-  );
+  if ((await heading.count()) > 0) {
+    const text = (await heading.innerText().catch(() => '')).trim();
+    assert(
+      !SVELTE_ERROR_HEADING.test(text),
+      `route rendered the error page: ${text || '(empty heading)'}`,
+    );
+  }
+  const alerts = page.locator('[role="alert"]');
+  const count = await alerts.count();
+  for (let index = 0; index < count; index++) {
+    const text = (await alerts.nth(index).innerText().catch(() => '')).trim();
+    assert(
+      !APP_ERROR_ALERT.test(text),
+      `route rendered an app error state: ${text || '(empty alert)'}`,
+    );
+  }
 }
 
 async function assertNoHorizontalOverflow(page) {

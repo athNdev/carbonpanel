@@ -35,15 +35,15 @@ names a repo path and exact handler anchor; a missing path, wrong anchor or
 stale registration fails. No checked-in method may remain `pending`.
 
 Eligibility is atomic per stage. `baseline` needs only harness and matrix
-evidence. `artifact` adds anonymous first visit, badge, every deep link with its
-probe, write read-back, two independent visitors, reset, reserved-path refusal,
-storage and responsive/theme checks. Every navigated route must finish with a
-settled window of zero external requests and zero socket attempts, including
-late font loads. Dynamic samples must resolve to seeded content, including an
-opaque `w1.` world key; a guaranteed-invalid path is not evidence. Each visitor
-is per-tab in-memory state, so a reload returns to the seed. `public` adds a
-manifest digest match to the promoted head and zero pending methods. A missing,
-failed or skipped check blocks the stage; there is no partial promotion.
+evidence. `artifact` adds first visit, badge, deep links with probes, write
+read-back, two independent visitors, reset, reserved-path refusal, storage and
+responsive/theme checks. Every route must end with zero external requests and
+zero socket attempts, including late font loads. Dynamic samples must resolve to
+seeded content, including the opaque `w1.` world key; the host serves that
+dot-bearing key and extensionless routes as the SPA shell, while missing assets,
+arbitrary dot paths, traversal and reserved prefixes stay JSON refusals. Probes
+require loaded content and reject app-level errors. `public` adds manifest/head
+identity and zero pending methods; any missing, failed or skipped check blocks the stage.
 
 # Alternatives
 

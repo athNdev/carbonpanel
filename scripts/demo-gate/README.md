@@ -54,8 +54,10 @@ skipped check makes the whole target ineligible; there is no partial pass. See
 ## What the baseline proves
 
 - `static-origin.mjs` is the host contract: loopback only, `GET`/`HEAD` only,
-  SPA fallback for extensionless UI routes, JSON `404` for reserved prefixes and
-  missing assets, traversal refusal, no CORS, `nosniff`, and a restrictive CSP.
+  SPA fallback for extensionless UI routes and the opaque dot-bearing `w1.` world
+  key, JSON `404` for reserved prefixes, missing assets, arbitrary dot paths and
+  traversal, refusal of NUL/ambiguous encodings, no CORS, `nosniff`, and a
+  restrictive CSP.
 - `allowlist.mjs` is the single request policy: same-origin navigations and
   declared static/data types are allowed; external origins, native WebSockets,
   reserved backend prefixes, `Authorization`/`Cookie`/URL credentials, mutations
@@ -72,7 +74,12 @@ skipped check makes the whole target ineligible; there is no partial pass. See
   disposition is decided. Each route's `probe` is a stable selector (usually a
   `data-testid`) or an attribute selector, never copy text. Dynamic-route
   samples must resolve to real seeded content; `matrix.json` names the opaque
-  world key and the Studio project id rather than a guaranteed-invalid path.
+  `w1.` world key and the canonical Studio `sample` pack rather than a
+  guaranteed-invalid path. A probe must identify that content: the Studio probe
+  waits for the loaded pack heading, and a route that renders an app-level
+  `role="alert"` error state (for example "Failed to load modpack project" or
+  "This modpack is not available in the public demo.") fails even when the outer
+  shell returned `200`.
 - `registrations.mjs` resolves the public-demo `boot.ts` and package
   `register.ts` adapters into the handler names they actually mount. A modeled
   declaration must be present there; an unavailable declaration must be
@@ -104,12 +111,14 @@ transport. A build that wants artifact-stage coverage must provide:
   representative write used for read-back, isolation and reset.
 - `html[data-carbon-theme="light|dark"]` follows the emulated colour scheme.
 - A link for every dynamic route, or `artifact.routeSamples` in `matrix.json`.
-  A sample must resolve to seeded content (for example an opaque `w1.` world key
-  and an existing Studio project id), not merely return HTTP 200.
+  A sample must resolve to seeded content (for example the opaque `w1.` world key
+  and the canonical `sample` Studio pack), not merely return HTTP 200.
 - For probed routes, the stable selector in `matrix.json`'s route `probe` (for
   example `[data-testid="showcase-players-content"]`) must be visible after the
   route loads. The world view probe also requires
-  `data-demo-world-state="ready"`, so an invalid world key fails the gate.
+  `data-demo-world-state="ready"`, so an invalid world key fails the gate. The
+  Studio detail probe requires the loaded pack heading; an app-level
+  `CarbonErrorState` (including the public-demo refusal) fails the route.
 
 These hooks and the mutation scenario are configuration in `matrix.json`'s
 `artifact` block, preserved by regeneration. They are the minimum observable

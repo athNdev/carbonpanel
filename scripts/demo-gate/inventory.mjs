@@ -63,7 +63,9 @@ export const SERVICE_SURFACES = Object.freeze({
 // Stable content hooks a visitor can point at. Routes without a probe still
 // get the generic shell/error assertions; a probe makes the deep-link check
 // say "this specific view rendered", not "some shell appeared". Selectors and
-// attribute values are stable contracts; do not use copy text here.
+// attribute values are stable contracts; do not use copy text here. The Studio
+// probe deliberately requires the pack heading, which only exists once a seeded
+// pack has loaded, not merely the workspace shell that also wraps an app error.
 const ROUTE_PROBES = Object.freeze({
   '/': '[data-testid="showcase-dashboard-content"]',
   '/docs/api': '[data-testid="public-demo-api-notice"]',
@@ -71,7 +73,7 @@ const ROUTE_PROBES = Object.freeze({
   '/library/:id': '[data-testid="showcase-library-detail-content"]',
   '/modpacks': '[data-testid="showcase-modpacks-content"]',
   '/modpacks/studio': '[data-testid="showcase-studio-content"]',
-  '/modpacks/studio/:id': '[data-testid="showcase-studio-workspace"]',
+  '/modpacks/studio/:id': '[data-testid="showcase-studio-workspace"] h1',
   '/modules': '[data-testid="showcase-modules-content"]',
   '/players': '[data-testid="showcase-players-content"]',
   '/players/:key': '[data-testid="showcase-player-detail-content"]',

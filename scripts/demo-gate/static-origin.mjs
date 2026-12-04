@@ -6,8 +6,9 @@
 // A disposable static origin used to exercise a demo artifact exactly as a
 // controlled public host would serve it: loopback only, GET/HEAD only, no
 // credentials, reserved backend prefixes refused with JSON, SPA fallback for
-// UI routes, and no CORS. It is a test fixture for the host contract, not a
-// product server and not a mock of the application's data model.
+// extensionless UI routes and the opaque dot-bearing world key, and no CORS. It
+// is a test fixture for the host contract, not a product server and not a mock
+// of the application's data model.
 
 import { createHash } from 'node:crypto';
 import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs';
@@ -99,6 +100,38 @@ const HOST_HEADERS = Object.freeze({
   'Permissions-Policy': 'geolocation=(), camera=(), microphone=(), interest-cohort=()',
 });
 
+// A dot in the final segment normally names a static asset, so a miss is a
+// 404 rather than the SPA shell. The opaque world key is the one UI route shape
+// that legitimately carries a dot: `/worlds/<server>/w1.<base64url>`. Keep this
+// an explicit allowlist so `/assets/x.js`, `/x.php` and unknown dot paths stay
+// missing assets.
+const DOT_BEARING_UI_ROUTES = Object.freeze([
+  /^\/worlds\/[^/]+\/w1\.[A-Za-z0-9_-]+$/,
+]);
+
+/** True when a path is a UI route that must receive the SPA shell. */
+export function isSpaFallbackPath(pathname) {
+  if (!extname(pathname)) return true;
+  return DOT_BEARING_UI_ROUTES.some((pattern) => pattern.test(pathname));
+}
+
+function hasTraversalSegment(target) {
+  let path = String(target ?? '').split('?')[0].split('#')[0];
+  for (let round = 0; round < 4; round++) {
+    const separated = path.replace(/\\/g, '/');
+    let next;
+    try {
+      next = decodeURIComponent(separated);
+    } catch {
+      // Malformed encodings are refused by the normal path resolver.
+      return false;
+    }
+    if (next === path) break;
+    path = next;
+  }
+  return `/${path}`.replace(/^\/+/, '/').split('/').includes('..');
+}
+
 /**
  * Resolve a URL pathname inside `root`, refusing traversal and NUL bytes.
  * Returns `{ path }` or `{ error: 'bad_request' | 'forbidden' }`.
@@ -164,6 +197,12 @@ export async function startStaticOrigin({ root, csp = true } = {}) {
       // can never fall through to the SPA shell.
       return json(400, { error: 'bad_request' });
     }
+    if (hasTraversalSegment(req.url ?? '/')) {
+      // URL normalisation would collapse `..` before static resolution and
+      // could turn a traversal attempt into a valid extensionless UI route.
+      // Refuse the raw request instead of serving HTML for it.
+      return json(404, { error: 'not_found' });
+    }
     if (isReservedPath(pathname)) {
       // A reserved prefix is an explicit refusal, never SPA HTML. A 200 here
       // would let a client treat a missing backend as a working endpoint.
@@ -180,9 +219,10 @@ export async function startStaticOrigin({ root, csp = true } = {}) {
     }
 
     if (!existsSync(file) || !statSync(file).isFile()) {
-      // A missing file with an extension is a 404 even for GET/HEAD. Only a
-      // UI route without an extension may receive the SPA shell.
-      if (extname(pathname)) return json(404, { error: 'not_found' });
+      // A missing file with an extension is a 404 even for GET/HEAD. Only a UI
+      // route (extensionless, or an opaque world key) may receive the SPA
+      // shell.
+      if (!isSpaFallbackPath(pathname)) return json(404, { error: 'not_found' });
       file = join(absoluteRoot, 'index.html');
       if (!existsSync(file)) return json(500, { error: 'artifact_has_no_index_html' });
     }
