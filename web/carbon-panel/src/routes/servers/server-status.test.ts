@@ -51,14 +51,23 @@ test('overview pips and buckets treat unhealthy as degraded, not critical', () =
 
 test('detail runtime card distinguishes degraded and failed states', () => {
 	assert.ok(
-		runtimeStatus.includes('{:else if status === ServerStatus.ERROR}') &&
-			runtimeStatus.includes('{:else if status === ServerStatus.UNHEALTHY}'),
+		/case ServerStatus\.ERROR:\s*return exitFailureCopy\(statusReason\);/.test(runtimeStatus) &&
+			/case ServerStatus\.UNHEALTHY:\s*return 'Server running but failing health checks';/.test(
+				runtimeStatus
+			),
 		'error and unhealthy descriptions must be separate branches'
 	);
 	assert.ok(
 		runtimeStatus.includes('Server running but failing health checks'),
 		'unhealthy tile must name the condition instead of a daemon code'
 	);
+});
+
+test('detail runtime card omits captions that repeat the status label', () => {
+	assert.ok(runtimeStatus.includes('{#if statusDetail}'), 'empty detail must render no caption');
+	assert.ok(!runtimeStatus.includes('Server container is running'));
+	assert.ok(!runtimeStatus.includes('Container offline'));
+	assert.ok(!runtimeStatus.includes('Restarting server container'));
 });
 
 test('list issues pill goes amber when nothing actually errored', () => {
