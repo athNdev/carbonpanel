@@ -497,11 +497,10 @@ async function runPermissionDenied(browser, base) {
   };
   try {
     await page.goto(`${base}/library`, { waitUntil: "domcontentloaded" });
+    // The Library route appends denial copy after #830; match the stable
+    // prefix so the appended sentence is tolerated.
     const denial = page.getByText(
-      "Running server inventory access was denied.",
-      {
-        exact: true,
-      },
+      /^Running server inventory access was denied\./,
     );
     await denial.waitFor({ timeout: 15_000 });
     assert.equal(
