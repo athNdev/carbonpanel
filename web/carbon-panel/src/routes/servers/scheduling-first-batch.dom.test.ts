@@ -197,6 +197,7 @@ test('Overview memory and Configuration start one batch on the acknowledged iden
 	let batch = closedBatch();
 	const runtimeRequests: Array<Record<string, unknown>> = [];
 	const configRequests: Array<Record<string, unknown>> = [];
+	const immediateWrites: Array<Record<string, unknown>> = [];
 
 	const assertReviewed = (request: Record<string, unknown>) => {
 		const expectedId = String(request.expectedBatchId ?? '');
@@ -215,6 +216,7 @@ test('Overview memory and Configuration start one batch on the acknowledged iden
 		getUpdateBatch: async () => ({ ...batch, items: [...batch.items] }),
 		updateServerConfig: async (request: Record<string, unknown>) => {
 			if (request.stage !== true) {
+				immediateWrites.push(request);
 				live = String((request.updates as Record<string, string>).motd ?? live);
 				return { categories: config(live) };
 			}
@@ -326,6 +328,10 @@ test('Overview memory and Configuration start one batch on the acknowledged iden
 			['overview', 'configuration'],
 			'both sections are staged from one reviewed run'
 		);
+		assert.equal(runtimeRequests.length, 0, 'no stage is sent before the operator triggers it');
+		assert.equal(configRequests.length, 0, 'no config stage is sent before the trigger');
+		assert.equal(immediateWrites.length, 0, 'dirty drafts never write to the live config by themselves');
+		assert.equal(live, 'live', 'the running config is untouched before the trigger');
 
 		button(barTarget, 'Schedule changes')!.click();
 		await flush(120);
@@ -357,6 +363,8 @@ test('Overview memory and Configuration start one batch on the acknowledged iden
 			[],
 			'both staged sections are clean after the successful run'
 		);
+		assert.equal(immediateWrites.length, 0, 'scheduling never applies the live configuration');
+		assert.equal(live, 'live', 'the scheduled motd is not written live');
 		assert.equal(button(barTarget, 'Schedule changes'), undefined);
 
 		// The refreshed batch is now the append target for another draft.
@@ -377,6 +385,8 @@ test('Overview memory and Configuration start one batch on the acknowledged iden
 			'the append keeps the reviewed batch'
 		);
 		assert.equal(configRequests[1].expectedBatchRevision, 5n);
+		assert.equal(immediateWrites.length, 0, 'the append also stays staged');
+		assert.equal(live, 'live', 'the second draft is not written live either');
 	} finally {
 		cleanup();
 	}
@@ -453,6 +463,140 @@ test('an open batch on another window refuses a runtime draft and keeps it dirty
 		unmount(barUi);
 		unmount(settingsUi);
 		settingsTarget.remove();
+		barTarget.remove();
+	}
+});
+
+test('foreign and stale stage acknowledgements refuse the rest of the run', async () => {
+	installOptions();
+	const live = 'live';
+	const batch: FakeBatch = {
+		open: true,
+		batchId: 'batch-reviewed',
+		window: ConfigApplyWindow.NEXT_RESTART,
+		applyAtUnix: 0n,
+		idleMinutes: 0,
+		revision: 7n,
+		items: [{ id: 'config-1', kind: 'config', action: 'update', summary: 'config: motd (live)' }]
+	};
+	const runtimeRequests: Array<Record<string, unknown>> = [];
+	const configRequests: Array<Record<string, unknown>> = [];
+	const immediateWrites: Array<Record<string, unknown>> = [];
+	let acknowledgement: 'foreign' | 'stale' = 'foreign';
+
+	(rpcClient as unknown as { config: Record<string, unknown> }).config = {
+		getServerConfig: async () => ({ categories: config(live) }),
+		getUpdateBatch: async () => ({ ...batch, items: [...batch.items] }),
+		updateServerConfig: async (request: Record<string, unknown>) => {
+			if (request.stage === true) {
+				configRequests.push(request);
+				return { categories: config(live), staged: true };
+			}
+			immediateWrites.push(request);
+			return { categories: config(live) };
+		},
+		discardUpdateBatch: async () => ({})
+	};
+	(rpcClient as unknown as { server: Record<string, unknown> }).server = {
+		stageServerRuntimeUpdate: async (request: Record<string, unknown>) => {
+			runtimeRequests.push(request);
+			return {
+				staged: true,
+				batch: {
+					...batch,
+					batchId: acknowledgement === 'foreign' ? 'batch-other' : batch.batchId,
+					revision: acknowledgement === 'foreign' ? 9n : 6n,
+					items: [...batch.items]
+				}
+			};
+		}
+	};
+
+	const settingsTarget = document.createElement('div');
+	const configTarget = document.createElement('div');
+	const barTarget = document.createElement('div');
+	document.body.append(settingsTarget, configTarget, barTarget);
+	const settingsUi = mount(ServerSettings as never, {
+		target: settingsTarget,
+		props: { server }
+	});
+	const configUi = createClassComponent({
+		component: ServerConfiguration as never,
+		target: configTarget,
+		props: { server }
+	});
+	const barUi = mount(CarbonFloatingActionBar as never, {
+		target: barTarget,
+		props: { serverId: server.id }
+	});
+
+	try {
+		await flush();
+		editInput(settingsTarget, 'memory', '4096');
+		editMotd(configTarget, 'must stay staged');
+		await flush(40);
+		assert.deepEqual(
+			get(dirtySectionEntries)
+				.filter((entry) => entry.isDirty())
+				.map((entry) => entry.id),
+			['overview', 'configuration'],
+			'both drafts start dirty against the reviewed batch'
+		);
+
+		const firstAdd = button(barTarget, 'Add to scheduled batch');
+		assert.ok(firstAdd, 'the reviewed batch offers an append');
+		firstAdd.click();
+		await flush(160);
+
+		assert.equal(runtimeRequests.length, 1, 'the first section is sent');
+		assert.equal(runtimeRequests[0].expectedBatchId, 'batch-reviewed');
+		assert.equal(runtimeRequests[0].expectedBatchRevision, 7n);
+		assert.equal(configRequests.length, 0, 'the foreign acknowledgement stops the run');
+		assert.match(
+			toasts.find((entry) => entry.startsWith('error:')) ?? '',
+			/different scheduled batch/
+		);
+		assert.equal(
+			get(dirtySectionEntries).some(
+				(entry) => entry.id === 'configuration' && entry.isDirty()
+			),
+			true,
+			'the other draft remains for a reviewed retry'
+		);
+		assert.equal(immediateWrites.length, 0, 'a refusal never applies the live configuration');
+		assert.equal(live, 'live');
+
+		// The runtime stage itself succeeded, so dirty Overview again to put it
+		// first in the next run; Configuration intentionally stayed dirty.
+		editInput(settingsTarget, 'memory', '6144');
+		await flush(40);
+		acknowledgement = 'stale';
+		const secondAdd = button(barTarget, 'Add to scheduled batch');
+		assert.ok(secondAdd, 'the reviewed batch still offers the retry');
+		secondAdd.click();
+		await flush(160);
+
+		assert.equal(runtimeRequests.length, 2, 'the reviewed retry is sent');
+		assert.equal(configRequests.length, 0, 'the stale acknowledgement also stops the run');
+		assert.match(
+			toasts.find((entry) => entry.startsWith('error:') && /older schedule/.test(entry)) ?? '',
+			/older schedule revision/
+		);
+		assert.equal(
+			get(dirtySectionEntries).some(
+				(entry) => entry.id === 'configuration' && entry.isDirty()
+			),
+			true,
+			'the other draft survives the stale refusal too'
+		);
+		assert.equal(immediateWrites.length, 0, 'the stale refusal never writes live');
+		assert.equal(live, 'live');
+	} finally {
+		unmount(barUi);
+		unmount(settingsUi);
+		configUi.$destroy();
+		settingsTarget.remove();
+		configTarget.remove();
 		barTarget.remove();
 	}
 });
