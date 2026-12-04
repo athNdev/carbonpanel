@@ -153,6 +153,25 @@ func reconcileDiscard(ctx context.Context, store *storage.Store, op storage.Serv
 			}
 			return closeDiscardedBatchIfEmpty(ctx, store, cfg.BatchID)
 		}
+		runtimes, err := store.ListStagedRuntimeChanges(ctx, server.ID, "")
+		if err != nil {
+			return err
+		}
+		for _, runtimeRow := range runtimes {
+			if runtimeRow.ID != id {
+				continue
+			}
+			if runtimeRow.Status == storage.StagedStatusDiscarded {
+				return closeDiscardedBatchIfEmpty(ctx, store, runtimeRow.BatchID)
+			}
+			if runtimeRow.Status != storage.StagedStatusStaged {
+				return fmt.Errorf("staged runtime %s is %s", id, runtimeRow.Status)
+			}
+			if err := store.DiscardStagedRuntimeChange(ctx, id); err != nil {
+				return err
+			}
+			return closeDiscardedBatchIfEmpty(ctx, store, runtimeRow.BatchID)
+		}
 		return fmt.Errorf("staged item %s is not in a batch for server %s: %w", id, server.ID, contentErr)
 	default:
 		return nil
@@ -174,7 +193,14 @@ func serverHasStagedWork(ctx context.Context, store *storage.Store, serverID str
 	if err != nil {
 		return false, err
 	}
-	return len(configs) > 0, nil
+	if len(configs) > 0 {
+		return true, nil
+	}
+	runtimes, err := store.ListStagedRuntimeChanges(ctx, serverID, storage.StagedStatusStaged)
+	if err != nil {
+		return false, err
+	}
+	return len(runtimes) > 0, nil
 }
 
 func removeStagedRows(ctx context.Context, store *storage.Store, server *storage.Server, resolver *nodestorage.Resolver, rows []storage.StagedContentChange) error {
@@ -214,7 +240,11 @@ func closeDiscardedBatchIfEmpty(ctx context.Context, store *storage.Store, batch
 	if err != nil {
 		return err
 	}
-	if len(content) > 0 || len(configs) > 0 {
+	runtimes, err := store.ListBatchRuntime(ctx, batchID)
+	if err != nil {
+		return err
+	}
+	if len(content) > 0 || len(configs) > 0 || len(runtimes) > 0 {
 		return nil
 	}
 	return store.CloseUpdateBatch(ctx, batchID, storage.UpdateBatchDiscarded)

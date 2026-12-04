@@ -188,6 +188,13 @@ func completeRecoveredPublication(ctx context.Context, store *storage.Store, ser
 	if err != nil {
 		return err
 	}
+	runtimes, err := store.ListBatchRuntime(ctx, batch.ID)
+	if err != nil {
+		return err
+	}
+	if len(runtimes) > 0 {
+		return fmt.Errorf("staged runtime rows are still waiting in batch %s; retain the batch for review", batch.ID)
+	}
 	for i := range content {
 		if err := store.MarkStagedContentApplied(ctx, content[i].ID); err != nil {
 			return fmt.Errorf("mark recovered staged content %s applied: %w", content[i].ID, err)
@@ -226,6 +233,15 @@ func compensateRecoveredPublication(ctx context.Context, store *storage.Store, s
 		}
 		if _, err := store.RevertStagedConfigApplyToStaged(ctx, cfg.ID); err != nil {
 			return fmt.Errorf("restage config %s after uncertain publication: %w", cfg.ID, err)
+		}
+	}
+	runtimes, err := store.ListBatchRuntimeStatus(ctx, batch.ID, storage.StagedStatusApplied)
+	if err != nil {
+		return err
+	}
+	for _, runtimeRow := range runtimes {
+		if _, err := store.RevertStagedRuntimeApplyToStaged(ctx, runtimeRow.ID); err != nil {
+			return fmt.Errorf("restage runtime %s after uncertain publication: %w", runtimeRow.ID, err)
 		}
 	}
 	return nil
