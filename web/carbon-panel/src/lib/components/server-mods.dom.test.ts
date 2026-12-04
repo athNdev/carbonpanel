@@ -179,12 +179,12 @@ const server = create(ServerSchema, {
 	modLoader: ModLoader.FABRIC
 });
 
-function mountUiFor(serverValue: typeof server) {
+function mountUiFor(serverValue: typeof server, extraProps: Record<string, unknown> = {}) {
 	const target = document.createElement('div');
 	document.body.appendChild(target);
 	const instance = mount(ServerMods as never, {
 		target,
-		props: { server: serverValue, active: true }
+		props: { server: serverValue, active: true, ...extraProps }
 	});
 	return {
 		target,
@@ -260,6 +260,34 @@ for (const variant of [
 		}
 	});
 }
+
+test('the read-only empty state does not offer browse or upload actions', async () => {
+	stubModClient({ listMods: async () => ({ mods: [] }) });
+	const ui = mountUiFor(server, { readOnly: true });
+	try {
+		await flush();
+		const text = ui.target.textContent ?? '';
+		assert.match(text, /No mods installed/);
+		assert.match(text, /no seeded mods or plugins/i);
+		assert.doesNotMatch(text, /Browse the repository or upload/i);
+		assert.equal(
+			Array.from(ui.target.querySelectorAll('button')).some((button) =>
+				(button.textContent ?? '').includes('Browse & install')
+			),
+			false,
+			'the read-only demo must not offer a browse action'
+		);
+		assert.equal(
+			Array.from(ui.target.querySelectorAll('button')).some((button) =>
+				(button.textContent ?? '').includes('Browse & Install')
+			),
+			false,
+			'the read-only demo must not offer the toolbar browse action'
+		);
+	} finally {
+		ui.unmount();
+	}
+});
 
 test('a tagged mod-listing failure adds no component toast', async () => {
 	stubModClient({

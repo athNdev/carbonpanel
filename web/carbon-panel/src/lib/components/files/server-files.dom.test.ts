@@ -152,10 +152,13 @@ function accessibleName(element: Element): string {
 	return (element.textContent ?? '').replace(/\s+/g, ' ').trim();
 }
 
-function mountUi() {
+function mountUi(extraProps: Record<string, unknown> = {}) {
 	const target = document.createElement('div');
 	document.body.appendChild(target);
-	const instance = mount(ServerFiles as never, { target, props: { server, active: true } });
+	const instance = mount(ServerFiles as never, {
+		target,
+		props: { server, active: true, ...extraProps }
+	});
 	return {
 		target,
 		unmount() {
@@ -163,6 +166,10 @@ function mountUi() {
 			target.remove();
 		}
 	};
+}
+
+function dialogCount(): number {
+	return document.querySelectorAll('[role="dialog"]').length;
 }
 
 function rowPaths(target: HTMLElement): string[] {
@@ -256,6 +263,41 @@ test('narrow file actions keep stable accessible names when their labels are hid
 	} finally {
 		ui.unmount();
 		restoreViewport();
+	}
+});
+
+test('read-only demo rows stay non-draggable and keyboard write shortcuts stay inert', async () => {
+	stubFileClient(async () => ({ files: [file('server.properties'), directory('plugins')] }));
+	const ui = mountUi({ readOnly: true });
+	try {
+		await flush();
+		const rows = Array.from(ui.target.querySelectorAll('[role="treeitem"]'));
+		assert.deepEqual(rowPaths(ui.target), ['/server.properties', '/plugins']);
+		for (const row of rows) {
+			assert.equal(row.getAttribute('draggable'), 'false', 'demo rows are not draggable');
+		}
+
+		const fileRow = ui.target.querySelector('[data-path="/server.properties"]') as HTMLElement;
+		const checkbox = ui.target.querySelector(
+			'[aria-label="Select server.properties"]'
+		) as HTMLElement | null;
+		assert.ok(checkbox, 'the row can still be selected for read-only inspection');
+		checkbox.click();
+		await flush();
+
+		const baselineDialogs = dialogCount();
+		const tree = ui.target.querySelector('[role="tree"]') as HTMLElement;
+		tree.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true }));
+		await flush();
+		assert.equal(dialogCount(), baselineDialogs, 'Delete must not open the bulk-delete confirm');
+
+		fileRow.click();
+		tree.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+		await flush();
+		assert.equal(dialogCount(), baselineDialogs, 'Enter must not open the file editor');
+		assert.deepEqual(errorToasts, []);
+	} finally {
+		ui.unmount();
 	}
 });
 

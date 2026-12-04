@@ -44,9 +44,11 @@ one at https://mozilla.org/MPL/2.0/.
 	interface Props {
 		server: Server;
 		active?: boolean;
+		/** Explicit override for embedding and tests; defaults to the transport kind. */
+		readOnly?: boolean;
 	}
 
-	let { server, active = false }: Props = $props();
+	let { server, active = false, readOnly: readOnlyOverride }: Props = $props();
 
 	// --- File state ---
 	let files = $state<FileInfo[]>([]);
@@ -54,7 +56,7 @@ one at https://mozilla.org/MPL/2.0/.
 	let loadError = $state('');
 	// The public demo only implements ListFiles/GetFile. Keep the read surface
 	// honest instead of offering write actions that would fail at the RPC.
-	const readOnly = (PANEL_TRANSPORT_KIND as string) === 'public-demo';
+	const readOnly = readOnlyOverride ?? (PANEL_TRANSPORT_KIND as string) === 'public-demo';
 
 	// --- Upload state ---
 	let uploading = $state(false);
@@ -361,7 +363,7 @@ one at https://mozilla.org/MPL/2.0/.
 			event.preventDefault();
 			const file = flatFiles[idx];
 			if (file?.isDir) toggleExpand(file.path);
-			else if (file?.isEditable) editFile(file);
+			else if (!readOnly && file?.isEditable) editFile(file);
 		} else if (event.key === ' ') {
 			event.preventDefault();
 			const file = flatFiles[idx];
@@ -369,7 +371,7 @@ one at https://mozilla.org/MPL/2.0/.
 		} else if (event.key === 'a' && (event.ctrlKey || event.metaKey)) {
 			event.preventDefault();
 			handleSelectAll();
-		} else if (event.key === 'Delete' || event.key === 'Backspace') {
+		} else if ((event.key === 'Delete' || event.key === 'Backspace') && !readOnly) {
 			if (selectedPaths.size > 0) {
 				event.preventDefault();
 				bulkDelete();
@@ -395,7 +397,7 @@ one at https://mozilla.org/MPL/2.0/.
 
 	// --- Drag and drop ---
 	function handleDragStart(file: FileInfo, event: DragEvent) {
-		if (!event.dataTransfer) return;
+		if (readOnly || !event.dataTransfer) return;
 		// If dragged file is not in selection, drag just that file
 		let paths: string[];
 		if (selectedPaths.has(file.path)) {
@@ -408,7 +410,7 @@ one at https://mozilla.org/MPL/2.0/.
 	}
 
 	function handleDragOver(file: FileInfo, event: DragEvent) {
-		if (!event.dataTransfer || !file.isDir) return;
+		if (readOnly || !event.dataTransfer || !file.isDir) return;
 		event.preventDefault();
 		event.dataTransfer.dropEffect = event.ctrlKey ? 'copy' : 'move';
 		dragOverPath = file.path;
@@ -420,6 +422,7 @@ one at https://mozilla.org/MPL/2.0/.
 
 	async function handleDrop(file: FileInfo, event: DragEvent) {
 		event.preventDefault();
+		if (readOnly) return;
 		dragOverPath = '';
 		if (!event.dataTransfer || !file.isDir) return;
 
@@ -1032,6 +1035,7 @@ one at https://mozilla.org/MPL/2.0/.
 		<FileTree
 			{flatFiles}
 			emptyLabel={filterText ? 'No files match the current filter' : 'This folder is empty'}
+			draggable={!readOnly}
 			{expandedDirs}
 			{selectedPaths}
 			{focusedPath}

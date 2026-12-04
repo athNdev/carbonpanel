@@ -77,13 +77,19 @@ one at https://mozilla.org/MPL/2.0/.
 	let hasLoaded = false;
 	let previousServerId = $state(server.id);
 	let pollingInterval: ReturnType<typeof setInterval> | null = null;
+	// Only the newest listing for the still-selected server may touch the view.
+	// A slow failure for the previous server must not set loadError after a
+	// switch or clear the new server's loading state.
+	let requestNumber = 0;
 
 	// Reset state when server changes
 	$effect(() => {
 		if (server.id !== previousServerId) {
 			previousServerId = server.id;
+			requestNumber += 1;
 			modules = [];
 			templates = [];
+			aliasValues = {};
 			loading = true;
 			loadError = '';
 			hasLoaded = false;
@@ -115,24 +121,28 @@ one at https://mozilla.org/MPL/2.0/.
 	});
 
 	async function loadModules(silent = false) {
+		const serverId = server.id;
+		const request = ++requestNumber;
+		const isCurrent = () => request === requestNumber && server.id === serverId;
 		try {
 			if (!silent) {
 				loading = true;
 				loadError = '';
 			}
 			const response = await rpcClient.module.listModules(
-				{ serverId: server.id },
+				{ serverId },
 				silent ? silentCallOptions : undefined
 			);
+			if (!isCurrent()) return;
 			modules = response.modules;
 			modules.forEach((m) => loadAliases(m.id));
 		} catch (error) {
-			if (!silent) {
+			if (!silent && isCurrent()) {
 				loadError = error instanceof Error ? error.message : 'Failed to load modules';
 				if (!wasRpcErrorToasted(error)) toast.error('Failed to load modules');
 			}
 		} finally {
-			if (!silent) loading = false;
+			if (!silent && isCurrent()) loading = false;
 		}
 	}
 
@@ -146,11 +156,13 @@ one at https://mozilla.org/MPL/2.0/.
 	}
 
 	async function loadAliases(moduleId: string) {
+		const serverId = server.id;
 		try {
 			const response = await rpcClient.module.getResolvedAliases(
-				{ serverId: server.id, moduleId },
+				{ serverId, moduleId },
 				silentCallOptions
 			);
+			if (server.id !== serverId) return;
 			aliasValues = { ...aliasValues, [moduleId]: response.aliases };
 		} catch {
 			/* ignore */

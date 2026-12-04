@@ -37,6 +37,7 @@ mock.module('svelte-sonner', () => ({
 }));
 
 const { mount, unmount } = await import('svelte');
+const { createClassComponent } = await import('svelte/legacy');
 const { create } = await import('@bufbuild/protobuf');
 
 // The edit/log/template dialogs have their own seams; this test exercises the
@@ -64,7 +65,7 @@ function taggedError(message: string): Error {
 }
 
 type ModuleClient = {
-	listModules: () => Promise<{ modules: unknown[] }>;
+	listModules: (request?: { serverId: string }) => Promise<{ modules: unknown[] }>;
 	listModuleTemplates: () => Promise<{ templates: unknown[] }>;
 	getResolvedAliases: () => Promise<{ aliases: Record<string, string> }>;
 	startModule: () => Promise<unknown>;
@@ -123,6 +124,51 @@ function clickByLabel(target: HTMLElement, label: string): void {
 	button.click();
 }
 
+function serverWith(id: string, name: string) {
+	return create(ServerSchema, {
+		id,
+		name,
+		containerId: `container-${id}`,
+		status: ServerStatus.RUNNING
+	});
+}
+
+function deferred<T>() {
+	let resolve!: (value: T) => void;
+	let reject!: (error: unknown) => void;
+	const promise = new Promise<T>((res, rej) => {
+		resolve = res;
+		reject = rej;
+	});
+	return { promise, resolve, reject };
+}
+
+function mountModules(initialServer: ReturnType<typeof serverWith>) {
+	const target = document.createElement('div');
+	document.body.appendChild(target);
+	const instance = createClassComponent({
+		component: ServerModules as never,
+		target,
+		props: { server: initialServer, active: true }
+	}) as unknown as {
+		$set: (props: Record<string, unknown>) => void;
+		$destroy: () => void;
+	};
+	let destroyed = false;
+	return {
+		target,
+		setServer(next: ReturnType<typeof serverWith>) {
+			instance.$set({ server: next });
+		},
+		unmount() {
+			if (destroyed) return;
+			destroyed = true;
+			instance.$destroy();
+			target.remove();
+		}
+	};
+}
+
 test('a tagged module action failure adds no component toast', async () => {
 	stubModuleClient({
 		stopModule: async () => {
@@ -152,6 +198,46 @@ test('an unmarked module action failure produces exactly one component toast', a
 		clickByLabel(ui.target, 'Stop module');
 		await flush();
 		assert.deepEqual(errorToasts, ['Failed to stop module: plain failure']);
+	} finally {
+		ui.unmount();
+	}
+});
+
+test('a stale module failure for the previous server cannot set the new error state', async () => {
+	const pending = new Map<string, ReturnType<typeof deferred<{ modules: unknown[] }>>>();
+	stubModuleClient({
+		listModules: (request) => {
+			const next = deferred<{ modules: unknown[] }>();
+			pending.set(request?.serverId ?? '', next);
+			return next.promise;
+		}
+	});
+
+	const ui = mountModules(serverWith('server-a', 'Alpha'));
+	try {
+		await flush(10);
+		assert.equal(pending.has('server-a'), true, "A's listing is in flight");
+
+		ui.setServer(serverWith('server-b', 'Beta'));
+		await flush();
+		assert.equal(pending.has('server-b'), true, "B's listing starts after the switch");
+		pending.get('server-b')?.resolve({ modules: [] });
+		await flush();
+
+		pending.get('server-a')?.reject(new Error('server A module listing failed'));
+		await flush();
+
+		assert.deepEqual(errorToasts, [], 'the obsolete failure must not toast');
+		assert.doesNotMatch(
+			ui.target.textContent ?? '',
+			/Couldn't load modules/,
+			'the obsolete failure must not set the new server error state'
+		);
+		assert.match(
+			ui.target.textContent ?? '',
+			/No modules attached to this server/,
+			"B's empty result stays rendered"
+		);
 	} finally {
 		ui.unmount();
 	}

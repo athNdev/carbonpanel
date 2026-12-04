@@ -35,6 +35,7 @@ mock.module('svelte-sonner', () => ({
 }));
 
 const { mount, unmount } = await import('svelte');
+const { createClassComponent } = await import('svelte/legacy');
 const { create } = await import('@bufbuild/protobuf');
 
 const { rpcClient } = await import('$lib/api/rpc-client');
@@ -66,7 +67,7 @@ const backup = create(BackupRecordSchema, {
 });
 
 type BackupClient = {
-	listBackups: () => Promise<{ backups: unknown[] }>;
+	listBackups: (request?: { serverId: string }) => Promise<{ backups: unknown[] }>;
 	createBackup: () => Promise<{ message: string }>;
 	deleteBackup: () => Promise<unknown>;
 	restoreBackup: () => Promise<{ message: string }>;
@@ -93,14 +94,62 @@ const server = create(ServerSchema, {
 	status: ServerStatus.RUNNING
 });
 
-function mountUi() {
+function mountUi(extraProps: Record<string, unknown> = {}) {
 	const target = document.createElement('div');
 	document.body.appendChild(target);
-	const instance = mount(ServerBackups as never, { target, props: { server, active: true } });
+	const instance = mount(ServerBackups as never, {
+		target,
+		props: { server, active: true, ...extraProps }
+	});
 	return {
 		target,
 		unmount() {
 			unmount(instance);
+			target.remove();
+		}
+	};
+}
+
+function serverWith(id: string, name: string) {
+	return create(ServerSchema, {
+		id,
+		name,
+		containerId: `container-${id}`,
+		status: ServerStatus.RUNNING
+	});
+}
+
+function deferred<T>() {
+	let resolve!: (value: T) => void;
+	let reject!: (error: unknown) => void;
+	const promise = new Promise<T>((res, rej) => {
+		resolve = res;
+		reject = rej;
+	});
+	return { promise, resolve, reject };
+}
+
+function mountBackups(initialServer: ReturnType<typeof serverWith>) {
+	const target = document.createElement('div');
+	document.body.appendChild(target);
+	const instance = createClassComponent({
+		component: ServerBackups as never,
+		target,
+		props: { server: initialServer, active: true }
+	}) as unknown as {
+		$set: (props: Record<string, unknown>) => void;
+		$destroy: () => void;
+	};
+	let destroyed = false;
+	return {
+		target,
+		setServer(next: ReturnType<typeof serverWith>) {
+			instance.$set({ server: next });
+		},
+		unmount() {
+			if (destroyed) return;
+			destroyed = true;
+			instance.$destroy();
 			target.remove();
 		}
 	};
@@ -139,6 +188,62 @@ test('an unmarked backup-listing failure produces exactly one component toast', 
 	try {
 		await flush();
 		assert.deepEqual(errorToasts, ['Failed to load backups: plain failure']);
+	} finally {
+		ui.unmount();
+	}
+});
+
+test('the read-only empty state describes the seed instead of offering create actions', async () => {
+	stubBackupClient({ listBackups: async () => ({ backups: [] }) });
+	const ui = mountUi({ readOnly: true });
+	try {
+		await flush();
+		const text = ui.target.textContent ?? '';
+		assert.match(text, /No seeded backups exist for this demo server/);
+		assert.doesNotMatch(text, /Back up now or create a scheduled backup task/);
+		assert.equal(
+			Array.from(ui.target.querySelectorAll('button')).some((button) =>
+				(button.textContent ?? '').includes('Back up now')
+			),
+			false,
+			'the read-only demo must not expose a create action'
+		);
+	} finally {
+		ui.unmount();
+	}
+});
+
+test('a stale backup failure for the previous server cannot set the new error state', async () => {
+	const pending = new Map<string, ReturnType<typeof deferred<{ backups: unknown[] }>>>();
+	stubBackupClient({
+		listBackups: (request) => {
+			const next = deferred<{ backups: unknown[] }>();
+			pending.set(request?.serverId ?? '', next);
+			return next.promise;
+		}
+	});
+
+	const ui = mountBackups(serverWith('server-a', 'Alpha'));
+	try {
+		await flush(10);
+		assert.equal(pending.has('server-a'), true, "A's listing is in flight");
+
+		ui.setServer(serverWith('server-b', 'Beta'));
+		await flush();
+		assert.equal(pending.has('server-b'), true, "B's listing starts after the switch");
+		pending.get('server-b')?.resolve({ backups: [] });
+		await flush();
+
+		pending.get('server-a')?.reject(new Error('server A backup listing failed'));
+		await flush();
+
+		assert.deepEqual(errorToasts, [], 'the obsolete failure must not toast');
+		assert.doesNotMatch(
+			ui.target.textContent ?? '',
+			/Failed to load backups/,
+			'the obsolete failure must not set the new server error state'
+		);
+		assert.match(ui.target.textContent ?? '', /No backups yet/, "B's empty result stays rendered");
 	} finally {
 		ui.unmount();
 	}

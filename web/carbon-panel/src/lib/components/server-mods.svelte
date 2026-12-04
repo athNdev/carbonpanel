@@ -34,15 +34,17 @@ one at https://mozilla.org/MPL/2.0/.
 	interface Props {
 		server: Server;
 		active?: boolean;
+		/** Explicit override for embedding and tests; defaults to the transport kind. */
+		readOnly?: boolean;
 	}
 
-	let { server, active = false }: Props = $props();
+	let { server, active = false, readOnly: readOnlyOverride }: Props = $props();
 
 	let mods = $state<Mod[]>([]);
 	let loading = $state(true);
 	// The demo only implements ListMods (plus the seeded file download). Toggle,
 	// upload, browse-install and delete stay typed Unavailable.
-	const readOnly = (PANEL_TRANSPORT_KIND as string) === 'public-demo';
+	const readOnly = readOnlyOverride ?? (PANEL_TRANSPORT_KIND as string) === 'public-demo';
 	// E1: a failed load must never render as the "No mods installed" success
 	// state; the error carries its own retry affordance.
 	let loadError = $state('');
@@ -517,12 +519,19 @@ one at https://mozilla.org/MPL/2.0/.
 			</div>
 		{:else if mods.length === 0}
 			<div class="p-6">
-				<CarbonEmptyState
-					title="No mods installed"
-					description="Browse the repository or upload .jar files directly."
-					actionLabel="Browse & install"
-					onaction={() => (browserDialogOpen = true)}
-				/>
+				{#if readOnly}
+					<CarbonEmptyState
+						title="No mods installed"
+						description="This demo server has no seeded mods or plugins."
+					/>
+				{:else}
+					<CarbonEmptyState
+						title="No mods installed"
+						description="Browse the repository or upload .jar files directly."
+						actionLabel="Browse & install"
+						onaction={() => (browserDialogOpen = true)}
+					/>
+				{/if}
 			</div>
 		{:else if filteredMods.length === 0}
 			<div class="p-8 text-center text-xs text-muted-foreground">

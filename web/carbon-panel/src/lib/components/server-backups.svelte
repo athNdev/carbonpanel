@@ -29,15 +29,26 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	import { PANEL_TRANSPORT_KIND } from '$lib/api/panel-transport';
 	import ServerTabPanel from '$lib/components/server-ui/ServerTabPanel.svelte';
 
-	let { server, active = false }: { server: Server; active?: boolean } = $props();
+	interface Props {
+		server: Server;
+		active?: boolean;
+		/** Explicit override for embedding and tests; defaults to the transport kind. */
+		readOnly?: boolean;
+	}
+
+	let { server, active = false, readOnly: readOnlyOverride }: Props = $props();
 	// The public demo exposes a seeded read-back list only. Create, restore,
 	// delete and lock remain typed Unavailable, so the controls stay hidden.
-	const readOnly = (PANEL_TRANSPORT_KIND as string) === 'public-demo';
+	const readOnly = readOnlyOverride ?? (PANEL_TRANSPORT_KIND as string) === 'public-demo';
 
 	let backups = $state<BackupRecord[]>([]);
 	let loading = $state(false);
 	let loadError = $state<string | null>(null);
 	let acting = $state<string | null>(null);
+	// A response for the previous server must not replace the new server's list,
+	// set its error state or terminate its loading indicator.
+	let requestNumber = 0;
+	let previousServerId = server.id;
 
 	let pendingDelete = $state<BackupRecord | null>(null);
 	let deleteConfirmOpen = $state(false);
@@ -46,13 +57,18 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	let restoreConfirmOpen = $state(false);
 
 	async function loadBackups() {
+		const serverId = server.id;
+		const requestToken = ++requestNumber;
+		const isCurrent = () => requestToken === requestNumber && server.id === serverId;
 		loading = true;
 		loadError = null;
 		try {
-			const request = create(ListBackupsRequestSchema, { serverId: server.id, limit: 100 });
+			const request = create(ListBackupsRequestSchema, { serverId, limit: 100 });
 			const response = await rpcClient.backup.listBackups(request);
+			if (!isCurrent()) return;
 			backups = response.backups;
 		} catch (error) {
+			if (!isCurrent()) return;
 			loadError = error instanceof Error ? error.message : 'Failed to load backups';
 			if (!wasRpcErrorToasted(error)) {
 				toast.error(
@@ -60,7 +76,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 				);
 			}
 		} finally {
-			loading = false;
+			if (isCurrent()) loading = false;
 		}
 	}
 
@@ -174,6 +190,13 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	}
 
 	$effect(() => {
+		if (server.id !== previousServerId) {
+			previousServerId = server.id;
+			requestNumber += 1;
+			backups = [];
+			loadError = null;
+			loading = active;
+		}
 		if (active) {
 			loadBackups();
 		}
@@ -211,7 +234,11 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			</div>
 		{:else if backups.length === 0}
 			<p class="py-8 text-center font-mono text-xs text-muted-foreground">
-				No backups yet. Back up now or create a scheduled backup task.
+				{#if readOnly}
+					No seeded backups exist for this demo server.
+				{:else}
+					No backups yet. Back up now or create a scheduled backup task.
+				{/if}
 			</p>
 		{:else}
 			<table class="w-full text-xs" aria-label="Server backups">
