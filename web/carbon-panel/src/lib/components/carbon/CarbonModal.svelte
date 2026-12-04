@@ -130,6 +130,8 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		'input',
 		'select',
 		'textarea',
+		// native disclosure toggle: focusable even without a tabindex attribute
+		'summary',
 		'[tabindex]'
 	].join(', ');
 
@@ -143,10 +145,18 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 		const explicitTabIndex = el.getAttribute('tabindex');
 		if (explicitTabIndex !== null && Number(explicitTabIndex) < 0) return false;
-		if (el.tabIndex < 0) return false;
+		// <summary> is natively focusable without a tabindex attribute. Some DOM
+		// implementations report tabIndex -1 for it, so do not trust the property
+		// alone for the disclosure toggle.
+		const nativeSummary = el.tagName === 'SUMMARY' && explicitTabIndex === null;
+		if (!nativeSummary && el.tabIndex < 0) return false;
 		if (el instanceof HTMLInputElement && el.type === 'hidden') return false;
 		if ((el as HTMLButtonElement).disabled || el.closest('fieldset[disabled]')) return false;
 		if (el.closest('[aria-hidden="true"]')) return false;
+		// A closed <details> does not render its body: the summary stays
+		// focusable, every other descendant is skipped even when it keeps layout.
+		const closedDisclosure = el.closest('details:not([open])');
+		if (closedDisclosure && !el.closest('summary')) return false;
 
 		// Walk ancestors because hidden/display:none/visibility:hidden on a
 		// wrapper removes every descendant from the sequential tab order too.
@@ -320,10 +330,10 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 					<button
 						type="button"
 						onclick={handleClose}
-						class="focus-ring motion-press cursor-pointer rounded-none p-2 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+						class="focus-ring motion-press inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-none p-2 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
 						aria-label="Close modal"
 					>
-						<X class="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
+						<X class="h-4 w-4 shrink-0" strokeWidth={1.5} aria-hidden="true" />
 					</button>
 				</div>
 			{/if}
