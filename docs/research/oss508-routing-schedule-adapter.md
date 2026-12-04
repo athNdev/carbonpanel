@@ -90,9 +90,16 @@ apply must not silently fall back to a different default listener.
 The narrow direct-path repair in this slice claims the reviewed routing values
 and global hostname ownership in one conditional write before any route is
 removed. That closes R-1 and removes the "refused request already dropped the
-route" case. It deliberately does not rewrite recreation/rollback ordering;
-R-2/R-3 need the shared publisher's definite/uncertain outcome rules and are
-left to the integration step. R-4 and R-5 remain explicit blockers.
+route" case. It also narrows the recreation recovery write to the container
+identity and status columns and compensates a **definite** removal or
+recreation failure by restoring the pre-claim routing while the row still holds
+the values this request claimed. A later routing edit, or a released hostname
+another server has since claimed, wins: the restore is refused and reported.
+An uncertain container outcome (for example a replacement identity that may
+exist) keeps the claimed routing for authoritative reconciliation. This is
+still the direct path only: no staged routing item, batch publisher or
+apply/rollback journal is added here, so R-4/R-5 remain explicit blockers and
+the shared-publisher rules below are still unimplemented.
 
 ## Shared staged batch contract
 
@@ -166,8 +173,10 @@ matching the shared publisher. Staging, applying or rolling back routing never
 writes world data.
 
 The direct path now calls the same `ClaimServerRouting` seam before removing a
-route. The staged publisher must call it too, so there is one hostname-claim
-rule rather than two.
+route, and uses a bounded conditional restore on definite failure. The staged
+publisher must call it too, so there is one hostname-claim rule rather than two.
+The restore above describes the shared publisher's required behavior; the
+direct path implements only its own bounded compensation.
 
 ### Domain scopes
 
@@ -261,12 +270,15 @@ is not implemented in this slice.
 | Adapter tests | `internal/routingpatch/routingpatch_test.go` | Validation, clear/disable, map round-trip, base movement, plan table, domain constants |
 | Global hostname claim | `internal/db/routing.go` | Conditional write that compares the reviewed baseline and claims a hostname globally across listeners |
 | Claim tests | `internal/db/routing_test.go` | Cross-server and cross-listener conflict, stale baseline, idempotent no-op, clear and re-claim, missing server |
-| Direct-path wiring | `internal/rpc/services/proxy.go` | Claims reviewed routing before removing the old route; maps conflict/stale errors |
-| Direct-path tests | `internal/rpc/services/proxy_routing_claim_test.go` | Cross-listener refusal leaves the row intact; hostname-only move persists through the claim |
+| Direct-path wiring | `internal/rpc/services/proxy.go` | Claims reviewed routing before removing the old route; maps conflict/stale/missing errors; restores the claim on a definite failure; persists recreation recovery by column |
+| Direct-path compensation | `internal/db/routing.go` | Conditional pre-claim restore that refuses to overwrite a later edit or a reclaimed hostname |
+| Direct-path tests | `internal/rpc/services/proxy_routing_claim_test.go` | Pre-check and real claim-conflict refusals; error mapping; later claim survives narrow recreation/completion writes; failed recreation restores the prior routing |
 
 The claim is deliberately narrow: it writes only `proxy_hostname`,
 `proxy_listener_id` and `updated_at`; it does not save a whole server row, touch
-ServerConfig, recreate a container or mutate the proxy manager.
+ServerConfig, recreate a container or mutate the proxy manager. The routing
+recreation path likewise persists only `container_id` and `status` through
+`serverruntime.Recreate`, and its completion write updates only `status`.
 
 ## What is still unavailable
 
@@ -276,7 +288,7 @@ ServerConfig, recreate a container or mutate the proxy manager.
 | Stage RPC and proto | The batch proto and service registration are shared | Add `ServerRoutingPatch`/`StageServerRouting` with the reviewed id/revision fence and `proxy/update` |
 | Domain filtering of batch reads | `batchItems` currently projects config/content without caller-domain filtering | Filter routing items by `proxy/read` and keep aggregate counts scoped |
 | Active-instance lifecycle routing rule | The stage RPC/UI do not exist yet | Refuse immediate routing while active; route the editor to Schedule/Add |
-| Staged route apply/rollback | Needs the shared publisher's submit/compensation/uncertain-outcome path | Use `ClaimServerRouting` plus the `PlanFor` recreation decision and previous-payload restore |
+| Staged route apply/rollback | The direct path now has a bounded restore, but the shared publisher's staged submit/compensation/uncertain-outcome path does not exist | Use `ClaimServerRouting` plus the `PlanFor` recreation decision and previous-payload restore in that publisher |
 | Listener/`ProxyPort` consistency | Pre-existing direct-path gap | Update the port alongside the listener or prove a container recreate is unnecessary |
 | Browser and live acceptance | No shared stage UI; the 8107 instance must stay on its current cut | Exercise after the shared batch and UI land, at the exact candidate SHA |
 
@@ -295,6 +307,14 @@ go vet ./internal/routingpatch ./internal/db ./internal/rpc/services
 Result: `internal/routingpatch` and `internal/db` passed in full; the focused
 proxy/routing tests passed; the whole services package passed with only the
 named test skipped; `go vet` was clean.
+
+The claim/compensation follow-up reruns the same commands and adds focused
+coverage for a real claim conflict after the pre-check, claim error mapping,
+case-insensitive hostname ownership, a concurrent same-hostname claim, refusal
+of a blank/corrupt staged base, a later claim surviving the narrow recreation
+and completion writes, and prior-routing restoration after a definite Docker
+failure. Those are direct-path and helper tests only; they do not demonstrate a
+staged routing item or a batch publisher.
 
 `TestCreateServerAllowsModrinthProjectWithServerSupport` fails on this host
 because port `25585/tcp` is already in use. The same test fails when run alone,

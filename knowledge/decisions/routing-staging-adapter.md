@@ -41,11 +41,17 @@ path.
 - The direct `UpdateServerRouting` path calls the same claim before removing a
   route, closing the concurrent pre-check window and the reused-hostname case
   across listeners.
+- On a definite direct-path failure the handler restores the pre-claim routing
+  only while the row still equals the values it claimed. A later edit or a
+  hostname released and claimed by another server wins and is reported, never
+  overwritten. An uncertain container outcome keeps the claim for
+  reconciliation.
+- Routing recreation persists only the container identity and status columns,
+  and its completion write updates only status, so a concurrent routing claim
+  made during the replacement window is not clobbered by a whole-row save.
 - The shared publisher still owns row creation, batch projection, discard and
-  the definite/uncertain apply outcome. This subsystem does not add a second
-  batch model, a second window or generic payload replay.
-- A rollback restores the claimed values only while they still match the staged
-  values; a hostname released and claimed by another server is reported as a
-  conflict rather than stolen back.
+  the staged definite/uncertain apply outcome. This subsystem does not add a
+  second batch model, a second window or generic payload replay; no staging RPC
+  or routing kind exists yet.
 - Domain filtering of the batch projection is required before routing items can
   be exposed to config-only readers.
