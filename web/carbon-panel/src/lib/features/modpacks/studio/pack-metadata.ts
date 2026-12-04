@@ -14,6 +14,7 @@
  * overrides are not merged here — this module only moves the Studio project
  * metadata/content seam.
  */
+import { apiErrorMessage } from '$lib/api/response-error';
 
 /** Transport seam: the panel's real `apiFetch` satisfies this signature. */
 export type ApiFetch = (
@@ -56,15 +57,15 @@ export interface StudioPack {
 
 /**
  * GET a Studio project. A missing `mods` array is normalised to `[]` exactly as
- * the route did; a falsy response body is returned unchanged. Throws
- * `HTTP <status>` on a non-OK response.
+ * the route did; a falsy response body is returned unchanged. A non-OK response
+ * throws the server's message when it supplied one, else `HTTP <status>`.
  */
 export async function fetchStudioPack(
 	packId: string,
 	apiFetch: ApiFetch
 ): Promise<StudioPack | null> {
 	const res = await apiFetch(`/api/v1/packwiz/packs/${packId}`);
-	if (!res.ok) throw new Error(`HTTP ${res.status}`);
+	if (!res.ok) throw new Error(await apiErrorMessage(res, `HTTP ${res.status}`));
 	const data = (await res.json()) as StudioPack | null;
 	if (data) {
 		data.mods = data.mods || [];

@@ -51,6 +51,7 @@ one at https://mozilla.org/MPL/2.0/.
 	import { SearchModpacksRequestSchema } from '$lib/proto/carbonpanel/v1/modpack_pb';
 	import { NodeStatus } from '$lib/proto/carbonpanel/v1/node_pb';
 	import { rpcClient } from '$lib/api/rpc-client';
+	import { formatRpcError } from '$lib/api/rpc-error';
 	import { debounce } from 'lodash-es';
 	import { uploadFile, cancelUpload, type UploadProgress } from '$lib/utils/chunked-upload';
 	import { formatBytes } from '$lib/utils';
@@ -204,7 +205,7 @@ one at https://mozilla.org/MPL/2.0/.
 			toast.success(`Synced ${result.syncedCount} modpacks from ${indexerName}`);
 			await searchModpacks();
 		} catch (error) {
-			toast.error(error instanceof Error ? error.message : 'Failed to sync modpacks');
+			toast.error(formatRpcError(error, 'Failed to sync modpacks'));
 			console.error(error);
 		} finally {
 			syncing = false;
