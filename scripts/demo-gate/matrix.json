@@ -496,8 +496,8 @@
       "method": "ListAPITokens",
       "proto": "auth.proto",
       "stream": "unary",
-      "status": "unavailable",
-      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (credential, invite, token, OIDC and recovery flows are outside the synthetic session)"
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/boot.ts#AuthService.listAPITokens — bounded empty list; the synthetic session owns no API tokens and no token value is read, stored or minted"
     },
     {
       "key": "AuthService.ListInvites",
@@ -2742,8 +2742,8 @@
       "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (credential, invite, token, OIDC and recovery flows are outside the synthetic session)"
     },
     "AuthService.ListAPITokens": {
-      "status": "unavailable",
-      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (credential, invite, token, OIDC and recovery flows are outside the synthetic session)"
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/boot.ts#AuthService.listAPITokens — bounded empty list; the synthetic session owns no API tokens and no token value is read, stored or minted"
     },
     "AuthService.ListInvites": {
       "status": "unavailable",

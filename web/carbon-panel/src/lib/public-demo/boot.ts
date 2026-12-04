@@ -26,6 +26,9 @@ function fleetNow() {
 	return findDemoFleet(runtime);
 }
 
+// ListAPITokens is read by /profile on mount. The synthetic session owns no
+// API tokens, so answer with a bounded empty list instead of leaving the
+// generated method Unimplemented. No token value is read, stored or minted.
 runtime.registerService(AuthService, {
 	getAuthStatus: () => ({
 		localAuthEnabled: true,
@@ -38,7 +41,8 @@ runtime.registerService(AuthService, {
 		user: runtime.currentModel.session.user,
 		permissions: runtime.currentModel.session.permissions,
 		canLinkOidc: false
-	})
+	}),
+	listAPITokens: () => ({ apiTokens: [] })
 });
 
 runtime.registerService(NodeService, {
