@@ -46,7 +46,7 @@ per-section in-flight flag, so a runtime-only draft gets no whole-form save and 
 footer action cannot race a bar-owned stage. Availability is a Svelte store, so a
 late adapter install re-enables the action without a remount. The schedule closure
 builds a reviewed field-presence intent with an explicit empty loader-pin clear;
-an empty name is refused before staging.
+an empty name or non-int32 memory draft is refused before staging.
 
 # Consequences
 

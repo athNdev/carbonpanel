@@ -30,6 +30,11 @@ presence distinguishes an absent field from an explicit value; zero or a
 negative value is refused. Memory is an engine field, so it uses the one
 next-restart runtime item and requests a container replacement.
 
+While active, the Overview editor uses one `validateServerMemoryMb` parser for
+the raw Memory (MB) control and the typed patch: it admits only a positive whole
+int32 in `[1, 2147483647]`, so empty, fractional, negative, exponent, non-numeric
+and overflow drafts keep their raw text and show the reason without truncation.
+
 Staging an increase reuses the normal `UpdateServer` owning-node capacity
 validation against allocated memory plus the delta. An insufficient or
 unreadable node refuses before the batch row is written, and the UI shows the

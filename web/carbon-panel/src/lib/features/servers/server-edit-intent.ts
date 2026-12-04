@@ -380,19 +380,61 @@ export function buildServerScheduleIntent(
 }
 
 /**
- * A typed schedule cannot publish an empty display name or a non-positive
- * memory allocation; refuse them in the editor before the typed service does.
- * An absent name or memory field is fine.
+ * The typed Server patch stores memory in MiB as a proto int32. These bounds
+ * are the complete admissible range, not a recommendation.
+ */
+export const SERVER_MEMORY_MIN_MB = 1;
+export const SERVER_MEMORY_MAX_MB = 2147483647;
+export const SERVER_MEMORY_INPUT_ERROR =
+	'Enter a whole-number Memory (MB) value from 1 to 2147483647 before scheduling.';
+
+export interface ServerMemoryValidation {
+	/** The parsed allocation, or null when the raw draft is inadmissible. */
+	readonly value: number | null;
+	/** Operator-facing reason; empty only when the value is usable. */
+	readonly error: string;
+}
+
+/**
+ * The single parser for the raw Memory (MB) control and the typed patch.
+ *
+ * The wire field is an int32, so an empty, fractional, negative, exponent,
+ * non-numeric or out-of-range draft must never be coerced or truncated into a
+ * different allocation. Accept only a positive base-10 whole number from 1 to
+ * 2147483647; a number is accepted when it is already a safe integer in range.
+ * Callers keep the operator's raw text and show `error` instead of rewriting it.
+ */
+export function validateServerMemoryMb(raw: unknown): ServerMemoryValidation {
+	let value: number;
+	if (typeof raw === 'number') {
+		value = raw;
+	} else if (typeof raw === 'string' && /^\d+$/.test(raw.trim())) {
+		value = Number(raw.trim());
+	} else {
+		return { value: null, error: SERVER_MEMORY_INPUT_ERROR };
+	}
+	if (
+		!Number.isSafeInteger(value) ||
+		value < SERVER_MEMORY_MIN_MB ||
+		value > SERVER_MEMORY_MAX_MB
+	) {
+		return { value: null, error: SERVER_MEMORY_INPUT_ERROR };
+	}
+	return { value, error: '' };
+}
+
+/**
+ * A typed schedule cannot publish an empty display name or a memory draft that
+ * is not a positive whole int32; refuse them in the editor before the typed
+ * service does. An absent name or memory field is fine.
  */
 export function serverScheduleIntentError(intent: ServerScheduleIntent): string {
 	const name = intent.changes.find((change) => change.field === 'name');
 	if (name && name.value.trim() === '') return 'Enter a server name before scheduling.';
 	const memory = intent.changes.find((change) => change.field === 'memory');
 	if (memory) {
-		const value = Number(memory.value);
-		if (!Number.isFinite(value) || value <= 0) {
-			return 'Enter a positive Memory (MB) value before scheduling.';
-		}
+		const error = validateServerMemoryMb(memory.value).error;
+		if (error) return error;
 	}
 	return '';
 }

@@ -464,6 +464,55 @@ test('the Overview floating bar schedules 2045 MB from a running 2048 MB server 
 	}
 });
 
+test('an invalid memory draft keeps its raw text and disables scheduling with the reason', async () => {
+	installBase();
+	const stages = installStageFixture();
+	const ui = mountBoth();
+	try {
+		await flush();
+
+		for (const value of ['', '0', '-1', '1.5', '2147483648']) {
+			type(control(ui.settingsTarget, 'memory'), value);
+			await flush();
+
+			assert.equal(
+				control(ui.settingsTarget, 'memory').value,
+				value,
+				`${value === '' ? '<empty>' : value} is not rewritten or clamped`
+			);
+			const schedule = button(ui.settingsTarget, 'Schedule changes');
+			assert.ok(schedule, 'the schedule action stays visible');
+			assert.equal(schedule.disabled, true, `${value === '' ? '<empty>' : value} cannot be staged`);
+			assert.match(
+				ui.settingsTarget.textContent ?? '',
+				/whole-number Memory \(MB\) value from 1 to 2147483647 before scheduling/,
+				'the draft shows the shared validation reason'
+			);
+			assert.equal(
+				button(ui.barTarget, 'Schedule changes'),
+				undefined,
+				'the floating bar withholds the action under the same gate'
+			);
+		}
+		assert.equal(stages.length, 0, 'no invalid draft reaches the stage adapter');
+
+		type(control(ui.settingsTarget, 'memory'), '2045');
+		await flush();
+		assert.equal(
+			button(ui.settingsTarget, 'Schedule changes')?.disabled,
+			false,
+			'correcting the draft re-enables scheduling'
+		);
+		assert.doesNotMatch(
+			ui.settingsTarget.textContent ?? '',
+			/whole-number Memory \(MB\) value/,
+			'the validation reason clears with the draft'
+		);
+	} finally {
+		ui.destroy();
+	}
+});
+
 test('a rejected stage keeps the runtime draft and reports inline', async () => {
 	const updates = installBase();
 	setServerFieldSchedulingAdapter({

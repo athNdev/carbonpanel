@@ -65,7 +65,8 @@ one at https://mozilla.org/MPL/2.0/.
 		fieldLabels,
 		modLoaderTakesVersion,
 		planServerEdit,
-		serverScheduleIntentError
+		serverScheduleIntentError,
+		validateServerMemoryMb
 	} from '$lib/features/servers/server-edit-intent';
 	import {
 		ServerFieldSchedulingUnavailableError,
@@ -190,10 +191,8 @@ one at https://mozilla.org/MPL/2.0/.
 			return 'Enter a server name before scheduling.';
 		}
 		if (editPlan.schedulable.includes('memory')) {
-			const value = Number(formData.memory);
-			if (!Number.isFinite(value) || value <= 0) {
-				return 'Enter a positive Memory (MB) value before scheduling.';
-			}
+			const memoryError = validateServerMemoryMb(memoryText).error;
+			if (memoryError) return memoryError;
 		}
 		return '';
 	});
@@ -447,15 +446,26 @@ one at https://mozilla.org/MPL/2.0/.
 		const input = e.currentTarget as HTMLInputElement;
 		const value = Number(input.value);
 
-		// Prevent negative values
-		if (value < 0) {
-			memoryText = '512';
-			input.value = '512';
-			formData.memory = 512;
+		// The confirmed-stopped path keeps its historical fallback. The active
+		// schedule path validates the raw draft below, so it must never see a
+		// rewritten or truncated value.
+		if (editPlan.cachedStopped) {
+			if (value < 0) {
+				memoryText = '512';
+				input.value = '512';
+				formData.memory = 512;
+				return;
+			}
+			memoryText = input.value;
+			formData.memory = Number.isFinite(value) ? value : 0;
 			return;
 		}
+
+		// Keep the operator's raw text in the control. Only an admissible value
+		// reaches the typed field; an invalid draft stays dirty as 0 so the shared
+		// validator can explain it instead of silently clamping or truncating.
 		memoryText = input.value;
-		formData.memory = Number.isFinite(value) ? value : 0;
+		formData.memory = validateServerMemoryMb(input.value).value ?? 0;
 	}
 
 	function handleMaxPlayersInput(e: Event) {

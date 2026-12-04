@@ -154,6 +154,36 @@ test('maps changed fields onto the typed runtime patch with explicit presence', 
 	assert.deepEqual(result, { batchId: 'batch-1', revision: 3 });
 });
 
+test('memory outside the positive whole int32 range is refused before the RPC', async () => {
+	for (const value of ['', '0', '-1', '+1', '1.5', '1e3', '2147483648', '9007199254740993']) {
+		const calls = installServerStub();
+		await assert.rejects(
+			() =>
+				serverFieldScheduling().stage(
+					intent([{ field: 'memory', value, original: '2048' }], false, true),
+					nextRestart('', 0)
+				),
+			(error: Error) =>
+				/whole-number Memory \(MB\) value from 1 to 2147483647/i.test(error.message) &&
+				/draft was kept/i.test(error.message)
+		);
+		assert.equal(
+			calls.request.serverId,
+			undefined,
+			`${value === '' ? '<empty>' : value} never reaches the RPC`
+		);
+	}
+});
+
+test('the maximum positive int32 memory value still travels exactly', async () => {
+	const calls = installServerStub();
+	await serverFieldScheduling().stage(
+		intent([{ field: 'memory', value: '2147483647', original: '2048' }], false, true),
+		nextRestart('', 0)
+	);
+	assert.equal(calls.request.patch.memory, 2147483647);
+});
+
 test('a deliberate loader pin clear is sent as a present empty value', async () => {
 	const calls = installServerStub();
 	await serverFieldScheduling().stage(

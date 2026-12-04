@@ -30,6 +30,7 @@ import {
 	ServerRuntimePatchSchema,
 	StageServerRuntimeUpdateRequestSchema
 } from '$lib/proto/carbonpanel/v1/server_pb';
+import { validateServerMemoryMb } from './server-edit-intent';
 import type { ServerScheduleIntent, ScheduledServerFieldChange } from './server-edit-intent';
 import type { ScheduleWindowDraft } from './schedule-window';
 
@@ -180,9 +181,14 @@ function applyChange(patch: ServerRuntimePatch, change: ScheduledServerFieldChan
 		case 'dockerImage':
 			patch.dockerImage = change.value;
 			break;
-		case 'memory':
-			patch.memory = Number(change.value);
+		case 'memory': {
+			// Share the editor's parser here as well: a malformed or out-of-range
+			// draft must never be coerced or wrapped into a different allocation.
+			const memory = validateServerMemoryMb(change.value);
+			if (memory.value === null) throw new ServerFieldStageError(retained(memory.error));
+			patch.memory = memory.value;
 			break;
+		}
 	}
 }
 

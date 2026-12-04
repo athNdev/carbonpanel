@@ -16,6 +16,7 @@ import {
 	modLoaderTakesVersion,
 	planServerEdit,
 	serverScheduleIntentError,
+	validateServerMemoryMb,
 	type ServerEditField
 } from './server-edit-intent';
 
@@ -283,7 +284,43 @@ test('a whitespace-only name is refused before scheduling', () => {
 	assert.equal(serverScheduleIntentError(intent), 'Enter a server name before scheduling.');
 });
 
-test('memory schedules the exact MB value and refuses a non-positive draft', () => {
+test('memory validation accepts only positive whole int32 megabytes', () => {
+	for (const raw of [1, 2048, 2147483647, '1', ' 2045 ', '2147483647']) {
+		assert.deepEqual(
+			validateServerMemoryMb(raw),
+			{ value: typeof raw === 'number' ? raw : Number(raw.trim()), error: '' },
+			`${String(raw)} is admissible`
+		);
+	}
+
+	for (const raw of [
+		'',
+		'   ',
+		'0',
+		'-1',
+		'+1',
+		'1.5',
+		'1e3',
+		'2147483648',
+		'9007199254740993',
+		'abc',
+		null,
+		undefined,
+		NaN,
+		1.5,
+		-1,
+		2147483648
+	]) {
+		const result = validateServerMemoryMb(raw);
+		assert.equal(result.value, null, `${String(raw)} is refused`);
+		assert.equal(
+			result.error,
+			'Enter a whole-number Memory (MB) value from 1 to 2147483647 before scheduling.'
+		);
+	}
+});
+
+test('memory schedules the exact MB value and refuses any non-int32 draft', () => {
 	const baseline = baseForm();
 	const form = snapshotServerForm(baseline);
 	form.memory = 2045;
@@ -296,13 +333,16 @@ test('memory schedules the exact MB value and refuses a non-positive draft', () 
 	]);
 	assert.equal(serverScheduleIntentError(intent), '');
 
-	form.memory = 0;
-	const invalidPlan = planServerEdit(form, baseline, active);
-	const invalid = buildServerScheduleIntent(form, baseline, invalidPlan);
-	assert.equal(
-		serverScheduleIntentError(invalid),
-		'Enter a positive Memory (MB) value before scheduling.'
-	);
+	for (const invalidValue of [0, -1, 1.5, 2147483648, Number.NaN]) {
+		form.memory = invalidValue;
+		const invalidPlan = planServerEdit(form, baseline, active);
+		const invalid = buildServerScheduleIntent(form, baseline, invalidPlan);
+		assert.equal(
+			serverScheduleIntentError(invalid),
+			'Enter a whole-number Memory (MB) value from 1 to 2147483647 before scheduling.',
+			`${String(invalidValue)} is refused`
+		);
+	}
 });
 
 test('an immediate save re-baselines only the sent fields', () => {
