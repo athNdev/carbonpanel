@@ -4,7 +4,7 @@
 // explicitly instead of leaving the generated service Unimplemented (which the
 // RPC interceptor would turn into a misleading "not supported" toast).
 import { create } from '@bufbuild/protobuf';
-import type { ServiceImpl } from '@connectrpc/connect';
+import { Code, ConnectError, type ServiceImpl } from '@connectrpc/connect';
 import {
 	GetProxyListenersResponseSchema,
 	GetProxyRoutesResponseSchema,
@@ -20,6 +20,18 @@ import {
 	type GetServerRoutingRequest,
 	type GetServerRoutingResponse
 } from '../../proto/carbonpanel/v1/proxy_pb';
+import { DEMO_SERVER_MODDED_ID, DEMO_SERVER_PAPER_ID, DEMO_SERVER_VANILLA_ID } from '../ids';
+
+const SEEDED_SERVER_IDS = new Set([
+	DEMO_SERVER_VANILLA_ID,
+	DEMO_SERVER_PAPER_ID,
+	DEMO_SERVER_MODDED_ID
+]);
+
+export interface DemoProxyServiceOptions {
+	/** Resolve whether a server exists in this visitor's fleet. */
+	serverExists?(serverId: string): boolean;
+}
 
 export interface DemoProxyServiceHandlers {
 	getProxyRoutes(request: GetProxyRoutesRequest): GetProxyRoutesResponse;
@@ -33,8 +45,11 @@ export interface DemoProxyServiceHandlers {
  * from this object, so the router answers them with a typed Unimplemented
  * rather than pretending to rotate or sync a secret the demo does not have.
  */
-export function createDemoProxyService(): DemoProxyServiceHandlers &
-	Partial<ServiceImpl<typeof ProxyService>> {
+export function createDemoProxyService(
+	options: DemoProxyServiceOptions = {}
+): DemoProxyServiceHandlers & Partial<ServiceImpl<typeof ProxyService>> {
+	const serverExists = (serverId: string) =>
+		options.serverExists ? options.serverExists(serverId) : SEEDED_SERVER_IDS.has(serverId);
 	return {
 		getProxyStatus(_request: GetProxyStatusRequest) {
 			return create(GetProxyStatusResponseSchema, {
@@ -53,7 +68,12 @@ export function createDemoProxyService(): DemoProxyServiceHandlers &
 		getProxyListeners(_request: GetProxyListenersRequest) {
 			return create(GetProxyListenersResponseSchema, { listeners: [] });
 		},
-		getServerRouting(_request: GetServerRoutingRequest) {
+		getServerRouting(request: GetServerRoutingRequest) {
+			// A routing read for an unknown/deleted server is a missing resource,
+			// not a successful "proxy disabled" answer.
+			if (!serverExists(request.serverId)) {
+				throw new ConnectError('Demo server not found.', Code.NotFound);
+			}
 			return create(GetServerRoutingResponseSchema, {
 				proxyEnabled: false,
 				proxyHostname: '',

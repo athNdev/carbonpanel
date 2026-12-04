@@ -42,6 +42,14 @@ test('proxy reads report not enabled without listeners, routes or secrets', () =
 	assert.equal(routing.listenPort, 0);
 	assert.equal(routing.proxyListenerId, '');
 	assert.equal(routing.currentRoute, undefined);
+
+	assert.throws(
+		() =>
+			proxy.getServerRouting(
+				create(GetServerRoutingRequestSchema, { serverId: 'demo-server-missing' })
+			),
+		(error: unknown) => error instanceof ConnectError && error.code === Code.NotFound
+	);
 });
 
 test('registered proxy reads answer generated clients instead of Unimplemented', async () => {
@@ -65,6 +73,10 @@ test('registered proxy reads answer generated clients instead of Unimplemented',
 	const routing = await proxy.getServerRouting({ serverId: 'demo-server-paper' });
 	assert.equal(routing.proxyEnabled, false);
 	assert.equal(routing.proxyHostname, '');
+	await assert.rejects(
+		() => proxy.getServerRouting({ serverId: 'demo-server-missing' }),
+		(error: unknown) => error instanceof ConnectError && error.code === Code.NotFound
+	);
 });
 
 test('proxy mutation and secret methods remain typed Unimplemented', async () => {

@@ -4,8 +4,11 @@
 // and trigger tasks without touching a real server.
 
 import { ConfigService } from '$lib/proto/carbonpanel/v1/config_pb';
+import { RoleService } from '$lib/proto/carbonpanel/v1/role_pb';
 import { ServerService } from '$lib/proto/carbonpanel/v1/server_pb';
+import { SupportService } from '$lib/proto/carbonpanel/v1/support_pb';
 import { TaskService } from '$lib/proto/carbonpanel/v1/task_pb';
+import { UserService } from '$lib/proto/carbonpanel/v1/user_pb';
 import type { PublicDemoRuntime } from '../runtime';
 import { getDemoFleet } from '../fleet/register';
 import { findDemoFleet } from '../fleet/registry';
@@ -18,6 +21,7 @@ import {
 	type DemoSettingsSession
 } from './index';
 import type { DemoRuntimePatchApplier } from './state';
+import { createDemoSupportHandlers } from './support';
 
 const sessions = new WeakMap<PublicDemoRuntime, DemoSettingsSession>();
 const registered = new WeakSet<PublicDemoRuntime>();
@@ -64,6 +68,12 @@ export function registerPublicDemoSettings(runtime: PublicDemoRuntime): void {
 	const session = getDemoSettingsSession(runtime);
 	runtime.registerService(ConfigService, session.config);
 	runtime.registerService(TaskService, session.tasks);
+	// Identity and application logs are read-only projections. Mutation methods
+	// stay absent so the router answers them with a typed Unimplemented instead
+	// of a fake success against a real user store, invite, token or log file.
+	runtime.registerService(UserService, session.identity);
+	runtime.registerService(RoleService, session.identity);
+	runtime.registerService(SupportService, createDemoSupportHandlers(runtime));
 	// StageServerRuntimeUpdate lives on ServerService but shares the settings
 	// batch state, so the demo registers the one handler on the existing service
 	// and keeps the fleet's lifecycle handlers intact.
