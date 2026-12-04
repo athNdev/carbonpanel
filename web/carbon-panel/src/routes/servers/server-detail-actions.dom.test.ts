@@ -214,12 +214,7 @@ async function startAction(name: string): Promise<HTMLElement> {
 }
 
 for (const [menuLabel, expectedCopy, expectedStatusTitle, expectedAction] of [
-	[
-		'Freeze Server',
-		/Freezing server…/,
-		'Freezing server in progress',
-		'pause'
-	],
+	['Freeze Server', /Freezing server…/, 'Freezing server in progress', 'pause'],
 	['Deep Sleep', /Deep sleep…/, 'Deep sleep in progress', 'deepsleep']
 ] as const) {
 	test(`${menuLabel} exposes an in-flight status and moves focus to it`, async () => {
