@@ -618,17 +618,21 @@ var RuntimePatchFields = []string{
 // Name-only patches update the display name and never request a recreate;
 // engine patches (version, loader, loader pin, image) do.
 type StagedRuntimeChange struct {
-	ID              string       `json:"id" gorm:"primaryKey"`
-	ServerID        string       `json:"server_id" gorm:"not null;index;column:server_id"`
-	BatchID         string       `json:"batch_id" gorm:"not null;index;column:batch_id"`
-	Payload         string       `json:"payload" gorm:"type:text;column:payload"`
-	BasePayload     string       `json:"base_payload,omitempty" gorm:"type:text;column:base_payload"`
-	PreviousPayload string       `json:"previous_payload,omitempty" gorm:"type:text;column:previous_payload"`
-	Status          StagedStatus `json:"status" gorm:"not null;default:staged;index"`
-	CreatedAt       time.Time    `json:"created_at" gorm:"autoCreateTime;index"`
-	AppliedAt       *time.Time   `json:"applied_at,omitempty" gorm:"column:applied_at"`
-	RolledBackAt    *time.Time   `json:"rolled_back_at,omitempty" gorm:"column:rolled_back_at"`
-	Server          *Server      `json:"-" gorm:"foreignKey:ServerID;constraint:OnDelete:CASCADE"`
+	ID              string `json:"id" gorm:"primaryKey"`
+	ServerID        string `json:"server_id" gorm:"not null;index;column:server_id"`
+	BatchID         string `json:"batch_id" gorm:"not null;index;column:batch_id"`
+	Payload         string `json:"payload" gorm:"type:text;column:payload"`
+	BasePayload     string `json:"base_payload,omitempty" gorm:"type:text;column:base_payload"`
+	PreviousPayload string `json:"previous_payload,omitempty" gorm:"type:text;column:previous_payload"`
+	// ConfigMirrorPayload records the pre-publication ServerConfig memory
+	// mirrors for a patch that touched memory. It is empty on legacy rows and
+	// on patches that did not touch memory.
+	ConfigMirrorPayload string       `json:"config_mirror_payload,omitempty" gorm:"type:text;column:config_mirror_payload"`
+	Status              StagedStatus `json:"status" gorm:"not null;default:staged;index"`
+	CreatedAt           time.Time    `json:"created_at" gorm:"autoCreateTime;index"`
+	AppliedAt           *time.Time   `json:"applied_at,omitempty" gorm:"column:applied_at"`
+	RolledBackAt        *time.Time   `json:"rolled_back_at,omitempty" gorm:"column:rolled_back_at"`
+	Server              *Server      `json:"-" gorm:"foreignKey:ServerID;constraint:OnDelete:CASCADE"`
 }
 
 // ServerUpdateBatch is the one open set of staged updates for a server.

@@ -867,6 +867,14 @@ func (s *Store) ApplyStagedRuntimeChange(ctx context.Context, id string) (*Stage
 		if err := tx.Save(&server).Error; err != nil {
 			return fmt.Errorf("failed to save runtime server fields: %w", err)
 		}
+		configMirrorPayload := ""
+		if _, ok := diff[RuntimeFieldMemory]; ok {
+			captured, err := captureRuntimeConfigMirror(tx, server.ID)
+			if err != nil {
+				return err
+			}
+			configMirrorPayload = captured
+		}
 		if err := mirrorRuntimeConfigFields(tx, &server, diff); err != nil {
 			return err
 		}
@@ -876,6 +884,7 @@ func (s *Store) ApplyStagedRuntimeChange(ctx context.Context, id string) (*Stage
 		}
 		now := time.Now()
 		staged.PreviousPayload = string(prevBytes)
+		staged.ConfigMirrorPayload = configMirrorPayload
 		staged.Status = StagedStatusApplied
 		staged.AppliedAt = &now
 		if err := tx.Save(&staged).Error; err != nil {
@@ -889,6 +898,41 @@ func (s *Store) ApplyStagedRuntimeChange(ctx context.Context, id string) (*Stage
 		return nil, nil, err
 	}
 	return applied, result, nil
+}
+
+// runtimeConfigMirrorSnapshot records the ServerConfig memory mirrors exactly
+// as they were before a runtime patch was published. Pointer fields preserve
+// NULL so compensation can restore a formerly nil value instead of inventing
+// one. Present distinguishes an existing row from a server with no config row.
+type runtimeConfigMirrorSnapshot struct {
+	Present    bool    `json:"present"`
+	Memory     *string `json:"memory"`
+	MaxMemory  *string `json:"max_memory"`
+	InitMemory *string `json:"init_memory"`
+}
+
+func captureRuntimeConfigMirror(tx *gorm.DB, serverID string) (string, error) {
+	snapshot := runtimeConfigMirrorSnapshot{}
+	var cfg ServerConfig
+	err := tx.Where("server_id = ?", serverID).First(&cfg).Error
+	switch {
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		// No row existed at apply time. Compensation must not create one.
+	case err != nil:
+		return "", fmt.Errorf("failed to read server config mirror: %w", err)
+	default:
+		snapshot = runtimeConfigMirrorSnapshot{
+			Present:    true,
+			Memory:     cfg.Memory,
+			MaxMemory:  cfg.MaxMemory,
+			InitMemory: cfg.InitMemory,
+		}
+	}
+	payload, err := json.Marshal(snapshot)
+	if err != nil {
+		return "", fmt.Errorf("failed to serialize server config mirror: %w", err)
+	}
+	return string(payload), nil
 }
 
 // mirrorRuntimeConfigFields keeps ServerConfig's synchronized runtime mirrors
@@ -921,9 +965,87 @@ func mirrorRuntimeConfigFields(tx *gorm.DB, server *Server, diff map[string]any)
 	return tx.Model(&ServerConfig{}).Where("server_id = ?", server.ID).Updates(updates).Error
 }
 
+func nullableStringEqual(left, right *string) bool {
+	if left == nil || right == nil {
+		return left == nil && right == nil
+	}
+	return *left == *right
+}
+
+// restoreRuntimeConfigMemoryMirror puts the captured pre-publication memory
+// mirrors back after compensation. Each column still at its applied value is
+// restored; one already at the captured value is skipped, and any other live
+// value refuses instead of overwriting a newer change. Only the three memory
+// columns are updated, and a server that had no config row stays without one.
+func restoreRuntimeConfigMemoryMirror(tx *gorm.DB, serverID string, diff map[string]any, payload string) error {
+	if _, ok := diff[RuntimeFieldMemory]; !ok || strings.TrimSpace(payload) == "" {
+		return nil
+	}
+	var snapshot runtimeConfigMirrorSnapshot
+	if err := json.Unmarshal([]byte(payload), &snapshot); err != nil {
+		return fmt.Errorf("staged runtime config mirror is corrupt: %w", err)
+	}
+	if !snapshot.Present {
+		return nil
+	}
+	requested, ok := runtimePatchInteger(diff[RuntimeFieldMemory])
+	if !ok {
+		return fmt.Errorf("%w: memory must be a positive integer number of megabytes", ErrInvalidRuntimePatch)
+	}
+	alloc := utils.CalculateMemoryAllocation(requested)
+	appliedMemory := (*string)(nil)
+	if snapshot.Memory != nil {
+		appliedMemory = &alloc.MaxMemoryStr
+	}
+	var cfg ServerConfig
+	err := tx.Where("server_id = ?", serverID).First(&cfg).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("failed to read server config mirror: %w", err)
+	}
+	updates := map[string]any{}
+	restore := func(column string, current, previous, applied *string) error {
+		if nullableStringEqual(previous, applied) {
+			// Publication left this column unchanged, so there is nothing to
+			// compensate and a later unrelated value must survive.
+			return nil
+		}
+		switch {
+		case nullableStringEqual(current, applied):
+			if previous == nil {
+				updates[column] = nil
+			} else {
+				updates[column] = *previous
+			}
+		case nullableStringEqual(current, previous):
+			return nil
+		default:
+			return fmt.Errorf("%w: %s", ErrStagedRuntimeMoved, column)
+		}
+		return nil
+	}
+	if err := restore("memory", cfg.Memory, snapshot.Memory, appliedMemory); err != nil {
+		return err
+	}
+	if err := restore("max_memory", cfg.MaxMemory, snapshot.MaxMemory, &alloc.MaxMemoryStr); err != nil {
+		return err
+	}
+	if err := restore("init_memory", cfg.InitMemory, snapshot.InitMemory, &alloc.InitMemoryStr); err != nil {
+		return err
+	}
+	if len(updates) == 0 {
+		return nil
+	}
+	return tx.Model(&ServerConfig{}).Where("server_id = ?", serverID).Updates(updates).Error
+}
+
 // RevertStagedRuntimeApplyToStaged restores a previously applied runtime row
 // and returns it to staged. A field still at the staged value is restored, one
 // already at its recorded base is skipped, and any other live value refuses.
+// Memory compensation also restores the exact pre-publication ServerConfig
+// mirrors instead of recalculating them from the restored Server value.
 func (s *Store) RevertStagedRuntimeApplyToStaged(ctx context.Context, id string) (*StagedRuntimeChange, error) {
 	var reverted *StagedRuntimeChange
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -938,6 +1060,15 @@ func (s *Store) RevertStagedRuntimeApplyToStaged(ctx context.Context, id string)
 		case StagedStatusApplied:
 		default:
 			return fmt.Errorf("staged runtime %s is %s", id, staged.Status)
+		}
+		claim := tx.Model(&StagedRuntimeChange{}).
+			Where("id = ? AND status = ?", id, StagedStatusApplied).
+			UpdateColumn("status", "rolling_back")
+		if claim.Error != nil {
+			return claim.Error
+		}
+		if claim.RowsAffected != 1 {
+			return fmt.Errorf("only applied runtime changes can be reverted")
 		}
 		var diff, previous map[string]any
 		if err := json.Unmarshal([]byte(staged.Payload), &diff); err != nil {
@@ -963,6 +1094,16 @@ func (s *Store) RevertStagedRuntimeApplyToStaged(ctx context.Context, id string)
 			}
 			return fmt.Errorf("%w: %s", ErrStagedRuntimeMoved, key)
 		}
+		mirrorRestore := restore
+		hasConfigMirror := strings.TrimSpace(staged.ConfigMirrorPayload) != ""
+		if hasConfigMirror {
+			mirrorRestore = make(map[string]any, len(restore))
+			for key, value := range restore {
+				if key != RuntimeFieldMemory {
+					mirrorRestore[key] = value
+				}
+			}
+		}
 		if len(restore) > 0 {
 			if err := ApplyRuntimePatchToServer(&server, restore); err != nil {
 				return err
@@ -970,12 +1111,18 @@ func (s *Store) RevertStagedRuntimeApplyToStaged(ctx context.Context, id string)
 			if err := tx.Save(&server).Error; err != nil {
 				return fmt.Errorf("failed to restore runtime server fields: %w", err)
 			}
-			if err := mirrorRuntimeConfigFields(tx, &server, restore); err != nil {
+			if err := mirrorRuntimeConfigFields(tx, &server, mirrorRestore); err != nil {
+				return err
+			}
+		}
+		if hasConfigMirror {
+			if err := restoreRuntimeConfigMemoryMirror(tx, server.ID, diff, staged.ConfigMirrorPayload); err != nil {
 				return err
 			}
 		}
 		staged.Status = StagedStatusStaged
 		staged.AppliedAt = nil
+		staged.ConfigMirrorPayload = ""
 		if err := tx.Save(&staged).Error; err != nil {
 			return fmt.Errorf("failed to restage runtime change: %w", err)
 		}

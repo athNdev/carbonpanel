@@ -34,10 +34,10 @@ sources:
   batches are refused, never retargeted; a staged or applied engine row refuses
   an AT_TIME/IDLE retarget or cron join with the same reviewed batch id and
   revision fence config uses.
-- `base_payload` captures touched live values and `previous_payload` captures
-  pre-apply values. Publication compares the base before any live write and
-  rollback restores only fields still at the staged value. Apply writes only the
-  staged diff, so only a staged `mod_loader` change recomputes `TPSCommand`.
+- `base_payload` captures touched live values and `previous_payload` pre-apply
+  values; a memory patch stores exact nullable `ServerConfig` mirrors (or an
+  absent row) in `config_mirror_payload` for compensation. Publication compares
+  the base; rollback restores still-staged fields and apply writes only the diff (a `mod_loader` change recomputes `TPSCommand`).
 - Runtime rows share discard, empty-batch close, next-restart finish and
   uncertain-publication recovery with config and content. An applied engine row
   in the still-open batch is the crash-window marker: Start, Restart, boot and

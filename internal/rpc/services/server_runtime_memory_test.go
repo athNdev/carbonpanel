@@ -214,6 +214,67 @@ func TestStartServerPublishesStagedMemoryIntoTheDockerRuntime(t *testing.T) {
 	require.Equal(t, want.MaxMemoryStr, *liveCfg.MaxMemory)
 }
 
+func TestRestartServerRefusesStagedMemoryBeforeApplyingMixedConfig(t *testing.T) {
+	ctx := context.Background()
+	svc, _ := newDockerPrivilegeTestService(t)
+	server := &storage.Server{
+		ID: "runtime-memory-restart-mixed", Name: "Memory Restart Mixed", NodeID: "test-node",
+		Status: storage.StatusStopped, ContainerID: "stopped", DataPath: t.TempDir(),
+		Port: 25763, Memory: 2048, MCVersion: "1.21.1", ModLoader: storage.ModLoaderVanilla,
+		DockerImage: "java21",
+	}
+	require.NoError(t, svc.store.CreateServer(ctx, server))
+	cfg := svc.store.CreateDefaultServerConfig(server.ID)
+	liveMOTD, memory, customMax, customInit := "live motd", "2048M", "5000M", "2500M"
+	cfg.MOTD, cfg.Memory, cfg.MaxMemory, cfg.InitMemory = &liveMOTD, &memory, &customMax, &customInit
+	require.NoError(t, svc.store.SaveServerConfig(ctx, cfg))
+
+	node, err := svc.store.GetNode(ctx, "test-node")
+	require.NoError(t, err)
+	node.MaxMemoryMB = 8192
+	require.NoError(t, svc.store.UpdateNode(ctx, node))
+
+	_, err = svc.StageServerRuntimeUpdate(ctx, connect.NewRequest(&v1.StageServerRuntimeUpdateRequest{
+		ServerId: server.ID,
+		Patch:    &v1.ServerRuntimePatch{Memory: proto.Int32(4096)},
+	}))
+	require.NoError(t, err)
+	_, err = svc.store.StageServerConfigUpdate(ctx, server.ID, map[string]any{
+		"motd": "staged motd",
+	}, storage.UpdateWindowNextRestart, nil, 0)
+	require.NoError(t, err, "the mixed runtime/config batch is the reviewed unit")
+
+	node, err = svc.store.GetNode(ctx, "test-node")
+	require.NoError(t, err)
+	node.MaxMemoryMB = 3000
+	require.NoError(t, svc.store.UpdateNode(ctx, node))
+
+	_, err = svc.RestartServer(ctxWithRole("operator"), connect.NewRequest(&v1.RestartServerRequest{Id: server.ID}))
+	require.Equal(t, connect.CodeResourceExhausted, connect.CodeOf(err), "capacity is rechecked before any config record apply")
+
+	live, err := svc.store.GetServer(ctx, server.ID)
+	require.NoError(t, err)
+	require.Equal(t, 2048, live.Memory, "the applied memory is compensated")
+	require.Equal(t, "stopped", live.ContainerID, "a refused restart does not touch the container")
+	require.Equal(t, storage.StatusStopped, live.Status)
+	liveCfg, err := svc.store.GetServerConfig(ctx, server.ID)
+	require.NoError(t, err)
+	require.Equal(t, liveMOTD, *liveCfg.MOTD, "the staged config was never applied")
+	require.Equal(t, memory, *liveCfg.Memory, "the exact pre-publication mirror is restored")
+	require.Equal(t, customMax, *liveCfg.MaxMemory)
+	require.Equal(t, customInit, *liveCfg.InitMemory)
+
+	runtimeRows, err := svc.store.ListStagedRuntimeChanges(ctx, server.ID, storage.StagedStatusStaged)
+	require.NoError(t, err)
+	require.Len(t, runtimeRows, 1, "the reviewed memory change stays staged for retry")
+	configRows, err := svc.store.ListStagedConfigChanges(ctx, server.ID, storage.StagedStatusStaged)
+	require.NoError(t, err)
+	require.Len(t, configRows, 1, "the mixed batch keeps its config item staged")
+	open, err := svc.store.OpenUpdateBatch(ctx, server.ID)
+	require.NoError(t, err)
+	require.NotNil(t, open, "the whole mixed batch remains open for review")
+}
+
 func TestStartServerRevalidatesStagedMemoryAndCompensatesOnCapacityLoss(t *testing.T) {
 	ctx := context.Background()
 	svc, _ := newDockerPrivilegeTestService(t)

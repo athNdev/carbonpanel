@@ -3627,17 +3627,11 @@ func (s *ServerService) RestartServer(ctx context.Context, req *connect.Request[
 		s.log.Error("Failed to apply staged content on restart for server %s: %v", server.ID, fileErr)
 		return nil, stagedContentError(fileErr)
 	}
-	appliedStaged, err := scheduler.ApplyOnRestartStagedConfigRecords(ctx, s.store, server.ID)
-	if err != nil {
-		undoErr := s.rollbackStagedFiles(undoFiles, server.ID, "restart config apply")
-		s.log.Error("Failed to apply staged config changes on restart for server %s: %v", server.ID, err)
-		return nil, connect.NewError(connect.CodeInternal, errors.Join(fmt.Errorf("failed to apply staged config changes: %w", err), undoErr))
-	}
-	stagedApplied := len(appliedStaged)
 	runtimeRecreate := undoFiles.RuntimeRecreate()
 	// The commit may have applied a requested memory value. Revalidate it
-	// against the owning node before the replacement; a refusal compensates the
-	// committed runtime/content and keeps the batch staged.
+	// against the owning node before applying config records or mutating the
+	// container; a refusal compensates the committed runtime/content and keeps
+	// the whole mixed batch staged.
 	if err := s.checkServerStartCapacity(ctx, server); err != nil {
 		undoErr := s.rollbackStagedFiles(undoFiles, server.ID, "restart staged memory capacity")
 		if undoErr != nil {
@@ -3645,6 +3639,13 @@ func (s *ServerService) RestartServer(ctx context.Context, req *connect.Request[
 		}
 		return nil, err
 	}
+	appliedStaged, err := scheduler.ApplyOnRestartStagedConfigRecords(ctx, s.store, server.ID)
+	if err != nil {
+		undoErr := s.rollbackStagedFiles(undoFiles, server.ID, "restart config apply")
+		s.log.Error("Failed to apply staged config changes on restart for server %s: %v", server.ID, err)
+		return nil, connect.NewError(connect.CodeInternal, errors.Join(fmt.Errorf("failed to apply staged config changes: %w", err), undoErr))
+	}
+	stagedApplied := len(appliedStaged)
 	// If server is in deep sleep, release direct knock listener before starting
 	if server.Status == storage.StatusDeepSleep && s.proxy != nil {
 		s.proxy.StopDirectKnock(server.ID)

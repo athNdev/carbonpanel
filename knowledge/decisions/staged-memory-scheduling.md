@@ -37,9 +37,15 @@ specific limit while keeping the draft. A decrease is not blocked.
 
 Publication reads the staged base and refuses if the live memory moved. It
 applies the value, updates the `ServerConfig` `memory`/`max_memory`/`init_memory`
-mirrors and then revalidates capacity before any container mutation. A refusal
-compensates the runtime row and config mirror, keeps the batch staged, and never
-touches the container. The container limit and environment use the staged value.
+mirrors and then revalidates capacity before applying any staged config record
+or touching the container. A refusal compensates the runtime row and mirror,
+keeps the whole mixed batch staged, and never changes the live config or
+container. The container limit and environment use the staged value.
+
+Apply stores the exact pre-publication memory mirror values, including NULL and
+a missing config row, in the runtime row's transaction. Compensation restores
+those columns, refuses a newer writer's value, and never creates an absent row;
+pre-evidence rows keep a best-effort recalculation; lifecycle paths share this order.
 
 # Consequences
 
@@ -47,8 +53,7 @@ A confirmed stopped immediate save keeps the historical `UpdateServer` memory
 path. While active, memory is schedule-only and joins the typed Next restart
 batch; ports, max players and Docker overrides stay stopped-only. The staging
 dialog and Overview card review render `Memory: <N> MB` from the stored item
-summary. Restart, boot and scheduler lifecycle paths share the same
-revalidation and compensation.
+summary. Lifecycle paths share the same revalidation and compensation.
 
 # Read next
 - [Typed runtime patches in the one staged batch](staged-runtime-patch.md)
