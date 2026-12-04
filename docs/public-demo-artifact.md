@@ -21,7 +21,7 @@ named `public-demo`; the foundation selects it at compile time with
 | Distribution profile | `public-demo`. |
 | Base path | Empty (`paths.base` remains `""`). The artifact is served at the root of a selected static HTTPS origin. |
 | Routing | SvelteKit `index.html` SPA fallback. The host, not the build, owns the navigation rewrite. |
-| Source | Full 40-hex commit from `refs/heads/main` with a completed successful push CI run for that exact SHA. |
+| Source | Full 40-hex commit from `refs/heads/main` with an observed completed successful push CI run id for that exact SHA. |
 | Host | No hostname, origin, DNS record or deployment credential is committed. |
 
 The ordinary build refuses `CARBONPANEL_BUILD_PROFILE=demo`, unsets it, and
@@ -89,6 +89,13 @@ The artifact root contains:
 so a consumer can recover the build identity from the packaged root; the
 comparison must use the explicit exclusion list below.
 
+`source.ci` is structured evidence, not a success claim. It records the exact
+workflow (`ci.yml`), workflow run id, the SHA that CI ran on (which must equal
+`source.commit`), event `push`, ref `refs/heads/main`, status `completed` and
+conclusion `success`. `validate`, `validate-archive` and `recheck` reject a
+missing, mismatched or non-success object, so an unverified manifest cannot be
+read as if it had passed CI.
+
 The digest has two different scopes:
 
 - The gate digest (`demo-manifest.json:assetDigest`) covers sorted
@@ -118,7 +125,9 @@ requires:
 - `build_profile == "public-demo"` and the exact `build_selection` above;
 - a gate manifest whose source and digest match the packaged bytes;
 - a demo stamp whose source revision and version match the build and source;
-- source ref `refs/heads/main` and exact successful push CI;
+- source ref `refs/heads/main` and a complete exact successful push CI run
+  identity (`workflow`, `run_id`, matching `sha`, `event`, `ref`, `status`,
+  `conclusion`);
 - a full Nightly commit and `sha256:` digest;
 - an empty base path, `spa-fallback` routing and `host_neutral: true`;
 - non-empty `index.html`, `version.json`, `demo.json` and `demo-manifest.json`;
@@ -185,7 +194,11 @@ python3 scripts/public_demo_artifact.py nightly-receipt \
   --url https://carbonpanel.dev/version-index.json --output nightly.json
 python3 scripts/public_demo_artifact.py package \
   --site web/carbon-panel/demo-build --output .public-demo/artifact \
-  --source-commit <full-sha> --ci-verified true --nightly-receipt nightly.json
+  --source-commit <full-sha> --source-ref refs/heads/main \
+  --ci-workflow ci.yml --ci-run-id <run-id> --ci-sha <full-sha> \
+  --ci-event push --ci-ref refs/heads/main \
+  --ci-status completed --ci-conclusion success \
+  --nightly-receipt nightly.json
 python3 scripts/public_demo_artifact.py validate \
   --artifact .public-demo/artifact --expect-source-commit <full-sha>
 python3 scripts/public_demo_artifact.py archive \
@@ -211,12 +224,18 @@ only the profile variable. This lane avoids the hazard by never setting
 `CARBONPANEL_PUBLIC_DEMO`, but retiring the alternate selector or making the
 ordinary build refuse it is a foundation-owner decision.
 
-## Follow-up: CI identity
+## CI identity
 
-`package` currently writes a hardcoded `source.ci` object
-(`ci.yml`/push/main/completed/success) and trusts the bare `--ci-verified true`
-argument; it does not itself resolve the workflow, event, branch, status and
-conclusion for the source commit. The CI-identity redesign is a separate change.
-Until it lands, the calling workflow must establish the exact-main CI decision
-before invoking `package`; the recorded `source.ci` is a contract claim, not
-evidence this command produced.
+`package` no longer accepts a bare success flag. It requires the concrete
+`--ci-run-id`, `--ci-sha`, `--ci-event`, `--ci-ref`, `--ci-status` and
+`--ci-conclusion` values, validates them against `--source-commit`, and writes
+the same object to `source.ci`. The public-demo workflow observes the pinned run
+with `gh run list` for the exact SHA and passes those observed values; a missing,
+mismatched or non-success run fails the package step. `validate`,
+`validate-archive` and `recheck` apply the same check to the recorded object.
+
+This is still a caller-supplied observation, not an independent live query inside
+`package`: an offline first run cannot know a future CI run id, so the workflow
+must have a completed, successful `ci.yml` push run for the exact main SHA before
+it can package. If that run is absent, packaging is refused rather than recording
+a generic success claim.

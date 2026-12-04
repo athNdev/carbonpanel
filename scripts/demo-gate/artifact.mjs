@@ -23,6 +23,54 @@ export const ARTIFACT_METADATA_FILES = Object.freeze([
   PUBLICATION_MANIFEST_FILE,
 ]);
 
+/**
+ * Validate a matrix-supplied metadata exclusion list against the one explicit
+ * contract above. The list is never inferred from the artifact directory, so a
+ * matrix edit that drops, adds, reorders or duplicates an entry fails closed
+ * instead of silently changing what the digest covers.
+ */
+export function validateManifestFiles(manifestFiles) {
+  const expected = ARTIFACT_METADATA_FILES;
+  if (!Array.isArray(manifestFiles)) {
+    return [`artifact.manifestFiles must be exactly ${JSON.stringify(expected)}`];
+  }
+  const issues = [];
+  const seen = new Set();
+  const duplicates = new Set();
+  for (const entry of manifestFiles) {
+    if (typeof entry !== 'string') {
+      issues.push(`artifact.manifestFiles has a non-string entry: ${JSON.stringify(entry)}`);
+      continue;
+    }
+    if (seen.has(entry)) duplicates.add(entry);
+    else seen.add(entry);
+  }
+  if (duplicates.size > 0) {
+    issues.push(`artifact.manifestFiles has duplicate entries: ${[...duplicates].join(', ')}`);
+  }
+  const missing = expected.filter((name) => !seen.has(name));
+  const extra = [...seen].filter((name) => !expected.includes(name));
+  if (missing.length > 0) {
+    issues.push(`artifact.manifestFiles is missing: ${missing.join(', ')}`);
+  }
+  if (extra.length > 0) {
+    issues.push(`artifact.manifestFiles has unexpected entries: ${extra.join(', ')}`);
+  }
+  if (
+    issues.length === 0 &&
+    (manifestFiles.length !== expected.length ||
+      manifestFiles.some((name, index) => name !== expected[index]))
+  ) {
+    issues.push(
+      `artifact.manifestFiles must be exactly ${JSON.stringify(expected)} in that order`,
+    );
+  }
+  if (issues.length > 0) {
+    issues.push(`expected explicit metadata files ${JSON.stringify(expected)}`);
+  }
+  return issues;
+}
+
 export function artifactFiles(root) {
   const files = [];
   const walk = (directory) => {

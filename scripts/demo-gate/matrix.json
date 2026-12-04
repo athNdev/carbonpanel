@@ -3729,6 +3729,10 @@
       "nightly-demo"
     ],
     "manifestFile": "demo-manifest.json",
+    "manifestFiles": [
+      "demo-manifest.json",
+      "public-demo-manifest.json"
+    ],
     "badge": {
       "selector": "[data-demo-badge]",
       "text": [

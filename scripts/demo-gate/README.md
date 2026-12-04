@@ -81,7 +81,10 @@ transport. A build that wants artifact-stage coverage must provide:
   `demo`, `public-demo`, `nightly-demo`), and `assetDigest` (SHA-256 over
   sorted records of `path NUL file bytes NUL`). The digest excludes exactly the
   two identity manifests — `demo-manifest.json` and, when packaging has added
-  it, `public-demo-manifest.json` — and no other file.
+  it, `public-demo-manifest.json` — and no other file. The list is the explicit
+  `artifact.manifestFiles` contract in `matrix.json`, validated against
+  `artifact.mjs`; it is never inferred from directory contents, and a missing,
+  extra, reordered or duplicated entry fails the gate.
   `scripts/web-demo-build.sh` stamps this file through
   `scripts/demo-gate/write-manifest.mjs`.
 - `[data-demo-badge]` containing the configured text (`Demo`), always visible.

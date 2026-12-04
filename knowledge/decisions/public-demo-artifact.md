@@ -21,18 +21,18 @@ sources:
 # Decision
 
 - The publication build is selected only by `CARBONPANEL_BUILD_PROFILE=demo`
-  through `scripts/web-demo-build.sh`, which writes
-  `web/carbon-panel/demo-build`. Packaging refuses a tree without the build's
-  `demo.json` and `demo-manifest.json`. The ordinary build refuses the demo
-  profile and embeds only `web/carbon-panel/build`.
+  through `scripts/web-demo-build.sh`, which writes `web/carbon-panel/demo-build`
+  and refuses a tree without `demo.json`/`demo-manifest.json`. The ordinary build
+  refuses the demo profile and embeds only `web/carbon-panel/build`.
 - `demo-manifest.json` is the browser-gate identity: schema
   `carbon-panel-demo-gate/v1`, source commit, build profile and the gate digest
   over sorted `path NUL bytes NUL` records. Packaging verifies it before and
   after adding `public-demo-manifest.json`; a missing, stale or mismatched
   stamp fails closed.
 - Packaging checks out a full 40-hex trusted-main commit, verifies exact-commit
-  push CI and builds with an empty base and SPA fallback. It records the public
-  Nightly commit, digest, state, receipt and `matches_source`.
+  push CI and builds with an empty base/SPA fallback. It records concrete CI
+  evidence (run id, matching SHA, `push`, main ref, `completed`, `success`) that
+  read validation rejects when absent or not green, plus the Nightly receipt.
 - The publication manifest `asset_sha256` covers every compiled file except the
   manifest, with path, size and per-file hash. A deterministic ZIP sidecar pins
   archive, manifest and artifact hashes. Validation recomputes them and refuses
