@@ -8,6 +8,8 @@ package db
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -481,40 +483,121 @@ func TestStageServerRuntimeUpdateRefusesIncompatibleBatchAndStaleFence(t *testin
 
 func TestRuntimeAndConfigMirrorFieldsCannotMixInOneBatch(t *testing.T) {
 	ctx := context.Background()
-	store, server := newRuntimeTestStore(t, "runtime-config-conflict")
+	cases := []struct {
+		name         string
+		runtimeKey   string
+		runtimeValue any
+		configKey    string
+		configValue  any
+	}{
+		{"version", RuntimeFieldMCVersion, "1.21.4", "version", "1.20.6"},
+		{"loader", RuntimeFieldModLoader, string(ModLoaderPaper), "type", "PAPER"},
+		{"memory", RuntimeFieldMemory, 2045, "memory", "4096M"},
+		{"maxMemory", RuntimeFieldMemory, 2045, "maxMemory", "4096M"},
+		{"initMemory", RuntimeFieldMemory, 2045, "initMemory", "1024M"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name+"/runtime-first", func(t *testing.T) {
+			store, server := newRuntimeTestStore(t, "runtime-config-conflict-"+strings.ToLower(tc.name)+"-runtime-first")
+			_, err := store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, map[string]any{
+				tc.runtimeKey: tc.runtimeValue,
+			}, UpdateWindowNextRestart, nil, 0, "", 0)
+			require.NoError(t, err)
 
-	_, err := store.StageServerConfigUpdate(ctx, server.ID, map[string]any{"version": "1.20.6"}, UpdateWindowNextRestart, nil, 0)
-	require.NoError(t, err)
-	batch, err := store.OpenUpdateBatch(ctx, server.ID)
-	require.NoError(t, err)
-	_, err = store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, map[string]any{
-		RuntimeFieldMCVersion: "1.21.4",
-	}, UpdateWindowNextRestart, nil, 0, batch.ID, batch.Revision)
-	require.ErrorIs(t, err, ErrUpdateBatchConflict)
-	require.Contains(t, err.Error(), `config field "version"`)
+			_, err = store.StageServerConfigUpdate(ctx, server.ID, map[string]any{
+				tc.configKey: tc.configValue,
+			}, UpdateWindowNextRestart, nil, 0)
+			require.ErrorIs(t, err, ErrUpdateBatchConflict)
+			require.Contains(t, err.Error(), fmt.Sprintf("runtime field %q", tc.runtimeKey))
+			require.Contains(t, err.Error(), fmt.Sprintf("config field %q", tc.configKey))
 
-	// And the other direction: a runtime engine field already staged refuses a
-	// later config mirror write.
-	require.NoError(t, store.DiscardOpenUpdateBatchExpecting(ctx, server.ID, batch.ID, batch.Revision))
-	_, err = store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, map[string]any{
-		RuntimeFieldMCVersion: "1.21.4",
-	}, UpdateWindowNextRestart, nil, 0, "", 0)
-	require.NoError(t, err)
-	batch, err = store.OpenUpdateBatch(ctx, server.ID)
-	require.NoError(t, err)
-	_, err = store.StageServerConfigUpdate(ctx, server.ID, map[string]any{"version": "1.20.6"}, UpdateWindowNextRestart, nil, 0)
-	require.ErrorIs(t, err, ErrUpdateBatchConflict)
-	require.Contains(t, err.Error(), `runtime field "mc_version"`)
+			batch, err := store.OpenUpdateBatch(ctx, server.ID)
+			require.NoError(t, err)
+			configRows, err := store.ListBatchConfig(ctx, batch.ID)
+			require.NoError(t, err)
+			require.Empty(t, configRows, "a refused config write must not mutate the batch")
+			runtimeRows, err := store.ListBatchRuntime(ctx, batch.ID)
+			require.NoError(t, err)
+			require.Len(t, runtimeRows, 1)
+		})
+		t.Run(tc.name+"/config-first", func(t *testing.T) {
+			store, server := newRuntimeTestStore(t, "runtime-config-conflict-"+strings.ToLower(tc.name)+"-config-first")
+			_, err := store.StageServerConfigUpdate(ctx, server.ID, map[string]any{
+				tc.configKey: tc.configValue,
+			}, UpdateWindowNextRestart, nil, 0)
+			require.NoError(t, err)
+			batch, err := store.OpenUpdateBatch(ctx, server.ID)
+			require.NoError(t, err)
+			require.NotNil(t, batch)
+
+			_, err = store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, map[string]any{
+				tc.runtimeKey: tc.runtimeValue,
+			}, UpdateWindowNextRestart, nil, 0, batch.ID, batch.Revision)
+			require.ErrorIs(t, err, ErrUpdateBatchConflict)
+			require.Contains(t, err.Error(), fmt.Sprintf("config field %q", tc.configKey))
+			require.Contains(t, err.Error(), fmt.Sprintf("runtime field %q", tc.runtimeKey))
+
+			runtimeRows, err := store.ListBatchRuntime(ctx, batch.ID)
+			require.NoError(t, err)
+			require.Empty(t, runtimeRows, "a refused runtime write must not mutate the batch")
+			configRows, err := store.ListBatchConfig(ctx, batch.ID)
+			require.NoError(t, err)
+			require.Len(t, configRows, 1)
+		})
+	}
+}
+
+func TestRuntimeMemoryMirrorAllowsUnrelatedConfigField(t *testing.T) {
+	ctx := context.Background()
+	for _, direction := range []string{"runtime-first", "config-first"} {
+		t.Run(direction, func(t *testing.T) {
+			store, server := newRuntimeTestStore(t, "runtime-config-unrelated-"+direction)
+			if direction == "runtime-first" {
+				_, err := store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, map[string]any{
+					RuntimeFieldMemory: 2045,
+				}, UpdateWindowNextRestart, nil, 0, "", 0)
+				require.NoError(t, err)
+				_, err = store.StageServerConfigUpdate(ctx, server.ID, map[string]any{
+					"motd": "keep me",
+				}, UpdateWindowNextRestart, nil, 0)
+				require.NoError(t, err)
+			} else {
+				_, err := store.StageServerConfigUpdate(ctx, server.ID, map[string]any{
+					"motd": "keep me",
+				}, UpdateWindowNextRestart, nil, 0)
+				require.NoError(t, err)
+				batch, err := store.OpenUpdateBatch(ctx, server.ID)
+				require.NoError(t, err)
+				require.NotNil(t, batch)
+				_, err = store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, map[string]any{
+					RuntimeFieldMemory: 2045,
+				}, UpdateWindowNextRestart, nil, 0, batch.ID, batch.Revision)
+				require.NoError(t, err)
+			}
+
+			batch, err := store.OpenUpdateBatch(ctx, server.ID)
+			require.NoError(t, err)
+			configRows, err := store.ListBatchConfig(ctx, batch.ID)
+			require.NoError(t, err)
+			require.Len(t, configRows, 1)
+			runtimeRows, err := store.ListBatchRuntime(ctx, batch.ID)
+			require.NoError(t, err)
+			require.Len(t, runtimeRows, 1)
+		})
+	}
 
 	// Name-only runtime metadata is not the ServerConfig serverName field.
-	require.NoError(t, store.DiscardOpenUpdateBatchExpecting(ctx, server.ID, batch.ID, batch.Revision))
-	if _, err := store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, map[string]any{
-		RuntimeFieldName: "Named",
-	}, UpdateWindowNextRestart, nil, 0, "", 0); err != nil {
-		t.Fatal(err)
-	}
-	_, err = store.StageServerConfigUpdate(ctx, server.ID, map[string]any{"serverName": "Config Name"}, UpdateWindowNextRestart, nil, 0)
-	require.NoError(t, err)
+	t.Run("name-only-runtime", func(t *testing.T) {
+		store, server := newRuntimeTestStore(t, "runtime-config-unrelated-name")
+		_, err := store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, map[string]any{
+			RuntimeFieldName: "Named",
+		}, UpdateWindowNextRestart, nil, 0, "", 0)
+		require.NoError(t, err)
+		_, err = store.StageServerConfigUpdate(ctx, server.ID, map[string]any{
+			"serverName": "Config Name",
+		}, UpdateWindowNextRestart, nil, 0)
+		require.NoError(t, err)
+	})
 }
 
 func TestApplyStagedRuntimeChangeRefusesMovedField(t *testing.T) {

@@ -36,12 +36,16 @@ An increase uses the owning node's capacity check before staging. A decrease
 can stage without that check. A refusal leaves the draft editable.
 
 Publication checks the staged base, applies the runtime field and mirrors
-`memory`, `max_memory` and `init_memory` in `ServerConfig`. It revalidates capacity
-before applying config items or replacing the container. A refusal keeps the
-mixed batch staged and restores the runtime and exact prior mirrors, including
-NULL values. Compensation respects newer mirror writes and a missing config
-row. Older applied rows use best-effort recalculation. The container limit
-and environment use the staged value on success.
+`memory`, `max_memory` and `init_memory` in `ServerConfig`. Admission refuses a
+config edit that overlaps any of those mirrors, in either direction, so one
+batch cannot carry two descriptions of one value; the check is stage-time only,
+so rows staged by earlier builds still publish in the existing config-then-
+runtime order. It revalidates capacity before applying config items or replacing
+the container. A refusal keeps the mixed batch staged and restores the runtime
+and exact prior mirrors, including NULL values. Compensation respects newer
+mirror writes and a missing config row. Older applied rows use best-effort
+recalculation. The container limit and environment use the staged value on
+success.
 
 # Consequences
 
