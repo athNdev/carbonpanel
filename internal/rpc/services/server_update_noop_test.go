@@ -135,7 +135,7 @@ func TestUpdateServer_WholeFormWithoutEffectiveChangesDoesNotRecreate(t *testing
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			store, server := newWholeFormUpdateServer(t)
-			defer store.Close()
+			defer func() { _ = store.Close() }()
 			// A nil Docker client makes any attempted recreation fail loudly, so
 			// a successful save is proof that the unchanged whole form stayed
 			// immediate.
@@ -209,7 +209,7 @@ func TestUpdateServer_EffectiveChangesStillRequestRecreation(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			store, server := newWholeFormUpdateServer(t)
-			defer store.Close()
+			defer func() { _ = store.Close() }()
 			svc := &ServerService{store: store, config: &config.Config{}, log: logger.New()}
 
 			request := wholeFormUpdateRequest(server)
