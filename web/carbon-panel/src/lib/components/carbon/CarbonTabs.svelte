@@ -112,19 +112,27 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		onselect?.(id);
 	}
 
-	// APG tablist keyboard support: arrows move selection and focus.
-	function handleTablistKeydown(event: KeyboardEvent) {
+	// APG tablist keyboard support: arrows move selection and focus. The
+	// handler lives on each tab, not on the tablist: the tablist itself is not
+	// a focus stop, and an interactive role with a key handler would make the
+	// compiler demand a tabindex that adds a second way into the tab set.
+	// Moving from the focused tab also stays correct if focus was placed on an
+	// inactive tab programmatically.
+	function handleTabKeydown(event: KeyboardEvent, index: number) {
 		if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+		const count = tabs.length;
+		const current = tabs[index];
+		if (!current || count === 0) return;
 		event.preventDefault();
-		const ids = tabs.map((tab) => tab.id);
-		let index = ids.indexOf(selectedTab);
-		if (index < 0) index = 0;
-		if (event.key === 'ArrowRight') index = (index + 1) % ids.length;
-		else if (event.key === 'ArrowLeft') index = (index - 1 + ids.length) % ids.length;
-		else if (event.key === 'Home') index = 0;
-		else index = ids.length - 1;
-		handleTabClick(ids[index]);
-		container?.querySelectorAll<HTMLButtonElement>('[data-tab]')[index]?.focus();
+		let next: number;
+		if (event.key === 'ArrowRight') next = (index + 1) % count;
+		else if (event.key === 'ArrowLeft') next = (index - 1 + count) % count;
+		else if (event.key === 'Home') next = 0;
+		else next = count - 1;
+		const target = tabs[next];
+		if (!target) return;
+		handleTabClick(target.id);
+		container?.querySelectorAll<HTMLButtonElement>('[data-tab]')[next]?.focus();
 	}
 </script>
 
@@ -132,13 +140,13 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	bind:this={container}
 	role="tablist"
 	aria-label="Sections"
-	onkeydown={handleTablistKeydown}
+	aria-orientation="horizontal"
 	data-carbon-tabs
 	class="scroll-strip relative flex items-center border-b border-border bg-background font-sans {wrap
 		? 'flex-wrap'
 		: ''} {className}"
 >
-	{#each tabs as tab (tab.id)}
+	{#each tabs as tab, index (tab.id)}
 		<button
 			type="button"
 			role="tab"
@@ -149,6 +157,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			data-tab
 			data-testid="tab-{tab.id}"
 			onclick={() => handleTabClick(tab.id)}
+			onkeydown={(event) => handleTabKeydown(event, index)}
 			class="focus-ring relative z-10 flex h-[var(--carbon-control-md)] shrink-0 cursor-pointer items-center gap-2 border-b-2 border-transparent px-3 text-sm font-normal whitespace-nowrap transition-colors select-none {selectedTab ===
 			tab.id
 				? 'bg-card font-semibold text-foreground'
