@@ -349,6 +349,52 @@
 			</div>
 		</header>
 
+		<!-- The live panel shows its pending Scheduled update before Runtime
+		     metrics and Configuration. Keep the sample in the same place while
+		     the batch waits so the relative direction in the hint stays true. -->
+		{#if staged && !applying}
+			<CarbonTile
+				class="sample-card pending"
+				data-testid="sample-scheduled-update"
+				aria-labelledby="sample-scheduled-title"
+			>
+				<div class="card-head">
+					<div class="card-title-row">
+						<span class="card-icon"><CalendarClock size={18} aria-hidden="true" /></span>
+						<div>
+							<h4
+								id="sample-scheduled-title"
+								class="card-title"
+								tabindex="-1"
+								bind:this={scheduledHeading}
+							>
+								Scheduled update
+							</h4>
+							<p class="card-count" data-testid="sample-scheduled-count">
+								{staged.items.length}
+								{staged.items.length === 1 ? 'change' : 'changes'} waiting. The live server is unchanged.
+							</p>
+						</div>
+					</div>
+					<CarbonTag type="blue" size="sm">Staged</CarbonTag>
+				</div>
+				<div class="card-window">
+					<p class="card-window-label">
+						<Clock3 size={14} aria-hidden="true" /><span>Apply window</span>
+					</p>
+					<p class="card-window-fact" data-testid="sample-scheduled-window">
+						{applyWindowLabel(staged)}
+					</p>
+					<p class="card-window-detail">{applyWindowDetail(staged)}</p>
+				</div>
+				<div class="card-actions">
+					<CarbonButton kind="secondary" size="sm" aria-haspopup="dialog" onclick={openReview}
+						>Review schedule</CarbonButton
+					>
+				</div>
+			</CarbonTile>
+		{/if}
+
 		<section class="settings-surface" aria-labelledby="sample-settings-title">
 			<div class="settings-head">
 				<div class="settings-title">
@@ -378,7 +424,7 @@
 					bind:value={draftDistance}
 					disabled={!!staged || !!applying || !!applied}
 					title={staged
-						? 'Review or apply the scheduled update before editing the sample again.'
+						? 'Sample restriction: review or apply the scheduled update before editing this example again.'
 						: undefined}
 				>
 					{#each sampleViewDistances as distance (distance)}
@@ -388,7 +434,8 @@
 			</div>
 			{#if staged}
 				<p class="settings-hint">
-					Sample locked while the scheduled update is waiting. Review or apply it above.
+					This example shows one setting. In Carbon Panel, you can add other changes to the same
+					batch.
 				</p>
 			{:else if !draft && !applied && !applying}
 				<p class="settings-hint" role="status">
@@ -474,47 +521,6 @@
 						{/each}
 					</ol>
 					<p class="apply-note">Simulated publish. The sample does not contact a server.</p>
-				</div>
-			</CarbonTile>
-		{:else if staged}
-			<CarbonTile
-				class="sample-card"
-				data-testid="sample-scheduled-update"
-				aria-labelledby="sample-scheduled-title"
-			>
-				<div class="card-head">
-					<div class="card-title-row">
-						<span class="card-icon"><CalendarClock size={18} aria-hidden="true" /></span>
-						<div>
-							<h4
-								id="sample-scheduled-title"
-								class="card-title"
-								tabindex="-1"
-								bind:this={scheduledHeading}
-							>
-								Scheduled update
-							</h4>
-							<p class="card-count" data-testid="sample-scheduled-count">
-								{staged.items.length}
-								{staged.items.length === 1 ? 'change' : 'changes'} waiting. The live server is unchanged.
-							</p>
-						</div>
-					</div>
-					<CarbonTag type="blue" size="sm">Staged</CarbonTag>
-				</div>
-				<div class="card-window">
-					<p class="card-window-label">
-						<Clock3 size={14} aria-hidden="true" /><span>Apply window</span>
-					</p>
-					<p class="card-window-fact" data-testid="sample-scheduled-window">
-						{applyWindowLabel(staged)}
-					</p>
-					<p class="card-window-detail">{applyWindowDetail(staged)}</p>
-				</div>
-				<div class="card-actions">
-					<CarbonButton kind="secondary" size="sm" aria-haspopup="dialog" onclick={openReview}
-						>Review schedule</CarbonButton
-					>
 				</div>
 			</CarbonTile>
 		{:else if applied}
@@ -698,6 +704,8 @@
 							<!-- The empty review keeps the dialog open; the footer only offers Close. -->
 						{:else}
 							<form
+								id="sample-schedule-form"
+								novalidate
 								onsubmit={(event) => {
 									event.preventDefault();
 									if (dialog === 'review') saveSchedule();
@@ -778,16 +786,6 @@
 									</p>
 								{/if}
 
-								<div class="schedule-summary" aria-live="polite">
-									<Clock3 size={14} aria-hidden="true" />
-									<span
-										>{scheduleWindowHeadline(windowDraft)} · {scheduleWindowDetail(
-											windowDraft
-										)}</span
-									>
-									<CarbonTag type="blue" size="sm">not yet applied</CarbonTag>
-								</div>
-
 								<details class="consequences">
 									<summary>What happens when this runs?</summary>
 									<p>
@@ -796,9 +794,6 @@
 										previous configuration is restored and the batch stays staged for review.
 									</p>
 								</details>
-								<button class="sr-only" type="submit" tabindex="-1">
-									{dialog === 'review' ? 'Save schedule' : 'Schedule changes'}
-								</button>
 							</form>
 						{/if}
 					</div>
@@ -808,11 +803,7 @@
 							<CarbonButton kind="secondary" size="lg" onclick={closeDialog}>Close</CarbonButton>
 						{:else}
 							<CarbonButton kind="secondary" size="lg" onclick={closeDialog}>Cancel</CarbonButton>
-							<CarbonButton
-								kind="primary"
-								size="lg"
-								onclick={dialog === 'review' ? saveSchedule : submitSchedule}
-							>
+							<CarbonButton kind="primary" size="lg" type="submit" form="sample-schedule-form">
 								{dialog === 'review' ? 'Save schedule' : 'Schedule changes'}
 							</CarbonButton>
 						{/if}

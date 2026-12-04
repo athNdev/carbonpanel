@@ -13,6 +13,7 @@ const read = (path: string): string =>
 const fragment = read('./StagingFragment.svelte');
 const flat = fragment.replace(/\s+/g, ' ');
 const model = read('./staging-model.ts');
+const styles = read('./styles.css');
 
 describe('homepage staging sample contract', () => {
 	test('the sample follows the current scheduling workflow', () => {
@@ -56,6 +57,44 @@ describe('homepage staging sample contract', () => {
 		expect(fragment).not.toContain('Apply now');
 		expect(fragment).not.toContain('cron');
 		expect(fragment).not.toContain('Skip while running');
+	});
+
+	test('the window chooser keeps its fields without a duplicate summary strip', () => {
+		expect(fragment).not.toContain('schedule-summary');
+		expect(flat).not.toContain('not yet applied');
+		// The selected radio and contextual fields still carry the choice.
+		expect(fragment).toContain('bind:group={choice}');
+		expect(fragment).toContain('Minutes with nobody online');
+		expect(fragment).toContain('Local date and time');
+		expect(fragment).toContain('A player joining resets the wait.');
+		expect(flat).toContain("The panel's timezone is used for this picker.");
+	});
+
+	test('the pending card matches the live order and warning edge', () => {
+		const card = flat.indexOf('data-testid="sample-scheduled-update"');
+		const configuration = flat.indexOf('class="settings-surface"');
+		expect(card).toBeGreaterThan(0);
+		expect(configuration).toBeGreaterThan(card);
+		expect(fragment).toContain('class="sample-card pending"');
+		expect(styles).toMatch(
+			/\.sample-card\.pending\s*\{[^}]*color-mix\(in srgb, var\(--warning\) 50%, transparent\)/s
+		);
+		// The warning edge must not tint the neutral card interior.
+		expect(styles).not.toMatch(/\.sample-card\.pending\s*\{[^}]*background/s);
+	});
+
+	test('the editable setting is labelled as a sample restriction', () => {
+		expect(flat).toContain('This example shows one setting.');
+		expect(flat).toContain('In Carbon Panel, you can add other changes to the same batch.');
+		expect(fragment).not.toContain('Sample locked');
+		// Do not claim the live application disables edits after scheduling.
+		expect(fragment).not.toMatch(/live[^.]*locked/i);
+	});
+
+	test('the schedule form has one accessible submit action', () => {
+		expect(fragment.match(/type="submit"/g)).toHaveLength(1);
+		expect(fragment).toContain('id="sample-schedule-form"');
+		expect(fragment).toContain('form="sample-schedule-form"');
 	});
 
 	test('sample data never reaches application services', () => {

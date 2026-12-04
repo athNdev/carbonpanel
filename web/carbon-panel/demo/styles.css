@@ -633,8 +633,9 @@ a:focus-visible {
 	font-size: 12px;
 	text-decoration: none;
 }
-/* Scheduling sample: one normal settings edit, Unsaved changes, the typed
-   window chooser, then the Scheduled update card above runtime metrics. */
+/* Scheduling sample: one normal settings edit, the typed window chooser, then
+   the pending Scheduled update card before Configuration and runtime metrics,
+   matching the live server view after a batch is staged. */
 .staging-demo {
 	position: relative;
 }
@@ -809,6 +810,11 @@ a:focus-visible {
 	min-width: 0;
 	margin: 16px 22px 0;
 	padding: 0;
+}
+/* Match the live pending card's subtle warning edge without tinting the
+   neutral interior. The live view uses border-warning/50. */
+.sample-card.pending {
+	border-color: color-mix(in srgb, var(--warning) 50%, transparent);
 }
 .card-head {
 	display: flex;
@@ -1271,21 +1277,6 @@ a:focus-visible {
 	font-size: 12px;
 	line-height: 1.5;
 	color: var(--destructive-text);
-}
-.schedule-summary {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	gap: 8px;
-	padding: 10px 12px;
-	background: var(--card);
-	font-size: 11px;
-	line-height: 1.5;
-	color: var(--muted-foreground);
-}
-.schedule-summary span {
-	min-width: 0;
-	overflow-wrap: anywhere;
 }
 .consequences {
 	font-size: 11px;
