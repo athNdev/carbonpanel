@@ -1,0 +1,664 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MPL-2.0
+"""Package and validate host-neutral public-demo artifacts.
+
+The public demo is a separately compiled SvelteKit output. This module only
+reads a completed source tree and the public Nightly receipt; it never writes a
+registry, Pages site, release, DNS record or deployment. The manifest is
+immutable with respect to the compiled files: the artifact tree hash excludes
+the manifest itself, and the archive receipt pins the manifest bytes.
+"""
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path, PurePosixPath
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import urllib.request
+import zipfile
+from datetime import datetime, timezone
+
+SCHEMA = "carbon-panel-public-demo-artifact/v1"
+ARCHIVE_SCHEMA = "carbon-panel-public-demo-archive/v1"
+RECHECK_SCHEMA = "carbon-panel-public-demo-recheck/v1"
+MANIFEST_NAME = "public-demo-manifest.json"
+ARCHIVE_RECEIPT_NAME = "public-demo-archive.json"
+PROFILE = "public-demo"
+OPT_IN_NAME = "CARBONPANEL_PUBLIC_DEMO"
+OPT_IN_VALUE = "1"
+PROFILE_STAMP = "public-demo-profile.json"
+DEFAULT_NIGHTLY_URL = "https://carbonpanel.dev/version-index.json"
+REPOSITORY = "https://github.com/athNdev/carbonpanel"
+SHA = re.compile(r"[0-9a-f]{40}")
+DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
+# The compiled app is emitted for a root mount. A host may choose its own
+# origin, but it must preserve this empty base and serve the SPA fallback.
+REQUIRED_FILES = ("index.html", "version.json")
+
+
+class ArtifactError(ValueError):
+    """A package or manifest that does not satisfy the public-demo contract."""
+
+
+def require(condition, message):
+    if not condition:
+        raise ArtifactError(message)
+
+
+def canonical_json(value):
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+
+
+def utc_now():
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
+
+def sha256_bytes(data):
+    return "sha256:" + hashlib.sha256(data).hexdigest()
+
+
+def sha256_file(path):
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return "sha256:" + digest.hexdigest()
+
+
+def write_json(path, value):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_text(json.dumps(value, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    os.replace(temporary, path)
+
+
+def read_json(path):
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8-sig"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as error:
+        raise ArtifactError(f"cannot read JSON from {path}: {error}") from error
+
+
+def validate_relative_path(value):
+    path = PurePosixPath(value)
+    require(value and "\\" not in value, f"artifact path is not POSIX-relative: {value!r}")
+    require(not path.is_absolute(), f"artifact path is absolute: {value!r}")
+    require(".." not in path.parts, f"artifact path escapes the root: {value!r}")
+    require(path.parts and path.parts[0] not in ("", "."), f"artifact path is empty: {value!r}")
+    return path.as_posix()
+
+
+def artifact_files(root, exclude=()):
+    """Return sorted (relative_path, absolute_path) pairs, refusing symlinks."""
+    root = Path(root)
+    require(root.is_dir(), f"artifact directory does not exist: {root}")
+    found = []
+    for directory, names, files in os.walk(root, followlinks=False):
+        current = Path(directory)
+        for name in list(names):
+            candidate = current / name
+            require(not candidate.is_symlink(), f"artifact contains a symlinked directory: {candidate}")
+        for name in files:
+            candidate = current / name
+            require(not candidate.is_symlink(), f"artifact contains a symlink: {candidate}")
+            require(candidate.is_file(), f"artifact entry is not a regular file: {candidate}")
+            relative = validate_relative_path(candidate.relative_to(root).as_posix())
+            if relative not in exclude:
+                found.append((relative, candidate))
+    return sorted(found)
+
+
+def artifact_tree(root):
+    """Hash every file except the manifest, in a stable path order."""
+    entries = []
+    for relative, path in artifact_files(root, exclude=(MANIFEST_NAME,)):
+        entries.append({"path": relative, "sha256": sha256_file(path), "size": path.stat().st_size})
+    digest = sha256_bytes(canonical_json(entries).encode("utf-8"))
+    return entries, digest
+
+
+def normalize_nightly(document):
+    """Accept a version index, a nightly channel object or a compact receipt."""
+    require(isinstance(document, dict), "Nightly receipt must be a JSON object")
+    node = document
+    channels = document.get("channels")
+    if isinstance(channels, dict):
+        require(isinstance(channels.get("nightly"), dict), "version index has no Nightly channel")
+        node = channels["nightly"]
+    elif isinstance(document.get("nightly"), dict):
+        node = document["nightly"]
+    commit = node.get("commit")
+    require(isinstance(commit, str) and SHA.fullmatch(commit), "Nightly receipt needs a full 40-hex commit")
+    image = node.get("image") if isinstance(node.get("image"), dict) else {}
+    digest = image.get("digest") or node.get("digest")
+    require(isinstance(digest, str) and DIGEST.fullmatch(digest), "Nightly receipt needs a sha256 digest")
+    revision = image.get("revision")
+    if revision is not None:
+        require(isinstance(revision, str) and SHA.fullmatch(revision),
+                "Nightly image revision must be a full 40-hex commit")
+        require(revision == commit, "Nightly image revision disagrees with the commit")
+    promotion = node.get("promotion") if isinstance(node.get("promotion"), dict) else {}
+    state = promotion.get("state") or node.get("state") or "unknown"
+    promoted = promotion.get("promoted", node.get("promoted"))
+    receipt = promotion.get("receipt") or node.get("receipt")
+    return {
+        "channel": "nightly",
+        "commit": commit,
+        "digest": digest,
+        "state": state,
+        "promoted": promoted,
+        "receipt": receipt,
+    }
+
+
+def fetch_json(source, url=None):
+    if source:
+        return read_json(source)
+    target = url or DEFAULT_NIGHTLY_URL
+    request = urllib.request.Request(target, headers={"User-Agent": "carbonpanel-public-demo-artifact"})
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            return json.loads(response.read().decode("utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as error:
+        raise ArtifactError(f"cannot read Nightly receipt from {target}: {error}") from error
+
+
+def load_nightly(receipt_path=None, url=None):
+    source = str(receipt_path) if receipt_path else (url or DEFAULT_NIGHTLY_URL)
+    return normalize_nightly(fetch_json(receipt_path, url)), source
+
+
+def read_manifest(path):
+    manifest = read_json(path)
+    require(isinstance(manifest, dict), "manifest must be a JSON object")
+    require(manifest.get("schema") == SCHEMA, f"manifest schema must be {SCHEMA}")
+    require(manifest.get("build_profile") == PROFILE, f"build profile must be {PROFILE}")
+    return manifest
+
+
+def manifest_nightly(manifest):
+    receipt = manifest.get("nightly_receipt")
+    require(isinstance(receipt, dict), "manifest has no nightly_receipt object")
+    normalized = normalize_nightly(receipt)
+    source = manifest.get("source") if isinstance(manifest.get("source"), dict) else {}
+    source_commit = source.get("commit")
+    require(isinstance(source_commit, str) and SHA.fullmatch(source_commit),
+            "manifest source commit must be full 40-hex")
+    if "matches_source" in receipt:
+        require(isinstance(receipt["matches_source"], bool), "nightly_receipt.matches_source must be boolean")
+        require(receipt["matches_source"] == (normalized["commit"] == source_commit),
+                "nightly_receipt.matches_source disagrees with the source commit")
+    return normalized
+
+
+def profile_stamp(root):
+    path = Path(root) / PROFILE_STAMP
+    if not path.exists():
+        return {"path": PROFILE_STAMP, "present": False, "valid": False}
+    stamp = read_json(path)
+    valid = isinstance(stamp, dict) and stamp.get("profile") == PROFILE
+    require(valid, f"{PROFILE_STAMP} must declare profile {PROFILE}")
+    return {"path": PROFILE_STAMP, "present": True, "valid": True}
+
+
+def validate_manifest(manifest_path, artifact, *, expected_source=None,
+                      expect_nightly_commit=None, expect_nightly_digest=None,
+                      require_profile_stamp=False, require_nightly_match=False):
+    manifest_path = Path(manifest_path)
+    artifact = Path(artifact)
+    manifest = read_manifest(manifest_path)
+    require(artifact.is_dir(), f"artifact directory does not exist: {artifact}")
+
+    source = manifest.get("source")
+    require(isinstance(source, dict), "manifest has no source object")
+    commit = source.get("commit")
+    require(isinstance(commit, str) and SHA.fullmatch(commit), "source commit must be full 40-hex")
+    require(source.get("ref") == "refs/heads/main", "source ref must be the trusted main branch")
+    require(source.get("ci") == {"workflow": "ci.yml", "event": "push", "branch": "main",
+                                 "status": "completed", "conclusion": "success"},
+            "source must record exact trusted main push CI")
+    if expected_source:
+        require(commit == expected_source, f"artifact source {commit} is not expected {expected_source}")
+
+    opt_in = manifest.get("build_opt_in")
+    require(opt_in == {"variable": OPT_IN_NAME, "value": OPT_IN_VALUE},
+            f"build opt-in must be {OPT_IN_NAME}={OPT_IN_VALUE}")
+
+    nightly = manifest_nightly(manifest)
+    if require_nightly_match:
+        require(nightly["commit"] == commit,
+                "artifact source is not the published Nightly commit")
+    if expect_nightly_commit:
+        require(nightly["commit"] == expect_nightly_commit,
+                f"Nightly commit {nightly['commit']} is not expected {expect_nightly_commit}")
+    if expect_nightly_digest:
+        require(nightly["digest"] == expect_nightly_digest,
+                f"Nightly digest {nightly['digest']} is not expected {expect_nightly_digest}")
+
+    artifact_record = manifest.get("artifact")
+    require(isinstance(artifact_record, dict), "manifest has no artifact object")
+    require(artifact_record.get("base_path") == "", "host-neutral artifact must use an empty base path")
+    require(artifact_record.get("routing") == "spa-fallback", "artifact must declare the SPA fallback")
+    require(artifact_record.get("host_neutral") is True, "artifact must be marked host-neutral")
+    require(artifact_record.get("entrypoint") == "index.html", "artifact entrypoint must be index.html")
+    require(artifact_record.get("fallback") == "index.html", "artifact fallback must be index.html")
+
+    distribution = manifest.get("distribution")
+    require(isinstance(distribution, dict), "manifest has no distribution object")
+    require(distribution.get("mode") == "workflow-artifact", "distribution mode must be workflow-artifact")
+    require(distribution.get("artifact_name") == f"public-demo-{commit}",
+            "distribution artifact name must be pinned to the source commit")
+    require(distribution.get("base_path") == "", "distribution base path must be empty")
+    require(distribution.get("routing") == "spa-fallback", "distribution must declare the SPA fallback")
+    require(distribution.get("host_neutral") is True, "distribution must be host-neutral")
+
+    for name in REQUIRED_FILES:
+        path = artifact / name
+        require(path.is_file() and path.stat().st_size > 0, f"artifact is missing non-empty {name}")
+    version = read_json(artifact / "version.json")
+    require(isinstance(version.get("version"), str) and version["version"].strip(),
+            "version.json must contain a non-empty version")
+
+    stamp = profile_stamp(artifact)
+    if require_profile_stamp:
+        require(stamp["present"], f"artifact is missing the {PROFILE} profile stamp")
+
+    actual_entries, actual_digest = artifact_tree(artifact)
+    declared_entries = artifact_record.get("files")
+    require(isinstance(declared_entries, list), "manifest artifact.files must be a list")
+    require(declared_entries == actual_entries, "artifact file hashes or paths changed after packaging")
+    require(artifact_record.get("file_count") == len(actual_entries),
+            "artifact file count disagrees with the manifest")
+    require(artifact_record.get("asset_sha256") == actual_digest,
+            "artifact tree hash disagrees with the manifest")
+
+    return {
+        "valid": True,
+        "source_commit": commit,
+        "nightly_commit": nightly["commit"],
+        "nightly_digest": nightly["digest"],
+        "nightly_matches_source": nightly["commit"] == commit,
+        "asset_sha256": actual_digest,
+        "file_count": len(actual_entries),
+        "manifest_sha256": sha256_file(manifest_path),
+        "profile_stamp": stamp,
+    }
+
+
+def package(args):
+    source_commit = args.source_commit
+    require(isinstance(source_commit, str) and SHA.fullmatch(source_commit),
+            "source commit must be a full 40-hex SHA")
+    require(args.source_ref == "refs/heads/main", "only the trusted main ref may be packaged")
+    require(args.ci_verified == "true",
+            "package requires a verified exact-main CI result for the source commit")
+    site = Path(args.site)
+    output = Path(args.output)
+    nightly, nightly_source = load_nightly(args.nightly_receipt, args.nightly_url)
+    require(not (site / MANIFEST_NAME).exists(), f"source tree already contains {MANIFEST_NAME}")
+
+    if output.exists():
+        require(args.replace, f"output directory already exists: {output}")
+        shutil.rmtree(output)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    staging = Path(tempfile.mkdtemp(prefix=output.name + ".", dir=output.parent))
+    try:
+        for relative, path in artifact_files(site):
+            destination = staging / relative
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(path, destination)
+        entries, tree_digest = artifact_tree(staging)
+        captured_at = args.captured_at or utc_now()
+        manifest = {
+            "schema": SCHEMA,
+            "build_profile": PROFILE,
+            "build_opt_in": {"variable": OPT_IN_NAME, "value": OPT_IN_VALUE},
+            "source": {
+                "repository": REPOSITORY,
+                "commit": source_commit,
+                "ref": args.source_ref,
+                "ci": {"workflow": "ci.yml", "event": "push", "branch": "main",
+                       "status": "completed", "conclusion": "success"},
+            },
+            "nightly_receipt": {
+                **nightly,
+                "source": nightly_source,
+                "read_at": captured_at,
+                "matches_source": nightly["commit"] == source_commit,
+            },
+            "artifact": {
+                "base_path": "",
+                "routing": "spa-fallback",
+                "host_neutral": True,
+                "entrypoint": "index.html",
+                "fallback": "index.html",
+                "file_count": len(entries),
+                "asset_sha256": tree_digest,
+                "files": entries,
+            },
+            "distribution": {
+                "mode": "workflow-artifact",
+                "artifact_name": f"public-demo-{source_commit}",
+                "base_path": "",
+                "routing": "spa-fallback",
+                "host_neutral": True,
+                "note": "Serve the artifact root on any static HTTPS origin that preserves the SPA fallback.",
+            },
+            "build": {
+                "captured_at": captured_at,
+                "run_id": args.run_id or os.environ.get("GITHUB_RUN_ID", ""),
+                "run_attempt": args.run_attempt or os.environ.get("GITHUB_RUN_ATTEMPT", ""),
+                "workflow_ref": args.workflow_ref or os.environ.get("GITHUB_WORKFLOW_REF", ""),
+            },
+        }
+        write_json(staging / MANIFEST_NAME, manifest)
+        if output.exists():
+            shutil.rmtree(output)
+        os.replace(staging, output)
+    except Exception:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
+
+    validation = validate_manifest(output / MANIFEST_NAME, output,
+                                   expected_source=source_commit,
+                                   require_profile_stamp=args.require_profile_stamp)
+    result = {
+        "manifest": str(output / MANIFEST_NAME),
+        "artifact": str(output),
+        **validation,
+    }
+    print(json.dumps(result, indent=2, sort_keys=True))
+    return result
+
+
+def archive(args):
+    artifact = Path(args.artifact)
+    manifest_path = artifact / MANIFEST_NAME
+    validation = validate_manifest(manifest_path, artifact,
+                                   require_profile_stamp=args.require_profile_stamp)
+    output = Path(args.output)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    temporary = output.with_name(output.name + ".tmp")
+    with zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as bundle:
+        for relative, path in artifact_files(artifact):
+            info = zipfile.ZipInfo(relative, date_time=(1980, 1, 1, 0, 0, 0))
+            info.compress_type = zipfile.ZIP_DEFLATED
+            info.external_attr = 0o100644 << 16
+            bundle.writestr(info, path.read_bytes(), compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
+    os.replace(temporary, output)
+    receipt = {
+        "schema": ARCHIVE_SCHEMA,
+        "source_commit": validation["source_commit"],
+        "manifest": {"path": MANIFEST_NAME, "sha256": validation["manifest_sha256"]},
+        "artifact": {"asset_sha256": validation["asset_sha256"],
+                     "file_count": validation["file_count"]},
+        "archive": {"name": output.name, "sha256": sha256_file(output),
+                    "size": output.stat().st_size},
+    }
+    receipt_path = Path(args.receipt) if args.receipt else output.with_name(ARCHIVE_RECEIPT_NAME)
+    write_json(receipt_path, receipt)
+    print(json.dumps(receipt, indent=2, sort_keys=True))
+    return receipt
+
+
+def validate_archive(args):
+    archive_path = Path(args.archive)
+    receipt = read_json(args.receipt)
+    require(receipt.get("schema") == ARCHIVE_SCHEMA, f"archive receipt schema must be {ARCHIVE_SCHEMA}")
+    require(receipt.get("archive", {}).get("sha256") == sha256_file(archive_path),
+            "archive hash disagrees with the receipt")
+    require(receipt.get("archive", {}).get("size") == archive_path.stat().st_size,
+            "archive size disagrees with the receipt")
+    require(receipt.get("source_commit"), "archive receipt has no source commit")
+    with tempfile.TemporaryDirectory(prefix="public-demo-archive-") as temporary:
+        root = Path(temporary)
+        with zipfile.ZipFile(archive_path) as bundle:
+            for info in bundle.infolist():
+                relative = validate_relative_path(info.filename)
+                require(not info.is_dir(), f"archive contains a directory entry: {relative}")
+                mode = (info.external_attr >> 16) & 0o170000
+                require(mode != 0o120000, f"archive contains a symlink: {relative}")
+                destination = root / relative
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                destination.write_bytes(bundle.read(info))
+        manifest_path = root / MANIFEST_NAME
+        require(manifest_path.is_file(), f"archive has no {MANIFEST_NAME}")
+        require(receipt.get("manifest", {}).get("sha256") == sha256_file(manifest_path),
+                "archive manifest hash disagrees with the receipt")
+        manifest = read_manifest(manifest_path)
+        require(manifest.get("artifact", {}).get("asset_sha256") ==
+                receipt.get("artifact", {}).get("asset_sha256"),
+                "archive artifact hash disagrees with the receipt")
+        validation = validate_manifest(
+            manifest_path, root, expected_source=receipt["source_commit"],
+            expect_nightly_commit=manifest.get("nightly_receipt", {}).get("commit"),
+            expect_nightly_digest=manifest.get("nightly_receipt", {}).get("digest"),
+            require_profile_stamp=args.require_profile_stamp)
+    result = {"valid": True, "archive_sha256": sha256_file(archive_path), **validation}
+    print(json.dumps(result, indent=2, sort_keys=True))
+    return result
+
+
+def ancestor_relation(first, second):
+    """Describe a git relationship by the first commit, or unknown."""
+    if first == second:
+        return "same"
+    try:
+        ahead = subprocess.run(["git", "merge-base", "--is-ancestor", first, second],
+                               check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        behind = subprocess.run(["git", "merge-base", "--is-ancestor", second, first],
+                                check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        return "unknown"
+    if ahead.returncode == 0:
+        return "first_older"
+    if behind.returncode == 0:
+        return "first_newer"
+    if ahead.returncode == 1 and behind.returncode == 1:
+        return "diverged"
+    return "unknown"
+
+
+def recheck(args):
+    manifest_path = Path(args.manifest)
+    manifest = read_manifest(manifest_path)
+    manifest_validation = validate_manifest(
+        manifest_path, args.artifact, require_profile_stamp=args.require_profile_stamp) if args.artifact else None
+    candidate_commit = manifest["source"]["commit"]
+    recorded = manifest_nightly(manifest)
+    live, live_source = load_nightly(args.nightly_receipt, args.nightly_url)
+    checked_at = args.checked_at or utc_now()
+
+    eligible = False
+    if live["state"] != "final" or live["promoted"] is not True:
+        reason = "The live Nightly receipt is not a final promoted revision."
+    elif live["commit"] == candidate_commit:
+        if recorded["commit"] == candidate_commit and recorded["digest"] != live["digest"]:
+            reason = ("The live Nightly commit matches, but its digest differs from the receipt "
+                      "packaged with this artifact.")
+        else:
+            eligible = True
+            reason = "The candidate source is still the live Nightly commit."
+    else:
+        relation = ancestor_relation(candidate_commit, live["commit"])
+        if relation == "first_older":
+            reason = "The live Nightly advanced to a newer commit; this candidate is stale."
+        elif relation == "first_newer":
+            reason = ("The candidate source is newer than the live Nightly; wait for the verified "
+                      "Nightly publication before promoting.")
+        elif relation == "diverged":
+            reason = "The candidate source and the live Nightly have diverged."
+        else:
+            reason = "The candidate source is not the live Nightly commit and ancestry is unavailable."
+
+    last_good = None
+    if args.last_good_manifest:
+        previous = read_manifest(args.last_good_manifest)
+        previous_commit = previous["source"]["commit"]
+        previous_nightly = manifest_nightly(previous)
+        last_good = {
+            "source_commit": previous_commit,
+            "asset_sha256": previous["artifact"]["asset_sha256"],
+            "manifest_sha256": sha256_file(args.last_good_manifest),
+            "nightly_commit": previous_nightly["commit"],
+        }
+        if eligible and previous_commit != candidate_commit:
+            relation = ancestor_relation(previous_commit, candidate_commit)
+            if relation != "first_older":
+                eligible = False
+                reason = "The candidate does not descend from the retained last-good artifact."
+    else:
+        last_good = {
+            "source_commit": live["commit"],
+            "asset_sha256": None,
+            "manifest_sha256": None,
+            "nightly_commit": live["commit"],
+            "retained_manifest": False,
+        }
+
+    result = {
+        "schema": RECHECK_SCHEMA,
+        "checked_at": checked_at,
+        "candidate": {
+            "source_commit": candidate_commit,
+            "asset_sha256": manifest["artifact"]["asset_sha256"],
+            "manifest_sha256": sha256_file(manifest_path),
+            "nightly_receipt": recorded,
+        },
+        "live_nightly": {**live, "source": live_source},
+        "eligible": eligible,
+        "reason": reason,
+        "last_good": last_good,
+        "promotion": {
+            "action": "promote" if eligible else "hold",
+            "requires_retained_last_good": last_good is None or not last_good.get("manifest_sha256"),
+            "note": "This command performs no deployment; a held candidate keeps the last-good artifact.",
+        },
+        "rollback": {
+            "strategy": "restore-last-good-artifact",
+            "candidate": {"source_commit": candidate_commit,
+                          "asset_sha256": manifest["artifact"]["asset_sha256"]},
+            "last_good": last_good,
+            "instruction": ("Promote only an eligible manifest/archive pair. On a failed preview or "
+                            "verification, restore the retained last-good archive and re-run validate "
+                            "and this recheck; never rebuild a historical SHA as proof of its bytes."),
+        },
+    }
+    if manifest_validation is not None:
+        result["candidate"]["validation"] = manifest_validation
+    output = Path(args.output) if args.output else None
+    if output:
+        write_json(output, result)
+    print(json.dumps(result, indent=2, sort_keys=True))
+    if args.require_eligible and not eligible:
+        raise ArtifactError(f"candidate is not eligible for promotion: {reason}")
+    return result
+
+
+def nightly_receipt(args):
+    receipt, source = load_nightly(args.receipt, args.url)
+    result = {**receipt, "source": source}
+    if args.expect_commit:
+        require(receipt["commit"] == args.expect_commit,
+                f"Nightly commit {receipt['commit']} is not expected {args.expect_commit}")
+    if args.expect_digest:
+        require(receipt["digest"] == args.expect_digest,
+                f"Nightly digest {receipt['digest']} is not expected {args.expect_digest}")
+    if args.output:
+        write_json(args.output, result)
+    print(json.dumps(result, indent=2, sort_keys=True))
+    return result
+
+
+def build_parser():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+
+    nightly = commands.add_parser("nightly-receipt", help="Read and normalize the public Nightly receipt")
+    nightly.add_argument("--receipt", help="Local version-index or receipt JSON")
+    nightly.add_argument("--url", default=DEFAULT_NIGHTLY_URL)
+    nightly.add_argument("--expect-commit")
+    nightly.add_argument("--expect-digest")
+    nightly.add_argument("--output")
+    nightly.set_defaults(function=nightly_receipt)
+
+    package_parser = commands.add_parser("package", help="Copy a built demo tree and write its manifest")
+    package_parser.add_argument("--site", required=True)
+    package_parser.add_argument("--output", required=True)
+    package_parser.add_argument("--source-commit", required=True)
+    package_parser.add_argument("--source-ref", default="refs/heads/main")
+    package_parser.add_argument("--ci-verified", required=True,
+                                help="The exact-main CI decision, true or false")
+    package_parser.add_argument("--nightly-receipt")
+    package_parser.add_argument("--nightly-url", default=DEFAULT_NIGHTLY_URL)
+    package_parser.add_argument("--captured-at")
+    package_parser.add_argument("--run-id")
+    package_parser.add_argument("--run-attempt")
+    package_parser.add_argument("--workflow-ref")
+    package_parser.add_argument("--require-profile-stamp", action="store_true")
+    package_parser.add_argument("--replace", action="store_true")
+    package_parser.set_defaults(function=package)
+
+    validate = commands.add_parser("validate", help="Validate an artifact and its immutable manifest")
+    validate.add_argument("--artifact", required=True)
+    validate.add_argument("--manifest")
+    validate.add_argument("--expect-source-commit")
+    validate.add_argument("--expect-nightly-commit")
+    validate.add_argument("--expect-nightly-digest")
+    validate.add_argument("--require-profile-stamp", action="store_true")
+    validate.add_argument("--require-nightly-match", action="store_true")
+    validate.set_defaults(function=lambda args: print(json.dumps(validate_manifest(
+        args.manifest or Path(args.artifact) / MANIFEST_NAME, args.artifact,
+        expected_source=args.expect_source_commit,
+        expect_nightly_commit=args.expect_nightly_commit,
+        expect_nightly_digest=args.expect_nightly_digest,
+        require_profile_stamp=args.require_profile_stamp,
+        require_nightly_match=args.require_nightly_match), indent=2, sort_keys=True)))
+
+    archive_parser = commands.add_parser("archive", help="Create a deterministic archive and receipt")
+    archive_parser.add_argument("--artifact", required=True)
+    archive_parser.add_argument("--output", required=True)
+    archive_parser.add_argument("--receipt")
+    archive_parser.add_argument("--require-profile-stamp", action="store_true")
+    archive_parser.set_defaults(function=archive)
+
+    validate_archive_parser = commands.add_parser(
+        "validate-archive", help="Validate an archive against its receipt and embedded manifest")
+    validate_archive_parser.add_argument("--archive", required=True)
+    validate_archive_parser.add_argument("--receipt", required=True)
+    validate_archive_parser.add_argument("--require-profile-stamp", action="store_true")
+    validate_archive_parser.set_defaults(function=validate_archive)
+
+    recheck_parser = commands.add_parser(
+        "recheck", help="Recheck the live Nightly and produce a promotion/rollback decision")
+    recheck_parser.add_argument("--manifest", required=True)
+    recheck_parser.add_argument("--artifact")
+    recheck_parser.add_argument("--nightly-receipt")
+    recheck_parser.add_argument("--nightly-url", default=DEFAULT_NIGHTLY_URL)
+    recheck_parser.add_argument("--last-good-manifest")
+    recheck_parser.add_argument("--checked-at")
+    recheck_parser.add_argument("--require-profile-stamp", action="store_true")
+    recheck_parser.add_argument("--require-eligible", action="store_true")
+    recheck_parser.add_argument("--output")
+    recheck_parser.set_defaults(function=recheck)
+    return parser
+
+
+def main(argv=None):
+    args = build_parser().parse_args(argv)
+    try:
+        args.function(args)
+    except ArtifactError as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -14,6 +14,14 @@ set -euo pipefail
 
 cd "$(dirname "$0")/../web/carbon-panel"
 
+# The ordinary embed build must never compile the demo profile, even when an
+# inherited shell environment still has the selector set.
+if [ "${CARBONPANEL_BUILD_PROFILE:-}" = "demo" ]; then
+	echo "error: CARBONPANEL_BUILD_PROFILE=demo is not allowed for the ordinary build" >&2
+	exit 2
+fi
+unset CARBONPANEL_BUILD_PROFILE
+
 MEM_KB="$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo 2>/dev/null || true)"
 if [ -n "$MEM_KB" ]; then
 	BUDGET_KB=$((MEM_KB * 75 / 100))

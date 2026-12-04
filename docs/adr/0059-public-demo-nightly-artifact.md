@@ -1,0 +1,60 @@
+# ADR 0059: Read-only public demo artifact from trusted main
+
+- Status: Accepted
+- Date: 2026-12-04
+- Owners: oss-runtime
+- Relates to: ADR 0041 (bounded trusted-main nightly), ADR 0052 (channel
+  promotion gates), OSS-515, OSS-517, OSS-522
+
+## Context
+
+The public demo is a separately compiled browser-only variant of the SvelteKit
+application. It must not share the installed Panel's authenticated transport,
+demo seeds, credentials or Packet/Pages publication path. Its artifact also
+must not assume a hostname or public route before a host is deliberately
+selected.
+
+The existing Nightly publisher already proves an exact main commit and a
+dual-registry image digest. The public Nightly can still be behind main or have
+an expired Pages rollback artifact, so a successful CI or CD run alone is not
+evidence that a demo build is currently promotable.
+
+## Decision
+
+1. The demo build profile is exactly `public-demo`, selected only by the
+   compile-time opt-in `CARBONPANEL_PUBLIC_DEMO=1`. An ordinary build with the
+   variable absent remains the default and excludes demo seeds.
+2. A read-only packaging lane checks out a full 40-hex trusted-main commit,
+   verifies exact-commit push CI, builds the profile with an empty base path and
+   the SvelteKit SPA fallback, and records the public Nightly receipt. It never
+   deploys, moves a registry alias, creates a release, writes Pages/DNS or uses a
+   deployment credential.
+3. The artifact manifest is immutable with respect to compiled bytes. Its
+   `asset_sha256` covers a path-sorted list of every file except the manifest,
+   including each file hash and size. A deterministic ZIP sidecar pins the
+   archive, manifest and artifact hashes. Validation recomputes all of them and
+   refuses path traversal, absolute paths, symlinks, a non-empty base, a wrong
+   profile/opt-in, a missing entrypoint or version file, and any post-package
+   change.
+4. The manifest records the live Nightly commit, digest, state and receipt plus
+   `matches_source`. A build newer than the live Nightly is a candidate. Before
+   promotion, a fresh recheck must show that the candidate source is still the
+   latest eligible public Nightly; a newer Nightly makes it stale and a Nightly
+   behind main holds it.
+5. Promotion is not part of this lane. The last-good rollback design retains the
+   prior qualified manifest, archive and receipt, requires the candidate to
+   descend from that commit, and restores the retained bytes after a failed
+   preview or verification. A historical SHA is never rebuilt to claim byte
+   identity.
+6. The lane is independent of the Stable scheduler, `pages-deploy`, the
+   `/docs/candidate/<sha>/` path and every existing Pages writer. It uploads only
+   a workflow staging artifact named `public-demo-<full-sha>`.
+
+## Consequences
+
+A demo candidate can be built and audited for any exact successful main commit
+without waiting for Nightly or touching production. It cannot be promoted merely
+because packaging succeeded: the live Nightly recheck and retained last-good
+artifact remain separate gates. The current stale Nightly or broken Pages
+rollback baseline is reported as a held candidate, not repaired or masked by this
+lane.
