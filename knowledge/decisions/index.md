@@ -78,6 +78,7 @@
 - [Scheduled update dashboard card](scheduled-update-dashboard-card.md) — The open staged batch appears as one compact dashboard card beside telemetry, reviewed through the same dialog used to create it.
 - [Scoped local dev-nightly updater](dev-nightly-local-updater.md) — Digest identity, scope and rollback rules for the local WSL Compose updater.
 - [Server configuration batch-read fencing](server-configuration-batch-read-fencing.md) — The Configuration screen applies only the newest staging-window read for the displayed panel and clears a previous panel's applied window on a switch.
+- [Server Configuration is schedule-only while active](server-configuration-active-schedule-only.md) — An immediate Configuration save requires a node-confirmed stop; an active instance can only stage its changed environment values on the one shared batch.
 - [Server work temp is on the data volume](server-work-temp.md) — Modpack downloads, extracts, and native libraries use /data/.tmp, not the 64 MiB noexec /tmp tmpfs.
 - [SERVER_HEALTHY event ownership](server-healthy-event-ownership.md) — The collector announces an ordinary boot health transition while the reconciler announces recovery from an observed unhealthy state.
 - [Shared lazy editor runtime](editor-runtime.md) — Both Monaco views share a cached lazy bootstrap while owning their editor models and pending-load lifetime.

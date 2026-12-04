@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 // Real-DOM coverage for the configuration screen after scheduling moved into
-// the floating bar dialog and Overview. The screen owns the form and immediate
-// apply; it has no scheduling entry point of its own.
+// the floating bar dialog and Overview. A confirmed-stopped server keeps the
+// immediate apply. An active server is schedule-only: the section refuses the
+// direct save and either delegates its schedule action to the shared bar
+// (OSS-511) or points at that bar until the integration lands.
 import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 // @ts-expect-error -- Bun supplies this test-only module; the app tsconfig omits Bun types.
@@ -40,6 +42,11 @@ const { mount, unmount } = await import('svelte');
 const { createClassComponent } = await import('svelte/legacy');
 const { create } = await import('@bufbuild/protobuf');
 const { rpcClient } = await import('$lib/api/rpc-client');
+const { dirtySectionEntries } = await import('$lib/stores/dirty-sections.svelte');
+
+type RegisteredEntry = import('$lib/stores/dirty-sections.svelte').DirtySectionEntry & {
+	saveReady?: () => boolean;
+};
 const { ServerSchema, ServerStatus } = await import('$lib/proto/carbonpanel/v1/common_pb');
 const { ConfigApplyWindow, ConfigCategorySchema, ConfigPropertySchema } =
 	await import('$lib/proto/carbonpanel/v1/config_pb');
@@ -273,6 +280,76 @@ test('the Configuration form has no separate scheduling entry point', async () =
 		target.remove();
 	}
 });
+
+function configurationEntry(): RegisteredEntry {
+	let entries: RegisteredEntry[] = [];
+	dirtySectionEntries.subscribe((value) => {
+		entries = value as unknown as RegisteredEntry[];
+	})();
+	const entry = entries.find((candidate) => candidate.id === 'configuration');
+	assert.ok(entry, 'the Configuration section registers with the shared bar');
+	return entry;
+}
+
+for (const status of [ServerStatus.RUNNING, ServerStatus.PAUSED, ServerStatus.DEEPSLEEP]) {
+	test(`an active (${ServerStatus[status]}) server exposes scheduling but no immediate apply`, async () => {
+		const requests: Array<Record<string, unknown>> = [];
+		const configClient = {
+			getServerConfig: async () => ({ categories: config('live') }),
+			getUpdateBatch: async () => closedBatch(),
+			updateServerConfig: async (request: Record<string, unknown>) => {
+				requests.push(request);
+				return { categories: config('live') };
+			}
+		};
+		(rpcClient as unknown as { config: typeof configClient }).config = configClient;
+
+		const activeServer = create(ServerSchema, {
+			id: `srv-active-${status}`,
+			name: 'active',
+			status
+		});
+		const target = document.createElement('div');
+		document.body.appendChild(target);
+		const ui = createClassComponent({
+			component: ServerConfiguration as never,
+			target,
+			props: { server: activeServer }
+		});
+
+		try {
+			await flush();
+			editMotd(target, 'scheduled-only');
+			await flush(10);
+
+			assert.equal(button(target, 'Apply now'), undefined, 'no immediate apply path is offered');
+			assert.equal(
+				target.textContent?.includes('schedule changes from the Unsaved changes bar'),
+				true,
+				'the section explains the schedule-only state'
+			);
+
+			const entry = configurationEntry();
+			assert.equal(entry.isDirty(), true);
+			assert.equal(entry.saveReady?.(), false, 'the bar must not offer an immediate save');
+			assert.equal(entry.scheduleReady?.(), true, 'the bar can still stage this section');
+
+			await assert.rejects(entry.save(), /not confirmed stopped/);
+			assert.equal(requests.length, 0, 'the direct save refusal never reaches the RPC');
+
+			await entry.schedule!({ choice: 'next_restart', applyAtUnix: 0, idleMinutes: 0 }, 0, '', {
+				silent: true
+			});
+			assert.equal(requests.length, 1);
+			assert.equal(requests[0].stage, true);
+			assert.equal(requests[0].window, ConfigApplyWindow.NEXT_RESTART);
+			assert.equal(requests[0].serverId, activeServer.id);
+		} finally {
+			ui.$destroy();
+			target.remove();
+		}
+	});
+}
 
 test('Apply now is an immediate save and never stages a window', async () => {
 	const requests: Array<Record<string, unknown>> = [];
