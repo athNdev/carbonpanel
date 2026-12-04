@@ -119,7 +119,7 @@
       "dynamic": false,
       "linkPrefix": null,
       "stage": "artifact",
-      "marker": "Manage your user account",
+      "marker": "Manage account details, security, and API tokens",
       "evidence": "artifact.deep-link"
     },
     {

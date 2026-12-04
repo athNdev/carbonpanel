@@ -35,7 +35,7 @@ Design baseline: `40bc3a0e09675299195bda5a9083c84289c3cfac`
 | `/modules` | static | artifact | artifact.deep-link | Modules |
 | `/players` | static | artifact | artifact.deep-link |  |
 | `/players/:key` | dynamic | artifact | artifact.deep-link |  |
-| `/profile` | static | artifact | artifact.deep-link | Manage your user account |
+| `/profile` | static | artifact | artifact.deep-link | Manage account details, security, and API tokens |
 | `/servers` | static | artifact | artifact.deep-link | Servers |
 | `/servers/:id` | dynamic | artifact | artifact.deep-link |  |
 | `/servers/new` | static | artifact | artifact.deep-link |  |
