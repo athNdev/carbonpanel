@@ -78,6 +78,7 @@
 - [Runtime artifact format support — Alternatives + Consequence](runtime-artifact-formats-alternatives.md) — Publishing converted VHDX/VMDK/VDI images from qemu-img output would claim
 - [Runtime artifact format support — Decision](runtime-artifact-formats-decision.md) — Candidate artifact kinds and the evidence required before publication.
 - [Runtime artifact format support — Decision (part 2)](runtime-artifact-formats-decision-2.md) — A filename suffix or byte count is never a deployable-artifact claim.
+- [Scheduled memory changes](staged-memory-scheduling.md) — Memory is a typed next-restart runtime field with owning-node capacity admission, publication revalidation, and exact-MB review.
 - [Scheduled update dashboard card](scheduled-update-dashboard-card.md) — The open staged batch appears as one compact dashboard card beside telemetry, reviewed through the same dialog used to create it.
 - [Scoped local dev-nightly updater](dev-nightly-local-updater.md) — Digest identity, scope and rollback rules for the local WSL Compose updater.
 - [Server configuration batch-read fencing](server-configuration-batch-read-fencing.md) — The Configuration screen applies only the newest staging-window read for the displayed panel and clears a previous panel's applied window on a switch.

@@ -28,7 +28,8 @@ sources:
 - `ServerService.StageServerRuntimeUpdate` records a typed `ServerRuntimePatch`
   item in the server's batch, mapped to `servers/update`. Absent proto fields mean
   not supplied; explicit empty `loader_version` clears a pin. Name-only patches
-  never recreate; version, loader, pin and image are engine fields.
+  never recreate; version, loader, pin, image and memory are engine fields.
+- Memory is an engine field with capacity admission; see [Scheduled memory changes](staged-memory-scheduling.md).
 - The first window is next restart only. Timed, idle, cron and legacy cron
   batches are refused, never retargeted; a staged or applied engine row refuses
   an AT_TIME/IDLE retarget or cron join with the same reviewed batch id and
@@ -51,9 +52,8 @@ sources:
 
 # Consequences
 
-Immediate `UpdateServer` recreates only changed restart-bound values (engine
-fields, ports, max players, memory, overrides) when stored and observed container
-state are stopped; name/description stay immediate and OSS-509 no-ops hold.
+Immediate `UpdateServer` recreates only changed restart-bound values when the
+stored and observed container are stopped; active engine fields and memory schedule.
 
 # Read next
 - [Staged server updates](../invariants/staged-updates.md)

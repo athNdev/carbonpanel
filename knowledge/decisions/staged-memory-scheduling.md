@@ -1,0 +1,55 @@
+---
+type: Decision
+title: Scheduled memory changes
+description: Memory is a typed next-restart runtime field with owning-node capacity admission, publication revalidation, and exact-MB review.
+status: stable
+owners: [oss-runtime]
+code_refs:
+  - internal/db/staged_runtime.go
+  - internal/db/models.go
+  - internal/rpc/services/server.go
+  - internal/scheduler/scheduler.go
+  - internal/staging/apply.go
+  - internal/rpc/services/server_runtime_memory_test.go
+  - web/carbon-panel/src/lib/features/servers/server-edit-intent.ts
+  - web/carbon-panel/src/lib/features/servers/server-field-scheduling.ts
+  - proto/carbonpanel/v1/server.proto
+sources:
+  - title: Typed runtime patches in the one staged batch
+    resource: staged-runtime-patch.md
+  - title: Staged server updates
+    resource: ../invariants/staged-updates.md
+  - title: Schedulable operations matrix
+    resource: ../../docs/research/schedulable-operations-matrix.md
+---
+
+# Choice
+
+`ServerRuntimePatch.memory` is the container allocation in MiB. Proto
+presence distinguishes an absent field from an explicit value; zero or a
+negative value is refused. Memory is an engine field, so it uses the one
+next-restart runtime item and requests a container replacement.
+
+Staging an increase reuses the normal `UpdateServer` owning-node capacity
+validation against allocated memory plus the delta. An insufficient or
+unreadable node refuses before the batch row is written, and the UI shows the
+specific limit while keeping the draft. A decrease is not blocked.
+
+Publication reads the staged base and refuses if the live memory moved. It
+applies the value, updates the `ServerConfig` `memory`/`max_memory`/`init_memory`
+mirrors and then revalidates capacity before any container mutation. A refusal
+compensates the runtime row and config mirror, keeps the batch staged, and never
+touches the container. The container limit and environment use the staged value.
+
+# Consequences
+
+A confirmed stopped immediate save keeps the historical `UpdateServer` memory
+path. While active, memory is schedule-only and joins the typed Next restart
+batch; ports, max players and Docker overrides stay stopped-only. The staging
+dialog and Overview card review render `Memory: <N> MB` from the stored item
+summary. Restart, boot and scheduler lifecycle paths share the same
+revalidation and compensation.
+
+# Read next
+- [Typed runtime patches in the one staged batch](staged-runtime-patch.md)
+- [Overview server-edit field intent](server-edit-field-intent.md)
