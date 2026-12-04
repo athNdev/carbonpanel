@@ -263,6 +263,18 @@ try {
   await page.waitForFunction(
     () => document.documentElement.getAttribute("data-carbon-motion") === "reduced",
   );
+  fleet[0].status = "SERVER_STATUS_STARTING";
+  await page.reload();
+  await settle();
+  await page.waitForFunction(
+    () => document.documentElement.getAttribute("data-carbon-motion") === "reduced",
+  );
+  assert.equal(await orbit().count(), 1, "the static activity marker remains");
+  assert.equal(
+    await orbit().evaluate((el) => getComputedStyle(el).animationName),
+    "none",
+    "stored reduced motion stops the orbit",
+  );
   fleet[0].status = "SERVER_STATUS_STOPPED";
   await page.reload();
   await settle();
