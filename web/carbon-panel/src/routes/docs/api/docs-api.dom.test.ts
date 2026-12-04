@@ -11,6 +11,8 @@ import '../../../../test/dom-setup.mjs';
 // @ts-expect-error -- Bun supplies this test-only module; the app tsconfig omits Bun types.
 import { mock } from 'bun:test';
 
+import serviceCatalog from './service-catalog.json';
+
 // Happy DOM refuses to attach an iframe by default, but the production proof
 // needs the real viewer element. Allowing the empty about:blank document does
 // not fetch anything; the demo proof never mounts an iframe at all.
@@ -83,6 +85,32 @@ function textOf(el: Element | null): string {
 	return (el?.textContent ?? '').replace(/\s+/g, ' ').trim();
 }
 
+function assertCatalogMatchesFixture(target: Element) {
+	const total = target.querySelector('[data-testid="service-catalog-total"]');
+	assert.ok(total, 'the catalog total is rendered');
+	assert.equal(
+		textOf(total),
+		`${serviceCatalog.totals.services} services · ${serviceCatalog.totals.methods} methods`
+	);
+	assert.doesNotMatch(textOf(target), /\b15 services\b/, 'the stale total is not rendered');
+	assert.doesNotMatch(textOf(target), /\b155 methods\b/, 'the stale method total is not rendered');
+
+	const rows = [...target.querySelectorAll('[data-testid="service-row"]')];
+	assert.equal(rows.length, serviceCatalog.totals.services, 'every service row is rendered');
+	const renderedMethods = serviceCatalog.services.reduce(
+		(sum, service) => sum + service.methods,
+		0
+	);
+	assert.equal(renderedMethods, serviceCatalog.totals.methods, 'row counts sum to the total');
+
+	for (const service of serviceCatalog.services) {
+		const row = rows.find((candidate) => candidate.getAttribute('data-service') === service.name);
+		assert.ok(row, `${service.name} is rendered`);
+		const label = `${service.methods} ${service.methods === 1 ? 'method' : 'methods'}`;
+		assert.match(textOf(row), new RegExp(`\\b${label}\\b`));
+	}
+}
+
 afterEach(() => {
 	cleanup?.();
 	document.body.innerHTML = '';
@@ -138,6 +166,7 @@ test('a public-demo session renders the honest notice with no viewer, spec link 
 	assert.match(textOf(target), /Static ConnectRPC and REST catalog/);
 	assert.match(textOf(target), /Service catalog/);
 	assert.match(textOf(target), /Additional REST endpoints/);
+	assertCatalogMatchesFixture(target);
 	assert.match(
 		textOf(target),
 		/Generated spec endpoint; served by a running Carbon Panel controller/,
@@ -173,7 +202,8 @@ test('the production seam keeps the Scalar viewer, live badge and raw spec link'
 	assert.match(textOf(target), /Interactive reference/);
 	assert.match(textOf(target), /Loading API reference…/);
 	assert.match(textOf(target), /Generated from the service OpenAPI spec\./);
-	assert.match(textOf(target), /All ConnectRPC services in the live spec/);
+	assert.match(textOf(target), /All generated ConnectRPC services/);
+	assertCatalogMatchesFixture(target);
 
 	const source = readFileSync(new URL('./+page.svelte', import.meta.url), 'utf8');
 	assert.match(source, /url: '\/api\/v1\/openapi\.yaml'/);

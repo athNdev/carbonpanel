@@ -16,6 +16,8 @@ one at https://mozilla.org/MPL/2.0/.
 	import { CarbonBreadcrumbs, CarbonTag, CarbonPageHeader } from '$lib/components/carbon';
 	import { theme as preferenceTheme } from '$lib/display-preferences.svelte';
 
+	import serviceCatalog from './service-catalog.json';
+
 	// The isolated public demo has no controller, so it cannot serve the spec the
 	// Scalar viewer reads. The ordinary product build must keep the viewer.
 	const publicDemo = isPublicDemoSession();
@@ -135,31 +137,18 @@ one at https://mozilla.org/MPL/2.0/.
 		};
 	});
 
-	// ConnectRPC service catalog. Method counts verified against
-	// proto/carbonpanel/v1/*.proto (package carbonpanel.v1, 155 methods total).
-	// The Scalar viewer below renders the live spec served from
-	// /api/v1/openapi.yaml (regenerated via `make gen`), so this catalog only
-	// mirrors service names + procedure roots, never method detail.
-	const connectServices: { name: string; methods: number; blurb: string }[] = [
-		{ name: 'AuthService', methods: 18, blurb: 'Session, OIDC, API keys' },
-		{ name: 'ServerService', methods: 15, blurb: 'Lifecycle, migrate, console' },
-		{ name: 'ModpackService', methods: 15, blurb: 'Index, import, versions' },
-		{ name: 'ModuleService', methods: 18, blurb: 'Sidecars, lifecycle hooks' },
-		{ name: 'FileService', methods: 16, blurb: 'Browse, edit, transfer' },
-		{ name: 'TaskService', methods: 12, blurb: 'Schedules, runs' },
-		{ name: 'ProxyService', methods: 12, blurb: 'Routing, virtual hosts' },
-		{ name: 'RoleService', methods: 10, blurb: 'RBAC roles' },
-		{ name: 'ModService', methods: 7, blurb: 'Mod install, versions' },
-		{ name: 'NodeService', methods: 6, blurb: 'Docker nodes, placement' },
-		{ name: 'ConfigService', methods: 8, blurb: 'Settings, config, credential validation' },
-		{ name: 'UserService', methods: 5, blurb: 'Users, profiles' },
-		{ name: 'SupportService', methods: 4, blurb: 'Diagnostics, bundles' },
-		{ name: 'UploadService', methods: 4, blurb: 'Upload sessions' },
-		{ name: 'MinecraftService', methods: 3, blurb: 'Versions, loaders' }
-	];
+	// ConnectRPC service catalog, generated from proto/carbonpanel/v1/*.proto by
+	// scripts/generate-docs-service-catalog.mjs. The counts include every service
+	// and RPC in the source contracts; the drift test fails if this fixture and
+	// the proto tree disagree. The Scalar viewer below renders the live spec
+	// served from /api/v1/openapi.yaml (regenerated via `make gen`), so this
+	// catalog only mirrors service names + procedure roots, never method detail.
+	const connectServices = serviceCatalog.services;
+	const serviceTotals = serviceCatalog.totals;
 
-	// Plain-REST endpoints that live outside the ConnectRPC services (and
-	// therefore outside the generated OpenAPI spec). Paths verified against
+	// Selected plain-REST routes registered beside the ConnectRPC services. This
+	// is a curated table, not an exhaustive route list; several rows are
+	// compatibility adapters for generated procedures. Paths verified against
 	// internal/rpc/server.go and internal/rpc/handlers/.
 	const restEndpointCatalog: { method: string; path: string; blurb: string }[] = [
 		{ method: 'GET', path: '/api/v1/openapi.yaml', blurb: 'Live OpenAPI spec backing this viewer' },
@@ -235,6 +224,10 @@ one at https://mozilla.org/MPL/2.0/.
 		if (method === 'PUT' || method === 'PATCH' || method === 'DELETE') return 'purple';
 		return 'gray';
 	}
+
+	function methodCount(count: number): string {
+		return `${count} ${count === 1 ? 'method' : 'methods'}`;
+	}
 </script>
 
 <div class="w-full space-y-6 bg-background text-foreground">
@@ -249,7 +242,9 @@ one at https://mozilla.org/MPL/2.0/.
 	>
 		{#snippet tag()}
 			<CarbonTag type="blue" size="sm">ConnectRPC</CarbonTag>
-			<CarbonTag type="gray" size="sm">15 services · 155 methods</CarbonTag>
+			<CarbonTag type="gray" size="sm" data-testid="service-catalog-total"
+				>{serviceTotals.services} services · {serviceTotals.methods} methods</CarbonTag
+			>
 		{/snippet}
 		{#snippet actions()}
 			{#if !publicDemo}
@@ -355,8 +350,8 @@ one at https://mozilla.org/MPL/2.0/.
 			</h2>
 			<p class="mt-0.5 font-sans text-xs text-muted-foreground">
 				{publicDemo
-					? 'Static ConnectRPC service catalog'
-					: 'All ConnectRPC services in the live spec'} · procedure root
+					? 'Static ConnectRPC service catalog generated from proto/carbonpanel/v1'
+					: 'All generated ConnectRPC services'} · procedure root
 				<span class="font-mono text-muted-foreground"
 					>/carbonpanel.v1.&lt;Service&gt;/&lt;Method&gt;</span
 				>
@@ -364,10 +359,14 @@ one at https://mozilla.org/MPL/2.0/.
 		</div>
 		<div class="motion-stagger-fade grid gap-px bg-secondary sm:grid-cols-2 lg:grid-cols-3">
 			{#each connectServices as service (service.name)}
-				<div class="bg-card p-4 transition-colors hover:bg-accent">
+				<div
+					class="bg-card p-4 transition-colors hover:bg-accent"
+					data-testid="service-row"
+					data-service={service.name}
+				>
 					<div class="flex items-center justify-between gap-2">
 						<span class="truncate font-mono text-sm text-foreground">{service.name}</span>
-						<CarbonTag type="cyan" size="sm">{service.methods} methods</CarbonTag>
+						<CarbonTag type="cyan" size="sm">{methodCount(service.methods)}</CarbonTag>
 					</div>
 					<p class="mt-1 truncate font-mono text-xs text-muted-foreground">
 						/carbonpanel.v1.{service.name}/…
@@ -385,8 +384,8 @@ one at https://mozilla.org/MPL/2.0/.
 				Additional REST endpoints
 			</h2>
 			<p class="mt-0.5 font-sans text-xs text-muted-foreground">
-				Packwiz Studio, mod search, streaming transfers — served outside ConnectRPC, not in the
-				generated spec
+				Selected plain-REST routes registered beside ConnectRPC — Packwiz Studio, mod search,
+				streaming transfers, compatibility adapters; not an exhaustive route list
 			</p>
 		</div>
 		<div class="overflow-x-auto">
