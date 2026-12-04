@@ -281,6 +281,8 @@ export function createDemoServerContent(): DemoServerContent {
 				templates = templates.filter((template) => template.category.toLowerCase() === category);
 			}
 			return create(ListModuleTemplatesResponseSchema, {
+				// Guarded seam: returned templates never alias `moduleTemplates`,
+				// so a consumer mutation cannot leak into the next read.
 				templates: templates.map((template) => clone(ModuleTemplateSchema, template))
 			});
 		},

@@ -27,6 +27,11 @@ mock.module('$app/env', () => ({ browser: true }));
 mock.module('$app/state', () => ({
 	page: { url: new URL('http://localhost/servers/srv-1'), params: { id: 'srv-1' }, data: {} }
 }));
+// The file editor otherwise boots Monaco, which is outside this DOM test's
+// scope and dominates its runtime. getFile still proves the edit path opened.
+mock.module('$lib/features/editor/runtime', () => ({
+	loadEditorRuntime: () => new Promise(() => {})
+}));
 
 const errorToasts: string[] = [];
 mock.module('svelte-sonner', () => ({
@@ -52,6 +57,16 @@ type FileClient = {
 		content: Uint8Array;
 		mimeType?: string;
 	}>;
+	moveFile?: (request: {
+		serverId: string;
+		sourcePath: string;
+		destinationPath: string;
+	}) => Promise<unknown>;
+	copyFile?: (request: {
+		serverId: string;
+		sourcePath: string;
+		destinationPath: string;
+	}) => Promise<unknown>;
 };
 type FileResponse = Awaited<ReturnType<FileClient['listFiles']>>;
 
@@ -61,8 +76,12 @@ afterEach(() => {
 	(rpcClient as unknown as { file: FileClient }).file = originalFileClient as unknown as FileClient;
 });
 
-function stubFileClient(listFiles: FileClient['listFiles'], getFile?: FileClient['getFile']) {
-	(rpcClient as unknown as { file: FileClient }).file = { listFiles, getFile };
+function stubFileClient(
+	listFiles: FileClient['listFiles'],
+	getFile?: FileClient['getFile'],
+	overrides: Partial<Pick<FileClient, 'moveFile' | 'copyFile'>> = {}
+) {
+	(rpcClient as unknown as { file: FileClient }).file = { listFiles, getFile, ...overrides };
 }
 
 // Build the failure through the real interceptor rather than hand-setting a
@@ -370,7 +389,23 @@ test('read-only demo rows stay non-draggable and keyboard write shortcuts stay i
 });
 
 test('ordinary product rows stay draggable and Enter/Delete still act', async () => {
-	stubFileClient(async () => ({ files: [directory('plugins'), file('server.properties')] }));
+	const getFileCalls: string[] = [];
+	const moves: Array<{ serverId: string; sourcePath: string; destinationPath: string }> = [];
+	stubFileClient(
+		async () => ({ files: [directory('plugins'), file('server.properties')] }),
+		async (request) => {
+			getFileCalls.push(request.path);
+			return {
+				content: new TextEncoder().encode('motd=ordinary product\n'),
+				mimeType: 'text/plain'
+			};
+		},
+		{
+			moveFile: async (request) => {
+				moves.push(request);
+			}
+		}
+	);
 	const editorUi = mountUi({ readOnly: false });
 	try {
 		await flush();
@@ -393,16 +428,43 @@ test('ordinary product rows stay draggable and Enter/Delete still act', async ()
 		assert.equal(dragOver.defaultPrevented, true, 'a folder accepts a product drag');
 		assert.equal(folderRow.className.includes('bg-primary/20'), true, 'the drop target highlights');
 
+		const drop = dragEvent('drop', transfer);
+		folderRow.dispatchEvent(drop);
+		await flush();
+		assert.equal(drop.defaultPrevented, true, 'a folder consumes the product drop');
+		assert.deepEqual(
+			moves,
+			[
+				{
+					serverId: 'srv-1',
+					sourcePath: '/server.properties',
+					destinationPath: '/plugins/server.properties'
+				}
+			],
+			'the ordinary drop performs the move RPC'
+		);
+
 		const tree = editorUi.target.querySelector('[role="tree"]') as HTMLElement;
 		keydown(tree, 'ArrowDown');
 		await flush();
 		keydown(tree, 'Enter');
 		await flush();
 		assert.equal(
-			folderRow.getAttribute('aria-expanded'),
+			(editorUi.target.querySelector('[data-path="/plugins"]') as HTMLElement).getAttribute(
+				'aria-expanded'
+			),
 			'true',
 			'Enter expands the focused folder'
 		);
+
+		const baselineDialogs = dialogCount();
+		keydown(tree, 'ArrowDown');
+		await flush();
+		const enterFile = keydown(tree, 'Enter');
+		await flush();
+		assert.equal(enterFile.defaultPrevented, true, 'Enter is handled by the file row');
+		assert.ok(getFileCalls.includes('/server.properties'), 'Enter opens the ordinary file editor');
+		assert.ok(dialogCount() > baselineDialogs, 'the editor dialog opens');
 	} finally {
 		editorUi.unmount();
 	}

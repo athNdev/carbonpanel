@@ -116,7 +116,7 @@ export const DEMO_MOD_RESULTS: BrowseModResult[] = [
 		id: 'demo-paper-essentials',
 		slug: 'paper-essentials-sample',
 		title: 'Essentials Sample',
-		description: 'Synthetic Paper plugin for the shipped paper/1.21.4 demo server.',
+		description: 'Synthetic Paper plugin for the shipped paper/1.21.1 demo server.',
 		iconUrl: '',
 		author: 'Carbon Demo',
 		downloads: BigInt(6400),
@@ -146,9 +146,10 @@ export const DEMO_MOD_RESULTS: BrowseModResult[] = [
  * Loader/version compatibility for the synthetic mod results and versions.
  * The browse RPC filters by the requested loader and Minecraft version, so a
  * Paper request must never receive these Fabric/NeoForge fixtures. Each shipped
- * demo server that can browse (paper/1.21.4 and neoforge/1.21.1) has at least
- * one compatible result; a loader/version pair with no fixture stays empty
- * instead of borrowing another loader's content.
+ * demo server that can browse (paper/1.21.1 and neoforge/1.21.1) has at least
+ * one compatible result; the Paper plugin also stays compatible with 1.21.4.
+ * A loader/version pair with no fixture stays empty instead of borrowing
+ * another loader's content.
  */
 export const DEMO_MOD_COMPATIBILITY: Record<string, { loaders: string[]; mcVersions: string[] }> = {
 	'demo-sodium-like': { loaders: ['fabric', 'quilt'], mcVersions: ['1.21.1', '1.21'] },
@@ -159,7 +160,7 @@ export const DEMO_MOD_COMPATIBILITY: Record<string, { loaders: string[]; mcVersi
 	},
 	'demo-paper-essentials': {
 		loaders: ['paper', 'purpur', 'spigot', 'bukkit'],
-		mcVersions: ['1.21.4']
+		mcVersions: ['1.21.1', '1.21.4']
 	},
 	'demo-neoforge-gameplay': { loaders: ['neoforge', 'forge'], mcVersions: ['1.21.1'] }
 };

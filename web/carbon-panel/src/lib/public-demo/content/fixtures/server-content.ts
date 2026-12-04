@@ -370,9 +370,10 @@ export function demoOperations(serverId: DemoContentServerId): LifecycleOperatio
 }
 
 /**
- * Fresh copies of the template seed. Protobuf messages are mutable, and the
- * template port messages are referenced by installed modules, so every read
- * gets its own graph instead of aliasing this module-level seed.
+ * Per-runtime copies of the template seed. The guarded read-path clone is in
+ * `listModuleTemplates`: a returned template never aliases this runtime's seed,
+ * so a visitor mutation cannot leak into the next read. Keeping the reset copy
+ * separate also isolates the module-level fixture from every runtime.
  */
 export function cloneDemoModuleTemplates(): ModuleTemplate[] {
 	return DEMO_MODULE_TEMPLATES.map((template) => clone(ModuleTemplateSchema, template));
