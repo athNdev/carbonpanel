@@ -1165,7 +1165,8 @@ func (r *Reconciler) updateRoute(ctx context.Context, server *db.Server) {
 // when the previous row was creating or starting. Create, unpause, and
 // StartServer share this writer so a panel-initiated start is not announced
 // twice (D-005). SERVER_STOP is still skipped when the RPC already recorded
-// stopping. SERVER_HEALTHY is only the recovery from unhealthy.
+// stopping. In the reconciler, SERVER_HEALTHY is the recovery from unhealthy;
+// the metrics collector covers an ordinary boot transition.
 func (r *Reconciler) emitTransition(ctx context.Context, server *db.Server, from, to db.ServerStatus, reason string) {
 	if r.log != nil {
 		r.log.Info("reconciler: server %s transitioned %s -> %s%s", server.Name, from, to, reasonSuffix(reason))
@@ -1440,7 +1441,14 @@ func decide(desired db.ServerStatus, obs observedState, detached, selfHeal bool)
 			return decision{action: actStop}
 		}
 		if desired == db.StatusUnhealthy {
-			// Preserve the explicit unhealthy signal.
+			// A health probe that recovers must clear the unhealthy signal.
+			// Keeping it sticky would make a server that briefly failed one
+			// probe (for example while paused and resumed) permanently refuse
+			// the manual freeze and deep-sleep RPCs, which require Running.
+			if obs.Status == db.StatusRunning {
+				return decision{status: db.StatusRunning, reconcileRoute: true}
+			}
+			// Still unhealthy: preserve the explicit signal.
 			return decision{}
 		}
 		if obs.Status == desired {

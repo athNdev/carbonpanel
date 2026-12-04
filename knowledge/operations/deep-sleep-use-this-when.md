@@ -38,14 +38,14 @@ owner.
 
 # Manual operator modes
 
-`PauseServer` and `DeepSleepServer` are the operator-driven entries into the
-same two managers the idle policies use: `PauseServer` freezes a running
-container with the cgroup freezer (`HibernateServer`), `DeepSleepServer` parks
-it with `SleepServer`. Both refuse a server that is not running, both refuse
-while another lifecycle operation is journaled for that server, and both fail
-closed with `UNAVAILABLE` when the composition root wired no manager. Both are
-authorized as `servers/stop` scoped to the server id, so a scoped role may park
-only its own server. `StartServer` unwakes a frozen or deeply asleep server.
+`PauseServer` and `DeepSleepServer` use the same managers as idle policy:
+`PauseServer` freezes a running container (`HibernateServer`);
+`DeepSleepServer` parks it (`SleepServer`). Both refuse a server that is not
+running or has another journaled lifecycle operation, and fail closed with
+`UNAVAILABLE` without a manager. Both are `servers/stop` scoped to the server
+id; `StartServer` unwakes a frozen or deeply asleep server. A recovered health
+probe clears `Unhealthy` back to `Running`, so a brief pause/resume blip does
+not leave the manual modes refusing.
 
 # Known gap
 
