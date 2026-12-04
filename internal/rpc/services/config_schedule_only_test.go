@@ -44,13 +44,21 @@ func newConfigDockerFixture(t *testing.T, containerID, containerState string) (*
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/containers/"+containerID+"/json") {
 			atomic.AddInt32(&calls.inspections, 1)
+			state := map[string]any{
+				"Status":  containerState,
+				"Running": containerState == "running",
+			}
+			// Docker reports an unhealthy container as running with a failing
+			// health check, not with status "unhealthy".
+			if containerState == "unhealthy" {
+				state["Status"] = "running"
+				state["Running"] = true
+				state["Health"] = map[string]any{"Status": "unhealthy"}
+			}
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"Id": containerID,
-				"State": map[string]any{
-					"Status":  containerState,
-					"Running": containerState == "running",
-				},
+				"Id":    containerID,
+				"State": state,
 			})
 			return
 		}
@@ -170,6 +178,140 @@ func TestUpdateServerConfigImmediateRefusesStaleStoppedRow(t *testing.T) {
 	assert.Equal(t, "live", *liveMOTD(t, store, serverID))
 	assert.EqualValues(t, 1, atomic.LoadInt32(&calls.inspections), "only the status observation runs")
 	assert.Zero(t, atomic.LoadInt32(&calls.mutations))
+}
+
+// TestUpdateServerConfigImmediateRefusesStoppedRowWithActiveContainer covers a
+// stored stopped row whose container is paused or unhealthy: the observation is
+// authoritative even when the cached status claims stopped.
+func TestUpdateServerConfigImmediateRefusesStoppedRowWithActiveContainer(t *testing.T) {
+	ctx := context.Background()
+	for i, state := range []string{"paused", "unhealthy"} {
+		t.Run(state, func(t *testing.T) {
+			serverID := fmt.Sprintf("config-observed-%d", i)
+			containerID := "cont-" + serverID
+			svc, store, calls := newConfigDockerFixture(t, containerID, state)
+			createConfigServer(t, store, &storage.Server{
+				ID: serverID, Name: serverID, NodeID: "local", Port: 28110 + i, Memory: 1024,
+				ContainerID: containerID, Status: storage.StatusStopped,
+			})
+			seedConfigMOTD(t, store, serverID, "live")
+
+			_, err := svc.UpdateServerConfig(ctx, connect.NewRequest(&v1.UpdateServerConfigRequest{
+				ServerId: serverID,
+				Updates:  map[string]string{"motd": "applied-now"},
+			}))
+			require.Error(t, err)
+			var connectErr *connect.Error
+			require.ErrorAs(t, err, &connectErr)
+			assert.Equal(t, connect.CodeFailedPrecondition, connectErr.Code())
+			assert.Contains(t, connectErr.Message(), "not confirmed stopped")
+			assert.Equal(t, "live", *liveMOTD(t, store, serverID), "the live row is not written")
+			assert.EqualValues(t, 1, atomic.LoadInt32(&calls.inspections))
+			assert.Zero(t, atomic.LoadInt32(&calls.mutations), "the refusal never mutates Docker")
+		})
+	}
+}
+
+// TestUpdateServerConfigImmediateRefusesMissingNodeWithConfiguredPool keeps a
+// non-nil pool fail-closed when its strict client lookup cannot resolve the
+// owning node.
+func TestUpdateServerConfigImmediateRefusesMissingNodeWithConfiguredPool(t *testing.T) {
+	ctx := context.Background()
+	const serverID, containerID = "config-missing-node", "cont-config-missing-node"
+	svc, store, calls := newConfigDockerFixture(t, containerID, "exited")
+	require.NotNil(t, svc.pool, "the pool itself is configured")
+	createConfigServer(t, store, &storage.Server{
+		ID: serverID, Name: serverID, NodeID: "node-missing", Port: 28112, Memory: 1024,
+		ContainerID: containerID, Status: storage.StatusStopped,
+	})
+	seedConfigMOTD(t, store, serverID, "live")
+
+	_, err := svc.UpdateServerConfig(ctx, connect.NewRequest(&v1.UpdateServerConfigRequest{
+		ServerId: serverID,
+		Updates:  map[string]string{"motd": "applied-now"},
+	}))
+	require.Error(t, err)
+	var connectErr *connect.Error
+	require.ErrorAs(t, err, &connectErr)
+	assert.Equal(t, connect.CodeFailedPrecondition, connectErr.Code())
+	assert.Contains(t, connectErr.Message(), "cannot confirm")
+	assert.Contains(t, connectErr.Message(), "node-missing")
+	assert.Equal(t, "live", *liveMOTD(t, store, serverID))
+	assert.Zero(t, atomic.LoadInt32(&calls.inspections), "no container is inspected without a client")
+	assert.Zero(t, atomic.LoadInt32(&calls.mutations))
+}
+
+// TestUpdateServerConfigStageAppendsToReviewedBatch proves stage=true appends
+// to the batch the caller reviewed, using its id and revision, and that a stale
+// revision is refused without touching the live row or Docker.
+func TestUpdateServerConfigStageAppendsToReviewedBatch(t *testing.T) {
+	ctx := context.Background()
+	const serverID, containerID = "config-append-active", "cont-config-append"
+	svc, store, calls := newConfigDockerFixture(t, containerID, "running")
+	createConfigServer(t, store, &storage.Server{
+		ID: serverID, Name: serverID, NodeID: "local", Port: 28113, Memory: 1024,
+		ContainerID: containerID, Status: storage.StatusRunning,
+	})
+	cfg := seedConfigMOTD(t, store, serverID, "live")
+	pvp := true
+	cfg.PVP = &pvp
+	require.NoError(t, store.SaveServerConfig(ctx, cfg))
+
+	res, err := svc.UpdateServerConfig(ctx, connect.NewRequest(&v1.UpdateServerConfigRequest{
+		ServerId: serverID,
+		Updates:  map[string]string{"motd": "first"},
+		Stage:    true,
+		Window:   v1.ConfigApplyWindow_CONFIG_APPLY_WINDOW_NEXT_RESTART,
+	}))
+	require.NoError(t, err)
+	assert.True(t, res.Msg.GetStaged())
+	batch, err := store.OpenUpdateBatch(ctx, serverID)
+	require.NoError(t, err)
+	require.NotNil(t, batch)
+
+	res, err = svc.UpdateServerConfig(ctx, connect.NewRequest(&v1.UpdateServerConfigRequest{
+		ServerId:              serverID,
+		Updates:               map[string]string{"pvp": "false"},
+		Stage:                 true,
+		Window:                v1.ConfigApplyWindow_CONFIG_APPLY_WINDOW_NEXT_RESTART,
+		ExpectedBatchId:       batch.ID,
+		ExpectedBatchRevision: batch.Revision,
+	}))
+	require.NoError(t, err)
+	assert.True(t, res.Msg.GetStaged())
+	rows, err := store.ListBatchConfig(ctx, batch.ID)
+	require.NoError(t, err)
+	require.Len(t, rows, 2, "the append joins the reviewed batch instead of replacing it")
+	combined := ""
+	for _, row := range rows {
+		combined += row.Payload
+	}
+	assert.Contains(t, combined, `"motd":"first"`)
+	assert.Contains(t, combined, `"pvp":false`)
+
+	_, err = svc.UpdateServerConfig(ctx, connect.NewRequest(&v1.UpdateServerConfigRequest{
+		ServerId:              serverID,
+		Updates:               map[string]string{"difficulty": "hard"},
+		Stage:                 true,
+		Window:                v1.ConfigApplyWindow_CONFIG_APPLY_WINDOW_NEXT_RESTART,
+		ExpectedBatchId:       batch.ID,
+		ExpectedBatchRevision: batch.Revision + 1,
+	}))
+	require.Error(t, err)
+	var connectErr *connect.Error
+	require.ErrorAs(t, err, &connectErr)
+	assert.Equal(t, connect.CodeFailedPrecondition, connectErr.Code())
+
+	assert.Equal(t, "live", *liveMOTD(t, store, serverID), "staging never writes the live row")
+	live, err := store.GetServerConfig(ctx, serverID)
+	require.NoError(t, err)
+	require.NotNil(t, live.PVP)
+	assert.Equal(t, true, *live.PVP, "the live value stays untouched")
+	after, err := store.ListBatchConfig(ctx, batch.ID)
+	require.NoError(t, err)
+	assert.Len(t, after, 2, "the stale append adds nothing")
+	assert.Zero(t, atomic.LoadInt32(&calls.inspections), "staging never observes Docker")
+	assert.Zero(t, atomic.LoadInt32(&calls.mutations), "staging never mutates Docker")
 }
 
 // TestUpdateServerConfigImmediateRefusesUnreachableNode keeps a stopped row
