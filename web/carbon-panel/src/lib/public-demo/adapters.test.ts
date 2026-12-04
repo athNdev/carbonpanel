@@ -37,6 +37,7 @@ import { registerPublicDemoFleet } from './fleet/register';
 import { registerPublicDemoSettings } from './settings/register';
 import { registerPublicDemoContent } from './content/register';
 import { registerPublicDemoProxy } from './proxy/register';
+import { registerPublicDemoPlayers } from './players/register';
 import { LocalDemoSocket } from './socket';
 
 function registered(runtime: PublicDemoRuntime, typeName: string) {
@@ -55,6 +56,7 @@ function combinedRuntime(): PublicDemoRuntime {
 	registerPublicDemoSettings(runtime);
 	registerPublicDemoContent(runtime);
 	registerPublicDemoProxy(runtime);
+	registerPublicDemoPlayers(runtime);
 	return runtime;
 }
 
@@ -75,7 +77,8 @@ test('every slice registers its services and methods on the demo runtime', async
 		['carbonpanel.v1.ModBrowseService', 'searchMods'],
 		['carbonpanel.v1.WorldService', 'listWorldEntries'],
 		['carbonpanel.v1.WorldViewService', 'listWorldViewTargets'],
-		['carbonpanel.v1.ProxyService', 'getProxyStatus']
+		['carbonpanel.v1.ProxyService', 'getProxyStatus'],
+		['carbonpanel.v1.PlayerService', 'listPlayers']
 	];
 	for (const [typeName, method] of expected) {
 		const service = byName.get(typeName);

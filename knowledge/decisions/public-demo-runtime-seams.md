@@ -11,6 +11,7 @@ code_refs:
   - web/carbon-panel/src/lib/public-demo/content
   - web/carbon-panel/src/lib/public-demo/fleet
   - web/carbon-panel/src/lib/public-demo/settings
+  - web/carbon-panel/src/lib/public-demo/players
   - web/carbon-panel/src/lib/api/auth-persistence.ts
   - scripts/demo-gate/matrix.json
 ---
@@ -48,6 +49,10 @@ mod/datapack installs read back. Operations without a journal return typed
 uses the bundled `/demo/maps/demo-world.svg`. The fleet adapter also registers a
 deterministic Minecraft catalog and one modpack preset so the create-server wizard
 can finish a fake create that the Servers list reads back.
+
+Players registers only PlayerService reads against a deterministic directory
+keyed by the canonical server IDs and fleet sample; skins are bundled PNG bytes.
+Ban/kick/pardon/op/allowlist/bulk/undo/refresh stay unmapped as typed Unimplemented.
 
 See [Public demo fleet honesty](public-demo-fleet-honesty.md) for metadata `UpdateServer`, proxy not-enabled reads and typed refusals.
 
