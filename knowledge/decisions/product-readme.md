@@ -41,10 +41,10 @@ Capture verifies the app's active theme at each screenshot.
 
 The review stack uses its own fixtures and preserves data on shutdown. The
 canonical set adds the shared Schedule changes dialog and a prepared stopped-server
-archive export; both close without writing the live server. Players needs a scoped
-observation from a headless client on verified loopback. The journey targets stable
-tab and panel IDs and pins Bun to the frontend CI version. Main pushes run capture
-automatically, with a weekly backstop for missed changes; subset and non-main
+archive export; both close without writing the live server. The Players tab and
+exact player lookup verify a scoped observation from the loopback fixture client.
+The journey targets stable tab and panel IDs and pins Bun to the frontend CI
+version. Main pushes run capture with a weekly backstop; subset and non-main
 dispatches produce a validated artifact.
 
 Published images live on a dedicated asset branch with stable README raw URLs.
