@@ -41,13 +41,13 @@ field is additive, not a new RPC or a second routing model.
   with a visible reason. Routing registers `saveReady` and the richer
   `saveEligibility` reason; it deliberately registers no schedule closure or
   schedule-ready action.
-- The visible stop/invalid/conflict reason lives in the Routing tab header and is
-  the hostname input's `aria-describedby`, so the shared fixed save bar cannot
-  hide the decision at a narrow width. The form reserves the bar's published
-  covered height as scroll padding and the field as scroll margin, and a focused
-  field is measured against the bar's top edge because the narrow bar can be
-  taller than the form scrollport; the shared bar component is not part of that
-  layout.
+- The hostname decision is derived from the current input and the latest route
+  list. Own-server routes never conflict, so a late list keeps an active rename
+  eligible while a duplicate immediately blocks it with a visible reason.
+- The visible stop/invalid/conflict reason lives in the Routing header and is the
+  input's `aria-describedby`, so the fixed bar cannot hide it at narrow widths.
+  The form reserves the bar's covered height and measures a focused field against
+  the bar's top edge because the narrow bar can exceed the form scrollport.
 - A stale-status refusal is one message, not three: a failure the RPC interceptor
   already toasted is not repeated by the section or by the bar's aggregate.
 - An emptied hostname previews the server-name default, not the previously saved

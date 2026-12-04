@@ -43,7 +43,13 @@ one at https://mozilla.org/MPL/2.0/.
 	let originalHostname = $state('');
 	let hasChanges = $derived(hostname !== originalHostname);
 	let allRoutes = $state<ProxyRoute[]>([]);
-	let hostnameError = $state('');
+	// A server refusal (for example a conflict the route list has not caught up
+	// with) is separate from the local validation. The effective error below is
+	// derived from both, so a late route list re-checks the current input
+	// without leaving a stale field error or an enabled save behind.
+	let hostnameServerError = $state('');
+	let hostnameValidationError = $derived(validateHostnameValue(hostname));
+	let hostnameError = $derived(hostnameServerError || hostnameValidationError);
 	let initialized = $state(false);
 	let previousServerId = $state(server.id);
 	// Read and save ownership: a completion for the previous server must not
@@ -69,7 +75,7 @@ one at https://mozilla.org/MPL/2.0/.
 			? 'Stop the server before saving: it recreates the container.'
 			: ''
 	);
-	let hostnameInvalid = $derived(validateHostnameValue(hostname) !== '');
+	let hostnameInvalid = $derived(hostnameValidationError !== '');
 	let saveReady = $derived(
 		hasChanges && !hostnameInvalid && hostnameError === '' && modeSaveBlockedReason === ''
 	);
@@ -97,7 +103,7 @@ one at https://mozilla.org/MPL/2.0/.
 			hostname = '';
 			originalHostname = '';
 			allRoutes = [];
-			hostnameError = '';
+			hostnameServerError = '';
 			initialized = false;
 			loadRoutingInfo();
 		}
@@ -166,8 +172,11 @@ one at https://mozilla.org/MPL/2.0/.
 	}
 
 	function validateHostname(value: string) {
-		hostnameError = validateHostnameValue(value);
-		return hostnameError === '';
+		// A user edit supersedes a server refusal; the current input and route
+		// list decide again. The derived error keeps the field and the actions
+		// from disagreeing when the route list changes later.
+		hostnameServerError = '';
+		return validateHostnameValue(value) === '';
 	}
 
 	/**
@@ -224,7 +233,7 @@ one at https://mozilla.org/MPL/2.0/.
 			if (server.id !== savedServerId) return;
 			const message = inlineRpcMessage(error, 'Failed to save routing configuration');
 			if (message.includes('Conflict') || message.includes('already in use')) {
-				hostnameError = 'Hostname already in use by another server';
+				hostnameServerError = 'Hostname already in use by another server';
 			} else if (!rethrow && !wasRpcErrorToasted(error)) {
 				// The RPC interceptor already surfaced an untagged failure once;
 				// when the bar rethrows, its aggregate message is the single
@@ -323,7 +332,7 @@ one at https://mozilla.org/MPL/2.0/.
 			save: () => saveRouting(true),
 			undo: () => {
 				hostname = originalHostname;
-				hostnameError = '';
+				hostnameServerError = '';
 			},
 			saving: () => saving,
 			// Invalid names and active mode switches keep their draft; a valid
@@ -376,7 +385,7 @@ one at https://mozilla.org/MPL/2.0/.
 				size="sm"
 				onclick={() => {
 					hostname = originalHostname;
-					hostnameError = '';
+					hostnameServerError = '';
 				}}
 				disabled={!hasChanges || saving}
 			>
@@ -544,7 +553,7 @@ one at https://mozilla.org/MPL/2.0/.
 								size="md"
 								onclick={() => {
 									hostname = originalHostname;
-									hostnameError = '';
+									hostnameServerError = '';
 								}}
 								disabled={!hasChanges || saving}
 							>

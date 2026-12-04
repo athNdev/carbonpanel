@@ -831,3 +831,112 @@ test('a stale routing save cannot clear a newer save or write its conflict onto 
 		target.remove();
 	}
 });
+
+test('a duplicate route list that arrives after typing blocks save and shows the reason', async () => {
+	const routes = deferred<{
+		routes: Array<{ hostname: string; serverId: string; active: boolean }>;
+	}>();
+	(rpcClient as unknown as { proxy: Record<string, unknown> }).proxy = {
+		getServerRouting: async () => routingInfo('alpha.example.com'),
+		getProxyRoutes: () => routes.promise,
+		updateServerRouting: async () => {}
+	};
+	const view = mountUi(runningServer);
+
+	try {
+		await flush();
+		const routing = get(dirtySectionEntries).find((entry) => entry.id === 'routing');
+		assert.ok(routing);
+		const input = hostnameInput(view.target);
+		typeInto(input, 'taken.example.com');
+		await flush(10);
+		assert.equal(
+			routing.saveReady?.(),
+			true,
+			'the duplicate is not known until the route read resolves'
+		);
+
+		// The route list arrives after the operator typed a conflicting value.
+		routes.resolve({
+			routes: [{ hostname: 'taken.example.com', serverId: 'srv-2', active: true }]
+		});
+		await flush();
+
+		assert.equal(
+			routing.saveReady?.(),
+			false,
+			'the late route list makes the current input unsavable'
+		);
+		assert.deepEqual(routing.saveEligibility?.(), {
+			canSave: false,
+			partial: true,
+			reason: 'Hostname already in use by another server'
+		});
+		assert.match(
+			view.target.textContent ?? '',
+			/Hostname already in use by another server/,
+			'the visible reason comes from the same current input/routes decision'
+		);
+		for (const button of saveButtons(view.target)) {
+			assert.equal(button.disabled, true, 'the late conflict disables every save path');
+		}
+	} finally {
+		routes.resolve({ routes: [] });
+		view.destroy();
+	}
+});
+
+test('an active hostname-only rename stays savable when the route list arrives late', async () => {
+	const requests: UpdateRequest[] = [];
+	const routes = deferred<{
+		routes: Array<{ hostname: string; serverId: string; active: boolean }>;
+	}>();
+	(rpcClient as unknown as { proxy: Record<string, unknown> }).proxy = {
+		getServerRouting: async () => routingInfo('alpha.example.com'),
+		getProxyRoutes: () => routes.promise,
+		updateServerRouting: async (request: UpdateRequest) => {
+			requests.push({ ...request });
+		}
+	};
+	const view = mountUi(runningServer);
+
+	try {
+		await flush();
+		const routing = get(dirtySectionEntries).find((entry) => entry.id === 'routing');
+		assert.ok(routing);
+		typeInto(hostnameInput(view.target), 'renamed.example.com');
+		await flush(10);
+		assert.equal(routing.saveReady?.(), true, 'the existing listener keeps the rename live');
+
+		// The route list contains this server's old route and another server, but
+		// no duplicate of the new name. Own-server routes never conflict.
+		routes.resolve({
+			routes: [
+				{ hostname: 'alpha.example.com', serverId: 'srv-1', active: true },
+				{ hostname: 'other.example.com', serverId: 'srv-2', active: true }
+			]
+		});
+		await flush();
+
+		assert.equal(
+			routing.saveReady?.(),
+			true,
+			'the late list does not turn a valid active rename into a blocked mode change'
+		);
+		assert.deepEqual(
+			routing.saveEligibility?.(),
+			{ canSave: true, partial: false, reason: '' },
+			'the shared bar still sees the whole rename as immediately writable'
+		);
+		assert.doesNotMatch(view.target.textContent ?? '', /Stop the server before saving/);
+
+		await routing.save();
+		assert.deepEqual(requests, [
+			{ serverId: 'srv-1', proxyHostname: 'renamed.example.com', requireStopped: true }
+		]);
+		assert.equal(routing.isDirty(), false);
+	} finally {
+		routes.resolve({ routes: [] });
+		view.destroy();
+	}
+});
