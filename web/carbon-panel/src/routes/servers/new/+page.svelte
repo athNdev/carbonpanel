@@ -2443,14 +2443,12 @@ one at https://mozilla.org/MPL/2.0/.
 							>
 								<div class="flex items-center gap-2">
 									<Activity class="h-4 w-4 text-accent-text" />
-									<h4 class="text-sm font-semibold text-foreground">
-										Auto-Placement (Load Balanced)
-									</h4>
+									<h4 class="text-sm font-semibold text-foreground">Auto-Placement</h4>
 								</div>
 								<p class="mt-1 text-xs {archiveMode ? 'text-foreground' : 'text-muted-foreground'}">
 									{archiveMode
 										? 'Unavailable for archives: preview and create must bind the same node so storage is verified.'
-										: 'The cluster scheduler picks a node based on free memory and server count.'}
+										: 'The scheduler picks a node using the placement strategy below.'}
 								</p>
 							</button>
 

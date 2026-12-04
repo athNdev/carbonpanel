@@ -63,6 +63,14 @@ test('detail runtime card distinguishes degraded and failed states', () => {
 	);
 });
 
+test('detail runtime card explains an intentional graceful stop', () => {
+	assert.match(
+		runtimeStatus,
+		/case ServerStatus\.STOPPING:\s*return 'Gracefully shutting down';/,
+		'stopping must name the intentional graceful shutdown'
+	);
+});
+
 test('detail runtime card omits captions that repeat the status label', () => {
 	assert.ok(runtimeStatus.includes('{#if statusDetail}'), 'empty detail must render no caption');
 	assert.ok(!runtimeStatus.includes('Server container is running'));

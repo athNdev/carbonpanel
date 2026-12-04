@@ -326,6 +326,24 @@ test('archive cards keep selected descriptions and the same-node explanation rea
 	);
 });
 
+test('auto-placement copy stays strategy-neutral and keeps the archive refusal', () => {
+	assert.match(
+		wizard,
+		/<h4 class="text-sm font-semibold text-foreground">Auto-Placement<\/h4>/,
+		'the placement title must not claim every strategy is load balanced'
+	);
+	assert.ok(
+		wizard.includes('The scheduler picks a node using the placement strategy below.'),
+		'the helper must point at the strategy selector instead of naming only one strategy'
+	);
+	assert.ok(
+		wizard.includes(
+			'Unavailable for archives: preview and create must bind the same node so storage is verified.'
+		),
+		'the archive refusal explanation must remain'
+	);
+});
+
 test('the operator export control lives in the server action menu', () => {
 	assert.ok(detail.includes('ServerArchiveExport'), 'server detail must expose the export control');
 	assert.ok(

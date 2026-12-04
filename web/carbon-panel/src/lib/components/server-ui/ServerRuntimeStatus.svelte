@@ -51,6 +51,8 @@
 				return 'Resume the current container.';
 			case ServerStatus.UNHEALTHY:
 				return 'Server running but failing health checks';
+			case ServerStatus.STOPPING:
+				return 'Gracefully shutting down';
 			case ServerStatus.ERROR:
 				return exitFailureCopy(statusReason);
 			default:
