@@ -1092,8 +1092,8 @@ test('a stopped partial save keeps the excluded invalid name dirty', async () =>
 	}
 });
 
-test('clearing the description is refused with the exact no-op reason', async () => {
-	installBase();
+test('clearing the description saves an explicit clear instead of a no-op', async () => {
+	const updates = installBase();
 	const ui = mountBoth();
 	try {
 		await flush();
@@ -1102,16 +1102,60 @@ test('clearing the description is refused with the exact no-op reason', async ()
 
 		const save = button(ui.barTarget, 'Save');
 		assert.ok(save);
-		assert.equal(save.disabled, true, 'a blank description cannot clear the stored value');
+		assert.equal(save.disabled, false, 'a deliberate description clear is a real write');
+		save.click();
+		await flush();
+
+		assert.equal(updates.length, 1);
+		assert.equal(updates[0].description, '');
+		assert.equal(updates[0].clearDescription, true);
 		assert.equal(
-			save.title,
-			'Description cannot be cleared with an immediate save. Enter a value or undo this edit.'
+			updates[0].name,
+			'',
+			'an unrelated unchanged name is not sent with the description clear'
 		);
-		assert.match(
-			ui.settingsTarget.textContent ?? '',
-			/Description cannot be cleared with an immediate save/,
-			'the section shows the same precise reason'
+		assert.equal(control(ui.settingsTarget, 'description').value, '');
+		assert.equal(ui.barTarget.querySelector('[data-carbon-floating-action-bar]'), null);
+	} finally {
+		ui.destroy();
+	}
+});
+
+test('a failed description clear keeps the empty draft for retry', async () => {
+	const updates = installBase();
+	let fail = true;
+	(rpcClient as unknown as { server: Record<string, unknown> }).server = {
+		updateServer: async (request: Record<string, unknown>) => {
+			if (fail) {
+				fail = false;
+				throw new Error('description clear failed');
+			}
+			updates.push(request);
+			return {};
+		}
+	};
+	const ui = mountBoth();
+	try {
+		await flush();
+		type(control(ui.settingsTarget, 'description'), '');
+		await flush();
+
+		button(ui.barTarget, 'Save')!.click();
+		await flush();
+		assert.equal(updates.length, 0);
+		assert.ok(
+			toasts.some((entry) => entry.includes('Failed to update server settings')),
+			'the failure is reported instead of claiming the clear succeeded'
 		);
+		assert.equal(control(ui.settingsTarget, 'description').value, '', 'the empty draft is kept');
+
+		const retry = button(ui.barTarget, 'Save');
+		assert.ok(retry, 'the retry remains available');
+		assert.equal(retry.disabled, false);
+		retry.click();
+		await flush();
+		assert.equal(updates.length, 1);
+		assert.equal(updates[0].clearDescription, true);
 	} finally {
 		ui.destroy();
 	}

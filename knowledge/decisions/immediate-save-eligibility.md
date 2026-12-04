@@ -32,14 +32,14 @@ finishes the bar re-reads each saved section, so a newer edit that arrived while
 a later save was in flight also stays out of the fully-saved names.
 
 `planServerEdit` filters the immediate subset by whether the value can be a real
-write. A blank name, a blank description clear, a cleared port, zero memory or
-max-players sentinels and an empty additional-port list are excluded instead of
-being sent as silent no-ops; the remaining valid field still saves. Docker
-overrides keep their explicit-presence clear. A stopped save keeps the historical
-whole-form diff but strips excluded fields, and re-baselines only what it sent so
-an invalid draft stays editable. Whitespace-only Name is shown inline by the
-Carbon text input with `aria-invalid` and a described-by error; its sentence is
-omitted from the footer and bar while other excluded fields keep their reasons.
+write. A blank name, a cleared port and zero memory or max-players sentinels are
+excluded as silent no-ops; remaining valid fields still save. Description and
+last-port clears carry their explicit clear flags, so an empty value is never
+mistaken for omission; Docker overrides keep their explicit clear. A stopped save
+keeps the historical whole-form diff but strips excluded fields, and re-baselines
+only what it sent so an invalid draft stays editable. Whitespace-only Name is
+shown inline with `aria-invalid`; its sentence is omitted from the footer and bar
+while other excluded fields keep their reasons.
 
 Configuration reports schedule-only while not stopped, and a whole immediate
 section only after a confirmed stop. A mixed multi-tab action therefore saves

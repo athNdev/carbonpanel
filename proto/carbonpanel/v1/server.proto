@@ -169,6 +169,8 @@ message CreateServerResponse {
 message UpdateServerRequest {
   string id = 1;
   string name = 2;
+  // An empty description still means "leave the stored value alone" for
+  // existing callers. Set clear_description to make that value a real clear.
   string description = 3;
   optional int32 port = 4;
   int32 max_players = 5;
@@ -189,6 +191,16 @@ message UpdateServerRequest {
   optional int32 deep_sleep_timeout_minutes = 20;
   // Change the pinned mod loader version. Ignored when empty.
   optional string loader_version = 21;
+  // Explicitly clear the stored Description. Existing callers that send an
+  // empty description keep the historical "not supplied" meaning; this flag
+  // makes a deliberate clear a real write instead of a silent no-op. It is
+  // refused together with a non-empty description.
+  bool clear_description = 22;
+  // Explicitly clear every additional port, including the last one. An empty
+  // additional_ports list still means "not supplied" for existing callers;
+  // this flag makes removing every port a real write. It is refused together
+  // with a non-empty list.
+  bool clear_additional_ports = 23;
 }
 
 // Updated server instance

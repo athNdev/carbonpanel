@@ -1119,31 +1119,43 @@ func (x *CreateServerResponse) GetServer() *Server {
 
 // Server fields to update
 type UpdateServerRequest struct {
-	state                   protoimpl.MessageState `protogen:"open.v1"`
-	Id                      string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	Name                    string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	Description             string                 `protobuf:"bytes,3,opt,name=description,proto3" json:"description,omitempty"`
-	Port                    *int32                 `protobuf:"varint,4,opt,name=port,proto3,oneof" json:"port,omitempty"`
-	MaxPlayers              int32                  `protobuf:"varint,5,opt,name=max_players,json=maxPlayers,proto3" json:"max_players,omitempty"`
-	Memory                  int32                  `protobuf:"varint,6,opt,name=memory,proto3" json:"memory,omitempty"`
-	ModLoader               string                 `protobuf:"bytes,7,opt,name=mod_loader,json=modLoader,proto3" json:"mod_loader,omitempty"`
-	McVersion               string                 `protobuf:"bytes,8,opt,name=mc_version,json=mcVersion,proto3" json:"mc_version,omitempty"`
-	DockerImage             string                 `protobuf:"bytes,9,opt,name=docker_image,json=dockerImage,proto3" json:"docker_image,omitempty"`
-	AutoStart               *bool                  `protobuf:"varint,10,opt,name=auto_start,json=autoStart,proto3,oneof" json:"auto_start,omitempty"`
-	Detached                *bool                  `protobuf:"varint,11,opt,name=detached,proto3,oneof" json:"detached,omitempty"`
-	TpsCommand              *string                `protobuf:"bytes,12,opt,name=tps_command,json=tpsCommand,proto3,oneof" json:"tps_command,omitempty"`
-	ModpackId               string                 `protobuf:"bytes,13,opt,name=modpack_id,json=modpackId,proto3" json:"modpack_id,omitempty"`
-	ModpackVersionId        string                 `protobuf:"bytes,14,opt,name=modpack_version_id,json=modpackVersionId,proto3" json:"modpack_version_id,omitempty"`
-	AdditionalPorts         []*AdditionalPort      `protobuf:"bytes,15,rep,name=additional_ports,json=additionalPorts,proto3" json:"additional_ports,omitempty"`
-	DockerOverrides         *DockerOverrides       `protobuf:"bytes,16,opt,name=docker_overrides,json=dockerOverrides,proto3" json:"docker_overrides,omitempty"`
-	AutoHibernate           *bool                  `protobuf:"varint,17,opt,name=auto_hibernate,json=autoHibernate,proto3,oneof" json:"auto_hibernate,omitempty"`
-	IdleTimeoutMinutes      *int32                 `protobuf:"varint,18,opt,name=idle_timeout_minutes,json=idleTimeoutMinutes,proto3,oneof" json:"idle_timeout_minutes,omitempty"`
-	AutoDeepSleep           *bool                  `protobuf:"varint,19,opt,name=auto_deep_sleep,json=autoDeepSleep,proto3,oneof" json:"auto_deep_sleep,omitempty"`
-	DeepSleepTimeoutMinutes *int32                 `protobuf:"varint,20,opt,name=deep_sleep_timeout_minutes,json=deepSleepTimeoutMinutes,proto3,oneof" json:"deep_sleep_timeout_minutes,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Name  string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// An empty description still means "leave the stored value alone" for
+	// existing callers. Set clear_description to make that value a real clear.
+	Description             string            `protobuf:"bytes,3,opt,name=description,proto3" json:"description,omitempty"`
+	Port                    *int32            `protobuf:"varint,4,opt,name=port,proto3,oneof" json:"port,omitempty"`
+	MaxPlayers              int32             `protobuf:"varint,5,opt,name=max_players,json=maxPlayers,proto3" json:"max_players,omitempty"`
+	Memory                  int32             `protobuf:"varint,6,opt,name=memory,proto3" json:"memory,omitempty"`
+	ModLoader               string            `protobuf:"bytes,7,opt,name=mod_loader,json=modLoader,proto3" json:"mod_loader,omitempty"`
+	McVersion               string            `protobuf:"bytes,8,opt,name=mc_version,json=mcVersion,proto3" json:"mc_version,omitempty"`
+	DockerImage             string            `protobuf:"bytes,9,opt,name=docker_image,json=dockerImage,proto3" json:"docker_image,omitempty"`
+	AutoStart               *bool             `protobuf:"varint,10,opt,name=auto_start,json=autoStart,proto3,oneof" json:"auto_start,omitempty"`
+	Detached                *bool             `protobuf:"varint,11,opt,name=detached,proto3,oneof" json:"detached,omitempty"`
+	TpsCommand              *string           `protobuf:"bytes,12,opt,name=tps_command,json=tpsCommand,proto3,oneof" json:"tps_command,omitempty"`
+	ModpackId               string            `protobuf:"bytes,13,opt,name=modpack_id,json=modpackId,proto3" json:"modpack_id,omitempty"`
+	ModpackVersionId        string            `protobuf:"bytes,14,opt,name=modpack_version_id,json=modpackVersionId,proto3" json:"modpack_version_id,omitempty"`
+	AdditionalPorts         []*AdditionalPort `protobuf:"bytes,15,rep,name=additional_ports,json=additionalPorts,proto3" json:"additional_ports,omitempty"`
+	DockerOverrides         *DockerOverrides  `protobuf:"bytes,16,opt,name=docker_overrides,json=dockerOverrides,proto3" json:"docker_overrides,omitempty"`
+	AutoHibernate           *bool             `protobuf:"varint,17,opt,name=auto_hibernate,json=autoHibernate,proto3,oneof" json:"auto_hibernate,omitempty"`
+	IdleTimeoutMinutes      *int32            `protobuf:"varint,18,opt,name=idle_timeout_minutes,json=idleTimeoutMinutes,proto3,oneof" json:"idle_timeout_minutes,omitempty"`
+	AutoDeepSleep           *bool             `protobuf:"varint,19,opt,name=auto_deep_sleep,json=autoDeepSleep,proto3,oneof" json:"auto_deep_sleep,omitempty"`
+	DeepSleepTimeoutMinutes *int32            `protobuf:"varint,20,opt,name=deep_sleep_timeout_minutes,json=deepSleepTimeoutMinutes,proto3,oneof" json:"deep_sleep_timeout_minutes,omitempty"`
 	// Change the pinned mod loader version. Ignored when empty.
 	LoaderVersion *string `protobuf:"bytes,21,opt,name=loader_version,json=loaderVersion,proto3,oneof" json:"loader_version,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	// Explicitly clear the stored Description. Existing callers that send an
+	// empty description keep the historical "not supplied" meaning; this flag
+	// makes a deliberate clear a real write instead of a silent no-op. It is
+	// refused together with a non-empty description.
+	ClearDescription bool `protobuf:"varint,22,opt,name=clear_description,json=clearDescription,proto3" json:"clear_description,omitempty"`
+	// Explicitly clear every additional port, including the last one. An empty
+	// additional_ports list still means "not supplied" for existing callers;
+	// this flag makes removing every port a real write. It is refused together
+	// with a non-empty list.
+	ClearAdditionalPorts bool `protobuf:"varint,23,opt,name=clear_additional_ports,json=clearAdditionalPorts,proto3" json:"clear_additional_ports,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *UpdateServerRequest) Reset() {
@@ -1321,6 +1333,20 @@ func (x *UpdateServerRequest) GetLoaderVersion() string {
 		return *x.LoaderVersion
 	}
 	return ""
+}
+
+func (x *UpdateServerRequest) GetClearDescription() bool {
+	if x != nil {
+		return x.ClearDescription
+	}
+	return false
+}
+
+func (x *UpdateServerRequest) GetClearAdditionalPorts() bool {
+	if x != nil {
+		return x.ClearAdditionalPorts
+	}
+	return false
 }
 
 // Updated server instance
@@ -3290,7 +3316,7 @@ const file_carbonpanel_v1_server_proto_rawDesc = "" +
 	"\x0eloader_version\x18\x18 \x01(\tR\rloaderVersion\x12*\n" +
 	"\x11archive_upload_id\x18\x19 \x01(\tR\x0farchiveUploadId\"F\n" +
 	"\x14CreateServerResponse\x12.\n" +
-	"\x06server\x18\x01 \x01(\v2\x16.carbonpanel.v1.ServerR\x06server\"\x82\b\n" +
+	"\x06server\x18\x01 \x01(\v2\x16.carbonpanel.v1.ServerR\x06server\"\xe5\b\n" +
 	"\x13UpdateServerRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12 \n" +
@@ -3319,7 +3345,9 @@ const file_carbonpanel_v1_server_proto_rawDesc = "" +
 	"\x14idle_timeout_minutes\x18\x12 \x01(\x05H\x05R\x12idleTimeoutMinutes\x88\x01\x01\x12+\n" +
 	"\x0fauto_deep_sleep\x18\x13 \x01(\bH\x06R\rautoDeepSleep\x88\x01\x01\x12@\n" +
 	"\x1adeep_sleep_timeout_minutes\x18\x14 \x01(\x05H\aR\x17deepSleepTimeoutMinutes\x88\x01\x01\x12*\n" +
-	"\x0eloader_version\x18\x15 \x01(\tH\bR\rloaderVersion\x88\x01\x01B\a\n" +
+	"\x0eloader_version\x18\x15 \x01(\tH\bR\rloaderVersion\x88\x01\x01\x12+\n" +
+	"\x11clear_description\x18\x16 \x01(\bR\x10clearDescription\x124\n" +
+	"\x16clear_additional_ports\x18\x17 \x01(\bR\x14clearAdditionalPortsB\a\n" +
 	"\x05_portB\r\n" +
 	"\v_auto_startB\v\n" +
 	"\t_detachedB\x0e\n" +
