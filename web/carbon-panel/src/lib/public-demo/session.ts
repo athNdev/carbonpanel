@@ -15,6 +15,11 @@ import { getPublicDemoRuntime } from './runtime';
 
 export const PANEL_SESSION_KIND = 'public-demo';
 
+/** True only in this isolated synthetic build. */
+export function isPublicDemoSession(): boolean {
+	return true;
+}
+
 let prepared = false;
 
 export interface PrepareSessionResult {
