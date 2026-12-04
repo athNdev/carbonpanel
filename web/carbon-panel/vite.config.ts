@@ -15,9 +15,10 @@ import { readFileSync, existsSync } from 'fs';
 import { join } from 'path';
 import { homedir } from 'os';
 
-// Compile-time selectors shared with sveltekit.config.js. No runtime flag.
-const publicDemo =
-	process.env.CARBONPANEL_BUILD_PROFILE === 'demo' || process.env.CARBONPANEL_PUBLIC_DEMO === '1';
+// The build profile is the only compile-time demo selector, shared with
+// sveltekit.config.js. The retired public-demo opt-in is never consulted. No
+// runtime flag.
+const publicDemo = process.env.CARBONPANEL_BUILD_PROFILE === 'demo';
 
 // Get version from env for CI builds || version file || git tag for local
 function getVersion() {

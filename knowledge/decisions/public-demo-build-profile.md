@@ -19,12 +19,12 @@ code_refs:
 
 # Choice
 
-`CARBONPANEL_BUILD_PROFILE=demo` rewrites six exact module specifiers to
-`src/lib/public-demo/*` and writes `web/carbon-panel/demo-build`. The OSS-522
-workflow builds through `scripts/web-demo-build.sh` and packages that directory,
-never the ordinary `build` output. The web configuration also accepts
-`CARBONPANEL_PUBLIC_DEMO=1`, but that selector alone does not redirect the
-adapter output, so publication avoids it. Ordinary builds embed only
+`CARBONPANEL_BUILD_PROFILE=demo` is the only demo selector. It rewrites six
+exact module specifiers to `src/lib/public-demo/*` and writes
+`web/carbon-panel/demo-build`. The OSS-522 workflow builds through
+`scripts/web-demo-build.sh` and packages that directory, never the ordinary
+`build` output. The legacy `CARBONPANEL_PUBLIC_DEMO` selector is retired and is
+not read by the web configuration. Ordinary builds embed only
 `web/carbon-panel/build`; there is no runtime profile flag.
 
 The aliases select the generated-Connect transport, synthetic session, demo
@@ -52,9 +52,9 @@ and content each ship a `register.ts` exporting `registerPublicDemoFleet`,
 loads every matching module through a Vite glob, and every demo build must be
 checked for ordinary-build demo absence and real browser rendering.
 
-`scripts/web-build.sh` refuses and unsets `CARBONPANEL_BUILD_PROFILE=demo`, so an
-inherited shell cannot compile demo modules into `build/`; `scripts/web-demo-build.sh`
-writes only `demo-build/` and fails if output contains `node:test`, `node:assert`
-or `.test.ts` identifiers (excluding Monaco's TypeScript worker). An inherited
-`CARBONPANEL_PUBLIC_DEMO=1` is not unset and selects demo aliases without
-redirecting output; retiring it is a foundation-owner decision.
+`scripts/web-build.sh` refuses and unsets `CARBONPANEL_BUILD_PROFILE=demo` and
+unsets the retired `CARBONPANEL_PUBLIC_DEMO`, so an inherited shell cannot
+compile demo modules into `build/`. `scripts/web-demo-build.sh` requires the demo
+profile, unsets the legacy selector, writes only `demo-build/` and fails if
+output contains `node:test`, `node:assert` or `.test.ts` identifiers (excluding
+Monaco's TypeScript worker). An inherited legacy value cannot select demo aliases.

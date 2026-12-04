@@ -29,10 +29,12 @@ embeds only `web/carbon-panel/build`. The demo build writes only
 `web/carbon-panel/demo-build`. A publication tree without the demo identity
 files described below is refused, so the two outputs cannot be confused.
 
-`web/carbon-panel/vite.config.ts` and `sveltekit.config.js` still accept
-`CARBONPANEL_PUBLIC_DEMO=1` as an alternate compile-time selector. That selector
-does not redirect the adapter output, so this lane does not use it; see
-[Known contract gap](#known-contract-gap).
+Only the build profile selects the demo. `web/carbon-panel/vite.config.ts` and
+`sveltekit.config.js` no longer read `CARBONPANEL_PUBLIC_DEMO`; the legacy
+selector is retired, not an alternate compile-time path. Both build scripts
+unset an inherited value, and the ordinary build additionally refuses the demo
+profile, so a stale shell variable cannot select demo aliases or demo output.
+See [Retired build selector](#retired-build-selector).
 
 ## Exact source and Nightly receipt
 
@@ -212,17 +214,18 @@ The focused tests are:
 
 ```sh
 python3 -m unittest scripts.test_public_demo_artifact -v
+node --test scripts/web-build-selector.test.mjs
 ```
 
-## Known contract gap
+## Retired build selector
 
-`web/carbon-panel/sveltekit.config.js` treats `CARBONPANEL_PUBLIC_DEMO=1` as a
-demo selector but only `CARBONPANEL_BUILD_PROFILE=demo` redirects the adapter to
-`demo-build`. An inherited `CARBONPANEL_PUBLIC_DEMO=1` can therefore compile demo
-modules into the ordinary `build` directory, and `scripts/web-build.sh` unsets
-only the profile variable. This lane avoids the hazard by never setting
-`CARBONPANEL_PUBLIC_DEMO`, but retiring the alternate selector or making the
-ordinary build refuse it is a foundation-owner decision.
+The legacy `CARBONPANEL_PUBLIC_DEMO` selector is retired. Only
+`CARBONPANEL_BUILD_PROFILE=demo` selects the demo aliases and the `demo-build`
+output, in both `sveltekit.config.js` and `vite.config.ts`. An inherited legacy
+value is ignored: `scripts/web-build.sh` unsets it and refuses the demo profile,
+and `scripts/web-demo-build.sh` requires the demo profile and unsets the legacy
+value. There is no remaining path that compiles demo modules into the ordinary
+`web/carbon-panel/build` tree.
 
 ## CI identity
 
