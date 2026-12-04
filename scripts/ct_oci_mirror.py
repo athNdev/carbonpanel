@@ -19,8 +19,10 @@ missing tag. Existing tags are accepted only when the live manifest has the
 same config, layer digests, annotations and source binding. The exact Docker
 Hub version-tag state is read through the job's authenticated ORAS path, so an
 authenticated 404 (absent or private repository) is publishable while a
-present different digest still refuses. Anything unknown refuses before a
-write.
+present different digest still refuses. The public GitHub Packages API cannot
+prove tag absence (private or token-invisible packages also 404), so GHCR tags
+are confirmed through the same authenticated ORAS descriptor before deciding.
+Anything unknown refuses before a write.
 """
 from __future__ import annotations
 
@@ -395,6 +397,35 @@ def push_target(plan, target_name, oras="oras", manifest_out=None, execute=False
             "reference": target["reference"], "digest": _single_digest(result.stdout)}
 
 
+# Only a registry's unambiguous missing-manifest response is definitive
+# absence. Generic 404/"not found" text also occurs for proxy, transport, auth
+# and transient failures, so those stay unknown and refuse before any push.
+DEFINITIVE_MANIFEST_MISSING = ("manifest unknown", "name unknown",
+                               "no such manifest", "unknown manifest")
+AMBIGUOUS_MANIFEST_FAILURE = ("unauthorized", "denied", "forbidden",
+                              "connection", "timeout", "temporar",
+                              "server error", "unavailable", "proxy", "tls",
+                              "handshake", "eof", "reset")
+
+
+def _manifest_absence_is_definitive(text, reference):
+    """True only for an unambiguous registry 404 for the exact reference.
+
+    ORAS reports a missing tag as ``Error: <reference>: not found``; that is
+    the only generic not-found form accepted. Proxy/transport 404s, auth
+    failures and transient errors remain unknown even when they mention a
+    404 or "not found".
+    """
+    lowered = (text or "").lower()
+    if any(token in lowered for token in AMBIGUOUS_MANIFEST_FAILURE):
+        return False
+    if any(token in lowered for token in DEFINITIVE_MANIFEST_MISSING):
+        return True
+    pattern = (r"(?m)^\s*(?:error:\s*)?" + re.escape(reference.lower()) +
+               r":\s*not found\s*$")
+    return bool(re.search(pattern, lowered))
+
+
 def _manifest_descriptor(target, oras, execute):
     args = ["manifest", "fetch", "--descriptor", target["reference"]]
     if not execute:
@@ -402,9 +433,7 @@ def _manifest_descriptor(target, oras, execute):
     result = _run(_prefix(oras), args)
     text = (result.stdout or "") + "\n" + (result.stderr or "")
     if result.returncode != 0:
-        lowered = text.lower()
-        if any(marker in lowered for marker in (
-                "not found", "name unknown", "manifest unknown", "404")):
+        if _manifest_absence_is_definitive(text, target["reference"]):
             return {"state": "absent", "detail": text.strip()}
         return {"state": "unknown", "detail": text.strip()}
     try:
@@ -623,7 +652,12 @@ def github_package_state(target, gh="gh"):
     status = _http_status(result.stdout)
     body = _http_body(result.stdout)
     if status == 404 and "Package not found" in body:
-        return "absent", "definitive 404 Package not found from GitHub Packages API"
+        # This endpoint only describes public packages. A private or
+        # token-invisible existing package returns the same 404, so this is
+        # never proof of absence; the authenticated descriptor decides.
+        return "unknown", (
+            "GitHub Packages API 404 cannot distinguish an absent package "
+            "from a private or token-invisible one")
     if status == 200:
         try:
             visibility = json.loads(body).get("visibility", "")
@@ -716,8 +750,13 @@ def authenticated_tag_state(target, oras="oras", work_dir=None):
 def observe_live(target, oras="oras", gh="gh", work_dir=None):
     if target["registry"] == "ghcr.io":
         state, detail = github_package_state(target, gh)
-        if state != "present":
+        if state == "private":
             return {"state": state, "detail": detail}
+        # The public Packages API cannot prove tag absence: private or
+        # token-invisible packages 404 there too. Always confirm the exact
+        # version tag through the job's authenticated ORAS descriptor before
+        # any publish decision. A present descriptor is authoritative even
+        # when the API could not see the package.
         descriptor = _manifest_descriptor(target, oras, True)
         if descriptor.get("state") != "present":
             descriptor["detail"] = detail + "; " + str(descriptor.get("detail", ""))

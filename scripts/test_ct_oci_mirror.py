@@ -586,6 +586,102 @@ class DockerHubStateTests(MirrorFixture):
         self.assertEqual(len(calls), 1)
 
 
+class GHCRStateTests(MirrorFixture):
+    """GHCR absence comes from the authenticated descriptor, never an API 404."""
+
+    def _target(self):
+        return self.plan["targets"][0]
+
+    def _gh_404(self):
+        text = ("HTTP/2.0 404 Not Found\n"
+                "Content-Type: application/json\n\n"
+                '{"message":"Package not found.","status":"404"}\n')
+        path = self.root / "fake-gh-404.py"
+        path.write_text("import sys\nsys.stdout.write(%r)\n" % text,
+                        encoding="utf-8")
+        return [sys.executable, str(path)]
+
+    def _oras(self, digest=None, manifest=None, error=None):
+        path = self.root / "fake-ghcr-oras.py"
+        lines = ["import json", "import shutil", "import sys",
+                 "args = sys.argv[1:]"]
+        if digest is not None:
+            lines += [
+                "if args[:2] == ['manifest', 'fetch']:",
+                "    if '--descriptor' in args:",
+                "        print(json.dumps({'digest': %r}))" % digest,
+            ]
+            if manifest is not None:
+                lines += [
+                    "    else:",
+                    "        shutil.copyfile(%r, args[args.index('--output') + 1])"
+                    % str(manifest),
+                ]
+            lines += ["    sys.exit(0)"]
+        if error is not None:
+            lines += ["sys.stderr.write(%r)" % error]
+        lines += ["sys.exit(1)"]
+        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        return [sys.executable, str(path)]
+
+    def _observe(self, oras):
+        return mirror.observe_live(self._target(), oras, self._gh_404(), self.root)
+
+    def test_api_404_with_existing_authenticated_tag_never_publishes(self):
+        target = self._target()
+        self.assertEqual(
+            mirror.github_package_state(target, self._gh_404())[0], "unknown")
+
+        live = self.root / "live-tag.json"
+        live.write_text(json.dumps(self.manifest()), encoding="utf-8")
+        digest = "sha256:" + "c" * 64
+        observation = self._observe(self._oras(digest=digest, manifest=live))
+        self.assertEqual(observation["state"], "present")
+        self.assertEqual(
+            mirror.decide(self.plan, target, observation)["action"], "resume")
+
+        drift = self.manifest()
+        drift["annotations"]["org.opencontainers.image.revision"] = "b" * 40
+        live.write_text(json.dumps(drift), encoding="utf-8")
+        observation = self._observe(self._oras(digest=digest, manifest=live))
+        self.assertEqual(observation["state"], "present")
+        decision = mirror.decide(self.plan, target, observation)
+        self.assertEqual(decision["action"], "refuse")
+        self.assertIn("does not match this exact artifact", decision["reason"])
+
+    def test_definitive_authenticated_descriptor_absence_publishes(self):
+        target = self._target()
+        for error in ("Error: %s: not found\n" % target["reference"],
+                      "%s: not found\n" % target["reference"],
+                      "MANIFEST_UNKNOWN: manifest unknown\n"):
+            with self.subTest(error=error):
+                observation = self._observe(self._oras(error=error))
+                self.assertEqual(observation["state"], "absent")
+                self.assertEqual(
+                    mirror.decide(self.plan, target, observation)["action"],
+                    "publish")
+
+    def test_ambiguous_descriptor_failures_are_unknown_and_refuse(self):
+        target = self._target()
+        for error in (
+                'Error: Get "https://ghcr.io/v2/athndev/'
+                'carbonpanel-controller-ct/manifests/controller-ct-v1.0.0": '
+                '404 Not Found\n',
+                "HTTP 404 not found\n",
+                "Error: %s: unauthorized: not found\n" % target["reference"],
+                "Error: %s: manifest unknown: connection reset\n" %
+                target["reference"],
+                "Error: proxyconnect tcp: dial tcp 127.0.0.1:3128: "
+                "404 Not Found\n",
+                "Error: dial tcp 127.0.0.1:3128: connect: connection refused\n"):
+            with self.subTest(error=error):
+                observation = self._observe(self._oras(error=error))
+                self.assertEqual(observation["state"], "unknown")
+                self.assertEqual(
+                    mirror.decide(self.plan, target, observation)["action"],
+                    "refuse")
+
+
 @unittest.skipUnless(ORAS_BIN, "real oras binary is required for this regression")
 class RealOrasTests(MirrorFixture):
     """Offline real-ORAS OCI layout exercise of the exact pull shape."""
