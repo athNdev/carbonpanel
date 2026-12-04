@@ -51,10 +51,8 @@ configuration is written.
 size, format and stopped-server consistency, plus the disclosure that the archive
 can contain credentials. It does not start a download or change either server.
 
-Both scenes are part of the default canonical capture. Their README placement is
-staged: add the image links only after the `showcase-assets` publication run has
-made the new files available at the raw URLs above. Until then, the previous
-README remains accurate and every referenced image exists.
+Both scenes are part of the default canonical capture and are linked from the
+README at the stable raw URLs above.
 
 ## Automated path
 
