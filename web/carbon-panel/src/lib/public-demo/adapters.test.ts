@@ -74,6 +74,7 @@ test('every slice registers its services and methods on the demo runtime', async
 		['carbonpanel.v1.MinecraftService', 'getMinecraftVersions'],
 		['carbonpanel.v1.ModpackService', 'searchModpacks'],
 		['carbonpanel.v1.ModpackService', 'getIndexerStatus'],
+		['carbonpanel.v1.UploadService', 'initUpload'],
 		['carbonpanel.v1.ConfigService', 'getServerConfig'],
 		['carbonpanel.v1.TaskService', 'listTasks'],
 		['carbonpanel.v1.DatapackService', 'searchDatapacks'],
@@ -131,9 +132,11 @@ test('every slice registers its services and methods on the demo runtime', async
 		query: '',
 		page: 1,
 		pageSize: 10
-	})) as { modpacks: Array<{ id: string; name: string }>; total: number };
+	})) as { modpacks: Array<{ id: string; name: string; indexer: string }>; total: number };
 	assert.equal(library.total, 1);
 	assert.equal(library.modpacks[0]?.name, 'Atlas Expedition');
+	// The synthetic preset is not credited to a real provider.
+	assert.equal(library.modpacks[0]?.indexer, 'demo');
 	const packVersions = (await modpacks.getModpackVersions({
 		id: library.modpacks[0]!.id
 	})) as { versions: Array<{ id: string; gameVersions: string[] }> };

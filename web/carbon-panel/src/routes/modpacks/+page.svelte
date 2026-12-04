@@ -273,6 +273,7 @@ one at https://mozilla.org/MPL/2.0/.
 
 	function providerName(indexer: string): string {
 		if (indexer === 'manual') return 'Imported';
+		if (indexer === 'demo') return 'Demo library';
 		if (indexer === 'modrinth') return 'Modrinth';
 		if (indexer === 'fuego') return 'CurseForge';
 		return indexer || 'Unknown provider';

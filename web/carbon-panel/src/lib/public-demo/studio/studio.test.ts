@@ -8,6 +8,7 @@ import { Code, ConnectError } from '@connectrpc/connect';
 import { PublicDemoRuntime } from '../runtime';
 import { registerPublicDemoStudio } from './register';
 import { fetchStudioPack } from '../../features/modpacks/studio/pack-metadata';
+import { DEFAULT_EXPORT_OPTIONS, downloadPackExport } from '../../features/modpacks/studio/export';
 import { formatRpcError } from '../../api/rpc-error';
 
 const SEED_IDS = ['sample', 'demo-studio-starter'];
@@ -448,6 +449,47 @@ test('create refuses a blank name without adding a pack', async () => {
 	assert.equal(response.status, 400);
 	assert.equal(await refusalMessage(response), 'Enter a modpack name to create a demo project.');
 	assert.deepEqual(await packIds(runtime), before);
+});
+
+test('export and upload refusals surface one honest sentence through the real seams', async () => {
+	const runtime = runtimeWithStudio();
+	const apiFetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+		const url = new URL(String(input), 'http://demo.local');
+		return call(runtime, init?.method ?? 'GET', `${url.pathname}${url.search}`, init);
+	};
+
+	let savedBlob = false;
+	const exported = await downloadPackExport(
+		'sample',
+		'Studio Sample Pack',
+		'mrpack',
+		DEFAULT_EXPORT_OPTIONS,
+		apiFetch,
+		() => {
+			savedBlob = true;
+		}
+	);
+	assert.deepEqual(exported, {
+		ok: false,
+		message: 'Pack exports are not available in the public demo.'
+	});
+	assert.equal(savedBlob, false);
+
+	const registration = runtime
+		.getServiceRegistrations()
+		.find((entry) => entry.service.typeName === 'carbonpanel.v1.UploadService');
+	assert.ok(registration, 'the demo registers UploadService');
+	const upload = registration.implementation as Record<string, () => unknown>;
+	assert.throws(
+		() => upload.initUpload(),
+		(error: unknown) => {
+			assert.ok(error instanceof ConnectError);
+			assert.equal(error.code, Code.FailedPrecondition);
+			assert.equal(error.rawMessage, 'Uploading archives is not available in the public demo.');
+			assert.doesNotMatch(error.rawMessage, /\[[a-z0-9_]+\]|unimplemented/i);
+			return true;
+		}
+	);
 });
 
 test('Studio mod and datapack actions are sentence-shaped refusals with no mutation', async () => {

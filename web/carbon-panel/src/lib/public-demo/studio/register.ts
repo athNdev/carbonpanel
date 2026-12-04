@@ -15,6 +15,7 @@ import {
 	GetIndexerStatusResponseSchema,
 	ModpackService
 } from '$lib/proto/carbonpanel/v1/modpack_pb';
+import { UploadService } from '$lib/proto/carbonpanel/v1/upload_pb';
 import type { PublicDemoRuntime } from '../runtime';
 import type { DemoStudioPack } from './fixtures';
 import { DemoStudioStore } from './store';
@@ -376,6 +377,24 @@ export function registerPublicDemoStudio(runtime: PublicDemoRuntime): void {
 			demoActionRefusal('Searching external content providers is not available in the public demo.')
 		);
 	}
+
+	// The Studio upload pre-step is a Connect call (`UploadService.InitUpload`)
+	// that runs before any archive bytes are sent. Leaving it unregistered made
+	// Connect answer with a raw `[unimplemented]` sentence. Refuse it here, at
+	// the first call, so the client shows one demo sentence and never starts the
+	// XHR transfer or reaches a provider/import path.
+	const uploadRefusal = () => {
+		throw new ConnectError(
+			'Uploading archives is not available in the public demo.',
+			Code.FailedPrecondition
+		);
+	};
+	runtime.registerService(UploadService, {
+		initUpload: uploadRefusal,
+		getUploadStatus: uploadRefusal,
+		uploadChunk: uploadRefusal,
+		cancelUpload: uploadRefusal
+	});
 
 	runtime.registerService(ModpackService, {
 		getIndexerStatus() {
