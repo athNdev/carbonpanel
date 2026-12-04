@@ -338,6 +338,19 @@ test('UpdateServer keeps unknown servers NotFound and refuses invalid or unsuppo
 	assert.equal(fleet.state.server('demo-server-paper')?.memory, 4096);
 });
 
+test('applyRuntimePatch refuses fractional memory as a typed error', () => {
+	const fleet = createDemoFleet();
+	assert.throws(
+		() => fleet.applyRuntimePatch('demo-server-paper', { memory: 4096.5 }),
+		isCode(Code.InvalidArgument)
+	);
+	assert.throws(
+		() => fleet.applyRuntimePatch('demo-server-paper', { memory: 0 }),
+		isCode(Code.InvalidArgument)
+	);
+	assert.equal(fleet.state.server('demo-server-paper')?.memory, 4096);
+});
+
 test('lifecycle and console refusals use typed Connect codes', () => {
 	const fleet = createDemoFleet();
 	assert.throws(

@@ -23,6 +23,11 @@ import {
 	ExecutionStatus
 } from '$lib/proto/carbonpanel/v1/task_pb';
 import { DEMO_SERVER_VANILLA_ID } from '../ids';
+import type { DemoNodeMemoryCapacity } from '../fleet/types';
+
+// The fleet owns the node-memory projection; Settings consumes the one
+// exported shape instead of keeping a structurally identical second interface.
+export type { DemoNodeMemoryCapacity } from '../fleet/types';
 
 export interface DemoConfigPropertySeed {
 	key: string;
@@ -71,7 +76,7 @@ export interface DemoUpdateBatch {
 	/** Staged config key/value diffs waiting in this batch (demo simulation). */
 	stagedConfig?: Record<string, string>;
 	/** Staged Server-owned runtime patch waiting in this batch. */
-	stagedRuntime?: DemoRuntimePatch;
+	stagedRuntime?: Required<DemoRuntimePatch>;
 }
 
 export interface DemoTaskRecord {
@@ -85,21 +90,17 @@ export type DemoSettingsServerExists = (serverId: string) => boolean;
 /** Apply a committed runtime patch to the fleet read model. */
 export type DemoRuntimePatchApplier = (serverId: string, patch: DemoRuntimePatch) => void;
 
-/**
- * The fleet's node-memory projection for one server. Settings compares a
- * scheduled memory increase against the same limit and allocation ListNodes
- * reports, so an over-capacity stage is refused instead of being applied on
- * the next restart.
- */
-export interface DemoNodeMemoryCapacity {
-	nodeId: string;
-	nodeName: string;
-	limitMb: bigint;
-	allocatedMb: bigint;
-	currentMemoryMb: number;
-}
-
 export type DemoNodeMemoryCapacityLookup = (serverId: string) => DemoNodeMemoryCapacity | undefined;
+
+/**
+ * The last publication refusal from the fleet start/restart/recreate seam. The
+ * batch stays open and the live allocation is unchanged, so this message lets
+ * the seam explain why the restart did not apply the staged change.
+ */
+export interface DemoBatchApplyError {
+	serverId: string;
+	message: string;
+}
 
 export interface DemoSettingsSessionState {
 	serverConfigs: Map<string, ConfigCategory[]>;
@@ -127,6 +128,8 @@ export interface DemoSettingsSessionState {
 	 * fleet skips admission rather than inventing a limit.
 	 */
 	nodeMemoryCapacity?: DemoNodeMemoryCapacityLookup;
+	/** Last batch refused when a restart tried to publish it. */
+	lastBatchApplyError?: DemoBatchApplyError;
 }
 
 function cloneProperty(seed: DemoConfigPropertySeed): ConfigProperty {
@@ -379,7 +382,8 @@ export function createDemoSettingsSessionState(
 		nextExecutionSeq: 1,
 		serverExists,
 		applyRuntimePatch,
-		nodeMemoryCapacity
+		nodeMemoryCapacity,
+		lastBatchApplyError: undefined
 	};
 	for (const serverId of serverIds) {
 		seedServerSettings(state, serverId);

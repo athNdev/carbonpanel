@@ -2126,7 +2126,7 @@
       "proto": "server.proto",
       "stream": "unary",
       "status": "modeled",
-      "evidence": "web/carbon-panel/src/lib/public-demo/settings/config.ts#createDemoConfigHandlers.stageServerRuntimeUpdate - memory-only next-restart staging; the response joins the reviewed batch with node-capacity admission, while timed/idle windows and other runtime fields are refused"
+      "evidence": "web/carbon-panel/src/lib/public-demo/settings/config.ts#createDemoConfigHandlers.stageServerRuntimeUpdate - memory-only next-restart staging; the response joins the reviewed batch with stage- and apply-time node-capacity revalidation, while timed/idle windows, a different pending value and other runtime fields are refused"
     },
     {
       "key": "ServerService.StartServer",
@@ -3719,7 +3719,7 @@
     },
     "ServerService.StageServerRuntimeUpdate": {
       "status": "modeled",
-      "evidence": "web/carbon-panel/src/lib/public-demo/settings/config.ts#createDemoConfigHandlers.stageServerRuntimeUpdate - memory-only next-restart staging; the response joins the reviewed batch with node-capacity admission, while timed/idle windows and other runtime fields are refused"
+      "evidence": "web/carbon-panel/src/lib/public-demo/settings/config.ts#createDemoConfigHandlers.stageServerRuntimeUpdate - memory-only next-restart staging; the response joins the reviewed batch with stage- and apply-time node-capacity revalidation, while timed/idle windows, a different pending value and other runtime fields are refused"
     }
   },
   "artifact": {

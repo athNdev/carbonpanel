@@ -77,7 +77,22 @@ export function registerPublicDemoSettings(runtime: PublicDemoRuntime): void {
 	// AT_TIME and IDLE remain staged for their own schedulers. The subscription
 	// outlives reset(), matching the in-place state the handlers close over.
 	getDemoFleet(runtime).onServerRunning(({ serverId }) => {
-		applyDemoNextRestartBatch(session.state, serverId);
+		try {
+			if (applyDemoNextRestartBatch(session.state, serverId)) {
+				if (session.state.lastBatchApplyError?.serverId === serverId) {
+					session.state.lastBatchApplyError = undefined;
+				}
+			}
+		} catch (error) {
+			// The fleet already committed the lifecycle transition. Keep the
+			// refused batch open and record the typed refusal for the local seam
+			// instead of rethrowing into, or faking success over, the lifecycle.
+			session.state.lastBatchApplyError = {
+				serverId,
+				message:
+					error instanceof Error ? error.message : 'staged runtime change could not be applied'
+			};
+		}
 	});
 	runtime.onReset(() => {
 		// Handlers close over this state object, so replace its fields in place

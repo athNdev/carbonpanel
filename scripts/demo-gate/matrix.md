@@ -272,7 +272,7 @@ Design baseline: `40bc3a0e09675299195bda5a9083c84289c3cfac`
 | `ServerService.RecreateServer` | unary | modeled | web/carbon-panel/src/lib/public-demo/fleet/fleet.ts#serverService.recreateServer |
 | `ServerService.RestartServer` | unary | modeled | web/carbon-panel/src/lib/public-demo/fleet/fleet.ts#serverService.restartServer |
 | `ServerService.SendCommand` | unary | modeled | web/carbon-panel/src/lib/public-demo/fleet/fleet.ts#serverService.sendCommand |
-| `ServerService.StageServerRuntimeUpdate` | unary | modeled | web/carbon-panel/src/lib/public-demo/settings/config.ts#createDemoConfigHandlers.stageServerRuntimeUpdate - memory-only next-restart staging; the response joins the reviewed batch with node-capacity admission, while timed/idle windows and other runtime fields are refused |
+| `ServerService.StageServerRuntimeUpdate` | unary | modeled | web/carbon-panel/src/lib/public-demo/settings/config.ts#createDemoConfigHandlers.stageServerRuntimeUpdate - memory-only next-restart staging; the response joins the reviewed batch with stage- and apply-time node-capacity revalidation, while timed/idle windows, a different pending value and other runtime fields are refused |
 | `ServerService.StartServer` | unary | modeled | web/carbon-panel/src/lib/public-demo/fleet/fleet.ts#serverService.startServer |
 | `ServerService.StopServer` | unary | modeled | web/carbon-panel/src/lib/public-demo/fleet/fleet.ts#serverService.stopServer |
 | `ServerService.UpdateServer` | unary | modeled | web/carbon-panel/src/lib/public-demo/fleet/fleet.ts#serverService.updateServer |
