@@ -49,6 +49,12 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		 * element focused at open is restored.
 		 */
 		restoreFocusTo?: HTMLElement | null;
+		/**
+		 * Return false to keep the dialog open. Used by a dialog that owns an
+		 * in-flight destructive action so Escape, the backdrop, or the close
+		 * button cannot drop the operator out mid-request.
+		 */
+		beforeClose?: () => boolean;
 		onprimary?: () => void;
 		onsecondary?: () => void;
 		onclose?: () => void;
@@ -68,6 +74,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		bare = false,
 		fullscreen = false,
 		restoreFocusTo = null,
+		beforeClose,
 		onprimary,
 		onsecondary,
 		onclose,
@@ -93,6 +100,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	const descId = `carbon-modal-desc-${Math.random().toString(36).slice(2, 9)}`;
 
 	function handleClose() {
+		if (beforeClose && !beforeClose()) return;
 		open = false;
 		onclose?.();
 	}

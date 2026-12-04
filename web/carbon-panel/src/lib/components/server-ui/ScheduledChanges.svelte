@@ -67,6 +67,18 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	);
 
 	let editOpen = $state(false);
+	/** The Review trigger that opened the dialog, checked again on close. */
+	let reviewTrigger = $state<HTMLElement | null>(null);
+
+	function isFocusable(element: HTMLElement | null): boolean {
+		return (
+			!!element &&
+			element.isConnected &&
+			!(element as HTMLButtonElement).disabled &&
+			element.getAttribute('aria-hidden') !== 'true' &&
+			!element.closest('[hidden],[inert]')
+		);
+	}
 
 	onMount(() => {
 		void loadScheduledBatch(serverId);
@@ -125,11 +137,12 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 	async function handleEditClose() {
 		editOpen = false;
-		// The card and its Review trigger can disappear when the last item or
-		// the whole batch is removed. Land on a visible dashboard heading rather
-		// than leaving focus on the document body.
+		// The Review trigger can disappear even while the batch is still open:
+		// removing the last item hides the card, and a read error swaps the card
+		// to its error branch. Test the trigger itself instead of the batch state
+		// so either path lands on a visible dashboard heading, not the body.
 		await tick();
-		if (!active) restoreFocusFallback?.focus();
+		if (!isFocusable(reviewTrigger)) restoreFocusFallback?.focus();
 	}
 </script>
 
@@ -197,7 +210,10 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 				kind="secondary"
 				size="sm"
 				class="scheduled-review-action"
-				onclick={() => (editOpen = true)}
+				onclick={(event: MouseEvent) => {
+					if (event.currentTarget instanceof HTMLElement) reviewTrigger = event.currentTarget;
+					editOpen = true;
+				}}
 				disabled={batchLoading}
 				aria-haspopup="dialog"
 			>
