@@ -1,0 +1,247 @@
+# SPDX-License-Identifier: MPL-2.0
+# Read-only public-demo packaging. This lane never deploys, writes Pages or a
+# registry, creates a release or uses a deployment credential. It builds the
+# separate public-demo profile from an exact trusted-main commit, pins the
+# compiled bytes in an immutable manifest/archive pair, and records whether the
+# source is still the latest eligible public Nightly.
+
+name: Public demo artifact
+
+on:
+  workflow_run:
+    workflows: ["Continuous Integration"]
+    types:
+      - completed
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: 'Exact 40-hex trusted main commit; blank resolves the current main tip'
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+  actions: read
+
+# The package is immutable per source commit. It does not join the Pages
+# publication queue, so Stable, docs, Nightly and recovery writes are untouched.
+concurrency:
+  group: public-demo-artifact-${{ github.event.workflow_run.head_sha || inputs.source_sha || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    name: Package and validate the demo candidate
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_branch == 'main' &&
+       github.event.workflow_run.head_repository.full_name == github.repository &&
+       github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      source_commit: ${{ steps.pinned.outputs.sha }}
+      promotion_eligible: ${{ steps.recheck.outputs.eligible }}
+    steps:
+      - name: Pin the exact source revision
+        id: pinned
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+          INPUT_SHA: ${{ inputs.source_sha }}
+        run: |
+          sha="$RUN_SHA"
+          if [ -z "$sha" ]; then
+            sha="$INPUT_SHA"
+            if [ -z "$sha" ]; then
+              # A dispatch without a revision pins the current main tip only
+              # after two identical read-only observations.
+              first=$(gh api "repos/${GITHUB_REPOSITORY}/commits/main" --jq .sha)
+              second=$(gh api "repos/${GITHUB_REPOSITORY}/commits/main" --jq .sha)
+              if [ -z "$first" ] || [ "$first" != "$second" ]; then
+                echo "::error::main tip could not be pinned read-only"
+                exit 1
+              fi
+              sha="$first"
+            fi
+          fi
+          printf '%s' "$sha" | grep -Eq '^[0-9a-f]{40}$' || {
+            echo "::error::source is not a full 40-hex commit"
+            exit 1
+          }
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+      - name: Check out the exact tested revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.pinned.outputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Assert the checkout is the pinned revision
+        env:
+          EXPECTED_SHA: ${{ steps.pinned.outputs.sha }}
+        run: |
+          actual=$(git rev-parse HEAD)
+          if [ "$actual" != "$EXPECTED_SHA" ]; then
+            echo "::error::checked-out HEAD $actual differs from pinned $EXPECTED_SHA"
+            exit 1
+          fi
+
+      - name: Verify exact-commit trusted main CI
+        id: ci
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CI_COMMIT: ${{ steps.pinned.outputs.sha }}
+        run: python3 scripts/release.py verify-main-ci --commit "$CI_COMMIT"
+
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24.22.1'
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: '1.4.2'
+
+      - name: Install the locked web dependencies
+        working-directory: web/carbon-panel
+        run: bun install --frozen-lockfile
+
+      # OSS-517 owns the compile-time demo variant. The coordinated profile name
+      # is `public-demo`, selected only by CARBONPANEL_PUBLIC_DEMO=1. The ordinary
+      # build remains the default when this environment variable is absent.
+      - name: Build the public-demo profile
+        env:
+          CARBONPANEL_PUBLIC_DEMO: '1'
+          APP_VERSION: public-demo-${{ steps.pinned.outputs.sha }}
+        run: bash scripts/web-build.sh
+
+      - name: Capture the live Nightly receipt read-only
+        run: |
+          python3 scripts/public_demo_artifact.py nightly-receipt \
+            --url https://carbonpanel.dev/version-index.json \
+            --output .public-demo/nightly-receipt.json
+
+      - name: Package the immutable manifest
+        env:
+          SOURCE_SHA: ${{ steps.pinned.outputs.sha }}
+          CI_VERIFIED: ${{ steps.ci.outputs.verified }}
+        run: |
+          python3 scripts/public_demo_artifact.py package \
+            --site web/carbon-panel/build \
+            --output .public-demo/artifact \
+            --source-commit "$SOURCE_SHA" \
+            --source-ref refs/heads/main \
+            --ci-verified "$CI_VERIFIED" \
+            --nightly-receipt .public-demo/nightly-receipt.json \
+            --captured-at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --run-id "$GITHUB_RUN_ID" \
+            --run-attempt "$GITHUB_RUN_ATTEMPT" \
+            --workflow-ref "$GITHUB_WORKFLOW_REF" \
+            --replace
+
+      - name: Validate the extracted artifact
+        env:
+          SOURCE_SHA: ${{ steps.pinned.outputs.sha }}
+        run: |
+          python3 scripts/public_demo_artifact.py validate \
+            --artifact .public-demo/artifact \
+            --manifest .public-demo/artifact/public-demo-manifest.json \
+            --expect-source-commit "$SOURCE_SHA"
+
+      - name: Create and verify the deterministic archive
+        env:
+          SOURCE_SHA: ${{ steps.pinned.outputs.sha }}
+        run: |
+          python3 scripts/public_demo_artifact.py archive \
+            --artifact .public-demo/artifact \
+            --output ".public-demo/public-demo-${SOURCE_SHA}.zip" \
+            --receipt .public-demo/public-demo-archive.json
+          python3 scripts/public_demo_artifact.py validate-archive \
+            --archive ".public-demo/public-demo-${SOURCE_SHA}.zip" \
+            --receipt .public-demo/public-demo-archive.json
+
+      - name: Recheck the latest eligible Nightly before staging
+        id: recheck
+        run: |
+          python3 scripts/public_demo_artifact.py recheck \
+            --manifest .public-demo/artifact/public-demo-manifest.json \
+            --artifact .public-demo/artifact \
+            --nightly-url https://carbonpanel.dev/version-index.json \
+            --output .public-demo/recheck.json
+          echo "eligible=$(jq -r .eligible .public-demo/recheck.json)" >> "$GITHUB_OUTPUT"
+
+      - name: Record the staging receipt and summary
+        env:
+          SOURCE_SHA: ${{ steps.pinned.outputs.sha }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          root = Path(".public-demo")
+          manifest = json.loads((root / "artifact/public-demo-manifest.json").read_text())
+          recheck = json.loads((root / "recheck.json").read_text())
+          archive = json.loads((root / "public-demo-archive.json").read_text())
+          receipt = {
+              "schema": "carbon-panel-public-demo-staging/v1",
+              "source_commit": manifest["source"]["commit"],
+              "build_profile": manifest["build_profile"],
+              "build_opt_in": manifest["build_opt_in"],
+              "artifact_name": manifest["distribution"]["artifact_name"],
+              "archive": archive["archive"],
+              "manifest_sha256": archive["manifest"]["sha256"],
+              "asset_sha256": archive["artifact"]["asset_sha256"],
+              "nightly_receipt": manifest["nightly_receipt"],
+              "promotion_eligible": recheck["eligible"],
+              "promotion_reason": recheck["reason"],
+              "last_good": recheck["last_good"],
+              "rollback": recheck["rollback"],
+              "host_assumption": "any static HTTPS origin at the artifact root with the SPA fallback",
+              "deployment_performed": False,
+          }
+          (root / "staging-receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
+          summary = "\n".join([
+              "## Public demo artifact",
+              "",
+              f"- Source commit: `{receipt['source_commit']}`",
+              f"- Build profile: `{receipt['build_profile']}` with "
+              f"`{receipt['build_opt_in']['variable']}={receipt['build_opt_in']['value']}`",
+              f"- Staging artifact: `{receipt['artifact_name']}`",
+              f"- Archive SHA-256: `{receipt['archive']['sha256']}`",
+              f"- Manifest SHA-256: `{receipt['manifest_sha256']}`",
+              f"- Nightly receipt: `{receipt['nightly_receipt']['commit']}` / "
+              f"`{receipt['nightly_receipt']['digest']}`",
+              f"- Promotion eligible: `{str(receipt['promotion_eligible']).lower()}`",
+              f"- Recheck: {receipt['promotion_reason']}",
+              "",
+              "This lane only packages and validates. It does not deploy, move a "
+              "registry alias, create a release, or write Pages/DNS.",
+              "",
+          ])
+          (root / "summary.md").write_text(summary)
+          print(summary)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as stream:
+              stream.write(summary + "\n")
+          PY
+
+      - name: Upload the validated staging artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: public-demo-${{ steps.pinned.outputs.sha }}
+          path: |
+            .public-demo/artifact
+            .public-demo/public-demo-${{ steps.pinned.outputs.sha }}.zip
+            .public-demo/public-demo-archive.json
+            .public-demo/nightly-receipt.json
+            .public-demo/recheck.json
+            .public-demo/staging-receipt.json
+            .public-demo/summary.md
+          if-no-files-found: error
+          retention-days: 90
