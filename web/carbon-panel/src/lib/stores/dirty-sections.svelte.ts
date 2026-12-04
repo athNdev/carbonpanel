@@ -93,10 +93,11 @@ export interface DirtySectionEntry {
 	 */
 	readonly hasPendingSchedule?: () => boolean;
 	/**
-	 * Optional: the complete leftover-draft flag. It is true for any changed
-	 * field the immediate save leaves behind, including a non-schedulable
-	 * stop-only field or an invalid value, not just a schedulable runtime/name
-	 * draft. The bar prefers it over `hasPendingSchedule`.
+	 * Optional: the complete unsaved-change flag. It is true for every field
+	 * still different from the re-baselined snapshot after a save, including a
+	 * non-schedulable stop-only field, an invalid value, or a valid edit typed
+	 * while the request was in flight. The bar prefers it over
+	 * `hasPendingSchedule`.
 	 */
 	readonly hasPendingDraft?: () => boolean;
 }

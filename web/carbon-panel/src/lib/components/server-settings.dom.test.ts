@@ -622,6 +622,61 @@ test('a failed save keeps the edit and reports the error', async () => {
 	}
 });
 
+test('out-of-int32 numeric drafts keep their text and a valid peer save still succeeds', async () => {
+	installOptions();
+	const updates: Array<Record<string, unknown>> = [];
+	(rpcClient as unknown as { server: Record<string, unknown> }).server = {
+		updateServer: async (request: Record<string, unknown>) => {
+			updates.push(request);
+			return {};
+		}
+	};
+
+	const ui = mountUi();
+	try {
+		await flush();
+		type(control(ui.target, 'max_players'), '2147483648');
+		toggle(control(ui.target, 'auto_hibernate'), true);
+		await flush(10);
+		type(control(ui.target, 'idle_timeout_minutes'), '2147483648');
+		type(control(ui.target, 'description'), 'valid peer edit');
+		await flush(10);
+
+		assert.equal(control(ui.target, 'max_players').value, '2147483648', 'raw text is retained');
+		assert.equal(
+			control(ui.target, 'idle_timeout_minutes').value,
+			'2147483648',
+			'raw timeout text is retained'
+		);
+		const save = Array.from(ui.target.querySelectorAll('button')).find((candidate) =>
+			candidate.textContent?.includes('Save available changes')
+		);
+		assert.ok(save, 'the valid peer subset is still offered');
+		assert.doesNotThrow(
+			() => save.click(),
+			'an unencodable numeric draft does not break the save path'
+		);
+		await flush();
+
+		assert.equal(updates.length, 1, 'the valid peer still saves');
+		assert.equal(updates[0].description, 'valid peer edit');
+		assert.equal(updates[0].maxPlayers, 0, 'the out-of-range max players is not sent');
+		assert.equal(updates[0].autoHibernate, true, 'the valid toggle is still sent');
+		assert.equal(
+			updates[0].idleTimeoutMinutes,
+			undefined,
+			'the out-of-range timeout is not sent as a real value'
+		);
+		assert.equal(
+			control(ui.target, 'max_players').value,
+			'2147483648',
+			'the invalid draft survives the partial save'
+		);
+	} finally {
+		ui.destroy();
+	}
+});
+
 /** The Save action while it also renders the in-flight spinner label. */
 function saveAction(target: HTMLElement): HTMLButtonElement {
 	const button = Array.from(target.querySelectorAll('button')).find((candidate) =>

@@ -121,8 +121,8 @@ test('the bar consumes section eligibility instead of classifying fields itself'
 
 test('the Overview and Configuration sections register precise immediate eligibility', () => {
 	assert.match(settings, /saveEligibility: \(\) => eligibility/);
-	assert.match(settings, /hasPendingDraft: \(\) => editPlan\.leftovers\.length > 0/);
-	assert.match(settings, /serverEditEligibility\(editPlan, formData\)/);
+	assert.match(settings, /hasPendingDraft: \(\) => editPlan\.changed\.length > 0/);
+	assert.match(settings, /serverEditEligibility\(editPlan, formData, \{ inlineFields/);
 	assert.match(settings, /buildImmediateRequest\(sent, baseline, attemptPlan\)/);
 	assert.match(configuration, /saveEligibility: \(\) =>/);
 	assert.match(configuration, /canSave: false/);

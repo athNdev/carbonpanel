@@ -870,14 +870,27 @@ test('a whitespace-only Overview name cannot be scheduled', async () => {
 		type(control(ui.settingsTarget, 'name'), '   ');
 		await flush();
 
-		assert.match(
+		const name = control(ui.settingsTarget, 'name');
+		assert.equal(name.getAttribute('aria-invalid'), 'true', 'the invalid field is announced');
+		const errorId = name.getAttribute('aria-describedby');
+		assert.equal(errorId, 'name-desc', 'the field points at its inline error');
+		const error = errorId ? ui.settingsTarget.querySelector(`#${errorId}`) : null;
+		assert.equal(error?.getAttribute('role'), 'alert', 'the error is exposed as an alert');
+		assert.match(error?.textContent ?? '', /Enter a server name before saving\./);
+		assert.equal(
+			(ui.settingsTarget.textContent?.match(/Enter a server name before saving\./g) ?? []).length,
+			1,
+			'the same validation prose is not repeated in the footer'
+		);
+		assert.doesNotMatch(
 			ui.settingsTarget.textContent ?? '',
 			/Enter a server name before scheduling\./,
-			'the local validation explains the required name'
+			'the field error replaces the action-specific duplicate'
 		);
 		const schedule = button(ui.settingsTarget, 'Schedule changes');
 		assert.ok(schedule, 'the action is still accounted for');
 		assert.equal(schedule.disabled, true, 'the empty name blocks the action');
+		assert.match(schedule.title, /Correct the highlighted Server Name before scheduling\./);
 		assert.equal(
 			button(ui.barTarget, 'Schedule changes'),
 			undefined,
@@ -999,7 +1012,12 @@ test('a blank name is excluded while the valid description saves and stays edita
 
 		const save = button(ui.barTarget, 'Save available');
 		assert.ok(save);
-		assert.match(save.title, /Enter a server name before saving\./);
+		assert.match(save.title, /Save the fields that can be applied now\./);
+		assert.equal(
+			(ui.settingsTarget.textContent?.match(/Enter a server name before saving\./g) ?? []).length,
+			1,
+			'the inline field error is the only copy of the validation'
+		);
 		save.click();
 		await flush();
 
@@ -1011,10 +1029,15 @@ test('a blank name is excluded while the valid description saves and stays edita
 			'   ',
 			'the invalid field stays editable'
 		);
+		assert.equal(
+			control(ui.settingsTarget, 'name').getAttribute('aria-invalid'),
+			'true',
+			'the field still exposes its invalid state after the partial save'
+		);
 		assert.match(
-			ui.settingsTarget.textContent ?? '',
+			ui.settingsTarget.querySelector('#name-desc')?.textContent ?? '',
 			/Enter a server name before saving\./,
-			'the section explains why the name was excluded'
+			'the inline field error explains why the name was excluded'
 		);
 	} finally {
 		ui.destroy();
@@ -1058,7 +1081,12 @@ test('a stopped partial save keeps the excluded invalid name dirty', async () =>
 		const remaining = button(ui.barTarget, 'Save');
 		assert.ok(remaining);
 		assert.equal(remaining.disabled, true, 'only the invalid draft remains');
-		assert.match(remaining.title, /Enter a server name before saving\./);
+		assert.match(remaining.title, /No changed fields can be applied now\./);
+		assert.equal(
+			(ui.settingsTarget.textContent?.match(/Enter a server name before saving\./g) ?? []).length,
+			1,
+			'the inline field error is the only copy of the validation'
+		);
 	} finally {
 		ui.destroy();
 	}
@@ -1186,6 +1214,86 @@ test('an active Configuration section is never counted as saved by a mixed immed
 		settingsTarget.remove();
 		configTarget.remove();
 		barTarget.remove();
+	}
+});
+
+test('a valid edit typed during Save all keeps Overview out of the fully-saved summary', async () => {
+	const updates: Array<Record<string, unknown>> = [];
+	let release!: () => void;
+	const gate = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	installBase();
+	(rpcClient as unknown as { server: Record<string, unknown> }).server = {
+		updateServer: async (request: Record<string, unknown>) => {
+			updates.push(request);
+			await gate;
+			return {};
+		}
+	};
+	const ui = mountBoth();
+	const configurationDirty = { value: true };
+	const registerConfiguration = () =>
+		dirtySections.register({
+			id: 'configuration',
+			label: 'Server Configuration',
+			isDirty: () => configurationDirty.value,
+			saving: () => false,
+			save: async () => {
+				configurationDirty.value = false;
+				// Plain fixture state has no signal: re-registering re-emits the
+				// registry so the bar sees the completed section, as a real section's
+				// reactive state would.
+				registerConfiguration();
+			},
+			undo: () => {}
+		});
+	registerConfiguration();
+	try {
+		await flush();
+		type(control(ui.settingsTarget, 'name'), 'saved name');
+		await flush();
+		button(ui.barTarget, 'Save all')!.click();
+		await flush(20);
+		assert.equal(updates.length, 1, 'Overview started its save first');
+		assert.equal(updates[0].name, 'saved name');
+
+		// A newer valid metadata edit arrives while the first request is in flight.
+		type(control(ui.settingsTarget, 'description'), 'typed during save');
+		await flush(10);
+		release();
+		await flush(150);
+
+		assert.equal(
+			control(ui.settingsTarget, 'description').value,
+			'typed during save',
+			'the concurrent valid edit is retained'
+		);
+		const remaining = button(ui.barTarget, 'Save');
+		assert.ok(
+			remaining,
+			`the concurrent edit keeps the bar available: ${ui.barTarget.textContent ?? '<empty>'}`
+		);
+		assert.equal(remaining.disabled, false, 'the newer valid edit can still be saved');
+		assert.match(
+			ui.barTarget.querySelector('[role="status"]')?.textContent ?? '',
+			/Saved Server Configuration\./,
+			'only the fully saved section is counted'
+		);
+		assert.doesNotMatch(
+			ui.barTarget.querySelector('[role="status"]')?.textContent ?? '',
+			/Saved 2 sections/,
+			'a valid in-flight edit prevents a whole-section success claim'
+		);
+		assert.doesNotMatch(
+			toasts.join(' '),
+			/Saved 2 sections/,
+			'no aggregate success toast overstates the save'
+		);
+	} finally {
+		release();
+		ui.destroy();
+		dirtySections.unregister('configuration');
 	}
 });
 

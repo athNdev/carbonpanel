@@ -230,16 +230,33 @@ function nonEmpty(value: string | undefined): boolean {
 	return (value ?? '').trim() !== '';
 }
 
+/**
+ * The upper bound of a protobuf signed int32 scalar. Every wire field below
+ * that is declared with `int32` (ports, max players, timeouts and memory) must
+ * stay inside this range; a larger JavaScript number is not encodable and must
+ * stay an editable draft instead of entering a request.
+ */
+export const SERVER_INT32_MAX = 2147483647;
+
+function isIntegerInRange(value: number | undefined, min: number, max: number): boolean {
+	return typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max;
+}
+
+/** True when a number is exactly encodable by a protobuf signed int32 field. */
+export function isInt32(value: number | undefined): value is number {
+	return isIntegerInRange(value, -2147483648, SERVER_INT32_MAX);
+}
+
 function isPort(value: number | undefined): boolean {
-	return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 65535;
+	return isIntegerInRange(value, 1, 65535);
 }
 
 function isPositiveInteger(value: number | undefined): boolean {
-	return typeof value === 'number' && Number.isInteger(value) && value > 0;
+	return isIntegerInRange(value, 1, SERVER_INT32_MAX);
 }
 
 function isNonNegativeInteger(value: number | undefined): boolean {
-	return typeof value === 'number' && Number.isInteger(value) && value >= 0;
+	return isIntegerInRange(value, 0, SERVER_INT32_MAX);
 }
 
 /**
@@ -263,7 +280,7 @@ export function serverEditFieldError(field: ServerEditField, form: UpdateServerR
 		case 'maxPlayers':
 			return isPositiveInteger(form.maxPlayers)
 				? ''
-				: 'Enter a Max Players value greater than 0 before saving.';
+				: 'Enter a Max Players value from 1 to 2147483647 before saving.';
 		case 'memory':
 			// One parser for the raw control, the typed stage and this eligibility:
 			// an empty, fractional or out-of-int32 draft keeps its raw text and is
@@ -278,11 +295,11 @@ export function serverEditFieldError(field: ServerEditField, form: UpdateServerR
 		case 'idleTimeoutMinutes':
 			return isNonNegativeInteger(form.idleTimeoutMinutes)
 				? ''
-				: 'Idle minutes before freeze must be zero or greater.';
+				: 'Idle minutes before freeze must be between 0 and 2147483647.';
 		case 'deepSleepTimeoutMinutes':
 			return isNonNegativeInteger(form.deepSleepTimeoutMinutes)
 				? ''
-				: 'Idle minutes before deep sleep must be zero or greater.';
+				: 'Idle minutes before deep sleep must be between 0 and 2147483647.';
 		case 'additionalPorts':
 			return form.additionalPorts.length > 0
 				? ''
@@ -393,18 +410,31 @@ export function planServerEdit(
 	};
 }
 
+/** Fields whose validation is already shown inline by the owning control. */
+export interface ServerEditMessageOptions {
+	readonly inlineFields?: readonly ServerEditField[];
+}
+
 /**
  * Precise copy for everything an immediate save leaves behind. Invalid fields
  * keep their own message; a schedulable field that is valid but not immediate
  * is pointed at the schedule action. When the current form is supplied, a
  * schedulable value that cannot be staged (for example non-positive memory) is
  * named instead of suggesting the schedule action.
+ *
+ * `inlineFields` names validation the control already announces itself. Those
+ * problems are omitted so the same sentence is not repeated in the section
+ * footer or the bar, while every other excluded field keeps its reason.
  */
 export function serverEditRemainingMessage(
 	plan: ServerEditPlan,
-	form?: UpdateServerRequest
+	form?: UpdateServerRequest,
+	options: ServerEditMessageOptions = {}
 ): string {
-	const messages = plan.problems.map((problem) => problem.message);
+	const inline = new Set(options.inlineFields ?? []);
+	const messages = plan.problems
+		.filter((problem) => !inline.has(problem.field))
+		.map((problem) => problem.message);
 	const schedulableInvalid = form
 		? plan.schedulable.some(
 				(field) =>
@@ -429,7 +459,9 @@ export function serverEditRemainingMessage(
 			if (memoryError) messages.push(memoryError);
 		}
 	}
-	const invalidSchedulable = plan.invalid.some((field) => plan.schedulable.includes(field));
+	const invalidSchedulable = plan.invalid.some(
+		(field) => !inline.has(field) && plan.schedulable.includes(field)
+	);
 	const schedulableLeft = plan.schedulable.some(
 		(field) => !plan.immediate.includes(field) && !plan.invalid.includes(field)
 	);
@@ -442,12 +474,13 @@ export function serverEditRemainingMessage(
 /** One register-facing decision for the section footer and the shared bar. */
 export function serverEditEligibility(
 	plan: ServerEditPlan,
-	form?: UpdateServerRequest
+	form?: UpdateServerRequest,
+	options: ServerEditMessageOptions = {}
 ): ServerEditEligibility {
 	return {
 		canSave: plan.canSaveImmediately,
 		partial: plan.leftovers.length > 0,
-		reason: serverEditRemainingMessage(plan, form)
+		reason: serverEditRemainingMessage(plan, form, options)
 	};
 }
 
@@ -597,7 +630,7 @@ export function buildServerScheduleIntent(
  * are the complete admissible range, not a recommendation.
  */
 export const SERVER_MEMORY_MIN_MB = 1;
-export const SERVER_MEMORY_MAX_MB = 2147483647;
+export const SERVER_MEMORY_MAX_MB = SERVER_INT32_MAX;
 export const SERVER_MEMORY_INPUT_ERROR =
 	'Enter a whole-number Memory (MB) value from 1 to 2147483647 before scheduling.';
 
