@@ -1319,7 +1319,11 @@ test('a partial same-section save is labelled Save available and is not counted 
 			/Saved 2 sections/,
 			'the still-dirty Overview draft is not claimed as fully saved'
 		);
-		assert.match(announcement(), /Some changes still need another action/);
+		assert.doesNotMatch(
+			announcement(),
+			/Some changes still need another action/,
+			'the announcement uses only the precise section reasons'
+		);
 		assert.match(announcement(), /Server Settings: Schedule the remaining changes/);
 		assert.equal(toasts.successes.length, 0, 'no aggregate success overstates the partial save');
 	} finally {

@@ -357,7 +357,7 @@
 					})
 					.filter(Boolean);
 				if (remaining.length > 0) {
-					const message = `Some changes still need another action. ${remaining.join(' ')}`;
+					const message = remaining.join(' ');
 					toast.info(message);
 					announcement = announcement ? `${announcement} ${message}` : message;
 				}
