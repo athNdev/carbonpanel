@@ -466,6 +466,40 @@ class CandidateTests(unittest.TestCase):
         with self.assertRaises(ct.CtError):
             ct.verify_candidate_inputs(c)
 
+    def test_stage_digest_must_match_image_distribution(self):
+        c = ct.load_candidate(self.spec)
+        self.assertEqual(c["product"]["stage_digest"], c["image"]["distribution_digest"])
+        bad = copy.deepcopy(c)
+        bad["product"]["stage_digest"] = "sha256:" + "3" * 64
+        bad_spec = self.root / "mismatched-stage-digest.json"
+        bad_spec.write_text(json.dumps(bad), encoding="utf-8")
+        with self.assertRaisesRegex(ct.CtError, "stage_digest"):
+            ct.load_candidate(bad_spec)
+        with self.assertRaisesRegex(ct.CtError, "stage_digest"):
+            ct.verify_candidate_inputs(bad, stage_receipt=self.stage, oci_archive=self.oci)
+
+    def test_checked_in_2_2_0_candidate_ledger_validates(self):
+        c = ct.load_candidate(ct.CANDIDATES / "2.2.0.json")
+        self.assertEqual(c["product"]["version"], "2.2.0")
+        self.assertEqual(c["product"]["stage_run"], "47380712706")
+        self.assertEqual(c["product"]["commit"], "f763c81bae7ace4c68c5796698bf4ac10feae42d")
+        self.assertEqual(c["product"]["stage_digest"], c["image"]["distribution_digest"])
+
+    def test_candidate_refusals_are_pinned(self):
+        c = ct.load_candidate(self.spec)
+        bad = copy.deepcopy(c)
+        bad["product"]["stage_run"] = "99999"
+        with self.assertRaises(ct.CtError):
+            ct.verify_candidate_inputs(bad, stage_receipt=self.stage)
+        bad = copy.deepcopy(c)
+        bad["schema"] = "carbonpanel.proxmox-controller-ct.candidate/v2"
+        with self.assertRaises(ct.CtError):
+            ct.validate_candidate(bad)
+        bad = copy.deepcopy(c)
+        del bad["image"]["distribution_digest"]
+        with self.assertRaises(ct.CtError):
+            ct.validate_candidate(bad)
+
     def test_wrong_source_inputs_are_refused(self):
         c = ct.load_candidate(self.spec)
         bad = copy.deepcopy(c)

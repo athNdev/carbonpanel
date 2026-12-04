@@ -206,6 +206,8 @@ def validate_candidate(c):
         raise CtError("candidate image needs the derived Docker archive size")
     if not re.fullmatch(r"[a-z0-9][a-z0-9._/-]*:[A-Za-z0-9._-]+", image.get("repo_tag", "")):
         raise CtError("candidate image repo tag is not a valid local tag")
+    if stage_digest != image["distribution_digest"]:
+        raise CtError("candidate stage_digest does not match the image distribution_digest")
     if c.get("publishable") is not None:
         raise CtError("candidate ledgers must not carry a publishable claim")
     return c
