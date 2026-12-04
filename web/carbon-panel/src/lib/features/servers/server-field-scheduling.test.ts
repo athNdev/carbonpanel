@@ -259,7 +259,10 @@ test('a node capacity refusal names the specific limit and retains the draft', a
 test('an unverifiable node capacity includes the reason and retains the draft', async () => {
 	installServerStub(
 		{},
-		new ConnectError('cannot verify memory capacity on node local: daemon unavailable', Code.Unavailable)
+		new ConnectError(
+			'cannot verify memory capacity on node local: daemon unavailable',
+			Code.Unavailable
+		)
 	);
 	await assert.rejects(
 		() =>
