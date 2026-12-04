@@ -178,6 +178,12 @@ export interface DemoFleet {
 	 * persist across `reset()`, like the registered service handlers.
 	 */
 	onServerRunning(listener: DemoServerRunningListener): () => void;
+	/**
+	 * Apply a committed Settings runtime patch to the synthetic server. Only
+	 * fields the fleet can render are accepted; the allocation is visible
+	 * through GetServer and node stats afterwards.
+	 */
+	applyRuntimePatch(serverId: string, patch: { memory?: number }): void;
 	/** Rebuild the documented seed, invalidate created IDs and emit `reset`. */
 	reset(): void;
 }

@@ -2125,8 +2125,8 @@
       "method": "StageServerRuntimeUpdate",
       "proto": "server.proto",
       "stream": "unary",
-      "status": "unavailable",
-      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — StageServerRuntimeUpdate is not registered by the post-restack demo runtime; the Connect router fails closed with Code.Unimplemented (timed/idle runtime staging is not simulated; NEXT_RESTART batches use ConfigService.UpdateServerConfig)"
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/settings/config.ts#createDemoConfigHandlers.stageServerRuntimeUpdate"
     },
     {
       "key": "ServerService.StartServer",
@@ -3718,8 +3718,8 @@
       "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (player visibility is not modeled by the demo world-view workspace)"
     },
     "ServerService.StageServerRuntimeUpdate": {
-      "status": "unavailable",
-      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — StageServerRuntimeUpdate is not registered by the post-restack demo runtime; the Connect router fails closed with Code.Unimplemented (timed/idle runtime staging is not simulated; NEXT_RESTART batches use ConfigService.UpdateServerConfig)"
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/settings/config.ts#createDemoConfigHandlers.stageServerRuntimeUpdate"
     }
   },
   "artifact": {

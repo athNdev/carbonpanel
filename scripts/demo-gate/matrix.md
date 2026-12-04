@@ -7,7 +7,7 @@ Design baseline: `40bc3a0e09675299195bda5a9083c84289c3cfac`
 
 - Routes: 21
 - Services: 28
-- Generated methods: 256 (94 modeled, 162 unavailable, 0 pending)
+- Generated methods: 256 (95 modeled, 161 unavailable, 0 pending)
 
 ## Stages
 
@@ -272,7 +272,7 @@ Design baseline: `40bc3a0e09675299195bda5a9083c84289c3cfac`
 | `ServerService.RecreateServer` | unary | modeled | web/carbon-panel/src/lib/public-demo/fleet/fleet.ts#serverService.recreateServer |
 | `ServerService.RestartServer` | unary | modeled | web/carbon-panel/src/lib/public-demo/fleet/fleet.ts#serverService.restartServer |
 | `ServerService.SendCommand` | unary | modeled | web/carbon-panel/src/lib/public-demo/fleet/fleet.ts#serverService.sendCommand |
-| `ServerService.StageServerRuntimeUpdate` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — StageServerRuntimeUpdate is not registered by the post-restack demo runtime; the Connect router fails closed with Code.Unimplemented (timed/idle runtime staging is not simulated; NEXT_RESTART batches use ConfigService.UpdateServerConfig) |
+| `ServerService.StageServerRuntimeUpdate` | unary | modeled | web/carbon-panel/src/lib/public-demo/settings/config.ts#createDemoConfigHandlers.stageServerRuntimeUpdate |
 | `ServerService.StartServer` | unary | modeled | web/carbon-panel/src/lib/public-demo/fleet/fleet.ts#serverService.startServer |
 | `ServerService.StopServer` | unary | modeled | web/carbon-panel/src/lib/public-demo/fleet/fleet.ts#serverService.stopServer |
 | `ServerService.UpdateServer` | unary | modeled | web/carbon-panel/src/lib/public-demo/fleet/fleet.ts#serverService.updateServer |

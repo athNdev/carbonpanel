@@ -7,6 +7,7 @@ import { createDemoConfigHandlers, type DemoConfigHandlers, applyDemoUpdateBatch
 import { createDemoTaskHandlers, type DemoTaskHandlers } from './tasks';
 import {
 	createDemoSettingsSessionState,
+	type DemoRuntimePatchApplier,
 	type DemoSettingsServerExists,
 	type DemoSettingsSessionState,
 	DEFAULT_DEMO_SERVER_ID
@@ -26,9 +27,10 @@ export interface DemoSettingsSession {
  */
 export function createDemoSettingsSession(
 	serverIds?: string[],
-	serverExists?: DemoSettingsServerExists
+	serverExists?: DemoSettingsServerExists,
+	applyRuntimePatch?: DemoRuntimePatchApplier
 ): DemoSettingsSession {
-	const state = createDemoSettingsSessionState(serverIds, serverExists);
+	const state = createDemoSettingsSessionState(serverIds, serverExists, applyRuntimePatch);
 	const config = createDemoConfigHandlers(state);
 	const tasks = createDemoTaskHandlers(state);
 	return {

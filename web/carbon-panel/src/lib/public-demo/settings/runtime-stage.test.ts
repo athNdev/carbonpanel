@@ -1,0 +1,384 @@
+// SPDX-License-Identifier: MPL-2.0
+// Focused proof for OSS-519: a ServerRuntimePatch joins the server's one
+// reviewed settings batch, the batch reports both items consistently, and the
+// fleet start/restart seam applies the runtime allocation with the staged
+// config. Timed/idle windows, stale identities and unsupported patches fail
+// closed instead of being retargeted or acknowledged as success.
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { create } from '@bufbuild/protobuf';
+import { Code, ConnectError } from '@connectrpc/connect';
+import { ModLoader } from '$lib/proto/carbonpanel/v1/common_pb';
+import {
+	CreateServerRequestSchema,
+	DeleteServerRequestSchema,
+	GetServerRequestSchema,
+	RestartServerRequestSchema,
+	ServerRuntimePatchSchema,
+	StageServerRuntimeUpdateRequestSchema
+} from '$lib/proto/carbonpanel/v1/server_pb';
+import {
+	ConfigApplyWindow,
+	GetServerConfigRequestSchema,
+	GetUpdateBatchRequestSchema,
+	UpdateServerConfigRequestSchema
+} from '$lib/proto/carbonpanel/v1/config_pb';
+import { PublicDemoRuntime } from '../runtime';
+import { registerPublicDemoFleet } from '../fleet/register';
+import { registerPublicDemoSettings } from './register';
+
+const VANILLA = 'demo-server-vanilla';
+const SEED_VANILLA_MEMORY = 2048;
+const SEED_MOTD = 'A Carbon Panel demo server';
+
+type Handler = (...args: unknown[]) => Promise<unknown>;
+
+function implementation(runtime: PublicDemoRuntime, typeName: string): Record<string, Handler> {
+	const registration = runtime
+		.getServiceRegistrations()
+		.find((entry) => entry.service.typeName === typeName);
+	assert.ok(registration, `${typeName} is registered`);
+	return registration.implementation as Record<string, Handler>;
+}
+
+function combinedRuntime(): PublicDemoRuntime {
+	const runtime = new PublicDemoRuntime();
+	registerPublicDemoFleet(runtime);
+	registerPublicDemoSettings(runtime);
+	return runtime;
+}
+
+function config(runtime: PublicDemoRuntime) {
+	return implementation(runtime, 'carbonpanel.v1.ConfigService');
+}
+
+function servers(runtime: PublicDemoRuntime) {
+	return implementation(runtime, 'carbonpanel.v1.ServerService');
+}
+
+interface BatchView {
+	open: boolean;
+	batchId: string;
+	revision: bigint;
+	window: ConfigApplyWindow;
+	items: Array<{ id: string; kind: string; summary: string }>;
+}
+
+interface ServerStageView {
+	staged: boolean;
+	batch?: BatchView;
+}
+
+interface ServerView {
+	memory: number;
+	memoryUsage: bigint;
+}
+
+async function batch(runtime: PublicDemoRuntime, serverId: string): Promise<BatchView> {
+	return (await config(runtime).getUpdateBatch(
+		create(GetUpdateBatchRequestSchema, { serverId })
+	)) as BatchView;
+}
+
+async function serverView(runtime: PublicDemoRuntime, serverId: string): Promise<ServerView> {
+	const response = (await servers(runtime).getServer(
+		create(GetServerRequestSchema, { id: serverId })
+	)) as { server: ServerView };
+	return response.server;
+}
+
+async function stageConfig(
+	runtime: PublicDemoRuntime,
+	serverId: string,
+	value: string,
+	window = ConfigApplyWindow.NEXT_RESTART
+): Promise<void> {
+	await config(runtime).updateServerConfig(
+		create(UpdateServerConfigRequestSchema, {
+			serverId,
+			updates: { MOTD: value },
+			stage: true,
+			window,
+			applyAtUnix: window === ConfigApplyWindow.AT_TIME ? 1_800_000_000n : 0n,
+			idleMinutes: window === ConfigApplyWindow.IDLE ? 10 : 0,
+			expectedBatchId: '',
+			expectedBatchRevision: 0n
+		})
+	);
+}
+
+async function stageRuntime(
+	runtime: PublicDemoRuntime,
+	serverId: string,
+	memory: number,
+	options: {
+		window?: ConfigApplyWindow;
+		expectedBatchId: string;
+		expectedBatchRevision: bigint;
+	} = { expectedBatchId: '', expectedBatchRevision: 0n }
+): Promise<ServerStageView> {
+	return (await servers(runtime).stageServerRuntimeUpdate(
+		create(StageServerRuntimeUpdateRequestSchema, {
+			serverId,
+			patch: create(ServerRuntimePatchSchema, { memory }),
+			window: options.window ?? ConfigApplyWindow.NEXT_RESTART,
+			applyAtUnix: 0n,
+			idleMinutes: 0,
+			expectedBatchId: options.expectedBatchId,
+			expectedBatchRevision: options.expectedBatchRevision
+		})
+	)) as ServerStageView;
+}
+
+async function restart(runtime: PublicDemoRuntime, serverId: string): Promise<void> {
+	await servers(runtime).restartServer(
+		create(RestartServerRequestSchema, { id: serverId, requestId: `restart-${serverId}` })
+	);
+}
+
+async function motd(runtime: PublicDemoRuntime, serverId: string): Promise<string | undefined> {
+	const read = (await config(runtime).getServerConfig(
+		create(GetServerConfigRequestSchema, { serverId })
+	)) as { categories: Array<{ properties: Array<{ key: string; value: string }> }> };
+	return read.categories
+		.flatMap((category) => category.properties)
+		.find((property) => property.key === 'MOTD')?.value;
+}
+
+function isCode(code: Code) {
+	return (error: unknown) => error instanceof ConnectError && error.code === code;
+}
+
+test('a memory patch joins the reviewed config batch and both apply on restart', async () => {
+	const runtime = combinedRuntime();
+	await stageConfig(runtime, VANILLA, 'mixed batch applied');
+	const reviewed = await batch(runtime, VANILLA);
+	assert.equal(reviewed.revision, 1n);
+	assert.equal(reviewed.items.length, 1);
+
+	const staged = await stageRuntime(runtime, VANILLA, 8192, {
+		expectedBatchId: reviewed.batchId,
+		expectedBatchRevision: reviewed.revision
+	});
+	assert.equal(staged.staged, true);
+	assert.equal(staged.batch?.open, true);
+	assert.equal(staged.batch?.batchId, reviewed.batchId);
+	assert.equal(staged.batch?.revision, reviewed.revision + 1n);
+	assert.deepEqual(
+		staged.batch?.items.map((item) => item.kind).sort(),
+		['config', 'runtime'],
+		'a mixed batch lists the config and runtime items'
+	);
+
+	const open = await batch(runtime, VANILLA);
+	assert.equal(open.batchId, reviewed.batchId);
+	assert.equal(open.revision, staged.batch?.revision);
+	assert.equal(open.items.length, 2);
+	assert.ok(open.items.some((item) => item.kind === 'runtime' && /memory 8192/.test(item.summary)));
+
+	// Nothing is applied before the fleet restart seam fires.
+	assert.equal(await motd(runtime, VANILLA), SEED_MOTD);
+	assert.equal((await serverView(runtime, VANILLA)).memory, SEED_VANILLA_MEMORY);
+
+	await restart(runtime, VANILLA);
+
+	assert.equal(await motd(runtime, VANILLA), 'mixed batch applied');
+	const applied = await serverView(runtime, VANILLA);
+	assert.equal(applied.memory, 8192);
+	assert.equal(applied.memoryUsage, 5898n, 'the running usage follows the new allocation');
+	const closed = await batch(runtime, VANILLA);
+	assert.equal(closed.open, false);
+	assert.equal(closed.batchId, '');
+	assert.equal(closed.items.length, 0);
+});
+
+test('an unspecified window creates a runtime-only batch on the next restart', async () => {
+	const runtime = combinedRuntime();
+	const staged = await stageRuntime(runtime, VANILLA, 6144, {
+		window: ConfigApplyWindow.UNSPECIFIED,
+		expectedBatchId: '',
+		expectedBatchRevision: 0n
+	});
+	assert.equal(staged.staged, true);
+	assert.match(staged.batch?.batchId ?? '', /^batch-demo-/);
+	assert.equal(staged.batch?.revision, 1n);
+	assert.equal(staged.batch?.window, ConfigApplyWindow.NEXT_RESTART);
+	assert.equal(staged.batch?.items.length, 1);
+	assert.equal(staged.batch?.items[0]?.kind, 'runtime');
+
+	assert.equal((await serverView(runtime, VANILLA)).memory, SEED_VANILLA_MEMORY);
+	await restart(runtime, VANILLA);
+	assert.equal((await serverView(runtime, VANILLA)).memory, 6144);
+	assert.equal((await batch(runtime, VANILLA)).open, false);
+});
+
+test('stale or missing reviewed identity is refused without retargeting', async () => {
+	const runtime = combinedRuntime();
+	await stageConfig(runtime, VANILLA, 'reviewed config');
+	const reviewed = await batch(runtime, VANILLA);
+
+	await assert.rejects(
+		() =>
+			stageRuntime(runtime, VANILLA, 8192, {
+				expectedBatchId: reviewed.batchId,
+				expectedBatchRevision: 0n
+			}),
+		isCode(Code.FailedPrecondition)
+	);
+	await assert.rejects(
+		() =>
+			stageRuntime(runtime, VANILLA, 8192, {
+				expectedBatchId: '',
+				expectedBatchRevision: 0n
+			}),
+		isCode(Code.FailedPrecondition)
+	);
+	await assert.rejects(
+		() =>
+			stageRuntime(runtime, VANILLA, 8192, {
+				expectedBatchId: 'batch-demo-999',
+				expectedBatchRevision: reviewed.revision
+			}),
+		isCode(Code.FailedPrecondition)
+	);
+
+	const unchanged = await batch(runtime, VANILLA);
+	assert.equal(unchanged.revision, reviewed.revision);
+	assert.equal(unchanged.items.length, 1);
+	assert.equal(unchanged.items[0]?.kind, 'config');
+});
+
+test('timed and idle windows are refused instead of retargeted', async () => {
+	const runtime = combinedRuntime();
+
+	for (const [label, window] of [
+		['AT_TIME', ConfigApplyWindow.AT_TIME],
+		['IDLE', ConfigApplyWindow.IDLE]
+	] as const) {
+		await assert.rejects(
+			() =>
+				stageRuntime(runtime, VANILLA, 8192, {
+					window,
+					expectedBatchId: '',
+					expectedBatchRevision: 0n
+				}),
+			(error: unknown) => {
+				assert.ok(error instanceof ConnectError);
+				assert.equal(error.code, Code.InvalidArgument);
+				assert.match(error.message, /next restart/i, `${label} refusal names the supported window`);
+				return true;
+			}
+		);
+	}
+	assert.equal((await batch(runtime, VANILLA)).open, false);
+
+	// Joining an existing timed/idle config batch is refused too; the window
+	// stays as reviewed.
+	await stageConfig(runtime, VANILLA, 'idle config', ConfigApplyWindow.IDLE);
+	const idle = await batch(runtime, VANILLA);
+	await assert.rejects(
+		() =>
+			stageRuntime(runtime, VANILLA, 8192, {
+				expectedBatchId: idle.batchId,
+				expectedBatchRevision: idle.revision
+			}),
+		isCode(Code.FailedPrecondition)
+	);
+	const stillIdle = await batch(runtime, VANILLA);
+	assert.equal(stillIdle.window, ConfigApplyWindow.IDLE);
+	assert.equal(stillIdle.revision, idle.revision);
+	assert.equal(stillIdle.items.length, 1);
+});
+
+test('empty, non-positive and unsupported patches are not acknowledged', async () => {
+	const runtime = combinedRuntime();
+
+	await assert.rejects(
+		() =>
+			servers(runtime).stageServerRuntimeUpdate(
+				create(StageServerRuntimeUpdateRequestSchema, {
+					serverId: VANILLA,
+					patch: create(ServerRuntimePatchSchema, {}),
+					window: ConfigApplyWindow.NEXT_RESTART
+				})
+			),
+		isCode(Code.InvalidArgument)
+	);
+	for (const memory of [0, -1]) {
+		await assert.rejects(
+			() => stageRuntime(runtime, VANILLA, memory),
+			isCode(Code.InvalidArgument)
+		);
+	}
+	await assert.rejects(
+		() =>
+			servers(runtime).stageServerRuntimeUpdate(
+				create(StageServerRuntimeUpdateRequestSchema, {
+					serverId: VANILLA,
+					patch: create(ServerRuntimePatchSchema, { name: 'Renamed' }),
+					window: ConfigApplyWindow.NEXT_RESTART
+				})
+			),
+		isCode(Code.Unimplemented)
+	);
+	assert.equal((await batch(runtime, VANILLA)).open, false);
+});
+
+test('unknown and deleted servers fail with NotFound', async () => {
+	const runtime = combinedRuntime();
+	await assert.rejects(
+		() => stageRuntime(runtime, 'demo-server-unknown', 4096),
+		isCode(Code.NotFound)
+	);
+
+	const created = (await servers(runtime).createServer(
+		create(CreateServerRequestSchema, {
+			name: 'Runtime Deleted',
+			mcVersion: '1.21.1',
+			modLoader: ModLoader.VANILLA,
+			port: 25_568,
+			memory: 1024,
+			maxPlayers: 4,
+			nodeId: 'demo-node-local'
+		})
+	)) as { server: { id: string } };
+	await stageRuntime(runtime, created.server.id, 2048);
+	await servers(runtime).deleteServer(create(DeleteServerRequestSchema, { id: created.server.id }));
+	await assert.rejects(() => stageRuntime(runtime, created.server.id, 2048), isCode(Code.NotFound));
+});
+
+test('reset clears the batch and restores the seed runtime allocation', async () => {
+	const runtime = combinedRuntime();
+	await stageRuntime(runtime, VANILLA, 8192);
+	await restart(runtime, VANILLA);
+	assert.equal((await serverView(runtime, VANILLA)).memory, 8192);
+
+	// Leave a second staged batch so reset has to clear both the applied value
+	// and any pending runtime change.
+	await stageRuntime(runtime, VANILLA, 12_288);
+	assert.equal((await batch(runtime, VANILLA)).open, true);
+
+	runtime.reset();
+
+	const restored = await serverView(runtime, VANILLA);
+	assert.equal(restored.memory, SEED_VANILLA_MEMORY);
+	assert.equal(await motd(runtime, VANILLA), SEED_MOTD);
+	const cleared = await batch(runtime, VANILLA);
+	assert.equal(cleared.open, false);
+	assert.equal(cleared.batchId, '');
+});
+
+test('two runtimes stage runtime patches independently', async () => {
+	const a = combinedRuntime();
+	const b = combinedRuntime();
+
+	const stagedA = await stageRuntime(a, VANILLA, 8192);
+	assert.equal(stagedA.batch?.open, true);
+	assert.equal((await batch(a, VANILLA)).open, true);
+	assert.equal((await batch(b, VANILLA)).open, false);
+
+	await restart(a, VANILLA);
+	assert.equal((await serverView(a, VANILLA)).memory, 8192);
+	assert.equal((await serverView(b, VANILLA)).memory, SEED_VANILLA_MEMORY);
+});

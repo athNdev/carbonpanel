@@ -17,6 +17,9 @@ description only. It rejects a blank name, advances `updatedAt`, and the same
 model reads back through `GetServer` and `ListServers`. Runtime fields it cannot
 apply (memory, port, loader, Docker overrides and similar) fail as
 `Unimplemented` instead of succeeding as a no-op. An unknown ID stays `NotFound`.
+Restart-bound memory scheduling is the separate `StageServerRuntimeUpdate` path:
+it joins the Settings batch and applies only at the fleet start/restart/recreate
+seam, while immediate `UpdateServer` still refuses memory.
 
 A minimal read-only `ProxyService` adapter reports `enabled:false`, no routes or
 listeners, a not-configured fleet route and no forwarding secret. The Routing

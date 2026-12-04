@@ -50,6 +50,15 @@ export interface DemoUpdateBatchItem {
 	summary: string;
 }
 
+/**
+ * The runtime fields the demo can apply honestly on the next restart. The
+ * generated ServerRuntimePatch is wider; unsupported fields are refused when
+ * staged instead of being accepted as a no-op.
+ */
+export interface DemoRuntimePatch {
+	memory?: number;
+}
+
 export interface DemoUpdateBatch {
 	id: string;
 	serverId: string;
@@ -61,6 +70,8 @@ export interface DemoUpdateBatch {
 	items: DemoUpdateBatchItem[];
 	/** Staged config key/value diffs waiting in this batch (demo simulation). */
 	stagedConfig?: Record<string, string>;
+	/** Staged Server-owned runtime patch waiting in this batch. */
+	stagedRuntime?: DemoRuntimePatch;
 }
 
 export interface DemoTaskRecord {
@@ -70,6 +81,9 @@ export interface DemoTaskRecord {
 
 /** Downstream existence check for servers created after the settings seed. */
 export type DemoSettingsServerExists = (serverId: string) => boolean;
+
+/** Apply a committed runtime patch to the fleet read model. */
+export type DemoRuntimePatchApplier = (serverId: string, patch: DemoRuntimePatch) => void;
 
 export interface DemoSettingsSessionState {
 	serverConfigs: Map<string, ConfigCategory[]>;
@@ -86,6 +100,11 @@ export interface DemoSettingsSessionState {
 	 * that never existed still fails closed with NotFound.
 	 */
 	serverExists?: DemoSettingsServerExists;
+	/**
+	 * The fleet owns the server read model. Committing a staged runtime patch
+	 * calls this so the applied allocation is visible through GetServer too.
+	 */
+	applyRuntimePatch?: DemoRuntimePatchApplier;
 }
 
 function cloneProperty(seed: DemoConfigPropertySeed): ConfigProperty {
@@ -323,7 +342,8 @@ export function ensureDemoServerSettings(
 
 export function createDemoSettingsSessionState(
 	serverIds: string[] = [DEFAULT_DEMO_SERVER_ID],
-	serverExists?: DemoSettingsServerExists
+	serverExists?: DemoSettingsServerExists,
+	applyRuntimePatch?: DemoRuntimePatchApplier
 ): DemoSettingsSessionState {
 	const state: DemoSettingsSessionState = {
 		serverConfigs: new Map<string, ConfigCategory[]>(),
@@ -334,7 +354,8 @@ export function createDemoSettingsSessionState(
 		nextItemSeq: 1,
 		nextTaskSeq: 1,
 		nextExecutionSeq: 1,
-		serverExists
+		serverExists,
+		applyRuntimePatch
 	};
 	for (const serverId of serverIds) {
 		seedServerSettings(state, serverId);

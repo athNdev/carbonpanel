@@ -21,9 +21,15 @@ import {
 	ValidateProviderKeyResponseSchema
 } from '$lib/proto/carbonpanel/v1/config_pb';
 import {
+	StageServerRuntimeUpdateResponseSchema,
+	type ServerRuntimePatch,
+	type StageServerRuntimeUpdateRequest
+} from '$lib/proto/carbonpanel/v1/server_pb';
+import {
 	batchToResponse,
 	cloneConfigCategories,
 	ensureDemoServerSettings,
+	type DemoRuntimePatch,
 	type DemoSettingsSessionState,
 	type DemoUpdateBatch,
 	type DemoUpdateBatchItem
@@ -47,6 +53,61 @@ function normalizeWindow(
 		return { window: ConfigApplyWindow.IDLE, applyAtUnix: 0n, idleMinutes };
 	}
 	return { window: ConfigApplyWindow.NEXT_RESTART, applyAtUnix: 0n, idleMinutes: 0 };
+}
+
+/**
+ * Runtime patches are only accepted on the next restart in this version. Timed
+ * and idle requests are refused instead of being retargeted to a window the
+ * caller did not review.
+ */
+function normalizeRuntimeWindow(window: ConfigApplyWindow): ConfigApplyWindow {
+	if (window === ConfigApplyWindow.NEXT_RESTART || window === ConfigApplyWindow.UNSPECIFIED) {
+		return ConfigApplyWindow.NEXT_RESTART;
+	}
+	throw new ConnectError(
+		'runtime changes can only wait for the next restart; timed and idle windows are not supported',
+		Code.InvalidArgument
+	);
+}
+
+function unsupportedRuntimeField(patch: ServerRuntimePatch): string | undefined {
+	if (patch.name !== undefined) return 'name';
+	if (patch.mcVersion !== undefined) return 'Minecraft version';
+	if (patch.modLoader !== undefined) return 'mod loader';
+	if (patch.loaderVersion !== undefined) return 'loader version';
+	if (patch.dockerImage !== undefined) return 'Docker image';
+	return undefined;
+}
+
+/**
+ * Keep only fields the demo can apply and read back from the fleet model. An
+ * unsupported or empty patch must not be acknowledged as staged.
+ */
+function runtimePatchFromRequest(patch: ServerRuntimePatch | undefined): DemoRuntimePatch {
+	if (!patch) {
+		throw new ConnectError('runtime patch is empty', Code.InvalidArgument);
+	}
+	const unsupported = unsupportedRuntimeField(patch);
+	if (unsupported) {
+		throw new ConnectError(
+			`staging ${unsupported} changes is not available in the public demo`,
+			Code.Unimplemented
+		);
+	}
+	if (patch.memory === undefined) {
+		throw new ConnectError(
+			'runtime patch is empty; a memory change is required',
+			Code.InvalidArgument
+		);
+	}
+	if (!Number.isFinite(patch.memory) || patch.memory <= 0) {
+		throw new ConnectError('memory must be a positive number of MiB', Code.InvalidArgument);
+	}
+	return { memory: patch.memory };
+}
+
+function runtimeDiffSummary(patch: DemoRuntimePatch): string {
+	return `runtime: memory ${patch.memory} MiB`;
 }
 
 function ensureServerConfig(state: DemoSettingsSessionState, serverId: string) {
@@ -161,6 +222,17 @@ function nextItemId(state: DemoSettingsSessionState): string {
 function upsertConfigBatchItem(batch: DemoUpdateBatch, item: DemoUpdateBatchItem) {
 	// A staged config diff is represented as one config item in the batch for demo simplicity.
 	const existing = batch.items.find((i) => i.kind === 'config');
+	if (existing) {
+		existing.summary = item.summary;
+		existing.action = item.action;
+		return;
+	}
+	batch.items.push(item);
+}
+
+function upsertRuntimeBatchItem(batch: DemoUpdateBatch, item: DemoUpdateBatchItem) {
+	// Runtime edits share one batch item, mirroring the one staged config item.
+	const existing = batch.items.find((i) => i.kind === 'runtime');
 	if (existing) {
 		existing.summary = item.summary;
 		existing.action = item.action;
@@ -287,6 +359,70 @@ export function createDemoConfigHandlers(state: DemoSettingsSessionState) {
 			});
 		},
 
+		async stageServerRuntimeUpdate(req: StageServerRuntimeUpdateRequest) {
+			// The fleet owns existence; a deleted server must fail closed even
+			// when this session still has a stale reviewed batch.
+			ensureServerConfig(state, req.serverId);
+			const window = normalizeRuntimeWindow(req.window);
+			const stagedRuntime = runtimePatchFromRequest(req.patch);
+
+			let batch = state.batches.get(req.serverId);
+			if (!batch) {
+				if (req.expectedBatchId.trim() !== '') {
+					throw new ConnectError(
+						`reviewed batch ${req.expectedBatchId} is no longer open`,
+						Code.FailedPrecondition
+					);
+				}
+				batch = {
+					id: nextBatchId(state),
+					serverId: req.serverId,
+					window,
+					applyAtUnix: 0n,
+					idleMinutes: 0,
+					revision: 0n,
+					legacyCron: false,
+					items: []
+				};
+				state.batches.set(req.serverId, batch);
+			} else {
+				if (batch.legacyCron) {
+					throw new ConnectError(
+						`batch ${batch.id} has an independently scheduled legacy config row; apply or discard it before staging runtime changes`,
+						Code.FailedPrecondition
+					);
+				}
+				const expectedId = req.expectedBatchId.trim();
+				if (expectedId === '') {
+					throw new ConnectError(
+						`server ${req.serverId} already has an open batch; refresh the batch before staging`,
+						Code.FailedPrecondition
+					);
+				}
+				requireReviewedBatch(state, req.serverId, expectedId, req.expectedBatchRevision);
+				if (batch.window !== ConfigApplyWindow.NEXT_RESTART) {
+					throw new ConnectError(
+						`batch ${batch.id} uses a timed or idle window; runtime changes can only wait for the next restart`,
+						Code.FailedPrecondition
+					);
+				}
+			}
+
+			batch.stagedRuntime = { ...(batch.stagedRuntime ?? {}), ...stagedRuntime };
+			upsertRuntimeBatchItem(batch, {
+				id: batch.items.find((i) => i.kind === 'runtime')?.id ?? nextItemId(state),
+				kind: 'runtime',
+				action: 'update',
+				summary: runtimeDiffSummary(stagedRuntime)
+			});
+			batch.revision += 1n;
+
+			return create(StageServerRuntimeUpdateResponseSchema, {
+				staged: true,
+				batch: batchToResponse(batch)
+			});
+		},
+
 		async getUpdateBatch(req: GetUpdateBatchRequest) {
 			ensureServerConfig(state, req.serverId);
 			const batch = state.batches.get(req.serverId);
@@ -312,7 +448,10 @@ export function createDemoConfigHandlers(state: DemoSettingsSessionState) {
 			}
 			const [removed] = batch.items.splice(index, 1);
 			if (removed.kind === 'config') {
-				delete (batch as DemoUpdateBatch & { stagedConfig?: Record<string, string> }).stagedConfig;
+				delete batch.stagedConfig;
+			}
+			if (removed.kind === 'runtime') {
+				delete batch.stagedRuntime;
 			}
 			batch.revision += 1n;
 			if (batch.items.length === 0) {
@@ -399,6 +538,15 @@ export type DemoConfigHandlers = ReturnType<typeof createDemoConfigHandlers>;
 function commitDemoUpdateBatch(state: DemoSettingsSessionState, serverId: string): boolean {
 	const batch = state.batches.get(serverId);
 	if (!batch) return false;
+	if (batch.stagedRuntime) {
+		if (!state.applyRuntimePatch) {
+			throw new ConnectError(
+				'runtime changes cannot be applied in this demo session',
+				Code.FailedPrecondition
+			);
+		}
+		state.applyRuntimePatch(serverId, batch.stagedRuntime);
+	}
 	if (batch.stagedConfig) {
 		const categories = ensureServerConfig(state, serverId);
 		const next = cloneConfigCategories(categories);
