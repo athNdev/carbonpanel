@@ -44,14 +44,9 @@ editor to Next restart. Configuration-only batches keep `next_restart`,
 
 The footer and floating bar read one plan. The registry exposes `saveReady`,
 `saveEligibility`, `scheduleReady`, `scheduleWindowPolicy`, `hasPendingDraft`,
-`hasPendingSchedule` and a shared per-section in-flight flag, so a runtime-only
-draft gets no whole-form save and a footer action cannot race a bar-owned stage.
-Availability is a Svelte store, so a late adapter install re-enables the action
-without a remount. The schedule closure builds a reviewed field-presence intent
-with an explicit empty loader-pin clear; an empty name or non-int32 memory draft
-is refused before staging. See
-[Immediate save eligibility and partial actions](immediate-save-eligibility.md)
-for valid-write filtering, partial labels, precise reasons and busy guards.
+`hasPendingSchedule` and a per-section in-flight flag; a late adapter install
+re-enables the action. Staging refuses an empty name or non-int32 memory draft.
+See [immediate save eligibility](immediate-save-eligibility.md).
 
 # Consequences
 
