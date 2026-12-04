@@ -10,6 +10,8 @@ export interface DemoFileStoreOptions {
 	maxEntries?: number;
 	/** Maximum single write size. */
 	maxFileBytes?: number;
+	/** Deterministic source of file modification timestamps (Unix seconds). */
+	clock?: () => number;
 }
 
 export interface DemoFileRecord {
@@ -21,7 +23,8 @@ export interface DemoFileRecord {
 const DEFAULT_OPTIONS: Required<DemoFileStoreOptions> = {
 	maxBytes: 512 * 1024,
 	maxEntries: 128,
-	maxFileBytes: 128 * 1024
+	maxFileBytes: 128 * 1024,
+	clock: () => Math.floor(Date.now() / 1000)
 };
 
 function normalizePath(input: string): string {
@@ -55,10 +58,6 @@ function isTextPath(path: string): boolean {
 	return /\.(txt|md|json|properties|yml|yaml|toml|log|cfg|conf)$/i.test(path);
 }
 
-function nowSec(): bigint {
-	return BigInt(Math.floor(Date.now() / 1000));
-}
-
 export class MemoryDemoFileStore {
 	private readonly opts: Required<DemoFileStoreOptions>;
 	private records = new Map<string, DemoFileRecord>();
@@ -71,6 +70,10 @@ export class MemoryDemoFileStore {
 	reset(): void {
 		this.records.clear();
 		this.mkdir('/');
+	}
+
+	private nowSec(): bigint {
+		return BigInt(this.opts.clock());
 	}
 
 	usedBytes(): number {
@@ -116,7 +119,7 @@ export class MemoryDemoFileStore {
 			path: norm,
 			isDir: true,
 			size: BigInt(0),
-			modified: nowSec(),
+			modified: this.nowSec(),
 			isEditable: false,
 			children: []
 		});
@@ -149,6 +152,15 @@ export class MemoryDemoFileStore {
 		return this.records.get(normalizePath(path))?.info;
 	}
 
+	readBytes(path: string): Uint8Array {
+		const norm = normalizePath(path);
+		const record = this.records.get(norm);
+		if (!record || record.info.isDir) throw new Error('File not found');
+		if (record.bytes) return record.bytes.slice();
+		if (record.text != null) return new TextEncoder().encode(record.text);
+		return new Uint8Array();
+	}
+
 	readText(path: string): string {
 		const norm = normalizePath(path);
 		const record = this.records.get(norm);
@@ -179,7 +191,7 @@ export class MemoryDemoFileStore {
 			path: norm,
 			isDir: false,
 			size: BigInt(bytes.byteLength),
-			modified: nowSec(),
+			modified: this.nowSec(),
 			isEditable: isTextPath(norm) || text != null,
 			children: []
 		});

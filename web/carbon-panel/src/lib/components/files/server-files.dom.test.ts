@@ -192,6 +192,12 @@ test('an interceptor-toasted listing failure adds no component toast but ends lo
 		await flush();
 		assert.deepEqual(errorToasts, [], 'the tab must not repeat the interceptor toast');
 		assert.equal(spinnerCount(ui.target), 0, 'loading still terminates');
+		assert.match(ui.target.textContent ?? '', /Couldn't load files/);
+		assert.doesNotMatch(
+			ui.target.textContent ?? '',
+			/This folder is empty/,
+			'a failed read must not also render the success/empty panel'
+		);
 	} finally {
 		ui.unmount();
 	}
@@ -204,6 +210,8 @@ test('an unmarked listing failure produces exactly one component toast and ends 
 		await flush();
 		assert.deepEqual(errorToasts, ['Failed to load files']);
 		assert.equal(spinnerCount(ui.target), 0, 'loading terminates on an unmarked failure');
+		assert.match(ui.target.textContent ?? '', /Couldn't load files/);
+		assert.doesNotMatch(ui.target.textContent ?? '', /This folder is empty/);
 	} finally {
 		ui.unmount();
 	}

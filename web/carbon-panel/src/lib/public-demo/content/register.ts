@@ -5,8 +5,14 @@
 // Connect's typed Unimplemented fallback.
 
 import { create } from '@bufbuild/protobuf';
+import { ActivityService } from '$lib/proto/carbonpanel/v1/activity_pb';
+import { BackupService } from '$lib/proto/carbonpanel/v1/backup_pb';
 import { DatapackService } from '$lib/proto/carbonpanel/v1/datapack_pb';
+import { FileService } from '$lib/proto/carbonpanel/v1/file_pb';
 import { ModBrowseService } from '$lib/proto/carbonpanel/v1/mod_browse_pb';
+import { ModuleService } from '$lib/proto/carbonpanel/v1/module_pb';
+import { ModService } from '$lib/proto/carbonpanel/v1/mod_pb';
+import { OperationService } from '$lib/proto/carbonpanel/v1/operation_pb';
 import {
 	BindWorldResponseSchema,
 	CheckCompatibilityResponseSchema,
@@ -49,8 +55,10 @@ import { WorldViewService } from '$lib/proto/carbonpanel/v1/worldview_pb';
 import type { PublicDemoRuntime } from '../runtime';
 import { createDemoContentBundle, type DemoContentBundle } from './index';
 import type { DemoWorldLibraryService } from './contracts';
+import { createDemoServerContent, type DemoServerContent } from './server-content';
 
 const bundles = new WeakMap<PublicDemoRuntime, DemoContentBundle>();
+const serverBundles = new WeakMap<PublicDemoRuntime, DemoServerContent>();
 const registered = new WeakSet<PublicDemoRuntime>();
 
 export function getDemoContentBundle(runtime: PublicDemoRuntime): DemoContentBundle {
@@ -58,6 +66,15 @@ export function getDemoContentBundle(runtime: PublicDemoRuntime): DemoContentBun
 	if (!bundle) {
 		bundle = createDemoContentBundle();
 		bundles.set(runtime, bundle);
+	}
+	return bundle;
+}
+
+export function getDemoServerContent(runtime: PublicDemoRuntime): DemoServerContent {
+	let bundle = serverBundles.get(runtime);
+	if (!bundle) {
+		bundle = createDemoServerContent();
+		serverBundles.set(runtime, bundle);
 	}
 	return bundle;
 }
@@ -86,9 +103,9 @@ function createModBrowseService(bundle: DemoContentBundle) {
 	return {
 		searchMods: (request: Parameters<typeof catalog.searchMods>[0]) => catalog.searchMods(request),
 		getModVersions: (request: Parameters<typeof catalog.getModVersions>[0]) =>
-			catalog.getModVersions(request),
-		installMods: (request: Parameters<typeof catalog.installMods>[0]) =>
-			catalog.installMods(request)
+			catalog.getModVersions(request)
+		// Install stays typed Unavailable: the read-only installed-mod fixtures
+		// cannot read a browser install back, so reporting success would be fake.
 	};
 }
 
@@ -288,12 +305,24 @@ function createWorldViewService(bundle: DemoContentBundle) {
 
 export function registerPublicDemoContent(runtime: PublicDemoRuntime): void {
 	const bundle = getDemoContentBundle(runtime);
+	const serverContent = getDemoServerContent(runtime);
 	runtime.registerService(DatapackService, createDatapackService(bundle));
 	runtime.registerService(ModBrowseService, createModBrowseService(bundle));
 	runtime.registerService(WorldService, createWorldService(bundle.worldLibrary));
 	runtime.registerService(WorldViewService, createWorldViewService(bundle));
+	// Read-only server content. Every handler below is a list/read; mutations
+	// remain absent and therefore resolve to Connect's typed Unimplemented.
+	runtime.registerService(FileService, serverContent.files);
+	runtime.registerService(BackupService, serverContent.backups);
+	runtime.registerService(ActivityService, serverContent.activity);
+	runtime.registerService(ModuleService, serverContent.modules);
+	runtime.registerService(ModService, serverContent.mods);
+	runtime.registerService(OperationService, serverContent.operations);
 
 	if (registered.has(runtime)) return;
 	registered.add(runtime);
-	runtime.onReset(() => bundle.reset());
+	runtime.onReset(() => {
+		bundle.reset();
+		serverContent.reset();
+	});
 }
