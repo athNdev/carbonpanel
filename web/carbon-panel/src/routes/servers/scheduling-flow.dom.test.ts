@@ -352,6 +352,11 @@ test('schedule the first edit, review it, edit the window, remove one and then t
 		assert.ok(firstStage, 'the first edit is staged, not applied');
 		assert.equal(firstStage.window, ConfigApplyWindow.NEXT_RESTART);
 		assert.equal(live, 'live', 'the live config stays untouched');
+		assert.equal(
+			unrelatedDirty,
+			true,
+			'an unrelated dirty section is not cleaned by staging the eligible edit'
+		);
 
 		const card = cardTarget.querySelector<HTMLElement>('[data-testid="scheduled-changes"]');
 		assert.ok(card, 'the dashboard card appears after scheduling');
@@ -908,11 +913,185 @@ test('scheduling re-reads the batch and refuses when one appeared before submit'
 		const alert = scheduleDialog.querySelector('[role="alert"]');
 		assert.ok(alert, 'the dialog shows why scheduling was refused');
 		assert.match(alert.textContent ?? '', /already open/i);
+		assert.match(
+			alert.textContent ?? '',
+			/Scheduled update card above the tabs/,
+			'the refusal points at the card that now owns review, not the old Overview block'
+		);
 	} finally {
 		unmount(barUi);
 		configUi.$destroy();
 		configTarget.remove();
 		barTarget.remove();
+	}
+});
+
+test('closing the review after the card switches to its error branch lands on telemetry', async () => {
+	let failRead = false;
+	(rpcClient as unknown as { config: Record<string, unknown> }).config = {
+		getServerConfig: async () => ({ categories: config('live') }),
+		getUpdateBatch: async () => {
+			if (failRead) throw new Error('batch read unavailable');
+			return {
+				open: true,
+				batchId: 'batch-1',
+				window: ConfigApplyWindow.NEXT_RESTART,
+				applyAtUnix: 0n,
+				idleMinutes: 0,
+				revision: 1n,
+				items: [{ id: 'item-1', kind: 'config', action: 'update', summary: 'config: motd (A)' }]
+			};
+		},
+		updateServerConfig: async () => ({ categories: config('live') }),
+		discardUpdateBatch: async () => ({})
+	};
+
+	const cardTarget = document.createElement('div');
+	const fallback = document.createElement('h2');
+	fallback.textContent = 'Resource telemetry';
+	fallback.tabIndex = -1;
+	document.body.append(cardTarget, fallback);
+	const cardUi = mount(ScheduledChanges as never, {
+		target: cardTarget,
+		props: { serverId: server.id, restoreFocusFallback: fallback }
+	});
+
+	const originalConsoleError = console.error;
+	console.error = () => {};
+	try {
+		await flush();
+		openReview(cardTarget);
+		await flush(120);
+		const review = dialog('Review schedule');
+		assert.ok(review, 'the review dialog is open');
+
+		// A later read fails while the store still remembers the open batch, so
+		// the card renders its error branch even though `active` remains true.
+		failRead = true;
+		await loadScheduledBatch(server.id);
+		await flush();
+		assert.ok(button(cardTarget, 'Retry'), 'the card shows the error branch');
+		assert.equal(
+			button(cardTarget, 'Review schedule'),
+			undefined,
+			'the Review trigger is disconnected'
+		);
+
+		button(review, 'Cancel')!.click();
+		await flush(160);
+		assert.equal(dialog('Review schedule'), undefined);
+		assert.equal(
+			document.activeElement,
+			fallback,
+			'focus falls back to telemetry when the Review trigger is gone, even while active'
+		);
+	} finally {
+		console.error = originalConsoleError;
+		unmount(cardUi);
+		cardTarget.remove();
+		fallback.remove();
+	}
+});
+
+test('a legacy cron batch removes an item and deletes the batch with its reviewed identity', async () => {
+	let open = true;
+	let items: FakeItem[] = [
+		{ id: 'legacy-config', kind: 'config', action: 'update', summary: 'config: motd (legacy)' },
+		{ id: 'legacy-mod', kind: 'mod', action: 'install', summary: 'legacy.jar' }
+	];
+	const discards: Array<{
+		itemId: string;
+		expectedBatchId: string;
+		expectedBatchRevision: bigint;
+	}> = [];
+	const configClient = {
+		getServerConfig: async () => ({ categories: config('live') }),
+		getUpdateBatch: async () => ({
+			open,
+			batchId: open ? 'legacy-batch' : '',
+			window: open ? ConfigApplyWindow.NEXT_RESTART : ConfigApplyWindow.UNSPECIFIED,
+			applyAtUnix: 0n,
+			idleMinutes: 0,
+			revision: open ? 3n : 0n,
+			legacyCron: true,
+			items: [...items]
+		}),
+		updateServerConfig: async () => ({ categories: config('live') }),
+		discardUpdateBatch: async (request: {
+			itemId: string;
+			expectedBatchId: string;
+			expectedBatchRevision: bigint;
+		}) => {
+			discards.push({
+				itemId: request.itemId,
+				expectedBatchId: request.expectedBatchId,
+				expectedBatchRevision: request.expectedBatchRevision
+			});
+			items = request.itemId ? items.filter((item) => item.id !== request.itemId) : [];
+			if (items.length === 0) open = false;
+			return {};
+		}
+	};
+	(rpcClient as unknown as { config: typeof configClient }).config = configClient;
+
+	const cardTarget = document.createElement('div');
+	const fallback = document.createElement('h2');
+	fallback.textContent = 'Resource telemetry';
+	fallback.tabIndex = -1;
+	document.body.append(cardTarget, fallback);
+	const cardUi = mount(ScheduledChanges as never, {
+		target: cardTarget,
+		props: { serverId: server.id, restoreFocusFallback: fallback }
+	});
+
+	try {
+		await flush();
+		openReview(cardTarget);
+		await flush(120);
+		const review = dialog('Review schedule');
+		assert.ok(review, 'the legacy review opens');
+		assert.match(review.textContent ?? '', /legacy cron trigger/);
+		assert.equal(button(review, 'Save schedule'), undefined, 'a legacy window is read-only');
+
+		removeControl(review, 'config: motd (legacy)').click();
+		await flush(20);
+		const removeGroup = review.querySelector('[role="group"][aria-label="Remove Configuration?"]');
+		assert.ok(removeGroup, 'the legacy row asks before removing');
+		button(removeGroup as HTMLElement, 'Remove change')!.click();
+		await flush(160);
+
+		assert.deepEqual(discards[0], {
+			itemId: 'legacy-config',
+			expectedBatchId: 'legacy-batch',
+			expectedBatchRevision: 3n
+		});
+		assert.equal(items.length, 1, 'only the chosen legacy item is removed');
+		assert.match(cardTarget.textContent ?? '', /1\s+change waiting/);
+
+		button(review, 'Delete scheduled batch')!.click();
+		await flush(20);
+		const deleteGroup = review.querySelector(
+			'[role="group"][aria-label="Delete the scheduled batch?"]'
+		);
+		assert.ok(deleteGroup, 'the legacy batch asks before deleting');
+		button(deleteGroup as HTMLElement, 'Delete batch')!.click();
+		await flush(160);
+
+		assert.deepEqual(discards[1], {
+			itemId: '',
+			expectedBatchId: 'legacy-batch',
+			expectedBatchRevision: 3n
+		});
+		assert.equal(items.length, 0);
+		assert.equal(cardTarget.querySelector('[data-testid="scheduled-changes"]'), null);
+		assert.match(review.textContent ?? '', /No scheduled changes remain/);
+		button(review, 'Close')!.click();
+		await flush(160);
+		assert.equal(document.activeElement, fallback);
+	} finally {
+		unmount(cardUi);
+		cardTarget.remove();
+		fallback.remove();
 	}
 });
 

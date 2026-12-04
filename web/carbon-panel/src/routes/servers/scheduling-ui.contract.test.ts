@@ -13,6 +13,7 @@ const read = (path: string): string =>
 const dialog = read('../../lib/components/ScheduleChangesDialog.svelte');
 const card = read('../../lib/components/server-ui/ScheduledChanges.svelte');
 const bar = read('../../lib/components/carbon/CarbonFloatingActionBar.svelte');
+const toaster = read('../../lib/components/ui/sonner/sonner.svelte');
 const configuration = read('../../lib/components/server-configuration.svelte');
 const route = read('./[id]/+page.svelte');
 
@@ -121,7 +122,7 @@ test('the card is compact and exposes only the review action', () => {
 	assert.match(card, /Review schedule/);
 	assert.match(
 		card,
-		/onclick=\{\(\) => \(editOpen = true\)\}[\s\S]{0,80}disabled=\{batchLoading\}/
+		/onclick=\{\(event: MouseEvent\) => \{[\s\S]*?reviewTrigger = event\.currentTarget[\s\S]*?editOpen = true;[\s\S]*?\}\}[\s\S]*?disabled=\{batchLoading\}/
 	);
 	assert.doesNotMatch(card, /Add unsaved changes/);
 	assert.doesNotMatch(card, /Delete batch/);
@@ -143,7 +144,12 @@ test('the card keeps its dialog mounted when the last item closes the batch', ()
 		/batchId=\{batch\.batchId\}/,
 		'a replacement batch re-seeds the window editor'
 	);
-	assert.match(card, /if \(!active\) restoreFocusFallback\?\.focus\(\)/);
+	assert.match(card, /reviewTrigger = event\.currentTarget/);
+	assert.match(
+		card,
+		/if \(!isFocusable\(reviewTrigger\)\) restoreFocusFallback\?\.focus\(\)/,
+		'the fallback tests the trigger itself, so an error branch also lands on telemetry'
+	);
 	assert.match(card, /expectedBatchRevision: BigInt\(batch\.revision\)/);
 });
 
@@ -182,6 +188,24 @@ test('the floating bar keeps its own immutable scheduling integration', () => {
 	assert.match(bar, /entry\.schedule!\(window, reviewed\.revision, reviewed\.batchId/);
 });
 
+test('toasts lift above the floating bar at every width', () => {
+	assert.match(
+		toaster,
+		/:global\(html\[data-carbon-floating-bar-visible\] \.carbon-toaster\[data-sonner-toaster\]\) \{[\s\S]*?--offset-bottom: calc\([\s\S]*?--carbon-floating-bar-clearance/,
+		'the desktop toast offset uses the published bar clearance'
+	);
+	assert.match(
+		toaster,
+		/:global\(html\[data-carbon-floating-bar-visible\] \.carbon-toaster\[data-sonner-toaster\]\) \{[\s\S]*?--mobile-offset-bottom: calc\([\s\S]*?--carbon-floating-bar-clearance/,
+		'the mobile toast offset uses the same clearance'
+	);
+	assert.doesNotMatch(
+		toaster,
+		/@media \(min-width: 601px\) and \(max-width: 639px\)/,
+		'the clearance is not limited to the old narrow-band media query'
+	);
+});
+
 test('the floating bar focus anchor stays below the fixed header', () => {
 	const source = bar;
 	const idle = /:global\(\.schedule-focus-anchor\)\s*\{([^}]*)\}/.exec(source)?.[1] ?? '';
@@ -215,5 +239,5 @@ test('the card and dialog lock content actions during a replacement read or remo
 	assert.match(card, /disabled=\{batchLoading\}/);
 	assert.match(dialog, /busy = \$derived\(submitting \|\| removing !== null\)/);
 	assert.match(dialog, /disabled=\{busy\}/);
-	assert.match(dialog, /onclick=\{\(\) => askRemove\(item\.id\)\}/);
+	assert.match(dialog, /onclick=\{\(\) => void askRemove\(item\.id\)\}/);
 });
