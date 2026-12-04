@@ -38,12 +38,14 @@ field is additive, not a new RPC or a second routing model.
 - A stale browser that saw a rename cannot turn a now-mode-changing update into
   a live restart: the node observation, not the cached status, decides.
 - A mode switch while the instance is active remains an unsaved Routing draft
-  with a visible reason. Routing registers `saveReady` only; it deliberately
-  registers no schedule closure or schedule-ready action.
+  with a visible reason. Routing registers `saveReady` and the richer
+  `saveEligibility` reason; it deliberately registers no schedule closure or
+  schedule-ready action.
 - The visible stop/invalid/conflict reason lives in the Routing tab header and is
   the hostname input's `aria-describedby`, so the shared fixed save bar cannot
   hide the decision at a narrow width. The form reserves the bar's published
-  covered height and lifts a focused field above it; the shared bar component is
+  covered height as scroll padding and the field as scroll margin, then uses
+  `scrollIntoView` to lift a focused field above it; the shared bar component is
   not part of that layout.
 - A stale-status refusal is one message, not three: a failure the RPC interceptor
   already toasted is not repeated by the section or by the bar's aggregate.
@@ -51,6 +53,7 @@ field is additive, not a new RPC or a second routing model.
   hostname, so a deliberate clear does not look like an active value.
 - Only `SERVER_STATUS_STOPPED` is treated as stopped in the UI; the backend
   observation remains authoritative.
-- The shared registry still exposes only `saveReady`. A future richer
-  `saveEligibility`/reason and a bar message that does not suggest scheduling
-  can replace the section-local reason without changing this backend guard.
+- The shared registry's `saveEligibility` contract carries this section's
+  precise blocker into the common bar, so the bar labels a partial save without
+  growing a Routing-specific classification. The backend guard does not depend
+  on that presentation contract.

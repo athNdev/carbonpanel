@@ -11,6 +11,7 @@ one at https://mozilla.org/MPL/2.0/.
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { rpcClient, wasRpcErrorToasted } from '$lib/api/rpc-client';
+	import { inlineRpcMessage } from '$lib/api/rpc-error';
 	import { toast } from 'svelte-sonner';
 	import { Alert, AlertDescription } from '$lib/components/ui/alert';
 	import {
@@ -221,7 +222,7 @@ one at https://mozilla.org/MPL/2.0/.
 			// A stale failure belongs to the previous server: it must not write
 			// this server's field error or toast against it.
 			if (server.id !== savedServerId) return;
-			const message = error instanceof Error ? error.message : '';
+			const message = inlineRpcMessage(error, 'Failed to save routing configuration');
 			if (message.includes('Conflict') || message.includes('already in use')) {
 				hostnameError = 'Hostname already in use by another server';
 			} else if (!rethrow && !wasRpcErrorToasted(error)) {
@@ -268,26 +269,12 @@ one at https://mozilla.org/MPL/2.0/.
 
 	/**
 	 * The floating bar overlays the bottom of the viewport without contributing
-	 * to scroll extents, so "already in view" is not enough: measure against the
-	 * bar's top edge and scroll the nearest scrollable ancestor by the covered
-	 * amount. Scoped to Routing; the shared bar itself is unchanged.
+	 * to scroll extents. The form's scroll-padding and the field's scroll-margin
+	 * reserve the bar's published clearance, so the platform scroll helper can
+	 * lift the field above it without a second measurement.
 	 */
 	function revealAboveFloatingBar(element: HTMLElement | null) {
-		if (!element || typeof element.getBoundingClientRect !== 'function') return;
-		const bar = document.querySelector<HTMLElement>('[data-carbon-floating-action-bar]');
-		const barTop = bar?.getBoundingClientRect().top ?? window.innerHeight;
-		const overflow = element.getBoundingClientRect().bottom - (barTop - 8);
-		if (overflow <= 0) return;
-		let node: HTMLElement | null = element.parentElement;
-		while (node) {
-			const style = getComputedStyle(node);
-			if (/(auto|scroll)/.test(style.overflowY) && node.scrollHeight > node.clientHeight) {
-				node.scrollTop += overflow;
-				return;
-			}
-			node = node.parentElement;
-		}
-		window.scrollBy(0, overflow);
+		element?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 	}
 
 	function revealActiveField() {
@@ -325,7 +312,14 @@ one at https://mozilla.org/MPL/2.0/.
 			saving: () => saving,
 			// Invalid names and active mode switches keep their draft; a valid
 			// rename with the existing listener stays immediately eligible.
-			saveReady: () => saveReady
+			saveReady: () => saveReady,
+			// Expand the legacy boolean into the shared eligibility contract so the
+			// bar labels a partial save and repeats the section's precise blocker
+			// instead of guessing one.
+			saveEligibility: () =>
+				saveReady
+					? { canSave: true, partial: false, reason: '' }
+					: { canSave: false, partial: true, reason: saveBlockedReason }
 		});
 		return () => dirtySections.unregister('routing');
 	});

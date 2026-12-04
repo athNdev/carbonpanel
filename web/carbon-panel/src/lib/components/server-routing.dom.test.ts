@@ -313,6 +313,11 @@ test('an invalid hostname errors on the field, blocks both save paths and sends 
 		const routing = get(dirtySectionEntries).find((entry) => entry.id === 'routing');
 		assert.ok(routing);
 		assert.equal(routing.saveReady?.(), false, 'an invalid hostname is not immediately savable');
+		assert.deepEqual(routing.saveEligibility?.(), {
+			canSave: false,
+			partial: true,
+			reason: 'Invalid hostname format'
+		});
 
 		const saves = saveButtons(view.target);
 		for (const button of saves) {
@@ -408,6 +413,11 @@ test('a valid hostname-only rename stays immediately savable while the server ru
 		await flush(10);
 		assert.equal(routing.isDirty(), true);
 		assert.equal(routing.saveReady?.(), true, 'a rename with the existing listener may save live');
+		assert.deepEqual(
+			routing.saveEligibility?.(),
+			{ canSave: true, partial: false, reason: '' },
+			'the shared bar sees the whole draft as immediately writable'
+		);
 
 		await routing.save();
 		assert.deepEqual(proxy.requests, [
@@ -435,6 +445,11 @@ test('a known hostname conflict is not immediately savable and sends no RPC', as
 		await flush(10);
 		assert.equal(routing.isDirty(), true);
 		assert.equal(routing.saveReady?.(), false, 'a known conflict is not immediately savable');
+		assert.deepEqual(routing.saveEligibility?.(), {
+			canSave: false,
+			partial: true,
+			reason: 'Hostname already in use by another server'
+		});
 		assert.match(view.target.textContent ?? '', /Hostname already in use by another server/);
 		for (const button of saveButtons(view.target)) {
 			assert.equal(button.disabled, true);
@@ -460,6 +475,11 @@ test('a proxy-mode switch stays a draft with a reason while the server runs', as
 		await flush(10);
 		assert.equal(routing.isDirty(), true, 'the mode switch remains an unsaved draft');
 		assert.equal(routing.saveReady?.(), false, 'an active server cannot recreate its container');
+		assert.deepEqual(routing.saveEligibility?.(), {
+			canSave: false,
+			partial: true,
+			reason: 'Stop the server before saving: it recreates the container.'
+		});
 		assert.match(view.target.textContent ?? '', /Stop the server before saving/);
 		assert.equal(routing.schedule, undefined, 'routing offers no fictitious scheduling control');
 		assert.equal(routing.scheduleReady, undefined);
