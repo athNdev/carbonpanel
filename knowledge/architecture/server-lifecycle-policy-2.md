@@ -15,3 +15,8 @@ retains its explicit source and does not infer one from the server name.
 Scheduled staged publication resolves the server's node before any module or
 container mutation. Plans that start a server also pass shared admission first;
 an unavailable remote node never substitutes the controller daemon.
+
+Server settings updates recreate only when an effective runtime field changes.
+Unchanged whole-form values (max players, additional ports, Docker overrides and
+loader pins) are saved or echoed without recreation, and a display-name or
+additional-port label edit never recreates a container.

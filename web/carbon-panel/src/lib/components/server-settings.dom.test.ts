@@ -45,7 +45,7 @@ const { mount, unmount } = await import('svelte');
 const { createClassComponent } = await import('svelte/legacy');
 const { create } = await import('@bufbuild/protobuf');
 const { rpcClient } = await import('$lib/api/rpc-client');
-const { ServerSchema, ServerStatus, ModLoader } =
+const { AdditionalPortSchema, DockerOverridesSchema, ServerSchema, ServerStatus, ModLoader } =
 	await import('$lib/proto/carbonpanel/v1/common_pb');
 const { NodeSchema, NodeStatus } = await import('$lib/proto/carbonpanel/v1/node_pb');
 const { default: ServerSettings } = await import('./server-settings.svelte');
@@ -373,7 +373,11 @@ test('value edits, select changes and checkbox toggles reach the save payload', 
 		assert.equal(request.detached, true);
 		assert.equal(request.autoStart, false);
 		assert.equal(request.autoHibernate, true);
-		assert.equal(request.idleTimeoutMinutes, 0);
+		assert.equal(
+			request.idleTimeoutMinutes,
+			undefined,
+			'a value clamped back to the baseline is not resent'
+		);
 		assert.equal(request.autoDeepSleep, true);
 		assert.equal(request.deepSleepTimeoutMinutes, 15);
 		assert.equal(
@@ -386,7 +390,63 @@ test('value edits, select changes and checkbox toggles reach the save payload', 
 	}
 });
 
-test('a pinned Loader Version stays visible and saved when the option list omits it', async () => {
+test('a rename-only save leaves unchanged ports, overrides and max players out of the request', async () => {
+	installOptions();
+	const updates: Array<Record<string, unknown>> = [];
+	(rpcClient as unknown as { server: Record<string, unknown> }).server = {
+		updateServer: async (request: Record<string, unknown>) => {
+			updates.push(request);
+			return {};
+		}
+	};
+
+	const renameServer = create(ServerSchema, {
+		id: 'srv-rename',
+		name: 'before',
+		description: 'same description',
+		port: 25565,
+		maxPlayers: 20,
+		memory: 4096,
+		modLoader: ModLoader.FABRIC,
+		mcVersion: '1.21.1',
+		dockerImage: 'image:one',
+		status: ServerStatus.RUNNING,
+		additionalPorts: [
+			create(AdditionalPortSchema, {
+				name: 'BlueMap',
+				containerPort: 8100,
+				hostPort: 28100,
+				protocol: 'tcp',
+				exposePublic: true
+			})
+		],
+		dockerOverrides: create(DockerOverridesSchema, {
+			environment: { VIEW_DISTANCE: '12' }
+		})
+	});
+
+	const ui = mountUi(renameServer);
+	try {
+		await flush();
+		type(control(ui.target, 'name'), 'after');
+		await flush(10);
+		saveButton(ui.target).click();
+		await flush();
+
+		assert.equal(updates.length, 1, 'the form sends exactly one update');
+		const request = updates[0];
+		assert.equal(request.id, 'srv-rename');
+		assert.equal(request.name, 'after');
+		assert.equal(request.maxPlayers, 0, 'unchanged max players is omitted');
+		assert.deepEqual(request.additionalPorts, [], 'unchanged additional ports are omitted');
+		assert.equal(request.dockerOverrides, undefined, 'unchanged Docker overrides are omitted');
+		assert.equal(request.description, '', 'unchanged description is omitted');
+	} finally {
+		ui.destroy();
+	}
+});
+
+test('a pinned Loader Version stays visible and is not cleared by an unrelated save', async () => {
 	installOptions(['0.17.0', '0.16.5', 'latest']);
 	const updates: Array<Record<string, unknown>> = [];
 	(rpcClient as unknown as { server: Record<string, unknown> }).server = {
@@ -428,13 +488,18 @@ test('a pinned Loader Version stays visible and saved when the option list omits
 		await flush();
 
 		assert.equal(updates.length, 1, 'the form sends exactly one update');
-		assert.equal(updates[0].loaderVersion, '0.16.4', 'saving keeps the configured pin');
+		assert.equal(updates[0].name, 'pinned-renamed');
+		assert.equal(
+			updates[0].loaderVersion,
+			undefined,
+			'an unrelated save does not resend or clear the configured pin'
+		);
 	} finally {
 		ui.destroy();
 	}
 });
 
-test('a configured Mod Loader stays visible and saved when Minecraft Version is empty', async () => {
+test('a configured Mod Loader stays visible and is preserved by an unrelated save', async () => {
 	installOptions();
 	const updates: Array<Record<string, unknown>> = [];
 	(rpcClient as unknown as { server: Record<string, unknown> }).server = {
@@ -472,8 +537,16 @@ test('a configured Mod Loader stays visible and saved when Minecraft Version is 
 		await flush();
 
 		assert.equal(updates.length, 1, 'the form sends exactly one update');
-		assert.equal(updates[0].modLoader, 'fabric', 'saving keeps the configured loader');
-		assert.equal(updates[0].mcVersion, '', 'the empty Minecraft Version is preserved');
+		assert.equal(
+			updates[0].modLoader,
+			'',
+			'an unrelated save does not resend the configured loader'
+		);
+		assert.equal(
+			updates[0].mcVersion,
+			'',
+			'an unrelated save does not resend the empty Minecraft Version'
+		);
 	} finally {
 		ui.destroy();
 	}
