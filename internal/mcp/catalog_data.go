@@ -4,7 +4,7 @@
 
 package mcp
 
-const descriptorFingerprint = "873b4d4b518a2a049ba5d262f99cb79ed0ed55d60605efad7f44d73f25f22bf5"
+const descriptorFingerprint = "63b0e7841565ad39be111cf26bef417286269cc566232311295d31924c497be1"
 
 var rawCatalogEntries = []CatalogEntry{
 	{Procedure: "/carbonpanel.v1.ActivityService/ListActivityLogs", Service: "carbonpanel.v1.ActivityService", Method: "ListActivityLogs", Client: "NewActivityServiceClient", Scope: "activity/read[server_id]", Class: ClassExclude, Build: PanelBuildStableV140},
