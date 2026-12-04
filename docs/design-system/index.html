@@ -3383,29 +3383,31 @@
             <p class="component-intro">
               A bottom-center floating bar for unsaved server-view sections: it
               lists every dirty section as a chip, offers save, undo and one
-              scheduling action, each limited to eligible edits, and shakes when
-              a gated lifecycle action is refused.
+              scheduling action, each limited to a section's eligible fields,
+              and shakes when a gated lifecycle action is refused.
             </p>
             <div class="component-grid">
               <div class="demo-surface">
-                <span class="spec-label">Mixed eligibility</span>
+                <span class="spec-label">Running server: mixed fields</span>
                 <div class="action-bar-demo">
                   <p class="action-bar-count">
-                    2 sections with unsaved changes
+                    1 section with unsaved changes
                   </p>
                   <div class="action-bar-chips">
-                    <span class="action-bar-chip">Server Settings</span
-                    ><span class="action-bar-chip">Server Configuration</span>
+                    <span class="action-bar-chip">Server Settings</span>
                   </div>
                   <div class="action-bar-actions">
-                    <span class="button secondary size-sm">Undo all</span
+                    <span class="button secondary size-sm"
+                      >Schedule changes</span
+                    ><span class="button secondary size-sm">Undo</span
                     ><span class="button primary size-sm">Save available</span>
                   </div>
                 </div>
                 <p class="annotation">
-                  Server Settings holds a restart-only draft. Save available
-                  applies Server Configuration and keeps the settings draft for
-                  Schedule changes; Undo all would discard both.
+                  A running server holds Description and Memory drafts in Server
+                  Settings. Only Description is writable now, so Save available
+                  applies Description while Memory stays a next-restart draft;
+                  Schedule changes stages Memory, and Undo discards both drafts.
                 </p>
               </div>
               <div class="props">
@@ -3447,53 +3449,66 @@
                 <code>DirtySectionEntry</code> — <code>id</code>,
                 <code>label</code>, <code>isDirty()</code>, <code>save()</code>,
                 <code>undo()</code> and <code>saving()</code>, plus optional
-                <code>saveReady()</code>, <code>schedule()</code>,
+                <code>saveEligibility()</code>, <code>schedule()</code>,
                 <code>scheduleReady()</code>, <code>scheduleWindowPolicy()</code>
                 and <code>hasPendingSchedule()</code> — and unregister on
                 unmount, so the bar and the lifecycle gate only ever describe
                 live sections. Registration is idempotent by <code>id</code>.
+                <code>saveEligibility()</code> reports whether all, some or none
+                of the section's dirty fields may be written now. An adapter that
+                still exposes the boolean <code>saveReady()</code> is read as
+                all-or-nothing: true means all, false means none.
               </li>
               <li>
                 The bar mounts only while at least one entry is dirty; on mobile
                 it spans the full width above the safe area.
                 <code>onSelectSection</code> deep-links a chip to its
                 server-view tab; a chip shows a spinner while its section saves.
-                Save is enabled only when a dirty section reports an immediately
-                safe save through <code>saveReady()</code>; it saves those
-                sections alone and keeps every other draft. The run is
-                sequential and stops at the first failure. On a mix it reads
-                <code>Save available</code> and the completion message names
-                sections that still need the server stopped or a schedule. With
-                an open batch, the primary save reads <code>Apply now</code> and
-                undo reads <code>Discard</code>; neither publishes nor deletes
-                the batch. Labels follow the action set: <code>Save</code>,
-                <code>Save all</code>, <code>Save available</code>,
-                <code>Apply now</code>, <code>Undo</code>,
+                Save is enabled only when a dirty section reports at least one
+                field that is immediately eligible; otherwise it stays natively
+                disabled. The run writes those fields alone, keeps blocked and
+                restart-only drafts, proceeds sequentially and stops at the first
+                failure. A mixed section reads <code>Save available</code> and
+                the completion message names the drafts that still need a stop
+                or a restart. With an open batch the primary save reads
+                <code>Apply now</code>, or <code>Apply available</code> while
+                another field remains blocked; it applies unsaved drafts only
+                and neither publishes nor deletes the batch. Undo reads
+                <code>Discard</code> and reverts unsaved drafts only; the
+                Scheduled update card above the tabs owns the open batch. Labels
+                follow the action set: <code>Save</code>, <code>Save all</code>,
+                <code>Save available</code>, <code>Apply now</code>,
+                <code>Apply available</code>, <code>Undo</code>,
                 <code>Undo all</code>, <code>Discard</code>,
                 <code>Schedule changes</code> and
                 <code>Add to scheduled batch</code>.
               </li>
               <li>
                 Scheduling waits for a settled batch read for this server and
-                is offered only for dirty sections that register scheduling
-                support. With no open batch, <code>Schedule changes</code> opens
-                the window dialog and stages only those eligible edits;
-                restart-only edits lock the dialog to <code>Next restart</code>.
-                With an open non-legacy batch,
-                <code>Add to scheduled batch</code> appends only eligible edits
-                to that reviewed batch and leaves other drafts untouched;
-                restart-only edits join only a
-                <code>Next restart</code> batch. The bar never starts a second
-                batch, and a legacy cron batch is review and delete only. A
-                failed read shows <code>Could not read scheduled changes</code>
-                with <code>Retry</code> and withholds the scheduling actions.
+                is offered only for dirty sections that register
+                <code>schedule()</code> and report <code>scheduleReady()</code>.
+                With no open batch, <code>Schedule changes</code> opens the
+                window dialog and stages only those eligible edits. Only an
+                adapter whose <code>scheduleWindowPolicy()</code> returns
+                <code>next_restart</code> locks the dialog to
+                <code>Next restart</code>; a supported Server Configuration
+                adapter keeps the additional windows. With an open non-legacy
+                batch, <code>Add to scheduled batch</code> appends only eligible
+                edits to that reviewed batch and leaves other drafts untouched;
+                restart-only edits join only a <code>Next restart</code> batch.
+                The bar never starts a second batch, and a legacy cron batch is
+                review and delete only. A failed read shows
+                <code>Could not read scheduled changes</code> with
+                <code>Retry</code> and withholds the scheduling actions.
               </li>
               <li>
                 Actions use native disabled while any save or stage is in
-                flight. The append action is the exception during its own run:
-                it stays focusable with <code>aria-disabled</code> and
-                <code>aria-busy</code>, shows a spinner, and rejects a second
-                submit internally. A successful stage, cancel or delete restores
+                flight; the browser removes them from the tab order and a click
+                cannot execute. The append action is the only exception during
+                its own run: it stays focusable with <code>aria-disabled</code>
+                and <code>aria-busy</code>, shows a spinner, and rejects a second
+                submit internally. Keep the two-pixel focus ring visible against
+                adjacent surfaces. A successful stage, cancel or delete restores
                 focus to the stable anchor (<code>restoreFocusTo</code> when
                 supplied); the dialog blocks close while busy, and cancel closes
                 without staging.
