@@ -814,7 +814,7 @@ a:focus-visible {
 /* Match the live pending card's subtle warning edge without tinting the
    neutral interior. The live view uses border-warning/50. */
 .sample-card.pending {
-	border-color: color-mix(in srgb, var(--warning) 50%, transparent);
+	border: 1px solid color-mix(in srgb, var(--warning) 50%, transparent);
 }
 .card-head {
 	display: flex;

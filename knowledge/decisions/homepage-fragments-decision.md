@@ -39,6 +39,7 @@ The shared tab strip keeps the selected tab horizontally visible on resize or
 programmatic selection without scrolling the surrounding page.
 
 Demo cards use concise labels, grouped metrics and one primary action per state.
+The pending schedule uses an explicit warning border inside the shadow root.
 The pending card is read-only schedule metadata; applying uses a dedicated
 progress view and the result a before/after diff. Scope notes live in the outer
 caption. Action announcements remain accessible without visible narration bars.

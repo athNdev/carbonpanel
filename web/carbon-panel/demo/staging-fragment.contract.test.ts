@@ -77,7 +77,7 @@ describe('homepage staging sample contract', () => {
 		expect(configuration).toBeGreaterThan(card);
 		expect(fragment).toContain('class="sample-card pending"');
 		expect(styles).toMatch(
-			/\.sample-card\.pending\s*\{[^}]*color-mix\(in srgb, var\(--warning\) 50%, transparent\)/s
+			/\.sample-card\.pending\s*\{[^}]*border: 1px solid color-mix\(in srgb, var\(--warning\) 50%, transparent\)/s
 		);
 		// The warning edge must not tint the neutral card interior.
 		expect(styles).not.toMatch(/\.sample-card\.pending\s*\{[^}]*background/s);

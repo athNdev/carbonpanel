@@ -355,6 +355,12 @@
         phase("#updates") === "staged",
       "Enter schedules the reviewed field, keeps the live value and marks it staged",
     );
+    const pendingStyle = getComputedStyle(pendingCard());
+    assert(
+      pendingStyle.borderTopWidth === "1px" &&
+        pendingStyle.borderTopStyle === "solid",
+      "the pending card has a visible outline in the embedded sample",
+    );
     await click("staging", "Review schedule");
     assert(
       !!dialog() &&
