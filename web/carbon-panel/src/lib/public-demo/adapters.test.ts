@@ -36,6 +36,7 @@ import { PublicDemoRuntime } from './runtime';
 import { registerPublicDemoFleet } from './fleet/register';
 import { registerPublicDemoSettings } from './settings/register';
 import { registerPublicDemoContent } from './content/register';
+import { registerPublicDemoProxy } from './proxy/register';
 import { LocalDemoSocket } from './socket';
 
 function registered(runtime: PublicDemoRuntime, typeName: string) {
@@ -53,6 +54,7 @@ function combinedRuntime(): PublicDemoRuntime {
 	registerPublicDemoFleet(runtime);
 	registerPublicDemoSettings(runtime);
 	registerPublicDemoContent(runtime);
+	registerPublicDemoProxy(runtime);
 	return runtime;
 }
 
@@ -72,7 +74,8 @@ test('every slice registers its services and methods on the demo runtime', async
 		['carbonpanel.v1.DatapackService', 'searchDatapacks'],
 		['carbonpanel.v1.ModBrowseService', 'searchMods'],
 		['carbonpanel.v1.WorldService', 'listWorldEntries'],
-		['carbonpanel.v1.WorldViewService', 'listWorldViewTargets']
+		['carbonpanel.v1.WorldViewService', 'listWorldViewTargets'],
+		['carbonpanel.v1.ProxyService', 'getProxyStatus']
 	];
 	for (const [typeName, method] of expected) {
 		const service = byName.get(typeName);
@@ -147,6 +150,14 @@ test('every slice registers its services and methods on the demo runtime', async
 		create(ListWorldViewTargetsRequestSchema, {})
 	)) as { targets: unknown[] };
 	assert.ok(targets.targets.length >= 1);
+
+	const proxy = implementation(runtime, 'carbonpanel.v1.ProxyService');
+	const proxyStatus = (await proxy.getProxyStatus({})) as {
+		enabled: boolean;
+		listeners: unknown[];
+	};
+	assert.equal(proxyStatus.enabled, false);
+	assert.deepEqual(proxyStatus.listeners, []);
 
 	// Reset restores the fleet while leaving the registrations mounted.
 	runtime.reset();

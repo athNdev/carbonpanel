@@ -24,7 +24,8 @@ import {
 	RestartServerRequestSchema,
 	SendCommandRequestSchema,
 	StartServerRequestSchema,
-	StopServerRequestSchema
+	StopServerRequestSchema,
+	UpdateServerRequestSchema
 } from '../../proto/carbonpanel/v1/server_pb';
 import {
 	GetNodeRequestSchema,
@@ -263,6 +264,78 @@ test('create returns the normal stopped/running shape and refuses bad input', ()
 		'starting'
 	);
 	assert.equal(fleet.state.server(created!.id)?.status, ServerStatus.RUNNING);
+});
+
+test('UpdateServer applies editable metadata and reads back through GetServer and ListServers', () => {
+	const fleet = createDemoFleet();
+	const before = fleet.serverService.getServer(
+		create(GetServerRequestSchema, { id: 'demo-server-paper' })
+	).server;
+	const beforeUpdatedAt = before?.updatedAt;
+
+	const updated = fleet.serverService.updateServer(
+		create(UpdateServerRequestSchema, {
+			id: 'demo-server-paper',
+			name: '  Renamed Paper  ',
+			description: 'Updated by the overview editor.'
+		})
+	).server;
+
+	assert.equal(updated?.id, 'demo-server-paper');
+	assert.equal(updated?.name, 'Renamed Paper');
+	assert.equal(updated?.description, 'Updated by the overview editor.');
+	assert.notDeepEqual(updated?.updatedAt, beforeUpdatedAt, 'a save advances updatedAt');
+	assert.ok(updated?.updatedAt, 'the read-back carries the new timestamp');
+
+	const readBack = fleet.serverService.getServer(
+		create(GetServerRequestSchema, { id: 'demo-server-paper' })
+	).server;
+	assert.equal(readBack?.name, 'Renamed Paper');
+	assert.equal(readBack?.description, 'Updated by the overview editor.');
+	assert.deepEqual(readBack?.updatedAt, updated?.updatedAt);
+
+	const listed = fleet.serverService
+		.listServers(create(ListServersRequestSchema))
+		.servers.find((entry) => entry.id === 'demo-server-paper');
+	assert.equal(listed?.name, 'Renamed Paper');
+	assert.equal(listed?.description, 'Updated by the overview editor.');
+	assert.deepEqual(listed?.updatedAt, updated?.updatedAt);
+});
+
+test('UpdateServer keeps unknown servers NotFound and refuses invalid or unsupported edits', () => {
+	const fleet = createDemoFleet();
+	assert.throws(
+		() =>
+			fleet.serverService.updateServer(
+				create(UpdateServerRequestSchema, { id: 'missing-server', name: 'Nope' })
+			),
+		isCode(Code.NotFound)
+	);
+	assert.throws(
+		() =>
+			fleet.serverService.updateServer(
+				create(UpdateServerRequestSchema, { id: 'demo-server-paper', name: '   ' })
+			),
+		isCode(Code.InvalidArgument)
+	);
+	assert.throws(
+		() =>
+			fleet.serverService.updateServer(
+				create(UpdateServerRequestSchema, { id: 'demo-server-paper' })
+			),
+		isCode(Code.InvalidArgument)
+	);
+
+	// Runtime fields are rejected instead of being accepted as a no-op save.
+	assert.throws(
+		() =>
+			fleet.serverService.updateServer(
+				create(UpdateServerRequestSchema, { id: 'demo-server-paper', memory: 8192 })
+			),
+		isCode(Code.Unimplemented)
+	);
+	assert.equal(fleet.state.server('demo-server-paper')?.name, 'Demo Paper');
+	assert.equal(fleet.state.server('demo-server-paper')?.memory, 4096);
 });
 
 test('lifecycle and console refusals use typed Connect codes', () => {
