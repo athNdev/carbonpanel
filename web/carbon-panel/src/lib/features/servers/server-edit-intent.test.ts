@@ -10,6 +10,7 @@ import { snapshotServerForm } from '$lib/components/server-settings-snapshot';
 import {
 	SCHEDULABLE_RUNTIME_FIELDS,
 	SERVER_EDIT_FIELD_RULES,
+	SERVER_INT32_MAX,
 	applyImmediateSaveToBaseline,
 	buildImmediatePatch,
 	buildImmediateRequest,
@@ -429,6 +430,39 @@ test('a section with only a blank name has no immediate write and an exact reaso
 	});
 });
 
+test('inline field validation is not repeated while other excluded reasons remain', () => {
+	const baseline = baseForm();
+	const form = snapshotServerForm(baseline);
+	form.name = '   ';
+	form.memory = 2045;
+
+	const plan = planServerEdit(form, baseline, active);
+	const withInline = serverEditEligibility(plan, form, { inlineFields: ['name'] });
+
+	assert.deepEqual(plan.invalid, ['name']);
+	assert.deepEqual(plan.leftovers, ['name', 'memory']);
+	assert.equal(withInline.partial, true);
+	assert.doesNotMatch(
+		withInline.reason,
+		/Enter a server name/i,
+		'the inline control already announced the name error'
+	);
+	assert.equal(
+		withInline.reason,
+		'Schedule the remaining changes for the next restart.',
+		'the still-excluded memory draft keeps its own actionable reason'
+	);
+
+	const nameOnly = snapshotServerForm(baseline);
+	nameOnly.name = '   ';
+	const nameOnlyPlan = planServerEdit(nameOnly, baseline, active);
+	assert.equal(
+		serverEditEligibility(nameOnlyPlan, nameOnly, { inlineFields: ['name'] }).reason,
+		'',
+		'an inline-only validation has no duplicate footer prose'
+	);
+});
+
 test('a description clear is a wire no-op and is excluded from the immediate subset', () => {
 	const baseline = baseForm();
 	const form = snapshotServerForm(baseline);
@@ -501,6 +535,85 @@ test('numeric sentinels and an empty additional-port list are not immediate writ
 	assert.match(serverEditRemainingMessage(plan), /Port between 1 and 65535/);
 	assert.match(serverEditRemainingMessage(plan), /whole-number Memory/);
 	assert.match(serverEditRemainingMessage(plan), /Additional Ports cannot be cleared/);
+});
+
+test('numeric fields accept the signed int32 upper bound and refuse the next value', () => {
+	const form = snapshotServerForm(baseForm());
+	form.maxPlayers = SERVER_INT32_MAX;
+	form.idleTimeoutMinutes = SERVER_INT32_MAX;
+	form.deepSleepTimeoutMinutes = SERVER_INT32_MAX;
+
+	assert.equal(serverEditFieldError('maxPlayers', form), '');
+	assert.equal(serverEditFieldError('idleTimeoutMinutes', form), '');
+	assert.equal(serverEditFieldError('deepSleepTimeoutMinutes', form), '');
+
+	for (const value of [SERVER_INT32_MAX + 1, Number.MAX_SAFE_INTEGER, -1, 1.5]) {
+		form.maxPlayers = value;
+		form.idleTimeoutMinutes = value;
+		form.deepSleepTimeoutMinutes = value;
+		assert.match(
+			serverEditFieldError('maxPlayers', form),
+			/from 1 to 2147483647/,
+			`${value} is not a positive int32 Max Players`
+		);
+		assert.match(
+			serverEditFieldError('idleTimeoutMinutes', form),
+			/between 0 and 2147483647/,
+			`${value} is not a non-negative int32 freeze timeout`
+		);
+		assert.match(
+			serverEditFieldError('deepSleepTimeoutMinutes', form),
+			/between 0 and 2147483647/,
+			`${value} is not a non-negative int32 deep-sleep timeout`
+		);
+	}
+});
+
+test('zero timeout drafts stay valid and are written explicitly as zero', () => {
+	const baseline = baseForm();
+	baseline.idleTimeoutMinutes = 10;
+	baseline.deepSleepTimeoutMinutes = 30;
+	const form = snapshotServerForm(baseline);
+	form.idleTimeoutMinutes = 0;
+	form.deepSleepTimeoutMinutes = 0;
+
+	const stoppedPlan = planServerEdit(form, baseline, stopped);
+	assert.deepEqual(stoppedPlan.immediate, ['idleTimeoutMinutes', 'deepSleepTimeoutMinutes']);
+	assert.deepEqual(stoppedPlan.invalid, []);
+	const stoppedRequest = buildImmediateRequest(form, baseline, stoppedPlan);
+	assert.equal(stoppedRequest.idleTimeoutMinutes, 0);
+	assert.equal(stoppedRequest.deepSleepTimeoutMinutes, 0);
+
+	const activePlan = planServerEdit(form, baseline, active);
+	assert.deepEqual(activePlan.immediate, ['idleTimeoutMinutes', 'deepSleepTimeoutMinutes']);
+	const activePatch = buildImmediatePatch(form, activePlan);
+	assert.equal(activePatch.idleTimeoutMinutes, 0, 'zero is a real value, not an omitted field');
+	assert.equal(activePatch.deepSleepTimeoutMinutes, 0);
+});
+
+test('an out-of-int32 numeric draft is excluded while valid peers still write', () => {
+	const baseline = baseForm();
+	baseline.idleTimeoutMinutes = 10;
+	baseline.deepSleepTimeoutMinutes = 30;
+	const form = snapshotServerForm(baseline);
+	form.name = 'renamed';
+	// The control keeps the raw out-of-int32 text but stores this wire-safe
+	// sentinel, so a whole-form snapshot can never throw before the plan strips
+	// the field.
+	form.maxPlayers = -1;
+	form.idleTimeoutMinutes = 0;
+	form.deepSleepTimeoutMinutes = 0;
+
+	const plan = planServerEdit(form, baseline, stopped);
+	const request = buildImmediateRequest(form, baseline, plan);
+
+	assert.deepEqual(plan.immediate, ['name', 'idleTimeoutMinutes', 'deepSleepTimeoutMinutes']);
+	assert.deepEqual(plan.invalid, ['maxPlayers']);
+	assert.equal(request.name, 'renamed');
+	assert.equal(request.maxPlayers, 0, 'the unencodable max-players draft never enters the request');
+	assert.equal(request.idleTimeoutMinutes, 0, 'a valid zero timeout still writes');
+	assert.equal(request.deepSleepTimeoutMinutes, 0);
+	assert.match(serverEditRemainingMessage(plan), /Max Players value from 1 to 2147483647/);
 });
 
 test('a runtime-only active plan explains the next-restart path without a blanket stop', () => {

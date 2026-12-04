@@ -61,12 +61,15 @@ one at https://mozilla.org/MPL/2.0/.
 		buildImmediateRequest,
 		buildServerScheduleIntent,
 		fieldLabels,
+		isInt32,
 		modLoaderTakesVersion,
 		planServerEdit,
 		serverEditEligibility,
+		serverEditFieldError,
 		serverEditRemainingMessage,
 		serverScheduleIntentError,
-		validateServerMemoryMb
+		validateServerMemoryMb,
+		type ServerEditField
 	} from '$lib/features/servers/server-edit-intent';
 	import {
 		ServerFieldSchedulingUnavailableError,
@@ -186,11 +189,27 @@ one at https://mozilla.org/MPL/2.0/.
 	let pendingBatch = $derived(batch.serverId === server.id && batch.open);
 
 	let scheduleActionLabel = $derived(pendingBatch ? 'Add to scheduled batch' : 'Schedule changes');
-	let eligibility = $derived(serverEditEligibility(editPlan, formData));
-	let saveBlockedReason = $derived(serverEditRemainingMessage(editPlan, formData));
+
+	/**
+	 * Field-level validation shown by the control itself. The CarbonTextInput
+	 * error prop owns `aria-invalid` and the `aria-describedby` link, so the
+	 * same sentence is filtered out of the footer and bar summaries below.
+	 */
+	let nameFieldError = $derived(
+		editPlan.invalid.includes('name') ? serverEditFieldError('name', formData) : ''
+	);
+	let inlineValidationFields = $derived<readonly ServerEditField[]>(nameFieldError ? ['name'] : []);
+	let eligibility = $derived(
+		serverEditEligibility(editPlan, formData, { inlineFields: inlineValidationFields })
+	);
+	let saveBlockedReason = $derived(
+		serverEditRemainingMessage(editPlan, formData, { inlineFields: inlineValidationFields })
+	);
 	let scheduleValueError = $derived.by(() => {
 		if (editPlan.schedulable.includes('name') && formData.name.trim() === '') {
-			return 'Enter a server name before scheduling.';
+			// The inline name error is the actionable copy; keep the action
+			// blocked without announcing the same validation twice.
+			return nameFieldError ? '' : 'Enter a server name before scheduling.';
 		}
 		if (editPlan.schedulable.includes('memory')) {
 			const memoryError = validateServerMemoryMb(memoryText).error;
@@ -218,7 +237,18 @@ one at https://mozilla.org/MPL/2.0/.
 		}
 		return '';
 	});
-	let canRequestSchedule = $derived(editPlan.canSchedule && scheduleBlockedReason === '');
+	let canRequestSchedule = $derived(
+		editPlan.canSchedule && scheduleBlockedReason === '' && nameFieldError === ''
+	);
+	/**
+	 * Keep the schedule action's title useful when its only blocker is the
+	 * inline name error: point at the highlighted field instead of repeating
+	 * the validation sentence.
+	 */
+	let scheduleBlockedTitle = $derived(
+		scheduleBlockedReason ||
+			(nameFieldError ? 'Correct the highlighted Server Name before scheduling.' : '')
+	);
 
 	let saveLabel = $derived(
 		editPlan.canSaveImmediately && editPlan.leftovers.length > 0
@@ -438,8 +468,12 @@ one at https://mozilla.org/MPL/2.0/.
 	function handlePortInput(e: Event) {
 		const input = e.currentTarget as HTMLInputElement;
 		portText = input.value;
+		const value = input.valueAsNumber;
+		// Keep the raw text, but never store a value the int32 wire field cannot
+		// encode (for example a fractional or >2^31-1 draft). An in-range but
+		// semantically invalid port still stays visible to the plan validator.
 		formData.port =
-			input.value === '' || !Number.isFinite(input.valueAsNumber) ? undefined : input.valueAsNumber;
+			input.value === '' || !Number.isFinite(value) ? undefined : isInt32(value) ? value : -1;
 	}
 
 	function handleMemoryInput(e: Event) {
@@ -480,7 +514,9 @@ one at https://mozilla.org/MPL/2.0/.
 			return;
 		}
 		maxPlayersText = input.value;
-		formData.maxPlayers = Number.isFinite(value) ? value : 1;
+		// Keep an out-of-int32 draft in the control, but never in the typed
+		// message: -1 is a wire-safe sentinel the plan reports as invalid.
+		formData.maxPlayers = isInt32(value) ? value : -1;
 	}
 
 	function handleNonNegativeIntInput(field: 'idleTimeoutMinutes' | 'deepSleepTimeoutMinutes') {
@@ -498,7 +534,9 @@ one at https://mozilla.org/MPL/2.0/.
 			}
 			if (field === 'idleTimeoutMinutes') idleTimeoutText = input.value;
 			else deepSleepTimeoutText = input.value;
-			formData[field] = value;
+			// Keep zero as a real timeout; an unencodable int32 draft keeps its
+			// raw text and becomes the invalid -1 sentinel.
+			formData[field] = isInt32(value) ? value : -1;
 		};
 	}
 
@@ -621,16 +659,21 @@ one at https://mozilla.org/MPL/2.0/.
 			// changed.
 			saveReady: () => editPlan.canSaveImmediately,
 			saveEligibility: () => eligibility,
-			// The bar must not count this section as fully saved while any draft
-			// it deliberately did not send remains (runtime/name, stop-only or an
-			// excluded invalid value).
-			hasPendingDraft: () => editPlan.leftovers.length > 0,
+			// The bar must not count this section as fully saved while any change
+			// is still unsaved. `changed` is re-derived after the successful save
+			// re-baselines exactly the sent fields, so a valid edit typed while the
+			// request was in flight keeps Overview out of the saved summary as
+			// well as any runtime/name, stop-only or invalid draft.
+			hasPendingDraft: () => editPlan.changed.length > 0,
 			hasPendingSchedule: () => editPlan.canSchedule,
 			// The typed Server patch contract is the only way to stage Overview
 			// fields. When the OSS-510 adapter is not installed the action is not
 			// offered, so no edit is silently applied or lost.
 			scheduleReady: () =>
-				editPlan.canSchedule && scheduleCapability.available && scheduleValueError === '',
+				editPlan.canSchedule &&
+				scheduleCapability.available &&
+				scheduleValueError === '' &&
+				nameFieldError === '',
 			// Name and runtime both travel through the typed patch, whose contract
 			// admits only Next restart. Configuration-only sections keep 'any'.
 			scheduleWindowPolicy: () => (editPlan.nextRestartOnly ? 'next_restart' : 'any'),
@@ -698,6 +741,7 @@ one at https://mozilla.org/MPL/2.0/.
 				id="name"
 				label="Server Name"
 				bind:value={formData.name}
+				error={nameFieldError}
 				placeholder="My Server"
 			/>
 		</div>
@@ -1117,7 +1161,7 @@ one at https://mozilla.org/MPL/2.0/.
 				class="gap-2"
 				onclick={requestSchedule}
 				disabled={!canRequestSchedule || accountBusy}
-				title={scheduleBlockedReason ||
+				title={scheduleBlockedTitle ||
 					(pendingBatch
 						? 'Add these server settings to the reviewed scheduled batch'
 						: 'Stage these server settings for the next restart')}
