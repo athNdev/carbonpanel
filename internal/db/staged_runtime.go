@@ -163,6 +163,36 @@ func runtimeTPSCommand(loader ModLoader) string {
 	}
 }
 
+// runtimePatchWithLoaderPinSemantics makes an omitted loader pin explicit when
+// the staged patch changes the loader family. A pin belongs to the loader that
+// produced it, so carrying it across a family change would silently select an
+// invalid or unintended build at publication. An explicit loader_version,
+// including an explicit empty clear, is left untouched. An unchanged loader
+// keeps the historical omitted-value behavior and preserves the stored pin.
+func runtimePatchWithLoaderPinSemantics(current, patch map[string]any) (map[string]any, bool) {
+	if _, supplied := patch[RuntimeFieldLoaderVersion]; supplied {
+		return patch, false
+	}
+	rawLoader, changed := patch[RuntimeFieldModLoader]
+	if !changed {
+		return patch, false
+	}
+	loader, ok := rawLoader.(string)
+	if !ok || strings.TrimSpace(loader) == "" {
+		return patch, false
+	}
+	currentLoader, _ := current[RuntimeFieldModLoader].(string)
+	if loader == currentLoader {
+		return patch, false
+	}
+	out := make(map[string]any, len(patch)+1)
+	for key, value := range patch {
+		out[key] = value
+	}
+	out[RuntimeFieldLoaderVersion] = ""
+	return out, true
+}
+
 // ApplyRuntimePatchToServer mutates a Server row in memory. Persistence and
 // base comparison belong to ApplyStagedRuntimeChange.
 func ApplyRuntimePatchToServer(server *Server, patch map[string]any) error {
@@ -326,6 +356,7 @@ func (s *Store) stageServerRuntimeUpdate(ctx context.Context, serverID string, p
 			return err
 		}
 		current := RuntimePatchFromServer(server)
+		patch, _ = runtimePatchWithLoaderPinSemantics(current, patch)
 		if err := validateRuntimePatchFields(current, patch); err != nil {
 			return err
 		}
@@ -894,6 +925,17 @@ func (s *Store) ApplyStagedRuntimeChange(ctx context.Context, id string) (*Stage
 			return fmt.Errorf("server not found")
 		}
 		live := RuntimePatchFromServer(&server)
+		if normalized, changed := runtimePatchWithLoaderPinSemantics(live, diff); changed {
+			// A row staged before the family-change rule may carry a loader
+			// change without its pin clear. Make the clear explicit before the
+			// base compare and persist it so rollback records the same intent.
+			diff = normalized
+			payload, err := json.Marshal(diff)
+			if err != nil {
+				return fmt.Errorf("failed to serialize staged runtime payload: %w", err)
+			}
+			staged.Payload = string(payload)
+		}
 		if err := runtimeBaseStillMatches(live, staged.BasePayload); err != nil {
 			return err
 		}

@@ -268,14 +268,15 @@ one at https://mozilla.org/MPL/2.0/.
 	const loaderTakesVersion = $derived(modLoaderTakesVersion(formData.modLoader));
 
 	/**
-	 * A loader without a build pin hides the control. Carry the explicit empty
-	 * value so staging clears the stored pin instead of omitting it and making
-	 * OSS-510 refuse the inconsistent loader/pin pair.
+	 * A loader build pin belongs to the loader family that produced it. Clear it
+	 * on every family change (not only when the destination cannot pin) so the
+	 * form carries an explicit clear or a deliberate replacement. Switching back
+	 * leaves it cleared instead of silently restoring the old family's build.
 	 */
 	function handleModLoaderChange(event: Event) {
 		const loader = (event.currentTarget as HTMLSelectElement).value;
+		if (loader !== formData.modLoader) formData.loaderVersion = '';
 		formData.modLoader = loader;
-		if (!modLoaderTakesVersion(loader)) formData.loaderVersion = '';
 	}
 
 	$effect(() => {

@@ -30,6 +30,24 @@ var loadersWithPinnableVersion = map[storage.ModLoader]bool{
 	storage.ModLoaderQuilt:    true,
 }
 
+// loaderPinForUpdate resolves the pin a write must store. A supplied value is
+// validated against the destination loader. When the loader family changes and
+// the caller omits loader_version, the old family's pin is cleared instead of
+// being carried forward; when the loader is unchanged, an omitted pin preserves
+// the stored value. The clear is deterministic and needs no new request field,
+// so callers that do not change the loader keep the historical omitted-value
+// behavior. A pin is bound to the loader family that produced it: silently
+// reusing it would select an invalid or unintended build on the destination.
+func loaderPinForUpdate(currentLoader storage.ModLoader, currentPin string, destination storage.ModLoader, requested *string) (string, error) {
+	if requested != nil {
+		return validateLoaderVersion(destination, *requested)
+	}
+	if destination != currentLoader {
+		return "", nil
+	}
+	return currentPin, nil
+}
+
 // validateLoaderVersion checks and normalises a pinned loader version. An empty
 // value (or "latest") means "whatever the loader considers current", which is
 // stored as empty so a later rebuild follows the loader rather than a stale pin.

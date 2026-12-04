@@ -11,6 +11,91 @@ import (
 	storage "github.com/athNdev/carbon-panel/internal/db"
 )
 
+func TestLoaderPinForUpdateClearsAcrossLoaderFamilies(t *testing.T) {
+	pin := func(value string) *string { return &value }
+	cases := []struct {
+		name         string
+		current      storage.ModLoader
+		currentPin   string
+		destination  storage.ModLoader
+		requested    *string
+		want         string
+		wantRejected bool
+	}{
+		{
+			name:    "pin-capable to another pin-capable loader clears an omitted pin",
+			current: storage.ModLoaderFabric, currentPin: "0.16.10",
+			destination: storage.ModLoaderForge,
+			want:        "",
+		},
+		{
+			name:    "pin-capable to a pin-free loader clears an omitted pin",
+			current: storage.ModLoaderFabric, currentPin: "0.16.10",
+			destination: storage.ModLoaderPaper,
+			want:        "",
+		},
+		{
+			name:    "pin-free to a pin-capable loader stays unpinned",
+			current: storage.ModLoaderPaper, currentPin: "",
+			destination: storage.ModLoaderFabric,
+			want:        "",
+		},
+		{
+			name:    "switching back does not resurrect the old family's pin",
+			current: storage.ModLoaderForge, currentPin: "",
+			destination: storage.ModLoaderFabric,
+			want:        "",
+		},
+		{
+			name:    "an explicit destination pin replaces the old family's pin",
+			current: storage.ModLoaderFabric, currentPin: "0.16.10",
+			destination: storage.ModLoaderForge, requested: pin("54.0.1"),
+			want: "54.0.1",
+		},
+		{
+			name:    "an explicit latest clears the pin",
+			current: storage.ModLoaderFabric, currentPin: "0.16.10",
+			destination: storage.ModLoaderForge, requested: pin("latest"),
+			want: "",
+		},
+		{
+			name:    "an unchanged loader preserves an omitted pin",
+			current: storage.ModLoaderFabric, currentPin: "0.16.10",
+			destination: storage.ModLoaderFabric,
+			want:        "0.16.10",
+		},
+		{
+			name:    "an explicit pin on an unchanged loader is validated",
+			current: storage.ModLoaderFabric, currentPin: "0.16.10",
+			destination: storage.ModLoaderFabric, requested: pin("0.16.9"),
+			want: "0.16.9",
+		},
+		{
+			name:    "an explicit pin on a pin-free destination is refused",
+			current: storage.ModLoaderFabric, currentPin: "0.16.10",
+			destination: storage.ModLoaderPaper, requested: pin("0.16.10"),
+			wantRejected: true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := loaderPinForUpdate(tc.current, tc.currentPin, tc.destination, tc.requested)
+			if tc.wantRejected {
+				if err == nil {
+					t.Fatalf("loaderPinForUpdate() accepted an unsupported pin")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("loaderPinForUpdate(): %v", err)
+			}
+			if got != tc.want {
+				t.Fatalf("loaderPinForUpdate() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestValidateLoaderVersionAcceptsPublishedShapes(t *testing.T) {
 	cases := map[string]string{
 		"21.1.84": "21.1.84", // NeoForge

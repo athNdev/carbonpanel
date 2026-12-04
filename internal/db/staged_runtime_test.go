@@ -139,6 +139,68 @@ func TestStageServerRuntimeUpdateMergesAndApplies(t *testing.T) {
 	assert.Equal(t, "1.21.1", *revertedCfg.Version)
 }
 
+func TestStageServerRuntimeUpdateClearsPinWhenLoaderFamilyChanges(t *testing.T) {
+	ctx := context.Background()
+	store, server := newRuntimeTestStore(t, "runtime-loader-pin")
+
+	row, err := store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, map[string]any{
+		RuntimeFieldModLoader: string(ModLoaderForge),
+	}, UpdateWindowNextRestart, nil, 0, "", 0)
+	require.NoError(t, err)
+
+	rows, err := store.ListBatchRuntime(ctx, row.BatchID)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.JSONEq(t, `{"mod_loader":"forge","loader_version":""}`, rows[0].Payload,
+		"the stored patch makes the family clear explicit")
+	assert.JSONEq(t, `{"mod_loader":"fabric","loader_version":"0.16.10"}`, rows[0].BasePayload,
+		"the base stays the reviewed live values for rollback")
+
+	_, applied, err := store.ApplyStagedRuntimeChange(ctx, rows[0].ID)
+	require.NoError(t, err)
+	assert.Equal(t, ModLoaderForge, applied.ModLoader)
+	assert.Empty(t, applied.LoaderVersion)
+
+	live, err := store.GetServer(ctx, server.ID)
+	require.NoError(t, err)
+	assert.Equal(t, ModLoaderForge, live.ModLoader)
+	assert.Empty(t, live.LoaderVersion)
+}
+
+func TestApplyStagedRuntimeChangeClearsHistoricalPinWithoutField(t *testing.T) {
+	ctx := context.Background()
+	store, server := newRuntimeTestStore(t, "runtime-loader-pin-historical")
+
+	row, err := store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, map[string]any{
+		RuntimeFieldModLoader:     string(ModLoaderForge),
+		RuntimeFieldLoaderVersion: "",
+	}, UpdateWindowNextRestart, nil, 0, "", 0)
+	require.NoError(t, err)
+	// Simulate a row recorded by the older staging code: the loader changes but
+	// the payload never names loader_version. Applying it must not carry the
+	// historical Fabric pin into Forge.
+	require.NoError(t, store.DB().Model(&StagedRuntimeChange{}).
+		Where("id = ?", row.ID).Update("payload", `{"mod_loader":"forge"}`).Error)
+
+	_, applied, err := store.ApplyStagedRuntimeChange(ctx, row.ID)
+	require.NoError(t, err)
+	assert.Equal(t, ModLoaderForge, applied.ModLoader)
+	assert.Empty(t, applied.LoaderVersion)
+
+	appliedRow, err := store.GetStagedRuntimeChange(ctx, row.ID)
+	require.NoError(t, err)
+	var payload map[string]any
+	require.NoError(t, json.Unmarshal([]byte(appliedRow.Payload), &payload))
+	assert.Equal(t, "", payload[RuntimeFieldLoaderVersion], "the applied row records the explicit clear")
+
+	_, err = store.RevertStagedRuntimeApplyToStaged(ctx, row.ID)
+	require.NoError(t, err, "rollback still knows the pre-apply pin it must restore")
+	restored, err := store.GetServer(ctx, server.ID)
+	require.NoError(t, err)
+	assert.Equal(t, ModLoaderFabric, restored.ModLoader)
+	assert.Equal(t, "0.16.10", restored.LoaderVersion)
+}
+
 func TestStageServerRuntimeUpdateMemoryRoundTripsAndReverts(t *testing.T) {
 	ctx := context.Background()
 	store := newTestStore(t)
