@@ -323,9 +323,13 @@ for (const status of [ServerStatus.RUNNING, ServerStatus.PAUSED, ServerStatus.DE
 			await flush(10);
 
 			assert.equal(button(target, 'Apply now'), undefined, 'no immediate apply path is offered');
-			assert.equal(
-				target.textContent?.includes('schedule changes from the Unsaved changes bar'),
-				true,
+			assert.ok(
+				button(target, 'Schedule changes'),
+				'the form stages through the one bar-owned dialog'
+			);
+			assert.match(
+				target.textContent ?? '',
+				/changes can only be scheduled/,
 				'the section explains the schedule-only state'
 			);
 
