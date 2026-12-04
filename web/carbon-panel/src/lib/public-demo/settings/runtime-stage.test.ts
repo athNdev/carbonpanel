@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: MPL-2.0
-// Focused proof for OSS-519: a ServerRuntimePatch joins the server's one
-// reviewed settings batch, the batch reports both items consistently, and the
-// fleet start/restart seam applies the runtime allocation with the staged
-// config. Timed/idle windows, stale identities and unsupported patches fail
-// closed instead of being retargeted or acknowledged as success.
+// Focused proof for OSS-519: a config stage returns the committed batch
+// identity, a ServerRuntimePatch joins that one reviewed settings batch, the
+// batch reports both items consistently, and the fleet start/restart/recreate
+// seam applies the runtime allocation with the staged config. Scheduled memory
+// is admitted only within the owning node's ListNodes capacity, staging the
+// live allocation is a no-op, and timed/idle windows, stale identities,
+// retargeted runtime batches and unsupported patches fail closed instead of
+// being acknowledged as success.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -14,10 +17,13 @@ import {
 	CreateServerRequestSchema,
 	DeleteServerRequestSchema,
 	GetServerRequestSchema,
+	RecreateServerRequestSchema,
 	RestartServerRequestSchema,
 	ServerRuntimePatchSchema,
-	StageServerRuntimeUpdateRequestSchema
+	StageServerRuntimeUpdateRequestSchema,
+	StartServerRequestSchema
 } from '$lib/proto/carbonpanel/v1/server_pb';
+import { ListNodesRequestSchema } from '$lib/proto/carbonpanel/v1/node_pb';
 import {
 	ConfigApplyWindow,
 	GetServerConfigRequestSchema,
@@ -29,7 +35,12 @@ import { registerPublicDemoFleet } from '../fleet/register';
 import { registerPublicDemoSettings } from './register';
 
 const VANILLA = 'demo-server-vanilla';
+const PAPER = 'demo-server-paper';
+const MODDED = 'demo-server-modded';
+const LOCAL_NODE = 'demo-node-local';
+const EDGE_NODE = 'demo-node-edge';
 const SEED_VANILLA_MEMORY = 2048;
+const SEED_MODDED_MEMORY = 6144;
 const SEED_MOTD = 'A Carbon Panel demo server';
 
 type Handler = (...args: unknown[]) => Promise<unknown>;
@@ -57,6 +68,10 @@ function servers(runtime: PublicDemoRuntime) {
 	return implementation(runtime, 'carbonpanel.v1.ServerService');
 }
 
+function nodes(runtime: PublicDemoRuntime) {
+	return implementation(runtime, 'carbonpanel.v1.NodeService');
+}
+
 interface BatchView {
 	open: boolean;
 	batchId: string;
@@ -70,9 +85,23 @@ interface ServerStageView {
 	batch?: BatchView;
 }
 
+interface ConfigStageView {
+	staged: boolean;
+	batchId: string;
+	batchRevision: bigint;
+}
+
 interface ServerView {
 	memory: number;
 	memoryUsage: bigint;
+}
+
+interface NodeView {
+	id: string;
+	name: string;
+	totalMemoryMb: bigint;
+	allocatedMemoryMb: bigint;
+	availableMemoryMb: bigint;
 }
 
 async function batch(runtime: PublicDemoRuntime, serverId: string): Promise<BatchView> {
@@ -88,13 +117,26 @@ async function serverView(runtime: PublicDemoRuntime, serverId: string): Promise
 	return response.server;
 }
 
+async function nodeView(runtime: PublicDemoRuntime, nodeId: string): Promise<NodeView> {
+	const response = (await nodes(runtime).listNodes(create(ListNodesRequestSchema, {}))) as {
+		nodes: NodeView[];
+	};
+	const node = response.nodes.find((entry) => entry.id === nodeId);
+	assert.ok(node, `node ${nodeId} is listed`);
+	return node;
+}
+
 async function stageConfig(
 	runtime: PublicDemoRuntime,
 	serverId: string,
 	value: string,
-	window = ConfigApplyWindow.NEXT_RESTART
-): Promise<void> {
-	await config(runtime).updateServerConfig(
+	window = ConfigApplyWindow.NEXT_RESTART,
+	identity: { expectedBatchId: string; expectedBatchRevision: bigint } = {
+		expectedBatchId: '',
+		expectedBatchRevision: 0n
+	}
+): Promise<ConfigStageView> {
+	return (await config(runtime).updateServerConfig(
 		create(UpdateServerConfigRequestSchema, {
 			serverId,
 			updates: { MOTD: value },
@@ -102,10 +144,10 @@ async function stageConfig(
 			window,
 			applyAtUnix: window === ConfigApplyWindow.AT_TIME ? 1_800_000_000n : 0n,
 			idleMinutes: window === ConfigApplyWindow.IDLE ? 10 : 0,
-			expectedBatchId: '',
-			expectedBatchRevision: 0n
+			expectedBatchId: identity.expectedBatchId,
+			expectedBatchRevision: identity.expectedBatchRevision
 		})
-	);
+	)) as ConfigStageView;
 }
 
 async function stageRuntime(
@@ -137,6 +179,16 @@ async function restart(runtime: PublicDemoRuntime, serverId: string): Promise<vo
 	);
 }
 
+async function start(runtime: PublicDemoRuntime, serverId: string): Promise<void> {
+	await servers(runtime).startServer(
+		create(StartServerRequestSchema, { id: serverId, requestId: `start-${serverId}` })
+	);
+}
+
+async function recreate(runtime: PublicDemoRuntime, serverId: string): Promise<void> {
+	await servers(runtime).recreateServer(create(RecreateServerRequestSchema, { id: serverId }));
+}
+
 async function motd(runtime: PublicDemoRuntime, serverId: string): Promise<string | undefined> {
 	const read = (await config(runtime).getServerConfig(
 		create(GetServerConfigRequestSchema, { serverId })
@@ -149,6 +201,66 @@ async function motd(runtime: PublicDemoRuntime, serverId: string): Promise<strin
 function isCode(code: Code) {
 	return (error: unknown) => error instanceof ConnectError && error.code === code;
 }
+
+test('a config stage returns the batch identity the runtime patch joins', async () => {
+	const runtime = combinedRuntime();
+
+	// Configuration first: the response itself is the acknowledgment the UI
+	// keeps, so the runtime stage must not depend on a separate batch read.
+	const first = await stageConfig(runtime, VANILLA, 'config acknowledges batch');
+	assert.equal(first.staged, true);
+	assert.match(first.batchId, /^batch-demo-/);
+	assert.equal(first.batchRevision, 1n);
+	const read = await batch(runtime, VANILLA);
+	assert.equal(read.batchId, first.batchId, 'the response names the committed batch');
+	assert.equal(read.revision, first.batchRevision, 'the response revision matches GetUpdateBatch');
+
+	const joined = await stageRuntime(runtime, VANILLA, 8192, {
+		expectedBatchId: first.batchId,
+		expectedBatchRevision: first.batchRevision
+	});
+	assert.equal(joined.staged, true);
+	assert.equal(joined.batch?.batchId, first.batchId);
+	assert.equal(joined.batch?.revision, first.batchRevision + 1n);
+	const mixed = await batch(runtime, VANILLA);
+	assert.equal(mixed.batchId, first.batchId);
+	assert.deepEqual(
+		mixed.items.map((item) => item.kind).sort(),
+		['config', 'runtime'],
+		'configuration-first staging leaves one batch with both items'
+	);
+});
+
+test('a runtime stage first returns the identity a later config stage joins', async () => {
+	const runtime = combinedRuntime();
+
+	const first = await stageRuntime(runtime, VANILLA, 8192);
+	assert.equal(first.staged, true);
+	assert.match(first.batch?.batchId ?? '', /^batch-demo-/);
+	assert.equal(first.batch?.revision, 1n);
+
+	const joined = await stageConfig(
+		runtime,
+		VANILLA,
+		'config joins runtime',
+		ConfigApplyWindow.NEXT_RESTART,
+		{
+			expectedBatchId: first.batch?.batchId ?? '',
+			expectedBatchRevision: first.batch?.revision ?? 0n
+		}
+	);
+	assert.equal(joined.staged, true);
+	assert.equal(joined.batchId, first.batch?.batchId, 'config joins the acknowledged runtime batch');
+	assert.equal(joined.batchRevision, (first.batch?.revision ?? 0n) + 1n);
+
+	const mixed = await batch(runtime, VANILLA);
+	assert.equal(mixed.batchId, first.batch?.batchId);
+	assert.deepEqual(
+		mixed.items.map((item) => item.kind).sort(),
+		['config', 'runtime'],
+		'runtime-first staging leaves one batch with both items'
+	);
+});
 
 test('a memory patch joins the reviewed config batch and both apply on restart', async () => {
 	const runtime = combinedRuntime();
@@ -210,6 +322,192 @@ test('an unspecified window creates a runtime-only batch on the next restart', a
 	assert.equal((await serverView(runtime, VANILLA)).memory, SEED_VANILLA_MEMORY);
 	await restart(runtime, VANILLA);
 	assert.equal((await serverView(runtime, VANILLA)).memory, 6144);
+	assert.equal((await batch(runtime, VANILLA)).open, false);
+});
+
+test('scheduled memory is admitted at node capacity and a decrease is always accepted', async () => {
+	const runtime = combinedRuntime();
+
+	// Edge holds only Demo Modded (6144 MiB) with an 8192 MiB limit, so 8192
+	// is the highest allocation that still fits.
+	const staged = await stageRuntime(runtime, MODDED, 8192);
+	assert.equal(staged.staged, true);
+	await restart(runtime, MODDED);
+	assert.equal((await serverView(runtime, MODDED)).memory, 8192);
+	const full = await nodeView(runtime, EDGE_NODE);
+	assert.equal(full.allocatedMemoryMb, 8192n);
+	assert.equal(full.availableMemoryMb, 0n);
+	assert.ok(full.allocatedMemoryMb <= full.totalMemoryMb);
+
+	// One more MiB cannot fit and leaves no batch behind.
+	await assert.rejects(() => stageRuntime(runtime, MODDED, 8193), isCode(Code.ResourceExhausted));
+	assert.equal((await batch(runtime, MODDED)).open, false);
+
+	// A decrease needs no headroom.
+	const decreased = await stageRuntime(runtime, MODDED, 4096);
+	assert.equal(decreased.staged, true);
+	await restart(runtime, MODDED);
+	assert.equal((await serverView(runtime, MODDED)).memory, 4096);
+	const afterDecrease = await nodeView(runtime, EDGE_NODE);
+	assert.equal(afterDecrease.allocatedMemoryMb, 4096n);
+});
+
+test('a scheduled memory increase beyond node capacity is refused without touching the batch', async () => {
+	const runtime = combinedRuntime();
+
+	// A reviewed config batch must survive the refusal byte for byte.
+	const stagedConfig = await stageConfig(runtime, MODDED, 'capacity checked config');
+	await assert.rejects(
+		() =>
+			stageRuntime(runtime, MODDED, 999_999, {
+				expectedBatchId: stagedConfig.batchId,
+				expectedBatchRevision: stagedConfig.batchRevision
+			}),
+		(error: unknown) => {
+			assert.ok(error instanceof ConnectError);
+			assert.equal(error.code, Code.ResourceExhausted);
+			assert.match(error.message, /Demo Edge/);
+			assert.match(error.message, /memory capacity/);
+			return true;
+		}
+	);
+	const unchanged = await batch(runtime, MODDED);
+	assert.equal(unchanged.open, true);
+	assert.equal(unchanged.batchId, stagedConfig.batchId);
+	assert.equal(unchanged.revision, stagedConfig.batchRevision);
+	assert.equal(unchanged.items.length, 1);
+	assert.equal(unchanged.items[0]?.kind, 'config');
+	const edgeAfterRefusal = await nodeView(runtime, EDGE_NODE);
+	assert.equal(edgeAfterRefusal.allocatedMemoryMb, BigInt(SEED_MODDED_MEMORY));
+	assert.ok(edgeAfterRefusal.allocatedMemoryMb <= edgeAfterRefusal.totalMemoryMb);
+
+	// With no open batch, an over-capacity stage must not create an empty one.
+	await assert.rejects(
+		() => stageRuntime(runtime, VANILLA, 999_999),
+		isCode(Code.ResourceExhausted)
+	);
+	assert.equal((await batch(runtime, VANILLA)).open, false);
+
+	// The reviewed config still applies normally; the refused memory did not.
+	await restart(runtime, MODDED);
+	assert.equal(await motd(runtime, MODDED), 'capacity checked config');
+	assert.equal((await serverView(runtime, MODDED)).memory, SEED_MODDED_MEMORY);
+	const edge = await nodeView(runtime, EDGE_NODE);
+	assert.equal(edge.allocatedMemoryMb, BigInt(SEED_MODDED_MEMORY));
+	assert.ok(edge.allocatedMemoryMb <= edge.totalMemoryMb);
+});
+
+test('staging the current live memory is a no-op that reports not staged', async () => {
+	const runtime = combinedRuntime();
+
+	// No batch is created just to stage the value already running.
+	const lonely = await stageRuntime(runtime, VANILLA, SEED_VANILLA_MEMORY);
+	assert.equal(lonely.staged, false);
+	assert.equal(lonely.batch?.open, false);
+	assert.equal((await batch(runtime, VANILLA)).open, false);
+
+	// An open config batch keeps its item and revision.
+	const stagedConfig = await stageConfig(runtime, VANILLA, 'noop keeps config batch');
+	const noop = await stageRuntime(runtime, VANILLA, SEED_VANILLA_MEMORY, {
+		expectedBatchId: stagedConfig.batchId,
+		expectedBatchRevision: stagedConfig.batchRevision
+	});
+	assert.equal(noop.staged, false);
+	assert.equal(noop.batch?.batchId, stagedConfig.batchId);
+	assert.equal(noop.batch?.revision, stagedConfig.batchRevision);
+	const unchanged = await batch(runtime, VANILLA);
+	assert.equal(unchanged.revision, stagedConfig.batchRevision);
+	assert.equal(unchanged.items.length, 1);
+	assert.equal(unchanged.items[0]?.kind, 'config');
+});
+
+test('a batch carrying a staged runtime patch cannot be retargeted', async () => {
+	const runtime = combinedRuntime();
+	const staged = await stageRuntime(runtime, VANILLA, 8192);
+	const reviewed = await batch(runtime, VANILLA);
+
+	for (const retarget of [
+		{ window: ConfigApplyWindow.NEXT_RESTART, applyAtUnix: 0n, idleMinutes: 0 },
+		{ window: ConfigApplyWindow.IDLE, applyAtUnix: 0n, idleMinutes: 10 },
+		{ window: ConfigApplyWindow.AT_TIME, applyAtUnix: 1_800_000_000n, idleMinutes: 0 }
+	]) {
+		await assert.rejects(
+			() =>
+				config(runtime).updateServerConfig(
+					create(UpdateServerConfigRequestSchema, {
+						serverId: VANILLA,
+						updateBatchWindow: true,
+						window: retarget.window,
+						applyAtUnix: retarget.applyAtUnix,
+						idleMinutes: retarget.idleMinutes,
+						expectedBatchId: reviewed.batchId,
+						expectedBatchRevision: reviewed.revision
+					})
+				),
+			isCode(Code.FailedPrecondition)
+		);
+	}
+
+	const unchanged = await batch(runtime, VANILLA);
+	assert.equal(unchanged.batchId, reviewed.batchId);
+	assert.equal(unchanged.revision, staged.batch?.revision);
+	assert.equal(unchanged.window, ConfigApplyWindow.NEXT_RESTART);
+	assert.equal(unchanged.items.length, 1);
+	assert.equal(unchanged.items[0]?.kind, 'runtime');
+});
+
+test('a next-restart runtime request rejects an apply time or idle minutes', async () => {
+	const runtime = combinedRuntime();
+
+	for (const fields of [
+		{ applyAtUnix: 1_800_000_000n, idleMinutes: 0 },
+		{ applyAtUnix: 0n, idleMinutes: 10 }
+	]) {
+		await assert.rejects(
+			() =>
+				servers(runtime).stageServerRuntimeUpdate(
+					create(StageServerRuntimeUpdateRequestSchema, {
+						serverId: VANILLA,
+						patch: create(ServerRuntimePatchSchema, { memory: 8192 }),
+						window: ConfigApplyWindow.NEXT_RESTART,
+						applyAtUnix: fields.applyAtUnix,
+						idleMinutes: fields.idleMinutes
+					})
+				),
+			(error: unknown) => {
+				assert.ok(error instanceof ConnectError);
+				assert.equal(error.code, Code.InvalidArgument);
+				assert.match(error.message, /apply time or idle minutes/);
+				return true;
+			}
+		);
+	}
+	assert.equal((await batch(runtime, VANILLA)).open, false);
+});
+
+test('a staged runtime patch applies when a stopped server starts', async () => {
+	const runtime = combinedRuntime();
+	const staged = await stageRuntime(runtime, PAPER, 8192);
+	assert.equal(staged.staged, true);
+	assert.equal((await serverView(runtime, PAPER)).memory, 4096);
+
+	await start(runtime, PAPER);
+
+	assert.equal((await serverView(runtime, PAPER)).memory, 8192);
+	assert.equal((await batch(runtime, PAPER)).open, false);
+});
+
+test('a staged runtime patch applies on recreate', async () => {
+	const runtime = combinedRuntime();
+	const staged = await stageRuntime(runtime, VANILLA, 6144);
+	assert.equal(staged.staged, true);
+	assert.equal((await serverView(runtime, VANILLA)).memory, SEED_VANILLA_MEMORY);
+
+	await recreate(runtime, VANILLA);
+
+	const applied = await serverView(runtime, VANILLA);
+	assert.equal(applied.memory, 6144);
+	assert.equal(applied.memoryUsage, 4423n, 'the recreated usage follows the new allocation');
 	assert.equal((await batch(runtime, VANILLA)).open, false);
 });
 
@@ -367,6 +665,9 @@ test('reset clears the batch and restores the seed runtime allocation', async ()
 	const cleared = await batch(runtime, VANILLA);
 	assert.equal(cleared.open, false);
 	assert.equal(cleared.batchId, '');
+	const local = await nodeView(runtime, LOCAL_NODE);
+	assert.equal(local.allocatedMemoryMb, 6144n, 'reset restores the seed node allocation');
+	assert.ok(local.allocatedMemoryMb <= local.totalMemoryMb);
 });
 
 test('two runtimes stage runtime patches independently', async () => {

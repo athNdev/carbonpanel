@@ -85,6 +85,22 @@ export type DemoSettingsServerExists = (serverId: string) => boolean;
 /** Apply a committed runtime patch to the fleet read model. */
 export type DemoRuntimePatchApplier = (serverId: string, patch: DemoRuntimePatch) => void;
 
+/**
+ * The fleet's node-memory projection for one server. Settings compares a
+ * scheduled memory increase against the same limit and allocation ListNodes
+ * reports, so an over-capacity stage is refused instead of being applied on
+ * the next restart.
+ */
+export interface DemoNodeMemoryCapacity {
+	nodeId: string;
+	nodeName: string;
+	limitMb: bigint;
+	allocatedMb: bigint;
+	currentMemoryMb: number;
+}
+
+export type DemoNodeMemoryCapacityLookup = (serverId: string) => DemoNodeMemoryCapacity | undefined;
+
 export interface DemoSettingsSessionState {
 	serverConfigs: Map<string, ConfigCategory[]>;
 	globalSettings: ConfigCategory[];
@@ -105,6 +121,12 @@ export interface DemoSettingsSessionState {
 	 * calls this so the applied allocation is visible through GetServer too.
 	 */
 	applyRuntimePatch?: DemoRuntimePatchApplier;
+	/**
+	 * The fleet owns node capacity. A scheduled memory increase is refused when
+	 * the owning node cannot fit it; a standalone settings session without a
+	 * fleet skips admission rather than inventing a limit.
+	 */
+	nodeMemoryCapacity?: DemoNodeMemoryCapacityLookup;
 }
 
 function cloneProperty(seed: DemoConfigPropertySeed): ConfigProperty {
@@ -343,7 +365,8 @@ export function ensureDemoServerSettings(
 export function createDemoSettingsSessionState(
 	serverIds: string[] = [DEFAULT_DEMO_SERVER_ID],
 	serverExists?: DemoSettingsServerExists,
-	applyRuntimePatch?: DemoRuntimePatchApplier
+	applyRuntimePatch?: DemoRuntimePatchApplier,
+	nodeMemoryCapacity?: DemoNodeMemoryCapacityLookup
 ): DemoSettingsSessionState {
 	const state: DemoSettingsSessionState = {
 		serverConfigs: new Map<string, ConfigCategory[]>(),
@@ -355,7 +378,8 @@ export function createDemoSettingsSessionState(
 		nextTaskSeq: 1,
 		nextExecutionSeq: 1,
 		serverExists,
-		applyRuntimePatch
+		applyRuntimePatch,
+		nodeMemoryCapacity
 	};
 	for (const serverId of serverIds) {
 		seedServerSettings(state, serverId);

@@ -124,6 +124,12 @@ test('staged batch is guarded by expected batch id/revision and supports discard
 	assert.equal(batch.revision, 1n);
 	assert.equal(batch.items.length, 1);
 	assert.match(batch.items[0].summary, /MOTD/);
+	assert.equal(staged.batchId, batch.batchId, 'the stage response names the committed batch');
+	assert.equal(
+		staged.batchRevision,
+		batch.revision,
+		'the stage response carries the committed revision'
+	);
 
 	// Stale revision cannot retarget window.
 	await assert.rejects(
@@ -146,7 +152,7 @@ test('staged batch is guarded by expected batch id/revision and supports discard
 	);
 
 	// Correct revision can retarget window.
-	await session.config.updateServerConfig(
+	const retargeted = await session.config.updateServerConfig(
 		create(UpdateServerConfigRequestSchema, {
 			serverId,
 			updateBatchWindow: true,
@@ -162,6 +168,8 @@ test('staged batch is guarded by expected batch id/revision and supports discard
 	assert.equal(afterWindow.window, ConfigApplyWindow.IDLE);
 	assert.equal(afterWindow.idleMinutes, 10);
 	assert.equal(afterWindow.revision, 2n);
+	assert.equal(retargeted.batchId, afterWindow.batchId);
+	assert.equal(retargeted.batchRevision, afterWindow.revision);
 
 	// Discard requires reviewed batch identity.
 	await assert.rejects(

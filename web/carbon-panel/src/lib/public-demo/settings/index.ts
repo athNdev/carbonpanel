@@ -7,6 +7,7 @@ import { createDemoConfigHandlers, type DemoConfigHandlers, applyDemoUpdateBatch
 import { createDemoTaskHandlers, type DemoTaskHandlers } from './tasks';
 import {
 	createDemoSettingsSessionState,
+	type DemoNodeMemoryCapacityLookup,
 	type DemoRuntimePatchApplier,
 	type DemoSettingsServerExists,
 	type DemoSettingsSessionState,
@@ -28,9 +29,15 @@ export interface DemoSettingsSession {
 export function createDemoSettingsSession(
 	serverIds?: string[],
 	serverExists?: DemoSettingsServerExists,
-	applyRuntimePatch?: DemoRuntimePatchApplier
+	applyRuntimePatch?: DemoRuntimePatchApplier,
+	nodeMemoryCapacity?: DemoNodeMemoryCapacityLookup
 ): DemoSettingsSession {
-	const state = createDemoSettingsSessionState(serverIds, serverExists, applyRuntimePatch);
+	const state = createDemoSettingsSessionState(
+		serverIds,
+		serverExists,
+		applyRuntimePatch,
+		nodeMemoryCapacity
+	);
 	const config = createDemoConfigHandlers(state);
 	const tasks = createDemoTaskHandlers(state);
 	return {
@@ -53,4 +60,4 @@ export function registerDemoSettings(router: ConnectRouter, session: DemoSetting
 }
 
 export { applyDemoUpdateBatch, createDemoSettingsSessionState, DEFAULT_DEMO_SERVER_ID };
-export type { DemoSettingsSessionState };
+export type { DemoNodeMemoryCapacityLookup, DemoSettingsSessionState };
