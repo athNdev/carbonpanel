@@ -86,16 +86,30 @@ The artifact root contains:
 `public-demo-manifest.json` records `build_selection` exactly as
 `CARBONPANEL_BUILD_PROFILE=demo`, `scripts/web-demo-build.sh`, and
 `web/carbon-panel/demo-build`. It also records `gate_manifest` and `demo_stamp`
-so a consumer can compare the packaged bytes with the build identity without
-rebuilding.
+so a consumer can recover the build identity from the packaged root; the
+comparison must use the explicit exclusion list below.
 
-`artifact.asset_sha256` hashes a canonical, path-sorted JSON listing of every
-file **except** the publication manifest itself, so the manifest can carry the
-digest without changing it. The gate digest recovers the build-stamped identity
-by excluding the publication manifest as well. The deterministic ZIP is an exact
-copy of the artifact root. Its sidecar receipt (`public-demo-archive.json`) pins
-the archive SHA-256, size, manifest SHA-256, artifact tree SHA-256 and source
-commit.
+The digest has two different scopes:
+
+- The gate digest (`demo-manifest.json:assetDigest`) covers sorted
+  `path NUL file bytes NUL` records and explicitly excludes both
+  `demo-manifest.json` and `public-demo-manifest.json`. That is the exclusion
+  list in `scripts/demo-gate/artifact.mjs`, so the browser gate recomputes the
+  same build-stamped digest from a raw demo build (only `demo-manifest.json`
+  present) or a packaged root (both identity files present). Any other added,
+  missing or changed file still changes the digest.
+- The publication tree digest (`public-demo-manifest.json:artifact.asset_sha256`)
+  hashes a canonical, path-sorted JSON listing of every file **except**
+  `public-demo-manifest.json` itself. It therefore includes
+  `demo-manifest.json` and the compiled bytes.
+
+A consumer comparing packaged bytes with the build identity must exclude both
+identity manifests; excluding only `demo-manifest.json` produces a different
+digest. `validate` and `validate-archive` perform both comparisons. The browser
+gate validates the build identity only; it does not verify the publication
+manifest's own file list. The deterministic ZIP is an exact copy of the
+artifact root. Its sidecar receipt (`public-demo-archive.json`) pins the archive
+SHA-256, size, manifest SHA-256, artifact tree SHA-256 and source commit.
 
 A mismatch in any file path, size or hash invalidates the artifact. Paths must be
 POSIX-relative with no `..`, absolute paths or symlinks. The manifest also
@@ -109,6 +123,21 @@ requires:
 - an empty base path, `spa-fallback` routing and `host_neutral: true`;
 - non-empty `index.html`, `version.json`, `demo.json` and `demo-manifest.json`;
 - the distribution/staging artifact name `public-demo-<full-sha>`.
+
+## Manifest schema migration (v1 to v2)
+
+Only `carbon-panel-public-demo-artifact/v2` is accepted. `validate`,
+`validate-archive` and `recheck` all use the same schema check, so a v1 manifest
+is refused with `manifest schema must be carbon-panel-public-demo-artifact/v2`;
+it is never upgraded in place.
+
+- A v1 artifact must be rebuilt and repackaged from its exact source commit
+  before it can be validated or promoted.
+- A v1 last-good manifest passed to `recheck --last-good-manifest` fails closed:
+  the command raises before producing a decision, so the candidate is not
+  promoted and no last-good identity is recorded. Retain the v2 archive and
+  manifest pair produced by the repackage; a v1 manifest cannot serve as the
+  rollback identity.
 
 ## Latest eligible recheck and last-good rollback
 
@@ -181,3 +210,13 @@ modules into the ordinary `build` directory, and `scripts/web-build.sh` unsets
 only the profile variable. This lane avoids the hazard by never setting
 `CARBONPANEL_PUBLIC_DEMO`, but retiring the alternate selector or making the
 ordinary build refuse it is a foundation-owner decision.
+
+## Follow-up: CI identity
+
+`package` currently writes a hardcoded `source.ci` object
+(`ci.yml`/push/main/completed/success) and trusts the bare `--ci-verified true`
+argument; it does not itself resolve the workflow, event, branch, status and
+conclusion for the source commit. The CI-identity redesign is a separate change.
+Until it lands, the calling workflow must establish the exact-main CI decision
+before invoking `package`; the recorded `source.ci` is a contract claim, not
+evidence this command produced.

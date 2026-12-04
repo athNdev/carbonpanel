@@ -79,7 +79,9 @@ transport. A build that wants artifact-stage coverage must provide:
 - `demo-manifest.json` at the artifact root:
   `sourceCommit` (40-character SHA), `buildProfile` (one of
   `demo`, `public-demo`, `nightly-demo`), and `assetDigest` (SHA-256 over
-  sorted records of `path NUL file bytes NUL`, excluding the manifest).
+  sorted records of `path NUL file bytes NUL`). The digest excludes exactly the
+  two identity manifests — `demo-manifest.json` and, when packaging has added
+  it, `public-demo-manifest.json` — and no other file.
   `scripts/web-demo-build.sh` stamps this file through
   `scripts/demo-gate/write-manifest.mjs`.
 - `[data-demo-badge]` containing the configured text (`Demo`), always visible.
@@ -136,7 +138,7 @@ run `--update-matrix`.
 | --- | --- |
 | `allowlist.mjs`, `allowlist.test.mjs` | Request policy shared by the host and capture. |
 | `static-origin.mjs`, `static-origin.test.mjs` | Disposable loopback static host contract. |
-| `artifact.mjs` | Deterministic artifact digest and manifest validation. |
+| `artifact.mjs`, `artifact.test.mjs` | Deterministic artifact digest and manifest validation. |
 | `capture.mjs` | Playwright request/socket/CSP observation. |
 | `inventory.mjs`, `matrix.json`, `matrix.md` | Generated route and RPC coverage matrix. |
 | `eligibility.mjs` | Atomic stage predicate. |

@@ -14,6 +14,7 @@ code_refs:
   - web/carbon-panel/src/lib/stores/websocket-dependencies.ts
   - web/carbon-panel/sveltekit.config.js
   - scripts/web-demo-build.sh
+  - scripts/web-build.sh
 ---
 
 # Choice
@@ -38,8 +39,7 @@ non-RPC policies, canonical fixture IDs and typed-refusal rules.
 
 - A runtime `isDemo` flag would ship demo handlers and guards in the installed
   Panel and could be flipped by a visitor.
-- A per-request or hostname switch is not a build boundary and risks selecting
-  the demo backend in production.
+- A per-request or hostname switch is not a build boundary and can select the demo backend in production.
 - A service worker cannot cover the first load or the WebSocket handshake.
 
 # Consequence
