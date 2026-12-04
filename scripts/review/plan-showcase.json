@@ -490,7 +490,6 @@
       "screenshot": "showcase-world-tab",
       "element": "#server-detail-tabs-panel-world",
       "maxHeight": 1000,
-      "scroll": false,
       "feature": "worldtab",
       "name": "per-server World tab with real world facts",
       "alt": "Per-server World tab showing the actual level, binding and relevant configuration",
