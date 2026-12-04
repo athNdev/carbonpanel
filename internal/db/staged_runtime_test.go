@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/athNdev/carbon-panel/pkg/utils"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -133,6 +134,82 @@ func TestStageServerRuntimeUpdateMergesAndApplies(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, revertedCfg.Version)
 	assert.Equal(t, "1.21.1", *revertedCfg.Version)
+}
+
+func TestStageServerRuntimeUpdateMemoryRoundTripsAndReverts(t *testing.T) {
+	ctx := context.Background()
+	store := newTestStore(t)
+	t.Cleanup(func() { _ = store.Close() })
+	server := &Server{
+		ID: "runtime-memory", Name: "Runtime Memory", NodeID: "local",
+		Memory: 2048, MCVersion: "1.21.1", ModLoader: ModLoaderFabric, DataPath: t.TempDir(),
+	}
+	require.NoError(t, store.CreateServer(ctx, server))
+	cfg := store.CreateDefaultServerConfig(server.ID)
+	memory := "2048M"
+	cfg.Memory = &memory
+	require.NoError(t, store.SaveServerConfig(ctx, cfg))
+
+	row, err := store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, map[string]any{
+		RuntimeFieldMemory: 2045,
+	}, UpdateWindowNextRestart, nil, 0, "", 0)
+	require.NoError(t, err)
+	require.Equal(t, "Memory: 2045 MB", RuntimePatchSummary(row.Payload))
+
+	live, err := store.GetServer(ctx, server.ID)
+	require.NoError(t, err)
+	require.Equal(t, 2048, live.Memory, "staging must not write the live memory")
+	unchangedCfg, err := store.GetServerConfig(ctx, server.ID)
+	require.NoError(t, err)
+	require.Equal(t, "2048M", *unchangedCfg.Memory, "staging must not rewrite the config mirror")
+
+	applied, updated, err := store.ApplyStagedRuntimeChange(ctx, row.ID)
+	require.NoError(t, err)
+	require.NotNil(t, applied)
+	require.Equal(t, 2045, updated.Memory)
+	want := utils.CalculateMemoryAllocation(2045)
+	updatedCfg, err := store.GetServerConfig(ctx, server.ID)
+	require.NoError(t, err)
+	require.Equal(t, want.MaxMemoryStr, *updatedCfg.MaxMemory)
+	require.Equal(t, want.InitMemoryStr, *updatedCfg.InitMemory)
+	require.Equal(t, want.MaxMemoryStr, *updatedCfg.Memory)
+	assert.Contains(t, applied.PreviousPayload, `"memory":2048`)
+
+	reverted, err := store.RevertStagedRuntimeApplyToStaged(ctx, applied.ID)
+	require.NoError(t, err)
+	require.Equal(t, StagedStatusStaged, reverted.Status)
+	restored, err := store.GetServer(ctx, server.ID)
+	require.NoError(t, err)
+	require.Equal(t, 2048, restored.Memory)
+	restoredCfg, err := store.GetServerConfig(ctx, server.ID)
+	require.NoError(t, err)
+	original := utils.CalculateMemoryAllocation(2048)
+	require.Equal(t, original.MaxMemoryStr, *restoredCfg.MaxMemory)
+	require.Equal(t, original.InitMemoryStr, *restoredCfg.InitMemory)
+}
+
+func TestStageServerRuntimeUpdateMemoryRefusesMovedLiveValue(t *testing.T) {
+	ctx := context.Background()
+	store := newTestStore(t)
+	t.Cleanup(func() { _ = store.Close() })
+	server := &Server{
+		ID: "runtime-memory-moved", Name: "Runtime Memory Moved", NodeID: "local",
+		Memory: 2048, MCVersion: "1.21.1", ModLoader: ModLoaderFabric, DataPath: t.TempDir(),
+	}
+	require.NoError(t, store.CreateServer(ctx, server))
+	require.NoError(t, store.SaveServerConfig(ctx, store.CreateDefaultServerConfig(server.ID)))
+
+	row, err := store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, map[string]any{
+		RuntimeFieldMemory: 2045,
+	}, UpdateWindowNextRestart, nil, 0, "", 0)
+	require.NoError(t, err)
+	require.NoError(t, store.UpdateServerFields(ctx, server.ID, map[string]any{"memory": 3000}))
+
+	_, _, err = store.ApplyStagedRuntimeChange(ctx, row.ID)
+	require.ErrorIs(t, err, ErrStagedRuntimeMoved)
+	live, getErr := store.GetServer(ctx, server.ID)
+	require.NoError(t, getErr)
+	require.Equal(t, 3000, live.Memory, "the manual value wins and is never overwritten")
 }
 
 func TestStageServerRuntimeUpdateRefusesIncompatibleBatchAndStaleFence(t *testing.T) {

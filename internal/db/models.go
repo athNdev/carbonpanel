@@ -598,6 +598,7 @@ const (
 	RuntimeFieldModLoader     = "mod_loader"
 	RuntimeFieldLoaderVersion = "loader_version"
 	RuntimeFieldDockerImage   = "docker_image"
+	RuntimeFieldMemory        = "memory"
 )
 
 // RuntimePatchFields lists every field a typed runtime patch may carry.
@@ -607,6 +608,7 @@ var RuntimePatchFields = []string{
 	RuntimeFieldModLoader,
 	RuntimeFieldLoaderVersion,
 	RuntimeFieldDockerImage,
+	RuntimeFieldMemory,
 }
 
 // StagedRuntimeChange records a typed Server runtime patch waiting in the

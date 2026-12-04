@@ -2398,6 +2398,9 @@ func (s *ServerService) StageServerRuntimeUpdate(ctx context.Context, req *conne
 	if err != nil {
 		return nil, err
 	}
+	if err := s.confirmScheduledMemoryCapacity(ctx, server, patch); err != nil {
+		return nil, err
+	}
 	if _, err := s.store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, patch, window, applyAt, idleMinutes, req.Msg.GetExpectedBatchId(), req.Msg.GetExpectedBatchRevision()); err != nil {
 		return nil, connect.NewError(runtimeStageErrorCode(err), err)
 	}
@@ -2423,6 +2426,27 @@ func (s *ServerService) StageServerRuntimeUpdate(ctx context.Context, req *conne
 		Staged: true,
 		Batch:  response,
 	}), nil
+}
+
+// confirmScheduledMemoryCapacity admits a memory stage only when the owning
+// node can still take the requested allocation. It mirrors the normal
+// UpdateServer memory admission: an increase is checked against the node's
+// allocated total plus the delta; a decrease or unchanged value is not blocked.
+// An unreadable node or Docker host refuses visibly instead of staging a value
+// the next restart cannot safely publish.
+func (s *ServerService) confirmScheduledMemoryCapacity(ctx context.Context, server *storage.Server, patch map[string]any) error {
+	raw, ok := patch[storage.RuntimeFieldMemory]
+	if !ok {
+		return nil
+	}
+	requested, ok := raw.(int)
+	if !ok || requested <= 0 {
+		return connect.NewError(connect.CodeInvalidArgument, errors.New("memory must be a positive number of megabytes"))
+	}
+	if requested <= server.Memory {
+		return nil
+	}
+	return s.checkNodeMemoryCapacity(ctx, server.NodeID, int64(requested)-int64(server.Memory))
 }
 
 func runtimeStageWindow(msg *v1.StageServerRuntimeUpdateRequest) (storage.UpdateWindow, *time.Time, int, error) {
@@ -2500,6 +2524,13 @@ func (s *ServerService) runtimePatchFromProto(ctx context.Context, server *stora
 		}
 		out[storage.RuntimeFieldDockerImage] = canonical
 		destination.DockerImage = canonical
+	}
+	if patch.Memory != nil {
+		memory := int(patch.GetMemory())
+		if memory <= 0 {
+			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("memory must be a positive number of megabytes"))
+		}
+		out[storage.RuntimeFieldMemory] = memory
 	}
 	if len(out) == 0 {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("no runtime changes supplied"))
@@ -2998,6 +3029,17 @@ func (s *ServerService) StartServer(ctx context.Context, req *connect.Request[v1
 	}
 	contentReady := undoFiles.ContentReady()
 	runtimeRecreate := undoFiles.RuntimeRecreate()
+	// A staged memory value is now on the live row. Revalidate the node's
+	// capacity against that requested allocation before any container mutation;
+	// a refusal compensates the committed runtime/content and leaves the batch
+	// staged for review.
+	if err := s.checkServerStartCapacity(ctx, server); err != nil {
+		undoErr := s.rollbackStagedFiles(undoFiles, server.ID, "start staged memory capacity")
+		if undoErr != nil {
+			return nil, connect.NewError(connect.CodeInternal, errors.Join(err, undoErr))
+		}
+		return nil, err
+	}
 	appliedStaged, err := scheduler.ApplyOnRestartStagedConfigRecords(ctx, s.store, server.ID)
 	if err != nil {
 		undoErr := s.rollbackStagedFiles(undoFiles, server.ID, "start config apply")
@@ -3593,6 +3635,16 @@ func (s *ServerService) RestartServer(ctx context.Context, req *connect.Request[
 	}
 	stagedApplied := len(appliedStaged)
 	runtimeRecreate := undoFiles.RuntimeRecreate()
+	// The commit may have applied a requested memory value. Revalidate it
+	// against the owning node before the replacement; a refusal compensates the
+	// committed runtime/content and keeps the batch staged.
+	if err := s.checkServerStartCapacity(ctx, server); err != nil {
+		undoErr := s.rollbackStagedFiles(undoFiles, server.ID, "restart staged memory capacity")
+		if undoErr != nil {
+			return nil, connect.NewError(connect.CodeInternal, errors.Join(err, undoErr))
+		}
+		return nil, err
+	}
 	// If server is in deep sleep, release direct knock listener before starting
 	if server.Status == storage.StatusDeepSleep && s.proxy != nil {
 		s.proxy.StopDirectKnock(server.ID)
