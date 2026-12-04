@@ -220,14 +220,19 @@ test('the floating bar focus anchor stays below the fixed header', () => {
 	assert.match(focused, /outline:\s*2px solid/);
 });
 
-test('configuration has no inline staged batch or scheduling entry', () => {
+test('configuration delegates scheduling to the shared bar without inline batch UI', () => {
 	assert.doesNotMatch(configuration, /<UpdateBatch/);
 	assert.doesNotMatch(configuration, /Apply window/);
 	assert.doesNotMatch(configuration, /Staged changes/);
 	assert.doesNotMatch(
 		configuration,
-		/<ScheduleChangesDialog|Schedule changes/,
-		'scheduling lives only in the Unsaved changes dialog'
+		/<ScheduleChangesDialog/,
+		'the single schedule dialog stays owned by the floating bar'
+	);
+	assert.match(
+		configuration,
+		/requestSchedule\('configuration'\)/,
+		'an active server footer asks the one bar-owned action'
 	);
 });
 

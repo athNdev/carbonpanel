@@ -14,9 +14,18 @@ one at https://mozilla.org/MPL/2.0/.
 	import { rpcClient, silentCallOptions } from '$lib/api/rpc-client';
 
 	import { toast } from 'svelte-sonner';
-	import { Save, RefreshCw, Loader2, Link, Send, ChevronRight, Wand2 } from '@lucide/svelte';
+	import {
+		Save,
+		RefreshCw,
+		Loader2,
+		Link,
+		Send,
+		ChevronRight,
+		Wand2,
+		CalendarClock
+	} from '@lucide/svelte';
 	import { copyToClipboard } from '$lib/utils/clipboard';
-	import { dirtySections } from '$lib/stores/dirty-sections.svelte';
+	import { dirtySections, type DirtySectionEntry } from '$lib/stores/dirty-sections.svelte';
 	import {
 		loadScheduledBatch,
 		refreshScheduledBatch,
@@ -31,7 +40,7 @@ one at https://mozilla.org/MPL/2.0/.
 		CarbonTextInput
 	} from '$lib/components/carbon';
 	import ServerTabPanel from '$lib/components/server-ui/ServerTabPanel.svelte';
-	import type { Server } from '$lib/proto/carbonpanel/v1/common_pb';
+	import { ServerStatus, type Server } from '$lib/proto/carbonpanel/v1/common_pb';
 	import {
 		ConfigApplyWindow,
 		type ConfigCategory,
@@ -48,6 +57,26 @@ one at https://mozilla.org/MPL/2.0/.
 
 	let { server, config, onSave, saving: externalSaving = false }: Props = $props();
 	const fieldControlPrefix = $props.id();
+
+	/**
+	 * OSS-511 owns the shared registry and bar. Its published entry contract
+	 * adds `saveReady` (false when the section has nothing it may apply now) and
+	 * `requestSchedule` (ask the one bar-owned dialog to stage this section).
+	 * Declaring them locally keeps this section correct on its own branch and
+	 * lets the integrated bar use the same eligibility decision without a
+	 * second scheduling surface.
+	 */
+	type ConfigurationSectionEntry = DirtySectionEntry & {
+		saveReady?: () => boolean;
+	};
+	const requestSchedule = (
+		dirtySections as typeof dirtySections & { requestSchedule?: (id?: string) => void }
+	).requestSchedule;
+
+	// Only an explicitly stopped row may take the immediate save. Every cached,
+	// transitional, paused, deep-sleep or unknown state is treated as active:
+	// the backend also observes the owning node before writing anything.
+	let confirmedStopped = $derived(server?.status === ServerStatus.STOPPED);
 
 	// State
 	let loading = $state(false);
@@ -327,6 +356,11 @@ one at https://mozilla.org/MPL/2.0/.
 	}): Promise<boolean> {
 		if (!hasChanges) throw new ConfigurationSaveError('No changes to save');
 		const stageUpdate = !!server && options.stage;
+		if (server && !stageUpdate && !confirmedStopped) {
+			throw new ConfigurationSaveError(
+				'The server is not confirmed stopped. Schedule these configuration changes instead of applying them now.'
+			);
+		}
 		if (stageUpdate && !options.window) {
 			throw new ConfigurationSaveError('Choose when the scheduled changes should apply');
 		}
@@ -482,13 +516,16 @@ one at https://mozilla.org/MPL/2.0/.
 	// hasChanges/isSaving through them.
 	onMount(() => {
 		if (!server) return;
-		dirtySections.register({
+		const entry: ConfigurationSectionEntry = {
 			id: 'configuration',
 			label: 'Server Configuration',
 			isDirty: () => hasChanges,
 			save: () => runPersist({ stage: false }, true),
 			undo: handleReset,
 			saving: () => isSaving,
+			// While an instance is active the bar must not offer an immediate
+			// apply for this section; its only path is the schedule closure.
+			saveReady: () => confirmedStopped,
 			scheduleReady: () => hasChanges && !isSaving,
 			schedule: (window, expectedRevision, expectedBatchId, options) =>
 				runPersist(
@@ -502,7 +539,8 @@ one at https://mozilla.org/MPL/2.0/.
 					},
 					true
 				)
-		});
+		};
+		dirtySections.register(entry);
 		return () => dirtySections.unregister('configuration');
 	});
 
@@ -635,7 +673,9 @@ one at https://mozilla.org/MPL/2.0/.
 	title={!server ? 'Default Server Configuration' : 'Server Configuration'}
 	description={!server
 		? 'Configure default values for new servers'
-		: 'Configure Minecraft server environment variables'}
+		: confirmedStopped
+			? 'Configure Minecraft server environment variables'
+			: 'Configure Minecraft server environment variables. The server is active, so changes can only be scheduled.'}
 >
 	{#snippet chip()}
 		{#if hasChanges}
@@ -671,15 +711,32 @@ one at https://mozilla.org/MPL/2.0/.
 			<span>Reset</span>
 		</CarbonButton>
 		{#if server}
-			<CarbonButton
-				kind="secondary"
-				size="sm"
-				onclick={() => void handleApplyNow()}
-				disabled={loading || isSaving || !hasChanges}
-				title="Save these values and restart the container now"
-			>
-				<span>Apply now</span>
-			</CarbonButton>
+			{#if confirmedStopped}
+				<CarbonButton
+					kind="secondary"
+					size="sm"
+					onclick={() => void handleApplyNow()}
+					disabled={loading || isSaving || !hasChanges}
+					title="Save these values and restart the container now"
+				>
+					<span>Apply now</span>
+				</CarbonButton>
+			{:else if requestSchedule}
+				<CarbonButton
+					kind="secondary"
+					size="sm"
+					onclick={() => requestSchedule('configuration')}
+					disabled={loading || isSaving || !hasChanges}
+					title="Stage these changes and choose when they apply"
+				>
+					<CalendarClock class="h-3.5 w-3.5" />
+					<span>Schedule changes</span>
+				</CarbonButton>
+			{:else}
+				<span class="text-xs text-muted-foreground">
+					Active: schedule changes from the Unsaved changes bar
+				</span>
+			{/if}
 		{:else}
 			<CarbonButton
 				kind="primary"
