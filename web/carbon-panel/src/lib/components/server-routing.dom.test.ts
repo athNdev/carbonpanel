@@ -937,14 +937,16 @@ test('a duplicate route list that arrives after typing blocks save and shows the
 
 test('an active hostname-only rename stays savable when the route list arrives late', async () => {
 	const requests: UpdateRequest[] = [];
+	let current = 'alpha.example.com';
 	const routes = deferred<{
 		routes: Array<{ hostname: string; serverId: string; active: boolean }>;
 	}>();
 	(rpcClient as unknown as { proxy: Record<string, unknown> }).proxy = {
-		getServerRouting: async () => routingInfo('alpha.example.com'),
+		getServerRouting: async () => routingInfo(current),
 		getProxyRoutes: () => routes.promise,
 		updateServerRouting: async (request: UpdateRequest) => {
 			requests.push({ ...request });
+			current = request.proxyHostname;
 		}
 	};
 	const view = mountUi(runningServer);
@@ -983,6 +985,11 @@ test('an active hostname-only rename stays savable when the route list arrives l
 		assert.deepEqual(requests, [
 			{ serverId: 'srv-1', proxyHostname: 'renamed.example.com', requireStopped: true }
 		]);
+		assert.equal(
+			hostnameInput(view.target).value,
+			'renamed.example.com',
+			'the saved hostname survives the post-save refresh'
+		);
 		assert.equal(routing.isDirty(), false);
 	} finally {
 		routes.resolve({ routes: [] });
@@ -993,12 +1000,14 @@ test('an active hostname-only rename stays savable when the route list arrives l
 test('a delayed conflict for a submitted hostname does not block a newer draft', async () => {
 	const updates = [deferred<void>(), deferred<void>()];
 	const requests: UpdateRequest[] = [];
+	let current = 'alpha.example.com';
 	(rpcClient as unknown as { proxy: Record<string, unknown> }).proxy = {
-		getServerRouting: async () => routingInfo('alpha.example.com'),
+		getServerRouting: async () => routingInfo(current),
 		getProxyRoutes: async () => ({ routes: [] }),
-		updateServerRouting: (request: UpdateRequest) => {
+		updateServerRouting: async (request: UpdateRequest) => {
 			requests.push({ ...request });
-			return updates[requests.length - 1].promise;
+			await updates[requests.length - 1].promise;
+			current = request.proxyHostname;
 		}
 	};
 	const view = mountUi(runningServer);
@@ -1058,6 +1067,11 @@ test('a delayed conflict for a submitted hostname does not block a newer draft',
 		updates[1].resolve();
 		await flush();
 		assert.equal(routing.isDirty(), false, 'the newer draft saves cleanly');
+		assert.equal(
+			hostnameInput(view.target).value,
+			'second.example.com',
+			'the saved hostname survives the post-save refresh'
+		);
 		assert.deepEqual(successToasts, ['Routing configuration saved']);
 	} finally {
 		updates[0].resolve();
