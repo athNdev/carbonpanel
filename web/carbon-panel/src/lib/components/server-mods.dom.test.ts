@@ -200,9 +200,7 @@ function mountUi() {
 }
 
 function clickToggle(target: HTMLElement): void {
-	const button = target.querySelector(
-		'button[title="Click to disable"]'
-	) as HTMLButtonElement | null;
+	const button = target.querySelector('button[title="Disable"]') as HTMLButtonElement | null;
 	assert.ok(button, 'the installed mod exposes a toggle');
 	button.click();
 }

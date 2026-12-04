@@ -541,7 +541,7 @@ one at https://mozilla.org/MPL/2.0/.
 				<div class="flex items-center justify-between border-b bg-muted/30 px-8 py-6">
 					<div>
 						<h2 class="text-2xl font-semibold tracking-tight">Add Module</h2>
-						<p class="mt-1 text-muted-foreground">Select a module template to get started</p>
+						<p class="mt-1 text-muted-foreground">Select a module template</p>
 					</div>
 					<Button variant="ghost" size="icon" onclick={() => (open = false)} class="h-10 w-10">
 						<X class="h-5 w-5" />

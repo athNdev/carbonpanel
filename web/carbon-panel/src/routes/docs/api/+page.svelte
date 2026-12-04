@@ -181,7 +181,7 @@ one at https://mozilla.org/MPL/2.0/.
 		{
 			method: 'GET',
 			path: '/api/v1/packwiz/loaders/{loader}/versions',
-			blurb: 'Loader + game-version matrix'
+			blurb: 'Loader and Minecraft version matrix'
 		},
 		{
 			method: 'GET',
@@ -191,12 +191,12 @@ one at https://mozilla.org/MPL/2.0/.
 		{
 			method: 'GET',
 			path: '/api/v1/servers/{id}/mods/search',
-			blurb: 'Online mod search (Modrinth / CurseForge)'
+			blurb: 'Search Modrinth and CurseForge'
 		},
 		{
 			method: 'POST',
 			path: '/api/v1/servers/{id}/mods/install',
-			blurb: 'One-click mod install to a server'
+			blurb: 'Install a mod on a server'
 		},
 		{ method: 'GET', path: '/api/v1/upload/{session}', blurb: 'Streaming file upload session' },
 		{ method: 'GET', path: '/api/v1/download/{session}', blurb: 'Streaming file download session' },
@@ -243,7 +243,7 @@ one at https://mozilla.org/MPL/2.0/.
 		<div class="flex items-center justify-between border-b border-border bg-card p-4">
 			<div>
 				<h2 class="font-sans text-sm font-semibold tracking-wider text-foreground uppercase">
-					Interactive Reference
+					Interactive reference
 				</h2>
 				<p class="mt-0.5 font-sans text-xs text-muted-foreground">
 					Scalar viewer · servers, modpacks, nodes, migration, Packwiz
@@ -266,7 +266,7 @@ one at https://mozilla.org/MPL/2.0/.
 				<div class="absolute inset-0 z-10 flex items-center justify-center bg-background">
 					<div class="w-full max-w-md px-8">
 						<div class="mb-4 text-center">
-							<p class="mono-label">Loading API documentation…</p>
+							<p class="mono-label">Loading API reference…</p>
 						</div>
 						<div class="h-1.5 w-full overflow-hidden bg-secondary">
 							<div
@@ -280,7 +280,7 @@ one at https://mozilla.org/MPL/2.0/.
 			<iframe
 				bind:this={iframeElement}
 				id="openapispecs"
-				title="API Documentation"
+				title="API reference"
 				class="absolute inset-0 h-full w-full border-0 {isLoading ? 'invisible' : ''}"
 				style="background: var(--background);"
 				referrerpolicy="same-origin"
@@ -293,7 +293,7 @@ one at https://mozilla.org/MPL/2.0/.
 	<div class="flex flex-col border border-border bg-card">
 		<div class="border-b border-border bg-card p-4">
 			<h2 class="font-sans text-sm font-semibold tracking-wider text-foreground uppercase">
-				Service Catalog
+				Service catalog
 			</h2>
 			<p class="mt-0.5 font-sans text-xs text-muted-foreground">
 				All ConnectRPC services in the live spec · procedure root
@@ -322,7 +322,7 @@ one at https://mozilla.org/MPL/2.0/.
 	<div class="flex flex-col border border-border bg-card">
 		<div class="border-b border-border bg-card p-4">
 			<h2 class="font-sans text-sm font-semibold tracking-wider text-foreground uppercase">
-				Additional REST Endpoints
+				Additional REST endpoints
 			</h2>
 			<p class="mt-0.5 font-sans text-xs text-muted-foreground">
 				Packwiz Studio, mod search, streaming transfers — served outside ConnectRPC, not in the

@@ -146,7 +146,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 					<Alert variant="destructive">
 						<Info class="h-4 w-4" />
 						<AlertTitle>No Servers Found</AlertTitle>
-						<AlertDescription>Create a server first before deploying modpacks.</AlertDescription>
+						<AlertDescription>Create a server before deploying modpacks.</AlertDescription>
 					</Alert>
 				{:else}
 					<Select type="single" bind:value={selectedServerId}>

@@ -993,7 +993,7 @@ one at https://mozilla.org/MPL/2.0/.
 		<div class="flex flex-1 flex-col items-center justify-center text-muted-foreground">
 			<Folder class="mb-4 h-12 w-12" />
 			<p>This folder is empty</p>
-			<p class="mt-2 text-sm">Upload files or create a new file to get started</p>
+			<p class="mt-2 text-sm">Upload files or create a new file.</p>
 			<CarbonButton kind="primary" size="sm" onclick={() => triggerUpload('')} class="mt-4">
 				Upload files
 			</CarbonButton>

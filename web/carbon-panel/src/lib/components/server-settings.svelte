@@ -356,7 +356,7 @@ one at https://mozilla.org/MPL/2.0/.
 
 	async function handleMigrate() {
 		if (!targetNodeId || targetNodeId === server.nodeId) {
-			toast.error('Please select a different target node to migrate to');
+			toast.error('Select a different target node.');
 			return;
 		}
 		const target = nodes.find((n) => n.id === targetNodeId);
@@ -390,9 +390,7 @@ one at https://mozilla.org/MPL/2.0/.
 			});
 			const res = await rpcClient.server.migrateServer(req);
 			if (res.success) {
-				toast.success(
-					res.message || `Server migrated to ${target?.name || targetNodeId} successfully!`
-				);
+				toast.success(res.message || `Server migrated to ${target?.name || targetNodeId}`);
 				if (onUpdate) onUpdate();
 				await loadNodes();
 			} else {
@@ -913,9 +911,8 @@ one at https://mozilla.org/MPL/2.0/.
 			<div class="space-y-4 pt-2">
 				<h4 class="text-sm font-semibold">Sleep & Deep Sleep</h4>
 				<p class="text-xs text-muted-foreground">
-					Idle servers sip resources instead of burning them. Freeze keeps the server in memory (~0
-					CPU, instant wake); deep sleep stops it entirely (zero RAM, boots on join). Wakes trigger
-					on player joins only — server-list pings never wake.
+					Freeze keeps the server in memory (~0 CPU, instant wake); deep sleep stops it entirely
+					(zero RAM, boots on join). Only player joins wake a server; server-list pings do not.
 				</p>
 
 				<div class="flex items-center justify-between gap-4 border border-border bg-card p-3">

@@ -98,6 +98,7 @@ const server = {
 	resourceEnforcement: undefined
 };
 
+const originalStoresModule = { ...(await import('$lib/stores/servers')) };
 const serversStore = readable([server]);
 mock.module('$lib/stores/servers', () => ({
 	serversStore,
@@ -181,6 +182,7 @@ afterEach(async () => {
 });
 
 after(() => {
+	mock.module('$lib/stores/servers', () => originalStoresModule);
 	rpcClient.proxy.getProxyStatus = originalProxyGetProxyStatus;
 	rpcClient.node.listNodes = originalNodeListNodes;
 	rpcClient.minecraft.getMinecraftVersions = originalMinecraft.getMinecraftVersions;
@@ -212,13 +214,8 @@ async function startAction(name: string): Promise<HTMLElement> {
 }
 
 for (const [menuLabel, expectedCopy, expectedStatusTitle, expectedAction] of [
-	[
-		'Freeze Server',
-		/Freezing server — in progress\. Please wait\./,
-		'Freezing server in progress',
-		'pause'
-	],
-	['Deep Sleep', /Deep sleep — in progress\. Please wait\./, 'Deep sleep in progress', 'deepsleep']
+	['Freeze Server', /Freezing server…/, 'Freezing server in progress', 'pause'],
+	['Deep Sleep', /Deep sleep…/, 'Deep sleep in progress', 'deepsleep']
 ] as const) {
 	test(`${menuLabel} exposes an in-flight status and moves focus to it`, async () => {
 		const root = await startAction(menuLabel);

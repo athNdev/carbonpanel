@@ -871,8 +871,8 @@ one at https://mozilla.org/MPL/2.0/.
 							Upload ZIP
 						</h4>
 						<p class="mt-1 text-xs text-muted-foreground">
-							Import a modpack archive (.zip) from this computer. The pack becomes an Imported entry
-							in your library and can be deployed to a server.
+							Import a modpack archive (.zip) from this computer. The pack appears under Imported
+							and can be deployed to a server.
 						</p>
 					</div>
 					<CarbonButton kind="primary" size="md" onclick={chooseZipFile} disabled={uploading}>

@@ -482,7 +482,6 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	<CarbonModal
 		bind:open={profileDialogOpen}
 		title="Profile"
-		description="Signed-in account summary"
 		size="md"
 		hasFooter={false}
 		onclose={() => {
