@@ -527,20 +527,22 @@ func validateRuntimePatchFields(current, patch map[string]any) error {
 	return ValidateRuntimePatch(patch)
 }
 
-// runtimeConfigMirrorKey maps a runtime field onto the ServerConfig key that
-// mirrors it. A batch must not stage both descriptions of the same value: the
-// typed runtime item and a config payload would otherwise have an undeclared
-// precedence at publication.
-func runtimeConfigMirrorKey(runtimeKey string) (string, bool) {
+// runtimeConfigMirrorKeys maps a runtime field onto every ServerConfig key that
+// publication of that field rewrites. A batch must not stage both descriptions
+// of the same value: the typed runtime item and a config payload would
+// otherwise have an undeclared precedence at publication.
+func runtimeConfigMirrorKeys(runtimeKey string) []string {
 	switch runtimeKey {
 	case RuntimeFieldMCVersion:
-		return "version", true
+		return []string{"version"}
 	case RuntimeFieldModLoader:
-		return "type", true
+		return []string{"type"}
 	case RuntimeFieldMemory:
-		return "memory", true
+		// A memory publish rewrites the memory mirror and the derived heap
+		// values together, so all three config descriptions overlap.
+		return []string{"memory", "maxMemory", "initMemory"}
 	default:
-		return "", false
+		return nil
 	}
 }
 
@@ -571,8 +573,10 @@ func runtimePatchConfigConflict(tx *gorm.DB, batchID string, patch map[string]an
 		return err
 	}
 	for runtimeKey := range patch {
-		if configKey, ok := runtimeConfigMirrorKey(runtimeKey); ok && configKeys[configKey] {
-			return fmt.Errorf("%w: batch %s already carries config field %q; apply or discard it before staging runtime field %q", ErrUpdateBatchConflict, batchID, configKey, runtimeKey)
+		for _, configKey := range runtimeConfigMirrorKeys(runtimeKey) {
+			if configKeys[configKey] {
+				return fmt.Errorf("%w: batch %s already carries config field %q; apply or discard it before staging runtime field %q", ErrUpdateBatchConflict, batchID, configKey, runtimeKey)
+			}
 		}
 	}
 	return nil
@@ -601,8 +605,10 @@ func configPatchRuntimeConflict(tx *gorm.DB, batchID string, configKeys []string
 	}
 	for _, configKey := range configKeys {
 		for runtimeKey := range staged {
-			if mirror, ok := runtimeConfigMirrorKey(runtimeKey); ok && mirror == configKey {
-				return fmt.Errorf("%w: batch %s already carries runtime field %q; apply or discard it before staging config field %q", ErrUpdateBatchConflict, batchID, runtimeKey, configKey)
+			for _, mirror := range runtimeConfigMirrorKeys(runtimeKey) {
+				if mirror == configKey {
+					return fmt.Errorf("%w: batch %s already carries runtime field %q; apply or discard it before staging config field %q", ErrUpdateBatchConflict, batchID, runtimeKey, configKey)
+				}
 			}
 		}
 	}
