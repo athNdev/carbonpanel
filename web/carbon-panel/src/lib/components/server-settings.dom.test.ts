@@ -677,6 +677,92 @@ test('out-of-int32 numeric drafts keep their text and a valid peer save still su
 	}
 });
 
+test('a stopped server keeps an out-of-int32 Memory draft while saving a valid Description', async () => {
+	installOptions();
+	const updates: Array<Record<string, unknown>> = [];
+	(rpcClient as unknown as { server: Record<string, unknown> }).server = {
+		updateServer: async (request: Record<string, unknown>) => {
+			updates.push(request);
+			return {};
+		}
+	};
+
+	const ui = mountUi();
+	try {
+		await flush();
+		type(control(ui.target, 'memory'), '2147483648');
+		type(control(ui.target, 'description'), 'valid description edit');
+		await flush(10);
+
+		assert.equal(
+			control(ui.target, 'memory').value,
+			'2147483648',
+			'the raw Memory draft is retained'
+		);
+		assert.match(
+			ui.target.textContent ?? '',
+			/whole-number Memory/,
+			'the Memory range feedback stays visible'
+		);
+		const save = Array.from(ui.target.querySelectorAll('button')).find((candidate) =>
+			candidate.textContent?.includes('Save available changes')
+		);
+		assert.ok(save, 'the valid Description is still offered for a partial save');
+		assert.doesNotThrow(
+			() => save.click(),
+			'an unencodable Memory draft does not break the save path'
+		);
+		await flush();
+
+		assert.equal(updates.length, 1, 'the valid Description still saves');
+		assert.equal(updates[0].description, 'valid description edit');
+		assert.equal(updates[0].memory, 0, 'the out-of-range Memory is not sent as a real value');
+		assert.equal(
+			control(ui.target, 'memory').value,
+			'2147483648',
+			'the Memory draft survives the partial save'
+		);
+		assert.match(
+			ui.target.textContent ?? '',
+			/whole-number Memory/,
+			'the Memory feedback survives the partial save'
+		);
+	} finally {
+		ui.destroy();
+	}
+});
+
+test('a stopped server still saves a valid Memory value', async () => {
+	installOptions();
+	const updates: Array<Record<string, unknown>> = [];
+	(rpcClient as unknown as { server: Record<string, unknown> }).server = {
+		updateServer: async (request: Record<string, unknown>) => {
+			updates.push(request);
+			return {};
+		}
+	};
+
+	const ui = mountUi();
+	try {
+		await flush();
+		type(control(ui.target, 'memory'), '8192');
+		await flush(10);
+		saveButton(ui.target).click();
+		await flush();
+
+		assert.equal(updates.length, 1, 'the valid Memory still saves');
+		assert.equal(updates[0].memory, 8192);
+		assert.equal(control(ui.target, 'memory').value, '8192');
+		assert.equal(
+			saveButton(ui.target).disabled,
+			true,
+			'the valid Memory save becomes the clean baseline'
+		);
+	} finally {
+		ui.destroy();
+	}
+});
+
 /** The Save action while it also renders the in-flight spinner label. */
 function saveAction(target: HTMLElement): HTMLButtonElement {
 	const button = Array.from(target.querySelectorAll('button')).find((candidate) =>
