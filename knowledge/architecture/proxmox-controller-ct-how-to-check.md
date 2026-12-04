@@ -13,7 +13,12 @@ sources:
 
 - `python3 -m unittest scripts.test_proxmox_controller_ct -v` covers archive
   root shape, ownership/modes/links, guest evidence, failed-pull retry,
-  sticky success, refusals, pin drift and the publication gate.
+  sticky success, refusals, pin drift, candidate source integrity,
+  candidate first-boot load/local-install and the publication gate.
+- `python3 scripts/proxmox_controller_ct.py verify-candidate` checks the
+  checked-in candidate ledger against the exact staged Linux archive, OCI
+  image, stage receipt, checksums and release manifest. Candidate evidence is
+  build/fixture-only; a live `pct` boot is still required for Done.
 - `proxmox_controller_ct.py verify-manifest` cross-checks the controller
   version/digest against `docs/version-index.json` Stable and the Debian base
   profile against the manifest.

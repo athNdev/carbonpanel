@@ -56,6 +56,41 @@ with `latest=false`. Before coordinator approval the release may exist only as
 a draft; no public prerelease is created automatically. It never updates
 product releases, aliases or images.
 
+## Candidate rehearsal (build-only, never published)
+
+`packaging/proxmox-controller-ct/candidates/2.2.0.json` pins the next-run
+candidate independently of the Stable manifest. It records the exact product
+commit, build-only stage run, staged `linux/amd64` archive SHA-256 and binary
+hashes, and the staged OCI image digests. The CT keeps its own
+`controller-ct-v2.2.0-candidate.N` version; the normal publication gate always
+refuses that domain.
+
+The candidate CT embeds a deterministic Docker archive derived only from the
+verified staged OCI bytes. Build-time verification proves the image's
+`carbon-panel` and `carbon-storage` binaries are byte-identical to the staged
+Linux archive. First boot checks the embedded archive digest, loads it into the
+guest-local Docker daemon, and installs from the immutable local image ID with
+`install-carbon-panel.sh --local-image`; no registry pull or moving tag is used.
+
+The `Controller CT candidate rehearsal` workflow is `workflow_dispatch` only,
+has read-only permissions, and contains no publish job. Local preflight:
+
+```
+python3 scripts/proxmox_controller_ct.py verify-candidate \
+  --candidate packaging/proxmox-controller-ct/candidates/2.2.0.json \
+  --linux-archive carbon-panel_v2.2.0_linux_amd64.tar.gz \
+  --oci-archive image.oci.tar \
+  --stage-receipt stage.json --checksums checksums.txt \
+  --release-manifest release-manifest.json
+
+python3 -m unittest scripts.test_proxmox_controller_ct -v
+```
+
+This lane proves archive shape, candidate/source integrity, first-boot
+load/install/refusal behavior and the non-publishable gate. It does **not** prove
+a live Proxmox `pct` import, real guest boot or upgrade. Those remain owner
+qualification steps and must not be advertised from fixture evidence.
+
 ## Receipt
 
 Each preview release attaches `package-receipt.json` alongside the archive and

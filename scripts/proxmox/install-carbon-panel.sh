@@ -57,7 +57,7 @@ trap cleanup EXIT
 
 usage() {
   cat <<'EOF'
-Usage: install-carbon-panel.sh [install|update|help] [--dir DIR] [--image IMAGE] [--compose FILE]
+Usage: install-carbon-panel.sh [install|update|help] [--dir DIR] [--image IMAGE] [--compose FILE] [--local-image]
 
 Install or update the Carbon Panel controller in an existing Linux guest with
 guest-local Docker Engine and Docker Compose v2.
@@ -81,6 +81,9 @@ Options:
   --compose FILE Compose config for update. Use when the file is outside the
                  install directory or detection is ambiguous. Relative paths
                  resolve from --dir. Accepted for update only.
+  --local-image  Skip registry pull and require an immutable local image ID
+                 (sha256:...). Only for a build-only candidate rehearsal whose
+                 image was verified and loaded locally by the guest.
 
 Scope and safety:
   - Supported for an existing guest-local Docker deployment only.
@@ -313,6 +316,14 @@ require_compose_v2() {
   DC=(docker compose)
 }
 
+require_local_image_available() {
+  local image=$1
+  [[ "$image" =~ ^sha256:[0-9a-f]{64}$ ]] \
+    || die "--local-image requires an immutable sha256 local image ID"
+  docker image inspect "$image" >/dev/null 2>&1 \
+    || die "local image is not loaded in the guest-local Docker daemon: $image"
+}
+
 compose() {
   (cd "$DIR" && "${DC[@]}" -f "$COMPOSE_FILE" "$@")
 }
@@ -378,6 +389,7 @@ ACTION="install"
 DIR_INPUT="${CARBON_PANEL_DIR:-/opt/carbon-panel}"
 IMAGE="${CARBON_PANEL_IMAGE:-atharvnaphade/carbonpanel:latest}"
 IMAGE_SET=false
+LOCAL_IMAGE=false
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -405,6 +417,10 @@ while [ "$#" -gt 0 ]; do
       COMPOSE_EXPLICIT="$2"
       shift 2
       ;;
+    --local-image)
+      LOCAL_IMAGE=true
+      shift
+      ;;
     *)
       die "unknown argument: $1 (use --help)"
       ;;
@@ -418,6 +434,10 @@ if [ "$ACTION" = "update" ] && [ "$IMAGE_SET" = true ]; then
 fi
 if [ "$ACTION" = "install" ]; then
   validate_image_ref "$IMAGE"
+  if [ "$LOCAL_IMAGE" = true ]; then
+    [[ "$IMAGE" =~ ^sha256:[0-9a-f]{64}$ ]] \
+      || die "--local-image requires an immutable sha256 local image ID"
+  fi
 fi
 if [ "$ACTION" = "install" ] && [ -n "$COMPOSE_EXPLICIT" ]; then
   die "--compose is only supported with 'update'; install writes $DIR/compose.yml"
@@ -482,7 +502,9 @@ case "$ACTION" in
       log "Existing compose file found; preserving it: $COMPOSE_FILE"
       if [ -f "$DIR/$MARKER_FILE" ] && marker_matches_compose; then
         log "Incomplete install detected (installer-owned marker present). Resuming pull/start..."
-        if ! compose pull "$SERVICE"; then
+        if [ "$LOCAL_IMAGE" = true ]; then
+          require_local_image_available "$IMAGE"
+        elif ! compose pull "$SERVICE"; then
           die "resume pull failed; compose/config preserved. Fix connectivity or image access, then rerun install to resume (data/backups preserved)."
         fi
         if ! compose up -d "$SERVICE"; then
@@ -512,9 +534,14 @@ case "$ACTION" in
     write_compose
     write_marker
     log "Wrote compose file: $COMPOSE_FILE"
-    log "Pulling and starting Carbon Panel (service: $SERVICE)..."
-    if ! compose pull "$SERVICE"; then
-      die "pull failed; compose/config preserved. Fix connectivity or image access, then rerun install to resume (data/backups preserved)."
+    if [ "$LOCAL_IMAGE" = true ]; then
+      log "Using verified local image; skipping registry pull."
+      require_local_image_available "$IMAGE"
+    else
+      log "Pulling and starting Carbon Panel (service: $SERVICE)..."
+      if ! compose pull "$SERVICE"; then
+        die "pull failed; compose/config preserved. Fix connectivity or image access, then rerun install to resume (data/backups preserved)."
+      fi
     fi
     if ! compose up -d "$SERVICE"; then
       die "container start failed; compose/config preserved. Inspect Docker logs and rerun install to resume (data/backups preserved)."
@@ -534,7 +561,14 @@ case "$ACTION" in
     log "Recommended: snapshot the controller database before upgrading."
     log "See repo scripts/snapshot-panel-db.sh, scripts/compose-upgrade.sh, scripts/compose-upgrade-rollback.sh"
     log "Preserving bind-mounted data/backups/tmp and existing compose/config."
-    if ! compose pull "$SERVICE"; then
+    if [ "$LOCAL_IMAGE" = true ]; then
+      images="$(compose config --images 2>/dev/null || true)"
+      count=$(printf '%s\n' "$images" | grep -c . || true)
+      [ "$count" -eq 1 ] || die "--local-image update requires exactly one Compose image, found $count"
+      IMAGE="$images"
+      require_local_image_available "$IMAGE"
+      log "Using verified local image; skipping registry pull."
+    elif ! compose pull "$SERVICE"; then
       die "update pull failed; existing container, compose/config and data preserved. Fix connectivity or image access, then rerun update."
     fi
     if ! compose up -d "$SERVICE"; then

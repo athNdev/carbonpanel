@@ -1,0 +1,180 @@
+# SPDX-License-Identifier: MPL-2.0
+# OSS-415 candidate rehearsal: build a REAL unprivileged amd64 controller CT
+# from the verified 2.2.0 staged release inputs, proving the controller payload
+# is byte-identical to the staged Linux archive. This workflow is build-only:
+# it has no registry credentials, no release write, no publish input and no
+# gate/publish job. The candidate version domain is refused by the normal
+# publication gate. Dispatched only by an owner; never triggered by a push.
+name: Controller CT candidate rehearsal
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_run:
+        description: 'Build-only product stage run pinned in the candidate ledger'
+        required: true
+        default: '47380712706'
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: controller-ct-candidate-${{ github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  rehearse:
+    name: Build-only 2.2.0 candidate CT (never publishes)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v6.0.1
+        with:
+          python-version: '3.12'
+      - name: Pin the candidate inputs from the exact build-only stage run
+        env:
+          SOURCE_RUN: ${{ inputs.source_run }}
+        run: |
+          python3 - <<'PY'
+          import json, os, sys
+          c = json.load(open("packaging/proxmox-controller-ct/candidates/2.2.0.json"))
+          if c["product"]["stage_run"] != os.environ["SOURCE_RUN"]:
+              sys.exit("source_run does not match the checked-in candidate ledger")
+          print("candidate ledger pins stage run", c["product"]["stage_run"])
+          PY
+      - name: Download the verified staged product bytes (read-only)
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: verified-release-downloads
+          run-id: ${{ inputs.source_run }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/candidate/release
+      - name: Download the verified staged OCI image (read-only)
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: verified-release-oci
+          run-id: ${{ inputs.source_run }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/candidate/oci
+      - name: Download the qualified stable stage receipt (read-only)
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: qualified-stable-stage
+          run-id: ${{ inputs.source_run }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/candidate/stage
+      - name: Verify the Linux archive, image, receipt, checksums and release manifest
+        run: |
+          python3 scripts/proxmox_controller_ct.py verify-candidate \
+            --candidate packaging/proxmox-controller-ct/candidates/2.2.0.json \
+            --linux-archive "$RUNNER_TEMP/candidate/release/carbon-panel_v2.2.0_linux_amd64.tar.gz" \
+            --oci-archive "$RUNNER_TEMP/candidate/oci/image.oci.tar" \
+            --stage-receipt "$RUNNER_TEMP/candidate/stage/stage.json" \
+            --checksums "$RUNNER_TEMP/candidate/release/checksums.txt" \
+            --release-manifest "$RUNNER_TEMP/candidate/release/release-manifest.json"
+      - name: Targeted fixtures (archive, candidate integrity, first boot, refusals)
+        run: python3 -m unittest scripts.test_proxmox_controller_ct -v
+      - name: Verify the Stable manifest is untouched
+        run: python3 scripts/proxmox_controller_ct.py verify-manifest
+      - name: Install base-build tooling and pin the official Debian 13 key
+        env:
+          DEBIAN12_FPR: B8B80B5B623EAB6AD8775C45B7C5D7D6350947F8
+          DEBIAN13_KEY_URL: https://ftp-master.debian.org/keys/archive-key-13.asc
+          DEBIAN13_KEY_FPR: 04B54C3CDCA79751B16BC6B5225629DF75B188BD
+          RELEASE13_KEY_URL: https://ftp-master.debian.org/keys/release-13.asc
+          RELEASE13_KEY_FPR: 41587F7DB8C774BCCF131416762F67A0B2C39DE4
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y debootstrap debian-archive-keyring gpg
+          gpg --show-keys --with-colons /usr/share/keyrings/debian-archive-keyring.gpg \
+            | grep -q "$DEBIAN12_FPR" || { echo "archive-key-12 missing from host keyring"; exit 1; }
+          curl -fsSL "$DEBIAN13_KEY_URL" -o "$RUNNER_TEMP/archive-key-13.asc"
+          curl -fsSL "$RELEASE13_KEY_URL" -o "$RUNNER_TEMP/release-13.asc"
+          fpr13=$(gpg --show-keys --with-colons "$RUNNER_TEMP/archive-key-13.asc" | awk -F: '$1=="fpr"{print $10; exit}')
+          fprrel=$(gpg --show-keys --with-colons "$RUNNER_TEMP/release-13.asc" | awk -F: '$1=="fpr"{print $10; exit}')
+          [ "$fpr13" = "$DEBIAN13_KEY_FPR" ] || { echo "unexpected archive-key-13 fingerprint"; exit 1; }
+          [ "$fprrel" = "$RELEASE13_KEY_FPR" ] || { echo "unexpected release-13 fingerprint"; exit 1; }
+          gpg --dearmor < "$RUNNER_TEMP/archive-key-13.asc" > "$RUNNER_TEMP/archive-key-13.gpg"
+          gpg --dearmor < "$RUNNER_TEMP/release-13.asc" > "$RUNNER_TEMP/release-13.gpg"
+          cat /usr/share/keyrings/debian-archive-keyring.gpg \
+            "$RUNNER_TEMP/archive-key-13.gpg" "$RUNNER_TEMP/release-13.gpg" \
+            > "$RUNNER_TEMP/debian-archive-keyring-trixie.gpg"
+      - name: Resolve base/runtime values from manifest (no literals in shell)
+        run: |
+          python3 - <<'PY' >> "$GITHUB_ENV"
+          import json
+          m = json.load(open("packaging/proxmox-controller-ct/manifest.json"))
+          r = m["runtime"]
+          p = json.load(open("packaging/proxmox-controller-ct/docker-packages.json"))
+          print(f"CT_APT_SUITE={r['apt_suite']}")
+          print(f"CT_APT_REPO={r['apt_repo']}")
+          print(f"CT_KEY_FINGERPRINT={r['apt_key_fingerprint']}")
+          print("CT_PACKAGES=" + " ".join(p["packages"]))
+          PY
+      - name: debootstrap signed Debian 13 base
+        run: |
+          sudo debootstrap --force-check-gpg --keyring "$RUNNER_TEMP/debian-archive-keyring-trixie.gpg" \
+            --arch=amd64 --variant=minbase \
+            "$CT_APT_SUITE" "$RUNNER_TEMP/rootfs" https://deb.debian.org/debian
+          sudo install -d "$RUNNER_TEMP/rootfs/etc/apt/trusted.gpg.d"
+          sudo cp "$RUNNER_TEMP/debian-archive-keyring-trixie.gpg" \
+            "$RUNNER_TEMP/rootfs/etc/apt/trusted.gpg.d/debian-archive-key-13.gpg"
+      - name: Provision signed Docker/upstream packages into the rootfs
+        run: |
+          curl -fsSL "$(python3 -c 'import json;print(json.load(open("packaging/proxmox-controller-ct/manifest.json"))["runtime"]["apt_key_url"])')" -o "$RUNNER_TEMP/docker.asc"
+          gpg --show-keys --with-colons "$RUNNER_TEMP/docker.asc" | awk -F: '$1=="fpr"{print $10; exit}' \
+            | grep -Fxq "$CT_KEY_FINGERPRINT" || { echo "Docker key fingerprint mismatch"; exit 1; }
+          gpg --dearmor < "$RUNNER_TEMP/docker.asc" > "$RUNNER_TEMP/docker.gpg"
+          sudo install -d "$RUNNER_TEMP/rootfs/work"
+          sudo cp "$RUNNER_TEMP/docker.gpg" "$RUNNER_TEMP/rootfs/work/docker.gpg"
+          sudo cp packaging/proxmox-controller-ct/prepare-packages.sh "$RUNNER_TEMP/rootfs/prepare.sh"
+          sudo tee "$RUNNER_TEMP/rootfs/run-prepare.sh" >/dev/null <<EOF
+          #!/bin/bash
+          set -euo pipefail
+          export CT_APT_SUITE="$CT_APT_SUITE"
+          export CT_APT_REPO="$CT_APT_REPO"
+          export CT_KEY_FINGERPRINT="$CT_KEY_FINGERPRINT"
+          export CT_PACKAGES="$CT_PACKAGES"
+          exec /bin/bash /prepare.sh
+          EOF
+          sudo chmod +x "$RUNNER_TEMP/rootfs/run-prepare.sh"
+          sudo chroot "$RUNNER_TEMP/rootfs" /run-prepare.sh
+          sudo cp "$RUNNER_TEMP/rootfs/work/package-receipt.json" "$RUNNER_TEMP/package-receipt.json"
+      - name: Assemble, archive and verify the candidate CT
+        id: archive
+        run: |
+          PY="$(command -v python3)"
+          SPEC=packaging/proxmox-controller-ct/candidates/2.2.0.json
+          CT_VERSION=$(python3 -c 'import json;print(json.load(open("packaging/proxmox-controller-ct/candidates/2.2.0.json"))["artifact_version"])')
+          sudo "$PY" scripts/proxmox_controller_ct.py build --staging "$RUNNER_TEMP/rootfs" \
+            --prepared-rootfs "$RUNNER_TEMP/rootfs" --docker-key "$RUNNER_TEMP/docker.gpg" \
+            --package-receipt "$RUNNER_TEMP/package-receipt.json" \
+            --candidate "$SPEC" --image-archive "$RUNNER_TEMP/candidate/oci/image.oci.tar"
+          sudo systemctl --root="$RUNNER_TEMP/rootfs" enable carbon-panel-ct-firstboot.service
+          sudo "$PY" scripts/proxmox_controller_ct.py make-archive --staging "$RUNNER_TEMP/rootfs" \
+            --out "$RUNNER_TEMP/carbonpanel-controller-ct.tar.zst" --version "$CT_VERSION" \
+            --candidate "$SPEC"
+          "$PY" scripts/proxmox_controller_ct.py verify-archive \
+            --archive "$RUNNER_TEMP/carbonpanel-controller-ct.tar.zst" \
+            --checksum "$RUNNER_TEMP/carbonpanel-controller-ct.tar.zst.sha256" \
+            --candidate "$SPEC"
+          "$PY" scripts/proxmox_controller_ct.py check-firstboot
+          sudo chown "$USER:$USER" "$RUNNER_TEMP/carbonpanel-controller-ct.tar.zst" \
+            "$RUNNER_TEMP/carbonpanel-controller-ct.tar.zst.sha256" \
+            "$RUNNER_TEMP/package-receipt.json"
+          sum=$(sha256sum "$RUNNER_TEMP/carbonpanel-controller-ct.tar.zst" | cut -d' ' -f1)
+          echo "sha256=$sum" >> "$GITHUB_OUTPUT"
+          echo "name=controller-ct-candidate-${{ github.run_id }}" >> "$GITHUB_OUTPUT"
+      - name: Upload the build-only candidate artifact for owner review
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: controller-ct-candidate-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/carbonpanel-controller-ct.tar.zst
+            ${{ runner.temp }}/carbonpanel-controller-ct.tar.zst.sha256
+            ${{ runner.temp }}/package-receipt.json
+          if-no-files-found: error
+          retention-days: 14

@@ -23,3 +23,10 @@ lives in `/usr/share/carbon-panel`. First boot is
 retrying on failure, and delegating all existing-state decisions to the
 bundled installer. No host socket, privileged CT, baked identity or secret is
 shipped. Publication is an artifact-only `controller-ct-v*` draft prerelease.
+
+A build-only candidate rehearsal can target the next product version without
+moving the Stable pin. Its checked-in ledger pins the exact stage run, Linux
+archive and OCI image digests; the CT embeds a deterministic Docker archive
+whose controller binaries must match the staged Linux archive. Candidate
+versions use `controller-ct-vX.Y.Z-candidate.N`, are never publishable, and
+prove first-boot load/local-install behavior only, not a live `pct` boot.

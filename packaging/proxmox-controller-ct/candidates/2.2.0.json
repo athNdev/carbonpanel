@@ -1,0 +1,35 @@
+{
+  "schema": "carbonpanel.proxmox-controller-ct.candidate/v1",
+  "candidate": true,
+  "artifact_version": "controller-ct-v2.2.0-candidate.1",
+  "product": {
+    "version": "2.2.0",
+    "tag": "carbonpanel-v2.2.0",
+    "commit": "f763c81bae7ace4c68c5796698bf4ac10feae42d",
+    "stage_run": "47380712706",
+    "stage_tag": "carbonpanel-v2.2.0",
+    "stage_digest": "sha256:2b15bfe58509d18a01fd8cff4e60e5327fb20021ce89692890c7be812170686a",
+    "stage_receipt_sha256": "007fff4048cbd02c481f88e0af399c4a297029bc0ea91645e32538269f44baee",
+    "release_manifest_sha256": "cc80775b113a7d97382f56529308cfff124660c68f8040efa343e386342f5870",
+    "checksums_sha256": "dd8bab2f1edc8d39044780d3367202fc53ec311917f058c38e17754f62a9fdff"
+  },
+  "linux_archive": {
+    "name": "carbon-panel_v2.2.0_linux_amd64.tar.gz",
+    "sha256": "7eccb84b3bb225ca445a42904a57c48af92530c519a9a990663ab04e919e383d",
+    "os": "linux",
+    "arch": "amd64",
+    "binaries": {
+      "carbon-panel": "ff4e7b0c9cd0704d62f18841e4aadab7cdf38ac2dfddfde83554164e9225b6cc",
+      "carbon-storage": "94a78acc89cd590bae977b380569a2ff6473c9629c663e27d860e8da78eb91e6"
+    }
+  },
+  "image": {
+    "oci_archive": "image.oci.tar",
+    "distribution_digest": "sha256:2b15bfe58509d18a01fd8cff4e60e5327fb20021ce89692890c7be812170686a",
+    "amd64_manifest_digest": "sha256:c98e68e425b51f5be84151fc55482b25e55ef2b1654cc0b1b0d043c9900221c3",
+    "config_digest": "sha256:5646f91ae9f5874da000e3937395145e80a65f69937cb4628c59e9322b517e34",
+    "docker_archive_sha256": "1d18cb50e94baeef586b16d4a108c8820c34b81ce8c2313d5d48c14561bff051",
+    "docker_archive_size": 90859520,
+    "repo_tag": "carbonpanel-candidate:2.2.0"
+  }
+}

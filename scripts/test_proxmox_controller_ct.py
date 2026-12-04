@@ -2,9 +2,13 @@
 # SPDX-License-Identifier: MPL-2.0
 """OSS-415 offline fixtures. No host CT, no downloads, no publication."""
 import copy
+import gzip
+import hashlib
+import io
 import json
 import os
 import shutil
+import tarfile
 import tempfile
 import types
 import unittest
@@ -168,7 +172,10 @@ class ArchiveTests(unittest.TestCase):
             ct.check_no_forbidden(members)
         # A real tampered archive (moving image tag) must fail verification.
         bad_stage = self.root / "bad-stage"
-        shutil.copytree(self.staging, bad_stage)
+        try:
+            shutil.copytree(self.staging, bad_stage, symlinks=True)
+        except (OSError, shutil.Error):
+            self.skipTest("platform cannot copy fixture symlinks without elevation")
         (bad_stage / "usr" / "local" / "share" / "carbon-panel" / "controller-image.txt").write_text(
             "atharvnaphade/carbonpanel:latest\n", encoding="utf-8")
         bad = ct.make_archive(bad_stage, self.root / "bad.tar.zst", "controller-ct-v1.0.0")
@@ -176,7 +183,7 @@ class ArchiveTests(unittest.TestCase):
             ct.verify_archive(bad["archive"], bad["checksum"])
 
     def test_non_root_system_ownership_preserved(self):
-        if os.geteuid() != 0:
+        if not hasattr(os, "geteuid") or os.geteuid() != 0:
             self.skipTest("chown requires root in the owned fixture runner")
         target = self.staging / "etc" / "carbon-owner-check.conf"
         target.write_text("owned\n", encoding="utf-8")
@@ -275,6 +282,251 @@ class PublicationGateTests(unittest.TestCase):
         self.assertFalse(ct.publication_gate("workflow_dispatch", "refs/heads/main", self.sha,
                                              self.version, self.art, self.identity, True,
                                              main_sha=self.sha, ci_success=False)["allowed"])
+
+
+def _tar_bytes(entries):
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w") as tf:
+        for name, data in entries:
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            info.mode = 0o755
+            info.uid = 0
+            info.gid = 0
+            info.uname = ""
+            info.gname = ""
+            info.mtime = 0
+            tf.addfile(info, io.BytesIO(data))
+    return buf.getvalue()
+
+
+def _oci_blob(tf, data):
+    digest = hashlib.sha256(data).hexdigest()
+    info = tarfile.TarInfo("blobs/sha256/" + digest)
+    info.size = len(data)
+    info.mtime = 0
+    tf.addfile(info, io.BytesIO(data))
+    return "sha256:" + digest
+
+
+def _candidate_fixture(root):
+    """Create a small but structurally real Linux archive and OCI image."""
+    root = Path(root)
+    version, commit = "9.9.9", "a" * 40
+    tag = "carbonpanel-v" + version
+    binaries = {"carbon-panel": b"fixture-panel-binary",
+                "carbon-storage": b"fixture-storage-binary"}
+    linux = root / ("carbon-panel_v%s_linux_amd64.tar.gz" % version)
+    entries = [("BUILD-INFO.json", json.dumps({
+        "version": "v" + version, "semver": version, "git_tag": tag,
+        "commit": commit, "os": "linux", "arch": "amd64",
+    }).encode())]
+    entries += [(name, data) for name, data in binaries.items()]
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tf:
+        for name, data in entries:
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            info.mode = 0o755
+            info.mtime = 0
+            tf.addfile(info, io.BytesIO(data))
+    linux.write_bytes(buf.getvalue())
+
+    layer_plain = _tar_bytes([
+        ("app", b""),
+        ("app/carbon-panel", binaries["carbon-panel"]),
+        ("usr/local/bin/carbon-storage", binaries["carbon-storage"]),
+    ])
+    layer_packed = gzip.compress(layer_plain, mtime=0)
+    diff_id = "sha256:" + hashlib.sha256(layer_plain).hexdigest()
+    config = {
+        "architecture": "amd64", "os": "linux",
+        "config": {"Labels": {
+            "org.opencontainers.image.version": version,
+            "org.opencontainers.image.revision": commit,
+        }},
+        "rootfs": {"type": "layers", "diff_ids": [diff_id]},
+    }
+    config_raw = json.dumps(config, sort_keys=True).encode()
+    config_digest = "sha256:" + hashlib.sha256(config_raw).hexdigest()
+    manifest = {
+        "schemaVersion": 2,
+        "mediaType": "application/vnd.oci.image.manifest.v1+json",
+        "config": {"mediaType": "application/vnd.oci.image.config.v1+json",
+                   "digest": config_digest, "size": len(config_raw)},
+        "layers": [{"mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+                    "digest": "sha256:" + hashlib.sha256(layer_packed).hexdigest(),
+                    "size": len(layer_packed)}],
+    }
+    manifest_raw = json.dumps(manifest, sort_keys=True).encode()
+    manifest_digest = "sha256:" + hashlib.sha256(manifest_raw).hexdigest()
+    nested = {
+        "schemaVersion": 2,
+        "mediaType": "application/vnd.oci.image.index.v1+json",
+        "manifests": [{"mediaType": "application/vnd.oci.image.manifest.v1+json",
+                       "digest": manifest_digest, "size": len(manifest_raw),
+                       "platform": {"architecture": "amd64", "os": "linux"}}],
+    }
+    nested_raw = json.dumps(nested, sort_keys=True).encode()
+    distribution = "sha256:" + hashlib.sha256(nested_raw).hexdigest()
+    oci = root / "image.oci.tar"
+    with tarfile.open(oci, mode="w") as tf:
+        for name, data in (("oci-layout", b'{"imageLayoutVersion":"1.0.0"}'),
+                           ("index.json", json.dumps({
+                               "schemaVersion": 2,
+                               "mediaType": "application/vnd.oci.image.index.v1+json",
+                               "manifests": [{"mediaType": nested["mediaType"],
+                                              "digest": distribution,
+                                              "size": len(nested_raw)}],
+                           }, sort_keys=True).encode())):
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            info.mtime = 0
+            tf.addfile(info, io.BytesIO(data))
+        _oci_blob(tf, nested_raw)
+        _oci_blob(tf, manifest_raw)
+        _oci_blob(tf, config_raw)
+        _oci_blob(tf, layer_packed)
+
+    candidate = {
+        "schema": ct.CANDIDATE_SCHEMA,
+        "candidate": True,
+        "artifact_version": "controller-ct-v%s-candidate.1" % version,
+        "product": {
+            "version": version, "tag": tag, "commit": commit,
+            "stage_run": "12345", "stage_tag": tag, "stage_digest": distribution,
+            "stage_receipt_sha256": "0" * 64,
+            "release_manifest_sha256": "0" * 64,
+            "checksums_sha256": "0" * 64,
+        },
+        "linux_archive": {
+            "name": linux.name,
+            "sha256": hashlib.sha256(linux.read_bytes()).hexdigest(),
+            "os": "linux", "arch": "amd64",
+            "binaries": {name: hashlib.sha256(data).hexdigest()
+                         for name, data in binaries.items()},
+        },
+        "image": {
+            "oci_archive": oci.name,
+            "distribution_digest": distribution,
+            "amd64_manifest_digest": manifest_digest,
+            "config_digest": config_digest,
+            "docker_archive_sha256": "0" * 64,
+            "docker_archive_size": 1,
+            "repo_tag": "carbonpanel-candidate:" + version,
+        },
+    }
+    derived = ct.derive_docker_archive(candidate, oci, root / "provisional.tar")
+    candidate["image"]["docker_archive_sha256"] = derived["sha256"]
+    candidate["image"]["docker_archive_size"] = derived["size"]
+
+    stage = root / "stage.json"
+    stage.write_text(json.dumps({
+        "run": "12345", "repo": "athNdev/carbonpanel", "workflow_sha": commit,
+        "tag": tag, "commit": commit, "digest": distribution,
+    }), encoding="utf-8")
+    release = root / "release-manifest.json"
+    release.write_text(json.dumps({
+        "version": "v" + version, "commit": commit, "git_tag": tag,
+        "semver": version,
+        "artifacts": [{"name": linux.name, "sha256": candidate["linux_archive"]["sha256"]}],
+    }), encoding="utf-8")
+    checksums = root / "checksums.txt"
+    checksums.write_text(
+        "%s  %s\n%s  release-manifest.json\n" % (
+            candidate["linux_archive"]["sha256"], linux.name,
+            hashlib.sha256(release.read_bytes()).hexdigest()), encoding="utf-8")
+    candidate["product"]["stage_receipt_sha256"] = hashlib.sha256(stage.read_bytes()).hexdigest()
+    candidate["product"]["release_manifest_sha256"] = hashlib.sha256(release.read_bytes()).hexdigest()
+    candidate["product"]["checksums_sha256"] = hashlib.sha256(checksums.read_bytes()).hexdigest()
+    spec = root / "candidate.json"
+    spec.write_text(json.dumps(candidate, indent=2), encoding="utf-8")
+    return candidate, spec, linux, oci, stage, release, checksums
+
+
+class CandidateTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        (self.candidate, self.spec, self.linux, self.oci, self.stage,
+         self.release, self.checksums) = _candidate_fixture(self.root)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_ledger_and_staged_inputs(self):
+        c = ct.load_candidate(self.spec)
+        result = ct.verify_candidate_inputs(
+            c, linux_archive=self.linux, oci_archive=self.oci,
+            stage_receipt=self.stage, checksums=self.checksums,
+            release_manifest=self.release)
+        self.assertEqual(result["status"], "PASS")
+        self.assertTrue(result["candidate"])
+        self.assertEqual(result["product_version"], "9.9.9")
+        with self.assertRaises(ct.CtError):
+            ct.verify_candidate_inputs(c)
+
+    def test_wrong_source_inputs_are_refused(self):
+        c = ct.load_candidate(self.spec)
+        bad = copy.deepcopy(c)
+        bad["linux_archive"]["sha256"] = "1" * 64
+        bad_spec = self.root / "bad.json"
+        bad_spec.write_text(json.dumps(bad), encoding="utf-8")
+        with self.assertRaises(ct.CtError):
+            ct.verify_candidate_inputs(ct.load_candidate(bad_spec),
+                                       linux_archive=self.linux)
+        bad = copy.deepcopy(c)
+        bad["product"]["commit"] = "b" * 40
+        bad_spec.write_text(json.dumps(bad), encoding="utf-8")
+        with self.assertRaises(ct.CtError):
+            ct.verify_candidate_inputs(ct.load_candidate(bad_spec),
+                                       stage_receipt=self.stage)
+        bad = copy.deepcopy(c)
+        bad["image"]["config_digest"] = "sha256:" + "2" * 64
+        bad_spec.write_text(json.dumps(bad), encoding="utf-8")
+        with self.assertRaises(ct.CtError):
+            ct.verify_candidate_inputs(ct.load_candidate(bad_spec), oci_archive=self.oci)
+
+    def test_candidate_archive_is_never_publishable(self):
+        c = ct.load_candidate(self.spec)
+        staging = self.root / "staging"
+        ct.build_rootfs(staging, fixture=True, candidate=c, candidate_oci=self.oci)
+        out = ct.make_archive(staging, self.root / "candidate.tar.zst",
+                              c["artifact_version"], candidate=c)
+        result = ct.verify_archive(out["archive"], out["checksum"], candidate=c)
+        self.assertEqual(result["status"], "PASS")
+        self.assertTrue(result["candidate"])
+        with self.assertRaises(ct.CtError):
+            ct.verify_archive(out["archive"], out["checksum"],
+                              require_real=True, candidate=c)
+        gate = ct.publication_gate(
+            "workflow_dispatch", "refs/heads/main", "a" * 40,
+            c["artifact_version"], "b" * 64,
+            "oss-runtime %s %s %s" % (c["artifact_version"], "a" * 12, "b" * 12),
+            True, main_sha="a" * 40, ci_success=True)
+        self.assertFalse(gate["allowed"])
+        self.assertIn("candidate", gate["reason"])
+
+    def test_derived_docker_archive_is_deterministic(self):
+        c = ct.load_candidate(self.spec)
+        one = ct.derive_docker_archive(c, self.oci, self.root / "one.tar")
+        two = ct.derive_docker_archive(c, self.oci, self.root / "two.tar")
+        self.assertEqual(one["sha256"], two["sha256"])
+        self.assertEqual(one["image_id"], c["image"]["config_digest"])
+        with tarfile.open(one["archive"], mode="r:") as tf:
+            manifest = json.loads(tf.extractfile("manifest.json").read())[0]
+            self.assertEqual(manifest["Config"], c["image"]["config_digest"][7:] + ".json")
+
+    def test_candidate_firstboot_loads_local_image(self):
+        c = ct.load_candidate(self.spec)
+        archive = self.root / "docker.tar"
+        derived = ct.derive_docker_archive(c, self.oci, archive)
+        result = ct.run_candidate_firstboot_fixture(
+            ct.FIRSTBOOT / "carbon-panel-ct-firstboot.sh",
+            ct.ROOT / "scripts" / "proxmox" / "install-carbon-panel.sh",
+            c, archive.read_bytes())
+        self.assertEqual(result["status"], "PASS")
+        self.assertIn("no-pull", result["checks"])
 
 
 if __name__ == "__main__":
