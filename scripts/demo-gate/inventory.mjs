@@ -1,0 +1,324 @@
+// SPDX-License-Identifier: MPL-2.0
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+// The public demo coverage matrix is generated from the same two sources the
+// product compiles: the SvelteKit route tree and the generated service
+// contracts under proto/. A successful regeneration is the drift check: adding
+// or renaming a route or RPC without updating this matrix fails the gate.
+//
+// Hand-maintained fields (artifact hooks and per-method dispositions) live in
+// the committed matrix.json and are preserved across regeneration.
+
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { join, relative, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+export const DESIGN_BASELINE = '40bc3a0e09675299195bda5a9083c84289c3cfac';
+export const MATRIX_PATH = fileURLToPath(new URL('./matrix.json', import.meta.url));
+export const MATRIX_DOC_PATH = fileURLToPath(new URL('./matrix.md', import.meta.url));
+
+// The surfaces a demo handler serves. These are documentation, not routing:
+// the gate drives real routes and records which generated service belongs to
+// the screen a visitor is inspecting.
+export const SERVICE_SURFACES = Object.freeze({
+  ActivityService: ['/'],
+  AuthService: ['/login', '/profile'],
+  BackupService: ['/servers/:id'],
+  BlueprintService: ['/library'],
+  ConfigService: ['/servers/:id', '/settings'],
+  DatapackService: ['/servers/:id', '/worlds'],
+  FileService: ['/servers/:id', '/library'],
+  MinecraftService: ['/servers/new', '/servers/:id'],
+  ModService: ['/servers/:id'],
+  ModBrowseService: ['/servers/:id'],
+  ModpackService: ['/modpacks', '/modpacks/studio', '/modpacks/studio/:id'],
+  ModuleService: ['/modules'],
+  NodeControlService: ['/settings'],
+  NodeService: ['/', '/settings'],
+  OperationService: ['/'],
+  PackwizService: ['/modpacks/studio/:id'],
+  PlayerService: ['/players', '/players/:key', '/servers/:id'],
+  ProxyService: ['/servers/:id'],
+  RoleService: ['/profile', '/settings'],
+  ServerService: ['/', '/servers', '/servers/new', '/servers/:id'],
+  StagedConfigService: ['/servers/:id'],
+  SubuserService: ['/servers/:id'],
+  SupportService: ['/', '/docs/api'],
+  TaskService: ['/servers/:id'],
+  UploadService: ['/servers/:id', '/library'],
+  UserService: ['/settings', '/profile'],
+  WorldService: ['/worlds', '/worlds/:server/:world', '/library'],
+  WorldViewService: ['/worlds/:server/:world', '/servers/:id', '/library/:id'],
+});
+
+// Route-specific text a visitor can point at. Routes without a marker still
+// get the generic shell/error assertions; a marker makes the deep-link check
+// say "the dashboard rendered", not "something rendered".
+const ROUTE_MARKERS = Object.freeze({
+  '/': 'Server Overview',
+  '/modpacks': 'Modpacks',
+  '/modpacks/studio': 'Modpack Studio',
+  '/modules': 'Modules',
+  '/profile': 'Profile',
+  '/servers': 'Servers',
+  '/worlds': 'World',
+});
+
+export const METHOD_STATUSES = Object.freeze(['pending', 'modeled', 'unavailable']);
+
+function walkRoutes(directory) {
+  const files = [];
+  for (const entry of readdirSync(directory).sort()) {
+    const absolute = join(directory, entry);
+    if (statSync(absolute).isDirectory()) files.push(...walkRoutes(absolute));
+    else if (entry === '+page.svelte') files.push(absolute);
+  }
+  return files;
+}
+
+function routePath(file, routesDir) {
+  const segments = relative(routesDir, file)
+    .split(sep)
+    .slice(0, -1)
+    .filter((segment) => segment.length > 0 && !/^\(.+\)$/.test(segment))
+    .map((segment) => {
+      const rest = /^\[\.\.\.(.+)\]$/.exec(segment);
+      if (rest) return `*${rest[1]}`;
+      const optional = /^\[\[(.+)\]\]$/.exec(segment);
+      if (optional) return `:${optional[1]}?`;
+      const dynamic = /^\[(.+)\]$/.exec(segment);
+      if (dynamic) return `:${dynamic[1]}`;
+      return segment;
+    });
+  return segments.length === 0 ? '/' : `/${segments.join('/')}`;
+}
+
+/** Every navigable route in the compiled SvelteKit tree. */
+export function scanRoutes(root) {
+  const routesDir = join(root, 'web', 'carbon-panel', 'src', 'routes');
+  return walkRoutes(routesDir)
+    .map((file) => {
+      const path = routePath(file, routesDir);
+      const segments = path.split('/').filter(Boolean);
+      const firstDynamic = segments.findIndex(
+        (segment) => segment.startsWith(':') || segment.startsWith('*'),
+      );
+      const dynamic = firstDynamic >= 0;
+      const staticPrefix =
+        firstDynamic < 0 ? null : `/${segments.slice(0, firstDynamic).join('/')}/`;
+      return {
+        path,
+        dynamic,
+        linkPrefix: dynamic ? staticPrefix : null,
+        stage: 'artifact',
+        marker: ROUTE_MARKERS[path] ?? null,
+        evidence: 'artifact.deep-link',
+      };
+    })
+    .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+}
+
+function serviceBlocks(source) {
+  const blocks = [];
+  const marker = /\bservice\s+(\w+)\s*\{/g;
+  let match;
+  while ((match = marker.exec(source)) !== null) {
+    let depth = 1;
+    let index = marker.lastIndex;
+    while (index < source.length && depth > 0) {
+      if (source[index] === '{') depth++;
+      else if (source[index] === '}') depth--;
+      index++;
+    }
+    blocks.push({ name: match[1], body: source.slice(marker.lastIndex, index - 1) });
+    marker.lastIndex = index;
+  }
+  return blocks;
+}
+
+function streamKind(request, response) {
+  if (request && response) return 'bidi';
+  if (request) return 'client';
+  if (response) return 'server';
+  return 'unary';
+}
+
+/** Every generated service method declared by the compiled protobuf contracts. */
+export function scanProto(root) {
+  const protoDir = join(root, 'proto', 'carbonpanel', 'v1');
+  const services = [];
+  const methods = [];
+  for (const file of readdirSync(protoDir).filter((name) => name.endsWith('.proto')).sort()) {
+    const source = readFileSync(join(protoDir, file), 'utf8');
+    for (const block of serviceBlocks(source)) {
+      services.push({ name: block.name, proto: file });
+      const rpc = /\brpc\s+(\w+)\s*\(\s*(stream\s+)?[\w.]+\s*\)\s*returns\s*\(\s*(stream\s+)?[\w.]+\s*\)/g;
+      let match;
+      while ((match = rpc.exec(block.body)) !== null) {
+        methods.push({
+          key: `${block.name}.${match[1]}`,
+          service: block.name,
+          method: match[1],
+          proto: file,
+          stream: streamKind(Boolean(match[2]), Boolean(match[3])),
+        });
+      }
+    }
+  }
+  services.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  methods.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+  return { services, methods };
+}
+
+export function defaultArtifactConfig() {
+  return {
+    buildProfiles: ['demo', 'public-demo', 'nightly-demo'],
+    manifestFile: 'demo-manifest.json',
+    badge: { selector: '[data-demo-badge]', text: ['Demo'] },
+    reset: { selector: '[data-demo-reset]' },
+    routeSamples: {},
+    mutation: {
+      name: 'start a seeded stopped server',
+      path: '/servers',
+      click: 'button[title="Start"]',
+      startSelector: 'button[title="Start"]',
+      stopSelector: 'button[title="Stop"]',
+      settleMs: 30000,
+    },
+    viewports: [
+      { name: 'desktop', width: 1440, height: 900 },
+      { name: 'narrow', width: 390, height: 844 },
+    ],
+    themes: ['light', 'dark'],
+  };
+}
+
+export function readMatrix(path = MATRIX_PATH) {
+  return JSON.parse(readFileSync(path, 'utf8'));
+}
+
+/**
+ * Build the matrix from source. Generated fields are replaced; the
+ * hand-maintained `artifact` and `declarations` blocks are preserved.
+ */
+export function buildMatrix({ root, existing }) {
+  const routes = scanRoutes(root);
+  const { services, methods } = scanProto(root);
+  const declarations = existing?.declarations ?? {};
+  const decorated = methods.map((method) => {
+    const declaration = declarations[method.key];
+    return {
+      ...method,
+      status: declaration?.status ?? 'pending',
+      evidence: declaration?.evidence ?? '',
+    };
+  });
+  return {
+    schemaVersion: 1,
+    designBaseline: DESIGN_BASELINE,
+    routes,
+    services: services.map((service) => ({
+      ...service,
+      surfaces: SERVICE_SURFACES[service.name] ?? [],
+    })),
+    methods: decorated,
+    declarations,
+    artifact: existing?.artifact ?? defaultArtifactConfig(),
+  };
+}
+
+/** Structural problems with a matrix. Empty means it is safe to gate on. */
+export function validateMatrix(matrix) {
+  const issues = [];
+  if (matrix?.schemaVersion !== 1) issues.push('matrix schemaVersion must be 1');
+  if (matrix?.designBaseline !== DESIGN_BASELINE) {
+    issues.push(`designBaseline must be ${DESIGN_BASELINE}`);
+  }
+  const routes = matrix?.routes ?? [];
+  const routePaths = new Set();
+  for (const route of routes) {
+    if (routePaths.has(route.path)) issues.push(`duplicate route ${route.path}`);
+    routePaths.add(route.path);
+    if (!route.path.startsWith('/')) issues.push(`route does not start with /: ${route.path}`);
+    if (route.stage !== 'artifact') issues.push(`route ${route.path} has unknown stage ${route.stage}`);
+  }
+  const methods = matrix?.methods ?? [];
+  const methodKeys = new Set();
+  for (const method of methods) {
+    if (methodKeys.has(method.key)) issues.push(`duplicate method ${method.key}`);
+    methodKeys.add(method.key);
+    if (!METHOD_STATUSES.includes(method.status)) {
+      issues.push(`method ${method.key} has unknown status ${method.status}`);
+    }
+    if (method.status !== 'pending' && !method.evidence) {
+      issues.push(`method ${method.key} is ${method.status} without evidence`);
+    }
+  }
+  for (const key of Object.keys(matrix?.declarations ?? {})) {
+    if (!methodKeys.has(key)) issues.push(`declaration ${key} does not match a generated method`);
+  }
+  for (const argument of ['artifact', 'declarations']) {
+    if (!matrix?.[argument]) issues.push(`matrix is missing ${argument}`);
+  }
+  return issues;
+}
+
+/** Methods that still need an explicit modeled/unavailable decision. */
+export function pendingMethods(matrix) {
+  return (matrix?.methods ?? []).filter((method) => method.status === 'pending');
+}
+
+export function renderMatrixMarkdown(matrix) {
+  const counts = { modeled: 0, unavailable: 0, pending: 0 };
+  for (const method of matrix.methods) counts[method.status]++;
+  const lines = [
+    '# Public demo coverage matrix',
+    '',
+    'Generated from `proto/carbonpanel/v1` and `web/carbon-panel/src/routes` by',
+    '`node scripts/demo-gate/run.mjs --update-matrix`. Do not edit by hand.',
+    '',
+    `Design baseline: \`${matrix.designBaseline}\``,
+    '',
+    `- Routes: ${matrix.routes.length}`,
+    `- Services: ${matrix.services.length}`,
+    `- Generated methods: ${matrix.methods.length} (${counts.modeled} modeled, ${counts.unavailable} unavailable, ${counts.pending} pending)`,
+    '',
+    '## Stages',
+    '',
+    '| Stage | Meaning |',
+    '| --- | --- |',
+    '| baseline | Disposable static origin, request allowlist, violation fixtures and matrix drift run without a demo build. |',
+    '| artifact | The real production demo build loads anonymously, badges itself, serves deep links, isolates two contexts, resets and survives desktop/narrow and both themes. |',
+    '| public | The artifact checks pass, every generated method has a modeled or explicitly unavailable disposition, and the manifest source commit matches the head under promotion. |',
+    '',
+    '## Navigable routes',
+    '',
+    '| Route | Kind | Stage | Check | Marker |',
+    '| --- | --- | --- | --- | --- |',
+    ...matrix.routes.map(
+      (route) =>
+        `| \`${route.path}\` | ${route.dynamic ? 'dynamic' : 'static'} | ${route.stage} | ${route.evidence} | ${route.marker ?? ''} |`,
+    ),
+    '',
+    '## Services',
+    '',
+    '| Service | Proto | Surfaces |',
+    '| --- | --- | --- |',
+    ...matrix.services.map(
+      (service) => `| ${service.name} | ${service.proto} | ${service.surfaces.join(', ')} |`,
+    ),
+    '',
+    '## Generated methods',
+    '',
+    '| Method | Stream | Status | Evidence |',
+    '| --- | --- | --- | --- |',
+    ...matrix.methods.map(
+      (method) =>
+        `| \`${method.key}\` | ${method.stream} | ${method.status} | ${method.evidence} |`,
+    ),
+    '',
+  ];
+  return `${lines.join('\n')}\n`;
+}

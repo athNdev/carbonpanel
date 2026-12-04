@@ -1,0 +1,2733 @@
+{
+  "schemaVersion": 1,
+  "designBaseline": "40bc3a0e09675299195bda5a9083c84289c3cfac",
+  "routes": [
+    {
+      "path": "/",
+      "dynamic": false,
+      "linkPrefix": null,
+      "stage": "artifact",
+      "marker": "Server Overview",
+      "evidence": "artifact.deep-link"
+    },
+    {
+      "path": "/changelog",
+      "dynamic": false,
+      "linkPrefix": null,
+      "stage": "artifact",
+      "marker": null,
+      "evidence": "artifact.deep-link"
+    },
+    {
+      "path": "/docs/api",
+      "dynamic": false,
+      "linkPrefix": null,
+      "stage": "artifact",
+      "marker": null,
+      "evidence": "artifact.deep-link"
+    },
+    {
+      "path": "/library",
+      "dynamic": false,
+      "linkPrefix": null,
+      "stage": "artifact",
+      "marker": null,
+      "evidence": "artifact.deep-link"
+    },
+    {
+      "path": "/library/:id",
+      "dynamic": true,
+      "linkPrefix": "/library/",
+      "stage": "artifact",
+      "marker": null,
+      "evidence": "artifact.deep-link"
+    },
+    {
+      "path": "/library/import",
+      "dynamic": false,
+      "linkPrefix": null,
+      "stage": "artifact",
+      "marker": null,
+      "evidence": "artifact.deep-link"
+    },
+    {
+      "path": "/library/new",
+      "dynamic": false,
+      "linkPrefix": null,
+      "stage": "artifact",
+      "marker": null,
+      "evidence": "artifact.deep-link"
+    },
+    {
+      "path": "/login",
+      "dynamic": false,
+      "linkPrefix": null,
+      "stage": "artifact",
+      "marker": null,
+      "evidence": "artifact.deep-link"
+    },
+    {
+      "path": "/modpacks",
+      "dynamic": false,
+      "linkPrefix": null,
+      "stage": "artifact",
+      "marker": "Modpacks",
+      "evidence": "artifact.deep-link"
+    },
+    {
+      "path": "/modpacks/studio",
+      "dynamic": false,
+      "linkPrefix": null,
+      "stage": "artifact",
+      "marker": "Modpack Studio",
+      "evidence": "artifact.deep-link"
+    },
+    {
+      "path": "/modpacks/studio/:id",
+      "dynamic": true,
+      "linkPrefix": "/modpacks/studio/",
+      "stage": "artifact",
+      "marker": null,
+      "evidence": "artifact.deep-link"
+    },
+    {
+      "path": "/modules",
+      "dynamic": false,
+      "linkPrefix": null,
+      "stage": "artifact",
+      "marker": "Modules",
+      "evidence": "artifact.deep-link"
+    },
+    {
+      "path": "/players",
+      "dynamic": false,
+      "linkPrefix": null,
+      "stage": "artifact",
+      "marker": null,
+      "evidence": "artifact.deep-link"
+    },
+    {
+      "path": "/players/:key",
+      "dynamic": true,
+      "linkPrefix": "/players/",
+      "stage": "artifact",
+      "marker": null,
+      "evidence": "artifact.deep-link"
+    },
+    {
+      "path": "/profile",
+      "dynamic": false,
+      "linkPrefix": null,
+      "stage": "artifact",
+      "marker": "Profile",
+      "evidence": "artifact.deep-link"
+    },
+    {
+      "path": "/servers",
+      "dynamic": false,
+      "linkPrefix": null,
+      "stage": "artifact",
+      "marker": "Servers",
+      "evidence": "artifact.deep-link"
+    },
+    {
+      "path": "/servers/:id",
+      "dynamic": true,
+      "linkPrefix": "/servers/",
+      "stage": "artifact",
+      "marker": null,
+      "evidence": "artifact.deep-link"
+    },
+    {
+      "path": "/servers/new",
+      "dynamic": false,
+      "linkPrefix": null,
+      "stage": "artifact",
+      "marker": null,
+      "evidence": "artifact.deep-link"
+    },
+    {
+      "path": "/settings",
+      "dynamic": false,
+      "linkPrefix": null,
+      "stage": "artifact",
+      "marker": null,
+      "evidence": "artifact.deep-link"
+    },
+    {
+      "path": "/worlds",
+      "dynamic": false,
+      "linkPrefix": null,
+      "stage": "artifact",
+      "marker": "World",
+      "evidence": "artifact.deep-link"
+    },
+    {
+      "path": "/worlds/:server/:world",
+      "dynamic": true,
+      "linkPrefix": "/worlds/",
+      "stage": "artifact",
+      "marker": null,
+      "evidence": "artifact.deep-link"
+    }
+  ],
+  "services": [
+    {
+      "name": "ActivityService",
+      "proto": "activity.proto",
+      "surfaces": [
+        "/"
+      ]
+    },
+    {
+      "name": "AuthService",
+      "proto": "auth.proto",
+      "surfaces": [
+        "/login",
+        "/profile"
+      ]
+    },
+    {
+      "name": "BackupService",
+      "proto": "backup.proto",
+      "surfaces": [
+        "/servers/:id"
+      ]
+    },
+    {
+      "name": "BlueprintService",
+      "proto": "blueprint.proto",
+      "surfaces": [
+        "/library"
+      ]
+    },
+    {
+      "name": "ConfigService",
+      "proto": "config.proto",
+      "surfaces": [
+        "/servers/:id",
+        "/settings"
+      ]
+    },
+    {
+      "name": "DatapackService",
+      "proto": "datapack.proto",
+      "surfaces": [
+        "/servers/:id",
+        "/worlds"
+      ]
+    },
+    {
+      "name": "FileService",
+      "proto": "file.proto",
+      "surfaces": [
+        "/servers/:id",
+        "/library"
+      ]
+    },
+    {
+      "name": "MinecraftService",
+      "proto": "minecraft.proto",
+      "surfaces": [
+        "/servers/new",
+        "/servers/:id"
+      ]
+    },
+    {
+      "name": "ModBrowseService",
+      "proto": "mod_browse.proto",
+      "surfaces": [
+        "/servers/:id"
+      ]
+    },
+    {
+      "name": "ModService",
+      "proto": "mod.proto",
+      "surfaces": [
+        "/servers/:id"
+      ]
+    },
+    {
+      "name": "ModpackService",
+      "proto": "modpack.proto",
+      "surfaces": [
+        "/modpacks",
+        "/modpacks/studio",
+        "/modpacks/studio/:id"
+      ]
+    },
+    {
+      "name": "ModuleService",
+      "proto": "module.proto",
+      "surfaces": [
+        "/modules"
+      ]
+    },
+    {
+      "name": "NodeControlService",
+      "proto": "node_control.proto",
+      "surfaces": [
+        "/settings"
+      ]
+    },
+    {
+      "name": "NodeService",
+      "proto": "node.proto",
+      "surfaces": [
+        "/",
+        "/settings"
+      ]
+    },
+    {
+      "name": "OperationService",
+      "proto": "operation.proto",
+      "surfaces": [
+        "/"
+      ]
+    },
+    {
+      "name": "PackwizService",
+      "proto": "packwiz.proto",
+      "surfaces": [
+        "/modpacks/studio/:id"
+      ]
+    },
+    {
+      "name": "PlayerService",
+      "proto": "player.proto",
+      "surfaces": [
+        "/players",
+        "/players/:key",
+        "/servers/:id"
+      ]
+    },
+    {
+      "name": "ProxyService",
+      "proto": "proxy.proto",
+      "surfaces": [
+        "/servers/:id"
+      ]
+    },
+    {
+      "name": "RoleService",
+      "proto": "role.proto",
+      "surfaces": [
+        "/profile",
+        "/settings"
+      ]
+    },
+    {
+      "name": "ServerService",
+      "proto": "server.proto",
+      "surfaces": [
+        "/",
+        "/servers",
+        "/servers/new",
+        "/servers/:id"
+      ]
+    },
+    {
+      "name": "StagedConfigService",
+      "proto": "staged_config.proto",
+      "surfaces": [
+        "/servers/:id"
+      ]
+    },
+    {
+      "name": "SubuserService",
+      "proto": "subuser.proto",
+      "surfaces": [
+        "/servers/:id"
+      ]
+    },
+    {
+      "name": "SupportService",
+      "proto": "support.proto",
+      "surfaces": [
+        "/",
+        "/docs/api"
+      ]
+    },
+    {
+      "name": "TaskService",
+      "proto": "task.proto",
+      "surfaces": [
+        "/servers/:id"
+      ]
+    },
+    {
+      "name": "UploadService",
+      "proto": "upload.proto",
+      "surfaces": [
+        "/servers/:id",
+        "/library"
+      ]
+    },
+    {
+      "name": "UserService",
+      "proto": "user.proto",
+      "surfaces": [
+        "/settings",
+        "/profile"
+      ]
+    },
+    {
+      "name": "WorldService",
+      "proto": "world.proto",
+      "surfaces": [
+        "/worlds",
+        "/worlds/:server/:world",
+        "/library"
+      ]
+    },
+    {
+      "name": "WorldViewService",
+      "proto": "worldview.proto",
+      "surfaces": [
+        "/worlds/:server/:world",
+        "/servers/:id",
+        "/library/:id"
+      ]
+    }
+  ],
+  "methods": [
+    {
+      "key": "ActivityService.ListActivityLogs",
+      "service": "ActivityService",
+      "method": "ListActivityLogs",
+      "proto": "activity.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "AuthService.ChangePassword",
+      "service": "AuthService",
+      "method": "ChangePassword",
+      "proto": "auth.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "AuthService.CreateAPIToken",
+      "service": "AuthService",
+      "method": "CreateAPIToken",
+      "proto": "auth.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "AuthService.CreateInvite",
+      "service": "AuthService",
+      "method": "CreateInvite",
+      "proto": "auth.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "AuthService.DeleteAPIToken",
+      "service": "AuthService",
+      "method": "DeleteAPIToken",
+      "proto": "auth.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "AuthService.DeleteInvite",
+      "service": "AuthService",
+      "method": "DeleteInvite",
+      "proto": "auth.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "AuthService.GetAuthConfig",
+      "service": "AuthService",
+      "method": "GetAuthConfig",
+      "proto": "auth.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "AuthService.GetAuthStatus",
+      "service": "AuthService",
+      "method": "GetAuthStatus",
+      "proto": "auth.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "AuthService.GetCurrentUser",
+      "service": "AuthService",
+      "method": "GetCurrentUser",
+      "proto": "auth.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "AuthService.GetInvite",
+      "service": "AuthService",
+      "method": "GetInvite",
+      "proto": "auth.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "AuthService.GetOIDCLoginURL",
+      "service": "AuthService",
+      "method": "GetOIDCLoginURL",
+      "proto": "auth.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "AuthService.ListAPITokens",
+      "service": "AuthService",
+      "method": "ListAPITokens",
+      "proto": "auth.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "AuthService.ListInvites",
+      "service": "AuthService",
+      "method": "ListInvites",
+      "proto": "auth.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "AuthService.Login",
+      "service": "AuthService",
+      "method": "Login",
+      "proto": "auth.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "AuthService.Logout",
+      "service": "AuthService",
+      "method": "Logout",
+      "proto": "auth.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "AuthService.Register",
+      "service": "AuthService",
+      "method": "Register",
+      "proto": "auth.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "AuthService.UpdateAuthSettings",
+      "service": "AuthService",
+      "method": "UpdateAuthSettings",
+      "proto": "auth.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "AuthService.UseRecoveryKey",
+      "service": "AuthService",
+      "method": "UseRecoveryKey",
+      "proto": "auth.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "AuthService.ValidateInvite",
+      "service": "AuthService",
+      "method": "ValidateInvite",
+      "proto": "auth.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "BackupService.CreateBackup",
+      "service": "BackupService",
+      "method": "CreateBackup",
+      "proto": "backup.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "BackupService.DeleteBackup",
+      "service": "BackupService",
+      "method": "DeleteBackup",
+      "proto": "backup.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "BackupService.ListBackups",
+      "service": "BackupService",
+      "method": "ListBackups",
+      "proto": "backup.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "BackupService.RestoreBackup",
+      "service": "BackupService",
+      "method": "RestoreBackup",
+      "proto": "backup.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "BackupService.SetBackupLocked",
+      "service": "BackupService",
+      "method": "SetBackupLocked",
+      "proto": "backup.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "BlueprintService.GetBlueprint",
+      "service": "BlueprintService",
+      "method": "GetBlueprint",
+      "proto": "blueprint.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "BlueprintService.ListBlueprints",
+      "service": "BlueprintService",
+      "method": "ListBlueprints",
+      "proto": "blueprint.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "ConfigService.DiscardUpdateBatch",
+      "service": "ConfigService",
+      "method": "DiscardUpdateBatch",
+      "proto": "config.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "ConfigService.GetGlobalSettings",
+      "service": "ConfigService",
+      "method": "GetGlobalSettings",
+      "proto": "config.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "ConfigService.GetServerConfig",
+      "service": "ConfigService",
+      "method": "GetServerConfig",
+      "proto": "config.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "ConfigService.GetUpdateBatch",
+      "service": "ConfigService",
+      "method": "GetUpdateBatch",
+      "proto": "config.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "ConfigService.SyncGlobalSettingsToServers",
+      "service": "ConfigService",
+      "method": "SyncGlobalSettingsToServers",
+      "proto": "config.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "ConfigService.UpdateGlobalSettings",
+      "service": "ConfigService",
+      "method": "UpdateGlobalSettings",
+      "proto": "config.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "ConfigService.UpdateServerConfig",
+      "service": "ConfigService",
+      "method": "UpdateServerConfig",
+      "proto": "config.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "ConfigService.ValidateProviderKey",
+      "service": "ConfigService",
+      "method": "ValidateProviderKey",
+      "proto": "config.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "DatapackService.DeleteDatapack",
+      "service": "DatapackService",
+      "method": "DeleteDatapack",
+      "proto": "datapack.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "DatapackService.InstallDatapack",
+      "service": "DatapackService",
+      "method": "InstallDatapack",
+      "proto": "datapack.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "DatapackService.ListDatapacks",
+      "service": "DatapackService",
+      "method": "ListDatapacks",
+      "proto": "datapack.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "DatapackService.SearchDatapacks",
+      "service": "DatapackService",
+      "method": "SearchDatapacks",
+      "proto": "datapack.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "DatapackService.UploadDatapack",
+      "service": "DatapackService",
+      "method": "UploadDatapack",
+      "proto": "datapack.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "FileService.CloseStream",
+      "service": "FileService",
+      "method": "CloseStream",
+      "proto": "file.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "FileService.CopyFile",
+      "service": "FileService",
+      "method": "CopyFile",
+      "proto": "file.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "FileService.CreateArchive",
+      "service": "FileService",
+      "method": "CreateArchive",
+      "proto": "file.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "FileService.CreateFolder",
+      "service": "FileService",
+      "method": "CreateFolder",
+      "proto": "file.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "FileService.DeleteFile",
+      "service": "FileService",
+      "method": "DeleteFile",
+      "proto": "file.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "FileService.DownloadArchive",
+      "service": "FileService",
+      "method": "DownloadArchive",
+      "proto": "file.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "FileService.DownloadRemoteArchive",
+      "service": "FileService",
+      "method": "DownloadRemoteArchive",
+      "proto": "file.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "FileService.ExportWorld",
+      "service": "FileService",
+      "method": "ExportWorld",
+      "proto": "file.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "FileService.ExtractArchive",
+      "service": "FileService",
+      "method": "ExtractArchive",
+      "proto": "file.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "FileService.GetExtractionStatus",
+      "service": "FileService",
+      "method": "GetExtractionStatus",
+      "proto": "file.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "FileService.GetFile",
+      "service": "FileService",
+      "method": "GetFile",
+      "proto": "file.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "FileService.GetRemoteArchiveProgress",
+      "service": "FileService",
+      "method": "GetRemoteArchiveProgress",
+      "proto": "file.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "FileService.InitFileDownload",
+      "service": "FileService",
+      "method": "InitFileDownload",
+      "proto": "file.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "FileService.ListFiles",
+      "service": "FileService",
+      "method": "ListFiles",
+      "proto": "file.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "FileService.MoveFile",
+      "service": "FileService",
+      "method": "MoveFile",
+      "proto": "file.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "FileService.OpenStream",
+      "service": "FileService",
+      "method": "OpenStream",
+      "proto": "file.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "FileService.ReadStreamFrame",
+      "service": "FileService",
+      "method": "ReadStreamFrame",
+      "proto": "file.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "FileService.RenameFile",
+      "service": "FileService",
+      "method": "RenameFile",
+      "proto": "file.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "FileService.SaveUploadedFile",
+      "service": "FileService",
+      "method": "SaveUploadedFile",
+      "proto": "file.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "FileService.UpdateFile",
+      "service": "FileService",
+      "method": "UpdateFile",
+      "proto": "file.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "MinecraftService.GetDockerImages",
+      "service": "MinecraftService",
+      "method": "GetDockerImages",
+      "proto": "minecraft.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "MinecraftService.GetLoaderVersions",
+      "service": "MinecraftService",
+      "method": "GetLoaderVersions",
+      "proto": "minecraft.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "MinecraftService.GetMinecraftVersions",
+      "service": "MinecraftService",
+      "method": "GetMinecraftVersions",
+      "proto": "minecraft.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "MinecraftService.GetModLoaders",
+      "service": "MinecraftService",
+      "method": "GetModLoaders",
+      "proto": "minecraft.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "ModBrowseService.GetModVersions",
+      "service": "ModBrowseService",
+      "method": "GetModVersions",
+      "proto": "mod_browse.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "ModBrowseService.InstallMods",
+      "service": "ModBrowseService",
+      "method": "InstallMods",
+      "proto": "mod_browse.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "ModBrowseService.SearchMods",
+      "service": "ModBrowseService",
+      "method": "SearchMods",
+      "proto": "mod_browse.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "ModService.DeleteMod",
+      "service": "ModService",
+      "method": "DeleteMod",
+      "proto": "mod.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "ModService.GetFabricOptimizationStack",
+      "service": "ModService",
+      "method": "GetFabricOptimizationStack",
+      "proto": "mod.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "ModService.GetMod",
+      "service": "ModService",
+      "method": "GetMod",
+      "proto": "mod.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "ModService.ImportUploadedMod",
+      "service": "ModService",
+      "method": "ImportUploadedMod",
+      "proto": "mod.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "ModService.InstallFabricOptimizationStack",
+      "service": "ModService",
+      "method": "InstallFabricOptimizationStack",
+      "proto": "mod.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "ModService.ListMods",
+      "service": "ModService",
+      "method": "ListMods",
+      "proto": "mod.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "ModService.UpdateMod",
+      "service": "ModService",
+      "method": "UpdateMod",
+      "proto": "mod.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "ModpackService.DeleteModpack",
+      "service": "ModpackService",
+      "method": "DeleteModpack",
+      "proto": "modpack.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "ModpackService.GetIndexerStatus",
+      "service": "ModpackService",
+      "method": "GetIndexerStatus",
+      "proto": "modpack.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "ModpackService.GetModpack",
+      "service": "ModpackService",
+      "method": "GetModpack",
+      "proto": "modpack.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "ModpackService.GetModpackBySlug",
+      "service": "ModpackService",
+      "method": "GetModpackBySlug",
+      "proto": "modpack.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "ModpackService.GetModpackByURL",
+      "service": "ModpackService",
+      "method": "GetModpackByURL",
+      "proto": "modpack.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "ModpackService.GetModpackConfig",
+      "service": "ModpackService",
+      "method": "GetModpackConfig",
+      "proto": "modpack.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "ModpackService.GetModpackFiles",
+      "service": "ModpackService",
+      "method": "GetModpackFiles",
+      "proto": "modpack.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "ModpackService.GetModpackVersions",
+      "service": "ModpackService",
+      "method": "GetModpackVersions",
+      "proto": "modpack.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "ModpackService.ImportRemoteModpack",
+      "service": "ModpackService",
+      "method": "ImportRemoteModpack",
+      "proto": "modpack.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "ModpackService.ImportUploadedModpack",
+      "service": "ModpackService",
+      "method": "ImportUploadedModpack",
+      "proto": "modpack.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "ModpackService.ListFavorites",
+      "service": "ModpackService",
+      "method": "ListFavorites",
+      "proto": "modpack.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "ModpackService.SearchModpacks",
+      "service": "ModpackService",
+      "method": "SearchModpacks",
+      "proto": "modpack.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "ModpackService.SyncModpackFiles",
+      "service": "ModpackService",
+      "method": "SyncModpackFiles",
+      "proto": "modpack.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "ModpackService.SyncModpacks",
+      "service": "ModpackService",
+      "method": "SyncModpacks",
+      "proto": "modpack.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "ModpackService.ToggleFavorite",
+      "service": "ModpackService",
+      "method": "ToggleFavorite",
+      "proto": "modpack.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "ModuleService.CreateModule",
+      "service": "ModuleService",
+      "method": "CreateModule",
+      "proto": "module.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "ModuleService.CreateModuleTemplate",
+      "service": "ModuleService",
+      "method": "CreateModuleTemplate",
+      "proto": "module.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "ModuleService.DeleteModule",
+      "service": "ModuleService",
+      "method": "DeleteModule",
+      "proto": "module.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "ModuleService.DeleteModuleTemplate",
+      "service": "ModuleService",
+      "method": "DeleteModuleTemplate",
+      "proto": "module.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "ModuleService.GetAvailableAliases",
+      "service": "ModuleService",
+      "method": "GetAvailableAliases",
+      "proto": "module.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "ModuleService.GetModule",
+      "service": "ModuleService",
+      "method": "GetModule",
+      "proto": "module.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "ModuleService.GetModuleLogs",
+      "service": "ModuleService",
+      "method": "GetModuleLogs",
+      "proto": "module.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "ModuleService.GetModuleTemplate",
+      "service": "ModuleService",
+      "method": "GetModuleTemplate",
+      "proto": "module.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "ModuleService.GetNextAvailableModulePort",
+      "service": "ModuleService",
+      "method": "GetNextAvailableModulePort",
+      "proto": "module.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "ModuleService.GetResolvedAliases",
+      "service": "ModuleService",
+      "method": "GetResolvedAliases",
+      "proto": "module.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "ModuleService.ListModuleTemplates",
+      "service": "ModuleService",
+      "method": "ListModuleTemplates",
+      "proto": "module.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "ModuleService.ListModules",
+      "service": "ModuleService",
+      "method": "ListModules",
+      "proto": "module.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "ModuleService.RecreateModule",
+      "service": "ModuleService",
+      "method": "RecreateModule",
+      "proto": "module.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "ModuleService.RestartModule",
+      "service": "ModuleService",
+      "method": "RestartModule",
+      "proto": "module.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "ModuleService.StartModule",
+      "service": "ModuleService",
+      "method": "StartModule",
+      "proto": "module.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "ModuleService.StopModule",
+      "service": "ModuleService",
+      "method": "StopModule",
+      "proto": "module.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "ModuleService.UpdateModule",
+      "service": "ModuleService",
+      "method": "UpdateModule",
+      "proto": "module.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "ModuleService.UpdateModuleTemplate",
+      "service": "ModuleService",
+      "method": "UpdateModuleTemplate",
+      "proto": "module.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "NodeControlService.AckOperation",
+      "service": "NodeControlService",
+      "method": "AckOperation",
+      "proto": "node_control.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "NodeControlService.BeginEnrollmentChallenge",
+      "service": "NodeControlService",
+      "method": "BeginEnrollmentChallenge",
+      "proto": "node_control.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "NodeControlService.ClaimEnrollment",
+      "service": "NodeControlService",
+      "method": "ClaimEnrollment",
+      "proto": "node_control.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "NodeControlService.CreateEnrollment",
+      "service": "NodeControlService",
+      "method": "CreateEnrollment",
+      "proto": "node_control.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "NodeControlService.DispatchOperation",
+      "service": "NodeControlService",
+      "method": "DispatchOperation",
+      "proto": "node_control.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "NodeControlService.NegotiateVersion",
+      "service": "NodeControlService",
+      "method": "NegotiateVersion",
+      "proto": "node_control.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "NodeControlService.OpenControlSession",
+      "service": "NodeControlService",
+      "method": "OpenControlSession",
+      "proto": "node_control.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "NodeControlService.ReportHealth",
+      "service": "NodeControlService",
+      "method": "ReportHealth",
+      "proto": "node_control.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "NodeControlService.ReportPreflight",
+      "service": "NodeControlService",
+      "method": "ReportPreflight",
+      "proto": "node_control.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "NodeControlService.RevokeCredential",
+      "service": "NodeControlService",
+      "method": "RevokeCredential",
+      "proto": "node_control.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "NodeService.CreateNode",
+      "service": "NodeService",
+      "method": "CreateNode",
+      "proto": "node.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "NodeService.DeleteNode",
+      "service": "NodeService",
+      "method": "DeleteNode",
+      "proto": "node.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "NodeService.GetNode",
+      "service": "NodeService",
+      "method": "GetNode",
+      "proto": "node.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "NodeService.ListNodes",
+      "service": "NodeService",
+      "method": "ListNodes",
+      "proto": "node.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "NodeService.PingNode",
+      "service": "NodeService",
+      "method": "PingNode",
+      "proto": "node.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "NodeService.ScanNodes",
+      "service": "NodeService",
+      "method": "ScanNodes",
+      "proto": "node.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "NodeService.UpdateNode",
+      "service": "NodeService",
+      "method": "UpdateNode",
+      "proto": "node.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "OperationService.GetOperation",
+      "service": "OperationService",
+      "method": "GetOperation",
+      "proto": "operation.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "OperationService.ListOperations",
+      "service": "OperationService",
+      "method": "ListOperations",
+      "proto": "operation.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "OperationService.ResolveOperation",
+      "service": "OperationService",
+      "method": "ResolveOperation",
+      "proto": "operation.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "PackwizService.AddPackMod",
+      "service": "PackwizService",
+      "method": "AddPackMod",
+      "proto": "packwiz.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "PackwizService.AddUrlMod",
+      "service": "PackwizService",
+      "method": "AddUrlMod",
+      "proto": "packwiz.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "PackwizService.BatchPackMods",
+      "service": "PackwizService",
+      "method": "BatchPackMods",
+      "proto": "packwiz.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "PackwizService.CheckUpdates",
+      "service": "PackwizService",
+      "method": "CheckUpdates",
+      "proto": "packwiz.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "PackwizService.ClonePack",
+      "service": "PackwizService",
+      "method": "ClonePack",
+      "proto": "packwiz.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "PackwizService.DeletePack",
+      "service": "PackwizService",
+      "method": "DeletePack",
+      "proto": "packwiz.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "PackwizService.DeletePackMod",
+      "service": "PackwizService",
+      "method": "DeletePackMod",
+      "proto": "packwiz.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "PackwizService.GetPack",
+      "service": "PackwizService",
+      "method": "GetPack",
+      "proto": "packwiz.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "PackwizService.ListPacks",
+      "service": "PackwizService",
+      "method": "ListPacks",
+      "proto": "packwiz.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "PackwizService.RefreshPack",
+      "service": "PackwizService",
+      "method": "RefreshPack",
+      "proto": "packwiz.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "PackwizService.UpdatePackMod",
+      "service": "PackwizService",
+      "method": "UpdatePackMod",
+      "proto": "packwiz.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "PlayerService.BanPlayer",
+      "service": "PlayerService",
+      "method": "BanPlayer",
+      "proto": "player.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "PlayerService.BulkPlayerAction",
+      "service": "PlayerService",
+      "method": "BulkPlayerAction",
+      "proto": "player.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "PlayerService.GetPlayer",
+      "service": "PlayerService",
+      "method": "GetPlayer",
+      "proto": "player.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "PlayerService.GetPlayerDeepData",
+      "service": "PlayerService",
+      "method": "GetPlayerDeepData",
+      "proto": "player.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "PlayerService.GetPlayerSkin",
+      "service": "PlayerService",
+      "method": "GetPlayerSkin",
+      "proto": "player.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "PlayerService.KickPlayer",
+      "service": "PlayerService",
+      "method": "KickPlayer",
+      "proto": "player.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "PlayerService.ListPlayerAccess",
+      "service": "PlayerService",
+      "method": "ListPlayerAccess",
+      "proto": "player.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "PlayerService.ListPlayerCapabilities",
+      "service": "PlayerService",
+      "method": "ListPlayerCapabilities",
+      "proto": "player.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "PlayerService.ListPlayerHistory",
+      "service": "PlayerService",
+      "method": "ListPlayerHistory",
+      "proto": "player.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "PlayerService.ListPlayerSessions",
+      "service": "PlayerService",
+      "method": "ListPlayerSessions",
+      "proto": "player.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "PlayerService.ListPlayers",
+      "service": "PlayerService",
+      "method": "ListPlayers",
+      "proto": "player.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "PlayerService.LookupPlayer",
+      "service": "PlayerService",
+      "method": "LookupPlayer",
+      "proto": "player.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "PlayerService.PardonPlayer",
+      "service": "PlayerService",
+      "method": "PardonPlayer",
+      "proto": "player.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "PlayerService.RefreshPlayerSkin",
+      "service": "PlayerService",
+      "method": "RefreshPlayerSkin",
+      "proto": "player.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "PlayerService.SetOperator",
+      "service": "PlayerService",
+      "method": "SetOperator",
+      "proto": "player.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "PlayerService.SetWhitelistEntry",
+      "service": "PlayerService",
+      "method": "SetWhitelistEntry",
+      "proto": "player.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "PlayerService.UndoPlayerAction",
+      "service": "PlayerService",
+      "method": "UndoPlayerAction",
+      "proto": "player.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "ProxyService.CreateProxyListener",
+      "service": "ProxyService",
+      "method": "CreateProxyListener",
+      "proto": "proxy.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "ProxyService.DeleteProxyListener",
+      "service": "ProxyService",
+      "method": "DeleteProxyListener",
+      "proto": "proxy.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "ProxyService.GetProxyListeners",
+      "service": "ProxyService",
+      "method": "GetProxyListeners",
+      "proto": "proxy.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "ProxyService.GetProxyRoutes",
+      "service": "ProxyService",
+      "method": "GetProxyRoutes",
+      "proto": "proxy.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "ProxyService.GetProxyStatus",
+      "service": "ProxyService",
+      "method": "GetProxyStatus",
+      "proto": "proxy.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "ProxyService.GetServerRouting",
+      "service": "ProxyService",
+      "method": "GetServerRouting",
+      "proto": "proxy.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "ProxyService.GetVelocitySecret",
+      "service": "ProxyService",
+      "method": "GetVelocitySecret",
+      "proto": "proxy.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "ProxyService.RotateVelocitySecret",
+      "service": "ProxyService",
+      "method": "RotateVelocitySecret",
+      "proto": "proxy.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "ProxyService.SyncVelocitySecretToServer",
+      "service": "ProxyService",
+      "method": "SyncVelocitySecretToServer",
+      "proto": "proxy.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "ProxyService.UpdateProxyConfig",
+      "service": "ProxyService",
+      "method": "UpdateProxyConfig",
+      "proto": "proxy.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "ProxyService.UpdateProxyListener",
+      "service": "ProxyService",
+      "method": "UpdateProxyListener",
+      "proto": "proxy.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "ProxyService.UpdateServerRouting",
+      "service": "ProxyService",
+      "method": "UpdateServerRouting",
+      "proto": "proxy.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "RoleService.AssignRole",
+      "service": "RoleService",
+      "method": "AssignRole",
+      "proto": "role.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "RoleService.CreateRole",
+      "service": "RoleService",
+      "method": "CreateRole",
+      "proto": "role.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "RoleService.DeleteRole",
+      "service": "RoleService",
+      "method": "DeleteRole",
+      "proto": "role.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "RoleService.GetPermissionMatrix",
+      "service": "RoleService",
+      "method": "GetPermissionMatrix",
+      "proto": "role.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "RoleService.GetRole",
+      "service": "RoleService",
+      "method": "GetRole",
+      "proto": "role.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "RoleService.GetUserRoles",
+      "service": "RoleService",
+      "method": "GetUserRoles",
+      "proto": "role.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "RoleService.ListRoles",
+      "service": "RoleService",
+      "method": "ListRoles",
+      "proto": "role.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "RoleService.UnassignRole",
+      "service": "RoleService",
+      "method": "UnassignRole",
+      "proto": "role.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "RoleService.UpdatePermissions",
+      "service": "RoleService",
+      "method": "UpdatePermissions",
+      "proto": "role.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "RoleService.UpdateRole",
+      "service": "RoleService",
+      "method": "UpdateRole",
+      "proto": "role.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "ServerService.ClearServerLogs",
+      "service": "ServerService",
+      "method": "ClearServerLogs",
+      "proto": "server.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "ServerService.CreateServer",
+      "service": "ServerService",
+      "method": "CreateServer",
+      "proto": "server.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "ServerService.DeepSleepServer",
+      "service": "ServerService",
+      "method": "DeepSleepServer",
+      "proto": "server.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "ServerService.DeleteServer",
+      "service": "ServerService",
+      "method": "DeleteServer",
+      "proto": "server.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "ServerService.ExportServerArchive",
+      "service": "ServerService",
+      "method": "ExportServerArchive",
+      "proto": "server.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "ServerService.GetNextAvailablePort",
+      "service": "ServerService",
+      "method": "GetNextAvailablePort",
+      "proto": "server.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "ServerService.GetServer",
+      "service": "ServerService",
+      "method": "GetServer",
+      "proto": "server.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "ServerService.GetServerLogs",
+      "service": "ServerService",
+      "method": "GetServerLogs",
+      "proto": "server.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "ServerService.ListServerPlayers",
+      "service": "ServerService",
+      "method": "ListServerPlayers",
+      "proto": "server.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "ServerService.ListServers",
+      "service": "ServerService",
+      "method": "ListServers",
+      "proto": "server.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "ServerService.MigrateServer",
+      "service": "ServerService",
+      "method": "MigrateServer",
+      "proto": "server.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "ServerService.PauseServer",
+      "service": "ServerService",
+      "method": "PauseServer",
+      "proto": "server.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "ServerService.PreviewServerArchive",
+      "service": "ServerService",
+      "method": "PreviewServerArchive",
+      "proto": "server.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "ServerService.RecreateServer",
+      "service": "ServerService",
+      "method": "RecreateServer",
+      "proto": "server.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "ServerService.RestartServer",
+      "service": "ServerService",
+      "method": "RestartServer",
+      "proto": "server.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "ServerService.SendCommand",
+      "service": "ServerService",
+      "method": "SendCommand",
+      "proto": "server.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "ServerService.StartServer",
+      "service": "ServerService",
+      "method": "StartServer",
+      "proto": "server.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "ServerService.StopServer",
+      "service": "ServerService",
+      "method": "StopServer",
+      "proto": "server.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "ServerService.UpdateServer",
+      "service": "ServerService",
+      "method": "UpdateServer",
+      "proto": "server.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "ServerService.UploadToMCLogs",
+      "service": "ServerService",
+      "method": "UploadToMCLogs",
+      "proto": "server.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "StagedConfigService.ApplyStagedChange",
+      "service": "StagedConfigService",
+      "method": "ApplyStagedChange",
+      "proto": "staged_config.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "StagedConfigService.DiscardStagedChange",
+      "service": "StagedConfigService",
+      "method": "DiscardStagedChange",
+      "proto": "staged_config.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "StagedConfigService.ListStagedChanges",
+      "service": "StagedConfigService",
+      "method": "ListStagedChanges",
+      "proto": "staged_config.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "StagedConfigService.RollbackStagedChange",
+      "service": "StagedConfigService",
+      "method": "RollbackStagedChange",
+      "proto": "staged_config.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "StagedConfigService.StageConfigChange",
+      "service": "StagedConfigService",
+      "method": "StageConfigChange",
+      "proto": "staged_config.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "SubuserService.ListSubusers",
+      "service": "SubuserService",
+      "method": "ListSubusers",
+      "proto": "subuser.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "SubuserService.RemoveSubuser",
+      "service": "SubuserService",
+      "method": "RemoveSubuser",
+      "proto": "subuser.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "SubuserService.SetSubuser",
+      "service": "SubuserService",
+      "method": "SetSubuser",
+      "proto": "subuser.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "SupportService.DownloadSupportBundle",
+      "service": "SupportService",
+      "method": "DownloadSupportBundle",
+      "proto": "support.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "SupportService.GenerateSupportBundle",
+      "service": "SupportService",
+      "method": "GenerateSupportBundle",
+      "proto": "support.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "SupportService.GetApplicationLogs",
+      "service": "SupportService",
+      "method": "GetApplicationLogs",
+      "proto": "support.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "SupportService.UploadSupportBundle",
+      "service": "SupportService",
+      "method": "UploadSupportBundle",
+      "proto": "support.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "TaskService.CancelExecution",
+      "service": "TaskService",
+      "method": "CancelExecution",
+      "proto": "task.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "TaskService.CreateTask",
+      "service": "TaskService",
+      "method": "CreateTask",
+      "proto": "task.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "TaskService.DeleteTask",
+      "service": "TaskService",
+      "method": "DeleteTask",
+      "proto": "task.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "TaskService.GetSchedulerStatus",
+      "service": "TaskService",
+      "method": "GetSchedulerStatus",
+      "proto": "task.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "TaskService.GetTask",
+      "service": "TaskService",
+      "method": "GetTask",
+      "proto": "task.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "TaskService.GetTaskExecution",
+      "service": "TaskService",
+      "method": "GetTaskExecution",
+      "proto": "task.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "TaskService.ListServerExecutions",
+      "service": "TaskService",
+      "method": "ListServerExecutions",
+      "proto": "task.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "TaskService.ListTaskExecutions",
+      "service": "TaskService",
+      "method": "ListTaskExecutions",
+      "proto": "task.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "TaskService.ListTasks",
+      "service": "TaskService",
+      "method": "ListTasks",
+      "proto": "task.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "TaskService.ToggleTask",
+      "service": "TaskService",
+      "method": "ToggleTask",
+      "proto": "task.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "TaskService.TriggerTask",
+      "service": "TaskService",
+      "method": "TriggerTask",
+      "proto": "task.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "TaskService.UpdateTask",
+      "service": "TaskService",
+      "method": "UpdateTask",
+      "proto": "task.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "UploadService.CancelUpload",
+      "service": "UploadService",
+      "method": "CancelUpload",
+      "proto": "upload.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "UploadService.GetUploadStatus",
+      "service": "UploadService",
+      "method": "GetUploadStatus",
+      "proto": "upload.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "UploadService.InitUpload",
+      "service": "UploadService",
+      "method": "InitUpload",
+      "proto": "upload.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "UploadService.UploadChunk",
+      "service": "UploadService",
+      "method": "UploadChunk",
+      "proto": "upload.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "UserService.BeginOIDCLink",
+      "service": "UserService",
+      "method": "BeginOIDCLink",
+      "proto": "user.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "UserService.CreateUser",
+      "service": "UserService",
+      "method": "CreateUser",
+      "proto": "user.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "UserService.DeleteUser",
+      "service": "UserService",
+      "method": "DeleteUser",
+      "proto": "user.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "UserService.GetUser",
+      "service": "UserService",
+      "method": "GetUser",
+      "proto": "user.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "UserService.ListUsers",
+      "service": "UserService",
+      "method": "ListUsers",
+      "proto": "user.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "UserService.UpdateUser",
+      "service": "UserService",
+      "method": "UpdateUser",
+      "proto": "user.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "WorldService.BindWorld",
+      "service": "WorldService",
+      "method": "BindWorld",
+      "proto": "world.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "WorldService.CheckCompatibility",
+      "service": "WorldService",
+      "method": "CheckCompatibility",
+      "proto": "world.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "WorldService.CreateWorldFromConfig",
+      "service": "WorldService",
+      "method": "CreateWorldFromConfig",
+      "proto": "world.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "WorldService.GetBinding",
+      "service": "WorldService",
+      "method": "GetBinding",
+      "proto": "world.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "WorldService.GetImportJob",
+      "service": "WorldService",
+      "method": "GetImportJob",
+      "proto": "world.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "WorldService.GetProviderCapabilities",
+      "service": "WorldService",
+      "method": "GetProviderCapabilities",
+      "proto": "world.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "WorldService.GetRevision",
+      "service": "WorldService",
+      "method": "GetRevision",
+      "proto": "world.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "WorldService.GetWorldConfigSchema",
+      "service": "WorldService",
+      "method": "GetWorldConfigSchema",
+      "proto": "world.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "WorldService.GetWorldEntry",
+      "service": "WorldService",
+      "method": "GetWorldEntry",
+      "proto": "world.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "WorldService.ImportWorld",
+      "service": "WorldService",
+      "method": "ImportWorld",
+      "proto": "world.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "WorldService.ListBindings",
+      "service": "WorldService",
+      "method": "ListBindings",
+      "proto": "world.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "WorldService.ListImportJobs",
+      "service": "WorldService",
+      "method": "ListImportJobs",
+      "proto": "world.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "WorldService.ListRevisions",
+      "service": "WorldService",
+      "method": "ListRevisions",
+      "proto": "world.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "WorldService.ListWorldEntries",
+      "service": "WorldService",
+      "method": "ListWorldEntries",
+      "proto": "world.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "WorldService.PreviewWorldConfig",
+      "service": "WorldService",
+      "method": "PreviewWorldConfig",
+      "proto": "world.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "WorldService.ResolveWorldOperation",
+      "service": "WorldService",
+      "method": "ResolveWorldOperation",
+      "proto": "world.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "WorldService.SearchWorldArtifacts",
+      "service": "WorldService",
+      "method": "SearchWorldArtifacts",
+      "proto": "world.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "WorldService.UnbindWorld",
+      "service": "WorldService",
+      "method": "UnbindWorld",
+      "proto": "world.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "WorldViewService.GetWorldViewSession",
+      "service": "WorldViewService",
+      "method": "GetWorldViewSession",
+      "proto": "worldview.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "WorldViewService.GetWorldViewStatus",
+      "service": "WorldViewService",
+      "method": "GetWorldViewStatus",
+      "proto": "worldview.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "WorldViewService.ListCapabilities",
+      "service": "WorldViewService",
+      "method": "ListCapabilities",
+      "proto": "worldview.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "WorldViewService.ListMapOverlays",
+      "service": "WorldViewService",
+      "method": "ListMapOverlays",
+      "proto": "worldview.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "WorldViewService.ListWorldViewTargets",
+      "service": "WorldViewService",
+      "method": "ListWorldViewTargets",
+      "proto": "worldview.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "WorldViewService.SetMapOverlay",
+      "service": "WorldViewService",
+      "method": "SetMapOverlay",
+      "proto": "worldview.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    },
+    {
+      "key": "WorldViewService.SetPlayerVisibility",
+      "service": "WorldViewService",
+      "method": "SetPlayerVisibility",
+      "proto": "worldview.proto",
+      "stream": "unary",
+      "status": "pending",
+      "evidence": ""
+    }
+  ],
+  "declarations": {},
+  "artifact": {
+    "buildProfiles": [
+      "demo",
+      "public-demo",
+      "nightly-demo"
+    ],
+    "manifestFile": "demo-manifest.json",
+    "badge": {
+      "selector": "[data-demo-badge]",
+      "text": [
+        "Demo"
+      ]
+    },
+    "reset": {
+      "selector": "[data-demo-reset]"
+    },
+    "routeSamples": {},
+    "mutation": {
+      "name": "start a seeded stopped server",
+      "path": "/servers",
+      "click": "button[title=\"Start\"]",
+      "startSelector": "button[title=\"Start\"]",
+      "stopSelector": "button[title=\"Stop\"]",
+      "settleMs": 30000
+    },
+    "viewports": [
+      {
+        "name": "desktop",
+        "width": 1440,
+        "height": 900
+      },
+      {
+        "name": "narrow",
+        "width": 390,
+        "height": 844
+      }
+    ],
+    "themes": [
+      "light",
+      "dark"
+    ]
+  }
+}
