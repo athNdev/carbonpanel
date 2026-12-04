@@ -20,8 +20,10 @@ import {
   hashArtifact,
   readArtifactManifest,
   validateManifest,
+  validateManifestFiles,
 } from './artifact.mjs';
-import { defaultArtifactConfig } from './inventory.mjs';
+import { defaultArtifactConfig, readMatrix } from './inventory.mjs';
+import { runArtifactGate } from './run.mjs';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const COMMIT = 'a'.repeat(40);
@@ -100,6 +102,71 @@ test('metadata exclusions are explicit and include both identity manifests', () 
   assert.equal(config.manifestFile, DEMO_MANIFEST_FILE);
   assert.deepEqual(config.manifestFiles, [DEMO_MANIFEST_FILE, PUBLICATION_MANIFEST_FILE]);
   assert.deepEqual(ARTIFACT_METADATA_FILES, [DEMO_MANIFEST_FILE, PUBLICATION_MANIFEST_FILE]);
+  assert.deepEqual(readMatrix().artifact.manifestFiles, [...ARTIFACT_METADATA_FILES]);
+  assert.deepEqual(validateManifestFiles([...ARTIFACT_METADATA_FILES]), []);
+});
+
+test('a matrix metadata list that differs from the contract fails closed', () => {
+  const expected = JSON.stringify([DEMO_MANIFEST_FILE, PUBLICATION_MANIFEST_FILE]);
+  const rejects = [
+    undefined,
+    [],
+    [DEMO_MANIFEST_FILE],
+    [PUBLICATION_MANIFEST_FILE],
+    [DEMO_MANIFEST_FILE, PUBLICATION_MANIFEST_FILE, 'notes.json'],
+    [PUBLICATION_MANIFEST_FILE, DEMO_MANIFEST_FILE],
+    [DEMO_MANIFEST_FILE, DEMO_MANIFEST_FILE],
+    [DEMO_MANIFEST_FILE, PUBLICATION_MANIFEST_FILE, PUBLICATION_MANIFEST_FILE],
+  ];
+  for (const value of rejects) {
+    const issues = validateManifestFiles(value);
+    assert.ok(issues.length > 0, `accepted ${JSON.stringify(value)}`);
+    assert.ok(issues.join(' ').includes(expected), issues.join('; '));
+  }
+
+  const missing = validateManifestFiles([DEMO_MANIFEST_FILE]).join(' ');
+  assert.match(missing, /is missing: public-demo-manifest\.json/);
+  const extra = validateManifestFiles([
+    DEMO_MANIFEST_FILE,
+    PUBLICATION_MANIFEST_FILE,
+    'notes.json',
+  ]).join(' ');
+  assert.match(extra, /unexpected entries: notes\.json/);
+  const reordered = validateManifestFiles([
+    PUBLICATION_MANIFEST_FILE,
+    DEMO_MANIFEST_FILE,
+  ]).join(' ');
+  assert.match(reordered, /in that order/);
+  const duplicated = validateManifestFiles([
+    DEMO_MANIFEST_FILE,
+    DEMO_MANIFEST_FILE,
+  ]).join(' ');
+  assert.match(duplicated, /duplicate entries/);
+});
+
+test('the artifact gate refuses a matrix metadata list it cannot trust', async () => {
+  const temporary = mkdtempSync(join(tmpdir(), 'demo-gate-matrix-files-'));
+  try {
+    writeFileSync(join(temporary, 'index.html'), '<!doctype html><html><body>demo</body></html>\n');
+    const matrix = readMatrix();
+    for (const manifestFiles of [
+      undefined,
+      [DEMO_MANIFEST_FILE],
+      [DEMO_MANIFEST_FILE, PUBLICATION_MANIFEST_FILE, 'notes.json'],
+      [PUBLICATION_MANIFEST_FILE, DEMO_MANIFEST_FILE],
+    ]) {
+      const copy = structuredClone(matrix);
+      if (manifestFiles === undefined) delete copy.artifact.manifestFiles;
+      else copy.artifact.manifestFiles = manifestFiles;
+      await assert.rejects(
+        () => runArtifactGate({ artifactDir: temporary, outDir: temporary, matrix: copy }),
+        /artifact\.manifestFiles/,
+        `accepted ${JSON.stringify(manifestFiles)}`,
+      );
+    }
+  } finally {
+    rmSync(temporary, { recursive: true, force: true });
+  }
 });
 
 test('a raw demo build hashes and validates with only demo-manifest.json present', () => {
@@ -137,8 +204,18 @@ test('a packaged root recomputes the declared digest and still rejects other dri
         artifact,
         '--source-commit',
         COMMIT,
-        '--ci-verified',
-        'true',
+        '--ci-run-id',
+        '1234567890',
+        '--ci-sha',
+        COMMIT,
+        '--ci-event',
+        'push',
+        '--ci-ref',
+        'refs/heads/main',
+        '--ci-status',
+        'completed',
+        '--ci-conclusion',
+        'success',
         '--nightly-receipt',
         receipt,
         '--captured-at',

@@ -37,7 +37,12 @@ import {
   validateMatrix,
   pendingMethods,
 } from './inventory.mjs';
-import { ARTIFACT_METADATA_FILES, hashArtifact, readArtifactManifest, validateManifest } from './artifact.mjs';
+import {
+  hashArtifact,
+  readArtifactManifest,
+  validateManifest,
+  validateManifestFiles,
+} from './artifact.mjs';
 import { startStaticOrigin } from './static-origin.mjs';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
@@ -132,7 +137,13 @@ async function screenshot(page, file) {
   await page.screenshot({ path: file });
 }
 
+function assertManifestFiles(matrix) {
+  const issues = validateManifestFiles(matrix?.artifact?.manifestFiles);
+  assert(issues.length === 0, issues.join('; '));
+}
+
 function matrixDrift(matrix) {
+  assertManifestFiles(matrix);
   const built = buildMatrix({ root: ROOT, existing: matrix });
   const issues = validateMatrix(built);
   assert(issues.length === 0, `matrix is invalid: ${issues.join('; ')}`);
@@ -358,9 +369,10 @@ export async function runArtifactGate({
   const root = resolve(artifactDir);
   assert(existsSync(join(root, 'index.html')), `no index.html in ${root}`);
   const config = matrix.artifact;
-  // The committed matrix may predate the metadata list, so use the shared
-  // explicit default rather than inferring exclusions from the directory.
-  const metadataFiles = config.manifestFiles ?? ARTIFACT_METADATA_FILES;
+  // The metadata exclusions are an explicit matrix contract, never a fallback
+  // or something inferred from directory contents.
+  assertManifestFiles(matrix);
+  const metadataFiles = config.manifestFiles;
   const digest = hashArtifact(root, { manifestFile: config.manifestFile, manifestFiles: metadataFiles });
   const read = readArtifactManifest(root, { manifestFile: config.manifestFile });
 
