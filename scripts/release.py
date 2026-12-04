@@ -2360,17 +2360,17 @@ LEGACY_DOC_SNAPSHOTS = ("1.0.39", "3.0.0-alpha.1")
 CHANNEL_REGISTRIES = ("docker_hub", "ghcr")
 
 # OSS-535: the public Docker Hub application repo keeps only two moving tags
-# (latest, nightly). Immutable version/sha refs and other moving aliases are
+# (stable, nightly). Immutable version/sha refs and other moving aliases are
 # published to GHCR, which remains the provenance/rollback record. Docker Hub
 # tags are moved by digest so redundant immutable tags can be removed safely.
-DOCKER_HUB_CHANNEL_TAGS = frozenset({"latest", "nightly"})
+DOCKER_HUB_CHANNEL_TAGS = frozenset({"stable", "nightly"})
 IMMUTABLE_REGISTRIES = ("ghcr",)
 
 
 def channel_registries(channel, alias_name=None):
     """Registries that should carry a channel alias.
 
-    Docker Hub application policy: only latest and nightly. GHCR keeps the full
+    Docker Hub application policy: only stable and nightly. GHCR keeps the full
     channel/immutable record used for verification and rollback.
     """
     name = alias_name or channel
@@ -4012,7 +4012,7 @@ def _apply_channel_alias(channel, digest, previous_digest=None):
         raise ValueError("Missing or invalid verified digest for alias move")
     if previous_digest is not None and not valid_digest(previous_digest):
         raise ValueError("Invalid prior digest for alias move")
-    names = ("latest", "stable") if channel == "stable" else (channel,)
+    names = (channel,)
     for name in names:
         for registry in channel_registries(channel, alias_name=name):
             repository = DOCKER_HUB_IMAGE if registry == "docker_hub" else "ghcr.io/" + ghcr_repository()

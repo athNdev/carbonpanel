@@ -524,7 +524,7 @@ jobs:
         # publication states and unverified commit/version provenance all fail
         # here before any write. An identical digest alone is not enough.
         # OSS-535: immutable version tags are GHCR-only; Docker Hub receives only
-        # latest/nightly channel aliases.
+        # stable/nightly channel aliases.
         run: |
           python3 scripts/release.py preflight-immutable \
             --version "$RELEASE_VERSION" --commit "$RELEASE_COMMIT" \

@@ -548,7 +548,7 @@ class ReleaseTests(unittest.TestCase):
     def test_promote_alias_preflights_record_registries_and_avoids_overwrite(self):
         digest = "sha256:" + "a" * 64
         other = "sha256:" + "d" * 64
-        # OSS-535: minor aliases are GHCR-only (Docker Hub is latest/nightly only).
+        # OSS-535: minor aliases are GHCR-only (Docker Hub is stable/nightly only).
         verified_minor = {"ghcr": ["present", {"digest": digest, "revision": "b" * 40,
                           "platforms": list(release.REQUIRED_PLATFORMS)}]}
         def call(alias="3.1"):
@@ -613,15 +613,15 @@ class ReleaseTests(unittest.TestCase):
             self.assertEqual(registry_writes(command), [])
 
     def test_dockerhub_two_tag_policy_scopes_registries(self):
-        # OSS-535: Docker Hub application repo keeps only latest/nightly.
+        # OSS-535: Docker Hub application repo keeps only stable/nightly (no latest).
         self.assertEqual(release.immutable_references("v2.1.0"),
                          {"ghcr": "ghcr.io/athndev/carbonpanel:2.1.0"})
         self.assertEqual(release.channel_registries("stable", alias_name="latest"),
-                         ("ghcr", "docker_hub"))
+                         ("ghcr",))
         self.assertEqual(release.channel_registries("nightly", alias_name="nightly"),
                          ("ghcr", "docker_hub"))
         self.assertEqual(release.channel_registries("stable", alias_name="stable"),
-                         ("ghcr",))
+                         ("ghcr", "docker_hub"))
         self.assertEqual(release.channel_registries("stable", alias_name="2.1"),
                          ("ghcr",))
 
@@ -1846,7 +1846,7 @@ class ReleaseTests(unittest.TestCase):
             release.promote_alias(argparse.Namespace(
                 version=product, commit="b" * 40, alias="2.0", digest=digest))
             writes = registry_writes(command)
-            # OSS-535: minor alias is GHCR-only; Docker Hub receives only latest/nightly.
+            # OSS-535: minor alias is GHCR-only; Docker Hub receives only stable/nightly.
             self.assertEqual(len(writes), 1)
             self.assertIn("ghcr.io/athndev/carbonpanel:2.0", writes[0].args[0])
             provenance.assert_called_once_with(
@@ -2559,7 +2559,7 @@ class ChannelPromotionTests(unittest.TestCase):
         steps = {s.get("name"): s for s in tx["steps"] if s.get("name")}
         mirror = steps["Ensure immutable Nightly sha counterpart on GHCR (authorized only)"]
         # OSS-535: immutable sha is pushed to GHCR by build-and-push; Docker Hub
-        # carries only latest/nightly aliases, so no Docker Hub->GHCR mirror.
+        # carries only stable/nightly aliases, so no Docker Hub->GHCR mirror.
         self.assertIn("channel-observe --reference", mirror["run"])
         self.assertIn("--registries ghcr", mirror["run"])
         self.assertIn("GHCR immutable sha tag is missing", mirror["run"])

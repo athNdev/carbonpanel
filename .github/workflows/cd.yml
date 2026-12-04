@@ -323,7 +323,7 @@ jobs:
               *,push,*) echo "Push permission confirmed." ;;
               *)
                 echo "has_creds=false" >> "$GITHUB_OUTPUT"
-                echo "::warning::Docker Hub login works but this account has no push access to atharvnaphade/carbonpanel. Docker Hub sha pushes are disabled by the two-tag policy; nightly/latest alias moves still need Docker Hub access."
+                echo "::warning::Docker Hub login works but this account has no push access to atharvnaphade/carbonpanel. Docker Hub sha pushes are disabled by the two-tag policy; stable/nightly alias moves still need Docker Hub access."
                 ;;
             esac
           else
@@ -368,7 +368,7 @@ jobs:
           images: |
             ghcr.io/${{ github.repository }}
           # Buildx writes ONLY the immutable sha reference to GHCR. Docker Hub
-          # receives only channel alias tags (latest/nightly) under the two-tag
+          # receives only channel alias tags (stable/nightly) under the two-tag
           # policy; see scripts/release.py channel_registries().
           tags: |
             type=raw,value=sha-${{ steps.pinned.outputs.sha }}
