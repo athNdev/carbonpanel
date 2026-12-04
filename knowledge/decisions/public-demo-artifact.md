@@ -8,6 +8,8 @@ code_refs:
   - .github/workflows/public-demo-artifact.yml
   - scripts/public_demo_artifact.py
   - scripts/test_public_demo_artifact.py
+  - scripts/web-demo-build.sh
+  - scripts/demo-gate/write-manifest.mjs
   - docs/public-demo-artifact.md
 sources:
   - title: Public demo artifact contract
@@ -18,17 +20,25 @@ sources:
 
 # Decision
 
-- The demo build profile is exactly `public-demo`, selected only by
-  `CARBONPANEL_PUBLIC_DEMO=1`. The ordinary build remains the default and excludes
-  demo seeds; do not infer the profile from a hostname, query or storage value.
+- The publication build is selected only by `CARBONPANEL_BUILD_PROFILE=demo`
+  through `scripts/web-demo-build.sh`, which writes
+  `web/carbon-panel/demo-build`. Packaging refuses a tree without the build's
+  `demo.json` and `demo-manifest.json`. The ordinary build refuses the demo
+  profile and embeds only `web/carbon-panel/build`.
+- `demo-manifest.json` is the browser-gate identity: schema
+  `carbon-panel-demo-gate/v1`, source commit, build profile and the gate digest
+  over sorted `path NUL bytes NUL` records. Packaging verifies it before and
+  after adding `public-demo-manifest.json`; a missing, stale or mismatched
+  stamp fails closed.
 - Packaging checks out a full 40-hex trusted-main commit, verifies exact-commit
   push CI and builds with an empty base and SPA fallback. It records the public
   Nightly commit, digest, state, receipt and `matches_source`.
-- The manifest `asset_sha256` covers every compiled file except the manifest,
-  with path, size and per-file hash. A deterministic ZIP sidecar pins archive,
-  manifest and artifact hashes. Validation recomputes them and refuses tampering,
-  traversal, symlinks, absolute paths, a non-empty base, a wrong profile/opt-in or
-  missing `index.html`/`version.json`.
+- The publication manifest `asset_sha256` covers every compiled file except the
+  manifest, with path, size and per-file hash. A deterministic ZIP sidecar pins
+  archive, manifest and artifact hashes. Validation recomputes them and refuses
+  tampering, traversal, symlinks, absolute paths, a non-empty base, a wrong
+  profile/build selection/gate identity or missing `index.html`, `version.json`,
+  `demo.json` or `demo-manifest.json`.
 - A build newer than the live Nightly is only a candidate. Promotion requires a
   fresh recheck that the candidate source is still the latest eligible public
   Nightly; a newer Nightly makes it stale and a Nightly behind main holds it.
@@ -43,6 +53,8 @@ sources:
 
 # Read next
 
+- [Public demo build profile](public-demo-build-profile.md)
+- [Public demo browser gate](public-demo-browser-gate.md)
 - [Channel promotion gates](channel-promotion.md)
 - [Split Nightly recovery](nightly-recovery.md)
 - [Release](../workflows/release.md)

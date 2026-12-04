@@ -7,27 +7,32 @@ write a registry alias, create a GitHub release, use a deployment credential, or
 assume a DNS name or public path.
 
 The decision and its consequences are in
-[ADR 0059](adr/0059-public-demo-nightly-artifact.md). The build-variant handoff
-with OSS-517 is the profile name `public-demo` and the opt-in
-`CARBONPANEL_PUBLIC_DEMO=1`.
+[ADR 0059](adr/0059-public-demo-nightly-artifact.md). The distribution profile is
+named `public-demo`; the foundation selects it at compile time with
+`CARBONPANEL_BUILD_PROFILE=demo` through `scripts/web-demo-build.sh`.
 
 ## Build contract
 
 | Input | Contract |
 | --- | --- |
-| Build profile | Exactly `public-demo`. |
-| Opt-in | Exactly `CARBONPANEL_PUBLIC_DEMO=1`; absence means the ordinary Panel build and excludes demo seeds. |
+| Build selector | `CARBONPANEL_BUILD_PROFILE=demo`, set by `scripts/web-demo-build.sh`. |
+| Build script | `scripts/web-demo-build.sh`; it clears the previous output and stamps the demo identity. |
+| Output | `web/carbon-panel/demo-build`. The ordinary `web/carbon-panel/build` is never packaged. |
+| Distribution profile | `public-demo`. |
 | Base path | Empty (`paths.base` remains `""`). The artifact is served at the root of a selected static HTTPS origin. |
 | Routing | SvelteKit `index.html` SPA fallback. The host, not the build, owns the navigation rewrite. |
 | Source | Full 40-hex commit from `refs/heads/main` with a completed successful push CI run for that exact SHA. |
 | Host | No hostname, origin, DNS record or deployment credential is committed. |
 
-The workflow sets `CARBONPANEL_PUBLIC_DEMO=1` only for its own build step. OSS-517
-must select the demo runtime, seed and transport from that compile-time opt-in;
-the ordinary build path must remain the default. A demo profile stamp
-(`public-demo-profile.json` with `{"profile":"public-demo"}`) is optional while
-OSS-517 is landing and can be made mandatory with
-`--require-profile-stamp` once the variant emits it.
+The ordinary build refuses `CARBONPANEL_BUILD_PROFILE=demo`, unsets it, and
+embeds only `web/carbon-panel/build`. The demo build writes only
+`web/carbon-panel/demo-build`. A publication tree without the demo identity
+files described below is refused, so the two outputs cannot be confused.
+
+`web/carbon-panel/vite.config.ts` and `sveltekit.config.js` still accept
+`CARBONPANEL_PUBLIC_DEMO=1` as an alternate compile-time selector. That selector
+does not redirect the adapter output, so this lane does not use it; see
+[Known contract gap](#known-contract-gap).
 
 ## Exact source and Nightly receipt
 
@@ -55,30 +60,54 @@ repairs. Packaging from main therefore produces a valid candidate with
 receipt advances. The existing `/docs/candidate/<sha>/` staging route and every
 `pages-deploy` writer remain owned by the CD/docs lanes and are not changed here.
 
-## Immutable manifest and archive
+## Build identity and immutable manifest
+
+A demo build contains two identity files written by
+`scripts/web-demo-build.sh` before packaging:
+
+- `demo.json` — `profile: "public-demo"`, `sourceRevision` (the full source SHA)
+  and the UI `version`.
+- `demo-manifest.json` — the browser gate identity, schema
+  `carbon-panel-demo-gate/v1`: `sourceCommit`, `buildProfile` and `assetDigest`.
+  `assetDigest` is the gate's SHA-256 over sorted `path NUL file bytes NUL`
+  records, excluding `demo-manifest.json` itself.
+
+`package` verifies both files against the pinned source, confirms `demo.json`
+and `version.json` agree, and recomputes the gate digest before copying. It then
+adds the publication manifest and verifies the same identity again.
 
 The artifact root contains:
 
 - the compiled SPA, including `index.html` and `version.json`;
-- `public-demo-manifest.json` — source, profile, opt-in, Nightly receipt,
-  distribution/staging identity, and the complete file list;
-- `public-demo-profile.json` — optional OSS-517 profile stamp.
+- `demo.json` and `demo-manifest.json` from the build;
+- `public-demo-manifest.json` — source, build selection, gate identity, demo
+  stamp, Nightly receipt, distribution identity and the complete file list.
+
+`public-demo-manifest.json` records `build_selection` exactly as
+`CARBONPANEL_BUILD_PROFILE=demo`, `scripts/web-demo-build.sh`, and
+`web/carbon-panel/demo-build`. It also records `gate_manifest` and `demo_stamp`
+so a consumer can compare the packaged bytes with the build identity without
+rebuilding.
 
 `artifact.asset_sha256` hashes a canonical, path-sorted JSON listing of every
-file **except** the manifest itself, so the manifest can carry the digest without
-changing it. The deterministic ZIP is an exact copy of the artifact root. Its
-sidecar receipt (`public-demo-archive.json`) pins the archive SHA-256, size,
-manifest SHA-256, artifact tree SHA-256 and source commit.
+file **except** the publication manifest itself, so the manifest can carry the
+digest without changing it. The gate digest recovers the build-stamped identity
+by excluding the publication manifest as well. The deterministic ZIP is an exact
+copy of the artifact root. Its sidecar receipt (`public-demo-archive.json`) pins
+the archive SHA-256, size, manifest SHA-256, artifact tree SHA-256 and source
+commit.
 
 A mismatch in any file path, size or hash invalidates the artifact. Paths must be
 POSIX-relative with no `..`, absolute paths or symlinks. The manifest also
 requires:
 
-- `build_profile == "public-demo"` and `CARBONPANEL_PUBLIC_DEMO=1`;
+- `build_profile == "public-demo"` and the exact `build_selection` above;
+- a gate manifest whose source and digest match the packaged bytes;
+- a demo stamp whose source revision and version match the build and source;
 - source ref `refs/heads/main` and exact successful push CI;
 - a full Nightly commit and `sha256:` digest;
 - an empty base path, `spa-fallback` routing and `host_neutral: true`;
-- a non-empty `index.html` and a non-empty `version.json`;
+- non-empty `index.html`, `version.json`, `demo.json` and `demo-manifest.json`;
 - the distribution/staging artifact name `public-demo-<full-sha>`.
 
 ## Latest eligible recheck and last-good rollback
@@ -116,14 +145,17 @@ may produce a candidate, but it is not a rollback source.
 `.github/workflows/public-demo-artifact.yml` runs after a successful push CI on
 `main`, or on an explicit dispatch with a full SHA. It has read-only
 `contents`/`actions` permissions, does not join `pages-deploy`, and only uploads
-a workflow artifact.
+a workflow artifact. It builds with `scripts/web-demo-build.sh`, asserts that
+`web/carbon-panel/build` stayed absent, and packages
+`web/carbon-panel/demo-build`.
 
 ```sh
-CARBONPANEL_PUBLIC_DEMO=1 APP_VERSION=public-demo-local bash scripts/web-build.sh
+CARBONPANEL_BUILD_PROFILE=demo CARBONPANEL_DEMO_SOURCE=<full-sha> \
+  APP_VERSION=public-demo-local bash scripts/web-demo-build.sh
 python3 scripts/public_demo_artifact.py nightly-receipt \
   --url https://carbonpanel.dev/version-index.json --output nightly.json
 python3 scripts/public_demo_artifact.py package \
-  --site web/carbon-panel/build --output .public-demo/artifact \
+  --site web/carbon-panel/demo-build --output .public-demo/artifact \
   --source-commit <full-sha> --ci-verified true --nightly-receipt nightly.json
 python3 scripts/public_demo_artifact.py validate \
   --artifact .public-demo/artifact --expect-source-commit <full-sha>
@@ -139,3 +171,13 @@ The focused tests are:
 ```sh
 python3 -m unittest scripts.test_public_demo_artifact -v
 ```
+
+## Known contract gap
+
+`web/carbon-panel/sveltekit.config.js` treats `CARBONPANEL_PUBLIC_DEMO=1` as a
+demo selector but only `CARBONPANEL_BUILD_PROFILE=demo` redirects the adapter to
+`demo-build`. An inherited `CARBONPANEL_PUBLIC_DEMO=1` can therefore compile demo
+modules into the ordinary `build` directory, and `scripts/web-build.sh` unsets
+only the profile variable. This lane avoids the hazard by never setting
+`CARBONPANEL_PUBLIC_DEMO`, but retiring the alternate selector or making the
+ordinary build refuse it is a foundation-owner decision.

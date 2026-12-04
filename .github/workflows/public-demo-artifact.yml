@@ -112,14 +112,22 @@ jobs:
         working-directory: web/carbon-panel
         run: bun install --frozen-lockfile
 
-      # OSS-517 owns the compile-time demo variant. The coordinated profile name
-      # is `public-demo`, selected only by CARBONPANEL_PUBLIC_DEMO=1. The ordinary
-      # build remains the default when this environment variable is absent.
-      - name: Build the public-demo profile
+      # The foundation selects the demo modules with CARBONPANEL_BUILD_PROFILE=demo
+      # and writes web/carbon-panel/demo-build. The ordinary build refuses that
+      # profile and embeds only web/carbon-panel/build, so a demo byte can never
+      # be packaged by mistake.
+      - name: Build the public demo profile
         env:
-          CARBONPANEL_PUBLIC_DEMO: '1'
+          CARBONPANEL_BUILD_PROFILE: demo
+          CARBONPANEL_DEMO_SOURCE: ${{ steps.pinned.outputs.sha }}
           APP_VERSION: public-demo-${{ steps.pinned.outputs.sha }}
-        run: bash scripts/web-build.sh
+        run: |
+          test ! -e web/carbon-panel/build/index.html
+          bash scripts/web-demo-build.sh
+          test ! -e web/carbon-panel/build/index.html
+          test -f web/carbon-panel/demo-build/index.html
+          test -f web/carbon-panel/demo-build/demo-manifest.json
+          test -f web/carbon-panel/demo-build/demo.json
 
       - name: Capture the live Nightly receipt read-only
         run: |
@@ -133,7 +141,7 @@ jobs:
           CI_VERIFIED: ${{ steps.ci.outputs.verified }}
         run: |
           python3 scripts/public_demo_artifact.py package \
-            --site web/carbon-panel/build \
+            --site web/carbon-panel/demo-build \
             --output .public-demo/artifact \
             --source-commit "$SOURCE_SHA" \
             --source-ref refs/heads/main \
@@ -193,7 +201,9 @@ jobs:
               "schema": "carbon-panel-public-demo-staging/v1",
               "source_commit": manifest["source"]["commit"],
               "build_profile": manifest["build_profile"],
-              "build_opt_in": manifest["build_opt_in"],
+              "build_selection": manifest["build_selection"],
+              "gate_manifest": manifest["gate_manifest"],
+              "demo_stamp": manifest["demo_stamp"],
               "artifact_name": manifest["distribution"]["artifact_name"],
               "archive": archive["archive"],
               "manifest_sha256": archive["manifest"]["sha256"],
@@ -212,7 +222,11 @@ jobs:
               "",
               f"- Source commit: `{receipt['source_commit']}`",
               f"- Build profile: `{receipt['build_profile']}` with "
-              f"`{receipt['build_opt_in']['variable']}={receipt['build_opt_in']['value']}`",
+              f"`{receipt['build_selection']['variable']}={receipt['build_selection']['value']}` "
+              f"from `{receipt['build_selection']['script']}` into "
+              f"`{receipt['build_selection']['output']}`",
+              f"- Gate manifest: `{receipt['gate_manifest']['asset_sha256']}` for source "
+              f"`{receipt['gate_manifest']['source_commit']}`",
               f"- Staging artifact: `{receipt['artifact_name']}`",
               f"- Archive SHA-256: `{receipt['archive']['sha256']}`",
               f"- Manifest SHA-256: `{receipt['manifest_sha256']}`",
