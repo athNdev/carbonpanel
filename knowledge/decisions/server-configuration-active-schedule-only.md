@@ -39,11 +39,14 @@ container keeps its database-only save. Global defaults are a different scope
 and are unchanged.
 
 The Configuration screen keeps every editable control while active but offers
-no Apply now path. It registers `schedule`/`scheduleReady` with the shared
-registry and advertises `saveReady` false so the OSS-511 bar cannot call the
-immediate save for this section. Its footer asks that one bar-owned dialog to
-stage the section; the unsaved draft stays on screen after a refusal. Only
-`SERVER_STATUS_STOPPED` is treated as stopped in the UI, and the backend
+no Apply now path. It registers its `schedule` closure and `scheduleReady` with
+the shared registry. This branch predates OSS-511's bar: the bar present here
+still offers its own Save/Apply now and would call `entry.save()`, which the
+section's client guard refuses with the schedule-only message. `saveReady` and
+`requestSchedule` are consumed by the OSS-511 bar at integration; until then the
+section footer shows only the fallback text pointing at the Unsaved changes bar,
+and this slice fails closed. The unsaved draft stays on screen after a refusal.
+Only `SERVER_STATUS_STOPPED` is treated as stopped in the UI, and the backend
 observation remains authoritative.
 
 # Consequences
