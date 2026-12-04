@@ -161,6 +161,16 @@
       "required": true
     },
     {
+      "click": "[data-field][id=\"motd\"] button.source-button",
+      "name": "override the inherited MOTD so the optional field becomes editable",
+      "required": true
+    },
+    {
+      "waitFor": "[data-field][id=\"motd\"] input:enabled",
+      "name": "the MOTD field is enabled after the override",
+      "required": true
+    },
+    {
       "fill": "[data-field][id=\"motd\"] input",
       "value": "Review fixture MOTD",
       "name": "stage a real configuration edit in the seeded server",
