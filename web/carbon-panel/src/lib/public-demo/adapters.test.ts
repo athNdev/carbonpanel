@@ -75,6 +75,12 @@ test('every slice registers its services and methods on the demo runtime', async
 		['carbonpanel.v1.TaskService', 'listTasks'],
 		['carbonpanel.v1.DatapackService', 'searchDatapacks'],
 		['carbonpanel.v1.ModBrowseService', 'searchMods'],
+		['carbonpanel.v1.FileService', 'listFiles'],
+		['carbonpanel.v1.BackupService', 'listBackups'],
+		['carbonpanel.v1.ActivityService', 'listActivityLogs'],
+		['carbonpanel.v1.ModuleService', 'listModules'],
+		['carbonpanel.v1.ModService', 'listMods'],
+		['carbonpanel.v1.OperationService', 'listOperations'],
 		['carbonpanel.v1.WorldService', 'listWorldEntries'],
 		['carbonpanel.v1.WorldViewService', 'listWorldViewTargets'],
 		['carbonpanel.v1.ProxyService', 'getProxyStatus'],
@@ -86,8 +92,13 @@ test('every slice registers its services and methods on the demo runtime', async
 		assert.ok(service.implemented.includes(method), `${typeName}.${method} is registered`);
 	}
 
-	// Unrelated demo calls stay absent rather than becoming generic successes.
-	assert.equal(registered(runtime, 'carbonpanel.v1.FileService'), undefined);
+	// Mutations stay absent rather than becoming generic successes.
+	const fileService = byName.get('carbonpanel.v1.FileService');
+	assert.ok(fileService);
+	assert.deepEqual(fileService.implemented.sort(), ['getFile', 'listFiles']);
+	const modBrowse = byName.get('carbonpanel.v1.ModBrowseService');
+	assert.ok(modBrowse);
+	assert.ok(!modBrowse.implemented.includes('installMods'));
 
 	const server = implementation(runtime, 'carbonpanel.v1.ServerService');
 	const started = (await server.startServer(

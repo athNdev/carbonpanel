@@ -11,6 +11,7 @@ one at https://mozilla.org/MPL/2.0/.
 <script lang="ts">
 	import { Upload, Download, Trash2, FileText, X, Boxes, Search, Check, Ban } from '@lucide/svelte';
 	import { rpcClient, wasRpcErrorToasted } from '$lib/api/rpc-client';
+	import { PANEL_TRANSPORT_KIND } from '$lib/api/panel-transport';
 	import { toast } from 'svelte-sonner';
 	import { ModLoader, type Server } from '$lib/proto/carbonpanel/v1/common_pb';
 	import type { Mod } from '$lib/proto/carbonpanel/v1/mod_pb';
@@ -39,6 +40,9 @@ one at https://mozilla.org/MPL/2.0/.
 
 	let mods = $state<Mod[]>([]);
 	let loading = $state(true);
+	// The demo only implements ListMods (plus the seeded file download). Toggle,
+	// upload, browse-install and delete stay typed Unavailable.
+	const readOnly = (PANEL_TRANSPORT_KIND as string) === 'public-demo';
 	// E1: a failed load must never render as the "No mods installed" success
 	// state; the error carries its own retry affordance.
 	let loadError = $state('');
@@ -354,7 +358,9 @@ one at https://mozilla.org/MPL/2.0/.
 		<CarbonTag type="teal" size="sm">{getModsDirectory()}/</CarbonTag>
 	{/snippet}
 	{#snippet actions()}
-		{#if canHaveMods()}
+		{#if canHaveMods() && readOnly}
+			<CarbonTag type="gray" size="sm">Read-only demo</CarbonTag>
+		{:else if canHaveMods()}
 			<CarbonButton
 				kind="secondary"
 				size="sm"
@@ -587,24 +593,40 @@ one at https://mozilla.org/MPL/2.0/.
 								</div>
 							</td>
 							<td class="mods-status-cell px-3 py-3 align-top">
-								<button
-									type="button"
-									onclick={() => toggleMod(mod)}
-									disabled={busyMods[mod.id] !== undefined}
-									class="flex h-7 cursor-pointer items-center gap-1 rounded-none border px-2 font-mono text-xs transition-colors select-none disabled:cursor-not-allowed disabled:opacity-50 {mod.enabled
-										? 'border-success bg-success/20 text-success-text'
-										: 'border-border bg-background text-muted-foreground'}"
-									title={mod.enabled ? 'Disable' : 'Enable'}
-									aria-label="{mod.enabled ? 'Disable' : 'Enable'} {mod.displayName}"
-								>
-									{#if mod.enabled}
-										<Check class="h-3 w-3" />
-										<span class="text-xs uppercase">Active</span>
-									{:else}
-										<Ban class="h-3 w-3" />
-										<span class="text-xs uppercase">Disabled</span>
-									{/if}
-								</button>
+								{#if readOnly}
+									<span
+										class="flex h-7 items-center gap-1 rounded-none border px-2 font-mono text-xs {mod.enabled
+											? 'border-success bg-success/20 text-success-text'
+											: 'border-border bg-background text-muted-foreground'}"
+									>
+										{#if mod.enabled}
+											<Check class="h-3 w-3" />
+											<span class="text-xs uppercase">Active</span>
+										{:else}
+											<Ban class="h-3 w-3" />
+											<span class="text-xs uppercase">Disabled</span>
+										{/if}
+									</span>
+								{:else}
+									<button
+										type="button"
+										onclick={() => toggleMod(mod)}
+										disabled={busyMods[mod.id] !== undefined}
+										class="flex h-7 cursor-pointer items-center gap-1 rounded-none border px-2 font-mono text-xs transition-colors select-none disabled:cursor-not-allowed disabled:opacity-50 {mod.enabled
+											? 'border-success bg-success/20 text-success-text'
+											: 'border-border bg-background text-muted-foreground'}"
+										title={mod.enabled ? 'Disable' : 'Enable'}
+										aria-label="{mod.enabled ? 'Disable' : 'Enable'} {mod.displayName}"
+									>
+										{#if mod.enabled}
+											<Check class="h-3 w-3" />
+											<span class="text-xs uppercase">Active</span>
+										{:else}
+											<Ban class="h-3 w-3" />
+											<span class="text-xs uppercase">Disabled</span>
+										{/if}
+									</button>
+								{/if}
 							</td>
 							<td
 								class="detail max-w-[180px] truncate px-3 py-3 align-top font-mono text-xs text-muted-foreground"
@@ -651,16 +673,18 @@ one at https://mozilla.org/MPL/2.0/.
 									>
 										<Download class="h-3.5 w-3.5" />
 									</button>
-									<button
-										type="button"
-										onclick={() => deleteMod(mod)}
-										disabled={busyMods[mod.id] !== undefined}
-										class="flex h-8 w-8 cursor-pointer items-center justify-center rounded-none text-destructive-text transition-colors hover:bg-destructive/20 disabled:cursor-not-allowed disabled:opacity-50"
-										title="Delete {mod.displayName}"
-										aria-label="Delete {mod.displayName}"
-									>
-										<Trash2 class="h-3.5 w-3.5" />
-									</button>
+									{#if !readOnly}
+										<button
+											type="button"
+											onclick={() => deleteMod(mod)}
+											disabled={busyMods[mod.id] !== undefined}
+											class="flex h-8 w-8 cursor-pointer items-center justify-center rounded-none text-destructive-text transition-colors hover:bg-destructive/20 disabled:cursor-not-allowed disabled:opacity-50"
+											title="Delete {mod.displayName}"
+											aria-label="Delete {mod.displayName}"
+										>
+											<Trash2 class="h-3.5 w-3.5" />
+										</button>
+									{/if}
 								</div>
 							</td>
 						</tr>

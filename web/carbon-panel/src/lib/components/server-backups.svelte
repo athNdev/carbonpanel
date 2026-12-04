@@ -23,11 +23,16 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		CarbonButton,
 		CarbonConfirm,
 		CarbonErrorState,
-		CarbonSpinner
+		CarbonSpinner,
+		CarbonTag
 	} from '$lib/components/carbon';
+	import { PANEL_TRANSPORT_KIND } from '$lib/api/panel-transport';
 	import ServerTabPanel from '$lib/components/server-ui/ServerTabPanel.svelte';
 
 	let { server, active = false }: { server: Server; active?: boolean } = $props();
+	// The public demo exposes a seeded read-back list only. Create, restore,
+	// delete and lock remain typed Unavailable, so the controls stay hidden.
+	const readOnly = (PANEL_TRANSPORT_KIND as string) === 'public-demo';
 
 	let backups = $state<BackupRecord[]>([]);
 	let loading = $state(false);
@@ -180,14 +185,18 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	description="Scheduled and on-demand archives with restore and sticky locks"
 >
 	{#snippet actions()}
-		<CarbonButton
-			kind="primary"
-			size="sm"
-			onclick={createBackupNow}
-			disabled={acting !== null || loading}
-		>
-			{acting === 'create' ? 'Backing up…' : 'Back up now'}
-		</CarbonButton>
+		{#if readOnly}
+			<CarbonTag type="gray" size="sm">Read-only demo</CarbonTag>
+		{:else}
+			<CarbonButton
+				kind="primary"
+				size="sm"
+				onclick={createBackupNow}
+				disabled={acting !== null || loading}
+			>
+				{acting === 'create' ? 'Backing up…' : 'Back up now'}
+			</CarbonButton>
+		{/if}
 		<CarbonButton kind="secondary" size="sm" onclick={loadBackups} disabled={loading}>
 			{loading ? 'Loading…' : 'Refresh'}
 		</CarbonButton>
@@ -229,30 +238,34 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 							<td class="py-2 pr-4">{formatBytes(backup.sizeBytes)}</td>
 							<td class="py-2 pr-4">{backup.status}</td>
 							<td class="flex flex-wrap gap-2 py-2">
-								<button
-									type="button"
-									class="h-7 rounded-none bg-secondary px-3 text-foreground transition-colors hover:bg-[var(--button-secondary-hover)] disabled:opacity-50"
-									disabled={acting !== null}
-									onclick={() => promptRestore(backup)}
-								>
-									{acting === `restore:${backup.id}` ? '…' : 'Restore'}
-								</button>
-								<button
-									type="button"
-									class="h-7 rounded-none bg-secondary px-3 text-foreground transition-colors hover:bg-[var(--button-secondary-hover)] disabled:opacity-50"
-									disabled={acting !== null}
-									onclick={() => toggleLock(backup.id, !backup.locked)}
-								>
-									{acting === `lock:${backup.id}` ? '…' : backup.locked ? 'Unlock' : 'Lock'}
-								</button>
-								<button
-									type="button"
-									class="h-7 rounded-none bg-secondary px-3 text-foreground transition-colors hover:bg-[var(--button-secondary-hover)] disabled:opacity-50"
-									disabled={acting !== null || backup.locked}
-									onclick={() => promptDelete(backup)}
-								>
-									{acting === `delete:${backup.id}` ? '…' : 'Delete'}
-								</button>
+								{#if readOnly}
+									<span class="text-muted-foreground">Seeded archive</span>
+								{:else}
+									<button
+										type="button"
+										class="h-7 rounded-none bg-secondary px-3 text-foreground transition-colors hover:bg-[var(--button-secondary-hover)] disabled:opacity-50"
+										disabled={acting !== null}
+										onclick={() => promptRestore(backup)}
+									>
+										{acting === `restore:${backup.id}` ? '…' : 'Restore'}
+									</button>
+									<button
+										type="button"
+										class="h-7 rounded-none bg-secondary px-3 text-foreground transition-colors hover:bg-[var(--button-secondary-hover)] disabled:opacity-50"
+										disabled={acting !== null}
+										onclick={() => toggleLock(backup.id, !backup.locked)}
+									>
+										{acting === `lock:${backup.id}` ? '…' : backup.locked ? 'Unlock' : 'Lock'}
+									</button>
+									<button
+										type="button"
+										class="h-7 rounded-none bg-secondary px-3 text-foreground transition-colors hover:bg-[var(--button-secondary-hover)] disabled:opacity-50"
+										disabled={acting !== null || backup.locked}
+										onclick={() => promptDelete(backup)}
+									>
+										{acting === `delete:${backup.id}` ? '…' : 'Delete'}
+									</button>
+								{/if}
 							</td>
 						</tr>
 					{/each}
