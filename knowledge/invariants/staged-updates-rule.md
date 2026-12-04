@@ -55,6 +55,5 @@ module config or container-spec change can join the same batch; its live row sta
 window, which recreates the module container when the spec changed and does not start a
 deep-sleeping server. A legacy cron row stays alone; it refuses shared content, config, or timed windows and other changes until applied or discarded.
 
-The server view reads that open batch through one shared store. A compact Scheduled update card in the top dashboard split names the window and count beside
-resource telemetry, which keeps full width when no batch exists. Its Review schedule dialog adds no values and only removes rows or the whole batch; it also
-edits the window except for legacy cron, waits for a settled read, and restores focus to the Review trigger or, when that trigger is gone or unfocusable, the telemetry heading.
+The server view reads that open batch through one shared store. A compact Scheduled update card at the top of the server view, outside the collapsible runtime grid, names the window and count; it is hidden when no batch exists and leaves no empty placeholder. Resource telemetry keeps its second-row runtime-grid position beside Engine specs. Its Review schedule dialog adds no values and only removes rows or the whole batch; it also
+edits the window except for legacy cron, waits for a settled read, and restores focus to the Review trigger or, when that trigger is gone or unfocusable, the always-visible runtime disclosure trigger.

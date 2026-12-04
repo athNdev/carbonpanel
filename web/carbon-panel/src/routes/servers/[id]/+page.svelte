@@ -110,8 +110,12 @@ one at https://mozilla.org/MPL/2.0/.
 	let actionLoading = $state(false);
 	let archiveExport = $state<{ show: () => void } | null>(null);
 	let serverActionsTrigger = $state<HTMLButtonElement | null>(null);
-	/** Visible fallback when removing the last staged change hides the card. */
-	let telemetryHeading = $state<HTMLElement | null>(null);
+	/**
+	 * Always-visible fallback when removing the last staged change hides the
+	 * card. The runtime disclosure stays on screen even when the metrics grid is
+	 * collapsed, unlike a heading inside that grid.
+	 */
+	let runtimeMetricsTrigger = $state<HTMLButtonElement | null>(null);
 	let scheduledCardVisible = $derived(
 		$scheduledBatch.serverId === serverId &&
 			($scheduledBatch.open || ($scheduledBatch.loaded && !!$scheduledBatch.error))
@@ -639,27 +643,111 @@ one at https://mozilla.org/MPL/2.0/.
 		/>
 
 		<!--
-			The compact scheduled-update card shares the top dashboard row with
-			resource telemetry. With no staged batch the card renders nothing, so
-			telemetry keeps the full row width instead of leaving an empty column.
+			The compact scheduled-update card stays at the top of the server view,
+			outside the collapsible runtime grid. The slot stays mounted so the
+			review dialog survives deleting the last change; with no batch it is
+			hidden and leaves no empty placeholder or gap.
 		-->
+		<div class="w-full max-w-xl" hidden={!scheduledCardVisible} data-testid="scheduled-card-slot">
+			<ScheduledChanges serverId={server.id} restoreFocusFallback={runtimeMetricsTrigger} />
+		</div>
+
+		<div>
+			<button
+				type="button"
+				class="focus-ring inline-flex min-h-8 items-center gap-2 text-sm font-semibold text-foreground hover:text-accent-text"
+				bind:this={runtimeMetricsTrigger}
+				data-testid="runtime-metrics-toggle"
+				aria-expanded={$metricsExpanded}
+				aria-controls="server-runtime-metrics"
+				onclick={() => displayPreferences.setMetricsExpanded(!$metricsExpanded)}
+			>
+				<ChevronDown aria-hidden="true" class={`h-4 w-4 ${$metricsExpanded ? '' : '-rotate-90'}`} />
+				Runtime metrics
+			</button>
+		</div>
 		<div
-			class="grid grid-cols-1 gap-4 {scheduledCardVisible
-				? 'xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]'
-				: ''} [&>*]:min-w-0"
-			data-testid="scheduled-dashboard-split"
+			id="server-runtime-metrics"
+			hidden={!$metricsExpanded}
+			class="motion-stagger grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] [&>*]:min-w-0"
+			data-testid="showcase-runtime-tiles"
 		>
-			<ScheduledChanges serverId={server.id} restoreFocusFallback={telemetryHeading} />
+			{#key server.id}
+				<ServerRuntimeStatus
+					status={server.status}
+					statusReason={server.statusReason}
+					proxied={isProxied}
+				/>
+			{/key}
+
+			<!-- Current world -->
+			<WorldViewWorkspace
+				{serverId}
+				presentation="preview"
+				enabled={$metricsExpanded && requestedMap === null}
+				onexpand={() => openMap()}
+			/>
+
+			<!-- Tile 3: Engine Details -->
+			<div class="flex flex-col justify-between border border-border bg-card p-4 sm:p-5">
+				<div class="flex items-center justify-between">
+					<h2 class="text-sm font-semibold">Engine specs</h2>
+					<Info class="h-4 w-4 text-[var(--chart-4)]" />
+				</div>
+				<dl class="mt-3 divide-y divide-border text-xs">
+					<div class="flex items-center justify-between gap-3 py-2">
+						<dt class="font-mono text-xs text-muted-foreground uppercase">Minecraft</dt>
+						<dd class="text-right font-mono font-medium text-foreground">
+							{server.mcVersion || 'Latest'}
+						</dd>
+					</div>
+					{#if isModpackPlatform(server.modLoader)}
+						<div class="flex items-center justify-between gap-3 py-2">
+							<dt class="font-mono text-xs text-muted-foreground uppercase">Modpack</dt>
+							<dd class="text-right font-mono text-foreground">
+								{enumToString(ModLoader, server.modLoader)}
+							</dd>
+						</div>
+					{/if}
+					<div class="flex items-center justify-between gap-3 py-2">
+						<dt class="font-mono text-xs text-muted-foreground uppercase">Loader</dt>
+						<dd class="flex flex-wrap items-center justify-end gap-1.5 text-right">
+							<CarbonTag type="teal" size="sm"
+								>{enumToString(
+									ModLoader,
+									effectiveLoader(server.modLoader, server.modpackLoader)
+								) || 'vanilla'}</CarbonTag
+							>
+							{#if server.loaderVersion}<span class="font-mono break-all text-foreground"
+									>{server.loaderVersion}</span
+								>{/if}
+						</dd>
+					</div>
+					<div class="flex items-center justify-between gap-3 py-2">
+						<dt class="font-mono text-xs text-muted-foreground uppercase">Java</dt>
+						<dd class="text-right font-mono text-foreground">
+							{#if server.javaVersion}
+								JDK {server.javaVersion}
+							{:else}
+								<span class="text-muted-foreground">—</span>
+							{/if}
+						</dd>
+					</div>
+					<div class="flex items-center justify-between gap-3 py-2">
+						<dt class="font-mono text-xs text-muted-foreground uppercase">Port</dt>
+						<dd class="text-right font-mono text-foreground">{server.port}</dd>
+					</div>
+					<div class="flex items-center justify-between gap-3 py-2">
+						<dt class="font-mono text-xs text-muted-foreground uppercase">Max players</dt>
+						<dd class="text-right font-mono text-foreground">{server.maxPlayers}</dd>
+					</div>
+				</dl>
+			</div>
 
 			<!-- Tile: Resource telemetry -->
 			<div class="flex flex-col justify-between border border-border bg-card p-4 sm:p-5">
 				<div class="flex items-center justify-between gap-3">
-					<h2
-						bind:this={telemetryHeading}
-						tabindex="-1"
-						data-testid="resource-telemetry-heading"
-						class="focus-ring text-sm font-semibold"
-					>
+					<h2 data-testid="resource-telemetry-heading" class="text-sm font-semibold">
 						Resource telemetry
 					</h2>
 					<Cpu class="h-4 w-4 shrink-0 text-destructive-text" />
@@ -735,99 +823,6 @@ one at https://mozilla.org/MPL/2.0/.
 						<dd class="font-medium {joinIsPlayable(server) ? 'text-success-text' : ''}">
 							{joinIsPlayable(server) ? server.playersOnline : 'Unavailable'}
 						</dd>
-					</div>
-				</dl>
-			</div>
-		</div>
-
-		<div>
-			<button
-				type="button"
-				class="focus-ring inline-flex min-h-8 items-center gap-2 text-sm font-semibold text-foreground hover:text-accent-text"
-				aria-expanded={$metricsExpanded}
-				aria-controls="server-runtime-metrics"
-				onclick={() => displayPreferences.setMetricsExpanded(!$metricsExpanded)}
-			>
-				<ChevronDown aria-hidden="true" class={`h-4 w-4 ${$metricsExpanded ? '' : '-rotate-90'}`} />
-				Runtime metrics
-			</button>
-		</div>
-		<div
-			id="server-runtime-metrics"
-			hidden={!$metricsExpanded}
-			class="motion-stagger grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] [&>*]:min-w-0"
-			data-testid="showcase-runtime-tiles"
-		>
-			{#key server.id}
-				<ServerRuntimeStatus
-					status={server.status}
-					statusReason={server.statusReason}
-					proxied={isProxied}
-				/>
-			{/key}
-
-			<!-- Current world -->
-			<WorldViewWorkspace
-				{serverId}
-				presentation="preview"
-				enabled={$metricsExpanded && requestedMap === null}
-				onexpand={() => openMap()}
-			/>
-
-			<!-- Tile 3: Engine Details -->
-			<div
-				class="flex flex-col justify-between border border-border bg-card p-4 sm:col-span-2 sm:p-5"
-			>
-				<div class="flex items-center justify-between">
-					<h2 class="text-sm font-semibold">Engine specs</h2>
-					<Info class="h-4 w-4 text-[var(--chart-4)]" />
-				</div>
-				<dl class="mt-3 divide-y divide-border text-xs">
-					<div class="flex items-center justify-between gap-3 py-2">
-						<dt class="font-mono text-xs text-muted-foreground uppercase">Minecraft</dt>
-						<dd class="text-right font-mono font-medium text-foreground">
-							{server.mcVersion || 'Latest'}
-						</dd>
-					</div>
-					{#if isModpackPlatform(server.modLoader)}
-						<div class="flex items-center justify-between gap-3 py-2">
-							<dt class="font-mono text-xs text-muted-foreground uppercase">Modpack</dt>
-							<dd class="text-right font-mono text-foreground">
-								{enumToString(ModLoader, server.modLoader)}
-							</dd>
-						</div>
-					{/if}
-					<div class="flex items-center justify-between gap-3 py-2">
-						<dt class="font-mono text-xs text-muted-foreground uppercase">Loader</dt>
-						<dd class="flex flex-wrap items-center justify-end gap-1.5 text-right">
-							<CarbonTag type="teal" size="sm"
-								>{enumToString(
-									ModLoader,
-									effectiveLoader(server.modLoader, server.modpackLoader)
-								) || 'vanilla'}</CarbonTag
-							>
-							{#if server.loaderVersion}<span class="font-mono break-all text-foreground"
-									>{server.loaderVersion}</span
-								>{/if}
-						</dd>
-					</div>
-					<div class="flex items-center justify-between gap-3 py-2">
-						<dt class="font-mono text-xs text-muted-foreground uppercase">Java</dt>
-						<dd class="text-right font-mono text-foreground">
-							{#if server.javaVersion}
-								JDK {server.javaVersion}
-							{:else}
-								<span class="text-muted-foreground">—</span>
-							{/if}
-						</dd>
-					</div>
-					<div class="flex items-center justify-between gap-3 py-2">
-						<dt class="font-mono text-xs text-muted-foreground uppercase">Port</dt>
-						<dd class="text-right font-mono text-foreground">{server.port}</dd>
-					</div>
-					<div class="flex items-center justify-between gap-3 py-2">
-						<dt class="font-mono text-xs text-muted-foreground uppercase">Max players</dt>
-						<dd class="text-right font-mono text-foreground">{server.maxPlayers}</dd>
 					</div>
 				</dl>
 			</div>
@@ -1179,8 +1174,12 @@ one at https://mozilla.org/MPL/2.0/.
 {/if}
 
 <style>
-	/* A programmatic focus fallback still needs a visible ring. */
-	:global([data-testid='resource-telemetry-heading']:focus) {
+	/*
+	 * The runtime disclosure is the focus fallback after the card disappears.
+	 * It stays on screen when the metrics grid is collapsed, and a programmatic
+	 * focus still needs a visible ring.
+	 */
+	:global([data-testid='runtime-metrics-toggle']:focus) {
 		outline: 2px solid var(--ring);
 		outline-offset: 2px;
 	}
