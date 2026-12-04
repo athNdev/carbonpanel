@@ -405,7 +405,7 @@ SPDX-License-Identifier: MPL-2.0
 					<CarbonDataTable
 						label="Saved world revisions"
 						title="Saved revisions"
-						description="Saved revisions available for binding. Open a revision for provenance, bindings, and compatibility."
+						description="Immutable revisions available for binding. Open a revision for provenance, bindings, and compatibility."
 						tableClass="table-fixed library-revisions-table"
 					>
 						{#snippet toolbar()}
