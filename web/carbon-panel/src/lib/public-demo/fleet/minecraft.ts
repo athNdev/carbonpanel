@@ -169,7 +169,9 @@ function demoModpack() {
 	return create(IndexedModpackSchema, {
 		id: DEMO_MODPACK_ID,
 		indexerId: 'demo-atlas',
-		indexer: 'modrinth',
+		// The preset is synthetic, not a Modrinth/CurseForge result. Keeping the
+		// provider slot local avoids a false provider badge on `/modpacks`.
+		indexer: 'demo',
 		name: 'Atlas Expedition',
 		slug: 'atlas-expedition',
 		summary: 'A synthetic adventure preset bundled with the public demo.',

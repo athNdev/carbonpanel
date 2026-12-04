@@ -2386,8 +2386,8 @@
       "method": "CancelUpload",
       "proto": "upload.proto",
       "stream": "unary",
-      "status": "unavailable",
-      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (upload sessions are not modeled)"
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/studio/register.ts#cancelUpload"
     },
     {
       "key": "UploadService.GetUploadStatus",
@@ -2395,8 +2395,8 @@
       "method": "GetUploadStatus",
       "proto": "upload.proto",
       "stream": "unary",
-      "status": "unavailable",
-      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (upload sessions are not modeled)"
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/studio/register.ts#getUploadStatus"
     },
     {
       "key": "UploadService.InitUpload",
@@ -2404,8 +2404,8 @@
       "method": "InitUpload",
       "proto": "upload.proto",
       "stream": "unary",
-      "status": "unavailable",
-      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (upload sessions are not modeled)"
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/studio/register.ts#initUpload"
     },
     {
       "key": "UploadService.UploadChunk",
@@ -2413,8 +2413,8 @@
       "method": "UploadChunk",
       "proto": "upload.proto",
       "stream": "unary",
-      "status": "unavailable",
-      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (upload sessions are not modeled)"
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/studio/register.ts#uploadChunk"
     },
     {
       "key": "UserService.BeginOIDCLink",
@@ -3578,20 +3578,20 @@
       "evidence": "web/carbon-panel/src/lib/public-demo/settings/tasks.ts#createDemoTaskHandlers.updateTask"
     },
     "UploadService.CancelUpload": {
-      "status": "unavailable",
-      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (upload sessions are not modeled)"
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/studio/register.ts#cancelUpload"
     },
     "UploadService.GetUploadStatus": {
-      "status": "unavailable",
-      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (upload sessions are not modeled)"
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/studio/register.ts#getUploadStatus"
     },
     "UploadService.InitUpload": {
-      "status": "unavailable",
-      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (upload sessions are not modeled)"
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/studio/register.ts#initUpload"
     },
     "UploadService.UploadChunk": {
-      "status": "unavailable",
-      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (upload sessions are not modeled)"
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/studio/register.ts#uploadChunk"
     },
     "UserService.BeginOIDCLink": {
       "status": "unavailable",

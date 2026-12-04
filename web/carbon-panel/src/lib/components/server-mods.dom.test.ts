@@ -47,29 +47,71 @@ const { create } = await import('@bufbuild/protobuf');
 // silently zero its searches and result rows. The tab mounts the real dialog
 // closed (`browserDialogOpen` starts false) and none of these tests open it.
 
-// Upload batches are driven file by file so a test can let two overlap.
-type UploadOptions = {
-	onProgress?: (progress: unknown) => void;
-	signal?: AbortSignal;
+// Upload batches run through the real chunked-upload helper. Do not mock that
+// module: Bun's `mock.module` registry is process-global across test files, so a
+// stub here would leak into the real chunked-upload and Studio upload tests in
+// the same run. Instead drive the helper's own seams — UploadService.InitUpload
+// and a controllable XMLHttpRequest — so each test can still let two batches
+// overlap.
+type UploadXhr = {
+	status: number;
+	statusText: string;
+	responseText: string;
+	onload: (() => void) | null;
+	onerror: (() => void) | null;
+	onabort: (() => void) | null;
+	complete(): void;
 };
-type UploadResult = { sessionId: string };
-let uploadFileImpl: (file: File, options: UploadOptions) => Promise<UploadResult> = async (
-	file
-) => ({
-	sessionId: `session-${file.name}`
-});
-mock.module('$lib/utils/chunked-upload', () => ({
-	uploadFile: (file: File, options: UploadOptions) => uploadFileImpl(file, options),
-	cancelUpload: async () => {}
-}));
+const pendingUploads = new Map<string, UploadXhr>();
+
+class ControllableXhr implements UploadXhr {
+	upload = { onprogress: null as (() => void) | null };
+	status = 0;
+	statusText = '';
+	responseText = '';
+	onload: (() => void) | null = null;
+	onerror: (() => void) | null = null;
+	onabort: (() => void) | null = null;
+
+	open(): void {}
+	setRequestHeader(): void {}
+	addEventListener(): void {}
+	abort(): void {
+		this.onabort?.();
+	}
+	send(body: unknown): void {
+		const name = body instanceof File ? body.name : '';
+		pendingUploads.set(name, this);
+	}
+	complete(): void {
+		this.status = 200;
+		this.statusText = 'OK';
+		this.responseText = JSON.stringify({ temp_path: '' });
+		this.onload?.();
+	}
+}
 
 const { rpcClient } = await import('$lib/api/rpc-client');
 const originalModClient = rpcClient.mod;
+const originalUploadClient = rpcClient.upload;
+function stubUploadClient(): void {
+	(rpcClient as unknown as { upload: unknown }).upload = {
+		initUpload: async ({ filename }: { filename?: string }) => ({
+			sessionId: `session-${filename ?? 'file'}`
+		}),
+		getUploadStatus: async () => {
+			throw new Error('unexpected status probe');
+		},
+		cancelUpload: async () => {}
+	};
+}
 afterEach(() => {
 	errorToasts.length = 0;
 	successToasts.length = 0;
 	(rpcClient as unknown as { mod: typeof originalModClient }).mod = originalModClient;
-	uploadFileImpl = async (file) => ({ sessionId: `session-${file.name}` });
+	(rpcClient as unknown as { upload: typeof originalUploadClient }).upload = originalUploadClient;
+	pendingUploads.clear();
+	localStorage.removeItem('chunked_upload_sessions');
 });
 const { ModSchema } = await import('$lib/proto/carbonpanel/v1/mod_pb');
 const { ModLoader, ServerSchema, ServerStatus } =
@@ -82,22 +124,6 @@ const flush = async (ms = 80) => {
 
 function taggedError(message: string): Error {
 	return Object.assign(new Error(message), { __rpcToasted: true });
-}
-
-type Deferred<T> = {
-	promise: Promise<T>;
-	resolve: (value: T) => void;
-	reject: (error: unknown) => void;
-};
-
-function deferred<T>(): Deferred<T> {
-	let resolve!: (value: T) => void;
-	let reject!: (error: unknown) => void;
-	const promise = new Promise<T>((yes, no) => {
-		resolve = yes;
-		reject = no;
-	});
-	return { promise, resolve, reject };
 }
 
 /**
@@ -355,12 +381,9 @@ test('an unmarked mod-toggle failure produces exactly one component toast', asyn
 
 test('finishing an older upload batch leaves the newer batch intact (idx 34)', async () => {
 	const imports: string[] = [];
-	const uploads = new Map<string, Deferred<UploadResult>>();
-	uploadFileImpl = (file) => {
-		const pending = deferred<UploadResult>();
-		uploads.set(file.name, pending);
-		return pending.promise;
-	};
+	const originalXhr = globalThis.XMLHttpRequest;
+	(globalThis as { XMLHttpRequest: unknown }).XMLHttpRequest = ControllableXhr;
+	stubUploadClient();
 	stubModClient({
 		importUploadedMod: async (request) => {
 			imports.push(request?.displayName ?? '');
@@ -381,12 +404,12 @@ test('finishing an older upload batch leaves the newer batch intact (idx 34)', a
 
 		// A finishes after B claimed the shared controller: it must stop and
 		// leave B's controller/loop alone.
-		uploads.get('a.jar')?.resolve({ sessionId: 'session-a' });
+		pendingUploads.get('a.jar')?.complete();
 		await flush();
 
-		uploads.get('b1.jar')?.resolve({ sessionId: 'session-b1' });
+		pendingUploads.get('b1.jar')?.complete();
 		await flush();
-		uploads.get('b2.jar')?.resolve({ sessionId: 'session-b2' });
+		pendingUploads.get('b2.jar')?.complete();
 		await flush();
 
 		assert.deepEqual(
@@ -404,6 +427,7 @@ test('finishing an older upload batch leaves the newer batch intact (idx 34)', a
 		);
 	} finally {
 		ui.unmount();
+		(globalThis as { XMLHttpRequest: unknown }).XMLHttpRequest = originalXhr;
 	}
 });
 

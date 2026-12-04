@@ -51,7 +51,7 @@ one at https://mozilla.org/MPL/2.0/.
 	import { SearchModpacksRequestSchema } from '$lib/proto/carbonpanel/v1/modpack_pb';
 	import { NodeStatus } from '$lib/proto/carbonpanel/v1/node_pb';
 	import { rpcClient } from '$lib/api/rpc-client';
-	import { formatRpcError } from '$lib/api/rpc-error';
+	import { formatRpcError, inlineRpcMessage } from '$lib/api/rpc-error';
 	import { debounce } from 'lodash-es';
 	import { uploadFile, cancelUpload, type UploadProgress } from '$lib/utils/chunked-upload';
 	import { formatBytes } from '$lib/utils';
@@ -273,6 +273,7 @@ one at https://mozilla.org/MPL/2.0/.
 
 	function providerName(indexer: string): string {
 		if (indexer === 'manual') return 'Imported';
+		if (indexer === 'demo') return 'Demo library';
 		if (indexer === 'modrinth') return 'Modrinth';
 		if (indexer === 'fuego') return 'CurseForge';
 		return indexer || 'Unknown provider';
@@ -321,6 +322,10 @@ one at https://mozilla.org/MPL/2.0/.
 		} catch (error: unknown) {
 			if (error instanceof Error && error.message === 'Upload cancelled') {
 				toast.info('Import cancelled');
+			} else {
+				// Keep the server/demo sentence instead of silently dropping the
+				// failure (the upload pre-step refuses before any bytes are sent).
+				toast.error(inlineRpcMessage(error, 'Failed to import modpack'));
 			}
 		} finally {
 			uploading = false;

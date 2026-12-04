@@ -7,7 +7,7 @@ Design baseline: `40bc3a0e09675299195bda5a9083c84289c3cfac`
 
 - Routes: 21
 - Services: 28
-- Generated methods: 256 (113 modeled, 143 unavailable, 0 pending)
+- Generated methods: 256 (117 modeled, 139 unavailable, 0 pending)
 
 ## Stages
 
@@ -301,10 +301,10 @@ Design baseline: `40bc3a0e09675299195bda5a9083c84289c3cfac`
 | `TaskService.ToggleTask` | unary | modeled | web/carbon-panel/src/lib/public-demo/settings/tasks.ts#createDemoTaskHandlers.toggleTask |
 | `TaskService.TriggerTask` | unary | modeled | web/carbon-panel/src/lib/public-demo/settings/tasks.ts#createDemoTaskHandlers.triggerTask |
 | `TaskService.UpdateTask` | unary | modeled | web/carbon-panel/src/lib/public-demo/settings/tasks.ts#createDemoTaskHandlers.updateTask |
-| `UploadService.CancelUpload` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (upload sessions are not modeled) |
-| `UploadService.GetUploadStatus` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (upload sessions are not modeled) |
-| `UploadService.InitUpload` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (upload sessions are not modeled) |
-| `UploadService.UploadChunk` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (upload sessions are not modeled) |
+| `UploadService.CancelUpload` | unary | modeled | web/carbon-panel/src/lib/public-demo/studio/register.ts#cancelUpload |
+| `UploadService.GetUploadStatus` | unary | modeled | web/carbon-panel/src/lib/public-demo/studio/register.ts#getUploadStatus |
+| `UploadService.InitUpload` | unary | modeled | web/carbon-panel/src/lib/public-demo/studio/register.ts#initUpload |
+| `UploadService.UploadChunk` | unary | modeled | web/carbon-panel/src/lib/public-demo/studio/register.ts#uploadChunk |
 | `UserService.BeginOIDCLink` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (user administration is not modeled) |
 | `UserService.CreateUser` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (user administration is not modeled) |
 | `UserService.DeleteUser` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (user administration is not modeled) |

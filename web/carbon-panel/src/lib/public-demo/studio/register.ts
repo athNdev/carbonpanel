@@ -15,6 +15,7 @@ import {
 	GetIndexerStatusResponseSchema,
 	ModpackService
 } from '$lib/proto/carbonpanel/v1/modpack_pb';
+import { UploadService } from '$lib/proto/carbonpanel/v1/upload_pb';
 import type { PublicDemoRuntime } from '../runtime';
 import type { DemoStudioPack } from './fixtures';
 import { DemoStudioStore } from './store';
@@ -41,6 +42,15 @@ function json(body: unknown, status = 200): Response {
 
 function demoError(status: number, message: string): Response {
 	return json({ error: { code: 'public_demo_unavailable', message } }, status);
+}
+
+/**
+ * Studio mutations that need a provider, a remote archive or a real Minecraft
+ * server cannot be simulated honestly. They are refused before any model or
+ * provider call so the UI never hears a generic transport 501 or a success.
+ */
+function demoActionRefusal(message: string): Response {
+	return demoError(400, message);
 }
 
 function text(body: string, status = 200): Response {
@@ -230,7 +240,11 @@ export function registerPublicDemoStudio(runtime: PublicDemoRuntime): void {
 			}
 			const path = new URL(request.url).searchParams.get('path')?.trim() ?? '';
 			if (!path) return demoError(400, 'Choose an override file to delete.');
-			store.deleteFile(params.id, path);
+			// Read-back is the success condition: a missing path must not be
+			// acknowledged as a delete that never happened.
+			if (!store.deleteFile(params.id, path)) {
+				return demoError(404, 'That override file is not available in the public demo.');
+			}
 			return json({ success: true });
 		}
 	);
@@ -258,16 +272,29 @@ export function registerPublicDemoStudio(runtime: PublicDemoRuntime): void {
 			const targetMc = stringField(body, 'target_mc') || result.pack.mc_version;
 			const targetLoader = stringField(body, 'target_loader') || result.pack.mod_loader;
 			const apply = body.apply === true;
+			let committed = result.pack;
+			if (apply) {
+				store.update(params.id, {
+					mc_version: targetMc,
+					mod_loader: targetLoader,
+					loader_version: 'latest'
+				});
+				// The applied response must describe what the store now holds, not
+				// the pre-update snapshot it was computed from.
+				const stored = store.get(params.id);
+				if (!stored) return demoError(500, 'The demo could not read back the migrated modpack.');
+				committed = stored;
+			}
 			const report = {
-				pack_id: result.pack.id,
-				current_mc: result.pack.mc_version,
-				current_loader: result.pack.mod_loader,
+				pack_id: committed.id,
+				current_mc: committed.mc_version,
+				current_loader: committed.mod_loader,
 				target_mc: targetMc,
 				target_loader: targetLoader,
-				total_mods: result.pack.mods.length,
-				compatible_count: result.pack.mods.length,
+				total_mods: committed.mods.length,
+				compatible_count: committed.mods.length,
 				incompatible_count: 0,
-				mods: result.pack.mods.map((mod) => ({
+				mods: committed.mods.map((mod) => ({
 					slug: mod.slug,
 					name: mod.name,
 					platform: mod.platform,
@@ -275,13 +302,6 @@ export function registerPublicDemoStudio(runtime: PublicDemoRuntime): void {
 					compatible: true
 				}))
 			};
-			if (apply) {
-				store.update(params.id, {
-					mc_version: targetMc,
-					mod_loader: targetLoader,
-					loader_version: 'latest'
-				});
-			}
 			return json(report);
 		}
 	);
@@ -310,14 +330,81 @@ export function registerPublicDemoStudio(runtime: PublicDemoRuntime): void {
 		);
 	});
 
+	// Interactive Studio mod and datapack mutations need a real provider,
+	// archive host or server. Refuse each UI-called path with one sentence and
+	// leave the stored pack untouched; none of these may report success.
+	const modRefusal = () =>
+		demoActionRefusal('Changing mods in a Studio pack is not available in the public demo.');
+	const addModRefusal = () =>
+		demoActionRefusal('Adding mods to a Studio pack is not available in the public demo.');
+	const contentRefusal = () =>
+		demoActionRefusal(
+			'Adding or changing datapacks, resource packs and shaders is not available in the public demo.'
+		);
+	const updateRefusal = () =>
+		demoActionRefusal('Applying content updates is not available in the public demo.');
+	for (const [method, path] of [
+		['POST', '/api/v1/packwiz/packs/:id/mods'],
+		['POST', '/api/v1/packwiz/packs/:id/mods/url']
+	] as const) {
+		runtime.registerRestHandler(method, path, addModRefusal);
+	}
+	for (const [method, path] of [
+		['POST', '/api/v1/packwiz/packs/:id/mods/batch'],
+		['PATCH', '/api/v1/packwiz/packs/:id/mods/:slug'],
+		['DELETE', '/api/v1/packwiz/packs/:id/mods/:slug']
+	] as const) {
+		runtime.registerRestHandler(method, path, modRefusal);
+	}
+	for (const [method, path] of [
+		['POST', '/api/v1/packwiz/packs/:id/datapacks'],
+		['POST', '/api/v1/packwiz/packs/:id/datapacks/upload'],
+		['POST', '/api/v1/packwiz/packs/:id/content'],
+		['POST', '/api/v1/packwiz/packs/:id/content/url'],
+		['POST', '/api/v1/packwiz/packs/:id/content/upload'],
+		['PATCH', '/api/v1/packwiz/packs/:id/content/:kind/:slug'],
+		['DELETE', '/api/v1/packwiz/packs/:id/content/:kind/:slug'],
+		['PUT', '/api/v1/packwiz/packs/:id/datapack-folder']
+	] as const) {
+		runtime.registerRestHandler(method, path, contentRefusal);
+	}
+	runtime.registerRestHandler('POST', '/api/v1/packwiz/packs/:id/updates', updateRefusal);
+	for (const path of [
+		'/api/v1/packwiz/packs/:id/content/search',
+		'/api/v1/packwiz/packs/:id/content/versions'
+	] as const) {
+		runtime.registerRestHandler('GET', path, () =>
+			demoActionRefusal('Searching external content providers is not available in the public demo.')
+		);
+	}
+
+	// The Studio upload pre-step is a Connect call (`UploadService.InitUpload`)
+	// that runs before any archive bytes are sent. Leaving it unregistered made
+	// Connect answer with a raw `[unimplemented]` sentence. Refuse it here, at
+	// the first call, so the client shows one demo sentence and never starts the
+	// XHR transfer or reaches a provider/import path.
+	const uploadRefusal = () => {
+		throw new ConnectError(
+			'Uploading archives is not available in the public demo.',
+			Code.FailedPrecondition
+		);
+	};
+	runtime.registerService(UploadService, {
+		initUpload: uploadRefusal,
+		getUploadStatus: uploadRefusal,
+		uploadChunk: uploadRefusal,
+		cancelUpload: uploadRefusal
+	});
+
 	runtime.registerService(ModpackService, {
 		getIndexerStatus() {
 			return create(GetIndexerStatusResponseSchema, {
-				// The demo serves its own synthetic library; external indexers stay
-				// visibly unconfigured instead of failing the page load.
+				// The demo serves its own synthetic local library. External indexers
+				// stay visibly unconfigured, so the single pack is deliberately not
+				// attributed to any of them.
 				indexersAvailable: { modrinth: false, fuego: false },
 				totalModpacks: 1,
-				modpacksByIndexer: { modrinth: 1 }
+				modpacksByIndexer: {}
 			});
 		},
 		syncModpacks() {

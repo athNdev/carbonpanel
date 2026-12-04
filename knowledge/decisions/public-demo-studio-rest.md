@@ -24,8 +24,27 @@ instead of rendering an `HTTP <status>` string.
 No provider is contacted. The generated ModpackService reports deterministic
 disabled indexer availability and refuses `SyncModpacks` with a typed
 `FailedPrecondition`, so the page load stays quiet and sync cannot claim a
-provider change. Export and deploy are explicit demo refusals; pack mutations
-never return success without a read-back.
+provider change. Export and deploy are explicit demo refusals, as are the
+interactive mod and datapack actions (add/batch/update/delete, content
+install/edit/remove, datapack upload and folder changes); each returns one
+sentence and touches no model. Pack mutations never return success without a
+read-back: deleting a missing override is a 404, and an applied migration
+reports the stored post-update record.
+
+Studio uploads call `UploadService.InitUpload` before any archive bytes move.
+The demo registers `UploadService` with a `FailedPrecondition` refusal for
+`InitUpload`, status, chunk and cancel, so the pre-step stops with one sentence
+("Uploading archives is not available in the public demo.") and never starts the
+XHR transfer. The shared upload helper strips a transport code prefix from a
+failed init, while the route and content-panel catches keep the module sentence
+through `actionErrorMessage` and use a generic fallback only when a failure has
+no message. The synthetic `/modpacks` preset is labelled `demo`/`Demo library`
+rather than being attributed to Modrinth or CurseForge.
+
+Local no-ops remain deliberate: `GET /updates` returns an empty list, so Check
+Updates reports zero newer versions, and `POST /refresh` reads the unchanged
+stored pack back, so Refresh reports a local re-index that changed nothing.
+Neither contacts a provider or claims a remote catalog change.
 
 # Alternatives
 
