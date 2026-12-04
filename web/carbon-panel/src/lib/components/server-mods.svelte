@@ -513,14 +513,14 @@ one at https://mozilla.org/MPL/2.0/.
 			<div class="p-6">
 				<CarbonEmptyState
 					title="No mods installed"
-					description="Browse the repository or upload .jar files directly to get started."
+					description="Browse the repository or upload .jar files directly."
 					actionLabel="Browse & install"
 					onaction={() => (browserDialogOpen = true)}
 				/>
 			</div>
 		{:else if filteredMods.length === 0}
 			<div class="p-8 text-center text-xs text-muted-foreground">
-				No mods match your search query or filter.
+				No mods match the search query or filter.
 			</div>
 		{:else}
 			<div class="installed-mods-table">
@@ -594,7 +594,7 @@ one at https://mozilla.org/MPL/2.0/.
 									class="flex h-7 cursor-pointer items-center gap-1 rounded-none border px-2 font-mono text-xs transition-colors select-none disabled:cursor-not-allowed disabled:opacity-50 {mod.enabled
 										? 'border-success bg-success/20 text-success-text'
 										: 'border-border bg-background text-muted-foreground'}"
-									title={mod.enabled ? 'Click to disable' : 'Click to enable'}
+									title={mod.enabled ? 'Disable' : 'Enable'}
 									aria-label="{mod.enabled ? 'Disable' : 'Enable'} {mod.displayName}"
 								>
 									{#if mod.enabled}

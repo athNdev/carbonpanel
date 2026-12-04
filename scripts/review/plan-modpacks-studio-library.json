@@ -28,7 +28,7 @@
       "name": "navigate to modpacks studio"
     },
     {
-      "waitFor": "text=Visual workspace for custom modpacks: create, import (.mrpack, CurseForge, Packwiz), edit overrides, and deploy.",
+      "waitFor": "text=Workspace for custom modpacks: create, import (.mrpack, CurseForge, Packwiz), edit overrides, and deploy.",
       "name": "modpacks studio library loads"
     },
     {

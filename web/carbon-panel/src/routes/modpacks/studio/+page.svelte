@@ -176,7 +176,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 	async function handleCreatePack() {
 		if (!newName.trim()) {
-			toast.error('Please enter a pack name');
+			toast.error('Enter a pack name');
 			return;
 		}
 
@@ -210,7 +210,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 	async function handleImportPack() {
 		if (!importFile) {
-			toast.error('Please choose a file to import');
+			toast.error('Choose a file to import');
 			return;
 		}
 
@@ -236,7 +236,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			}
 
 			const imported = await res.json();
-			toast.success(`Successfully imported "${imported.name}"!`);
+			toast.success(`Imported "${imported.name}"`);
 			importDialogOpen = false;
 			importFile = null;
 			importName = '';
@@ -316,7 +316,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	<!-- Top Bar -->
 	<CarbonPageHeader
 		title="Modpack Studio"
-		description="Visual workspace for custom modpacks: create, import (.mrpack, CurseForge, Packwiz), edit overrides, and deploy."
+		description="Workspace for custom modpacks: create, import (.mrpack, CurseForge, Packwiz), edit overrides, and deploy."
 	>
 		{#snippet tag()}
 			<CarbonTag type="cyan" size="sm">PACKWIZ ENGINE</CarbonTag>
@@ -385,8 +385,8 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			<div class="space-y-1">
 				<h3 class="text-base font-semibold text-foreground">No Modpack Projects Found</h3>
 				<p class="mx-auto max-w-sm text-xs text-muted-foreground">
-					Initialize a new custom modpack or import an existing Modrinth (.mrpack), CurseForge
-					(.zip), or Packwiz archive.
+					Create a custom modpack or import a Modrinth (.mrpack), CurseForge (.zip), or Packwiz
+					archive.
 				</p>
 			</div>
 			<div class="flex flex-wrap items-center justify-center gap-3 pt-2">
@@ -544,7 +544,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 <CarbonModal
 	bind:open={createDialogOpen}
 	title="Create Modpack"
-	description="Initialize a new visual Packwiz workspace"
+	description="Create a Packwiz workspace."
 	hasFooter={false}
 	size="lg"
 >

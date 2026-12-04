@@ -298,7 +298,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		{#if filtered.length === 0}
 			<CarbonEmptyState
 				title="No matching worlds"
-				description="Try a different search or clear the filters."
+				description="Adjust the search or filters."
 				actionLabel="Clear filters"
 				onaction={clearFilters}
 			/>

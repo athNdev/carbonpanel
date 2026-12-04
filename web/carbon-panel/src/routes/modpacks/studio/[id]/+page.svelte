@@ -319,7 +319,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		try {
 			await patchMod(packId!, mod.slug, newSide, mod.pinned ?? false, apiFetch);
 			mod.side = newSide;
-			toast.success(`Updated ${mod.name} side to ${newSide.toUpperCase()}`);
+			toast.success(`Set ${mod.name} side to ${newSide}`);
 		} catch (err) {
 			console.error('Failed to update mod side:', err);
 			toast.error('Failed to update mod side');
@@ -394,7 +394,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 	async function handleSaveFile() {
 		if (!uploadFilePath.trim()) {
-			toast.error('Please specify a valid file path');
+			toast.error('Specify a valid file path');
 			return;
 		}
 		savingFile = true;
@@ -463,7 +463,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		refreshing = true;
 		try {
 			await refreshPack(packId!, apiFetch);
-			toast.success('Packwiz re-indexed & refreshed successfully');
+			toast.success('Packwiz index refreshed');
 			await loadPack();
 			await loadRawTomls();
 		} catch (err) {
@@ -531,7 +531,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			const newMod = modFromSearch(item, selectedVer, side);
 			await postMod(packId!, newMod, apiFetch);
 
-			toast.success(`Added ${item.title} (${side.toUpperCase()}) to pack!`);
+			toast.success(`Added ${item.title} (${side}) to the pack`);
 
 			// Resolve transitive required dependencies (best-effort, depth-bounded).
 			try {
@@ -1009,7 +1009,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 								<div class="p-4">
 									<CarbonEmptyState
 										title="No mods match current filter"
-										description="Adjust the side filter or search, or browse the catalog to add mods."
+										description="Adjust the side filter or search the catalog."
 										actionLabel="Browse & Add Mods"
 										onaction={() => (searchDrawerOpen = true)}
 									/>
@@ -1418,7 +1418,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 										onclick={() => {
 											const u = `${typeof window !== 'undefined' ? window.location.origin : ''}/api/v1/packwiz/${pack?.id}/pack.toml`;
 											navigator.clipboard.writeText(u);
-											toast.success('Copied PACKWIZ_URL to clipboard!');
+											toast.success('Copied PACKWIZ_URL');
 										}}
 									>
 										<Copy class="h-3.5 w-3.5" />
@@ -1676,7 +1676,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 <CarbonModal
 	bind:open={uploadFileDialogOpen}
 	title="Add Override File"
-	description="Bundle a custom configuration or options file into your Packwiz modpack"
+	description="Bundle a custom configuration or options file into the Packwiz modpack"
 	hasFooter={false}
 	size="lg"
 >

@@ -405,7 +405,7 @@ SPDX-License-Identifier: MPL-2.0
 					<CarbonDataTable
 						label="Saved world revisions"
 						title="Saved revisions"
-						description="Immutable copies you can bind to a server. Open a revision for provenance, bindings and compatibility."
+						description="Saved revisions available for binding. Open a revision for provenance, bindings, and compatibility."
 						tableClass="table-fixed library-revisions-table"
 					>
 						{#snippet toolbar()}
@@ -538,7 +538,7 @@ SPDX-License-Identifier: MPL-2.0
 										<div class="space-y-1">
 											<h3 class="text-sm font-semibold text-foreground">No matching revisions</h3>
 											<p class="text-xs text-muted-foreground">
-												Try a different search term or clear the edition filter.
+												Adjust the search or edition filter.
 											</p>
 										</div>
 										<CarbonButton
