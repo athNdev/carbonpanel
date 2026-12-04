@@ -79,7 +79,10 @@ test('transitional states keep the conveyor and show an active carton', () => {
 	teardown();
 
 	const restarting = render(ServerStatus.RESTARTING);
-	assert.equal(restarting.querySelector('.runtime-sigil')?.getAttribute('data-state'), 'restarting');
+	assert.equal(
+		restarting.querySelector('.runtime-sigil')?.getAttribute('data-state'),
+		'restarting'
+	);
 	assert.ok(restarting.querySelector('.carton--loading'), 'restarting shows an active carton');
 	assert.match(restarting.textContent ?? '', /Restarting/i);
 

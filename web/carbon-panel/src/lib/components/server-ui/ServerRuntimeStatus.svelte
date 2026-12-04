@@ -1,4 +1,4 @@
-﻿<!-- SPDX-License-Identifier: MPL-2.0 -->
+<!-- SPDX-License-Identifier: MPL-2.0 -->
 <script lang="ts">
 	import {
 		serverStatusLabel as getStatusDisplayName,
@@ -113,8 +113,11 @@
 			{/if}
 		{/key}
 		<div class="runtime-sigil" data-state={sigilState}>
-			<svg viewBox="0 0 96 96" aria-hidden="true">
-				<g class="conveyor" class:conveyor--dim={sigilState === 'deep-sleep' || sigilState === 'stopped'}>
+			<svg viewBox="0 15 96 66" aria-hidden="true">
+				<g
+					class="conveyor"
+					class:conveyor--dim={sigilState === 'deep-sleep' || sigilState === 'stopped'}
+				>
 					<line class="belt" x1="18" y1="58" x2="78" y2="58" />
 					<line class="belt" x1="18" y1="68" x2="78" y2="68" />
 					<circle class="roller" cx="20" cy="63" r="5.5" />
@@ -126,7 +129,10 @@
 							<line class="roller-spoke" x1="20" y1="58.5" x2="20" y2="67.5" />
 							<line class="roller-spoke" x1="15.5" y1="63" x2="24.5" y2="63" />
 						</g>
-						<g class="roller-spoke-group roller-spoke-group--right" style="transform-origin: 76px 63px">
+						<g
+							class="roller-spoke-group roller-spoke-group--right"
+							style="transform-origin: 76px 63px"
+						>
 							<line class="roller-spoke" x1="76" y1="58.5" x2="76" y2="67.5" />
 							<line class="roller-spoke" x1="71.5" y1="63" x2="80.5" y2="63" />
 						</g>
@@ -264,8 +270,8 @@
 		position: relative;
 		z-index: 1;
 		display: grid;
-		width: min(7rem, 50%);
-		aspect-ratio: 1;
+		width: min(9rem, 60%);
+		aspect-ratio: 96 / 66;
 		place-items: center;
 	}
 	.runtime-sigil svg {
@@ -454,7 +460,7 @@
 	.contour {
 		position: absolute;
 		width: 5.25rem;
-		aspect-ratio: 1;
+		aspect-ratio: 96 / 66;
 		border: 1.5px solid currentColor;
 		opacity: 0;
 	}
