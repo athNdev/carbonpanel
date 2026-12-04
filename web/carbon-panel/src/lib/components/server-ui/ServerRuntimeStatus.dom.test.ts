@@ -125,3 +125,7 @@ test('the graphic uses Carbon ink for every state instead of a literal colour', 
 	assert.equal(tile.querySelectorAll('.drive-wheel, .runtime-shift').length, 0);
 	assert.equal(tile.querySelectorAll('.sigil-orbit').length, 0, 'the orbit glyph is replaced');
 });
+
+test.after(() => {
+	globalThis.matchMedia = previousMatchMedia;
+});
