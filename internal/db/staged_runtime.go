@@ -204,6 +204,9 @@ func (s *Store) StageServerRuntimeUpdateExpectingRevision(ctx context.Context, s
 		if err := validateRuntimePatchFields(current, patch); err != nil {
 			return err
 		}
+		if err := runtimePatchConfigConflict(tx, batch.ID, patch); err != nil {
+			return err
+		}
 
 		rows, err := batchRuntimeRows(tx, batch.ID)
 		if err != nil {
@@ -347,6 +350,86 @@ func validateRuntimePatchFields(current, patch map[string]any) error {
 		}
 	}
 	return ValidateRuntimePatch(patch)
+}
+
+// runtimeConfigMirrorKey maps a runtime field onto the ServerConfig key that
+// mirrors it. A batch must not stage both descriptions of the same value: the
+// typed runtime item and a config payload would otherwise have an undeclared
+// precedence at publication.
+func runtimeConfigMirrorKey(runtimeKey string) (string, bool) {
+	switch runtimeKey {
+	case RuntimeFieldMCVersion:
+		return "version", true
+	case RuntimeFieldModLoader:
+		return "type", true
+	default:
+		return "", false
+	}
+}
+
+func batchConfigPayloadKeys(tx *gorm.DB, batchID string) (map[string]bool, error) {
+	rows, err := batchConfigRows(tx, batchID)
+	if err != nil {
+		return nil, err
+	}
+	keys := map[string]bool{}
+	for i := range rows {
+		if strings.TrimSpace(rows[i].Payload) == "" {
+			continue
+		}
+		var payload map[string]any
+		if err := json.Unmarshal([]byte(rows[i].Payload), &payload); err != nil {
+			return nil, fmt.Errorf("staged payload is corrupt: %w", err)
+		}
+		for key := range payload {
+			keys[key] = true
+		}
+	}
+	return keys, nil
+}
+
+func runtimePatchConfigConflict(tx *gorm.DB, batchID string, patch map[string]any) error {
+	configKeys, err := batchConfigPayloadKeys(tx, batchID)
+	if err != nil {
+		return err
+	}
+	for runtimeKey := range patch {
+		if configKey, ok := runtimeConfigMirrorKey(runtimeKey); ok && configKeys[configKey] {
+			return fmt.Errorf("%w: batch %s already carries config field %q; apply or discard it before staging runtime field %q", ErrUpdateBatchConflict, batchID, configKey, runtimeKey)
+		}
+	}
+	return nil
+}
+
+func configPatchRuntimeConflict(tx *gorm.DB, batchID string, configKeys []string) error {
+	if len(configKeys) == 0 {
+		return nil
+	}
+	rows, err := batchRuntimeRows(tx, batchID)
+	if err != nil {
+		return err
+	}
+	staged := map[string]bool{}
+	for i := range rows {
+		if strings.TrimSpace(rows[i].Payload) == "" {
+			continue
+		}
+		var payload map[string]any
+		if err := json.Unmarshal([]byte(rows[i].Payload), &payload); err != nil {
+			return fmt.Errorf("staged runtime payload is corrupt: %w", err)
+		}
+		for runtimeKey := range payload {
+			staged[runtimeKey] = true
+		}
+	}
+	for _, configKey := range configKeys {
+		for runtimeKey := range staged {
+			if mirror, ok := runtimeConfigMirrorKey(runtimeKey); ok && mirror == configKey {
+				return fmt.Errorf("%w: batch %s already carries runtime field %q; apply or discard it before staging config field %q", ErrUpdateBatchConflict, batchID, runtimeKey, configKey)
+			}
+		}
+	}
+	return nil
 }
 
 func batchRuntimeRows(tx *gorm.DB, batchID string) ([]StagedRuntimeChange, error) {

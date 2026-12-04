@@ -361,6 +361,20 @@ func (s *Store) stageConfigChange(ctx context.Context, serverID string, changes 
 			}
 			newDiff[key] = value
 		}
+		changedKeys := make([]string, 0, len(newDiff))
+		for key := range newDiff {
+			changedKeys = append(changedKeys, key)
+		}
+		for _, update := range rowUpdates {
+			for key := range update {
+				changedKeys = append(changedKeys, key)
+			}
+		}
+		if len(changedKeys) > 0 {
+			if err := configPatchRuntimeConflict(tx, batch.ID, changedKeys); err != nil {
+				return err
+			}
+		}
 		if len(rowUpdates) == 0 && len(newDiff) == 0 {
 			if len(rows) == 0 {
 				return fmt.Errorf("no differences vs current config")

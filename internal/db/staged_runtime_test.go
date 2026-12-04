@@ -167,6 +167,44 @@ func TestStageServerRuntimeUpdateRefusesIncompatibleBatchAndStaleFence(t *testin
 	require.Empty(t, rows)
 }
 
+func TestRuntimeAndConfigMirrorFieldsCannotMixInOneBatch(t *testing.T) {
+	ctx := context.Background()
+	store, server := newRuntimeTestStore(t, "runtime-config-conflict")
+
+	_, err := store.StageServerConfigUpdate(ctx, server.ID, map[string]any{"version": "1.20.6"}, UpdateWindowNextRestart, nil, 0)
+	require.NoError(t, err)
+	batch, err := store.OpenUpdateBatch(ctx, server.ID)
+	require.NoError(t, err)
+	_, err = store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, map[string]any{
+		RuntimeFieldMCVersion: "1.21.4",
+	}, UpdateWindowNextRestart, nil, 0, batch.ID, batch.Revision)
+	require.ErrorIs(t, err, ErrUpdateBatchConflict)
+	require.Contains(t, err.Error(), `config field "version"`)
+
+	// And the other direction: a runtime engine field already staged refuses a
+	// later config mirror write.
+	require.NoError(t, store.DiscardOpenUpdateBatchExpecting(ctx, server.ID, batch.ID, batch.Revision))
+	_, err = store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, map[string]any{
+		RuntimeFieldMCVersion: "1.21.4",
+	}, UpdateWindowNextRestart, nil, 0, "", 0)
+	require.NoError(t, err)
+	batch, err = store.OpenUpdateBatch(ctx, server.ID)
+	require.NoError(t, err)
+	_, err = store.StageServerConfigUpdate(ctx, server.ID, map[string]any{"version": "1.20.6"}, UpdateWindowNextRestart, nil, 0)
+	require.ErrorIs(t, err, ErrUpdateBatchConflict)
+	require.Contains(t, err.Error(), `runtime field "mc_version"`)
+
+	// Name-only runtime metadata is not the ServerConfig serverName field.
+	require.NoError(t, store.DiscardOpenUpdateBatchExpecting(ctx, server.ID, batch.ID, batch.Revision))
+	if _, err := store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, map[string]any{
+		RuntimeFieldName: "Named",
+	}, UpdateWindowNextRestart, nil, 0, "", 0); err != nil {
+		t.Fatal(err)
+	}
+	_, err = store.StageServerConfigUpdate(ctx, server.ID, map[string]any{"serverName": "Config Name"}, UpdateWindowNextRestart, nil, 0)
+	require.NoError(t, err)
+}
+
 func TestApplyStagedRuntimeChangeRefusesMovedField(t *testing.T) {
 	ctx := context.Background()
 	store, server := newRuntimeTestStore(t, "runtime-moved")
