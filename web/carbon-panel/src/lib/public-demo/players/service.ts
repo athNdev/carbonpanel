@@ -258,7 +258,7 @@ export function createDemoPlayerService(
 
 			const sortBy = request.sortBy.trim();
 			rows.sort((left, right) => {
-				let primary = 0;
+				let primary: number;
 				switch (sortBy) {
 					case 'server':
 						primary = (left.record.serverName || left.record.serverId)
