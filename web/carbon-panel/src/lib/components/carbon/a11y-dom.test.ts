@@ -143,9 +143,16 @@ test('CarbonTabs implements the APG keyboard model with roving tabindex', async 
 	});
 	try {
 		await flush(0);
-		const tablist = document.querySelector('[role="tablist"]');
+		const tablist = document.querySelector<HTMLElement>('[role="tablist"]');
 		assert.ok(tablist);
 		assert.equal(tablist?.getAttribute('aria-label'), 'Sections');
+		assert.equal(tablist?.getAttribute('aria-orientation'), 'horizontal');
+		assert.equal(
+			tablist?.hasAttribute('tabindex'),
+			false,
+			'the tablist must not add a second focus stop before the selected tab'
+		);
+		assert.equal(tablist.tabIndex, -1, 'the tablist is not reachable with Tab');
 		const tabs = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
 		assert.deepEqual(
 			tabs.map((tab) => tab.textContent?.trim()),
@@ -177,6 +184,50 @@ test('CarbonTabs implements the APG keyboard model with roving tabindex', async 
 		tabs[2].dispatchEvent(key('Home'));
 		await flush(0);
 		assert.equal(document.activeElement, tabs[0], 'Home selects the first tab');
+	} finally {
+		ui.unmount();
+	}
+});
+
+test('CarbonTabs moves from the focused tab and keeps one tab stop', async () => {
+	const selected: string[] = [];
+	const ui = mountUi(CarbonTabs, {
+		tabs: [
+			{ id: 'overview', label: 'Overview' },
+			{ id: 'files', label: 'Files' },
+			{ id: 'logs', label: 'Logs' }
+		],
+		selectedTab: 'overview',
+		onselect: (id: string) => selected.push(id)
+	});
+	try {
+		await flush(0);
+		const tablist = document.querySelector<HTMLElement>('[role="tablist"]');
+		const tabs = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+		assert.ok(tablist);
+		assert.equal(tablist.hasAttribute('tabindex'), false);
+		assert.deepEqual(
+			tabs.map((tab) => tab.getAttribute('tabindex')),
+			['0', '-1', '-1'],
+			'only the selected tab is in the page tab order'
+		);
+
+		// Even if focus is placed on an inactive tab, arrow keys must move from
+		// that tab rather than from the selection left behind.
+		tabs[1].focus();
+		tabs[1].dispatchEvent(key('ArrowRight'));
+		await flush(0);
+		assert.equal(selected.at(-1), 'logs');
+		assert.equal(document.activeElement, tabs[2]);
+		assert.deepEqual(
+			tabs.map((tab) => tab.getAttribute('tabindex')),
+			['-1', '-1', '0']
+		);
+
+		tabs[2].dispatchEvent(key('ArrowLeft'));
+		await flush(0);
+		assert.equal(selected.at(-1), 'files');
+		assert.equal(document.activeElement, tabs[1]);
 	} finally {
 		ui.unmount();
 	}
