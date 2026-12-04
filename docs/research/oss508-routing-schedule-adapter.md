@@ -9,8 +9,11 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 **Status:** inspected and partially implemented; shared-batch integration is
 blocked on the OSS-510/OSS-512 surfaces. **Reviewed base:**
-`3a0cedddd903b1a41059653df5fa28fc880bba76` (the schedule-integration merge).
-**Working checkout:** `D:/carbonpanel-resume-1126/worktrees/oss508-routing-schedule-adapter`.
+`3a0cedddd903b1a41059653df5fa28fc880bba76` (the schedule-integration merge),
+restacked without code conflicts onto
+`d33cd2e5e9afc61b1b5119e954419bc963feedf2` (the typed runtime/scheduling
+contract merge). **Working checkout:**
+`D:/carbonpanel-resume-1126/worktrees/oss508-routing-claim-fix`.
 No GitHub, Jira, deployment, secret or live-service action was taken. The 8107
 review instance was not touched.
 
@@ -100,6 +103,14 @@ exist) keeps the claimed routing for authoritative reconciliation. This is
 still the direct path only: no staged routing item, batch publisher or
 apply/rollback journal is added here, so R-4/R-5 remain explicit blockers and
 the shared-publisher rules below are still unimplemented.
+
+**Staging independence.** The live direct-path claim and its bounded restore are
+complete on their own and do not depend on the staged batch. They load the
+reviewed values, claim them in one conditional write, and compensate a definite
+failure without a staged item, publisher or journal. The batch staging adapter
+described below remains deferred, so landing or reverting the direct-path fix
+does not require the shared batch surfaces. A future publisher must still reuse
+`ClaimServerRouting` rather than introduce a second hostname-ownership rule.
 
 ## Shared staged batch contract
 
