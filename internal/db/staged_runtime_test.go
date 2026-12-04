@@ -259,6 +259,191 @@ func TestDiscardRuntimeBatchItemAndWholeBatch(t *testing.T) {
 	require.Nil(t, open)
 }
 
+func TestApplyStagedRuntimeChangeNameOnlyPreservesCustomTPSAndLegacyEmpties(t *testing.T) {
+	ctx := context.Background()
+	store, server := newRuntimeTestStore(t, "runtime-name-only-apply")
+	require.NoError(t, store.UpdateServerFields(ctx, server.ID, map[string]any{
+		"tps_command":  "custom tps",
+		"docker_image": "",
+		"mc_version":   "",
+		"mod_loader":   "",
+	}))
+	row, err := store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, map[string]any{
+		RuntimeFieldName: "Renamed",
+	}, UpdateWindowNextRestart, nil, 0, "", 0)
+	require.NoError(t, err)
+
+	_, updated, err := store.ApplyStagedRuntimeChange(ctx, row.ID)
+	require.NoError(t, err, "a name-only apply must not validate unrelated empty legacy fields")
+	require.Equal(t, "Renamed", updated.Name)
+	require.Equal(t, "custom tps", updated.TPSCommand, "name-only apply must not recompute TPSCommand")
+	require.Empty(t, updated.DockerImage)
+	require.Empty(t, updated.MCVersion)
+	require.Empty(t, updated.ModLoader)
+}
+
+func TestApplyStagedRuntimeChangeVersionOnlyPreservesCustomTPS(t *testing.T) {
+	ctx := context.Background()
+	store, server := newRuntimeTestStore(t, "runtime-version-only-apply")
+	require.NoError(t, store.UpdateServerFields(ctx, server.ID, map[string]any{"tps_command": "custom tps"}))
+	row, err := store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, map[string]any{
+		RuntimeFieldMCVersion: "1.20.6",
+	}, UpdateWindowNextRestart, nil, 0, "", 0)
+	require.NoError(t, err)
+
+	_, updated, err := store.ApplyStagedRuntimeChange(ctx, row.ID)
+	require.NoError(t, err)
+	require.Equal(t, "1.20.6", updated.MCVersion)
+	require.Equal(t, "custom tps", updated.TPSCommand, "version-only apply must not recompute TPSCommand")
+	require.Equal(t, ModLoaderFabric, updated.ModLoader)
+}
+
+func TestApplyStagedRuntimeChangeLoaderChangeRecomputesTPS(t *testing.T) {
+	ctx := context.Background()
+	store, server := newRuntimeTestStore(t, "runtime-loader-apply")
+	require.NoError(t, store.UpdateServerFields(ctx, server.ID, map[string]any{"tps_command": "custom tps"}))
+	row, err := store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, map[string]any{
+		RuntimeFieldModLoader: string(ModLoaderPaper),
+	}, UpdateWindowNextRestart, nil, 0, "", 0)
+	require.NoError(t, err)
+
+	_, updated, err := store.ApplyStagedRuntimeChange(ctx, row.ID)
+	require.NoError(t, err)
+	require.Equal(t, ModLoaderPaper, updated.ModLoader)
+	require.Equal(t, runtimeTPSCommand(ModLoaderPaper), updated.TPSCommand,
+		"a staged loader change is the only apply that recomputes TPSCommand")
+}
+
+func TestStageRuntimeEngineRevertDropsFieldAndItem(t *testing.T) {
+	ctx := context.Background()
+	store, server := newRuntimeTestStore(t, "runtime-engine-revert")
+	row, err := store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, map[string]any{
+		RuntimeFieldMCVersion: "1.20.6",
+	}, UpdateWindowNextRestart, nil, 0, "", 0)
+	require.NoError(t, err)
+	batch, err := store.OpenUpdateBatch(ctx, server.ID)
+	require.NoError(t, err)
+	require.NotNil(t, batch)
+
+	_, err = store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, map[string]any{
+		RuntimeFieldMCVersion: "1.21.1",
+	}, UpdateWindowNextRestart, nil, 0, batch.ID, batch.Revision)
+	require.NoError(t, err, "reverting an engine field to its live value is a no-op, not an error")
+
+	rows, err := store.ListBatchRuntime(ctx, batch.ID)
+	require.NoError(t, err)
+	require.Empty(t, rows, "the item is dropped when nothing remains")
+	_, err = store.GetStagedRuntimeChange(ctx, row.ID)
+	require.Error(t, err, "the empty item is removed rather than left unpublishable")
+}
+
+func TestStageRuntimeEngineRevertKeepsOtherStagedFields(t *testing.T) {
+	ctx := context.Background()
+	store, server := newRuntimeTestStore(t, "runtime-engine-revert-keeps")
+	row, err := store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, map[string]any{
+		RuntimeFieldName:      "Renamed",
+		RuntimeFieldMCVersion: "1.20.6",
+	}, UpdateWindowNextRestart, nil, 0, "", 0)
+	require.NoError(t, err)
+	batch, err := store.OpenUpdateBatch(ctx, server.ID)
+	require.NoError(t, err)
+
+	_, err = store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, map[string]any{
+		RuntimeFieldMCVersion: "1.21.1",
+	}, UpdateWindowNextRestart, nil, 0, batch.ID, batch.Revision)
+	require.NoError(t, err)
+
+	rows, err := store.ListBatchRuntime(ctx, batch.ID)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.Equal(t, row.ID, rows[0].ID)
+	assert.JSONEq(t, `{"name":"Renamed"}`, rows[0].Payload)
+	assert.JSONEq(t, `{"name":"Runtime Test"}`, rows[0].BasePayload)
+	require.False(t, RuntimePatchEngineChanged(map[string]any{RuntimeFieldName: "Renamed"}))
+}
+
+func TestHasAppliedRuntimeEngineChangeTracksOpenBatch(t *testing.T) {
+	ctx := context.Background()
+	store, server := newRuntimeTestStore(t, "runtime-applied-marker")
+
+	nameRow, err := store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, map[string]any{
+		RuntimeFieldName: "Applied Name",
+	}, UpdateWindowNextRestart, nil, 0, "", 0)
+	require.NoError(t, err)
+	_, _, err = store.ApplyStagedRuntimeChange(ctx, nameRow.ID)
+	require.NoError(t, err)
+	pending, err := store.HasAppliedRuntimeEngineChange(ctx, server.ID)
+	require.NoError(t, err)
+	require.False(t, pending, "a name-only applied row must not request a recreate")
+
+	batch, err := store.OpenUpdateBatch(ctx, server.ID)
+	require.NoError(t, err)
+	require.NotNil(t, batch)
+	engineRow, err := store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, map[string]any{
+		RuntimeFieldMCVersion: "1.20.6",
+	}, UpdateWindowNextRestart, nil, 0, batch.ID, batch.Revision)
+	require.NoError(t, err)
+	_, _, err = store.ApplyStagedRuntimeChange(ctx, engineRow.ID)
+	require.NoError(t, err)
+	pending, err = store.HasAppliedRuntimeEngineChange(ctx, server.ID)
+	require.NoError(t, err)
+	require.True(t, pending, "an applied engine row in the open batch is the crash-window marker")
+
+	batch, err = store.OpenUpdateBatch(ctx, server.ID)
+	require.NoError(t, err)
+	require.NotNil(t, batch)
+	require.NoError(t, store.CloseUpdateBatch(ctx, batch.ID, UpdateBatchApplied))
+	pending, err = store.HasAppliedRuntimeEngineChange(ctx, server.ID)
+	require.NoError(t, err)
+	require.False(t, pending, "a closed batch no longer owes a recreate")
+}
+
+func TestRuntimeBatchCannotRetargetToTimedOrIdleWindow(t *testing.T) {
+	ctx := context.Background()
+	store, server := newRuntimeTestStore(t, "runtime-retarget-window")
+	_, err := store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, map[string]any{
+		RuntimeFieldName: "Scheduled",
+	}, UpdateWindowNextRestart, nil, 0, "", 0)
+	require.NoError(t, err)
+	batch, err := store.OpenUpdateBatch(ctx, server.ID)
+	require.NoError(t, err)
+	require.NotNil(t, batch)
+	when := time.Now().Add(time.Hour).UTC()
+
+	_, err = store.UpdateOpenBatchWindow(ctx, server.ID, batch.ID, UpdateWindowAtTime, &when, 0, batch.Revision)
+	require.ErrorIs(t, err, ErrUpdateBatchConflict)
+	_, err = store.UpdateOpenBatchWindow(ctx, server.ID, batch.ID, UpdateWindowIdle, nil, 10, batch.Revision)
+	require.ErrorIs(t, err, ErrUpdateBatchConflict)
+
+	updated, err := store.UpdateOpenBatchWindow(ctx, server.ID, batch.ID, UpdateWindowNextRestart, nil, 0, batch.Revision)
+	require.NoError(t, err, "the existing next-restart-only contract stays available")
+	require.Equal(t, string(UpdateWindowNextRestart), updated.Window)
+}
+
+func TestRuntimeBatchRefusesCronAndTimedConfigJoin(t *testing.T) {
+	ctx := context.Background()
+	store, server := newRuntimeTestStore(t, "runtime-retarget-config")
+	_, err := store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, map[string]any{
+		RuntimeFieldName: "Scheduled",
+	}, UpdateWindowNextRestart, nil, 0, "", 0)
+	require.NoError(t, err)
+	batch, err := store.OpenUpdateBatch(ctx, server.ID)
+	require.NoError(t, err)
+
+	_, err = store.StageConfigChange(ctx, server.ID, map[string]any{"motd": "cron"}, StagedApplyScheduled, "0 3 * * *")
+	require.ErrorIs(t, err, ErrUpdateBatchConflict, "a cron config must not join a runtime batch")
+
+	when := time.Now().Add(time.Hour).UTC()
+	_, err = store.StageServerConfigUpdate(ctx, server.ID, map[string]any{"motd": "timed"}, UpdateWindowAtTime, &when, 0)
+	require.ErrorIs(t, err, ErrUpdateBatchConflict, "a timed config must not retarget a runtime batch")
+
+	open, err := store.OpenUpdateBatch(ctx, server.ID)
+	require.NoError(t, err)
+	require.NotNil(t, open)
+	require.Equal(t, batch.ID, open.ID)
+	require.Equal(t, string(UpdateWindowNextRestart), open.Window)
+}
+
 func TestStageServerRuntimeUpdateRejectsUnknownAndEmptyFields(t *testing.T) {
 	ctx := context.Background()
 	store, server := newRuntimeTestStore(t, "runtime-invalid")

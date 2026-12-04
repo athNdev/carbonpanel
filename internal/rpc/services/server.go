@@ -2508,16 +2508,17 @@ func (s *ServerService) runtimePatchFromProto(ctx context.Context, server *stora
 
 func runtimeStageErrorCode(err error) connect.Code {
 	switch {
-	case errors.Is(err, storage.ErrRuntimeWindowUnsupported):
+	case errors.Is(err, storage.ErrRuntimeWindowUnsupported),
+		errors.Is(err, storage.ErrUpdateBatchConflict),
+		errors.Is(err, storage.ErrNoOpenUpdateBatch):
 		return connect.CodeFailedPrecondition
-	case errors.Is(err, storage.ErrUpdateBatchConflict), errors.Is(err, storage.ErrNoOpenUpdateBatch):
-		return connect.CodeFailedPrecondition
-	case strings.Contains(err.Error(), "server not found"):
+	case errors.Is(err, storage.ErrServerNotFound):
 		return connect.CodeNotFound
-	case strings.Contains(err.Error(), "failed to"):
-		return connect.CodeInternal
-	default:
+	case errors.Is(err, storage.ErrInvalidRuntimePatch):
 		return connect.CodeInvalidArgument
+	default:
+		// An unclassified storage error is unexpected, not a caller mistake.
+		return connect.CodeInternal
 	}
 }
 
@@ -2923,7 +2924,10 @@ func awaitTerminatingContainer(ctx context.Context, dockerCli *docker.Client, co
 func (s *ServerService) StartServer(ctx context.Context, req *connect.Request[v1.StartServerRequest]) (out *connect.Response[v1.StartServerResponse], retErr error) {
 	defer func() {
 		if retErr == nil && out != nil {
-			_ = staging.FinishNextRestartBatch(ctx, s.store, req.Msg.GetId(), s.storageResolver)
+			if err := staging.FinishNextRestartBatch(ctx, s.store, req.Msg.GetId(), s.storageResolver); err != nil {
+				out = nil
+				retErr = connect.NewError(connect.CodeInternal, fmt.Errorf("server lifecycle completed but the staged batch could not be closed: %w", err))
+			}
 		}
 	}()
 	requestID, reqErr := lifecycleRequestID(req.Msg.GetRequestId())
@@ -2998,7 +3002,12 @@ func (s *ServerService) StartServer(ctx context.Context, req *connect.Request[v1
 		undoErr := s.rollbackStagedFiles(undoFiles, server.ID, "start pending check")
 		return nil, connect.NewError(connect.CodeInternal, errors.Join(fmt.Errorf("failed to check staged config recovery: %w", err), undoErr))
 	}
-	needsStagedRecreate := n > 0 || pendingRecreate || contentReady || runtimeRecreate
+	pendingRuntime, err := s.store.HasAppliedRuntimeEngineChange(ctx, server.ID)
+	if err != nil {
+		undoErr := s.rollbackStagedFiles(undoFiles, server.ID, "start runtime recovery check")
+		return nil, connect.NewError(connect.CodeInternal, errors.Join(fmt.Errorf("failed to check applied runtime recovery: %w", err), undoErr))
+	}
+	needsStagedRecreate := n > 0 || pendingRecreate || pendingRuntime || contentReady || runtimeRecreate
 	stagedContainerStarted := false
 
 	// If server was in deep sleep, release direct knock listener before starting
@@ -3495,7 +3504,10 @@ func (s *ServerService) DeepSleepServer(ctx context.Context, req *connect.Reques
 func (s *ServerService) RestartServer(ctx context.Context, req *connect.Request[v1.RestartServerRequest]) (out *connect.Response[v1.RestartServerResponse], retErr error) {
 	defer func() {
 		if retErr == nil && out != nil {
-			_ = staging.FinishNextRestartBatch(ctx, s.store, req.Msg.GetId(), s.storageResolver)
+			if err := staging.FinishNextRestartBatch(ctx, s.store, req.Msg.GetId(), s.storageResolver); err != nil {
+				out = nil
+				retErr = connect.NewError(connect.CodeInternal, fmt.Errorf("server lifecycle completed but the staged batch could not be closed: %w", err))
+			}
 		}
 	}()
 	requestID, reqErr := lifecycleRequestID(req.Msg.GetRequestId())
@@ -3566,9 +3578,14 @@ func (s *ServerService) RestartServer(ctx context.Context, req *connect.Request[
 		undoErr := s.rollbackStagedFiles(undoFiles, server.ID, "restart pending check")
 		return nil, connect.NewError(connect.CodeInternal, errors.Join(fmt.Errorf("failed to check staged config recovery: %w", err), undoErr))
 	}
+	pendingRuntime, err := s.store.HasAppliedRuntimeEngineChange(ctx, server.ID)
+	if err != nil {
+		undoErr := s.rollbackStagedFiles(undoFiles, server.ID, "restart runtime recovery check")
+		return nil, connect.NewError(connect.CodeInternal, errors.Join(fmt.Errorf("failed to check applied runtime recovery: %w", err), undoErr))
+	}
 
 	// If staged config changes were applied and container exists, recreate it with new config
-	if (stagedApplied > 0 || pendingRecreate || runtimeRecreate) && server.ContainerID != "" {
+	if (stagedApplied > 0 || pendingRecreate || pendingRuntime || runtimeRecreate) && server.ContainerID != "" {
 		serverConfig, err := s.store.GetServerConfig(ctx, server.ID)
 		if err != nil {
 			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to get server configuration: %w", err))

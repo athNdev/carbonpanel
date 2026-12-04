@@ -28,6 +28,11 @@ var ErrStagedRuntimeMoved = errors.New("staged runtime field changed since it wa
 // refusing is explicit so a caller never silently retargets a batch.
 var ErrRuntimeWindowUnsupported = errors.New("runtime changes only support the next-restart window")
 
+// ErrInvalidRuntimePatch reports a runtime patch that cannot be staged because
+// it names an unknown field, carries an unusable value, or has no effect. The
+// RPC boundary maps it to invalid_argument.
+var ErrInvalidRuntimePatch = errors.New("invalid runtime patch")
+
 // RuntimePatchFromServer renders the runtime-owned fields of a server row as a
 // typed patch map. It is the live side of the item-level base comparison.
 func RuntimePatchFromServer(server *Server) map[string]any {
@@ -47,28 +52,28 @@ func RuntimePatchFromServer(server *Server) map[string]any {
 // carries values the Server row can store. It never reads or writes Docker.
 func ValidateRuntimePatch(patch map[string]any) error {
 	if len(patch) == 0 {
-		return errors.New("no runtime changes supplied")
+		return fmt.Errorf("%w: no runtime changes supplied", ErrInvalidRuntimePatch)
 	}
 	for key, raw := range patch {
 		switch key {
 		case RuntimeFieldName:
 			value, ok := raw.(string)
 			if !ok || strings.TrimSpace(value) == "" {
-				return errors.New("server name is required")
+				return fmt.Errorf("%w: server name is required", ErrInvalidRuntimePatch)
 			}
 		case RuntimeFieldMCVersion, RuntimeFieldModLoader, RuntimeFieldDockerImage:
 			value, ok := raw.(string)
 			if !ok || strings.TrimSpace(value) == "" {
-				return fmt.Errorf("%s is required", key)
+				return fmt.Errorf("%w: %s is required", ErrInvalidRuntimePatch, key)
 			}
 		case RuntimeFieldLoaderVersion:
 			value, ok := raw.(string)
 			if !ok {
-				return errors.New("loader version must be a string")
+				return fmt.Errorf("%w: loader version must be a string", ErrInvalidRuntimePatch)
 			}
 			_ = value // explicit empty clears the pin
 		default:
-			return fmt.Errorf("unknown runtime field %q", key)
+			return fmt.Errorf("%w: unknown runtime field %q", ErrInvalidRuntimePatch, key)
 		}
 	}
 	return nil
@@ -155,7 +160,7 @@ func RuntimePatchSummary(payload string) string {
 // retargeted.
 func (s *Store) StageServerRuntimeUpdateExpectingRevision(ctx context.Context, serverID string, patch map[string]any, window UpdateWindow, applyAt *time.Time, idleMinutes int, expectedBatchID string, expectedRevision int64) (*StagedRuntimeChange, error) {
 	if serverID == "" {
-		return nil, fmt.Errorf("server id is required")
+		return nil, fmt.Errorf("%w: server id is required", ErrInvalidRuntimePatch)
 	}
 	if err := ValidateRuntimePatch(patch); err != nil {
 		return nil, err
@@ -196,7 +201,7 @@ func (s *Store) StageServerRuntimeUpdateExpectingRevision(ctx context.Context, s
 		server := &Server{}
 		if err := tx.Where("id = ?", serverID).First(server).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return fmt.Errorf("server not found")
+				return ErrServerNotFound
 			}
 			return err
 		}
@@ -233,9 +238,31 @@ func (s *Store) StageServerRuntimeUpdateExpectingRevision(ctx context.Context, s
 
 		rowUpdates := map[int]map[string]any{}
 		baseAdds := map[int]map[string]any{}
+		rowRemovals := map[int]map[string]bool{}
 		newDiff := map[string]any{}
 		for key, value := range patch {
 			if index, ok := latestByKey[key]; ok {
+				// A value staged back to the base/live value is a no-op, not an
+				// engine change. Drop the field from the item instead of leaving
+				// a payload that would recreate the container for nothing.
+				baseValue, hasBase := bases[index][key]
+				if !hasBase {
+					baseValue = current[key]
+					hasBase = true
+				}
+				if hasBase && reflect.DeepEqual(baseValue, value) {
+					if rowRemovals[index] == nil {
+						rowRemovals[index] = map[string]bool{}
+					}
+					rowRemovals[index][key] = true
+					if update := rowUpdates[index]; update != nil {
+						delete(update, key)
+					}
+					if add := baseAdds[index]; add != nil {
+						delete(add, key)
+					}
+					continue
+				}
 				currentValue, present := payloads[index][key]
 				if !present || !reflect.DeepEqual(currentValue, value) {
 					if rowUpdates[index] == nil {
@@ -256,26 +283,52 @@ func (s *Store) StageServerRuntimeUpdateExpectingRevision(ctx context.Context, s
 			}
 			newDiff[key] = value
 		}
-		if len(newDiff) > 0 && len(rows) > 0 {
-			// Keep one typed runtime item per batch: new fields merge into the
-			// existing item and extend its base snapshot instead of growing a
-			// second row with its own identity.
-			index := len(rows) - 1
-			if rowUpdates[index] == nil {
-				rowUpdates[index] = map[string]any{}
+		for index, keys := range rowRemovals {
+			for key := range keys {
+				delete(payloads[index], key)
+				delete(bases[index], key)
 			}
-			if baseAdds[index] == nil {
-				baseAdds[index] = map[string]any{}
-			}
-			for key, value := range newDiff {
-				rowUpdates[index][key] = value
-				baseAdds[index][key] = current[key]
-			}
-			newDiff = nil
 		}
-		if len(rowUpdates) == 0 && len(newDiff) == 0 {
+		if len(newDiff) > 0 {
+			// Keep one typed runtime item per batch: new fields merge into the
+			// newest remaining item and extend its base snapshot instead of
+			// growing a second row with its own identity. An item whose fields
+			// were all reverted is no longer a merge target.
+			mergeIndex := -1
+			for i := len(rows) - 1; i >= 0; i-- {
+				if len(payloads[i]) > 0 {
+					mergeIndex = i
+					break
+				}
+			}
+			if mergeIndex >= 0 {
+				if rowUpdates[mergeIndex] == nil {
+					rowUpdates[mergeIndex] = map[string]any{}
+				}
+				if baseAdds[mergeIndex] == nil {
+					baseAdds[mergeIndex] = map[string]any{}
+				}
+				for key, value := range newDiff {
+					rowUpdates[mergeIndex][key] = value
+					baseAdds[mergeIndex][key] = current[key]
+				}
+				newDiff = nil
+			}
+		}
+
+		touched := map[int]bool{}
+		for index := range rowUpdates {
+			touched[index] = true
+		}
+		for index := range baseAdds {
+			touched[index] = true
+		}
+		for index := range rowRemovals {
+			touched[index] = true
+		}
+		if len(touched) == 0 && len(newDiff) == 0 {
 			if len(rows) == 0 {
-				return fmt.Errorf("no differences vs current runtime")
+				return fmt.Errorf("%w: no differences vs current runtime", ErrInvalidRuntimePatch)
 			}
 			// Every requested value is already staged. This is an idempotent
 			// add, not an error, and it must not create a duplicate row.
@@ -283,15 +336,28 @@ func (s *Store) StageServerRuntimeUpdateExpectingRevision(ctx context.Context, s
 			return nil
 		}
 
-		for index, update := range rowUpdates {
-			payloads[index] = MergeMaps(payloads[index], update)
+		for index := range touched {
+			if len(payloads[index]) == 0 {
+				// The last field in this item was reverted. Drop the item rather
+				// than publish an empty patch that can only fail validation.
+				if err := tx.Where("id = ? AND status = ?", rows[index].ID, StagedStatusStaged).
+					Delete(&StagedRuntimeChange{}).Error; err != nil {
+					return err
+				}
+				continue
+			}
+			if update := rowUpdates[index]; update != nil {
+				payloads[index] = MergeMaps(payloads[index], update)
+			}
+			if add := baseAdds[index]; add != nil {
+				bases[index] = MergeMaps(bases[index], add)
+			}
 			payload, err := json.Marshal(payloads[index])
 			if err != nil {
 				return err
 			}
 			updates := map[string]any{"payload": string(payload)}
-			if len(baseAdds[index]) > 0 {
-				bases[index] = MergeMaps(bases[index], baseAdds[index])
+			if len(baseAdds[index]) > 0 || len(rowRemovals[index]) > 0 {
 				basePayload, err := json.Marshal(bases[index])
 				if err != nil {
 					return err
@@ -334,6 +400,16 @@ func (s *Store) StageServerRuntimeUpdateExpectingRevision(ctx context.Context, s
 				return err
 			}
 			staged = row
+		} else {
+			// Return the newest item that still carries a field, if any. A
+			// revert that removed the only field leaves no runtime item.
+			staged = nil
+			for i := len(rows) - 1; i >= 0; i-- {
+				if len(payloads[i]) > 0 {
+					staged = &rows[i]
+					break
+				}
+			}
 		}
 		return nil
 	})
@@ -346,7 +422,7 @@ func (s *Store) StageServerRuntimeUpdateExpectingRevision(ctx context.Context, s
 func validateRuntimePatchFields(current, patch map[string]any) error {
 	for key := range patch {
 		if _, ok := current[key]; !ok {
-			return fmt.Errorf("unknown runtime field %q", key)
+			return fmt.Errorf("%w: unknown runtime field %q", ErrInvalidRuntimePatch, key)
 		}
 	}
 	return ValidateRuntimePatch(patch)
@@ -472,6 +548,38 @@ func (s *Store) ListStagedRuntimeChanges(ctx context.Context, serverID string, s
 	return rows, err
 }
 
+// HasAppliedRuntimeEngineChange reports whether the server's still-open batch
+// contains an applied runtime row that changed an engine field. Such a row is
+// written just before the caller recreates the container; if the process dies
+// in between, the open batch and this row are the durable recovery marker that
+// the next start/restart must recreate instead of starting the old container.
+func (s *Store) HasAppliedRuntimeEngineChange(ctx context.Context, serverID string) (bool, error) {
+	if serverID == "" {
+		return false, nil
+	}
+	batch, err := s.OpenUpdateBatch(ctx, serverID)
+	if err != nil {
+		return false, err
+	}
+	if batch == nil {
+		return false, nil
+	}
+	rows, err := s.ListBatchRuntimeStatus(ctx, batch.ID, StagedStatusApplied)
+	if err != nil {
+		return false, err
+	}
+	for _, row := range rows {
+		var patch map[string]any
+		if err := json.Unmarshal([]byte(row.Payload), &patch); err != nil {
+			return false, fmt.Errorf("staged runtime payload is corrupt: %w", err)
+		}
+		if RuntimePatchEngineChanged(patch) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // GetStagedRuntimeChange loads one runtime row, including a closed one.
 func (s *Store) GetStagedRuntimeChange(ctx context.Context, id string) (*StagedRuntimeChange, error) {
 	var row StagedRuntimeChange
@@ -560,12 +668,15 @@ func (s *Store) ApplyStagedRuntimeChange(ctx context.Context, id string) (*Stage
 		if err := runtimeBaseStillMatches(live, staged.BasePayload); err != nil {
 			return err
 		}
+		// Apply only the staged diff. Passing the whole live map would validate
+		// unrelated legacy empties and would recompute TPSCommand whenever the
+		// loader happens to be in the map, even for a name-only or version-only
+		// apply.
 		previous := make(map[string]any, len(diff))
-		for key, value := range diff {
+		for key := range diff {
 			previous[key] = live[key]
-			live[key] = value
 		}
-		if err := ApplyRuntimePatchToServer(&server, live); err != nil {
+		if err := ApplyRuntimePatchToServer(&server, diff); err != nil {
 			return err
 		}
 		if err := tx.Save(&server).Error; err != nil {

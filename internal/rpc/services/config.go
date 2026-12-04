@@ -40,6 +40,21 @@ type ConfigService struct {
 	storageResolver *nodestorage.Resolver
 	admission       *serverruntime.AdmissionCoordinator
 	log             *logger.Logger
+	enforcer        BatchAuthorizer
+}
+
+// BatchAuthorizer is the RBAC seam used to require server runtime access for
+// runtime items in the shared update batch. *rbac.Enforcer satisfies it.
+type BatchAuthorizer interface {
+	Enforce(roles []string, resource, action, objectID string) (bool, error)
+}
+
+// SetEnforcer supplies the RBAC seam used for per-domain runtime item
+// authorization. A config grant alone must not expose or discard a runtime
+// item, so runtime rows need servers/update in addition to the shared batch
+// endpoint's server_config permission.
+func (s *ConfigService) SetEnforcer(enforcer BatchAuthorizer) {
+	s.enforcer = enforcer
 }
 
 // SetStorageResolver supplies the instance-owned node storage resolver.

@@ -370,6 +370,7 @@ func (s *Server) registerServices(mux connectHandlerMux, opts []connect.HandlerO
 	configService := services.NewConfigService(s.store, s.config, s.docker, s.clientPool, s.log)
 	s.configService = configService
 	configService.SetStorageResolver(s.storageResolver)
+	configService.SetEnforcer(s.enforcer)
 	fileService := services.NewFileService(s.store, s.docker, s.uploadManager, s.downloadManager, s.log)
 	fileService.SetStorageResolver(s.storageResolver)
 	fileService.SetAllowPrivateArchiveEgress(s.config != nil && s.config.Security.AllowPrivateArchiveEgress)
