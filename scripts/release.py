@@ -1636,14 +1636,17 @@ def image_tags(args):
 
 
 def immutable_references(tag):
-    """Both registries' immutable full-version references for a panel tag."""
-    return {"docker_hub": f"{DOCKER_HUB_IMAGE}:{tag[1:]}", "ghcr": github_image(tag)}
+    """Immutable full-version references. GHCR is the provenance record; Docker Hub
+    keeps only channel aliases under the two-tag policy."""
+    return {"ghcr": github_image(tag)}
 
 
-def staged_immutable_targets(observations, digest, revision):
+def staged_immutable_targets(observations, digest, revision, registries=None):
     """An exact staged OCI archive may fill absent tags, never replace an existing one."""
+    if registries is None:
+        registries = IMMUTABLE_REGISTRIES
     missing = []
-    for registry in CHANNEL_REGISTRIES:
+    for registry in registries:
         observation = observations.get(registry)
         if observation and observation[0] == "absent":
             missing.append(registry)
@@ -1675,7 +1678,8 @@ def preflight_immutable(args):
             raise ValueError("OCI distribution manifest lacks both required architectures")
         refs = immutable_references(tag)
         missing = staged_immutable_targets(
-            _coerce_observation_map(channel_observe(tag[1:])), digest, args.commit)
+            _coerce_observation_map(channel_observe(tag[1:], registries=IMMUTABLE_REGISTRIES)), digest, args.commit,
+            registries=IMMUTABLE_REGISTRIES)
         values = {"action": IMMUTABLE_PUBLISH if missing else IMMUTABLE_RESUME,
                   "digest": digest, "targets": json.dumps([refs[name] for name in missing])}
         print(json.dumps(values, indent=2))
@@ -1752,7 +1756,8 @@ def promote_alias(args):
                                             allow_prepared_draft=check_only)
     if not verified:
         raise ValueError("Release record refused compatibility alias promotion: " + detail)
-    refs = {"docker_hub": f"{DOCKER_HUB_IMAGE}:{minor}", "ghcr": f"ghcr.io/{ghcr_repository()}:{minor}"}
+    refs = {name: f"{DOCKER_HUB_IMAGE if name == 'docker_hub' else 'ghcr.io/' + ghcr_repository()}:{minor}"
+            for name in channel_registries("stable", alias_name=minor)}
     observations = {name: observe_reference(ref, strict=True) for name, ref in refs.items()}
     if any(state == "unknown" for state, _ in observations.values()):
         raise ValueError("Compatibility alias state is unknown")
@@ -1770,10 +1775,12 @@ def promote_alias(args):
             continue
         if (state, info) != observations[name]:
             raise ValueError("Compatibility alias changed after preflight: " + ref)
-        source = ref.rsplit(":", 1)[0] + "@" + args.digest
+        source = f"ghcr.io/{ghcr_repository()}@{args.digest}"
         subprocess.run(["docker", "buildx", "imagetools", "create", "--tag", ref, source],
                        check=True, cwd=ROOT)
-    ok, reason = channel_oci_parity(_coerce_observation_map(channel_observe(minor)), args.digest, args.commit)
+    ok, reason = channel_oci_parity(
+        _coerce_observation_map(channel_observe(minor, registries=tuple(refs.keys()))),
+        args.digest, args.commit, registries=tuple(refs.keys()))
     if not ok:
         raise ValueError("Promoted compatibility alias failed verification: " + reason)
     print(json.dumps({"alias": args.alias, "digest": args.digest,
@@ -2351,6 +2358,26 @@ CHANNEL_NAMES = ("stable", "nightly")
 CHANNEL_SELECTOR_LABELS = ("Stable", "Nightly")
 LEGACY_DOC_SNAPSHOTS = ("1.0.39", "3.0.0-alpha.1")
 CHANNEL_REGISTRIES = ("docker_hub", "ghcr")
+
+# OSS-535: the public Docker Hub application repo keeps only two moving tags
+# (latest, nightly). Immutable version/sha refs and other moving aliases are
+# published to GHCR, which remains the provenance/rollback record. Docker Hub
+# tags are moved by digest so redundant immutable tags can be removed safely.
+DOCKER_HUB_CHANNEL_TAGS = frozenset({"latest", "nightly"})
+IMMUTABLE_REGISTRIES = ("ghcr",)
+
+
+def channel_registries(channel, alias_name=None):
+    """Registries that should carry a channel alias.
+
+    Docker Hub application policy: only latest and nightly. GHCR keeps the full
+    channel/immutable record used for verification and rollback.
+    """
+    name = alias_name or channel
+    registries = ["ghcr"]
+    if name in DOCKER_HUB_CHANNEL_TAGS:
+        registries.append("docker_hub")
+    return tuple(registries)
 
 # The verified stable baseline is the ONLY source from which `latest` and the
 # `stable` alias may move. It is frozen historical provenance, not a candidate.
@@ -3902,16 +3929,18 @@ def _observation_map(raw):
     return _coerce_observation_map(json_argument(raw, default={}) or {})
 
 
-def channel_observe(reference):
-    """Read-only observation of one reference in BOTH maintained registries.
+def channel_observe(reference, registries=CHANNEL_REGISTRIES):
+    """Read-only observation of one reference in selected registries.
 
     Emits the digest-anchored observation map consumed by channel-promote. The
     OCI revision is derived from agreeing, digest-addressed platform configs;
     an ambiguous or mixed revision stays empty and fails the move closed.
     """
     observations = {}
-    for name, registry_ref in (("docker_hub", f"{DOCKER_HUB_IMAGE}:{reference}"),
-                               ("ghcr", f"ghcr.io/{ghcr_repository()}:{reference}")):
+    refs = {"docker_hub": f"{DOCKER_HUB_IMAGE}:{reference}",
+            "ghcr": f"ghcr.io/{ghcr_repository()}:{reference}"}
+    for name in registries:
+        registry_ref = refs[name]
         observation = observe_reference(registry_ref, strict=True)
         state, info = observation
         info = dict(info) if info else {}
@@ -3926,8 +3955,16 @@ def channel_observe(reference):
 
 
 def channel_observe_cli(args):
-    """CLI: emit both registries' observations for a reference (read-only)."""
-    observations = channel_observe(args.reference)
+    """CLI: emit registries' observations for a reference (read-only)."""
+    if args.registries:
+        registries = tuple(r.strip() for r in args.registries.split(",") if r.strip())
+    elif args.reference.startswith("sha-") or re.fullmatch(r"\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?", args.reference):
+        registries = IMMUTABLE_REGISTRIES
+    elif args.reference in ("stable",) or re.fullmatch(r"\d+\.\d+", args.reference):
+        registries = channel_registries("stable", alias_name=args.reference)
+    else:
+        registries = CHANNEL_REGISTRIES
+    observations = channel_observe(args.reference, registries=registries)
     values = {"reference": args.reference,
               "observations": json.dumps(observations, sort_keys=True)}
     print(json.dumps({"reference": args.reference, "observations": observations}, indent=2))
@@ -3957,12 +3994,13 @@ def promote_stable_alias_cli(args):
         print("::notice::stable alias not promoted: " + reason)
         return action
     if args.apply and action in ("publish", "rollback"):
-        for reference in (f"{DOCKER_HUB_IMAGE}:stable",
-                          f"ghcr.io/{ghcr_repository()}:stable"):
+        refs = {name: f"{DOCKER_HUB_IMAGE if name == 'docker_hub' else 'ghcr.io/' + ghcr_repository()}:stable"
+                for name in channel_registries("stable", alias_name="stable")}
+        for _, reference in refs.items():
             state, info = observe_reference(reference, strict=True)
             if state == "present" and info.get("digest") == target:
                 continue
-            source = reference.rsplit(":", 1)[0] + "@" + target
+            source = f"ghcr.io/{ghcr_repository()}@{target}"
             subprocess.run(["docker", "buildx", "imagetools", "create",
                             "--tag", reference, source], check=True, cwd=ROOT)
             verify_tag_digest(observe_reference(reference, strict=True), target)
@@ -3976,7 +4014,8 @@ def _apply_channel_alias(channel, digest, previous_digest=None):
         raise ValueError("Invalid prior digest for alias move")
     names = ("latest", "stable") if channel == "stable" else (channel,)
     for name in names:
-        for repository in (DOCKER_HUB_IMAGE, "ghcr.io/" + ghcr_repository()):
+        for registry in channel_registries(channel, alias_name=name):
+            repository = DOCKER_HUB_IMAGE if registry == "docker_hub" else "ghcr.io/" + ghcr_repository()
             reference = repository + ":" + name
             state, info = observe_reference(reference, strict=True)
             if state not in ("absent", "present"):
@@ -3986,8 +4025,11 @@ def _apply_channel_alias(channel, digest, previous_digest=None):
                 continue
             if previous_digest is not None and current != previous_digest:
                 raise ValueError("Alias changed outside the qualified transaction: " + reference)
+            # Source from GHCR immutable/provenance record; Docker Hub receives
+            # only channel alias tags under the two-tag policy.
+            source = f"ghcr.io/{ghcr_repository()}@{digest}"
             subprocess.run(["docker", "buildx", "imagetools", "create", "--tag",
-                            reference, repository + "@" + digest], check=True, cwd=ROOT)
+                            reference, source], check=True, cwd=ROOT)
             verify_tag_digest(observe_reference(reference, strict=True), digest)
 
 
@@ -4162,6 +4204,7 @@ def build_parser():
     promote.add_argument("--apply", action="store_true")
     observe = commands.add_parser("channel-observe")
     observe.add_argument("--reference", required=True)
+    observe.add_argument("--registries", default="")
     stable_alias = commands.add_parser("promote-stable-alias")
     stable_alias.add_argument("--ci-verified", default="false")
     stable_alias.add_argument("--tag", default="")

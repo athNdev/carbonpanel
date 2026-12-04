@@ -423,9 +423,11 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(json.loads(out.getvalue())["action"], "publish")
 
     def test_immutable_preflight_refuses_conflicting_digest(self):
+        # OSS-535: immutable version tags are GHCR-only. A conflicting existing
+        # digest must refuse rather than resume/publish over it.
         digest = "sha256:" + "a" * 64
         with patch.object(release, "observe_reference",
-                          side_effect=[present(digest), present("sha256:" + "b" * 64)]), \
+                          return_value=present("sha256:" + "b" * 64)), \
              patch.object(release, "resume_provenance", return_value=(True, "verified")):
             with self.assertRaisesRegex(ValueError, "differs"):
                 release.preflight_immutable(argparse.Namespace(
@@ -433,7 +435,7 @@ class ReleaseTests(unittest.TestCase):
 
     def test_immutable_preflight_refuses_unknown_registry_error(self):
         with patch.object(release, "observe_reference",
-                          side_effect=[("unknown", None), ("absent", None)]), \
+                          return_value=("unknown", None)), \
              patch.object(release, "resume_provenance", return_value=(True, "verified")):
             with self.assertRaisesRegex(ValueError, "unknown"):
                 release.preflight_immutable(argparse.Namespace(
@@ -450,10 +452,10 @@ class ReleaseTests(unittest.TestCase):
              patch.object(release, "resume_provenance", return_value=(True, "verified")):
             with self.assertRaisesRegex(ValueError, "architectures"):
                 release.preflight_immutable(args)
-        with patch.object(release, "observe_reference",
-                          side_effect=[present(digest), ("absent", None)]), \
+        # Cannot resume from an absent registry when an expected digest was supplied.
+        with patch.object(release, "observe_reference", return_value=("absent", None)), \
              patch.object(release, "resume_provenance", return_value=(True, "verified")):
-            with self.assertRaisesRegex(ValueError, "partial"):
+            with self.assertRaisesRegex(ValueError, "absent|cannot resume"):
                 release.preflight_immutable(args)
         # An unverified provenance never resumes, even with matching digests.
         with patch.object(release, "observe_reference", return_value=present(digest)), \
@@ -546,8 +548,9 @@ class ReleaseTests(unittest.TestCase):
     def test_promote_alias_preflights_record_registries_and_avoids_overwrite(self):
         digest = "sha256:" + "a" * 64
         other = "sha256:" + "d" * 64
-        verified_minor = {name: ["present", {"digest": digest, "revision": "b" * 40,
-                          "platforms": list(release.REQUIRED_PLATFORMS)}] for name in release.CHANNEL_REGISTRIES}
+        # OSS-535: minor aliases are GHCR-only (Docker Hub is latest/nightly only).
+        verified_minor = {"ghcr": ["present", {"digest": digest, "revision": "b" * 40,
+                          "platforms": list(release.REQUIRED_PLATFORMS)}]}
         def call(alias="3.1"):
             return argparse.Namespace(version="v3.1.0", commit="b" * 40,
                                       alias=alias, digest=digest)
@@ -555,16 +558,14 @@ class ReleaseTests(unittest.TestCase):
         with patch.object(release.subprocess, "run") as command, \
              patch.object(release, "release_provenance", return_value=(True, "verified", None)), \
              patch.object(release, "observe_reference", side_effect=[
-                 ("absent", None)] * 4), \
+                 ("absent", None), ("absent", None), present(digest)]), \
              patch.object(release, "verify_live_stable"), \
              patch.object(release, "channel_observe", return_value=verified_minor), \
              patch.object(release, "durable_release_records", return_value={}):
             release.promote_alias(call())
             writes = registry_writes(command)
-            self.assertEqual(len(writes), 2)  # both registries, each re-verified
-            for item in writes:
-                self.assertIn("imagetools", item.args[0])
-                self.assertIn("create", item.args[0])
+            self.assertEqual(len(writes), 1)  # GHCR only under two-tag Docker Hub policy
+            self.assertIn("ghcr.io/athndev/carbonpanel:3.1", writes[0].args[0])
 
         # Interruption then retry: alias already at the verified digest => no overwrite.
         with patch.object(release.subprocess, "run") as command, \
@@ -610,6 +611,19 @@ class ReleaseTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Release record"):
                 release.promote_alias(call())
             self.assertEqual(registry_writes(command), [])
+
+    def test_dockerhub_two_tag_policy_scopes_registries(self):
+        # OSS-535: Docker Hub application repo keeps only latest/nightly.
+        self.assertEqual(release.immutable_references("v2.1.0"),
+                         {"ghcr": "ghcr.io/athndev/carbonpanel:2.1.0"})
+        self.assertEqual(release.channel_registries("stable", alias_name="latest"),
+                         ("ghcr", "docker_hub"))
+        self.assertEqual(release.channel_registries("nightly", alias_name="nightly"),
+                         ("ghcr", "docker_hub"))
+        self.assertEqual(release.channel_registries("stable", alias_name="stable"),
+                         ("ghcr",))
+        self.assertEqual(release.channel_registries("stable", alias_name="2.1"),
+                         ("ghcr",))
 
     def test_release_record_decision_and_cli(self):
         digest = "sha256:" + "a" * 64
@@ -1824,18 +1838,17 @@ class ReleaseTests(unittest.TestCase):
              patch.object(release, "release_provenance",
                           return_value=(True, "verified", None)) as provenance, \
              patch.object(release, "verify_live_stable"), \
-             patch.object(release, "channel_observe", return_value={name: ["present", {
-                 "digest": digest, "revision": "b" * 40, "platforms": list(release.REQUIRED_PLATFORMS)}]
-                 for name in release.CHANNEL_REGISTRIES}), \
-             patch.object(release, "observe_reference", return_value=("absent", None)), \
+             patch.object(release, "channel_observe", return_value={"ghcr": ["present", {
+                 "digest": digest, "revision": "b" * 40, "platforms": list(release.REQUIRED_PLATFORMS)}]}), \
+             patch.object(release, "observe_reference", side_effect=[
+                 ("absent", None), ("absent", None), present(digest)]), \
              patch.object(release, "durable_release_records", return_value={}):
             release.promote_alias(argparse.Namespace(
                 version=product, commit="b" * 40, alias="2.0", digest=digest))
             writes = registry_writes(command)
-            self.assertEqual(len(writes), 2)  # both registries, immutable then alias
-            for item in writes:
-                self.assertIn("imagetools", item.args[0])
-                self.assertIn("create", item.args[0])
+            # OSS-535: minor alias is GHCR-only; Docker Hub receives only latest/nightly.
+            self.assertEqual(len(writes), 1)
+            self.assertIn("ghcr.io/athndev/carbonpanel:2.0", writes[0].args[0])
             provenance.assert_called_once_with(
                 "v2.0.0", "b" * 40, digest, git_tag=product, allow_prepared_draft=False)
         # A prerelease product tag promotes no stable alias at all.
@@ -2545,8 +2558,11 @@ class ChannelPromotionTests(unittest.TestCase):
         self.assertEqual(tx["concurrency"]["group"], "pages-deploy")
         steps = {s.get("name"): s for s in tx["steps"] if s.get("name")}
         mirror = steps["Ensure immutable Nightly sha counterpart on GHCR (authorized only)"]
-        self.assertIn("mirror-ghcr-sha", mirror["run"])
-        self.assertIn("--apply", mirror["run"])
+        # OSS-535: immutable sha is pushed to GHCR by build-and-push; Docker Hub
+        # carries only latest/nightly aliases, so no Docker Hub->GHCR mirror.
+        self.assertIn("channel-observe --reference", mirror["run"])
+        self.assertIn("--registries ghcr", mirror["run"])
+        self.assertIn("GHCR immutable sha tag is missing", mirror["run"])
         self.assertEqual(tx.get("permissions", {}).get("packages"), "write")
         stage = next(s for s in tx["steps"] if s.get("id") == "stage_decision")
         commit = next(s for s in tx["steps"] if s.get("id") == "commit_decision")

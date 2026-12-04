@@ -513,7 +513,7 @@ jobs:
           password: ${{ github.token }}
       - name: Provision the OCI copy tool
         run: command -v skopeo >/dev/null || { sudo apt-get update && sudo apt-get install -y skopeo; }
-      - name: Preflight exact immutable version in every registry
+      - name: Preflight exact immutable version in the GHCR provenance record
         id: preflight
         env:
           GH_TOKEN: ${{ github.token }}
@@ -523,11 +523,13 @@ jobs:
         # Read-only. Conflicting digests, unknown registry errors, partial
         # publication states and unverified commit/version provenance all fail
         # here before any write. An identical digest alone is not enough.
+        # OSS-535: immutable version tags are GHCR-only; Docker Hub receives only
+        # latest/nightly channel aliases.
         run: |
           python3 scripts/release.py preflight-immutable \
             --version "$RELEASE_VERSION" --commit "$RELEASE_COMMIT" \
             --expected-digest "$EXPECTED_DIGEST" --staged-archive dist/verified-oci/image.oci.tar
-      - name: Copy the tested OCI bytes to both immutable version tags
+      - name: Copy the tested OCI bytes to immutable GHCR version tags
         id: push
         if: steps.preflight.outputs.action == 'publish'
         env:
@@ -549,7 +551,7 @@ jobs:
         run: |
           test "$(cat dist/verified-oci/distribution-digest.txt)" = "$DIGEST"
           echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"
-      - name: Verify tag to digest and both architectures in both registries
+      - name: Verify immutable GHCR tag to digest and both architectures
         id: verify
         env:
           RELEASE_VERSION: ${{ needs.plan.outputs.version }}

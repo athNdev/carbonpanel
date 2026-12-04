@@ -98,6 +98,10 @@ jobs:
   build-and-push:
     name: Build & Push Docker Hub Image
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      packages: write
     # Manual dispatches always run. A workflow_run event only
     # runs for a push-triggered CI run (i.e. main) that succeeded - PR CI runs
     # and failed runs never publish.
@@ -319,16 +323,14 @@ jobs:
               *,push,*) echo "Push permission confirmed." ;;
               *)
                 echo "has_creds=false" >> "$GITHUB_OUTPUT"
-                echo "::error::Docker Hub login works but this account has no push access to atharvnaphade/carbonpanel. Use an account with write access to that repository and a PAT with Read & Write scope."
-                exit 1
+                echo "::warning::Docker Hub login works but this account has no push access to atharvnaphade/carbonpanel. Docker Hub sha pushes are disabled by the two-tag policy; nightly/latest alias moves still need Docker Hub access."
                 ;;
             esac
           else
             LOGIN_STATUS=$?
             echo "has_creds=false" >> "$GITHUB_OUTPUT"
             echo "login_ok=false" >> "$GITHUB_OUTPUT"
-            echo "::error::Docker Hub authentication failed (exit code $LOGIN_STATUS)."
-            exit $LOGIN_STATUS
+            echo "::warning::Docker Hub authentication failed (exit code $LOGIN_STATUS). Docker Hub immutable sha pushes are disabled by the two-tag policy; alias moves require Docker Hub access in channel-transaction."
           fi
 
       # A schedule may reach buildx with push=true. Re-read the live main tip
@@ -351,14 +353,23 @@ jobs:
           echo "stable=true" >> "$GITHUB_OUTPUT"
           python3 scripts/release.py verify-main-ci --commit "$PINNED_COMMIT"
 
+      - name: Log in to GHCR (immutable sha record)
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
       - name: Extract Docker metadata
         id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: |
-            atharvnaphade/carbonpanel
-          # Buildx writes ONLY the immutable sha reference; edge and nightly are
-          # promoted later from the verified digest by explicit gated steps.
+            ghcr.io/${{ github.repository }}
+          # Buildx writes ONLY the immutable sha reference to GHCR. Docker Hub
+          # receives only channel alias tags (latest/nightly) under the two-tag
+          # policy; see scripts/release.py channel_registries().
           tags: |
             type=raw,value=sha-${{ steps.pinned.outputs.sha }}
           labels: |
@@ -382,7 +393,8 @@ jobs:
           context: .
           file: docker/Dockerfile.carbon-panel
           platforms: ${{ github.event_name == 'pull_request' && 'linux/amd64' || 'linux/amd64,linux/arm64' }}
-          push: ${{ (steps.channel.outputs.publish == 'true' || steps.nightly.outputs.publish == 'true') && steps.sha_gate.outputs.action == 'push' && steps.check-creds.outputs.has_creds == 'true' && github.event_name != 'pull_request' && steps.scheduled_prepush.outputs.stable != 'false' && steps.scheduled_prepush.outputs.verified != 'false' }}
+          # GHCR is the immutable sha record (OSS-535 two-tag Docker Hub policy).
+          push: ${{ (steps.channel.outputs.publish == 'true' || steps.nightly.outputs.publish == 'true') && steps.sha_gate.outputs.action == 'push' && github.event_name != 'pull_request' && steps.scheduled_prepush.outputs.stable != 'false' && steps.scheduled_prepush.outputs.verified != 'false' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
@@ -582,13 +594,14 @@ jobs:
             echo "::error::main moved after pinning; refusing the stale mirror"
             exit 1
           fi
-          python3 scripts/release.py mirror-ghcr-sha \
-            --commit "$CHANNEL_COMMIT" --event "$CHANNEL_EVENT" --ref "$CHANNEL_REF" \
-            --ci-verified "$CHANNEL_CI_VERIFIED" --nightly-opt-in "$NIGHTLY_OPT_IN" \
-            --recovery "$RECOVERY" --pin-stable "$PIN_STABLE" \
-            --schedule-opt-in "$SCHEDULE_OPT_IN" --apply
-          # Re-observe after any mirror attempt so activation/stage use real state.
-          OBS=$(python3 scripts/release.py channel-observe --reference "sha-$CHANNEL_COMMIT" | jq -c .observations)
+          # OSS-535: immutable sha is pushed to GHCR by build-and-push. Docker Hub
+          # carries only nightly/latest aliases, so there is no Docker Hub sha tag
+          # to mirror. Observe GHCR only.
+          OBS=$(python3 scripts/release.py channel-observe --reference "sha-$CHANNEL_COMMIT" --registries ghcr | jq -c .observations)
+          if [ "$(printf '%s' "$OBS" | jq -r '.ghcr[0]')" != "present" ]; then
+            echo "::error::GHCR immutable sha tag is missing; build-and-push must publish it before alias move"
+            exit 1
+          fi
           printf 'observations=%s\n' "$OBS" >> "$GITHUB_OUTPUT"
       - name: Classify first Nightly activation from real immutable observations
         id: activation

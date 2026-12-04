@@ -41,18 +41,17 @@ sources:
   checked consumers together and run the policy gate, staged generation check
   and applicable image builds before release; version tags are not digests.
 - Do not publish an image that was built from a dirty or unverified tree.
-- The controller image is published to Docker Hub as
-  `atharvnaphade/carbonpanel`. CD's permission probe, image tags, tagged release
-  metadata and the local publishing script must agree on that destination.
-  The GitHub owner name is not a Docker Hub namespace mapping.
-- The release workflow alone publishes versioned images. Stable releases own
-  `latest` and the matching minor tag; prereleases do not change either.
-  Main CD publishes development `edge` and commit tags. It does not handle tag
-  pushes, so one version cannot launch two competing image publishers.
-- Versioned releases also publish the same image to GitHub's container registry,
-  under the lowercased GitHub repository name. The source label links the package
-  to the repository; its first publication needs public visibility set in Package
-  settings. Both registries' architectures are verified before release publication.
+- The Docker Hub repo is `atharvnaphade/carbonpanel`. OSS-535 two-tag policy:
+  Docker Hub carries only `latest` and `nightly`; immutable version/sha/build
+  tags are not published there. The GitHub owner name is not a Docker Hub
+  namespace mapping.
+- The release workflow alone publishes versioned images. Stable releases move
+  `latest` (Docker Hub + GHCR) and GHCR `stable`/minor aliases; prereleases do
+  not move them. Main CD publishes the immutable GHCR sha tag and, after the
+  qualified transaction, moves `nightly`. It does not handle tag pushes.
+- Versioned releases publish immutable images to GHCR (lowercased repo name) as
+  the provenance/rollback record. GHCR architectures are verified before
+  release publication.
 - CD serialization belongs to its gated publishing job, never the outer workflow.
   Skipped PR and failed-CI events must not cancel an active publish. Image commit
   tags and revision labels identify the tested checkout, not a later branch tip.
