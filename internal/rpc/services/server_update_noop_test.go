@@ -226,6 +226,119 @@ func TestUpdateServer_EffectiveChangesStillRequestRecreation(t *testing.T) {
 	}
 }
 
+func TestUpdateServer_ErrorStateRetriesRuntimeRecreation(t *testing.T) {
+	t.Run("max players after failed recreation", func(t *testing.T) {
+		store, server := newWholeFormUpdateServer(t)
+		defer func() { _ = store.Close() }()
+		svc := &ServerService{store: store, config: &config.Config{}, log: logger.New()}
+		ctx := ctxWithRole("operator")
+
+		first := &v1.UpdateServerRequest{Id: server.ID, MaxPlayers: 50}
+		_, err := svc.UpdateServer(ctx, connect.NewRequest(first))
+		if err == nil {
+			t.Fatal("UpdateServer() error = nil after Docker recreation failed")
+		}
+		if connErr, ok := err.(*connect.Error); !ok || connErr.Code() != connect.CodeUnavailable {
+			t.Fatalf("UpdateServer() error = %T %v, want CodeUnavailable", err, err)
+		}
+
+		failed, err := store.GetServer(context.Background(), server.ID)
+		if err != nil {
+			t.Fatalf("reload server after failed recreation: %v", err)
+		}
+		if failed.Status != storage.StatusError {
+			t.Fatalf("stored status after failed recreation = %q, want error", failed.Status)
+		}
+		if failed.MaxPlayers != 50 {
+			t.Fatalf("stored max players after failed recreation = %d, want requested 50", failed.MaxPlayers)
+		}
+		if failed.ContainerID != "existing-container" {
+			t.Fatalf("stored container ID = %q, want the pre-recreation container", failed.ContainerID)
+		}
+
+		// The stored row already has max players 50. An identical retry must
+		// still attempt the replacement, so it must not report success while
+		// the container remains on the old configuration.
+		retry := &v1.UpdateServerRequest{Id: server.ID, MaxPlayers: 50}
+		if _, err := svc.UpdateServer(ctx, connect.NewRequest(retry)); err == nil {
+			t.Fatal("retry UpdateServer() error = nil; a failed recreation must be re-attempted")
+		} else if connErr, ok := err.(*connect.Error); !ok || connErr.Code() != connect.CodeUnavailable {
+			t.Fatalf("retry UpdateServer() error = %T %v, want CodeUnavailable", err, err)
+		}
+
+		retried, err := store.GetServer(context.Background(), server.ID)
+		if err != nil {
+			t.Fatalf("reload server after retry: %v", err)
+		}
+		if retried.Status != storage.StatusError {
+			t.Fatalf("stored status after retry = %q, want error (container still unapplied)", retried.Status)
+		}
+		if retried.MaxPlayers != 50 {
+			t.Fatalf("stored max players after retry = %d, want 50", retried.MaxPlayers)
+		}
+		if retried.ContainerID != "existing-container" {
+			t.Fatalf("stored container ID after retry = %q, want the pre-recreation container", retried.ContainerID)
+		}
+	})
+
+	tests := []struct {
+		name    string
+		request func(*storage.Server) *v1.UpdateServerRequest
+	}{
+		{
+			name: "unchanged additional ports",
+			request: func(server *storage.Server) *v1.UpdateServerRequest {
+				ports := make([]*v1.AdditionalPort, len(server.AdditionalPorts))
+				for i, port := range server.AdditionalPorts {
+					if port != nil {
+						ports[i] = proto.Clone(port).(*v1.AdditionalPort)
+					}
+				}
+				return &v1.UpdateServerRequest{Id: server.ID, AdditionalPorts: ports}
+			},
+		},
+		{
+			name: "unchanged docker overrides",
+			request: func(server *storage.Server) *v1.UpdateServerRequest {
+				return &v1.UpdateServerRequest{
+					Id:              server.ID,
+					DockerOverrides: proto.Clone(server.DockerOverrides).(*v1.DockerOverrides),
+				}
+			},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			store, server := newWholeFormUpdateServer(t)
+			defer func() { _ = store.Close() }()
+			server.Status = storage.StatusError
+			if err := store.UpdateServer(context.Background(), server); err != nil {
+				t.Fatalf("seed error-state server: %v", err)
+			}
+			svc := &ServerService{store: store, config: &config.Config{}, log: logger.New()}
+
+			_, err := svc.UpdateServer(ctxWithRole("operator"), connect.NewRequest(tc.request(server)))
+			if err == nil {
+				t.Fatal("UpdateServer() error = nil; a runtime-bearing retry in error state must attempt recreation")
+			}
+			if connErr, ok := err.(*connect.Error); !ok || connErr.Code() != connect.CodeUnavailable {
+				t.Fatalf("UpdateServer() error = %T %v, want CodeUnavailable", err, err)
+			}
+
+			retried, err := store.GetServer(context.Background(), server.ID)
+			if err != nil {
+				t.Fatalf("reload server after retry: %v", err)
+			}
+			if retried.Status != storage.StatusError {
+				t.Fatalf("stored status after retry = %q, want error (container still unapplied)", retried.Status)
+			}
+			if retried.ContainerID != "existing-container" {
+				t.Fatalf("stored container ID after retry = %q, want the pre-recreation container", retried.ContainerID)
+			}
+		})
+	}
+}
+
 func TestAdditionalPortRuntimeChanged(t *testing.T) {
 	port := func(name, protocol string, containerPort, hostPort int32, expose bool) *v1.AdditionalPort {
 		return &v1.AdditionalPort{

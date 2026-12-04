@@ -287,6 +287,19 @@ func dockerOverridesEqual(current, requested *v1.DockerOverrides) bool {
 	return proto.Equal(current, requested)
 }
 
+// recreationRetryRequired reports whether an update must re-attempt a failed
+// recreation even though the stored row already matches the request. UpdateServer
+// persists the requested runtime values before Docker replaces the container, so
+// a failed recreation leaves the desired state ahead of the running container. An
+// operator retry of the same request must therefore try the replacement again
+// instead of treating those values as unchanged.
+func recreationRetryRequired(server *storage.Server, msg *v1.UpdateServerRequest) bool {
+	if server.Status != storage.StatusError {
+		return false
+	}
+	return msg.GetMaxPlayers() > 0 || len(msg.GetAdditionalPorts()) > 0 || msg.GetDockerOverrides() != nil
+}
+
 func (s *ServerService) checkAdditionalHostPorts(ctx context.Context, nodeID string, ports []*v1.AdditionalPort) error {
 	for _, extra := range ports {
 		protocol := extra.GetProtocol()
@@ -2243,6 +2256,12 @@ func (s *ServerService) UpdateServer(ctx context.Context, req *connect.Request[v
 			server.DockerOverrides = msg.DockerOverrides
 			needsRecreation = true
 		}
+	}
+
+	// A failed recreation leaves the desired runtime state persisted while the
+	// container still runs the old configuration, so retry the replacement.
+	if recreationRetryRequired(server, msg) {
+		needsRecreation = true
 	}
 
 	// Handle modpack version update
