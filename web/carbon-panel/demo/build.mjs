@@ -69,8 +69,8 @@ await writeFile(
 				cwd: root,
 				encoding: 'utf8'
 			}).trim(),
-			fixtureVersion: 4,
-			components: ['ServerLifecycleActions', 'StudioModTable', 'UpdateBatch'],
+			fixtureVersion: 5,
+			components: ['ServerLifecycleActions', 'StudioModTable', 'ScheduledChanges'],
 			data: 'browser-local samples; no connected server'
 		},
 		null,
