@@ -334,7 +334,10 @@ Documentation links require the combined website preview. Generated bundles
 and the UI revision/fixture manifest stay under `.website-build/`; commit the
 sources, not those outputs. The homepage build appends cache keys derived from
 the built stylesheet and script bytes, so identical inputs keep identical URLs
-and a change invalidates only the asset that changed. Do not hand-maintain
+and a change invalidates only the asset that changed. The key helper requires
+exactly one clean reference per asset and rejects any manual query (`?v=`,
+`?version=`, or otherwise) on the same path, even when a clean reference also
+exists, and it rejects duplicated manual references. Do not hand-maintain
 `?v=` queries for those files in `landing/index.html`. Keep component changes
 in the website CI path filters. The marketing site self-hosts IBM Plex; the
 fragments retain the panel's current Inter and JetBrains Mono font roles. Font
