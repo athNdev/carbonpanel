@@ -473,12 +473,23 @@ func TestFamilyServerUnauthenticated(t *testing.T) {
 
 func TestFamilyServerConfirmationAndBounds(t *testing.T) {
 	f := newFamilyFixture(t)
+	invocationRecorder.enable()
+	t.Cleanup(invocationRecorder.disable)
+
+	// Confirmed counterparts come from the single verified case table so this
+	// test cannot drift from the successful invocation fixtures.
+	valid := make(map[string]map[string]any, len(famCases()))
+	for _, tc := range famCases() {
+		valid[tc.tool] = tc.args
+	}
 	negatives := []struct {
 		tool string
 		args map[string]any
 		kind string
 	}{
 		{"update_server", map[string]any{"id": "srv-1", "name": "x"}, ErrKindConfirmationRequired},
+		{"pause_server", map[string]any{"id": "srv-1", "request_id": "req-pause-1"}, ErrKindConfirmationRequired},
+		{"deep_sleep_server", map[string]any{"id": "srv-1", "request_id": "req-sleep-1"}, ErrKindConfirmationRequired},
 		{"delete_server", map[string]any{"id": "srv-1", "confirm": true}, ErrKindInvalidArguments},
 		{"send_command", map[string]any{"id": "srv-1", "command": "rm -rf /", "confirm": true}, ErrKindInvalidArguments},
 		{"get_server_logs", map[string]any{"id": "srv-1", "tail": 5000}, ErrKindInvalidArguments},
@@ -488,7 +499,38 @@ func TestFamilyServerConfirmationAndBounds(t *testing.T) {
 	}
 	for _, n := range negatives {
 		t.Run(n.tool+"/negative", func(t *testing.T) {
+			before := len(invocationRecorder.snapshot())
 			_ = assertStructuredError(t, callTool(t, f.sessions["serverOps"], n.tool, n.args), n.tool, n.kind)
+			if n.kind != ErrKindConfirmationRequired {
+				return
+			}
+			d, ok := FamilyServerDescriptor(n.tool)
+			if !ok {
+				t.Fatalf("no descriptor for %s", n.tool)
+			}
+			// The refusal must happen before any typed RPC is sent.
+			for _, rec := range invocationRecorder.snapshot()[before:] {
+				if rec.Procedure == d.Procedure {
+					t.Fatalf("%s: unconfirmed call reached typed handler %s", n.tool, d.Procedure)
+				}
+			}
+			args, ok := valid[n.tool]
+			if !ok {
+				t.Fatalf("%s: no confirmed invocation case", n.tool)
+			}
+			before = len(invocationRecorder.snapshot())
+			assertSuccess(t, callTool(t, f.sessions["serverOps"], n.tool, args), n.tool)
+			reached := false
+			for _, rec := range invocationRecorder.snapshot()[before:] {
+				if rec.Procedure == d.Procedure {
+					reached = true
+					assertTypedFields(t, n.tool, args, rec.Msg)
+					break
+				}
+			}
+			if !reached {
+				t.Fatalf("%s: confirmed call did not reach typed handler %s", n.tool, d.Procedure)
+			}
 		})
 	}
 }
