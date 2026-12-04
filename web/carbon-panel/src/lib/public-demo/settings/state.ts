@@ -22,6 +22,7 @@ import {
 	ScheduleType,
 	ExecutionStatus
 } from '$lib/proto/carbonpanel/v1/task_pb';
+import { DEMO_SERVER_VANILLA_ID } from '../ids';
 
 export interface DemoConfigPropertySeed {
 	key: string;
@@ -128,7 +129,7 @@ export function cloneConfigCategories(categories: ConfigCategory[]): ConfigCateg
 	);
 }
 
-export const DEFAULT_DEMO_SERVER_ID = 'demo-server-vanilla';
+export const DEFAULT_DEMO_SERVER_ID = DEMO_SERVER_VANILLA_ID;
 
 const DEFAULT_SERVER_CONFIG: DemoConfigCategorySeed[] = [
 	{
@@ -242,7 +243,7 @@ export function createDefaultDemoGlobalSettings(): ConfigCategory[] {
 
 function seedTask(serverId: string): ScheduledTask {
 	return create(ScheduledTaskSchema, {
-		id: 'task-demo-backup',
+		id: `task-demo-backup-${serverId}`,
 		serverId,
 		name: 'Nightly backup',
 		description: 'Create a backup every night.',
@@ -265,7 +266,7 @@ function seedTask(serverId: string): ScheduledTask {
 
 function seedExecution(serverId: string, taskId: string): TaskExecution {
 	return create(TaskExecutionSchema, {
-		id: 'exec-demo-backup-1',
+		id: `exec-demo-backup-1-${serverId}`,
 		taskId,
 		serverId,
 		status: ExecutionStatus.COMPLETED,

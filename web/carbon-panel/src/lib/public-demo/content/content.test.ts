@@ -1,8 +1,12 @@
-﻿// SPDX-License-Identifier: MPL-2.0
+// SPDX-License-Identifier: MPL-2.0
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { create } from '@bufbuild/protobuf';
+import { Code, ConnectError } from '@connectrpc/connect';
+import '../../../../test/dom-setup.mjs';
 import {
 	SearchDatapacksRequestSchema,
 	InstallDatapackRequestSchema,
@@ -25,6 +29,13 @@ import {
 	MapOverlaySchema
 } from '../../proto/carbonpanel/v1/worldview_pb';
 import { resolveEmbedSrc } from '../../features/worldview/session';
+import { classifyPublicDemoNavigation, classifyPublicDemoRequest } from '../guard';
+import {
+	DEMO_SERVER_MODDED_ID,
+	DEMO_SERVER_PAPER_ID,
+	DEMO_SERVER_VANILLA_ID,
+	DEMO_WORLD_MAP_ASSET
+} from '../ids';
 import {
 	createDemoCatalogService,
 	createDemoContentBundle,
@@ -54,30 +65,30 @@ test('datapack install/list/delete mutates in-memory state and reset restores se
 	const svc = createDemoCatalogService();
 	await svc.installDatapack(
 		create(InstallDatapackRequestSchema, {
-			serverId: 'srv-demo-survival',
+			serverId: 'demo-server-vanilla',
 			datapackId: 'demo-villager-tweaks',
 			gameVersion: '1.21.1'
 		})
 	);
 	let list = await svc.listDatapacks(
-		create(ListDatapacksRequestSchema, { serverId: 'srv-demo-survival' })
+		create(ListDatapacksRequestSchema, { serverId: 'demo-server-vanilla' })
 	);
 	assert.ok(list.datapacks.some((d) => d.fileName === 'villager-tweaks.zip'));
 
 	await svc.deleteDatapack(
 		create(DeleteDatapackRequestSchema, {
-			serverId: 'srv-demo-survival',
+			serverId: 'demo-server-vanilla',
 			fileName: 'villager-tweaks.zip'
 		})
 	);
 	list = await svc.listDatapacks(
-		create(ListDatapacksRequestSchema, { serverId: 'srv-demo-survival' })
+		create(ListDatapacksRequestSchema, { serverId: 'demo-server-vanilla' })
 	);
 	assert.ok(!list.datapacks.some((d) => d.fileName === 'villager-tweaks.zip'));
 
 	svc.reset();
 	list = await svc.listDatapacks(
-		create(ListDatapacksRequestSchema, { serverId: 'srv-demo-survival' })
+		create(ListDatapacksRequestSchema, { serverId: 'demo-server-vanilla' })
 	);
 	assert.ok(list.datapacks.some((d) => d.fileName === 'terra-sample.zip'));
 });
@@ -86,7 +97,7 @@ test('datapack upload is bounded to demo fixture store and can be staged', async
 	const svc = createDemoCatalogService();
 	const res = await svc.uploadDatapack(
 		create(UploadDatapackRequestSchema, {
-			serverId: 'srv-demo-survival',
+			serverId: 'demo-server-vanilla',
 			uploadSessionId: 'up-1',
 			fileName: 'custom-pack.zip',
 			stage: true
@@ -95,7 +106,7 @@ test('datapack upload is bounded to demo fixture store and can be staged', async
 	assert.equal(res.staged, true);
 	assert.equal(res.datapack?.fileName, 'custom-pack.zip');
 	const list = await svc.listDatapacks(
-		create(ListDatapacksRequestSchema, { serverId: 'srv-demo-survival' })
+		create(ListDatapacksRequestSchema, { serverId: 'demo-server-vanilla' })
 	);
 	assert.ok(!list.datapacks.some((d) => d.fileName === 'custom-pack.zip'));
 });
@@ -103,14 +114,14 @@ test('datapack upload is bounded to demo fixture store and can be staged', async
 test('mod browse provides deterministic search, versions and install response', async () => {
 	const svc = createDemoCatalogService();
 	const search = await svc.searchMods(
-		create(SearchModsRequestSchema, { query: 'lumen', serverId: 'srv-demo-survival' })
+		create(SearchModsRequestSchema, { query: 'lumen', serverId: 'demo-server-vanilla' })
 	);
 	assert.equal(search.count, 1);
 	assert.equal(search.results[0]?.slug, 'lumen-perf');
 
 	const versions = await svc.getModVersions(
 		create(GetModVersionsRequestSchema, {
-			serverId: 'srv-demo-survival',
+			serverId: 'demo-server-vanilla',
 			project: 'demo-sodium-like',
 			platform: 'modrinth'
 		})
@@ -120,7 +131,7 @@ test('mod browse provides deterministic search, versions and install response', 
 
 	const install = await svc.installMods(
 		create(InstallModsRequestSchema, {
-			serverId: 'srv-demo-survival',
+			serverId: 'demo-server-vanilla',
 			items: [
 				{
 					name: 'Lumen Perf',
@@ -172,26 +183,33 @@ test('worldview service returns safe same-origin session paths and mutable overl
 
 	const session = await svc.getWorldViewSession(
 		create(GetWorldViewSessionRequestSchema, {
-			serverId: 'srv-demo-survival',
+			serverId: 'demo-server-vanilla',
 			worldRef: create(WorldRefSchema, {
 				kind: WorldRef_Kind.SERVER_LOCAL,
-				serverId: 'srv-demo-survival',
+				serverId: 'demo-server-vanilla',
 				levelName: 'world'
 			})
 		})
 	);
 	assert.equal(resolveEmbedSrc(session.proxyPath), session.proxyPath);
-	assert.ok(session.proxyPath.startsWith('/demo/maps/'));
+	assert.equal(session.proxyPath, DEMO_WORLD_MAP_ASSET);
+	assert.ok(
+		Number(session.expiresAt?.seconds ?? 0n) * 1000 > Date.now(),
+		'the demo map session must not start expired'
+	);
+	const base = 'http://localhost/';
+	assert.equal(classifyPublicDemoRequest(new URL(session.proxyPath, base), 'GET').allowed, true);
+	assert.equal(classifyPublicDemoNavigation(new URL(session.proxyPath, base)).allowed, true);
 
 	await svc.setMapOverlay(
 		create(SetMapOverlayRequestSchema, {
-			serverId: 'srv-demo-survival',
+			serverId: 'demo-server-vanilla',
 			overlay: create(MapOverlaySchema, {
 				id: 'ov-test',
-				serverId: 'srv-demo-survival',
+				serverId: 'demo-server-vanilla',
 				worldRef: create(WorldRefSchema, {
 					kind: WorldRef_Kind.SERVER_LOCAL,
-					serverId: 'srv-demo-survival',
+					serverId: 'demo-server-vanilla',
 					levelName: 'world'
 				}),
 				dimension: 'minecraft:overworld',
@@ -206,11 +224,93 @@ test('worldview service returns safe same-origin session paths and mutable overl
 	);
 	const overlays = await svc.listMapOverlays(
 		create(ListMapOverlaysRequestSchema, {
-			serverId: 'srv-demo-survival',
+			serverId: 'demo-server-vanilla',
 			dimension: 'minecraft:overworld'
 		})
 	);
 	assert.ok(overlays.overlays.some((o) => o.id === 'ov-test'));
+});
+
+test('the demo map proxy path is a real bundled SVG document', () => {
+	const path = fileURLToPath(new URL('./assets/demo-world-map.svg', import.meta.url));
+	const asset = readFileSync(path, 'utf8');
+	assert.equal(DEMO_WORLD_MAP_ASSET, '/demo/maps/demo-world.svg');
+	assert.equal(asset.trim(), DEMO_MAP_IMAGE_SVG.trim());
+	const parsed = new DOMParser().parseFromString(asset, 'image/svg+xml');
+	assert.equal(parsed.documentElement.tagName.toLowerCase(), 'svg');
+	assert.equal(parsed.querySelector('parsererror'), null);
+	assert.equal(parsed.documentElement.getAttribute('viewBox'), '0 0 320 200');
+});
+
+test('world library bind and unbind mutate the model and list bindings agree', async () => {
+	const svc = createDemoWorldLibraryService();
+	const before = await svc.listBindings({ serverId: DEMO_SERVER_MODDED_ID });
+	assert.deepEqual(before, []);
+
+	const bound = await svc.bindWorld({
+		serverId: DEMO_SERVER_MODDED_ID,
+		levelName: 'world',
+		revisionId: 'rev-demo-creative-1',
+		window: 'now',
+		requestId: 'bind-test'
+	});
+	assert.equal(bound.outcome, 'applied');
+
+	const after = await svc.listBindings({ serverId: DEMO_SERVER_MODDED_ID });
+	assert.equal(after.length, 1);
+	assert.equal(after[0]?.revisionId, 'rev-demo-creative-1');
+	assert.equal(after[0]?.generation, 1n);
+	assert.equal((await svc.getRevision('rev-demo-creative-1'))?.bound, true);
+
+	const unbound = await svc.unbindWorld({
+		serverId: DEMO_SERVER_MODDED_ID,
+		levelName: 'world',
+		requestId: 'unbind-test'
+	});
+	assert.equal(unbound.removed, true);
+	assert.deepEqual(await svc.listBindings({ serverId: DEMO_SERVER_MODDED_ID }), []);
+	// The seeded Paper binding still references this revision.
+	assert.equal((await svc.getRevision('rev-demo-creative-1'))?.bound, true);
+
+	await assert.rejects(
+		() =>
+			svc.resolveWorldOperation({
+				serverId: DEMO_SERVER_MODDED_ID,
+				operationId: 'op-test',
+				action: 'recover'
+			}),
+		(error: unknown) => error instanceof ConnectError && error.code === Code.Unimplemented
+	);
+});
+
+test('installed mod state reads back after install and resets with the catalog', async () => {
+	const svc = createDemoCatalogService();
+	assert.deepEqual(svc.listInstalledMods(DEMO_SERVER_PAPER_ID), []);
+	const install = await svc.installMods(
+		create(InstallModsRequestSchema, {
+			serverId: DEMO_SERVER_PAPER_ID,
+			items: [
+				{
+					name: 'Lumen Perf',
+					fileName: 'lumen-perf-1.2.0.jar',
+					downloadUrl: 'demo://mods/lumen-perf-1.2.0.jar'
+				}
+			]
+		})
+	);
+	assert.equal(install.success, true);
+	assert.deepEqual(svc.listInstalledMods(DEMO_SERVER_PAPER_ID), ['lumen-perf-1.2.0.jar']);
+
+	svc.reset();
+	assert.deepEqual(svc.listInstalledMods(DEMO_SERVER_PAPER_ID), []);
+});
+
+test('seeded datapacks belong to the canonical demo server', async () => {
+	const svc = createDemoCatalogService();
+	const installed = await svc.listDatapacks(
+		create(ListDatapacksRequestSchema, { serverId: DEMO_SERVER_VANILLA_ID })
+	);
+	assert.ok(installed.datapacks.some((d) => d.fileName === 'terra-sample.zip'));
 });
 
 test('content bundle seeds bounded files and resets as a unit', async () => {

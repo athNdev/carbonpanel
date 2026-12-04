@@ -14,6 +14,13 @@ import {
 	type Server
 } from '../../proto/carbonpanel/v1/common_pb';
 import { LogEntrySchema, type LogEntry } from '../../proto/carbonpanel/v1/server_pb';
+import {
+	DEMO_NODE_EDGE_ID,
+	DEMO_NODE_LOCAL_ID,
+	DEMO_SERVER_MODDED_ID,
+	DEMO_SERVER_PAPER_ID,
+	DEMO_SERVER_VANILLA_ID
+} from '../ids';
 
 /** Fixed logical start. Every demo timestamp is an offset from this instant. */
 export const DEMO_FLEET_EPOCH_MS = Date.UTC(2026, 11, 4, 12, 0, 0);
@@ -67,7 +74,7 @@ function serverRecord(server: Server, logs: LogEntry[]): DemoServerRecord {
 export function createSeedModel(): DemoFleetModel {
 	const nodes: Node[] = [
 		create(NodeSchema, {
-			id: 'demo-node-local',
+			id: DEMO_NODE_LOCAL_ID,
 			name: 'Demo Local',
 			host: 'unix:///var/run/docker.sock',
 			advertisedIp: '127.0.0.1',
@@ -84,7 +91,7 @@ export function createSeedModel(): DemoFleetModel {
 			updatedAt: stamp(-HOUR)
 		}),
 		create(NodeSchema, {
-			id: 'demo-node-edge',
+			id: DEMO_NODE_EDGE_ID,
 			name: 'Demo Edge',
 			host: 'tcp://demo-edge.invalid:2376',
 			advertisedIp: '192.0.2.10',
@@ -103,7 +110,7 @@ export function createSeedModel(): DemoFleetModel {
 	];
 
 	const vanilla = create(ServerSchema, {
-		id: 'demo-server-vanilla',
+		id: DEMO_SERVER_VANILLA_ID,
 		name: 'Demo Vanilla',
 		description: 'A running vanilla survival world with a small online roster.',
 		modLoader: ModLoader.VANILLA,
@@ -137,7 +144,7 @@ export function createSeedModel(): DemoFleetModel {
 		protocolVersion: 767,
 		playerSample: ['Alex', 'River', 'Sam'],
 		maxPlayersSlp: 10,
-		nodeId: 'demo-node-local',
+		nodeId: DEMO_NODE_LOCAL_ID,
 		joinObservationKind: 'playable',
 		joinObservedAt: stamp(-5_000),
 		lastGoodJoinAt: stamp(-5_000),
@@ -146,7 +153,7 @@ export function createSeedModel(): DemoFleetModel {
 	});
 
 	const paper = create(ServerSchema, {
-		id: 'demo-server-paper',
+		id: DEMO_SERVER_PAPER_ID,
 		name: 'Demo Paper',
 		description: 'A stopped Paper server prepared for plugins and a staged plugin batch.',
 		modLoader: ModLoader.PAPER,
@@ -172,14 +179,14 @@ export function createSeedModel(): DemoFleetModel {
 		serverVersion: '1.21.1',
 		protocolVersion: 767,
 		maxPlayersSlp: 20,
-		nodeId: 'demo-node-local',
+		nodeId: DEMO_NODE_LOCAL_ID,
 		joinObservationKind: 'stopped',
 		createdAt: stamp(-30 * DAY),
 		updatedAt: stamp(-3 * HOUR)
 	});
 
 	const modded = create(ServerSchema, {
-		id: 'demo-server-modded',
+		id: DEMO_SERVER_MODDED_ID,
 		name: 'Demo Modded',
 		description: 'A stopped NeoForge modded example with its own pinned loader.',
 		modLoader: ModLoader.NEOFORGE,
@@ -207,7 +214,7 @@ export function createSeedModel(): DemoFleetModel {
 		serverVersion: '1.21.1',
 		protocolVersion: 767,
 		maxPlayersSlp: 8,
-		nodeId: 'demo-node-edge',
+		nodeId: DEMO_NODE_EDGE_ID,
 		joinObservationKind: 'stopped',
 		createdAt: stamp(-20 * DAY),
 		updatedAt: stamp(-2 * DAY)

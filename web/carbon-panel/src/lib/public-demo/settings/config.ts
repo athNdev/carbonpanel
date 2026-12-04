@@ -333,11 +333,42 @@ export function createDemoConfigHandlers(state: DemoSettingsSessionState) {
 		},
 
 		async syncGlobalSettingsToServers(req: SyncGlobalSettingsToServersRequest) {
-			// Demo: report deterministic sync without touching real servers.
-			const count = req.opsAndWhitelistOnly ? 0 : state.serverConfigs.size;
+			// Copy matching global keys (all keys, or OPS/whitelist only) into
+			// each server's in-memory config. Server-specific keys that do not
+			// exist globally are left alone.
+			const syncable = (key: string) =>
+				!req.opsAndWhitelistOnly || key === 'OPS' || key === 'WHITELIST';
+			let updatedServers = 0;
+			for (const [serverId, categories] of state.serverConfigs) {
+				const next = cloneConfigCategories(categories);
+				let changed = false;
+				for (const category of state.globalSettings) {
+					for (const globalProperty of category.properties) {
+						if (!syncable(globalProperty.key)) continue;
+						for (const serverCategory of next) {
+							for (const property of serverCategory.properties) {
+								if (
+									property.key === globalProperty.key &&
+									property.value !== globalProperty.value
+								) {
+									property.value = globalProperty.value;
+									changed = true;
+								}
+							}
+						}
+					}
+				}
+				if (changed) {
+					state.serverConfigs.set(serverId, next);
+					updatedServers += 1;
+				}
+			}
 			return create(SyncGlobalSettingsToServersResponseSchema, {
-				updatedServersCount: count,
-				message: `Demo sync applied to ${count} server(s).`
+				updatedServersCount: updatedServers,
+				message:
+					updatedServers > 0
+						? `Demo sync updated ${updatedServers} server(s).`
+						: 'Demo sync found no changed server settings.'
 			});
 		},
 
@@ -349,15 +380,11 @@ export function createDemoConfigHandlers(state: DemoSettingsSessionState) {
 					message: 'Unsupported provider.'
 				});
 			}
-			if (req.apiKey.trim() === '') {
-				return create(ValidateProviderKeyResponseSchema, {
-					valid: true,
-					message: `Anonymous ${provider} connectivity check succeeded (demo).`
-				});
-			}
+			// There is no provider egress in the demo, so claiming a key works
+			// would be a success without doing the work.
 			return create(ValidateProviderKeyResponseSchema, {
-				valid: true,
-				message: `${provider} key accepted (demo).`
+				valid: false,
+				message: `${provider} key validation is unavailable in the public demo.`
 			});
 		}
 	};

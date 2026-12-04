@@ -2709,7 +2709,7 @@
       "/modpacks/studio/:id": "/modpacks/studio/demo-pack",
       "/players/:key": "/players/demo_ada",
       "/servers/:id": "/servers/demo-server-vanilla",
-      "/worlds/:server/:world": "/worlds/srv-demo-survival/world"
+      "/worlds/:server/:world": "/worlds/demo-server-vanilla/demo-world"
     },
     "mutation": {
       "name": "start a seeded stopped server",

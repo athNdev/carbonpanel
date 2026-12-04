@@ -63,12 +63,28 @@ for attempt in $(seq 1 "$max_attempts"); do
 		printf '{"profile":"public-demo","sourceRevision":"%s","version":"%s","fixtureVersion":1}\n' \
 			"$CARBONPANEL_DEMO_SOURCE" "$UI_VERSION" > demo-build/demo.json
 		printf '{"version":"%s"}\n' "$UI_VERSION" > demo-build/version.json
+		# The map iframe needs a served same-origin document. The source asset
+		# lives under the demo package so the ordinary static build never emits
+		# or references it.
+		mkdir -p demo-build/demo/maps
+		cp src/lib/public-demo/content/assets/demo-world-map.svg demo-build/demo/maps/demo-world.svg
 		if printf '%s' "$CARBONPANEL_DEMO_SOURCE" | grep -Eq '^[0-9a-f]{40}$'; then
 			if command -v node >/dev/null 2>&1; then
 				node ../../scripts/demo-gate/write-manifest.mjs demo-build "$CARBONPANEL_DEMO_SOURCE" public-demo
 			else
 				bun ../../scripts/demo-gate/write-manifest.mjs demo-build "$CARBONPANEL_DEMO_SOURCE" public-demo
 			fi
+		fi
+		# Test modules are never part of the artifact; a copied test would leak
+		# the node:test harness into the public bundle. Monaco's TypeScript
+		# worker embeds the Node builtin module list (including `node:test`), so
+		# that third-party worker is excluded from this application assertion.
+		if grep -R -I -q --exclude='ts.worker-*.js' \
+			-e 'node:test' -e 'node:assert' -e '\.test\.ts' demo-build; then
+			echo "error: demo-build contains node:test/test-module identifiers" >&2
+			grep -R -I -l --exclude='ts.worker-*.js' \
+				-e 'node:test' -e 'node:assert' -e '\.test\.ts' demo-build >&2 || true
+			exit 1
 		fi
 		exit 0
 	fi

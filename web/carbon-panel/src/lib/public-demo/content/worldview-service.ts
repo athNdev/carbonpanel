@@ -27,9 +27,19 @@ import {
 } from '$lib/proto/carbonpanel/v1/worldview_pb';
 import type { DemoWorldViewService } from './contracts';
 import { DEMO_MAP_OVERLAYS, DEMO_WORLDVIEW_TARGETS, demoCapabilitiesFor } from './fixtures/maps';
+import { DEMO_WORLD_MAP_ASSET } from '../ids';
 
 function nowTs() {
 	return timestampFromDate(new Date('2026-04-01T12:00:00Z'));
+}
+
+/**
+ * A short real-time renewal window. A fixed far-future timestamp overflows the
+ * browser's 32-bit setTimeout delay and makes the workspace renew in a tight
+ * loop; one hour is comfortably inside the timer range.
+ */
+function expiryTs() {
+	return timestampFromDate(new Date(Date.now() + 60 * 60_000));
 }
 
 function matchesTarget(target: WorldViewTarget, serverId: string, levelName?: string): boolean {
@@ -77,10 +87,10 @@ export class DemoWorldViewServiceImpl implements DemoWorldViewService {
 				reason: 'Unknown demo world view target.'
 			});
 		}
-		const proxyPath = target.renderer?.webBasePath || `/demo/maps/${target.serverId}/`;
+		const proxyPath = target.renderer?.webBasePath || DEMO_WORLD_MAP_ASSET;
 		return create(GetWorldViewSessionResponseSchema, {
 			proxyPath,
-			expiresAt: nowTs(),
+			expiresAt: expiryTs(),
 			state: target.rendererState,
 			reason: target.error
 		});

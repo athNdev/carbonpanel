@@ -11,7 +11,9 @@ import {
 	UpdateServerConfigRequestSchema,
 	DiscardUpdateBatchRequestSchema,
 	GetGlobalSettingsRequestSchema,
-	UpdateGlobalSettingsRequestSchema
+	UpdateGlobalSettingsRequestSchema,
+	SyncGlobalSettingsToServersRequestSchema,
+	ValidateProviderKeyRequestSchema
 } from '$lib/proto/carbonpanel/v1/config_pb';
 import {
 	CreateTaskRequestSchema,
@@ -435,6 +437,87 @@ test('stale stage is refused when batch window changed and discard item is guard
 		create(GetUpdateBatchRequestSchema, { serverId })
 	);
 	assert.equal(after.open, false);
+});
+
+test('two servers keep task IDs and mutations isolated', async () => {
+	const servers = ['demo-server-vanilla', 'demo-server-paper'];
+	const session = createDemoSettingsSession(servers);
+	const vanilla = await session.tasks.listTasks(
+		create(ListTasksRequestSchema, { serverId: servers[0] })
+	);
+	const paper = await session.tasks.listTasks(
+		create(ListTasksRequestSchema, { serverId: servers[1] })
+	);
+	const vanillaTask = vanilla.tasks[0]!;
+	const paperTask = paper.tasks[0]!;
+	assert.notEqual(vanillaTask.id, paperTask.id);
+	assert.equal(vanillaTask.serverId, servers[0]);
+	assert.equal(paperTask.serverId, servers[1]);
+
+	await session.tasks.updateTask(
+		create(UpdateTaskRequestSchema, { id: vanillaTask.id, name: 'Vanilla only' })
+	);
+	assert.equal(
+		(await session.tasks.getTask(create(GetTaskRequestSchema, { id: vanillaTask.id }))).task?.name,
+		'Vanilla only'
+	);
+	assert.equal(
+		(await session.tasks.getTask(create(GetTaskRequestSchema, { id: paperTask.id }))).task?.name,
+		'Nightly backup'
+	);
+
+	await session.tasks.toggleTask(
+		create(ToggleTaskRequestSchema, { id: paperTask.id, status: TaskStatus.DISABLED })
+	);
+	assert.equal(
+		(await session.tasks.getTask(create(GetTaskRequestSchema, { id: vanillaTask.id }))).task
+			?.status,
+		TaskStatus.ENABLED
+	);
+
+	const triggered = await session.tasks.triggerTask(
+		create(TriggerTaskRequestSchema, { id: paperTask.id })
+	);
+	assert.equal(triggered.execution?.serverId, servers[1]);
+
+	await session.tasks.deleteTask(create(DeleteTaskRequestSchema, { id: vanillaTask.id }));
+	await assert.rejects(
+		() => session.tasks.getTask(create(GetTaskRequestSchema, { id: vanillaTask.id })),
+		(error: unknown) => asConnectError(error).code === Code.NotFound
+	);
+	assert.ok((await session.tasks.getTask(create(GetTaskRequestSchema, { id: paperTask.id }))).task);
+});
+
+test('global settings sync mutates server configs, and provider validation refuses', async () => {
+	const session = createDemoSettingsSession(['srv-1']);
+	await session.config.updateGlobalSettings(
+		create(UpdateGlobalSettingsRequestSchema, { updates: { OPS: 'ops-team' } })
+	);
+	const before = await session.config.getServerConfig(
+		create(GetServerConfigRequestSchema, { serverId: 'srv-1' })
+	);
+	assert.notEqual(
+		before.categories.flatMap((c) => c.properties).find((p) => p.key === 'OPS')?.value,
+		'ops-team'
+	);
+
+	const synced = await session.config.syncGlobalSettingsToServers(
+		create(SyncGlobalSettingsToServersRequestSchema, { opsAndWhitelistOnly: true })
+	);
+	assert.equal(synced.updatedServersCount, 1);
+	const after = await session.config.getServerConfig(
+		create(GetServerConfigRequestSchema, { serverId: 'srv-1' })
+	);
+	assert.equal(
+		after.categories.flatMap((c) => c.properties).find((p) => p.key === 'OPS')?.value,
+		'ops-team'
+	);
+
+	const validation = await session.config.validateProviderKey(
+		create(ValidateProviderKeyRequestSchema, { provider: 'modrinth', apiKey: 'demo-key' })
+	);
+	assert.equal(validation.valid, false);
+	assert.match(validation.message, /unavailable in the public demo/);
 });
 
 test('unknown server gives predictable not found errors', async () => {

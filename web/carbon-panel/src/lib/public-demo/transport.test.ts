@@ -74,7 +74,7 @@ test('real generated clients resolve the synthetic session and boot fleet locall
 
 	const nodes = await node.listNodes({});
 	assert.equal(nodes.nodes.length, 2);
-	assert.equal(nodes.nodes.filter((entry) => entry.status === NodeStatus.ONLINE).length, 1);
+	assert.equal(nodes.nodes.filter((entry) => entry.status === NodeStatus.ONLINE).length, 2);
 
 	const servers = await server.listServers({ fullStats: true });
 	assert.deepEqual(
@@ -86,9 +86,9 @@ test('real generated clients resolve the synthetic session and boot fleet locall
 	assert.ok(running);
 	assert.ok(Number(running.memoryUsage) > 0 && Number(running.memoryUsage) <= running.memory);
 
-	const detail = await server.getServer({ id: 'demo-vanilla' });
+	const detail = await server.getServer({ id: 'demo-server-vanilla' });
 	assert.equal(detail.server?.name, 'Demo Vanilla');
-	const logs = await server.getServerLogs({ id: 'demo-vanilla', tail: 2 });
+	const logs = await server.getServerLogs({ id: 'demo-server-vanilla', tail: 2 });
 	assert.equal(logs.logs.length, 2);
 
 	assert.equal(fetchCalls, 0, 'no demo RPC may fall through to window.fetch');
@@ -97,7 +97,7 @@ test('real generated clients resolve the synthetic session and boot fleet locall
 test('missing methods and unknown services fail with typed Unimplemented', async () => {
 	const { server } = clients();
 	await assert.rejects(
-		() => server.startServer({ id: 'demo-vanilla' }),
+		() => server.startServer({ id: 'demo-server-vanilla' }),
 		(error) => error instanceof ConnectError && error.code === Code.Unimplemented
 	);
 	await assert.rejects(

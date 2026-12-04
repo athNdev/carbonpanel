@@ -60,6 +60,39 @@ function parseUrl(input: RequestInfo | URL): URL | null {
 	}
 }
 
+/**
+ * Decode a pathname until it stops changing. `/%61pi/v1/x.json` and the
+ * double-encoded `/%2561pi/...` must be classified as the reserved `/api`
+ * prefix rather than falling through as a static `.json` resource.
+ */
+function decodePathname(pathname: string): string | null {
+	let current = pathname;
+	for (let round = 0; round < 4; round++) {
+		let next: string;
+		try {
+			next = decodeURIComponent(current);
+		} catch {
+			return null;
+		}
+		if (next === current) return current;
+		current = next;
+	}
+	// A path that still changes after four rounds is ambiguous. Fail closed.
+	return null;
+}
+
+/** Collapse leading slashes and dot segments so `//api`/`/x/../api` cannot bypass `/api`. */
+function normalizedPathname(pathname: string): string | null {
+	const decoded = decodePathname(pathname);
+	if (decoded === null) return null;
+	const collapsed = decoded.replace(/^\/+/, '/');
+	try {
+		return new URL(collapsed, 'http://demo.invalid').pathname.replace(/^\/+/, '/');
+	} catch {
+		return null;
+	}
+}
+
 function reservedPrefix(pathname: string): string | null {
 	return (
 		RESERVED_PREFIXES.find(
@@ -87,8 +120,12 @@ export interface PublicDemoRequestDecision {
 
 export function classifyPublicDemoRequest(url: URL, method = 'GET'): PublicDemoRequestDecision {
 	if (isLocalScheme(url)) return { allowed: true, kind: 'resource', reason: 'local scheme' };
+	const pathname = normalizedPathname(url.pathname);
+	if (pathname === null) {
+		return { allowed: false, kind: 'external', reason: 'ambiguous or malformed encoded path' };
+	}
 	if (url.origin === demoOrigin()) {
-		const reserved = reservedPrefix(url.pathname);
+		const reserved = reservedPrefix(pathname);
 		if (reserved) {
 			if (reserved === '/ws') {
 				return { allowed: false, kind: 'socket', reason: 'native WebSocket is disabled' };
@@ -98,7 +135,7 @@ export function classifyPublicDemoRequest(url: URL, method = 'GET'): PublicDemoR
 			}
 			return { allowed: false, kind: 'rpc', reason: 'RPC path is local-only' };
 		}
-		if ((method === 'GET' || method === 'HEAD') && isStaticAssetPath(url.pathname)) {
+		if ((method === 'GET' || method === 'HEAD') && isStaticAssetPath(pathname)) {
 			return { allowed: true, kind: 'resource', reason: 'static asset' };
 		}
 		return {
@@ -108,6 +145,47 @@ export function classifyPublicDemoRequest(url: URL, method = 'GET'): PublicDemoR
 		};
 	}
 	return { allowed: false, kind: 'external', reason: 'cross-origin request' };
+}
+
+/**
+ * Document navigation is intentionally less strict than fetch/resources: a
+ * same-origin UI route such as `/servers` must reach SvelteKit's router. Only
+ * reserved backend prefixes, cross-origin targets and ambiguous encodings are
+ * refused. Blob URLs are the demo's local download transport.
+ */
+export function classifyPublicDemoNavigation(url: URL): PublicDemoRequestDecision {
+	if (url.protocol === 'blob:') {
+		return { allowed: true, kind: 'navigation', reason: 'local blob download' };
+	}
+	if (url.origin !== demoOrigin()) {
+		return { allowed: false, kind: 'external', reason: 'cross-origin navigation' };
+	}
+	const pathname = normalizedPathname(url.pathname);
+	if (pathname === null) {
+		return { allowed: false, kind: 'navigation', reason: 'ambiguous or malformed encoded path' };
+	}
+	const reserved = reservedPrefix(pathname);
+	if (reserved) {
+		if (reserved === '/ws') {
+			return { allowed: false, kind: 'socket', reason: 'native WebSocket is disabled' };
+		}
+		if (reserved === '/api') {
+			return { allowed: false, kind: 'rest', reason: 'reserved REST path' };
+		}
+		return { allowed: false, kind: 'rpc', reason: 'reserved RPC path' };
+	}
+	return { allowed: true, kind: 'navigation', reason: 'same-origin UI route' };
+}
+
+function navigationDenied(
+	event: Event,
+	url: URL,
+	reason: string,
+	runtime: PublicDemoRuntime
+): void {
+	event.preventDefault();
+	event.stopImmediatePropagation();
+	runtime.recordDenied('navigation', 'GET', url.toString(), reason);
 }
 
 type GuardWindow = Window &
@@ -135,11 +213,13 @@ export function installPublicDemoNetworkGuard(runtime: PublicDemoRuntime): boole
 		}
 		if (isLocalScheme(url)) return originalFetch(input as RequestInfo, init);
 
-		const reserved = url.origin === demoOrigin() ? reservedPrefix(url.pathname) : null;
-		if (reserved === '/api') {
+		const pathname = normalizedPathname(url.pathname);
+		const reserved =
+			pathname !== null && url.origin === demoOrigin() ? reservedPrefix(pathname) : null;
+		if (reserved === '/api' && pathname !== null) {
 			const request =
 				input instanceof Request ? input : new Request(url.toString(), { ...(init ?? {}), method });
-			const handled = await runtime.dispatchRest(method, url.pathname, request);
+			const handled = await runtime.dispatchRest(method, pathname, request);
 			if (handled) return handled;
 			runtime.recordDenied('rest', method, url.toString(), 'no demo REST handler');
 			return demoJson(501, 'rest', 'This API is not available in the public demo.');
@@ -281,7 +361,16 @@ export function installPublicDemoNetworkGuard(runtime: PublicDemoRuntime): boole
 		(window as unknown as Record<string, unknown>).WebTransport = DemoNativeSocketBlocked;
 	}
 	if (navigator.sendBeacon) {
-		navigator.sendBeacon = () => false;
+		navigator.sendBeacon = (url: string | URL) => {
+			const parsed = parseUrl(url);
+			runtime.recordDenied(
+				'external',
+				'POST',
+				parsed ? parsed.toString() : String(url),
+				'navigator.sendBeacon is disabled in the public demo'
+			);
+			return false;
+		};
 	}
 	if (navigator.serviceWorker?.register) {
 		navigator.serviceWorker.register = () =>
@@ -296,7 +385,7 @@ export function installPublicDemoNetworkGuard(runtime: PublicDemoRuntime): boole
 			runtime.recordDenied('navigation', 'OPEN', String(url), 'invalid URL');
 			return null;
 		}
-		const decision = classifyPublicDemoRequest(parsed, 'GET');
+		const decision = classifyPublicDemoNavigation(parsed);
 		if (!decision.allowed) {
 			runtime.recordDenied('navigation', 'OPEN', parsed.toString(), decision.reason);
 			return null;
@@ -304,44 +393,146 @@ export function installPublicDemoNetworkGuard(runtime: PublicDemoRuntime): boole
 		return originalOpen(url, target, features);
 	};
 
-	document.addEventListener(
-		'click',
-		(event) => {
-			const anchor = (event.target as Element | null)?.closest?.('a[href]');
-			if (!anchor) return;
-			const href = anchor.getAttribute('href');
-			if (!href || href.startsWith('#') || href.startsWith('mailto:') || href.startsWith('tel:')) {
+	const onClick = (event: Event): void => {
+		const anchor = (event.target as Element | null)?.closest?.('a[href]');
+		if (!anchor) return;
+		const href = anchor.getAttribute('href');
+		if (!href || href.startsWith('#') || href.startsWith('mailto:') || href.startsWith('tel:')) {
+			return;
+		}
+		const parsed = parseUrl(href);
+		if (!parsed) return;
+		const decision = classifyPublicDemoNavigation(parsed);
+		if (!decision.allowed) {
+			navigationDenied(event, parsed, decision.reason, runtime);
+		}
+	};
+	document.addEventListener('click', onClick, true);
+
+	// A detached anchor (the stream-download pattern) never reaches the
+	// document listener, so the click entry point itself must consult the
+	// navigation policy. Allowed blob/UI targets keep the native behaviour.
+	const originalAnchorClick = HTMLAnchorElement.prototype.click;
+	HTMLAnchorElement.prototype.click = function (this: HTMLAnchorElement) {
+		const href = this.getAttribute('href');
+		if (href) {
+			const parsed = parseUrl(href);
+			if (!parsed || !classifyPublicDemoNavigation(parsed).allowed) {
+				runtime.recordDenied(
+					'navigation',
+					'GET',
+					parsed ? parsed.toString() : href,
+					parsed ? classifyPublicDemoNavigation(parsed).reason : 'invalid anchor URL'
+				);
 				return;
 			}
-			const parsed = parseUrl(href);
-			if (!parsed) return;
-			const decision = classifyPublicDemoRequest(parsed, 'GET');
-			if (!decision.allowed) {
-				event.preventDefault();
-				event.stopImmediatePropagation();
-				runtime.recordDenied('navigation', 'GET', parsed.toString(), decision.reason);
-			}
-		},
-		true
-	);
+		}
+		return originalAnchorClick.call(this);
+	};
 
-	document.addEventListener(
-		'submit',
-		(event) => {
-			const form = event.target as HTMLFormElement | null;
-			const action = form?.getAttribute('action');
-			if (!action) return;
-			const parsed = parseUrl(action);
-			if (!parsed) return;
-			const decision = classifyPublicDemoRequest(parsed, 'POST');
-			if (!decision.allowed) {
-				event.preventDefault();
-				event.stopImmediatePropagation();
-				runtime.recordDenied('navigation', 'POST', parsed.toString(), decision.reason);
+	const onSubmit = (event: Event): void => {
+		const form = event.target as HTMLFormElement | null;
+		const action = form?.getAttribute('action') ?? null;
+		const method = (form?.getAttribute('method') || 'get').toLowerCase();
+		// A form without an action submits to the current document. There is no
+		// demo backend for that write, so classify it as a refusal instead of
+		// silently letting the browser reload the SPA.
+		if (action === null || action.trim() === '') {
+			const target = parseUrl(window.location.href);
+			// Block the browser's native submit/reload but let Svelte's local
+			// onsubmit handler continue running for demo interactions.
+			event.preventDefault();
+			runtime.recordDenied(
+				'navigation',
+				'POST',
+				target ? target.toString() : String(action),
+				'form submission without an action'
+			);
+			return;
+		}
+		const parsed = parseUrl(action);
+		if (!parsed) {
+			event.preventDefault();
+			event.stopImmediatePropagation();
+			runtime.recordDenied('navigation', method.toUpperCase(), action, 'invalid form action');
+			return;
+		}
+		const decision = classifyPublicDemoNavigation(parsed);
+		if (!decision.allowed || method !== 'get') {
+			navigationDenied(
+				event,
+				parsed,
+				decision.allowed ? 'native form writes are disabled' : decision.reason,
+				runtime
+			);
+		}
+	};
+	document.addEventListener('submit', onSubmit, true);
+
+	// Chromium exposes `window.location.assign` as an unforgeable own property,
+	// so the authoritative interception point is the Navigation API. It makes
+	// a direct `assign`/`replace` to a reserved path cancelable before the
+	// document leaves. The prototype patch is a fallback for DOMs without the
+	// Navigation API (and for tests); it only applies when writable.
+	const navigationApi = (
+		window as Window & {
+			navigation?: {
+				addEventListener: (type: string, listener: (event: Event) => void) => void;
+				removeEventListener: (type: string, listener: (event: Event) => void) => void;
+			};
+		}
+	).navigation;
+	const onNavigate = (event: Event): void => {
+		const destination = (event as Event & { destination?: { url?: string }; cancelable?: boolean })
+			.destination;
+		if (!destination?.url) return;
+		let parsed: URL;
+		try {
+			parsed = new URL(destination.url);
+		} catch {
+			return;
+		}
+		const decision = classifyPublicDemoNavigation(parsed);
+		if (decision.allowed) return;
+		if (event.cancelable) event.preventDefault();
+		runtime.recordDenied('navigation', 'GET', parsed.toString(), decision.reason);
+	};
+	navigationApi?.addEventListener('navigate', onNavigate);
+
+	const locationPrototype = Object.getPrototypeOf(window.location) as {
+		assign?: (url: string | URL) => void;
+		replace?: (url: string | URL) => void;
+	};
+	const assignDescriptor = Object.getOwnPropertyDescriptor(locationPrototype, 'assign');
+	const replaceDescriptor = Object.getOwnPropertyDescriptor(locationPrototype, 'replace');
+	const canPatch = (descriptor?: PropertyDescriptor) =>
+		Boolean(descriptor?.writable && descriptor?.configurable);
+	const originalAssign = locationPrototype.assign;
+	const originalReplace = locationPrototype.replace;
+	const guardLocation = (original?: (url: string | URL) => void) => {
+		if (!original) return undefined;
+		return function (this: Location, url: string | URL) {
+			const parsed = parseUrl(url);
+			if (!parsed) {
+				throw new DOMException('The public demo refused an invalid URL.', 'NotAllowedError');
 			}
-		},
-		true
-	);
+			const decision = classifyPublicDemoNavigation(parsed);
+			if (!decision.allowed) {
+				runtime.recordDenied('navigation', 'GET', parsed.toString(), decision.reason);
+				throw new DOMException(
+					`The public demo refused navigation to ${parsed.pathname}.`,
+					'NotAllowedError'
+				);
+			}
+			return original.call(this, url);
+		};
+	};
+	if (canPatch(assignDescriptor) && originalAssign) {
+		locationPrototype.assign = guardLocation(originalAssign);
+	}
+	if (canPatch(replaceDescriptor) && originalReplace) {
+		locationPrototype.replace = guardLocation(originalReplace);
+	}
 
 	// Host-level CSP is the authoritative resource boundary. This observer also
 	// removes an explicitly external/reserved src before a later mutation can
@@ -386,7 +577,15 @@ export function installPublicDemoNetworkGuard(runtime: PublicDemoRuntime): boole
 		attributes: true,
 		attributeFilter: ['src', 'href', 'data']
 	});
-	runtime.registerTeardown(() => observer.disconnect());
+	runtime.registerTeardown(() => {
+		observer.disconnect();
+		document.removeEventListener('click', onClick, true);
+		document.removeEventListener('submit', onSubmit, true);
+		navigationApi?.removeEventListener('navigate', onNavigate);
+		HTMLAnchorElement.prototype.click = originalAnchorClick;
+		if (assignDescriptor && originalAssign) locationPrototype.assign = originalAssign;
+		if (replaceDescriptor && originalReplace) locationPrototype.replace = originalReplace;
+	});
 
 	return true;
 }

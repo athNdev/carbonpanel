@@ -28,12 +28,20 @@ import {
 	NodeStatus,
 	type Node as NodeMessage
 } from '$lib/proto/carbonpanel/v1/node_pb';
+import { findDemoFleet } from './fleet/registry';
+import {
+	DEMO_NODE_EDGE_ID,
+	DEMO_NODE_LOCAL_ID,
+	DEMO_SERVER_MODDED_ID,
+	DEMO_SERVER_PAPER_ID,
+	DEMO_SERVER_VANILLA_ID
+} from './ids';
 
 export const DEMO_FIXTURE_VERSION = 1;
 export const PUBLIC_DEMO_GLOBAL = '__CARBON_PUBLIC_DEMO__';
 
-const NODE_LOCAL_ID = 'demo-node-local';
-const NODE_EDGE_ID = 'demo-node-edge';
+const NODE_LOCAL_ID = DEMO_NODE_LOCAL_ID;
+const NODE_EDGE_ID = DEMO_NODE_EDGE_ID;
 const NODE_LOCAL_MEMORY_MB = 16_384n;
 const NODE_EDGE_MEMORY_MB = 8_192n;
 
@@ -120,8 +128,8 @@ function demoNodes(servers: Server[]): NodeMessage[] {
 		create(NodeSchema, {
 			id: NODE_LOCAL_ID,
 			name: 'Demo Local',
-			host: 'demo-node.local',
-			advertisedIp: '192.0.2.10',
+			host: 'unix:///var/run/docker.sock',
+			advertisedIp: '127.0.0.1',
 			enabled: true,
 			status: NodeStatus.ONLINE,
 			isLocal: true,
@@ -138,10 +146,10 @@ function demoNodes(servers: Server[]): NodeMessage[] {
 		create(NodeSchema, {
 			id: NODE_EDGE_ID,
 			name: 'Demo Edge',
-			host: 'demo-edge.local',
-			advertisedIp: '198.51.100.20',
+			host: 'tcp://demo-edge.invalid:2376',
+			advertisedIp: '192.0.2.10',
 			enabled: true,
-			status: NodeStatus.OFFLINE,
+			status: NodeStatus.ONLINE,
 			isLocal: false,
 			maxMemoryMb: NODE_EDGE_MEMORY_MB,
 			maxServers: 8,
@@ -166,7 +174,7 @@ function demoServers(): Server[] {
 	return [
 		create(ServerSchema, {
 			...base,
-			id: 'demo-vanilla',
+			id: DEMO_SERVER_VANILLA_ID,
 			name: 'Demo Vanilla',
 			description: 'A synthetic running vanilla Survival server.',
 			modLoader: ModLoader.VANILLA,
@@ -175,7 +183,7 @@ function demoServers(): Server[] {
 			port: 25565,
 			maxPlayers: 20,
 			memory: 4_096,
-			dataPath: '/demo/servers/demo-vanilla',
+			dataPath: '/demo/servers/demo-server-vanilla',
 			containerId: 'demo-container-vanilla',
 			lastStarted: timestampFromDate(at(-14)),
 			javaVersion: 21,
@@ -200,7 +208,7 @@ function demoServers(): Server[] {
 		}),
 		create(ServerSchema, {
 			...base,
-			id: 'demo-paper',
+			id: DEMO_SERVER_PAPER_ID,
 			name: 'Demo Paper',
 			description: 'A synthetic stopped Paper server.',
 			modLoader: ModLoader.PAPER,
@@ -209,7 +217,7 @@ function demoServers(): Server[] {
 			port: 25566,
 			maxPlayers: 10,
 			memory: 3_072,
-			dataPath: '/demo/servers/demo-paper',
+			dataPath: '/demo/servers/demo-server-paper',
 			javaVersion: 21,
 			dockerImage: 'itzg/minecraft-server:java21',
 			autoStart: false,
@@ -220,7 +228,7 @@ function demoServers(): Server[] {
 		}),
 		create(ServerSchema, {
 			...base,
-			id: 'demo-modded',
+			id: DEMO_SERVER_MODDED_ID,
 			name: 'Demo Modded',
 			description: 'A synthetic stopped NeoForge server.',
 			modLoader: ModLoader.NEOFORGE,
@@ -230,7 +238,7 @@ function demoServers(): Server[] {
 			port: 25567,
 			maxPlayers: 8,
 			memory: 6_144,
-			dataPath: '/demo/servers/demo-modded',
+			dataPath: '/demo/servers/demo-server-modded',
 			javaVersion: 21,
 			dockerImage: 'itzg/minecraft-server:java21',
 			autoStart: false,
@@ -254,7 +262,7 @@ function demoLogs(): Map<string, LogEntry[]> {
 		);
 	return new Map([
 		[
-			'demo-vanilla',
+			DEMO_SERVER_VANILLA_ID,
 			lines([
 				'[09:00:00] [Server thread/INFO]: Starting minecraft server version 1.21.4',
 				'[09:00:02] [Server thread/INFO]: Preparing level "world"',
@@ -264,7 +272,7 @@ function demoLogs(): Map<string, LogEntry[]> {
 			])
 		],
 		[
-			'demo-paper',
+			DEMO_SERVER_PAPER_ID,
 			lines([
 				'[08:40:00] [Server thread/INFO]: Starting minecraft server version 1.21.4',
 				'[08:40:03] [Server thread/INFO]: Done (2.809s)! For help, type "help"',
@@ -272,7 +280,7 @@ function demoLogs(): Map<string, LogEntry[]> {
 			])
 		],
 		[
-			'demo-modded',
+			DEMO_SERVER_MODDED_ID,
 			lines([
 				'[08:10:00] [Server thread/INFO]: Starting minecraft server version 1.21.1',
 				'[08:10:06] [Server thread/INFO]: NeoForge 21.1.84 initialized',
@@ -411,7 +419,11 @@ export class PublicDemoRuntime {
 	}
 
 	properties(): PublicDemoProperties {
-		const servers = this.model.servers;
+		// Once OSS-516's fleet is registered it is the single source of truth;
+		// the runtime model is only the pre-registration boot fallback.
+		const fleet = findDemoFleet(this);
+		const servers = fleet ? fleet.state.servers() : this.model.servers;
+		const nodes = fleet ? fleet.state.nodes() : this.model.nodes;
 		return {
 			profile: 'public-demo',
 			sourceRevision:
@@ -429,7 +441,7 @@ export class PublicDemoRuntime {
 				authenticated: true
 			},
 			counts: {
-				nodes: this.model.nodes.length,
+				nodes: nodes.length,
 				servers: servers.length,
 				running: servers.filter((server) => server.status === ServerStatus.RUNNING).length
 			},

@@ -13,6 +13,7 @@ import {
 	type WorldRevision,
 	WorldRevisionSchema
 } from '$lib/proto/carbonpanel/v1/world_pb';
+import { DEMO_NODE_LOCAL_ID, DEMO_SERVER_PAPER_ID, DEMO_SERVER_VANILLA_ID } from '../../ids';
 
 const t = (iso: string) => timestampFromDate(new Date(iso));
 
@@ -86,21 +87,31 @@ export const DEMO_WORLD_REVISIONS: Record<string, WorldRevision[]> = {
 			licenseAttestation: 'synthetic-demo-content',
 			createdBy: 'demo-operator',
 			createdAt: t('2026-03-28T14:00:00Z'),
-			bound: false
+			bound: true
 		})
 	]
 };
 
 export const DEMO_WORLD_BINDINGS: WorldBinding[] = [
 	create(WorldBindingSchema, {
-		id: 'bind-demo-atlas-survival',
-		serverId: 'srv-demo-survival',
+		id: 'bind-demo-atlas-vanilla',
+		serverId: DEMO_SERVER_VANILLA_ID,
 		levelName: 'world',
 		revisionId: 'rev-demo-atlas-2',
-		nodeId: 'node-demo-local',
+		nodeId: DEMO_NODE_LOCAL_ID,
 		generation: BigInt(3),
 		consistency: 'verified stopped',
 		boundAt: t('2026-04-02T09:35:00Z')
+	}),
+	create(WorldBindingSchema, {
+		id: 'bind-demo-creative',
+		serverId: DEMO_SERVER_PAPER_ID,
+		levelName: 'world',
+		revisionId: 'rev-demo-creative-1',
+		nodeId: DEMO_NODE_LOCAL_ID,
+		generation: BigInt(1),
+		consistency: 'verified stopped',
+		boundAt: t('2026-03-28T14:05:00Z')
 	})
 ];
 

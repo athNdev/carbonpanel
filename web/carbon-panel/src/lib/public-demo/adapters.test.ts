@@ -11,8 +11,16 @@ import {
 	StartServerRequestSchema
 } from '$lib/proto/carbonpanel/v1/server_pb';
 import { GetServerConfigRequestSchema } from '$lib/proto/carbonpanel/v1/config_pb';
-import { SearchDatapacksRequestSchema } from '$lib/proto/carbonpanel/v1/datapack_pb';
-import { ListWorldEntriesRequestSchema } from '$lib/proto/carbonpanel/v1/world_pb';
+import {
+	ListDatapacksRequestSchema,
+	SearchDatapacksRequestSchema
+} from '$lib/proto/carbonpanel/v1/datapack_pb';
+import {
+	BindWorldRequestSchema,
+	ListBindingsRequestSchema,
+	ListWorldEntriesRequestSchema,
+	UnbindWorldRequestSchema
+} from '$lib/proto/carbonpanel/v1/world_pb';
 import { ListWorldViewTargetsRequestSchema } from '$lib/proto/carbonpanel/v1/worldview_pb';
 import {
 	AuthMessageSchema,
@@ -51,6 +59,7 @@ function combinedRuntime(): PublicDemoRuntime {
 test('every slice registers its services and methods on the demo runtime', async () => {
 	const runtime = combinedRuntime();
 	const properties = runtime.properties();
+	assert.deepEqual(properties.counts, { nodes: 2, servers: 3, running: 1 });
 	const byName = new Map(properties.services.map((service) => [service.typeName, service]));
 
 	const expected: Array<[string, string]> = [
@@ -114,6 +123,65 @@ test('every slice registers its services and methods on the demo runtime', async
 	)) as { server?: { status: ServerStatus } };
 	assert.equal(detail.server?.status, ServerStatus.STOPPED);
 	assert.ok(registered(runtime, 'carbonpanel.v1.ServerService'));
+});
+
+test('world bind/unbind read back through the registered WorldService', async () => {
+	const runtime = combinedRuntime();
+	const world = implementation(runtime, 'carbonpanel.v1.WorldService');
+
+	const before = (await world.listBindings(
+		create(ListBindingsRequestSchema, { serverId: 'demo-server-modded' })
+	)) as { bindings: Array<{ revisionId: string }> };
+	assert.equal(before.bindings.length, 0);
+
+	const bound = (await world.bindWorld(
+		create(BindWorldRequestSchema, {
+			serverId: 'demo-server-modded',
+			levelName: 'world',
+			revisionId: 'rev-demo-atlas-2',
+			window: 'now',
+			requestId: 'adapter-bind'
+		})
+	)) as { outcome: string };
+	assert.equal(bound.outcome, 'applied');
+
+	const after = (await world.listBindings(
+		create(ListBindingsRequestSchema, { serverId: 'demo-server-modded' })
+	)) as { bindings: Array<{ revisionId: string }> };
+	assert.equal(after.bindings.length, 1);
+	assert.equal(after.bindings[0]?.revisionId, 'rev-demo-atlas-2');
+
+	const unbound = (await world.unbindWorld(
+		create(UnbindWorldRequestSchema, {
+			serverId: 'demo-server-modded',
+			levelName: 'world',
+			requestId: 'adapter-unbind'
+		})
+	)) as { removed: boolean };
+	assert.equal(unbound.removed, true);
+	const empty = (await world.listBindings(
+		create(ListBindingsRequestSchema, { serverId: 'demo-server-modded' })
+	)) as { bindings: unknown[] };
+	assert.equal(empty.bindings.length, 0);
+});
+
+test('content and settings fixtures use the canonical demo server IDs', async () => {
+	const runtime = combinedRuntime();
+	const datapacks = implementation(runtime, 'carbonpanel.v1.DatapackService');
+	const installed = (await datapacks.listDatapacks(
+		create(ListDatapacksRequestSchema, { serverId: 'demo-server-vanilla' })
+	)) as { datapacks: Array<{ fileName: string }> };
+	assert.ok(installed.datapacks.some((entry) => entry.fileName === 'terra-sample.zip'));
+
+	const worldView = implementation(runtime, 'carbonpanel.v1.WorldViewService');
+	const targets = (await worldView.listWorldViewTargets(
+		create(ListWorldViewTargetsRequestSchema, {})
+	)) as { targets: Array<{ serverId: string; nodeId: string }> };
+	assert.ok(targets.targets.length >= 2);
+	for (const target of targets.targets) {
+		assert.match(target.serverId, /^demo-server-/);
+		assert.equal(target.nodeId, 'demo-node-local');
+	}
 });
 
 function send(socket: LocalDemoSocket, message: WebSocketClientMessage): void {

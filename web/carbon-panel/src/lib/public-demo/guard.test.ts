@@ -5,7 +5,11 @@ import test, { afterEach, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import '../../../test/dom-setup.mjs';
 import { PublicDemoRuntime } from './runtime';
-import { installPublicDemoNetworkGuard } from './guard';
+import {
+	classifyPublicDemoNavigation,
+	classifyPublicDemoRequest,
+	installPublicDemoNetworkGuard
+} from './guard';
 
 const originals = {
 	fetch: globalThis.fetch,
@@ -23,6 +27,7 @@ beforeEach(() => {
 
 afterEach(() => {
 	runtime.reset();
+	document.body.innerHTML = '';
 	globalThis.fetch = originals.fetch;
 	window.XMLHttpRequest = originals.xhr;
 	window.WebSocket = originals.websocket;
@@ -67,6 +72,97 @@ test('fetch allows static assets and local REST, and refuses everything else', a
 	const rpc = await fetch('/carbonpanel.v1.ServerService/ListServers', { method: 'POST' });
 	assert.equal(rpc.status, 501);
 	assert.equal(runtime.properties().deniedRequests.length >= 3, true);
+});
+
+test('navigation policy allows same-origin UI routes and blocks reserved prefixes', () => {
+	const base = 'http://localhost/';
+	assert.equal(classifyPublicDemoNavigation(new URL('/servers', base)).allowed, true);
+	assert.equal(classifyPublicDemoNavigation(new URL('/servers/one/world', base)).allowed, true);
+	assert.equal(classifyPublicDemoNavigation(new URL('/servers?x=1', base)).allowed, true);
+	assert.equal(classifyPublicDemoNavigation(new URL('/api/v1/x', base)).allowed, false);
+	assert.equal(classifyPublicDemoNavigation(new URL('/ws', base)).allowed, false);
+	assert.equal(
+		classifyPublicDemoNavigation(new URL('https://example.invalid/servers', base)).allowed,
+		false
+	);
+	// Fetch/resource classification stays strict for the same UI route.
+	assert.equal(classifyPublicDemoRequest(new URL('/servers', base), 'GET').allowed, false);
+});
+
+test('document clicks navigate UI links and prevent reserved ones', () => {
+	globalThis.fetch = originals.fetch;
+	installPublicDemoNetworkGuard(runtime);
+
+	const internal = document.createElement('a');
+	internal.href = '/servers';
+	document.body.append(internal);
+	const internalClick = new MouseEvent('click', { bubbles: true, cancelable: true });
+	internal.dispatchEvent(internalClick);
+	assert.equal(internalClick.defaultPrevented, false);
+
+	const reserved = document.createElement('a');
+	reserved.href = '/api/v1/private';
+	document.body.append(reserved);
+	const reservedClick = new MouseEvent('click', { bubbles: true, cancelable: true });
+	reserved.dispatchEvent(reservedClick);
+	assert.equal(reservedClick.defaultPrevented, true);
+	assert.ok(runtime.properties().deniedRequests.some((entry) => entry.kind === 'navigation'));
+});
+
+test('encoded reserved paths cannot masquerade as static resources', async () => {
+	globalThis.fetch = originals.fetch;
+	installPublicDemoNetworkGuard(runtime);
+
+	const encoded = await fetch('/%61pi/v1/x.json');
+	assert.equal(encoded.status, 501);
+	assert.equal((await encoded.json()).error.code, 'public_demo_unavailable');
+
+	const doubleEncoded = await fetch('/%2561pi/v1/x.json');
+	assert.equal(doubleEncoded.status, 501);
+
+	const encodedRpc = await fetch('/carbonpanel%2Ev1.ServerService/ListServers');
+	assert.equal(encodedRpc.status, 501);
+	assert.ok(runtime.properties().deniedRequests.length >= 3);
+});
+
+test('beacons, actionless forms and detached downloads are blocked and recorded', async () => {
+	globalThis.fetch = originals.fetch;
+	installPublicDemoNetworkGuard(runtime);
+
+	assert.equal(navigator.sendBeacon('/api/v1/beacon', 'data'), false);
+	assert.ok(runtime.properties().deniedRequests.some((entry) => entry.kind === 'external'));
+
+	const form = document.createElement('form');
+	document.body.append(form);
+	const submit = new Event('submit', { bubbles: true, cancelable: true });
+	form.dispatchEvent(submit);
+	assert.equal(submit.defaultPrevented, true);
+	assert.ok(
+		runtime.properties().deniedRequests.some((entry) => /without an action/.test(entry.reason))
+	);
+
+	const reservedForm = document.createElement('form');
+	reservedForm.setAttribute('action', '/api/v1/form');
+	reservedForm.setAttribute('method', 'post');
+	document.body.append(reservedForm);
+	const reservedSubmit = new Event('submit', { bubbles: true, cancelable: true });
+	reservedForm.dispatchEvent(reservedSubmit);
+	assert.equal(reservedSubmit.defaultPrevented, true);
+
+	const count = runtime.properties().deniedRequests.length;
+	const detached = document.createElement('a');
+	detached.setAttribute('href', '/api/v1/download/session');
+	detached.click();
+	assert.equal(runtime.properties().deniedRequests.length, count + 1);
+});
+
+test('window.location.assign refuses reserved paths with a typed error', () => {
+	installPublicDemoNetworkGuard(runtime);
+	assert.throws(
+		() => window.location.assign('/api/v1/auth/oidc/login'),
+		(error: unknown) => error instanceof DOMException && error.name === 'NotAllowedError'
+	);
+	assert.ok(runtime.properties().deniedRequests.some((entry) => entry.kind === 'navigation'));
 });
 
 test('XHR, beacons and native sockets fail closed without external traffic', async () => {

@@ -60,14 +60,14 @@ function findTask(state: DemoSettingsSessionState, id: string): DemoTaskRecord {
 	throw new ConnectError('task not found', Code.NotFound);
 }
 
-function nextTaskId(state: DemoSettingsSessionState): string {
-	const id = `task-demo-${state.nextTaskSeq}`;
+function nextTaskId(state: DemoSettingsSessionState, serverId: string): string {
+	const id = `task-demo-${serverId}-${state.nextTaskSeq}`;
 	state.nextTaskSeq += 1;
 	return id;
 }
 
-function nextExecutionId(state: DemoSettingsSessionState): string {
-	const id = `exec-demo-${state.nextExecutionSeq}`;
+function nextExecutionId(state: DemoSettingsSessionState, serverId: string): string {
+	const id = `exec-demo-${serverId}-${state.nextExecutionSeq}`;
 	state.nextExecutionSeq += 1;
 	return id;
 }
@@ -103,7 +103,7 @@ export function createDemoTaskHandlers(state: DemoSettingsSessionState) {
 			}
 			const now = timestampFromMs(Date.UTC(2026, 11, 4, 12, 0, 0));
 			const task = create(ScheduledTaskSchema, {
-				id: nextTaskId(state),
+				id: nextTaskId(state, req.serverId),
 				serverId: req.serverId,
 				name: req.name,
 				description: req.description,
@@ -228,7 +228,7 @@ export function createDemoTaskHandlers(state: DemoSettingsSessionState) {
 		async triggerTask(req: TriggerTaskRequest) {
 			const record = findTask(state, req.id);
 			const execution = create(TaskExecutionSchema, {
-				id: nextExecutionId(state),
+				id: nextExecutionId(state, record.task.serverId),
 				taskId: record.task.id,
 				serverId: record.task.serverId,
 				status: ExecutionStatus.COMPLETED,

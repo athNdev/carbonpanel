@@ -21,6 +21,8 @@ const publicDemoAliases = {
 	'$lib/api/panel-transport': 'src/lib/public-demo/transport.ts',
 	'$lib/api/panel-session': 'src/lib/public-demo/session.ts',
 	'$lib/api/panel-demo-banner.svelte': 'src/lib/public-demo/DemoBanner.svelte',
+	'$lib/api/session-persistence': 'src/lib/public-demo/session-persistence.ts',
+	'$lib/api/download-url': 'src/lib/public-demo/download-url.ts',
 	'$lib/stores/websocket-dependencies': 'src/lib/public-demo/websocket.ts'
 };
 

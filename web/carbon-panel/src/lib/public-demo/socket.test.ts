@@ -61,7 +61,7 @@ test('auth, subscription snapshot, command refusal and pong stay local', async (
 				type: WSMessageType.WS_MESSAGE_TYPE_SUBSCRIBE,
 				payload: {
 					case: 'subscribe',
-					value: create(SubscribeMessageSchema, { serverId: 'demo-vanilla', tail: 3 })
+					value: create(SubscribeMessageSchema, { serverId: 'demo-server-vanilla', tail: 3 })
 				}
 			})
 		)
@@ -82,7 +82,7 @@ test('auth, subscription snapshot, command refusal and pong stay local', async (
 				payload: {
 					case: 'command',
 					value: create(CommandMessageSchema, {
-						serverId: 'demo-vanilla',
+						serverId: 'demo-server-vanilla',
 						command: 'op demo'
 					})
 				}

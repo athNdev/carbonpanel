@@ -2,6 +2,7 @@
 
 import { create } from '@bufbuild/protobuf';
 import { timestampFromDate } from '@bufbuild/protobuf/wkt';
+import { Code, ConnectError } from '@connectrpc/connect';
 import { ModLoader } from '$lib/proto/carbonpanel/v1/common_pb';
 import {
 	BindWorldResponseSchema,
@@ -41,6 +42,7 @@ import {
 	DEMO_WORLD_REVISIONS
 } from './fixtures/world-library';
 import { WorldBindingSchema } from '$lib/proto/carbonpanel/v1/world_pb';
+import { DEMO_NODE_LOCAL_ID } from '../ids';
 
 function ts(iso = '2026-04-01T12:00:00Z') {
 	return timestampFromDate(new Date(iso));
@@ -134,6 +136,33 @@ export class DemoWorldLibraryServiceImpl implements DemoWorldLibraryService {
 	}
 
 	async bindWorld(input: BindWorldInput): Promise<BindWorldResponse> {
+		const revision = this.findRevision(input.revisionId);
+		if (!revision) {
+			throw new ConnectError('World revision not found.', Code.NotFound);
+		}
+		const existing = this.seed.bindings.find(
+			(binding) => binding.serverId === input.serverId && binding.levelName === input.levelName
+		);
+		const binding = create(WorldBindingSchema, {
+			id: existing?.id ?? `bind-demo-${input.serverId}-${input.levelName}`,
+			serverId: input.serverId,
+			levelName: input.levelName,
+			revisionId: input.revisionId,
+			nodeId: existing?.nodeId ?? DEMO_NODE_LOCAL_ID,
+			generation: (existing?.generation ?? 0n) + 1n,
+			consistency: 'verified stopped',
+			boundAt: ts()
+		});
+		this.seed.bindings = [
+			...this.seed.bindings.filter(
+				(candidate) =>
+					!(candidate.serverId === input.serverId && candidate.levelName === input.levelName)
+			),
+			binding
+		];
+		for (const candidate of this.seed.revisions[revision.worldEntryId] ?? []) {
+			candidate.bound = candidate.id === input.revisionId;
+		}
 		return create(BindWorldResponseSchema, {
 			operationId: `op-${input.requestId}`,
 			outcome: 'applied',
@@ -141,12 +170,37 @@ export class DemoWorldLibraryServiceImpl implements DemoWorldLibraryService {
 		});
 	}
 
-	async unbindWorld(_input: UnbindWorldInput): Promise<{ removed: boolean }> {
+	async unbindWorld(input: UnbindWorldInput): Promise<{ removed: boolean }> {
+		const index = this.seed.bindings.findIndex(
+			(binding) => binding.serverId === input.serverId && binding.levelName === input.levelName
+		);
+		if (index < 0) return { removed: false };
+		const [removed] = this.seed.bindings.splice(index, 1);
+		const stillBound = this.seed.bindings.some(
+			(binding) => binding.revisionId === removed.revisionId
+		);
+		if (!stillBound) {
+			const revision = this.findRevision(removed.revisionId);
+			if (revision) revision.bound = false;
+		}
 		return { removed: true };
 	}
 
 	async resolveWorldOperation(_input: ResolveOperationInput): Promise<{ outcome: string }> {
-		return { outcome: 'recovered' };
+		// There is no operation journal in the demo model, so claiming recovery
+		// would be a success without state. Refuse with a typed Connect error.
+		throw new ConnectError(
+			'World operation recovery is not modeled in the public demo.',
+			Code.Unimplemented
+		);
+	}
+
+	private findRevision(revisionId: string): WorldRevision | undefined {
+		for (const list of Object.values(this.seed.revisions)) {
+			const found = list.find((revision) => revision.id === revisionId);
+			if (found) return found;
+		}
+		return undefined;
 	}
 
 	async getWorldConfigSchema(input: ConfigSchemaInput): Promise<WorldConfigSchema | undefined> {

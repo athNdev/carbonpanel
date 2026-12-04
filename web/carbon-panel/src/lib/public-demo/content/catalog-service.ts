@@ -38,6 +38,7 @@ import {
 	DEMO_MOD_RESULTS,
 	DEMO_MOD_VERSIONS
 } from './fixtures/catalog';
+import { DEMO_SERVER_VANILLA_ID } from '../ids';
 
 function normalize(s: string): string {
 	return s.trim().toLowerCase();
@@ -53,6 +54,7 @@ export class DemoCatalogService implements DemoDatapackService, DemoModBrowseSer
 		string,
 		ReturnType<typeof create<typeof InstalledDatapackSchema>>[]
 	>();
+	private installedModsByServer = new Map<string, string[]>();
 
 	constructor() {
 		this.reset();
@@ -61,9 +63,15 @@ export class DemoCatalogService implements DemoDatapackService, DemoModBrowseSer
 	reset(): void {
 		this.installedByServer.clear();
 		this.installedByServer.set(
-			'srv-demo-survival',
+			DEMO_SERVER_VANILLA_ID,
 			DEMO_INSTALLED_DATAPACKS.map((d) => create(InstalledDatapackSchema, d))
 		);
+		this.installedModsByServer.clear();
+	}
+
+	/** Read-back for the synthetic installed-mod state (no list RPC exists yet). */
+	listInstalledMods(serverId: string): string[] {
+		return [...(this.installedModsByServer.get(serverId) ?? [])];
 	}
 
 	async searchDatapacks(request: SearchDatapacksRequest): Promise<SearchDatapacksResponse> {
@@ -171,13 +179,29 @@ export class DemoCatalogService implements DemoDatapackService, DemoModBrowseSer
 	}
 
 	async installMods(request: InstallModsRequest): Promise<InstallModsResponse> {
-		const installed = request.items.map((item) => item.name || item.fileName).filter(Boolean);
+		const current = this.installedModsByServer.get(request.serverId) ?? [];
+		const installed: string[] = [];
+		const errors: string[] = [];
+		for (const item of request.items) {
+			const fileName = (item.fileName || item.name || '').trim();
+			if (!fileName) {
+				errors.push('A mod item has no file name.');
+				continue;
+			}
+			if (!current.includes(fileName)) current.push(fileName);
+			installed.push(fileName);
+		}
+		this.installedModsByServer.set(request.serverId, current);
+		const success = errors.length === 0 && installed.length > 0;
 		return create(InstallModsResponseSchema, {
-			success: true,
+			success,
 			installed,
-			errors: [],
-			message:
-				installed.length > 0 ? `Installed ${installed.length} demo mod(s)` : 'No mods installed'
+			errors,
+			message: success
+				? `Installed ${installed.length} demo mod(s)`
+				: installed.length > 0
+					? `Installed ${installed.length} demo mod(s); ${errors.length} item(s) failed`
+					: 'No mods installed'
 		});
 	}
 }
