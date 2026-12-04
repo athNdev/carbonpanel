@@ -271,12 +271,13 @@ test('the migrated controls keep labels, accessible names and read-only states',
 			'Port cannot be changed for proxy-enabled servers'
 		);
 
-		// The four stop-only runtime inputs stay editable while active so their
-		// draft can be scheduled instead of being applied now.
+		// The stop-only runtime inputs, including memory, stay editable while
+		// active so their draft can be scheduled instead of being applied now.
 		assert.equal(control<HTMLSelectElement>(ui.target, 'mc_version').disabled, false);
 		assert.equal(control<HTMLSelectElement>(ui.target, 'mod_loader').disabled, false);
 		assert.equal(control<HTMLSelectElement>(ui.target, 'loader_version').disabled, false);
 		assert.equal(control<HTMLSelectElement>(ui.target, 'docker_image').disabled, false);
+		assert.equal(control<HTMLInputElement>(ui.target, 'memory').disabled, false);
 
 		const detached = control(ui.target, 'detached');
 		assert.equal(detached.type, 'checkbox', 'the former switch is a Carbon-native checkbox');

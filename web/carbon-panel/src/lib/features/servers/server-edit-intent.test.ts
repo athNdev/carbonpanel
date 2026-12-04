@@ -89,12 +89,13 @@ test('loaders that take a build pin are the only ones that keep Loader Version',
 	}
 });
 
-test('the four explicit runtime inputs are schedulable; ports/memory/overrides are not', () => {
+test('the explicit runtime inputs are schedulable; ports and overrides are not', () => {
 	for (const field of SCHEDULABLE_RUNTIME_FIELDS) {
 		assert.equal(SERVER_EDIT_FIELD_RULES[field].effect, 'runtime', field);
 		assert.equal(SERVER_EDIT_FIELD_RULES[field].schedulable, true, field);
 	}
-	for (const field of ['port', 'maxPlayers', 'memory', 'additionalPorts', 'dockerOverrides']) {
+	assert.equal(SERVER_EDIT_FIELD_RULES.memory.schedulable, true, 'memory joins the typed patch');
+	for (const field of ['port', 'maxPlayers', 'additionalPorts', 'dockerOverrides']) {
 		assert.equal(SERVER_EDIT_FIELD_RULES[field as ServerEditField].effect, 'stopped-only', field);
 		assert.equal(SERVER_EDIT_FIELD_RULES[field as ServerEditField].schedulable, false, field);
 	}
@@ -164,8 +165,8 @@ test('active mixed drafts save only safe metadata and keep the other draft', () 
 	const plan = planServerEdit(form, baseline, active);
 
 	assert.deepEqual(plan.immediate, ['name', 'description']);
-	assert.deepEqual(plan.schedulable, ['name', 'mcVersion']);
-	assert.deepEqual(plan.blocked, ['memory']);
+	assert.deepEqual(plan.schedulable, ['name', 'memory', 'mcVersion']);
+	assert.deepEqual(plan.blocked, []);
 	assert.deepEqual(plan.leftovers, ['memory', 'mcVersion']);
 	assert.equal(plan.canSaveImmediately, true);
 	assert.equal(plan.includesRuntime, true);
@@ -282,6 +283,28 @@ test('a whitespace-only name is refused before scheduling', () => {
 	assert.equal(serverScheduleIntentError(intent), 'Enter a server name before scheduling.');
 });
 
+test('memory schedules the exact MB value and refuses a non-positive draft', () => {
+	const baseline = baseForm();
+	const form = snapshotServerForm(baseline);
+	form.memory = 2045;
+
+	const plan = planServerEdit(form, baseline, active);
+	const intent = buildServerScheduleIntent(form, baseline, plan);
+
+	assert.deepEqual(intent.changes, [
+		{ field: 'memory', label: 'Memory', value: '2045', original: '4096' }
+	]);
+	assert.equal(serverScheduleIntentError(intent), '');
+
+	form.memory = 0;
+	const invalidPlan = planServerEdit(form, baseline, active);
+	const invalid = buildServerScheduleIntent(form, baseline, invalidPlan);
+	assert.equal(
+		serverScheduleIntentError(invalid),
+		'Enter a positive Memory (MB) value before scheduling.'
+	);
+});
+
 test('an immediate save re-baselines only the sent fields', () => {
 	const baseline = baseForm();
 	const form = snapshotServerForm(baseline);
@@ -293,6 +316,6 @@ test('an immediate save re-baselines only the sent fields', () => {
 	const next = applyImmediateSaveToBaseline(baseline, sent, plan.immediate);
 
 	assert.equal(next.name, 'renamed');
-	assert.equal(next.memory, 4096, 'the unsent stop-only draft stays dirty');
+	assert.equal(next.memory, 4096, 'the unsent runtime draft stays dirty');
 	assert.equal(next.mcVersion, '1.21.1');
 });

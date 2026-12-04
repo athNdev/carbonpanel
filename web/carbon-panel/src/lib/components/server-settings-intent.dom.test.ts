@@ -381,17 +381,84 @@ test('a non-schedulable stop-only draft is refused with a stop reason and kept',
 	try {
 		await flush();
 		type(control(ui.settingsTarget, 'name'), 'renamed');
-		type(control(ui.settingsTarget, 'memory'), '8192');
+		type(control(ui.settingsTarget, 'port'), '25570');
 		await flush();
 
 		assert.ok(button(ui.settingsTarget, 'Save available changes'));
-		assert.match(ui.settingsTarget.textContent ?? '', /Stop the server to apply Memory/);
+		assert.match(ui.settingsTarget.textContent ?? '', /Stop the server to apply Port/);
 		button(ui.settingsTarget, 'Save available changes')!.click();
 		await flush();
 		assert.equal(updates.length, 1);
 		assert.equal(updates[0].name, 'renamed');
-		assert.equal(updates[0].memory, 0, 'the unsupported stop-only value is not sent');
-		assert.equal(control(ui.settingsTarget, 'memory').value, '8192', 'the draft is preserved');
+		assert.equal(updates[0].port, undefined, 'the unsupported stop-only value is not sent');
+		assert.equal(control(ui.settingsTarget, 'port').value, '25570', 'the draft is preserved');
+	} finally {
+		ui.destroy();
+	}
+});
+
+test('the Overview floating bar schedules 2045 MB from a running 2048 MB server without a live write', async () => {
+	const updates = installBase();
+	const stages = installStageFixture();
+	const ownerServer = create(ServerSchema, {
+		id: 'srv-memory',
+		name: 'memory owner',
+		description: '',
+		port: 25565,
+		maxPlayers: 20,
+		memory: 2048,
+		mcVersion: '1.21.1',
+		loaderVersion: '0.16.5',
+		dockerImage: 'image:one',
+		status: ServerStatus.RUNNING
+	});
+	const ui = mountBoth(ownerServer);
+	try {
+		await flush();
+		type(control(ui.settingsTarget, 'memory'), '2045');
+		await flush();
+
+		assert.equal(
+			button(ui.settingsTarget, 'Save Changes')?.disabled,
+			true,
+			'a running server cannot apply memory immediately'
+		);
+		const schedule = button(ui.barTarget, 'Schedule changes');
+		assert.ok(schedule, 'the Overview floating bar offers the memory schedule');
+		assert.equal(schedule.disabled, false);
+		assert.match(
+			ui.settingsTarget.textContent ?? '',
+			/memory can be scheduled for\s+the next restart/,
+			'the active notice names memory as schedulable'
+		);
+		assert.doesNotMatch(ui.settingsTarget.textContent ?? '', /Ports, memory and max players/);
+
+		schedule.focus();
+		assert.equal(document.activeElement, schedule, 'the bar action is keyboard reachable');
+		schedule.click();
+		await flush(120);
+
+		const scheduleDialog = dialog('Schedule changes');
+		assert.ok(scheduleDialog, 'the shared dialog opens from the bar');
+		assert.ok(scheduleDialog.querySelector('[data-testid="runtime-window-note"]'));
+		button(scheduleDialog, 'Schedule changes')!.click();
+		await flush(160);
+
+		assert.equal(stages.length, 1);
+		assert.deepEqual(stages[0].intent.changes, [
+			{
+				field: 'memory',
+				label: 'Memory',
+				value: '2045',
+				original: '2048'
+			}
+		]);
+		assert.equal(stages[0].intent.includesRuntime, true);
+		assert.equal(stages[0].options.window.choice, 'next_restart');
+		assert.equal(stages[0].options.expectedBatchId, '');
+		assert.equal(stages[0].options.expectedRevision, 0);
+		assert.equal(updates.length, 0, 'scheduling never calls the immediate endpoint');
+		assert.equal(dialog('Schedule changes'), undefined);
 	} finally {
 		ui.destroy();
 	}
@@ -459,7 +526,7 @@ test('without the typed schedule contract the runtime draft fails closed', async
 		assert.match(ui.settingsTarget.textContent ?? '', /not available in this build yet/);
 		assert.match(
 			ui.settingsTarget.textContent ?? '',
-			/once the\s+typed\s+schedule contract is available in this build/,
+			/once\s+the\s+typed\s+schedule contract is available in this build/,
 			'the notice does not promise a schedule path this build cannot offer'
 		);
 		assert.doesNotMatch(

@@ -9,11 +9,11 @@
  *   (name, description, lifecycle and idle policy), so it is safe to save
  *   immediately while the server is not reported stopped;
  * - stop-only runtime fields that are baked into the container (Minecraft
- *   version, mod loader, loader pin, Docker image), which must be scheduled
- *   while active instead of being applied now;
- * - stop-only fields with no supported scheduling contract (ports, memory,
- *   max players, Docker overrides), which stay as drafts until the operator
- *   stops the server.
+ *   version, mod loader, loader pin, Docker image, memory), which must be
+ *   scheduled while active instead of being applied now;
+ * - stop-only fields with no supported scheduling contract (ports, max
+ *   players, Docker overrides), which stay as drafts until the operator stops
+ *   the server.
  *
  * The classification follows `docs/research/schedulable-operations-matrix.md`
  * and the Stable 2.2 schedule-only design. It deliberately contains no RPC:
@@ -74,7 +74,7 @@ export const SERVER_EDIT_FIELD_RULES: Readonly<Record<ServerEditField, ServerEdi
 	description: { label: 'Description', effect: 'metadata', schedulable: false },
 	port: { label: 'Port', effect: 'stopped-only', schedulable: false },
 	maxPlayers: { label: 'Max Players', effect: 'stopped-only', schedulable: false },
-	memory: { label: 'Memory', effect: 'stopped-only', schedulable: false },
+	memory: { label: 'Memory', effect: 'runtime', schedulable: true },
 	modLoader: { label: 'Mod Loader', effect: 'runtime', schedulable: true },
 	mcVersion: { label: 'Minecraft Version', effect: 'runtime', schedulable: true },
 	loaderVersion: { label: 'Loader Version', effect: 'runtime', schedulable: true },
@@ -98,12 +98,13 @@ export const SERVER_EDIT_FIELD_RULES: Readonly<Record<ServerEditField, ServerEdi
 	dockerOverrides: { label: 'Docker Overrides', effect: 'stopped-only', schedulable: false }
 };
 
-/** The four explicit stop-only inputs from the Stable 2.2 design. */
+/** The explicit stop-only runtime inputs from the Stable 2.2 design. */
 export const SCHEDULABLE_RUNTIME_FIELDS = [
 	'mcVersion',
 	'modLoader',
 	'loaderVersion',
-	'dockerImage'
+	'dockerImage',
+	'memory'
 ] as const satisfies readonly ServerEditField[];
 
 export type SchedulableRuntimeField = (typeof SCHEDULABLE_RUNTIME_FIELDS)[number];
@@ -379,12 +380,20 @@ export function buildServerScheduleIntent(
 }
 
 /**
- * A typed schedule cannot publish an empty display name; refuse it in the
- * editor before the OSS-510 service does. An absent name is fine.
+ * A typed schedule cannot publish an empty display name or a non-positive
+ * memory allocation; refuse them in the editor before the typed service does.
+ * An absent name or memory field is fine.
  */
 export function serverScheduleIntentError(intent: ServerScheduleIntent): string {
 	const name = intent.changes.find((change) => change.field === 'name');
 	if (name && name.value.trim() === '') return 'Enter a server name before scheduling.';
+	const memory = intent.changes.find((change) => change.field === 'memory');
+	if (memory) {
+		const value = Number(memory.value);
+		if (!Number.isFinite(value) || value <= 0) {
+			return 'Enter a positive Memory (MB) value before scheduling.';
+		}
+	}
 	return '';
 }
 
