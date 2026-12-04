@@ -10,7 +10,7 @@ one at https://mozilla.org/MPL/2.0/.
 
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { rpcClient } from '$lib/api/rpc-client';
+	import { rpcClient, wasRpcErrorToasted } from '$lib/api/rpc-client';
 	import { toast } from 'svelte-sonner';
 	import { Alert, AlertDescription } from '$lib/components/ui/alert';
 	import {
@@ -65,13 +65,17 @@ one at https://mozilla.org/MPL/2.0/.
 	);
 	let modeSaveBlockedReason = $derived(
 		recreatesContainer && !confirmedStopped
-			? 'Changing the proxy mode recreates this server’s container. Stop the server before saving.'
+			? 'Stop the server before saving: it recreates the container.'
 			: ''
 	);
 	let hostnameInvalid = $derived(validateHostnameValue(hostname) !== '');
 	let saveReady = $derived(
 		hasChanges && !hostnameInvalid && hostnameError === '' && modeSaveBlockedReason === ''
 	);
+	// The decisive refusal reason belongs beside the Routing heading/actions, not
+	// only under the field: the shared Unsaved changes bar can cover the lower
+	// form on a narrow screen. The same element is the input's description.
+	let saveBlockedReason = $derived(hostnameError || modeSaveBlockedReason);
 
 	onMount(() => {
 		if (server && !initialized) {
@@ -181,7 +185,9 @@ one at https://mozilla.org/MPL/2.0/.
 			return;
 		}
 		if (modeSaveBlockedReason) {
-			toast.error(modeSaveBlockedReason);
+			// When the bar owns the run it reports the aggregate failure; toasting
+			// here as well would duplicate one refusal.
+			if (!rethrow) toast.error(modeSaveBlockedReason);
 			if (rethrow) throw new Error(modeSaveBlockedReason);
 			return;
 		}
@@ -218,11 +224,15 @@ one at https://mozilla.org/MPL/2.0/.
 			const message = error instanceof Error ? error.message : '';
 			if (message.includes('Conflict') || message.includes('already in use')) {
 				hostnameError = 'Hostname already in use by another server';
-			} else if (message.includes('confirmed stop') || message.includes('recreate the container')) {
-				// The cached status said stopped but the owning node did not.
-				toast.error(message);
-			} else {
-				toast.error('Failed to save routing configuration');
+			} else if (!rethrow && !wasRpcErrorToasted(error)) {
+				// The RPC interceptor already surfaced an untagged failure once;
+				// when the bar rethrows, its aggregate message is the single
+				// report instead of a section copy plus the bar copy.
+				toast.error(
+					message.includes('confirmed stop') || message.includes('recreate the container')
+						? message
+						: 'Failed to save routing configuration'
+				);
 			}
 			if (rethrow) {
 				throw error instanceof Error ? error : new Error('Failed to save routing configuration');
@@ -244,8 +254,52 @@ one at https://mozilla.org/MPL/2.0/.
 
 	function getFullHostname() {
 		if (hostname) return hostname;
+		// An empty draft means "use the server-name default". Echoing the saved
+		// hostname back (the backend's suggestion usually mirrors it) would make
+		// an intentionally cleared field look unchanged and hide the mode switch.
+		if (originalHostname) return defaultHostname();
 		if (routingInfo?.suggestedHostname) return routingInfo.suggestedHostname;
+		return defaultHostname();
+	}
+
+	function defaultHostname() {
 		return `${server.name.toLowerCase().replace(/\s+/g, '-')}.minecraft.local`;
+	}
+
+	/**
+	 * The floating bar overlays the bottom of the viewport without contributing
+	 * to scroll extents, so "already in view" is not enough: measure against the
+	 * bar's top edge and scroll the nearest scrollable ancestor by the covered
+	 * amount. Scoped to Routing; the shared bar itself is unchanged.
+	 */
+	function revealAboveFloatingBar(element: HTMLElement | null) {
+		if (!element || typeof element.getBoundingClientRect !== 'function') return;
+		const bar = document.querySelector<HTMLElement>('[data-carbon-floating-action-bar]');
+		const barTop = bar?.getBoundingClientRect().top ?? window.innerHeight;
+		const overflow = element.getBoundingClientRect().bottom - (barTop - 8);
+		if (overflow <= 0) return;
+		let node: HTMLElement | null = element.parentElement;
+		while (node) {
+			const style = getComputedStyle(node);
+			if (/(auto|scroll)/.test(style.overflowY) && node.scrollHeight > node.clientHeight) {
+				node.scrollTop += overflow;
+				return;
+			}
+			node = node.parentElement;
+		}
+		window.scrollBy(0, overflow);
+	}
+
+	function revealActiveField() {
+		if (document.activeElement?.id === 'hostname') {
+			revealAboveFloatingBar(document.getElementById('hostname'));
+		}
+	}
+
+	// The browser's own focus scroll runs after the focus event, so adjust on the
+	// next frame instead of being immediately overwritten.
+	function revealFocusedHostname() {
+		requestAnimationFrame(() => revealAboveFloatingBar(document.getElementById('hostname')));
 	}
 
 	function getConnectionString() {
@@ -275,12 +329,35 @@ one at https://mozilla.org/MPL/2.0/.
 		});
 		return () => dirtySections.unregister('routing');
 	});
+
+	// The bar publishes its visibility and covered height on the root element.
+	// React to that mount instead of guessing when the shared bar has laid out:
+	// if the field is still focused, lift it clear before the next paint.
+	onMount(() => {
+		let frame = 0;
+		const scheduleReveal = () => {
+			cancelAnimationFrame(frame);
+			frame = requestAnimationFrame(revealActiveField);
+		};
+		const observer = new MutationObserver(scheduleReveal);
+		observer.observe(document.documentElement, {
+			attributes: true,
+			attributeFilter: ['data-carbon-floating-bar-visible', 'style']
+		});
+		window.addEventListener('resize', scheduleReveal);
+		return () => {
+			observer.disconnect();
+			window.removeEventListener('resize', scheduleReveal);
+			cancelAnimationFrame(frame);
+		};
+	});
 </script>
 
 <ServerTabPanel
 	title="Routing"
 	description="Custom hostnames for players to reach this server"
 	mode="form"
+	class="routing-tab-panel"
 >
 	{#snippet actions()}
 		{#if routingInfo?.proxyEnabled}
@@ -308,6 +385,20 @@ one at https://mozilla.org/MPL/2.0/.
 				{/if}
 				Save Changes
 			</CarbonButton>
+		{/if}
+		{#if saveBlockedReason}
+			<!-- The reason stays in the tab header so the fixed save bar can never
+			     cover the stop/validation decision on a narrow screen. -->
+			<p
+				id="routing-save-reason"
+				data-routing-save-reason
+				class="routing-save-reason"
+				role={hostnameError ? undefined : 'status'}
+				aria-live={hostnameError ? undefined : 'polite'}
+			>
+				<AlertCircle class="h-4 w-4 shrink-0" aria-hidden="true" />
+				<span>{saveBlockedReason}</span>
+			</p>
 		{/if}
 	{/snippet}
 	<div class="p-4 sm:p-6">
@@ -403,7 +494,9 @@ one at https://mozilla.org/MPL/2.0/.
 								label="Custom Hostname"
 								type="text"
 								bind:value={hostname}
-								placeholder={routingInfo.suggestedHostname || 'minecraft.example.com'}
+								placeholder={getFullHostname()}
+								aria-describedby={saveBlockedReason ? 'routing-save-reason' : undefined}
+								onfocus={revealFocusedHostname}
 								oninput={(e) => validateHostname(e.currentTarget.value)}
 								error={hostnameError}
 							/>
@@ -421,13 +514,6 @@ one at https://mozilla.org/MPL/2.0/.
 								{/if}
 							{/if}
 						</div>
-
-						{#if modeSaveBlockedReason}
-							<Alert variant="destructive">
-								<AlertCircle class="h-4 w-4" />
-								<AlertDescription>{modeSaveBlockedReason}</AlertDescription>
-							</Alert>
-						{/if}
 
 						{#if routingInfo.baseUrl}
 							<Alert>
@@ -507,3 +593,37 @@ one at https://mozilla.org/MPL/2.0/.
 		{/if}
 	</div>
 </ServerTabPanel>
+
+<style>
+	/* The reason is part of the tab header, so the fixed Unsaved changes bar can
+	   never cover the stop/validation decision on a narrow screen. */
+	.routing-save-reason {
+		display: flex;
+		flex-basis: 100%;
+		align-items: flex-start;
+		gap: 0.5rem;
+		font-size: 0.75rem;
+		line-height: 1.25rem;
+		color: var(--destructive-text);
+		overflow-wrap: anywhere;
+		text-align: left;
+		scroll-margin-bottom: calc(var(--carbon-floating-bar-clearance, 0px) + 1rem);
+	}
+
+	/* Reserve the band the shared bar occupies inside this form only, so a
+	   focused or scrolled field can be brought clear of it. The bar publishes
+	   this height from the viewport bottom while it is mounted. */
+	:global(.routing-tab-panel .server-tab-body--form) {
+		scroll-padding-bottom: calc(var(--carbon-floating-bar-clearance, 0px) + 1rem);
+	}
+
+	:global(.routing-tab-panel .server-tab-body--form::after) {
+		content: '';
+		display: block;
+		height: var(--carbon-floating-bar-clearance, 0px);
+	}
+
+	:global(.routing-tab-panel #hostname) {
+		scroll-margin-bottom: calc(var(--carbon-floating-bar-clearance, 0px) + 1rem);
+	}
+</style>

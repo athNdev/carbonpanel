@@ -299,9 +299,16 @@ test('an invalid hostname errors on the field, blocks both save paths and sends 
 		assert.equal(input.getAttribute('aria-invalid'), 'true');
 		const describedBy = input.getAttribute('aria-describedby');
 		assert.ok(describedBy, 'the error is associated with the field');
-		const error = view.target.querySelector(`#${describedBy}`);
-		assert.equal(error?.getAttribute('role'), 'alert');
-		assert.equal(error?.textContent?.trim(), 'Invalid hostname format');
+		assert.match(describedBy, /routing-save-reason/);
+		const reason = view.target.querySelector(`#${describedBy}`);
+		assert.equal(reason?.textContent?.trim(), 'Invalid hostname format');
+		assert.ok(
+			reason?.closest('.server-tab-header'),
+			'the decisive reason stays in the header above the body and the floating bar'
+		);
+		const fieldError = view.target.querySelector('#hostname-desc');
+		assert.equal(fieldError?.getAttribute('role'), 'alert');
+		assert.equal(fieldError?.textContent?.trim(), 'Invalid hostname format');
 
 		const routing = get(dirtySectionEntries).find((entry) => entry.id === 'routing');
 		assert.ok(routing);
@@ -467,6 +474,95 @@ test('a proxy-mode switch stays a draft with a reason while the server runs', as
 	}
 });
 
+test('a proxy-mode switch keeps its stop reason in the tab header and describes the field', async () => {
+	installProxy({ hostname: 'alpha.example.com' });
+	const view = mountUi(runningServer);
+
+	try {
+		await flush();
+		const input = hostnameInput(view.target);
+		typeInto(input, '');
+		await flush(10);
+
+		assert.equal(
+			input.getAttribute('aria-describedby'),
+			'routing-save-reason',
+			'the header reason is the input description'
+		);
+		const reason = view.target.querySelector('#routing-save-reason');
+		assert.match(reason?.textContent ?? '', /Stop the server before saving/);
+		assert.equal(reason?.getAttribute('role'), 'status');
+		assert.ok(
+			reason?.closest('.server-tab-header'),
+			'the stop reason stays above the scrollable body where the bar floats'
+		);
+		assert.equal(
+			view.target.querySelector('.server-tab-body #routing-save-reason'),
+			null,
+			'there is no second copy inside the covered form body'
+		);
+	} finally {
+		view.destroy();
+	}
+});
+
+test('clearing a saved hostname shows the server-name default instead of echoing the saved value', async () => {
+	installProxy({ hostname: 'alpha.example.com' });
+	const view = mountUi(runningServer);
+
+	try {
+		await flush();
+		const input = hostnameInput(view.target);
+		typeInto(input, '');
+		await flush(10);
+
+		assert.equal(
+			input.placeholder,
+			'alpha.minecraft.local',
+			'the emptied field must not look like the saved hostname'
+		);
+		assert.notEqual(input.placeholder, 'alpha.example.com');
+		assert.match(
+			view.target.textContent ?? '',
+			/alpha\.minecraft\.local/,
+			'the connection address preview matches the empty-hostname default'
+		);
+	} finally {
+		view.destroy();
+	}
+});
+
+test('a stale-stop refusal the interceptor already toasted is not repeated by the section', async () => {
+	const staleRefusal = Object.assign(
+		new Error(
+			'server srv-1 is not confirmed stopped (container state "running"); routing changes that recreate the container require a confirmed stop'
+		),
+		{ __rpcToasted: true }
+	);
+	installProxy({
+		hostname: 'alpha.example.com',
+		update: async () => {
+			throw staleRefusal;
+		}
+	});
+	const view = mountUi();
+
+	try {
+		await flush();
+		const input = hostnameInput(view.target);
+		typeInto(input, '');
+		await flush(10);
+		saveButton(view.target).click();
+		await flush();
+
+		assert.deepEqual(toasts, [], 'the section does not repeat the interceptor toast');
+		assert.equal(input.value, '', 'the refused draft stays live for a retry');
+		assert.equal(saveButton(view.target).disabled, false, 'the operator can retry or undo');
+	} finally {
+		view.destroy();
+	}
+});
+
 test('a proxy-mode switch saves when the server is confirmed stopped', async () => {
 	const proxy = installProxy({ hostname: 'alpha.example.com' });
 	const view = mountUi();
@@ -566,9 +662,10 @@ test('the hostname field is focusable, error-described and ordered before the ac
 
 		const describedBy = input.getAttribute('aria-describedby');
 		assert.ok(describedBy);
+		assert.match(describedBy, /routing-save-reason/);
 		const description = view.target.querySelector(`#${describedBy}`);
-		assert.equal(description?.getAttribute('role'), 'alert');
 		assert.equal(description?.textContent?.trim(), 'Invalid hostname format');
+		assert.ok(description?.closest('.server-tab-header'));
 
 		typeInto(input, 'beta.example.com');
 		await flush(10);

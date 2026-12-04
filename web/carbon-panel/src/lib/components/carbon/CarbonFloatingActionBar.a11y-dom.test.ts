@@ -447,6 +447,74 @@ test('a failed save reports the aggregate and keeps every section dirty', async 
 	}
 });
 
+test('a tagged save refusal keeps the interceptor toast as the only visible message', async () => {
+	const settings = makeSection('overview', 'Server Settings');
+	dirtySections.register({
+		id: settings.id,
+		label: settings.label,
+		isDirty: () => settings.flags.dirty,
+		saving: () => settings.flags.saving,
+		save: async () => {
+			settings.saves += 1;
+			throw Object.assign(
+				new Error(
+					'server srv-1 is not confirmed stopped; routing changes that recreate the container require a confirmed stop'
+				),
+				{ __rpcToasted: true }
+			);
+		},
+		undo: () => {
+			settings.undos += 1;
+		}
+	});
+	const toasts = captureToasts();
+	const ui = mountUi(CarbonFloatingActionBar, { onSelectSection: () => {} });
+	try {
+		await flush(0);
+		findButton(barElement(), 'Save')?.click();
+		await flush();
+
+		assert.deepEqual(toasts.errors, [], 'the bar does not duplicate the interceptor toast');
+		assert.match(announcement(), /require a confirmed stop/);
+		assert.ok(barElement(), 'the refused section stays dirty and keeps the bar');
+	} finally {
+		toasts.restore();
+		dirtySections.unregister('overview');
+		ui.unmount();
+	}
+});
+
+test('an untagged save failure still produces exactly one aggregate toast', async () => {
+	const settings = makeSection('overview', 'Server Settings');
+	dirtySections.register({
+		id: settings.id,
+		label: settings.label,
+		isDirty: () => settings.flags.dirty,
+		saving: () => settings.flags.saving,
+		save: async () => {
+			settings.saves += 1;
+			throw new Error('routing write failed');
+		},
+		undo: () => {
+			settings.undos += 1;
+		}
+	});
+	const toasts = captureToasts();
+	const ui = mountUi(CarbonFloatingActionBar, { onSelectSection: () => {} });
+	try {
+		await flush(0);
+		findButton(barElement(), 'Save')?.click();
+		await flush();
+
+		assert.deepEqual(toasts.errors, ['Server Settings failed: routing write failed']);
+		assert.match(announcement(), /routing write failed/);
+	} finally {
+		toasts.restore();
+		dirtySections.unregister('overview');
+		ui.unmount();
+	}
+});
+
 test('undo is disabled with a tooltip while a save is in flight and save skips it', async () => {
 	const section = makeSection('overview', 'Server Settings');
 	section.flags.saving = true;

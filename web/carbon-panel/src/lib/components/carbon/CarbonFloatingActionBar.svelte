@@ -237,7 +237,7 @@
 		// values. Bind the run to the server it started on and stop on a change.
 		const batchServerId = serverId;
 		const saved: string[] = [];
-		let failure: { label: string; reason: string } | null = null;
+		let failure: { label: string; reason: string; error: unknown } | null = null;
 		let stoppedByServerChange = false;
 		try {
 			// Sequential by design: the first failure stops the run and reports.
@@ -260,7 +260,8 @@
 				} catch (error) {
 					failure = {
 						label: entry.label,
-						reason: error instanceof Error && error.message ? error.message : 'Unknown error'
+						reason: error instanceof Error && error.message ? error.message : 'Unknown error',
+						error
 					};
 				}
 				// The route can switch servers while the entry's save is in flight,
@@ -283,7 +284,10 @@
 			if (failure) {
 				const done = saved.length > 0 ? `Saved ${saved.join(', ')}. ` : '';
 				const message = `${done}${failure.label} failed: ${failure.reason}`;
-				toast.error(message);
+				// The RPC interceptor (or a section that already reported the same
+				// tagged refusal) owns the single visible message. Keep the
+				// aggregate announcement for assistive technology either way.
+				if (!wasRpcErrorToasted(failure.error)) toast.error(message);
 				announcement = message;
 			} else if (stoppedByServerChange) {
 				// The guard skipped the remaining sections; say so instead of
