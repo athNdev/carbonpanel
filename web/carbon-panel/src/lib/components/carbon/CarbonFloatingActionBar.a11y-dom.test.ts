@@ -928,6 +928,79 @@ test('an open batch offers Add to scheduled batch and appends only eligible edit
 	}
 });
 
+test('Add to scheduled batch stays mounted and busy while the section reports saving', async () => {
+	setBatch(openBatch({ batchId: 'batch-9', revision: 2n }));
+	const configuration = makeSection('configuration', 'Server Configuration', { schedulable: true });
+	let release: () => void = () => {};
+	const gate = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	// Mirror the real section: staging flips saving true, which makes
+	// scheduleReady false before the section becomes clean.
+	function publishInFlight() {
+		dirtySections.register({
+			id: configuration.id,
+			label: configuration.label,
+			isDirty: () => configuration.flags.dirty,
+			saving: () => configuration.flags.saving,
+			save: async () => {},
+			undo: () => {},
+			scheduleReady: () => !configuration.flags.saving && configuration.flags.dirty,
+			schedule: async (
+				window: ScheduleWindowDraft,
+				expectedRevision?: number,
+				expectedBatchId?: string,
+				options?: { silent?: boolean }
+			) => {
+				configuration.scheduleCalls.push({ window, expectedRevision, expectedBatchId, options });
+				configuration.flags.saving = true;
+				publishInFlight();
+				await gate;
+				configuration.flags.saving = false;
+				publishInFlight();
+				throw new Error('The scheduled batch changed since it was reviewed.');
+			}
+		});
+	}
+	publishInFlight();
+	const toasts = captureToasts();
+	const originalConsoleError = console.error;
+	console.error = () => {};
+	const ui = mountUi(CarbonFloatingActionBar, { serverId: 'srv-1', onSelectSection: () => {} });
+	try {
+		await flush();
+		const addButton = findButton(barElement(), 'Add to scheduled batch');
+		assert.ok(addButton, 'the open batch offers the append action');
+		addButton.focus();
+		addButton.click();
+		await flush(40);
+
+		const busy = findButton(barElement(), 'Add to scheduled batch');
+		assert.ok(busy, 'the action stays mounted while the section reports saving');
+		assert.equal(busy.disabled, true, 'the busy action cannot be submitted twice');
+		assert.equal(busy.getAttribute('aria-busy'), 'true', 'the busy action says it is working');
+
+		release();
+		await flush(150);
+
+		const restored = findButton(barElement(), 'Add to scheduled batch');
+		assert.ok(restored, 'the action remains available after the refusal');
+		assert.equal(
+			document.activeElement,
+			restored,
+			'a failed append restores focus to the action instead of the document body'
+		);
+		assert.equal(configuration.flags.dirty, true, 'the refused edits stay dirty');
+		assert.deepEqual(toasts.errors, ['The scheduled batch changed since it was reviewed.']);
+	} finally {
+		console.error = originalConsoleError;
+		toasts.restore();
+		dirtySections.unregister('configuration');
+		ui.unmount();
+		resetScheduledBatch();
+	}
+});
+
 test('a pending batch keeps Discard and Apply now wording for several sections', async () => {
 	setBatch(openBatch());
 	const settings = makeSection('overview', 'Server Settings');

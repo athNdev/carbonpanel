@@ -16,7 +16,7 @@
 -->
 
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import { get } from 'svelte/store';
 	import { fly } from 'svelte/transition';
 	import { cubicOut } from 'svelte/easing';
@@ -80,14 +80,19 @@
 	const canSchedule = $derived(
 		batchLoaded && !batchLoading && !batchError && !pendingBatch && schedulable.length > 0
 	);
-	/** An existing batch can take eligible edits; never offer a second batch. */
+	/**
+	 * An existing batch can take eligible edits; never offer a second batch.
+	 * While an append is in flight the sections report saving (and may stop
+	 * reporting schedule-ready), so keep the action mounted in its busy state
+	 * until the run settles instead of dropping focus with the button.
+	 */
 	const canAddToBatch = $derived(
 		batchLoaded &&
 			!batchLoading &&
 			!batchError &&
 			pendingBatch &&
 			!batchLegacy &&
-			schedulable.length > 0
+			(schedulable.length > 0 || addingToBatch)
 	);
 
 	onMount(() => {
@@ -133,10 +138,10 @@
 		};
 	});
 
-	// OSS-460/OSS-464 follow-up: the bottom toast viewport must clear the bar on
-	// narrow widths. Publish the bar's occupied height from the viewport bottom
+	// OSS-460/OSS-464 follow-up: the bottom toast viewport must clear the bar at
+	// every width. Publish the bar's occupied height from the viewport bottom
 	// (bar height + margins + safe area) so the toaster can sit above it only
-	// while the bar is mounted. Desktop styles ignore this marker.
+	// while the bar is mounted.
 	$effect(() => {
 		const host = barHost;
 		if (!host) return;
@@ -255,7 +260,10 @@
 		if (batchError) {
 			throw new Error('Retry the scheduled changes read before scheduling.');
 		}
-		if (pendingBatch) throw new Error('A scheduled batch is already open. Review it in Overview.');
+		if (pendingBatch)
+			throw new Error(
+				'A scheduled batch is already open. Review it in the Scheduled update card above the tabs.'
+			);
 		if (!serverId) throw new Error('Choose a server before scheduling changes.');
 		let attemptedStage = false;
 		try {
@@ -272,7 +280,9 @@
 				throw new Error('Retry the scheduled changes read before scheduling.');
 			}
 			if (reviewed.open) {
-				throw new Error('A scheduled batch is already open. Review it in Overview.');
+				throw new Error(
+					'A scheduled batch is already open. Review it in the Scheduled update card above the tabs.'
+				);
 			}
 			const entries = schedulable.filter((entry) => entry.isDirty() && !entry.saving());
 			if (entries.length === 0) throw new Error('No unsaved changes can be scheduled.');
@@ -316,6 +326,7 @@
 		const entries = schedulable.filter((entry) => entry.isDirty() && !entry.saving());
 		if (entries.length === 0) return;
 		addingToBatch = true;
+		let appendFailed = false;
 		try {
 			let staged = 0;
 			for (const entry of entries) {
@@ -348,8 +359,18 @@
 			if (serverId === batchServerId) {
 				await refreshScheduledBatch(batchServerId).catch(() => {});
 			}
+			appendFailed = true;
 		} finally {
 			addingToBatch = false;
+			if (appendFailed) {
+				// The refresh can briefly unmount the action while the batch read
+				// settles. Wait for the final render, then restore focus to the
+				// action (or the persistent anchor if the edit became clean).
+				await tick();
+				const action = barHost?.querySelector<HTMLButtonElement>('[data-add-to-batch]');
+				if (action?.isConnected) action.focus();
+				else focusTarget?.focus();
+			}
 		}
 	}
 </script>
@@ -449,6 +470,7 @@
 					{#if canAddToBatch}
 						<button
 							type="button"
+							data-add-to-batch="true"
 							class="focus-ring inline-flex min-h-10 w-full cursor-pointer items-center justify-center gap-1.5 border border-border bg-card px-3 font-sans text-xs whitespace-nowrap text-foreground transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-8 sm:w-auto"
 							disabled={savingAll || anySaving || addingToBatch}
 							aria-busy={addingToBatch ? 'true' : undefined}
