@@ -2092,7 +2092,10 @@ async function runNarrowSettingsJourney(browser, base) {
 						assert.equal(new URL(page.url()).hash, '');
 						await tab.click();
 						await port.fill('25568');
-						const unsavedBar = page.getByRole('group', { name: 'Unsaved changes' });
+						const unsavedBar = page.getByRole('group', {
+							name: 'Unsaved changes',
+							exact: true
+						});
 						await unsavedBar.waitFor();
 						const sectionChip = unsavedBar.getByRole('button', {
 							name: 'Server Configuration',

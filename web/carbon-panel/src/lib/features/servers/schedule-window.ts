@@ -45,6 +45,46 @@ export function scheduleWindowLabel(draft: ScheduleWindowDraft): string {
 	}
 }
 
+/**
+ * The dashboard card's primary fact. A timed window names the local date, time
+ * and timezone together; the stored UTC instant stays in the detail line.
+ */
+export function scheduleWindowHeadline(draft: ScheduleWindowDraft): string {
+	switch (draft.choice) {
+		case 'at_time':
+			if (!draft.applyAtUnix) return 'Choose a time';
+			return new Intl.DateTimeFormat(undefined, {
+				weekday: 'short',
+				year: 'numeric',
+				month: 'short',
+				day: 'numeric',
+				hour: 'numeric',
+				minute: '2-digit',
+				timeZoneName: 'short'
+			}).format(new Date(draft.applyAtUnix * 1000));
+		case 'idle':
+			return 'When empty';
+		default:
+			return 'Next restart';
+	}
+}
+
+/** Supporting sentence under the dashboard card's primary window fact. */
+export function scheduleWindowDetail(draft: ScheduleWindowDraft): string {
+	switch (draft.choice) {
+		case 'at_time':
+			return draft.applyAtUnix
+				? `Local time with timezone. Stored as UTC: ${utcDateTimeLabel(draft.applyAtUnix)}.`
+				: 'Pick a local date and time for this schedule.';
+		case 'idle':
+			return `After ${draft.idleMinutes} idle ${
+				draft.idleMinutes === 1 ? 'minute' : 'minutes'
+			}. A player joining resets the wait.`;
+		default:
+			return 'Applies with the next start or restart.';
+	}
+}
+
 /** Local datetime input value for the stored UTC instant. */
 export function localDateTimeValue(unix: number): string {
 	if (!unix) return '';

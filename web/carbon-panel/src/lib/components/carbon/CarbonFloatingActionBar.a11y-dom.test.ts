@@ -10,6 +10,8 @@ import { transformWithOxc } from 'vite';
 // @ts-expect-error -- Bun supplies this test-only module; the app tsconfig omits Bun types.
 import { mock } from 'bun:test';
 import '../../../../test/dom-setup.mjs';
+import type { DirtySectionEntry } from '../../stores/dirty-sections.svelte';
+import type { ScheduleWindowDraft } from '../../features/servers/schedule-window';
 
 // The bar reads the shared scheduled-batch store, whose RPC client imports
 // auth/navigation modules. The route harness supplies the same stubs.
@@ -79,9 +81,22 @@ const { createClassComponent } = await import('svelte/legacy');
 const { toast } = await import('svelte-sonner');
 const { default: CarbonFloatingActionBar } = await import('./CarbonFloatingActionBar.svelte');
 const { dirtySections } = await import('../../stores/dirty-sections.svelte');
+const { resetScheduledBatch } = await import('../../stores/scheduled-batch');
 const { rpcClient } = await import('$lib/api/rpc-client');
-(rpcClient as unknown as { config: Record<string, unknown> }).config = {
-	getUpdateBatch: async () => ({
+
+interface FakeBatch {
+	open: boolean;
+	batchId: string;
+	window: number;
+	applyAtUnix: bigint;
+	idleMinutes: number;
+	revision: bigint;
+	legacyCron?: boolean;
+	items: Array<{ id: string; kind: string; action: string; summary: string }>;
+}
+
+function closedBatch(): FakeBatch {
+	return {
 		open: false,
 		batchId: '',
 		window: 0,
@@ -89,7 +104,35 @@ const { rpcClient } = await import('$lib/api/rpc-client');
 		idleMinutes: 0,
 		revision: 0n,
 		items: []
-	}),
+	};
+}
+
+function openBatch(overrides: Partial<FakeBatch> = {}): FakeBatch {
+	return {
+		open: true,
+		batchId: 'batch-1',
+		window: 0,
+		applyAtUnix: 0n,
+		idleMinutes: 0,
+		revision: 1n,
+		items: [{ id: 'item-1', kind: 'config', action: 'update', summary: 'config: motd' }],
+		...overrides
+	};
+}
+
+let batchReadCount = 0;
+let batchRead: () => Promise<FakeBatch> = async () => closedBatch();
+
+function setBatch(read: FakeBatch | (() => Promise<FakeBatch>)) {
+	batchRead = typeof read === 'function' ? read : async () => read;
+	batchReadCount = 0;
+}
+
+(rpcClient as unknown as { config: Record<string, unknown> }).config = {
+	getUpdateBatch: async () => {
+		batchReadCount += 1;
+		return batchRead();
+	},
 	updateServerConfig: async () => ({ categories: [] }),
 	discardUpdateBatch: async () => ({})
 };
@@ -114,22 +157,41 @@ function mountUi(Component: unknown, props: Record<string, unknown> = {}) {
 	};
 }
 
+interface ScheduleCall {
+	window: ScheduleWindowDraft;
+	expectedRevision?: number;
+	expectedBatchId?: string;
+	options?: { silent?: boolean };
+}
+
 interface SectionFixture {
 	id: string;
 	label: string;
 	flags: { dirty: boolean; saving: boolean };
 	saves: number;
 	undos: number;
+	schedulable: boolean;
+	scheduleReady: boolean;
+	scheduleError: Error | null;
+	scheduleCalls: ScheduleCall[];
 }
 
 /** Register a fixture section whose dirty/saving state the test controls. */
-function makeSection(id: string, label: string): SectionFixture {
+function makeSection(
+	id: string,
+	label: string,
+	options: { schedulable?: boolean } = {}
+): SectionFixture {
 	const fixture: SectionFixture = {
 		id,
 		label,
 		flags: { dirty: true, saving: false },
 		saves: 0,
-		undos: 0
+		undos: 0,
+		schedulable: options.schedulable ?? false,
+		scheduleReady: true,
+		scheduleError: null,
+		scheduleCalls: []
 	};
 	publish(fixture);
 	return fixture;
@@ -142,6 +204,22 @@ function makeSection(id: string, label: string): SectionFixture {
  * derived view — the same path a real section's state change takes.
  */
 function publish(fixture: SectionFixture) {
+	const schedule: Pick<DirtySectionEntry, 'schedule' | 'scheduleReady'> = fixture.schedulable
+		? {
+				scheduleReady: () => fixture.schedulable && fixture.scheduleReady,
+				schedule: async (
+					window: ScheduleWindowDraft,
+					expectedRevision?: number,
+					expectedBatchId?: string,
+					options?: { silent?: boolean }
+				) => {
+					fixture.scheduleCalls.push({ window, expectedRevision, expectedBatchId, options });
+					if (fixture.scheduleError) throw fixture.scheduleError;
+					fixture.flags.dirty = false;
+					publish(fixture);
+				}
+			}
+		: {};
 	dirtySections.register({
 		id: fixture.id,
 		label: fixture.label,
@@ -152,7 +230,8 @@ function publish(fixture: SectionFixture) {
 		},
 		undo: () => {
 			fixture.undos += 1;
-		}
+		},
+		...schedule
 	});
 }
 
@@ -175,6 +254,27 @@ function findButton(bar: Element | null, label: string): HTMLButtonElement | und
 
 function announcement(): string {
 	return barElement()?.querySelector('[role="status"]')?.textContent ?? '';
+}
+
+function captureToasts() {
+	const originalSuccess = toast.success;
+	const originalError = toast.error;
+	const successes: string[] = [];
+	const errors: string[] = [];
+	toast.success = ((message: unknown) => {
+		successes.push(String(message));
+	}) as typeof toast.success;
+	toast.error = ((message: unknown) => {
+		errors.push(String(message));
+	}) as typeof toast.error;
+	return {
+		successes,
+		errors,
+		restore() {
+			toast.success = originalSuccess;
+			toast.error = originalError;
+		}
+	};
 }
 
 test('CarbonFloatingActionBar renders nothing while no section is dirty', async () => {
@@ -286,7 +386,8 @@ test('several dirty sections list chips and save all sequentially', async () => 
 		await flush(0);
 		const bar = barElement();
 		assert.ok(bar);
-		assert.match(bar?.textContent ?? '', /2 sections with unsaved changes/);
+		assert.match(bar?.textContent ?? '', /Unsaved changes/);
+		assert.match(bar?.textContent ?? '', /2\s*sections/);
 		assert.deepEqual(barButtons(bar), [
 			'Server Settings',
 			'Server Configuration',
@@ -708,5 +809,447 @@ test('save all skips a section that became clean while the run is in flight', as
 		dirtySections.unregister('overview');
 		dirtySections.unregister('configuration');
 		ui.unmount();
+	}
+});
+
+test('an open scheduled batch alone never mounts the unsaved-changes bar', async () => {
+	setBatch(openBatch());
+	const ui = mountUi(CarbonFloatingActionBar, { serverId: 'srv-1' });
+	try {
+		await flush();
+		assert.equal(barElement(), null, 'only unsaved edits may open the bar, not a staged batch');
+	} finally {
+		ui.unmount();
+		resetScheduledBatch();
+	}
+});
+
+test('a closed batch offers Schedule changes and stages the reviewed window once', async () => {
+	setBatch(closedBatch());
+	const configuration = makeSection('configuration', 'Server Configuration', { schedulable: true });
+	const toasts = captureToasts();
+	const ui = mountUi(CarbonFloatingActionBar, { serverId: 'srv-1', onSelectSection: () => {} });
+	try {
+		await flush();
+		const bar = barElement();
+		assert.ok(bar);
+		assert.match(bar.textContent ?? '', /Unsaved changes/);
+		assert.match(bar.textContent ?? '', /1\s*section/);
+		assert.ok(findButton(bar, 'Schedule changes'), 'a closed batch can be created');
+		assert.equal(findButton(bar, 'Add to scheduled batch'), undefined);
+
+		findButton(bar, 'Schedule changes')?.click();
+		await flush(120);
+		const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+		assert.ok(dialog, 'the schedule dialog opens');
+		assert.match(dialog.textContent ?? '', /Schedule changes/);
+		findButton(dialog, 'Schedule changes')?.click();
+		await flush(200);
+
+		assert.equal(
+			configuration.scheduleCalls.length,
+			1,
+			'the eligible configuration is staged once'
+		);
+		assert.deepEqual(configuration.scheduleCalls[0].window, {
+			choice: 'next_restart',
+			applyAtUnix: 0,
+			idleMinutes: 0
+		});
+		assert.equal(configuration.scheduleCalls[0].expectedRevision, 0);
+		assert.equal(configuration.scheduleCalls[0].expectedBatchId, '');
+		assert.deepEqual(configuration.scheduleCalls[0].options, { silent: true });
+		assert.deepEqual(toasts.successes, ['Changes scheduled']);
+		assert.equal(toasts.errors.length, 0);
+	} finally {
+		toasts.restore();
+		dirtySections.unregister('configuration');
+		ui.unmount();
+		resetScheduledBatch();
+	}
+});
+
+test('an open batch offers Add to scheduled batch and appends only eligible edits', async () => {
+	setBatch(openBatch({ batchId: 'batch-7', window: 3, idleMinutes: 12, revision: 4n }));
+	const configuration = makeSection('configuration', 'Server Configuration', { schedulable: true });
+	const settings = makeSection('overview', 'Server Settings');
+	const toasts = captureToasts();
+	const ui = mountUi(CarbonFloatingActionBar, { serverId: 'srv-1', onSelectSection: () => {} });
+	try {
+		await flush();
+		const bar = barElement();
+		assert.ok(bar);
+		assert.ok(findButton(bar, 'Add to scheduled batch'), 'the open batch can take the edit');
+		assert.equal(findButton(bar, 'Schedule changes'), undefined, 'a second batch is never offered');
+		assert.ok(findButton(bar, 'Discard'));
+		assert.ok(findButton(bar, 'Apply now'));
+
+		const readsBefore = batchReadCount;
+		const addButton = findButton(bar, 'Add to scheduled batch');
+		addButton?.click();
+		addButton?.click();
+		await flush(150);
+
+		assert.equal(configuration.scheduleCalls.length, 1, 'a double click submits the add once');
+		assert.deepEqual(configuration.scheduleCalls[0].window, {
+			choice: 'idle',
+			applyAtUnix: 0,
+			idleMinutes: 12
+		});
+		assert.equal(configuration.scheduleCalls[0].expectedRevision, 4);
+		assert.equal(configuration.scheduleCalls[0].expectedBatchId, 'batch-7');
+		assert.deepEqual(configuration.scheduleCalls[0].options, { silent: true });
+		assert.equal(settings.scheduleCalls.length, 0, 'a non-schedulable section is not appended');
+		assert.equal(settings.flags.dirty, true, 'unrelated edits stay unsaved');
+		assert.equal(configuration.flags.dirty, false, 'the appended configuration is clean');
+		assert.ok(barElement(), 'the bar stays for the unrelated dirty section');
+		assert.equal(findButton(barElement(), 'Add to scheduled batch'), undefined);
+		assert.ok(
+			findButton(barElement(), 'Discard'),
+			'one remaining section keeps the Discard wording'
+		);
+		assert.ok(
+			findButton(barElement(), 'Apply now'),
+			'one remaining section keeps the Apply now wording'
+		);
+		assert.equal(
+			batchReadCount,
+			readsBefore + 1,
+			'a successful append refreshes the authoritative batch once'
+		);
+		assert.deepEqual(toasts.successes, ['Added to the scheduled batch']);
+		assert.equal(toasts.errors.length, 0);
+	} finally {
+		toasts.restore();
+		dirtySections.unregister('configuration');
+		dirtySections.unregister('overview');
+		ui.unmount();
+		resetScheduledBatch();
+	}
+});
+
+test('Add to scheduled batch stays mounted and busy while the section reports saving', async () => {
+	setBatch(openBatch({ batchId: 'batch-9', revision: 2n }));
+	const configuration = makeSection('configuration', 'Server Configuration', { schedulable: true });
+	let release: () => void = () => {};
+	const gate = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	// Mirror the real section: staging flips saving true, which makes
+	// scheduleReady false before the section becomes clean.
+	function publishInFlight() {
+		dirtySections.register({
+			id: configuration.id,
+			label: configuration.label,
+			isDirty: () => configuration.flags.dirty,
+			saving: () => configuration.flags.saving,
+			save: async () => {},
+			undo: () => {},
+			scheduleReady: () => !configuration.flags.saving && configuration.flags.dirty,
+			schedule: async (
+				window: ScheduleWindowDraft,
+				expectedRevision?: number,
+				expectedBatchId?: string,
+				options?: { silent?: boolean }
+			) => {
+				configuration.scheduleCalls.push({ window, expectedRevision, expectedBatchId, options });
+				configuration.flags.saving = true;
+				publishInFlight();
+				await gate;
+				configuration.flags.saving = false;
+				publishInFlight();
+				throw new Error('The scheduled batch changed since it was reviewed.');
+			}
+		});
+	}
+	publishInFlight();
+	const toasts = captureToasts();
+	const originalConsoleError = console.error;
+	console.error = () => {};
+	const ui = mountUi(CarbonFloatingActionBar, { serverId: 'srv-1', onSelectSection: () => {} });
+	try {
+		await flush();
+		const addButton = findButton(barElement(), 'Add to scheduled batch');
+		assert.ok(addButton, 'the open batch offers the append action');
+		addButton.focus();
+		addButton.click();
+		await flush(40);
+
+		const busy = findButton(barElement(), 'Add to scheduled batch');
+		assert.ok(busy, 'the action stays mounted while the section reports saving');
+		assert.equal(busy.disabled, true, 'the busy action cannot be submitted twice');
+		assert.equal(busy.getAttribute('aria-busy'), 'true', 'the busy action says it is working');
+
+		release();
+		await flush(150);
+
+		const restored = findButton(barElement(), 'Add to scheduled batch');
+		assert.ok(restored, 'the action remains available after the refusal');
+		assert.equal(
+			document.activeElement,
+			restored,
+			'a failed append restores focus to the action instead of the document body'
+		);
+		assert.equal(configuration.flags.dirty, true, 'the refused edits stay dirty');
+		assert.deepEqual(toasts.errors, ['The scheduled batch changed since it was reviewed.']);
+	} finally {
+		console.error = originalConsoleError;
+		toasts.restore();
+		dirtySections.unregister('configuration');
+		ui.unmount();
+		resetScheduledBatch();
+	}
+});
+
+test('a pending batch keeps Discard and Apply now wording for several sections', async () => {
+	setBatch(openBatch());
+	const settings = makeSection('overview', 'Server Settings');
+	const configuration = makeSection('configuration', 'Server Configuration', { schedulable: true });
+	const toasts = captureToasts();
+	const ui = mountUi(CarbonFloatingActionBar, { serverId: 'srv-1', onSelectSection: () => {} });
+	try {
+		await flush();
+		const bar = barElement();
+		assert.ok(bar);
+		assert.ok(findButton(bar, 'Discard'), 'the discard label does not change with the count');
+		assert.ok(
+			findButton(bar, 'Apply now'),
+			'the immediate-apply label does not change with the count'
+		);
+		assert.equal(findButton(bar, 'Discard all'), undefined);
+		assert.equal(findButton(bar, 'Apply all now'), undefined);
+		assert.equal(findButton(bar, 'Undo all'), undefined);
+		assert.equal(findButton(bar, 'Save all'), undefined);
+
+		findButton(bar, 'Apply now')?.click();
+		await flush(100);
+		assert.equal(settings.saves, 1, 'Apply now saves the current dirty sections');
+		assert.equal(configuration.saves, 1);
+		assert.equal(configuration.scheduleCalls.length, 0, 'Apply now does not stage into the batch');
+		assert.deepEqual(toasts.successes, ['Saved 2 sections.']);
+		assert.equal(toasts.errors.length, 0);
+
+		findButton(barElement(), 'Discard')?.click();
+		await flush(0);
+		assert.equal(settings.undos, 1, 'Discard reverts every current dirty section');
+		assert.equal(configuration.undos, 1);
+		assert.equal(
+			toasts.successes.at(-1),
+			'Reverted unsaved changes in 2 sections.',
+			'the bar owns one discard message'
+		);
+	} finally {
+		toasts.restore();
+		dirtySections.unregister('configuration');
+		dirtySections.unregister('overview');
+		ui.unmount();
+		resetScheduledBatch();
+	}
+});
+
+test('a stale add refreshes once, preserves edits, then uses the replacement read', async () => {
+	setBatch(openBatch({ batchId: 'batch-A', revision: 0n }));
+	const configuration = makeSection('configuration', 'Server Configuration', { schedulable: true });
+	configuration.scheduleError = new Error('The scheduled batch changed since it was reviewed.');
+	const toasts = captureToasts();
+	const ui = mountUi(CarbonFloatingActionBar, { serverId: 'srv-1', onSelectSection: () => {} });
+	try {
+		await flush();
+		const readsBefore = batchReadCount;
+		// Another surface replaces A with B after this bar read A. The local
+		// click still carries A, so the backend refuses the stale identity.
+		batchRead = async () =>
+			openBatch({ batchId: 'batch-B', window: 3, idleMinutes: 9, revision: 2n });
+		findButton(barElement(), 'Add to scheduled batch')?.click();
+		await flush(150);
+
+		assert.equal(
+			configuration.scheduleCalls.length,
+			1,
+			'a refused add is not retried automatically'
+		);
+		assert.equal(configuration.scheduleCalls[0].expectedBatchId, 'batch-A');
+		assert.equal(configuration.scheduleCalls[0].expectedRevision, 0);
+		assert.equal(configuration.flags.dirty, true, 'a failure keeps the unsaved edits');
+		assert.ok(barElement(), 'the bar remains available after the refusal');
+		assert.ok(findButton(barElement(), 'Add to scheduled batch'));
+		assert.deepEqual(toasts.errors, ['The scheduled batch changed since it was reviewed.']);
+		assert.equal(toasts.successes.length, 0);
+		assert.equal(
+			batchReadCount,
+			readsBefore + 1,
+			'the replacement batch is refreshed exactly once'
+		);
+
+		// The refresh made B the reviewed batch. A second click must carry B's
+		// actual window, id and revision instead of the stale A identity.
+		configuration.scheduleError = null;
+		findButton(barElement(), 'Add to scheduled batch')?.click();
+		await flush(150);
+		assert.equal(configuration.scheduleCalls.length, 2);
+		assert.equal(configuration.scheduleCalls[1].expectedBatchId, 'batch-B');
+		assert.equal(configuration.scheduleCalls[1].expectedRevision, 2);
+		assert.deepEqual(configuration.scheduleCalls[1].window, {
+			choice: 'idle',
+			applyAtUnix: 0,
+			idleMinutes: 9
+		});
+		assert.deepEqual(toasts.successes, ['Added to the scheduled batch']);
+	} finally {
+		toasts.restore();
+		dirtySections.unregister('configuration');
+		ui.unmount();
+		resetScheduledBatch();
+	}
+});
+
+test('a tagged refusal leaves the interceptor toast as the only visible message', async () => {
+	setBatch(openBatch());
+	const configuration = makeSection('configuration', 'Server Configuration', { schedulable: true });
+	configuration.scheduleError = Object.assign(
+		new Error('The scheduled batch changed since it was reviewed.'),
+		{ __rpcToasted: true }
+	);
+	const toasts = captureToasts();
+	const ui = mountUi(CarbonFloatingActionBar, { serverId: 'srv-1', onSelectSection: () => {} });
+	try {
+		await flush();
+		findButton(barElement(), 'Add to scheduled batch')?.click();
+		await flush(150);
+		assert.equal(toasts.errors.length, 0, 'the bar does not duplicate the interceptor toast');
+		assert.match(announcement(), /changed since it was reviewed/);
+		assert.equal(configuration.flags.dirty, true);
+	} finally {
+		toasts.restore();
+		dirtySections.unregister('configuration');
+		ui.unmount();
+		resetScheduledBatch();
+	}
+});
+
+test('legacy and unknown batch states never offer a create or append action', async () => {
+	setBatch(openBatch({ legacyCron: true }));
+	makeSection('configuration', 'Server Configuration', { schedulable: true });
+	const ui = mountUi(CarbonFloatingActionBar, { serverId: 'srv-1', onSelectSection: () => {} });
+	try {
+		await flush();
+		const bar = barElement();
+		assert.ok(bar);
+		assert.equal(findButton(bar, 'Add to scheduled batch'), undefined, 'legacy cannot take an add');
+		assert.equal(
+			findButton(bar, 'Schedule changes'),
+			undefined,
+			'legacy never starts a second batch'
+		);
+		assert.ok(findButton(bar, 'Discard'), 'the unrelated bar actions still work');
+		assert.ok(findButton(bar, 'Apply now'));
+	} finally {
+		dirtySections.unregister('configuration');
+		ui.unmount();
+		resetScheduledBatch();
+	}
+
+	setBatch(async () => {
+		throw new Error('batch read unavailable');
+	});
+	makeSection('configuration', 'Server Configuration', { schedulable: true });
+	const originalConsoleError = console.error;
+	console.error = () => {};
+	const failedUi = mountUi(CarbonFloatingActionBar, {
+		serverId: 'srv-1',
+		onSelectSection: () => {}
+	});
+	try {
+		await flush();
+		const bar = barElement();
+		assert.ok(bar);
+		assert.ok(bar.querySelector('[role="alert"]'), 'the unknown state is visible');
+		assert.ok(findButton(bar, 'Retry'), 'the unknown state can be retried');
+		assert.equal(findButton(bar, 'Add to scheduled batch'), undefined);
+		assert.equal(findButton(bar, 'Schedule changes'), undefined);
+	} finally {
+		console.error = originalConsoleError;
+		dirtySections.unregister('configuration');
+		failedUi.unmount();
+		resetScheduledBatch();
+	}
+});
+
+test('a batch read in flight does not offer a create or append action yet', async () => {
+	let resolveRead: (batch: FakeBatch) => void = () => {};
+	setBatch(
+		() =>
+			new Promise<FakeBatch>((resolve) => {
+				resolveRead = resolve;
+			})
+	);
+	makeSection('configuration', 'Server Configuration', { schedulable: true });
+	const ui = mountUi(CarbonFloatingActionBar, { serverId: 'srv-1', onSelectSection: () => {} });
+	try {
+		await flush(20);
+		assert.ok(barElement(), 'the dirty bar still renders while the batch read settles');
+		assert.equal(findButton(barElement(), 'Add to scheduled batch'), undefined);
+		assert.equal(findButton(barElement(), 'Schedule changes'), undefined);
+
+		resolveRead(closedBatch());
+		await flush();
+		assert.ok(
+			findButton(barElement(), 'Schedule changes'),
+			'a settled closed read offers creation'
+		);
+	} finally {
+		dirtySections.unregister('configuration');
+		ui.unmount();
+		resetScheduledBatch();
+	}
+});
+
+test('the raised Carbon layer keeps wide and narrow layout hooks in both themes', async () => {
+	const source = readFileSync(new URL('./CarbonFloatingActionBar.svelte', import.meta.url), 'utf8');
+	for (const token of [
+		'bg-popover',
+		'border-input',
+		'shadow-[var(--carbon-shadow-raised)]',
+		'pb-[max(var(--carbon-space-3),env(safe-area-inset-bottom))]',
+		'sm:w-max',
+		'sm:max-w-[min(48rem,calc(100vw-1.5rem))]',
+		'flex-col',
+		'sm:flex-row',
+		'sm:items-center',
+		'sm:justify-end',
+		'w-full',
+		'sm:w-auto',
+		'min-h-10',
+		'focus-ring'
+	]) {
+		assert.ok(source.includes(token), `${token} is part of the responsive raised layer`);
+	}
+	assert.match(source, /aria-label="Sections with unsaved changes"/);
+	assert.match(source, /aria-label="Unsaved changes actions"/);
+	assert.doesNotMatch(source, /#[0-9a-fA-F]{3,8}\b/, 'the bar uses theme tokens only');
+
+	const previousTheme = document.documentElement.dataset.theme;
+	setBatch(openBatch());
+	makeSection('configuration', 'Server Configuration', { schedulable: true });
+	makeSection('overview', 'Server Settings');
+	const ui = mountUi(CarbonFloatingActionBar, { serverId: 'srv-1', onSelectSection: () => {} });
+	try {
+		await flush();
+		for (const theme of ['light', 'dark'] as const) {
+			document.documentElement.dataset.theme = theme;
+			await flush(0);
+			const bar = barElement();
+			assert.ok(bar, `the raised bar renders in ${theme}`);
+			assert.ok(findButton(bar, 'Add to scheduled batch'), `append remains reachable in ${theme}`);
+			assert.ok(findButton(bar, 'Discard'), `discard remains reachable in ${theme}`);
+			assert.ok(findButton(bar, 'Apply now'), `apply remains reachable in ${theme}`);
+		}
+	} finally {
+		dirtySections.unregister('configuration');
+		dirtySections.unregister('overview');
+		ui.unmount();
+		resetScheduledBatch();
+		if (previousTheme === undefined) delete document.documentElement.dataset.theme;
+		else document.documentElement.dataset.theme = previousTheme;
 	}
 });

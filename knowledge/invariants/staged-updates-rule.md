@@ -4,7 +4,7 @@ title: "Staged server updates — Rule"
 description: "A server has one open update batch. Staging adds to that batch. It must not"
 status: stable
 owners: [oss-runtime]
-code_refs: [internal/db/staged_config.go, internal/db/staged_content.go, internal/rpc/services/stage_content.go, internal/rpc/services/mod.go, internal/rpc/services/datapack.go, internal/rpc/services/update_batch.go, internal/staging, internal/scheduler/scheduler.go, web/carbon-panel/src/lib/stores/scheduled-batch.ts, web/carbon-panel/src/lib/components/ScheduleChangesDialog.svelte, web/carbon-panel/src/lib/components/carbon/CarbonFloatingActionBar.svelte, web/carbon-panel/src/lib/components/server-ui/ScheduledChanges.svelte]
+code_refs: [internal/db/staged_config.go, internal/db/staged_content.go, internal/rpc/services/stage_content.go, internal/rpc/services/mod.go, internal/rpc/services/datapack.go, internal/rpc/services/update_batch.go, internal/staging, internal/scheduler/scheduler.go, web/carbon-panel/src/lib/stores/scheduled-batch.ts, web/carbon-panel/src/lib/components/ScheduleChangesDialog.svelte, web/carbon-panel/src/lib/components/carbon/CarbonFloatingActionBar.svelte, web/carbon-panel/src/lib/components/server-ui/ScheduledChanges.svelte, web/carbon-panel/src/routes/servers]
 verified: { by: agent:opencode, at: 2026-12-04 }
 sources:
   - title: Parent concept
@@ -55,6 +55,6 @@ module config or container-spec change can join the same batch; its live row sta
 window, which recreates the module container when the spec changed and does not start a
 deep-sleeping server. A legacy cron row stays alone; it refuses shared content, config, or timed windows and other changes until applied or discarded.
 
-The server configuration screen reads that open batch through a shared store. An admin chooses next restart (or a UTC/idle window), discards one item or all,
-and Apply now restarts. Scheduling waits for a settled read and disables triggers during retry; overview adds, reviews, edits and deletes, and focus
-returns to a visible 2px anchor.
+The server view reads that open batch through one shared store. A compact Scheduled update card in the top dashboard split names the window and count beside
+resource telemetry, which keeps full width when no batch exists. Its Review schedule dialog adds no values and only removes rows or the whole batch; it also
+edits the window except for legacy cron, waits for a settled read, and restores focus to the Review trigger or, when that trigger is gone or unfocusable, the telemetry heading.

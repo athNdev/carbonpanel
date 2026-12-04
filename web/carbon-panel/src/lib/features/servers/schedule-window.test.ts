@@ -6,6 +6,8 @@ import assert from 'node:assert/strict';
 import {
 	draftFromStoredWindow,
 	localDateTimeValue,
+	scheduleWindowDetail,
+	scheduleWindowHeadline,
 	scheduleWindowLabel,
 	unixFromLocalInput
 } from './schedule-window';
@@ -55,4 +57,33 @@ test('local datetime input round-trips through unix seconds', () => {
 	assert.equal(unixFromLocalInput(value), when);
 	assert.equal(unixFromLocalInput(''), 0);
 	assert.equal(unixFromLocalInput('not a date'), 0);
+});
+
+test('the dashboard headline names the window without inventing a timed instant', () => {
+	assert.equal(
+		scheduleWindowHeadline({ choice: 'next_restart', applyAtUnix: 0, idleMinutes: 0 }),
+		'Next restart'
+	);
+	assert.equal(
+		scheduleWindowHeadline({ choice: 'idle', applyAtUnix: 0, idleMinutes: 5 }),
+		'When empty'
+	);
+	assert.equal(
+		scheduleWindowHeadline({ choice: 'at_time', applyAtUnix: 0, idleMinutes: 0 }),
+		'Choose a time'
+	);
+
+	const when = Math.floor(new Date(2030, 0, 2, 3, 4, 0).getTime() / 1000);
+	const headline = scheduleWindowHeadline({ choice: 'at_time', applyAtUnix: when, idleMinutes: 0 });
+	assert.match(headline, /2030/, 'the dated local time is the primary fact');
+	assert.match(headline, /[A-Za-z]{2,}/, 'the local timezone name is included');
+	assert.match(
+		scheduleWindowDetail({ choice: 'at_time', applyAtUnix: when, idleMinutes: 0 }),
+		/Stored as UTC/,
+		'the detail keeps the authoritative UTC instant explicit'
+	);
+	assert.match(
+		scheduleWindowDetail({ choice: 'idle', applyAtUnix: 0, idleMinutes: 1 }),
+		/After 1 idle minute/
+	);
 });
