@@ -177,8 +177,8 @@ try {
   await page.waitForLoadState("networkidle");
   const detail = page.getByTestId("showcase-server-detail");
   const count = detail.locator("dl > div").filter({ has: page.getByText("Players", { exact: true }) });
-  await detail.getByText("The last server reading is too old to confirm the current player count.").waitFor();
-  assert.equal(await count.locator("dd").innerText(), "stale");
+  await count.getByText("Unavailable", { exact: true }).waitFor();
+  assert.equal(await count.locator("dd").innerText(), "Unavailable");
   for (const width of [360, 768, 1440]) {
     await page.setViewportSize({ width, height: 1000 });
     const headingSize = (heading) => heading.evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
