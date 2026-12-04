@@ -1440,7 +1440,14 @@ func decide(desired db.ServerStatus, obs observedState, detached, selfHeal bool)
 			return decision{action: actStop}
 		}
 		if desired == db.StatusUnhealthy {
-			// Preserve the explicit unhealthy signal.
+			// A health probe that recovers must clear the unhealthy signal.
+			// Keeping it sticky would make a server that briefly failed one
+			// probe (for example while paused and resumed) permanently refuse
+			// the manual freeze and deep-sleep RPCs, which require Running.
+			if obs.Status == db.StatusRunning {
+				return decision{status: db.StatusRunning, reconcileRoute: true}
+			}
+			// Still unhealthy: preserve the explicit signal.
 			return decision{}
 		}
 		if obs.Status == desired {
