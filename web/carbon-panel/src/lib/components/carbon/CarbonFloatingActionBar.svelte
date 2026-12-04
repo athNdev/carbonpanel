@@ -787,10 +787,11 @@
 <style>
 	:global(.schedule-focus-anchor) {
 		position: fixed;
-		/* Clear the 48px fixed app header. The focus outline is 2px wide with a
-		   2px offset, so the box starts 8px below the header to keep the whole
-		   ring visible at both viewport widths. */
-		top: 3.5rem;
+		/* Land below the content heading instead of over it. The bar publishes
+		   its covered height from the viewport bottom, so the focused chip sits
+		   in the gap above the bar (or at the viewport edge when it is gone)
+		   without covering the page title or its actions on a narrow screen. */
+		bottom: calc(var(--carbon-floating-bar-clearance, 0px) + 0.75rem);
 		left: 0.5rem;
 		z-index: 60;
 		width: 1px;

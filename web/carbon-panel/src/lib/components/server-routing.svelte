@@ -25,6 +25,7 @@ one at https://mozilla.org/MPL/2.0/.
 	import { Loader2, Globe, Save, Copy, AlertCircle, CheckCircle2, XCircle } from '@lucide/svelte';
 	import { copyToClipboard as copyText } from '$lib/utils/clipboard';
 	import { dirtySections } from '$lib/stores/dirty-sections.svelte';
+	import { revealAboveFloatingBar } from '$lib/features/servers/floating-bar-clearance';
 	import type { Server } from '$lib/proto/carbonpanel/v1/common_pb';
 	import { ServerStatus } from '$lib/proto/carbonpanel/v1/common_pb';
 	import type { GetServerRoutingResponse, ProxyRoute } from '$lib/proto/carbonpanel/v1/proxy_pb';
@@ -282,32 +283,6 @@ one at https://mozilla.org/MPL/2.0/.
 		return `${server.name.toLowerCase().replace(/\s+/g, '-')}.minecraft.local`;
 	}
 
-	/**
-	 * The floating bar overlays the bottom of the viewport without contributing
-	 * to scroll extents. On a narrow screen the bar's published clearance can be
-	 * taller than the form's scrollport, so `scrollIntoView` with scroll padding
-	 * cannot satisfy it; measure the covered amount against the bar's top edge
-	 * and scroll the nearest scrollable ancestor directly. Scoped to Routing;
-	 * the shared bar itself is unchanged.
-	 */
-	function revealAboveFloatingBar(element: HTMLElement | null) {
-		if (!element || typeof element.getBoundingClientRect !== 'function') return;
-		const bar = document.querySelector<HTMLElement>('[data-carbon-floating-action-bar]');
-		const barTop = bar?.getBoundingClientRect().top ?? window.innerHeight;
-		const overflow = element.getBoundingClientRect().bottom - (barTop - 8);
-		if (overflow <= 0) return;
-		let node: HTMLElement | null = element.parentElement;
-		while (node) {
-			const style = getComputedStyle(node);
-			if (/(auto|scroll)/.test(style.overflowY) && node.scrollHeight > node.clientHeight) {
-				node.scrollTop += overflow;
-				return;
-			}
-			node = node.parentElement;
-		}
-		window.scrollBy(0, overflow);
-	}
-
 	function revealActiveField() {
 		if (document.activeElement?.id === 'hostname') {
 			revealAboveFloatingBar(document.getElementById('hostname'));
@@ -319,6 +294,21 @@ one at https://mozilla.org/MPL/2.0/.
 	function revealFocusedHostname() {
 		requestAnimationFrame(() => revealAboveFloatingBar(document.getElementById('hostname')));
 	}
+
+	/**
+	 * The refusal reason lives in the tab header, outside the form's scrollport.
+	 * When it appears (or the bar mounts with it already on screen) the page
+	 * itself has to scroll it clear; the inner-field reveal cannot move it.
+	 */
+	function revealBlockedReason() {
+		revealAboveFloatingBar(document.getElementById('routing-save-reason'));
+	}
+
+	$effect(() => {
+		if (!saveBlockedReason) return;
+		const frame = requestAnimationFrame(revealBlockedReason);
+		return () => cancelAnimationFrame(frame);
+	});
 
 	function getConnectionString() {
 		const host = getFullHostname();
@@ -362,7 +352,10 @@ one at https://mozilla.org/MPL/2.0/.
 		let frame = 0;
 		const scheduleReveal = () => {
 			cancelAnimationFrame(frame);
-			frame = requestAnimationFrame(revealActiveField);
+			frame = requestAnimationFrame(() => {
+				revealActiveField();
+				revealBlockedReason();
+			});
 		};
 		const observer = new MutationObserver(scheduleReveal);
 		observer.observe(document.documentElement, {
@@ -382,6 +375,7 @@ one at https://mozilla.org/MPL/2.0/.
 	title="Routing"
 	description="Custom hostnames for players to reach this server"
 	mode="form"
+	reserveFloatingBar
 	class="routing-tab-panel"
 >
 	{#snippet actions()}
@@ -635,19 +629,9 @@ one at https://mozilla.org/MPL/2.0/.
 		scroll-margin-bottom: calc(var(--carbon-floating-bar-clearance, 0px) + 1rem);
 	}
 
-	/* Reserve the band the shared bar occupies inside this form only, so a
-	   focused or scrolled field can be brought clear of it. The bar publishes
-	   this height from the viewport bottom while it is mounted. */
-	:global(.routing-tab-panel .server-tab-body--form) {
-		scroll-padding-bottom: calc(var(--carbon-floating-bar-clearance, 0px) + 1rem);
-	}
-
-	:global(.routing-tab-panel .server-tab-body--form::after) {
-		content: '';
-		display: block;
-		height: var(--carbon-floating-bar-clearance, 0px);
-	}
-
+	/* The tab panel's reserveFloatingBar prop owns the body scroll-padding and
+	   trailing spacer. This margin still lets the browser's own focus scroll
+	   lift the field when the bar mounts between focus and the next frame. */
 	:global(.routing-tab-panel #hostname) {
 		scroll-margin-bottom: calc(var(--carbon-floating-bar-clearance, 0px) + 1rem);
 	}

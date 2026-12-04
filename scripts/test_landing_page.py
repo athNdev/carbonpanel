@@ -119,6 +119,12 @@ class LandingPageTests(unittest.TestCase):
         self.assertIn("cancel-in-progress: false", workflow)
         self.assertIn('--argjson urlList "$INDEXNOW_URLS"', workflow)
 
+    def test_homepage_assets_do_not_carry_hand_maintained_versions(self):
+        root = Path(__file__).resolve().parent.parent
+        page = (root / "landing/index.html").read_text(encoding="utf-8")
+        self.assertIn('href="./assets/styles.css"', page)
+        self.assertIn('src="./assets/script.js"', page)
+
     def test_homepage_presents_focused_interactive_fragments(self):
         root = Path(__file__).resolve().parent.parent
         page = (root / "landing/index.html").read_text(encoding="utf-8")

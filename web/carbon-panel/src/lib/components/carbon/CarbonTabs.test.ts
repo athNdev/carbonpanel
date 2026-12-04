@@ -7,7 +7,8 @@ import { render } from 'svelte/server';
 
 // Render the real component so the assertions describe the markup that ships.
 const source = readFileSync(new URL('./CarbonTabs.svelte', import.meta.url), 'utf8');
-const compiled = compile(source, { generate: 'server' }).js.code.replace(
+const compiledResult = compile(source, { filename: 'CarbonTabs.svelte', generate: 'server' });
+const compiled = compiledResult.js.code.replace(
 	"'svelte/internal/server'",
 	JSON.stringify(import.meta.resolve('svelte/internal/server'))
 );
@@ -21,6 +22,14 @@ function classListOf(html: string, tag: string): string[][] {
 	const match = html.match(new RegExp(`<${tag}\\b[^>]*class="([^"]*)"`, 'g')) ?? [];
 	return match.map((element) => element.match(/class="([^"]*)"/)![1].split(/\s+/));
 }
+
+test('the tablist compiles without the interactive-focus warning', () => {
+	// The handler belongs to each tab. Putting it on the tablist made the
+	// compiler demand a tabindex for an interactive role, which would add a
+	// second focus stop before the selected tab.
+	const codes = compiledResult.warnings.map((warning) => warning.code);
+	assert.deepEqual(codes, []);
+});
 
 test('the tab strip never grows a scrollbar', () => {
 	const html = render(Tabs, { props: { tabs, selectedTab: 'tab-0' } }).body;

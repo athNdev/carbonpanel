@@ -526,6 +526,55 @@ test('a proxy-mode switch keeps its stop reason in the tab header and describes 
 	}
 });
 
+test('the in-header stop reason is scrolled fully above the floating bar', async () => {
+	installProxy({ hostname: 'alpha.example.com' });
+	const bar = document.createElement('div');
+	bar.setAttribute('data-carbon-floating-action-bar', 'true');
+	bar.getBoundingClientRect = () =>
+		({ top: 638, bottom: 718, left: 0, right: 390, width: 390, height: 80 }) as DOMRect;
+	document.body.appendChild(bar);
+
+	const originalRect = HTMLElement.prototype.getBoundingClientRect;
+	HTMLElement.prototype.getBoundingClientRect = function getBoundingClientRect() {
+		if (this instanceof HTMLElement && this.id === 'routing-save-reason') {
+			return {
+				top: 619,
+				bottom: 659,
+				left: 16,
+				right: 374,
+				width: 358,
+				height: 40
+			} as DOMRect;
+		}
+		return originalRect.call(this);
+	};
+	const scrollCalls: Array<[number, number]> = [];
+	const originalScrollBy = window.scrollBy;
+	window.scrollBy = ((x: number, y: number) => {
+		scrollCalls.push([x, y]);
+	}) as typeof window.scrollBy;
+
+	const view = mountUi(runningServer);
+	try {
+		await flush();
+		const input = hostnameInput(view.target);
+		typeInto(input, '');
+		await flush();
+
+		const reason = view.target.querySelector('#routing-save-reason');
+		assert.ok(reason, 'the running-server refusal is in the tab header');
+		assert.ok(
+			scrollCalls.some(([x, y]) => x === 0 && y === 29),
+			'the page scrolls the 21px-covered reason plus the 8px gap above the bar'
+		);
+	} finally {
+		HTMLElement.prototype.getBoundingClientRect = originalRect;
+		window.scrollBy = originalScrollBy;
+		view.destroy();
+		bar.remove();
+	}
+});
+
 test('clearing a saved hostname shows the server-name default instead of echoing the saved value', async () => {
 	installProxy({ hostname: 'alpha.example.com' });
 	const view = mountUi(runningServer);
