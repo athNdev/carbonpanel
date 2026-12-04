@@ -386,6 +386,21 @@ class ShowcasePipelineTest(unittest.TestCase):
                 self.assertTrue(shot["fullPage"])
                 self.assertEqual(theme, shot.get("colorScheme", config["colorScheme"]))
 
+    def test_world_tab_capture_scrolls_the_panel_into_view(self) -> None:
+        # The server detail tab strip sits below the telemetry, runtime and map
+        # cards. With the page at the top the World panel can begin below the
+        # fold, and a scroll:false viewport clip then records only a few pixels.
+        # It must scroll into view before the crop is measured.
+        plan = Path(__file__).resolve().parent / "review" / "plan-showcase.json"
+        steps = json.loads(plan.read_text(encoding="utf-8"))["steps"]
+        shot = next(step for step in steps if step.get("screenshot") == "showcase-world-tab")
+        self.assertEqual("#server-detail-tabs-panel-world", shot["element"])
+        self.assertIsNot(
+            shot.get("scroll"),
+            False,
+            "showcase-world-tab must scroll the World panel into view",
+        )
+
     def test_server_players_capture_requires_a_scoped_observation(self) -> None:
         plan = Path(__file__).resolve().parent / "review" / "plan-showcase.json"
         steps = json.loads(plan.read_text(encoding="utf-8"))["steps"]
