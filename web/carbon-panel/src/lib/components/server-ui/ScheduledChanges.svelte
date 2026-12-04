@@ -185,7 +185,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	</CarbonTile>
 {:else if active}
 	<CarbonTile
-		class="scheduled-update-card"
+		class="scheduled-update-card !border-warning/50"
 		data-testid="scheduled-changes"
 		data-schedule-card
 		aria-labelledby="scheduled-update-heading"

@@ -82,7 +82,7 @@
 - [Runtime artifact format support — Decision](runtime-artifact-formats-decision.md) — Candidate artifact kinds and the evidence required before publication.
 - [Runtime artifact format support — Decision (part 2)](runtime-artifact-formats-decision-2.md) — A filename suffix or byte count is never a deployable-artifact claim.
 - [Scheduled memory changes](staged-memory-scheduling.md) — Memory is a typed next-restart runtime field with owning-node capacity admission, publication revalidation, and exact-MB review.
-- [Scheduled update dashboard card](scheduled-update-dashboard-card.md) — The open staged batch appears as one compact dashboard card beside telemetry, reviewed through the same dialog used to create it.
+- [Scheduled update dashboard card](scheduled-update-dashboard-card.md) — The open staged batch appears as one compact card at the top of the server view, reviewed through the same dialog used to create it, while telemetry stays in the runtime grid.
 - [Scoped local dev-nightly updater](dev-nightly-local-updater.md) — Digest identity, scope and rollback rules for the local WSL Compose updater.
 - [Server configuration batch-read fencing](server-configuration-batch-read-fencing.md) — The Configuration screen applies only the newest staging-window read for the displayed panel and clears a previous panel's applied window on a switch.
 - [Server Configuration is schedule-only while active](server-configuration-active-schedule-only.md) — An immediate Configuration save requires a node-confirmed stop; an active instance can only stage its changed environment values on the one shared batch.

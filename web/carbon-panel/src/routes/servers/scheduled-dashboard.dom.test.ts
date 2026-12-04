@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 // Route-level placement proof for the compact scheduled-update dashboard card:
-// it sits in the top split with resource telemetry, outside the tab panels,
-// survives tab switches, and with no batch leaves telemetry at full width.
+// it sits at the top of the server view outside the runtime metrics grid and
+// tab panels, survives tab switches, and with no batch stays hidden without an
+// empty placeholder. Resource telemetry returns to the runtime grid beside
+// Engine specs, and the runtime disclosure is the always-visible focus anchor.
 import test, { after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 // @ts-expect-error -- Bun supplies this test-only module; the app tsconfig omits Bun types.
@@ -151,7 +153,10 @@ rpcClient.minecraft.getLoaderVersions = async () =>
 		};
 	},
 	updateServerConfig: async () => ({ categories: [] }),
-	discardUpdateBatch: async () => ({})
+	discardUpdateBatch: async () => {
+		batchMode = 'closed';
+		return {};
+	}
 };
 displayPreferences.setMetricsExpanded(false);
 
@@ -197,21 +202,51 @@ after(() => {
 	rpcClient.minecraft.getLoaderVersions = originalMinecraft.getLoaderVersions;
 });
 
-test('the card shares the top split with telemetry and sits outside the tab panels', async () => {
+test('the card sits at the top of the server view outside the runtime grid', async () => {
 	const root = await mountPage();
-	const split = root.querySelector<HTMLElement>('[data-testid="scheduled-dashboard-split"]');
-	assert.ok(split, 'the dashboard split renders');
-	const card = split.querySelector<HTMLElement>('[data-schedule-card]');
-	const telemetry = split.querySelector<HTMLElement>('[data-testid="resource-telemetry-heading"]');
-	assert.ok(card, 'the scheduled card is in the split');
-	assert.ok(telemetry, 'resource telemetry is in the same split');
-	assert.equal(split.contains(card), true);
-	assert.equal(split.contains(telemetry), true);
+	const slot = root.querySelector<HTMLElement>('[data-testid="scheduled-card-slot"]');
+	const runtimeGrid = root.querySelector<HTMLElement>('[data-testid="showcase-runtime-tiles"]');
+	const toggle = root.querySelector<HTMLElement>('[data-testid="runtime-metrics-toggle"]');
+	const card = slot?.querySelector<HTMLElement>('[data-schedule-card]');
+	assert.ok(slot, 'the card slot renders');
+	assert.ok(runtimeGrid, 'the runtime grid renders');
+	assert.ok(toggle, 'the runtime disclosure renders');
+	assert.ok(card, 'the scheduled card is in the top slot');
+	assert.equal(slot.hidden, false, 'the slot is visible with an open batch');
+	assert.match(slot.className, /max-w-xl/, 'the card keeps a compact responsive width');
+	assert.equal(runtimeGrid.contains(card), false, 'the card is outside the collapsible grid');
 	assert.ok(
-		card.compareDocumentPosition(telemetry) & Node.DOCUMENT_POSITION_FOLLOWING,
-		'the card precedes telemetry in the paired row'
+		slot.compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING,
+		'the card precedes the runtime disclosure'
 	);
-	assert.match(split.className, /xl:grid-cols-\[minmax\(0,2fr\)_minmax\(0,3fr\)\]/);
+	assert.ok(
+		toggle.compareDocumentPosition(runtimeGrid) & Node.DOCUMENT_POSITION_FOLLOWING,
+		'the disclosure precedes the grid'
+	);
+	assert.equal(root.querySelector('[data-testid="scheduled-dashboard-split"]'), null);
+
+	const engineHeading = Array.from(runtimeGrid.querySelectorAll('h2')).find(
+		(candidate) => candidate.textContent?.trim() === 'Engine specs'
+	);
+	const telemetryHeading = runtimeGrid.querySelector<HTMLElement>(
+		'[data-testid="resource-telemetry-heading"]'
+	);
+	assert.ok(engineHeading, 'Engine specs is in the runtime grid');
+	assert.ok(telemetryHeading, 'resource telemetry is back in the runtime grid');
+	const engineTile = engineHeading.closest<HTMLElement>('div.border');
+	const telemetryTile = telemetryHeading.closest<HTMLElement>('div.border');
+	assert.ok(engineTile && telemetryTile);
+	assert.equal(engineTile.parentElement, runtimeGrid);
+	assert.equal(telemetryTile.parentElement, runtimeGrid);
+	assert.equal(
+		telemetryTile.previousElementSibling,
+		engineTile,
+		'telemetry sits beside Engine specs in the second row'
+	);
+	assert.ok(
+		engineTile.compareDocumentPosition(telemetryTile) & Node.DOCUMENT_POSITION_FOLLOWING,
+		'telemetry follows Engine specs'
+	);
 	assert.match(card.textContent ?? '', /Scheduled update/);
 	assert.match(card.textContent ?? '', /1\s+change waiting/);
 	assert.ok(card.textContent?.includes('Apply window'));
@@ -266,16 +301,21 @@ test('the card survives tab switches because it is dashboard chrome', async () =
 	assert.ok(root.querySelector('[data-testid="resource-telemetry-heading"]'));
 });
 
-test('no pending batch hides the card and keeps telemetry at full width', async () => {
+test('no pending batch hides the card without leaving an empty placeholder', async () => {
 	batchMode = 'closed';
 	const root = await mountPage();
 	await loadScheduledBatch(server.id);
 	await flush(120);
-	const split = root.querySelector<HTMLElement>('[data-testid="scheduled-dashboard-split"]');
-	assert.ok(split);
-	assert.equal(split.querySelector('[data-schedule-card]'), null, 'no card without a batch');
-	assert.ok(split.querySelector('[data-testid="resource-telemetry-heading"]'));
-	assert.doesNotMatch(split.className, /xl:grid-cols-\[minmax\(0,2fr\)_minmax\(0,3fr\)\]/);
+	const slot = root.querySelector<HTMLElement>('[data-testid="scheduled-card-slot"]');
+	const runtimeGrid = root.querySelector<HTMLElement>('[data-testid="showcase-runtime-tiles"]');
+	assert.ok(slot, 'the slot stays mounted so the review dialog can survive');
+	assert.equal(slot.hidden, true, 'the slot is hidden with no batch');
+	assert.equal(slot.querySelector('[data-schedule-card]'), null, 'no card without a batch');
+	assert.ok(runtimeGrid);
+	assert.ok(
+		runtimeGrid.querySelector('[data-testid="resource-telemetry-heading"]'),
+		'telemetry keeps its runtime-grid position'
+	);
 });
 
 test('a read error renders a retry card instead of a stale schedule', async () => {
@@ -283,7 +323,10 @@ test('a read error renders a retry card instead of a stale schedule', async () =
 	const root = await mountPage();
 	await loadScheduledBatch(server.id);
 	await flush(120);
+	const slot = root.querySelector<HTMLElement>('[data-testid="scheduled-card-slot"]');
 	const card = root.querySelector<HTMLElement>('[data-schedule-card]');
+	assert.ok(slot);
+	assert.equal(slot.hidden, false, 'a read error keeps the card slot visible');
 	assert.ok(card, 'the error keeps a card slot');
 	assert.match(card.textContent ?? '', /Could not read the scheduled changes/);
 	assert.ok(
@@ -297,6 +340,72 @@ test('a read error renders a retry card instead of a stale schedule', async () =
 		'no stale window is shown'
 	);
 	assert.equal(root.querySelector('[data-testid="scheduled-changes"]'), null);
+});
+
+test('the pending card keeps a neutral surface with a subtle warning border', async () => {
+	const root = await mountPage();
+	const card = root.querySelector<HTMLElement>('[data-testid="scheduled-changes"]');
+	assert.ok(card);
+	assert.match(card.className, /\bbg-card\b/, 'the card keeps its neutral surface');
+	assert.match(
+		card.className,
+		/\bborder-warning\/50\b/,
+		'the pending card uses the Carbon warning border token'
+	);
+	assert.match(card.textContent ?? '', /1\s+change waiting/, 'status text is unchanged');
+});
+
+test('closing the review after deleting the last change focuses the visible disclosure', async () => {
+	displayPreferences.setMetricsExpanded(false);
+	const root = await mountPage();
+	const grid = root.querySelector<HTMLElement>('[data-testid="showcase-runtime-tiles"]');
+	const telemetry = root.querySelector<HTMLElement>('[data-testid="resource-telemetry-heading"]');
+	assert.equal(grid?.hasAttribute('hidden'), true, 'Runtime metrics is collapsed');
+	assert.ok(telemetry?.closest('[hidden]'), 'the old telemetry fallback is not visible');
+
+	const reviewButton = Array.from(
+		root.querySelectorAll<HTMLButtonElement>('[data-testid="scheduled-card-slot"] button')
+	).find((candidate) => candidate.textContent?.trim() === 'Review schedule');
+	assert.ok(reviewButton, 'the Review trigger renders');
+	reviewButton.click();
+	await flush(160);
+
+	const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+	assert.ok(dialog, 'the review dialog opens');
+	const deleteBatch = Array.from(dialog.querySelectorAll<HTMLButtonElement>('button')).find(
+		(candidate) => candidate.textContent?.trim() === 'Delete scheduled batch'
+	);
+	assert.ok(deleteBatch);
+	deleteBatch.click();
+	await flush(20);
+	const confirm = dialog.querySelector<HTMLElement>(
+		'[role="group"][aria-label="Delete the scheduled batch?"]'
+	);
+	assert.ok(confirm, 'deleting the batch asks for confirmation');
+	const confirmDelete = Array.from(confirm.querySelectorAll<HTMLButtonElement>('button')).find(
+		(candidate) => candidate.textContent?.trim() === 'Delete batch'
+	);
+	assert.ok(confirmDelete);
+	confirmDelete.click();
+	await flush(160);
+
+	assert.match(dialog.textContent ?? '', /No scheduled changes remain/);
+	const close = Array.from(dialog.querySelectorAll<HTMLButtonElement>('button')).find(
+		(candidate) => candidate.textContent?.trim() === 'Close'
+	);
+	assert.ok(close);
+	close.click();
+	await flush(160);
+
+	const toggle = root.querySelector<HTMLButtonElement>('[data-testid="runtime-metrics-toggle"]');
+	assert.ok(toggle, 'the runtime disclosure renders');
+	assert.equal(document.activeElement, toggle, 'focus lands on the always-visible disclosure');
+	assert.equal(toggle.closest('[hidden]'), null, 'the disclosure remains visible');
+	assert.equal(
+		root.querySelector('[data-testid="scheduled-card-slot"]')?.hasAttribute('hidden'),
+		true,
+		'the empty card stays hidden'
+	);
 });
 
 test('stale player telemetry shows Unavailable without an explanatory sentence', async () => {

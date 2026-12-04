@@ -2073,12 +2073,14 @@ async function runNarrowSettingsJourney(browser, base) {
 						await page.getByText('TCP listener for the game.', { exact: true }).waitFor();
 						await assertHorizontallyVisible(details);
 						await assertHorizontallyVisible(page.getByText('TCP listener for the game.', { exact: true }));
-						await page.getByRole('button', { name: 'Copy link', exact: true }).scrollIntoViewIfNeeded();
+						await page.getByText('TCP listener for the game.', { exact: true }).scrollIntoViewIfNeeded();
 						await capture('configuration-details');
-						await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: root });
-						await page.getByRole('button', { name: 'Copy link', exact: true }).click();
-						const link = await page.evaluate(() => navigator.clipboard.readText());
-						assert.equal(link, root + '/servers/srv-1?tab=configuration#port');
+						assert.equal(
+							await page.getByRole('button', { name: 'Copy link', exact: true }).count(),
+							0,
+							'setting details no longer offer a per-field copy link'
+						);
+						const link = root + '/servers/srv-1?tab=configuration#port';
 						await page.goto(root + '/servers', { waitUntil: 'domcontentloaded' });
 						await page.goto(link, { waitUntil: 'domcontentloaded' });
 						await port.waitFor();

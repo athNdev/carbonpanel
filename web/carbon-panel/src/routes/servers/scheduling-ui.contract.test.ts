@@ -86,22 +86,29 @@ test('narrow layouts stack the dialog and dashboard card without overflow', () =
 	assert.match(card, /overflow-wrap: anywhere/);
 });
 
-test('the dashboard card and telemetry share a responsive top split', () => {
-	assert.match(route, /data-testid="scheduled-dashboard-split"/);
-	assert.match(route, /class="grid grid-cols-1 gap-4 \{scheduledCardVisible/);
-	assert.match(route, /xl:grid-cols-\[minmax\(0,2fr\)_minmax\(0,3fr\)\]/);
+test('the card stays at the top while telemetry rejoins the runtime grid', () => {
+	assert.match(route, /data-testid="scheduled-card-slot"/);
+	assert.match(route, /class="w-full max-w-xl"/);
+	assert.match(route, /hidden=\{!scheduledCardVisible\}/);
 	assert.match(route, /scheduledCardVisible = \$derived\(/);
 	assert.ok(
 		route.includes('$scheduledBatch.open || ($scheduledBatch.loaded && !!$scheduledBatch.error)'),
 		'the card is visible for an open batch or a visible read error'
 	);
+	assert.doesNotMatch(route, /data-testid="scheduled-dashboard-split"/);
 	assert.match(
 		route,
-		/<ScheduledChanges serverId=\{server\.id\} restoreFocusFallback=\{telemetryHeading\} \/>/
+		/<ScheduledChanges serverId=\{server\.id\} restoreFocusFallback=\{runtimeMetricsTrigger\} \/>/
 	);
-	assert.match(route, /bind:this=\{telemetryHeading\}/);
-	assert.match(route, /data-testid="resource-telemetry-heading"/);
-	assert.match(route, /\[data-testid='resource-telemetry-heading'\]:focus/);
+	assert.match(route, /bind:this=\{runtimeMetricsTrigger\}/);
+	assert.match(route, /data-testid="runtime-metrics-toggle"/);
+	assert.match(route, /\[data-testid='runtime-metrics-toggle'\]:focus/);
+	assert.match(
+		route,
+		/data-testid="showcase-runtime-tiles"[\s\S]*?Engine specs[\s\S]*?<!-- Tile: Resource telemetry -->[\s\S]*?data-testid="resource-telemetry-heading"[\s\S]*?<\/div>\s*<\/div>\s*<!-- Startup/,
+		'telemetry is back after Engine specs inside the collapsible runtime grid'
+	);
+	assert.doesNotMatch(route, /sm:col-span-2/, 'Engine specs shares the second row with telemetry');
 	assert.equal(
 		(route.match(/<ScheduledChanges/g) ?? []).length,
 		1,
@@ -116,6 +123,7 @@ test('the dashboard card and telemetry share a responsive top split', () => {
 
 test('the card is compact and exposes only the review action', () => {
 	assert.match(card, /Scheduled update/);
+	assert.match(card, /class="scheduled-update-card !border-warning\/50"/);
 	assert.match(card, /data-testid="scheduled-count"/);
 	assert.match(card, /scheduleWindowHeadline/);
 	assert.match(card, /scheduleWindowDetail/);
@@ -148,7 +156,7 @@ test('the card keeps its dialog mounted when the last item closes the batch', ()
 	assert.match(
 		card,
 		/if \(!isFocusable\(reviewTrigger\)\) restoreFocusFallback\?\.focus\(\)/,
-		'the fallback tests the trigger itself, so an error branch also lands on telemetry'
+		'the fallback tests the trigger itself, so an error branch also lands on the visible anchor'
 	);
 	assert.match(card, /expectedBatchRevision: BigInt\(batch\.revision\)/);
 });
