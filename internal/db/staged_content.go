@@ -544,6 +544,15 @@ func (s *Store) UpdateOpenBatchWindow(ctx context.Context, serverID, expectedBat
 		if cron {
 			return fmt.Errorf("%w: batch %s has an independently scheduled legacy config row; apply or discard it before changing the window", ErrUpdateBatchConflict, batch.ID)
 		}
+		if window != UpdateWindowNextRestart {
+			runtimeStaged, err := hasBatchRuntime(tx, batch.ID)
+			if err != nil {
+				return err
+			}
+			if runtimeStaged {
+				return fmt.Errorf("%w: batch %s carries a staged runtime change; runtime changes can only wait for the next restart", ErrUpdateBatchConflict, batch.ID)
+			}
+		}
 		if err := setBatchWindow(tx, batch, window, mode, applyAt, idleMinutes); err != nil {
 			return err
 		}
