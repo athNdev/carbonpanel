@@ -177,6 +177,14 @@ func TestUpdateServer_AdditionalPortsPresenceSeparatesOmittedClearAndValue(t *te
 }
 
 func TestUpdateServer_ConflictingClearIsRejectedBeforeMemoryWrite(t *testing.T) {
+	// Lowering memory still takes the UpdateServerConfigMemory path on the
+	// parent, but it skips the node-capacity increase admission. This fixture
+	// has no node row, so raising memory would fail there before reaching the
+	// pre-write assertion. With a decrease, the parent writes config memory
+	// before the additional-ports contradiction is checked; the fixed handler
+	// refuses first and leaves the config untouched.
+	const requestedMemory = 1024
+
 	tests := []struct {
 		name    string
 		request func(*storage.Server) *v1.UpdateServerRequest
@@ -185,7 +193,7 @@ func TestUpdateServer_ConflictingClearIsRejectedBeforeMemoryWrite(t *testing.T) 
 			name: "clear description with a value",
 			request: func(server *storage.Server) *v1.UpdateServerRequest {
 				return &v1.UpdateServerRequest{
-					Id: server.ID, Description: "value", ClearDescription: true, Memory: 4096,
+					Id: server.ID, Description: "value", ClearDescription: true, Memory: requestedMemory,
 				}
 			},
 		},
@@ -194,7 +202,7 @@ func TestUpdateServer_ConflictingClearIsRejectedBeforeMemoryWrite(t *testing.T) 
 			request: func(server *storage.Server) *v1.UpdateServerRequest {
 				return &v1.UpdateServerRequest{
 					Id: server.ID, AdditionalPorts: cloneAdditionalPorts(server.AdditionalPorts),
-					ClearAdditionalPorts: true, Memory: 4096,
+					ClearAdditionalPorts: true, Memory: requestedMemory,
 				}
 			},
 		},
@@ -235,6 +243,63 @@ func TestUpdateServer_ConflictingClearIsRejectedBeforeMemoryWrite(t *testing.T) 
 	}
 }
 
+func TestUpdateServer_RunningServerAdmissionPrecedesContradictoryClear(t *testing.T) {
+	// The contradiction check runs after stop-only admission on purpose: an
+	// active instance must still get the stop-first refusal rather than an
+	// invalid-argument error that implies the clear itself was malformed.
+	tests := []struct {
+		name    string
+		request func(*storage.Server) *v1.UpdateServerRequest
+	}{
+		{
+			name: "clear description with a value",
+			request: func(server *storage.Server) *v1.UpdateServerRequest {
+				return &v1.UpdateServerRequest{
+					Id: server.ID, Description: "value", ClearDescription: true, Memory: 1024,
+				}
+			},
+		},
+		{
+			name: "clear additional ports with a list",
+			request: func(server *storage.Server) *v1.UpdateServerRequest {
+				return &v1.UpdateServerRequest{
+					Id: server.ID, AdditionalPorts: cloneAdditionalPorts(server.AdditionalPorts),
+					ClearAdditionalPorts: true, Memory: 1024,
+				}
+			},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			store, server := newWholeFormUpdateServer(t)
+			defer func() { _ = store.Close() }()
+			svc := &ServerService{store: store, config: &config.Config{}, log: logger.New()}
+
+			_, err := svc.UpdateServer(ctxWithRole("operator"), connect.NewRequest(tc.request(server)))
+			if got := connect.CodeOf(err); got != connect.CodeFailedPrecondition {
+				t.Fatalf("UpdateServer() code = %v, want failed_precondition (error %v)", got, err)
+			}
+
+			updated, err := store.GetServer(context.Background(), server.ID)
+			if err != nil {
+				t.Fatalf("reload server: %v", err)
+			}
+			if updated.Memory != server.Memory || updated.ContainerID != server.ContainerID || updated.Status != storage.StatusRunning {
+				t.Fatalf("refused clear wrote live state: memory=%d container=%q status=%q",
+					updated.Memory, updated.ContainerID, updated.Status)
+			}
+			serverConfig, err := store.GetServerConfig(context.Background(), server.ID)
+			if err != nil {
+				t.Fatalf("reload server config: %v", err)
+			}
+			if serverConfig.MaxMemory != nil || serverConfig.InitMemory != nil {
+				t.Fatalf("config memory was written before stop-only admission: max=%v init=%v",
+					serverConfig.MaxMemory, serverConfig.InitMemory)
+			}
+		})
+	}
+}
+
 func TestUpdateServer_LastPortClearRequiresConfirmedStop(t *testing.T) {
 	store, server := newWholeFormUpdateServer(t)
 	defer func() { _ = store.Close() }()
@@ -258,10 +323,12 @@ func TestUpdateServer_LastPortClearRequiresConfirmedStop(t *testing.T) {
 }
 
 type lastPortClearCalls struct {
-	mu         sync.Mutex
-	removedOld bool
-	created    bool
-	failImage  bool
+	mu                 sync.Mutex
+	removedOld         bool
+	created            bool
+	failImage          bool
+	imageObserver      func()
+	imageLeasePortSets [][]int
 }
 
 func (c *lastPortClearCalls) markRemoved() {
@@ -294,6 +361,37 @@ func (c *lastPortClearCalls) imageFails() bool {
 	return c.failImage
 }
 
+func (c *lastPortClearCalls) setImageObserver(observer func()) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.imageObserver = observer
+}
+
+func (c *lastPortClearCalls) observeImage() {
+	c.mu.Lock()
+	observer := c.imageObserver
+	c.mu.Unlock()
+	if observer != nil {
+		observer()
+	}
+}
+
+func (c *lastPortClearCalls) noteImageLeasePorts(ports []int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.imageLeasePortSets = append(c.imageLeasePortSets, append([]int(nil), ports...))
+}
+
+func (c *lastPortClearCalls) imageLeasePortSnapshots() [][]int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	snapshots := make([][]int, len(c.imageLeasePortSets))
+	for i, ports := range c.imageLeasePortSets {
+		snapshots[i] = append([]int(nil), ports...)
+	}
+	return snapshots
+}
+
 func newLastPortClearFixture(t *testing.T, failImage bool) (*ServerService, *storage.Server, *lastPortClearCalls) {
 	t.Helper()
 	svc, _ := newDockerPrivilegeTestService(t)
@@ -311,6 +409,7 @@ func newLastPortClearFixture(t *testing.T, failImage bool) (*ServerService, *sto
 		case strings.HasSuffix(r.URL.Path, "/info"):
 			_, _ = w.Write([]byte(`{"MemTotal":17179869184}`))
 		case strings.Contains(r.URL.Path, "/images/") && strings.HasSuffix(r.URL.Path, "/json"):
+			calls.observeImage()
 			if calls.imageFails() {
 				http.Error(w, `{"message":"image unavailable"}`, http.StatusInternalServerError)
 				return
@@ -457,13 +556,29 @@ func TestUpdateServer_FailedPortReplacementRetryReservesTheStoredPorts(t *testin
 }
 
 func TestUpdateServer_FailedPortReplacementRetryKeepsTheOldLeaseWhenItFailsAgain(t *testing.T) {
-	svc, server, _ := newLastPortClearFixture(t, true)
+	svc, server, calls := newLastPortClearFixture(t, true)
 	request := &v1.UpdateServerRequest{
 		Id: server.ID,
 		AdditionalPorts: []*v1.AdditionalPort{{
 			Name: "BlueMap", ContainerPort: 8100, HostPort: 28200, Protocol: "tcp", ExposePublic: true,
 		}},
 	}
+
+	// Observe the lease set at the moment recreation inspects the image. The
+	// retry path must re-reserve the stored row's 28200 port before that
+	// point; a no-op retry leaves only the restored 28100 lease there.
+	calls.setImageObserver(func() {
+		var leases []storage.BackendPortLease
+		if err := svc.store.DB().Where("server_id = ?", server.ID).Find(&leases).Error; err != nil {
+			calls.noteImageLeasePorts(nil)
+			return
+		}
+		ports := make([]int, 0, len(leases))
+		for _, lease := range leases {
+			ports = append(ports, lease.Port)
+		}
+		calls.noteImageLeasePorts(ports)
+	})
 
 	for attempt := 1; attempt <= 2; attempt++ {
 		if _, err := svc.UpdateServer(ctxWithRole("operator"), connect.NewRequest(request)); connect.CodeOf(err) != connect.CodeInternal {
@@ -477,6 +592,17 @@ func TestUpdateServer_FailedPortReplacementRetryKeepsTheOldLeaseWhenItFailsAgain
 		// container's bind unreleased when that retry also fails.
 		if len(leases) != 1 || leases[0].Port != 28100 {
 			t.Fatalf("attempt %d leases = %+v, want only the old 28100 lease", attempt, leases)
+		}
+		if attempt == 2 {
+			snapshots := calls.imageLeasePortSnapshots()
+			if len(snapshots) == 0 {
+				t.Fatal("retry never reached image inspection")
+			}
+			for _, ports := range snapshots {
+				if len(ports) != 1 || ports[0] != 28200 {
+					t.Fatalf("image inspection saw leases %v, want the re-reserved 28200", ports)
+				}
+			}
 		}
 	}
 }

@@ -7,6 +7,7 @@ owners: [oss-runtime]
 code_refs:
   - proto/carbonpanel/v1/server.proto
   - internal/rpc/services/server.go
+  - internal/db/portlease.go
   - internal/rpc/services/server_runtime_admission.go
   - internal/rpc/services/server_update_explicit_clear_test.go
   - web/carbon-panel/src/lib/features/servers/server-edit-intent.ts
