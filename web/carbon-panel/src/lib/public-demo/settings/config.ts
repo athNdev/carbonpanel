@@ -220,6 +220,18 @@ function requireBatchId(expectedBatchId: string): string {
 	return id;
 }
 
+/**
+ * A publication refusal stays on the server until the operator responds to it:
+ * discard the refused batch, stage another change for that server, or publish
+ * successfully. Clear only this server's error so another server's refusal is
+ * never hidden by an unrelated action.
+ */
+function clearBatchApplyError(state: DemoSettingsSessionState, serverId: string): void {
+	if (state.lastBatchApplyError?.serverId === serverId) {
+		state.lastBatchApplyError = undefined;
+	}
+}
+
 function applyUpdatesToCategories(
 	categories: ReturnType<typeof cloneConfigCategories>,
 	updates: Record<string, string>
@@ -400,6 +412,7 @@ export function createDemoConfigHandlers(state: DemoSettingsSessionState) {
 					...req.updates
 				};
 				batch.revision += 1n;
+				clearBatchApplyError(state, req.serverId);
 
 				return create(UpdateServerConfigResponseSchema, {
 					categories: cloneConfigCategories(categories),
@@ -502,6 +515,7 @@ export function createDemoConfigHandlers(state: DemoSettingsSessionState) {
 				summary: runtimeDiffSummary(stagedRuntime)
 			});
 			batch.revision += 1n;
+			clearBatchApplyError(state, req.serverId);
 
 			return create(StageServerRuntimeUpdateResponseSchema, {
 				staged: true,
@@ -526,6 +540,7 @@ export function createDemoConfigHandlers(state: DemoSettingsSessionState) {
 			);
 			if (req.itemId === '') {
 				state.batches.delete(req.serverId);
+				clearBatchApplyError(state, req.serverId);
 				return create(DiscardUpdateBatchResponseSchema, {});
 			}
 			const index = batch.items.findIndex((item) => item.id === req.itemId);
@@ -543,6 +558,9 @@ export function createDemoConfigHandlers(state: DemoSettingsSessionState) {
 			if (batch.items.length === 0) {
 				state.batches.delete(req.serverId);
 			}
+			// A successful discard is the operator's answer to the refusal,
+			// even when other staged items remain in the batch.
+			clearBatchApplyError(state, req.serverId);
 			return create(DiscardUpdateBatchResponseSchema, {});
 		},
 
@@ -645,6 +663,7 @@ function commitDemoUpdateBatch(state: DemoSettingsSessionState, serverId: string
 		state.serverConfigs.set(serverId, next);
 	}
 	state.batches.delete(serverId);
+	clearBatchApplyError(state, serverId);
 	return true;
 }
 

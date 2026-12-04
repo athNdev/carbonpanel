@@ -8,12 +8,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { create } from '@bufbuild/protobuf';
 import { Code, ConnectError } from '@connectrpc/connect';
-import { ModLoader } from '$lib/proto/carbonpanel/v1/common_pb';
+import { ModLoader, ServerStatus } from '$lib/proto/carbonpanel/v1/common_pb';
 import {
 	CreateServerRequestSchema,
 	DeleteServerRequestSchema,
+	GetServerRequestSchema,
+	RecreateServerRequestSchema,
 	RestartServerRequestSchema,
-	StartServerRequestSchema
+	StartServerRequestSchema,
+	StopServerRequestSchema
 } from '$lib/proto/carbonpanel/v1/server_pb';
 import {
 	ConfigApplyWindow,
@@ -22,7 +25,19 @@ import {
 	GetUpdateBatchRequestSchema,
 	UpdateServerConfigRequestSchema
 } from '$lib/proto/carbonpanel/v1/config_pb';
-import { ListTasksRequestSchema } from '$lib/proto/carbonpanel/v1/task_pb';
+import {
+	CancelExecutionRequestSchema,
+	DeleteTaskRequestSchema,
+	GetSchedulerStatusRequestSchema,
+	GetTaskExecutionRequestSchema,
+	GetTaskRequestSchema,
+	ListTaskExecutionsRequestSchema,
+	ListTasksRequestSchema,
+	TaskStatus,
+	ToggleTaskRequestSchema,
+	TriggerTaskRequestSchema,
+	UpdateTaskRequestSchema
+} from '$lib/proto/carbonpanel/v1/task_pb';
 import { PublicDemoRuntime } from '../runtime';
 import { registerPublicDemoFleet } from '../fleet/register';
 import { registerPublicDemoSettings } from './register';
@@ -52,6 +67,23 @@ function config(runtime: PublicDemoRuntime) {
 
 function servers(runtime: PublicDemoRuntime) {
 	return implementation(runtime, 'carbonpanel.v1.ServerService');
+}
+
+function tasks(runtime: PublicDemoRuntime) {
+	return implementation(runtime, 'carbonpanel.v1.TaskService');
+}
+
+interface ServerView {
+	status: ServerStatus;
+	containerId: string;
+	memory: number;
+}
+
+async function serverView(runtime: PublicDemoRuntime, serverId: string): Promise<ServerView> {
+	const response = (await servers(runtime).getServer(
+		create(GetServerRequestSchema, { id: serverId })
+	)) as { server: ServerView };
+	return response.server;
 }
 
 async function motd(runtime: PublicDemoRuntime, serverId: string): Promise<string | undefined> {
@@ -221,6 +253,69 @@ test('after an apply a second NEXT_RESTART stage is accepted and applies', async
 	assert.equal((await batch(runtime, serverId)).open, false);
 });
 
+test('lifecycle status transitions and duplicate start stay idempotent', async () => {
+	const runtime = combinedRuntime();
+	const serverId = 'demo-server-paper';
+	await stage(runtime, serverId, 'started once', ConfigApplyWindow.NEXT_RESTART);
+
+	assert.equal((await serverView(runtime, serverId)).status, ServerStatus.STOPPED);
+
+	const started = (await servers(runtime).startServer(
+		create(StartServerRequestSchema, { id: serverId, requestId: 'start-once' })
+	)) as { status: string };
+	assert.equal(started.status, 'starting');
+	assert.equal((await serverView(runtime, serverId)).status, ServerStatus.RUNNING);
+	assert.equal(await motd(runtime, serverId), 'started once');
+	assert.equal((await batch(runtime, serverId)).open, false);
+
+	// A duplicate start is a no-op: it must not re-run the closed batch or
+	// pretend the server restarted.
+	const duplicate = (await servers(runtime).startServer(
+		create(StartServerRequestSchema, { id: serverId, requestId: 'start-twice' })
+	)) as { status: string };
+	assert.equal(duplicate.status, 'running');
+	assert.equal(await motd(runtime, serverId), 'started once');
+	assert.equal((await batch(runtime, serverId)).open, false);
+
+	await servers(runtime).stopServer(
+		create(StopServerRequestSchema, { id: serverId, requestId: 'stop-once' })
+	);
+	assert.equal((await serverView(runtime, serverId)).status, ServerStatus.STOPPED);
+
+	await restart(runtime, serverId);
+	assert.equal((await serverView(runtime, serverId)).status, ServerStatus.RUNNING);
+});
+
+test('recreate applies a NEXT_RESTART config batch and stays running', async () => {
+	const runtime = combinedRuntime();
+	const serverId = 'demo-server-vanilla';
+	const before = await serverView(runtime, serverId);
+	await stage(runtime, serverId, 'recreated with config', ConfigApplyWindow.NEXT_RESTART);
+
+	await servers(runtime).recreateServer(create(RecreateServerRequestSchema, { id: serverId }));
+
+	const after = await serverView(runtime, serverId);
+	assert.equal(after.status, ServerStatus.RUNNING);
+	assert.notEqual(after.containerId, before.containerId, 'recreate replaces the container');
+	assert.equal(await motd(runtime, serverId), 'recreated with config');
+	assert.equal((await batch(runtime, serverId)).open, false);
+});
+
+test('reset while a NEXT_RESTART batch is staged closes it and restores the seed', async () => {
+	const runtime = combinedRuntime();
+	const serverId = 'demo-server-vanilla';
+	await stage(runtime, serverId, 'never applies', ConfigApplyWindow.NEXT_RESTART);
+	assert.equal((await batch(runtime, serverId)).open, true);
+
+	runtime.reset();
+
+	assert.equal(await motd(runtime, serverId), OLD_MOTD);
+	const cleared = await batch(runtime, serverId);
+	assert.equal(cleared.open, false);
+	assert.equal(cleared.batchId, '');
+	assert.equal((await serverView(runtime, serverId)).status, ServerStatus.RUNNING);
+});
+
 test('deleting a created server makes its settings, tasks and batch fail closed', async () => {
 	const runtime = combinedRuntime();
 	const created = (await servers(runtime).createServer(
@@ -239,6 +334,20 @@ test('deleting a created server makes its settings, tasks and batch fail closed'
 	await stage(runtime, serverId, 'never applies', ConfigApplyWindow.NEXT_RESTART);
 	assert.equal((await batch(runtime, serverId)).open, true);
 
+	const listed = (await tasks(runtime).listTasks(create(ListTasksRequestSchema, { serverId }))) as {
+		tasks: Array<{ id: string }>;
+	};
+	const taskId = listed.tasks[0]?.id;
+	assert.ok(taskId, 'the created server has its seeded task');
+	const executions = (await tasks(runtime).listTaskExecutions(
+		create(ListTaskExecutionsRequestSchema, { taskId })
+	)) as { executions: Array<{ id: string }> };
+	const executionId = executions.executions[0]?.id;
+	assert.ok(executionId, 'the seeded task has an execution');
+	const activeBefore = (await tasks(runtime).getSchedulerStatus(
+		create(GetSchedulerStatusRequestSchema, {})
+	)) as { activeTasks: number };
+
 	await servers(runtime).deleteServer(create(DeleteServerRequestSchema, { id: serverId }));
 
 	await assert.rejects(
@@ -250,10 +359,31 @@ test('deleting a created server makes its settings, tasks and batch fail closed'
 		isCode(Code.NotFound)
 	);
 	await assert.rejects(
-		() =>
-			implementation(runtime, 'carbonpanel.v1.TaskService').listTasks(
-				create(ListTasksRequestSchema, { serverId })
-			),
+		() => tasks(runtime).listTasks(create(ListTasksRequestSchema, { serverId })),
 		isCode(Code.NotFound)
 	);
+
+	// By-id reads do not name the server, so they must re-check the fleet too.
+	for (const call of [
+		() => tasks(runtime).getTask(create(GetTaskRequestSchema, { id: taskId })),
+		() => tasks(runtime).updateTask(create(UpdateTaskRequestSchema, { id: taskId, name: 'x' })),
+		() =>
+			tasks(runtime).toggleTask(
+				create(ToggleTaskRequestSchema, { id: taskId, status: TaskStatus.DISABLED })
+			),
+		() => tasks(runtime).triggerTask(create(TriggerTaskRequestSchema, { id: taskId })),
+		() => tasks(runtime).deleteTask(create(DeleteTaskRequestSchema, { id: taskId })),
+		() => tasks(runtime).listTaskExecutions(create(ListTaskExecutionsRequestSchema, { taskId })),
+		() =>
+			tasks(runtime).getTaskExecution(create(GetTaskExecutionRequestSchema, { id: executionId })),
+		() => tasks(runtime).cancelExecution(create(CancelExecutionRequestSchema, { id: executionId }))
+	]) {
+		await assert.rejects(call, isCode(Code.NotFound));
+	}
+
+	// The scheduler must stop counting a deleted server's task or next run.
+	const activeAfter = (await tasks(runtime).getSchedulerStatus(
+		create(GetSchedulerStatusRequestSchema, {})
+	)) as { activeTasks: number };
+	assert.equal(activeAfter.activeTasks, activeBefore.activeTasks - 1);
 });
