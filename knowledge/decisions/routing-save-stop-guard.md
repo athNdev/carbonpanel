@@ -44,9 +44,10 @@ field is additive, not a new RPC or a second routing model.
 - The visible stop/invalid/conflict reason lives in the Routing tab header and is
   the hostname input's `aria-describedby`, so the shared fixed save bar cannot
   hide the decision at a narrow width. The form reserves the bar's published
-  covered height as scroll padding and the field as scroll margin, then uses
-  `scrollIntoView` to lift a focused field above it; the shared bar component is
-  not part of that layout.
+  covered height as scroll padding and the field as scroll margin, and a focused
+  field is measured against the bar's top edge because the narrow bar can be
+  taller than the form scrollport; the shared bar component is not part of that
+  layout.
 - A stale-status refusal is one message, not three: a failure the RPC interceptor
   already toasted is not repeated by the section or by the bar's aggregate.
 - An emptied hostname previews the server-name default, not the previously saved

@@ -269,12 +269,28 @@ one at https://mozilla.org/MPL/2.0/.
 
 	/**
 	 * The floating bar overlays the bottom of the viewport without contributing
-	 * to scroll extents. The form's scroll-padding and the field's scroll-margin
-	 * reserve the bar's published clearance, so the platform scroll helper can
-	 * lift the field above it without a second measurement.
+	 * to scroll extents. On a narrow screen the bar's published clearance can be
+	 * taller than the form's scrollport, so `scrollIntoView` with scroll padding
+	 * cannot satisfy it; measure the covered amount against the bar's top edge
+	 * and scroll the nearest scrollable ancestor directly. Scoped to Routing;
+	 * the shared bar itself is unchanged.
 	 */
 	function revealAboveFloatingBar(element: HTMLElement | null) {
-		element?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+		if (!element || typeof element.getBoundingClientRect !== 'function') return;
+		const bar = document.querySelector<HTMLElement>('[data-carbon-floating-action-bar]');
+		const barTop = bar?.getBoundingClientRect().top ?? window.innerHeight;
+		const overflow = element.getBoundingClientRect().bottom - (barTop - 8);
+		if (overflow <= 0) return;
+		let node: HTMLElement | null = element.parentElement;
+		while (node) {
+			const style = getComputedStyle(node);
+			if (/(auto|scroll)/.test(style.overflowY) && node.scrollHeight > node.clientHeight) {
+				node.scrollTop += overflow;
+				return;
+			}
+			node = node.parentElement;
+		}
+		window.scrollBy(0, overflow);
 	}
 
 	function revealActiveField() {
