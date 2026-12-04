@@ -29,7 +29,9 @@ import {
 	MapOverlaySchema
 } from '../../proto/carbonpanel/v1/worldview_pb';
 import { resolveEmbedSrc } from '../../features/worldview/session';
+import { loaderSearchName } from '../../utils/mod-loader';
 import { classifyPublicDemoNavigation, classifyPublicDemoRequest } from '../guard';
+import { createSeedModel } from '../fleet/seed';
 import {
 	DEMO_SERVER_MODDED_ID,
 	DEMO_SERVER_PAPER_ID,
@@ -147,20 +149,39 @@ test('mod browse provides deterministic search, versions and install response', 
 
 test('mod browse filters results and versions by the requested loader and MC version', async () => {
 	const svc = createDemoCatalogService();
+	const seed = createSeedModel();
+	const seeded = (serverId: string) => {
+		const server = seed.servers.find((record) => record.server.id === serverId)?.server;
+		assert.ok(server, `${serverId} is in the fleet seed`);
+		return server;
+	};
 
-	// A Paper plugin request must never receive the synthetic Fabric mods. The
-	// shipped Paper server is 1.21.4, so it now has its own plugin fixture.
-	const paper = await svc.searchMods(
+	// Read the shipped Paper server's own loader/version from the fleet seed
+	// instead of asking for a version the fleet never serves. The public demo
+	// dialog sends the server prop, so this is the version that must work.
+	const shippedPaperServer = seeded(DEMO_SERVER_PAPER_ID);
+	assert.equal(shippedPaperServer.mcVersion, '1.21.1');
+	const fleetPaper = await svc.searchMods(
 		create(SearchModsRequestSchema, {
 			query: '',
 			serverId: DEMO_SERVER_PAPER_ID,
-			loader: 'paper',
-			mcVersion: '1.21.1'
+			loader: loaderSearchName(shippedPaperServer.modLoader),
+			mcVersion: shippedPaperServer.mcVersion
 		})
 	);
-	assert.equal(paper.count, 0);
-	assert.deepEqual(paper.results, []);
+	assert.deepEqual(
+		fleetPaper.results.map((result) => result.id),
+		['demo-paper-essentials'],
+		'the fleet-seeded Paper server has a compatible plugin'
+	);
+	assert.ok(
+		fleetPaper.results.every(
+			(result) => !result.id.includes('fabric') && !result.id.includes('sodium')
+		),
+		'Paper still never sees Fabric mods'
+	);
 
+	// The same plugin stays compatible with 1.21.4 as well.
 	const shippedPaper = await svc.searchMods(
 		create(SearchModsRequestSchema, {
 			query: '',
@@ -172,7 +193,7 @@ test('mod browse filters results and versions by the requested loader and MC ver
 	assert.deepEqual(
 		shippedPaper.results.map((result) => result.id),
 		['demo-paper-essentials'],
-		'the shipped Paper server has its own compatible plugin'
+		'the Paper plugin also covers the 1.21.4 request'
 	);
 	assert.ok(
 		shippedPaper.results.every(
@@ -192,18 +213,20 @@ test('mod browse filters results and versions by the requested loader and MC ver
 	assert.ok(fabric.results.length > 0);
 	assert.ok(fabric.results.every((result) => result.platform === 'modrinth'));
 
+	const shippedNeoForgeServer = seeded(DEMO_SERVER_MODDED_ID);
+	assert.equal(shippedNeoForgeServer.mcVersion, '1.21.1');
 	const shippedNeoForge = await svc.searchMods(
 		create(SearchModsRequestSchema, {
 			query: '',
 			serverId: DEMO_SERVER_MODDED_ID,
-			loader: 'neoforge',
-			mcVersion: '1.21.1'
+			loader: loaderSearchName(shippedNeoForgeServer.modLoader),
+			mcVersion: shippedNeoForgeServer.mcVersion
 		})
 	);
 	assert.deepEqual(
 		shippedNeoForge.results.map((result) => result.id).sort(),
 		['demo-map-addon', 'demo-neoforge-gameplay'],
-		'the shipped NeoForge server has a useful compatible result set'
+		'the fleet-seeded NeoForge server has a useful compatible result set'
 	);
 	assert.ok(
 		shippedNeoForge.results.every(
@@ -216,11 +239,22 @@ test('mod browse filters results and versions by the requested loader and MC ver
 		create(GetModVersionsRequestSchema, {
 			serverId: DEMO_SERVER_PAPER_ID,
 			project: 'demo-sodium-like',
-			loader: 'paper',
-			mcVersion: '1.21.1'
+			loader: loaderSearchName(shippedPaperServer.modLoader),
+			mcVersion: shippedPaperServer.mcVersion
 		})
 	);
 	assert.equal(paperVersions.count, 0);
+
+	const fleetPaperVersions = await svc.getModVersions(
+		create(GetModVersionsRequestSchema, {
+			serverId: DEMO_SERVER_PAPER_ID,
+			project: 'demo-paper-essentials',
+			loader: loaderSearchName(shippedPaperServer.modLoader),
+			mcVersion: shippedPaperServer.mcVersion
+		})
+	);
+	assert.equal(fleetPaperVersions.count, 1);
+	assert.equal(fleetPaperVersions.versions[0]?.fileName, 'paper-essentials-1.0.0.jar');
 
 	const paperPluginVersions = await svc.getModVersions(
 		create(GetModVersionsRequestSchema, {

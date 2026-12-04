@@ -21,7 +21,10 @@ empty read-only list describes the seed instead of offering a create action.
 Every mutation that has no handler stays out of the registration so Connect
 fails it closed with typed `Unimplemented`; no adapter reports a fake success.
 A read-only Files tree swallows Delete/Backspace so they cannot navigate the
-browser instead of acting on a selection.
+browser instead of acting on a selection. Mod browse fixtures declare
+loader/version compatibility for the versions the fleet seed actually serves:
+the shipped Paper and NeoForge servers each return their own compatible
+results, and neither receives another loader's fixtures.
 
 Each listing is owned by a monotonic request token plus the server id it was
 issued for. Only the newest request for the still-selected server may replace
@@ -48,6 +51,8 @@ polling therefore cannot strand the spinner over current data.
 New read-only content surfaces need both a registration subset and read-only
 UI gating. New listings need a request token, a server-id check and a loading
 owner; regression tests must interleave silent and non-silent loads in both
-orders and assert that a stale success cannot replace newer rows. Mutation
+orders and assert that a stale success cannot replace newer rows. Browse
+regressions read the loader and Minecraft version from the fleet seed instead
+of hard-coding a request version the demo server never sends. Mutation
 controls require an explicit registered handler and read-back evidence, not a
 success response.
