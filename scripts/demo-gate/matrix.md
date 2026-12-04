@@ -7,7 +7,7 @@ Design baseline: `40bc3a0e09675299195bda5a9083c84289c3cfac`
 
 - Routes: 21
 - Services: 28
-- Generated methods: 256 (104 modeled, 152 unavailable, 0 pending)
+- Generated methods: 256 (105 modeled, 151 unavailable, 0 pending)
 
 ## Stages
 
@@ -154,7 +154,7 @@ Design baseline: `40bc3a0e09675299195bda5a9083c84289c3cfac`
 | `ModService.ListMods` | unary | modeled | web/carbon-panel/src/lib/public-demo/content/server-content.ts#mods.listMods |
 | `ModService.UpdateMod` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (no installed-mod service is modeled) |
 | `ModpackService.DeleteModpack` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (remote indexer, import and sync operations are outside the synthetic catalog) |
-| `ModpackService.GetIndexerStatus` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (remote indexer, import and sync operations are outside the synthetic catalog) |
+| `ModpackService.GetIndexerStatus` | unary | modeled | web/carbon-panel/src/lib/public-demo/studio/register.ts#getIndexerStatus |
 | `ModpackService.GetModpack` | unary | modeled | web/carbon-panel/src/lib/public-demo/fleet/minecraft.ts#demoModpackHandlers.getModpack |
 | `ModpackService.GetModpackBySlug` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (remote indexer, import and sync operations are outside the synthetic catalog) |
 | `ModpackService.GetModpackByURL` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (remote indexer, import and sync operations are outside the synthetic catalog) |
@@ -166,7 +166,7 @@ Design baseline: `40bc3a0e09675299195bda5a9083c84289c3cfac`
 | `ModpackService.ListFavorites` | unary | modeled | web/carbon-panel/src/lib/public-demo/fleet/minecraft.ts#demoModpackHandlers.listFavorites |
 | `ModpackService.SearchModpacks` | unary | modeled | web/carbon-panel/src/lib/public-demo/fleet/minecraft.ts#demoModpackHandlers.searchModpacks |
 | `ModpackService.SyncModpackFiles` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (remote indexer, import and sync operations are outside the synthetic catalog) |
-| `ModpackService.SyncModpacks` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (remote indexer, import and sync operations are outside the synthetic catalog) |
+| `ModpackService.SyncModpacks` | unary | unavailable | web/carbon-panel/src/lib/public-demo/studio/register.ts#syncModpacks — registered explicit FailedPrecondition refusal; no provider sync is performed |
 | `ModpackService.ToggleFavorite` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (remote indexer, import and sync operations are outside the synthetic catalog) |
 | `ModuleService.CreateModule` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (modules are not modeled) |
 | `ModuleService.CreateModuleTemplate` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (modules are not modeled) |
