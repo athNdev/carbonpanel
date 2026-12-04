@@ -7,7 +7,7 @@
  *
  * - metadata that `UpdateServer` persists without touching the container
  *   (name, description, lifecycle and idle policy), so it is safe to save
- *   immediately while the server is not confirmed stopped;
+ *   immediately while the server is not reported stopped;
  * - stop-only runtime fields that are baked into the container (Minecraft
  *   version, mod loader, loader pin, Docker image), which must be scheduled
  *   while active instead of being applied now;
@@ -62,7 +62,7 @@ export interface ServerEditFieldRule {
 	/**
 	 * metadata: persisted without a container transition.
 	 * runtime: baked into the container; schedulable while active.
-	 * stopped-only: requires a confirmed stop and has no schedule path.
+	 * stopped-only: requires a stopped server and has no schedule path.
 	 */
 	readonly effect: ServerEditEffect;
 	/** True when the field can join a typed Server patch batch. */
@@ -111,28 +111,40 @@ export type SchedulableRuntimeField = (typeof SCHEDULABLE_RUNTIME_FIELDS)[number
 /** The optional metadata field that may also join a typed schedule. */
 export const SCHEDULABLE_METADATA_FIELDS = ['name'] as const satisfies readonly ServerEditField[];
 
+/**
+ * Loaders whose runtime accepts a pinned build. Switching to any other loader
+ * hides the pin control, so the form must carry an explicit empty
+ * `loaderVersion` to clear the stored pin instead of silently omitting it.
+ */
+export const VERSIONED_MOD_LOADERS = ['neoforge', 'forge', 'fabric', 'quilt'] as const;
+
+export function modLoaderTakesVersion(loader: string): boolean {
+	return (VERSIONED_MOD_LOADERS as readonly string[]).includes(loader);
+}
+
 export type SchedulableMetadataField = (typeof SCHEDULABLE_METADATA_FIELDS)[number];
 
 export type SchedulableServerField = SchedulableRuntimeField | SchedulableMetadataField;
 
 export interface ServerEditPlanOptions {
 	/**
-	 * Only `SERVER_STATUS_STOPPED` is a confirmed stop. Cached status, an
-	 * unknown Docker state, paused/deep-sleep containers and transitions all
-	 * fail closed into the active plan.
+	 * The cached status says the server is stopped. The panel cannot prove a
+	 * stop from this enum alone: the backend re-checks the owning node before
+	 * an immediate stop-only write. Every other cached or transitional status
+	 * takes the active, fail-closed plan.
 	 */
-	readonly confirmedStopped: boolean;
+	readonly cachedStopped: boolean;
 }
 
 export interface ServerEditPlan {
-	readonly confirmedStopped: boolean;
+	readonly cachedStopped: boolean;
 	/** Every field whose value differs from the loaded baseline. */
 	readonly changed: readonly ServerEditField[];
 	/** Fields an immediate request may send under the current status. */
 	readonly immediate: readonly ServerEditField[];
 	/** Changed fields that may join a typed Server schedule while active. */
 	readonly schedulable: readonly ServerEditField[];
-	/** Changed fields that need a confirmed stop and have no schedule path. */
+	/** Changed fields that need a stopped server and have no schedule path. */
 	readonly blocked: readonly ServerEditField[];
 	/** Immediate save leaves these drafts in place for a later action. */
 	readonly leftovers: readonly ServerEditField[];
@@ -140,6 +152,12 @@ export interface ServerEditPlan {
 	readonly canSaveImmediately: boolean;
 	/** True when an active server has a schedulable changed field. */
 	readonly canSchedule: boolean;
+	/**
+	 * True when any schedulable field travels through the typed Server patch.
+	 * That contract admits only Next restart, so name joins the runtime fields
+	 * even though it never recreates the container.
+	 */
+	readonly nextRestartOnly: boolean;
 	/** True when the schedule intent contains a stop-only runtime field. */
 	readonly includesRuntime: boolean;
 }
@@ -177,18 +195,22 @@ export function serverEditFieldChanged(
 	}
 }
 
-/** True only when the caller can prove the instance is stopped. */
-export function isConfirmedStopped(status: number, stoppedStatus: number): boolean {
+/**
+ * True when the cached status enum says stopped. This is a UI hint only; the
+ * backend remains authoritative for admitting a stop-only write.
+ */
+export function isCachedStopped(status: number, stoppedStatus: number): boolean {
 	return status === stoppedStatus;
 }
 
 /**
  * Decide what can be saved now, what must be scheduled and what stays a draft.
  *
- * While stopped the whole historical form save remains available, so every
- * changed field is immediate and nothing is scheduled or blocked. While active
- * only metadata is immediate: runtime fields are scheduled and the remaining
- * stop-only fields stay dirty with an explicit refusal.
+ * While the cached status is stopped the whole historical form save remains
+ * available, so every changed field is immediate and nothing is scheduled or
+ * blocked; the backend still re-checks admission. While active only metadata is
+ * immediate: runtime fields are scheduled and the remaining stop-only fields
+ * stay dirty with an explicit refusal.
  */
 export function planServerEdit(
 	form: UpdateServerRequest,
@@ -199,9 +221,9 @@ export function planServerEdit(
 		serverEditFieldChanged(field, form, baseline)
 	);
 
-	if (options.confirmedStopped) {
+	if (options.cachedStopped) {
 		return {
-			confirmedStopped: true,
+			cachedStopped: true,
 			changed,
 			immediate: changed,
 			schedulable: [],
@@ -209,6 +231,7 @@ export function planServerEdit(
 			leftovers: [],
 			canSaveImmediately: changed.length > 0,
 			canSchedule: false,
+			nextRestartOnly: false,
 			includesRuntime: false
 		};
 	}
@@ -234,7 +257,7 @@ export function planServerEdit(
 	);
 
 	return {
-		confirmedStopped: false,
+		cachedStopped: false,
 		changed,
 		immediate,
 		schedulable,
@@ -242,6 +265,9 @@ export function planServerEdit(
 		leftovers: changed.filter((field) => !immediate.includes(field)),
 		canSaveImmediately: immediate.length > 0,
 		canSchedule: schedulable.length > 0,
+		// Every schedulable Overview field (name included) uses the typed Server
+		// patch, whose admission accepts only Next restart.
+		nextRestartOnly: schedulable.length > 0,
 		includesRuntime
 	};
 }
@@ -350,6 +376,16 @@ export function buildServerScheduleIntent(
 			(change) => SERVER_EDIT_FIELD_RULES[change.field].effect === 'runtime'
 		)
 	};
+}
+
+/**
+ * A typed schedule cannot publish an empty display name; refuse it in the
+ * editor before the OSS-510 service does. An absent name is fine.
+ */
+export function serverScheduleIntentError(intent: ServerScheduleIntent): string {
+	const name = intent.changes.find((change) => change.field === 'name');
+	if (name && name.value.trim() === '') return 'Enter a server name before scheduling.';
+	return '';
 }
 
 /**

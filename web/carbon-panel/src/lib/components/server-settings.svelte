@@ -12,7 +12,7 @@ one at https://mozilla.org/MPL/2.0/.
 	import { onMount } from 'svelte';
 	import { rpcClient } from '$lib/api/rpc-client';
 	import { beginLifecycleRequest } from '$lib/lifecycle-request';
-	import { dirtySections } from '$lib/stores/dirty-sections.svelte';
+	import { dirtySectionInFlight, dirtySections } from '$lib/stores/dirty-sections.svelte';
 	import { scheduledBatch } from '$lib/stores/scheduled-batch';
 	import { create } from '@bufbuild/protobuf';
 	import { toast } from 'svelte-sonner';
@@ -63,11 +63,14 @@ one at https://mozilla.org/MPL/2.0/.
 		buildImmediatePatch,
 		buildServerScheduleIntent,
 		fieldLabels,
-		planServerEdit
+		modLoaderTakesVersion,
+		planServerEdit,
+		serverScheduleIntentError
 	} from '$lib/features/servers/server-edit-intent';
 	import {
 		ServerFieldSchedulingUnavailableError,
-		serverFieldScheduling
+		serverFieldScheduling,
+		serverFieldSchedulingState
 	} from '$lib/features/servers/server-field-scheduling';
 
 	interface Props {
@@ -157,15 +160,21 @@ one at https://mozilla.org/MPL/2.0/.
 
 	/**
 	 * OSS-511: one changed-field decision for the section footer and the shared
-	 * floating bar. Only `STOPPED` is a confirmed stop; every other cached or
-	 * transitional status keeps the active fail-closed plan.
+	 * floating bar. Only the cached `STOPPED` enum selects the stopped plan;
+	 * every other cached or transitional status keeps the active fail-closed
+	 * plan. The backend re-checks authoritative admission before any write.
 	 */
 	let editPlan = $derived(
 		planServerEdit(formData, baseline, {
-			confirmedStopped: server.status === ServerStatus.STOPPED
+			cachedStopped: server.status === ServerStatus.STOPPED
 		})
 	);
-	let scheduleCapability = $derived(serverFieldScheduling());
+	// The adapter is a store: a late OSS-510 install re-enables the action
+	// without remounting the section.
+	let scheduleCapability = $derived($serverFieldSchedulingState);
+	/** The bar's stage/append/save run owns this section while it is in flight. */
+	let sectionInFlight = $derived($dirtySectionInFlight['overview'] ?? false);
+	let accountBusy = $derived(saving || sectionInFlight);
 
 	// The footer delegates scheduling to the one bar-owned dialog. It reads the
 	// same store so its label and refusal copy match the bar's action.
@@ -176,11 +185,17 @@ one at https://mozilla.org/MPL/2.0/.
 	let pendingBatch = $derived(batch.serverId === server.id && batch.open);
 
 	let scheduleActionLabel = $derived(pendingBatch ? 'Add to scheduled batch' : 'Schedule changes');
+	let scheduleNameError = $derived(
+		editPlan.schedulable.includes('name') && formData.name.trim() === ''
+			? 'Enter a server name before scheduling.'
+			: ''
+	);
 	let scheduleBlockedReason = $derived.by(() => {
 		if (!editPlan.canSchedule) return '';
 		if (!scheduleCapability.available) {
-			return 'Scheduling server runtime changes is not available in this build yet.';
+			return 'Scheduling server changes is not available in this build yet.';
 		}
+		if (scheduleNameError) return scheduleNameError;
 		if (batchLoading || !batchBelongs) {
 			return 'Wait for the scheduled changes to finish loading.';
 		}
@@ -190,15 +205,15 @@ one at https://mozilla.org/MPL/2.0/.
 		if (pendingBatch && batch.legacyCron) {
 			return 'This batch uses a legacy cron trigger. Review it before adding changes.';
 		}
-		if (pendingBatch && editPlan.includesRuntime && batch.window !== 'next_restart') {
-			return 'Runtime changes join only a Next restart batch. Change its window in Scheduled update above the tabs.';
+		if (pendingBatch && editPlan.nextRestartOnly && batch.window !== 'next_restart') {
+			return 'Scheduled server changes from this section join only a Next restart batch. Change its window in Scheduled update above the tabs.';
 		}
 		return '';
 	});
 	let canRequestSchedule = $derived(editPlan.canSchedule && scheduleBlockedReason === '');
 
 	let saveLabel = $derived(
-		!editPlan.confirmedStopped && editPlan.canSaveImmediately && editPlan.leftovers.length > 0
+		!editPlan.cachedStopped && editPlan.canSaveImmediately && editPlan.leftovers.length > 0
 			? 'Save available changes'
 			: 'Save Changes'
 	);
@@ -212,9 +227,18 @@ one at https://mozilla.org/MPL/2.0/.
 	let loaderVersions = $state<string[]>([]);
 	let loadingLoaderVersions = $state(false);
 
-	const loaderTakesVersion = $derived(
-		['neoforge', 'forge', 'fabric', 'quilt'].includes(formData.modLoader)
-	);
+	const loaderTakesVersion = $derived(modLoaderTakesVersion(formData.modLoader));
+
+	/**
+	 * A loader without a build pin hides the control. Carry the explicit empty
+	 * value so staging clears the stored pin instead of omitting it and making
+	 * OSS-510 refuse the inconsistent loader/pin pair.
+	 */
+	function handleModLoaderChange(event: Event) {
+		const loader = (event.currentTarget as HTMLSelectElement).value;
+		formData.modLoader = loader;
+		if (!modLoaderTakesVersion(loader)) formData.loaderVersion = '';
+	}
 
 	$effect(() => {
 		const loader = formData.modLoader;
@@ -517,27 +541,27 @@ one at https://mozilla.org/MPL/2.0/.
 			// `saving` in `finally` and shows the failure toast instead of wedging
 			// the Save button and the editor.
 			const sent = snapshotForm(formData);
-			// Both branches send only what changed. While stopped the whole-form
-			// historical save is preserved through the OSS-509 baseline helper,
-			// which leaves untouched max players, ports and overrides out of the
-			// request. While active only safe metadata keys are sent, so an
-			// unchanged positive max-players (or an unsent port/memory/override
-			// draft) cannot recreate the container and the remaining draft stays
-			// live.
-			const request = attemptPlan.confirmedStopped
+			// Both branches send only what changed. While the cached status is
+			// stopped the historical whole-form save is preserved through the
+			// OSS-509 baseline helper, which leaves untouched max players, ports
+			// and overrides out of the request. While active only safe metadata
+			// keys are sent, so an unchanged positive max-players (or an unsent
+			// port/memory/override draft) cannot recreate the container and the
+			// remaining draft stays live.
+			const request = attemptPlan.cachedStopped
 				? serverUpdateRequestForSave(sent, baseline)
 				: buildImmediatePatch(formData, attemptPlan);
 			await rpcClient.server.updateServer(request);
 			// The operator may have moved to another server while the request
 			// ran: its baseline belongs to the server that sent it.
 			if (server.id !== savedServerId) return;
-			if (attemptPlan.confirmedStopped) {
+			if (attemptPlan.cachedStopped) {
 				baseline = sent;
 			} else {
 				baseline = applyImmediateSaveToBaseline(baseline, sent, attemptPlan.immediate);
 			}
 			const saved = fieldLabels(attemptPlan.immediate);
-			if (attemptPlan.confirmedStopped) {
+			if (attemptPlan.cachedStopped) {
 				toast.success('Server settings updated. Restart the server to apply changes.');
 			} else if (attemptPlan.blocked.length > 0) {
 				toast.success(`Saved ${saved.join(', ')}. ${blockedFieldsMessage(attemptPlan.blocked)}`);
@@ -561,7 +585,7 @@ one at https://mozilla.org/MPL/2.0/.
 
 	/** The footer delegates the one schedule action to the shared floating bar. */
 	function requestSchedule() {
-		if (!canRequestSchedule) return;
+		if (!canRequestSchedule || accountBusy) return;
 		dirtySections.requestSchedule('overview');
 	}
 
@@ -586,11 +610,17 @@ one at https://mozilla.org/MPL/2.0/.
 			saving: () => saving,
 			// The bar must not call save() when only stop-only fields changed.
 			saveReady: () => editPlan.canSaveImmediately,
+			// The bar must not count this section as fully saved while a draft it
+			// deliberately did not send (the schedulable runtime/name fields) remains.
+			hasPendingSchedule: () => editPlan.canSchedule,
 			// The typed Server patch contract is the only way to stage Overview
-			// runtime fields. When the OSS-510 adapter is not installed the action
-			// is not offered, so no edit is silently applied or lost.
-			scheduleReady: () => editPlan.canSchedule && serverFieldScheduling().available,
-			scheduleWindowPolicy: () => (editPlan.includesRuntime ? 'next_restart' : 'any'),
+			// fields. When the OSS-510 adapter is not installed the action is not
+			// offered, so no edit is silently applied or lost.
+			scheduleReady: () =>
+				editPlan.canSchedule && scheduleCapability.available && scheduleNameError === '',
+			// Name and runtime both travel through the typed patch, whose contract
+			// admits only Next restart. Configuration-only sections keep 'any'.
+			scheduleWindowPolicy: () => (editPlan.nextRestartOnly ? 'next_restart' : 'any'),
 			schedule: async (window, expectedRevision, expectedBatchId, options) => {
 				const capability = serverFieldScheduling();
 				if (!capability.available) throw new ServerFieldSchedulingUnavailableError();
@@ -599,6 +629,8 @@ one at https://mozilla.org/MPL/2.0/.
 				if (intent.changes.length === 0) {
 					throw new Error('No server settings changes can be scheduled.');
 				}
+				const invalid = serverScheduleIntentError(intent);
+				if (invalid) throw new Error(invalid);
 				const savedServerId = server.id;
 				const sent = snapshotForm(formData);
 				await capability.stage(intent, {
@@ -625,15 +657,22 @@ one at https://mozilla.org/MPL/2.0/.
 </script>
 
 <div class="h-full space-y-6 overflow-y-auto p-4">
-	{#if !editPlan.confirmedStopped}
+	{#if !editPlan.cachedStopped}
 		<div
 			role="alert"
 			class="flex items-start gap-3 border border-warning/50 bg-warning/10 px-4 py-3"
 		>
 			<AlertCircle class="mt-0.5 h-4 w-4 shrink-0 text-warning-text" aria-hidden="true" />
 			<p class="text-sm text-foreground">
-				This server is not confirmed stopped. Name and description save immediately. Minecraft
-				version, mod loader, loader pin and Docker image can be scheduled for the next restart.
+				The last known status of this server is not stopped; the panel re-checks with the owning
+				node before applying. Name and description save immediately.
+				{#if scheduleCapability.available}
+					Minecraft version, mod loader, loader pin and Docker image can be scheduled for the
+					next restart.
+				{:else}
+					Minecraft version, mod loader, loader pin and Docker image can be scheduled once the
+					typed schedule contract is available in this build.
+				{/if}
 				Ports, memory and max players need a stopped server.
 			</p>
 		</div>
@@ -722,7 +761,7 @@ one at https://mozilla.org/MPL/2.0/.
 				label="Mod Loader"
 				disabled={loadingOptions}
 				value={formData.modLoader}
-				onchange={(event) => (formData.modLoader = event.currentTarget.value)}
+				onchange={handleModLoaderChange}
 			>
 				<option value="" disabled>Select a mod loader</option>
 				{#if formData.modLoader && (!formData.mcVersion || !hasModLoaderOption(formData.modLoader))}
@@ -1064,7 +1103,7 @@ one at https://mozilla.org/MPL/2.0/.
 				size="sm"
 				class="gap-2"
 				onclick={requestSchedule}
-				disabled={!canRequestSchedule || saving}
+				disabled={!canRequestSchedule || accountBusy}
 				title={scheduleBlockedReason ||
 					(pendingBatch
 						? 'Add these server settings to the reviewed scheduled batch'
@@ -1079,7 +1118,7 @@ one at https://mozilla.org/MPL/2.0/.
 			size="sm"
 			class="min-w-[120px] gap-2"
 			onclick={handleSave}
-			disabled={!editPlan.canSaveImmediately || saving}
+			disabled={!editPlan.canSaveImmediately || accountBusy}
 			title={!editPlan.canSaveImmediately && editPlan.changed.length > 0
 				? editPlan.blocked.length > 0
 					? blockedFieldsMessage(editPlan.blocked)

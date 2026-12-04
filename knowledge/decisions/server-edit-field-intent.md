@@ -21,38 +21,39 @@ sources:
 ---
 # Choice
 
-`server-edit-intent.ts` is the one changed-field decision for the Overview
-settings form. `metadata` (name, description, lifecycle and idle policy) is
-persisted without a container transition and may save immediately. `runtime`
-(Minecraft version, mod loader, loader pin, Docker image) is baked into the
-container and must join the typed Server patch schedule while active.
-`stopped-only` (ports, max players, memory, additional ports, Docker overrides)
-has no schedule path, so it stays a draft with a stop reason.
+`server-edit-intent.ts` decides changed Overview fields. `metadata` (name,
+description, lifecycle, idle policy) persists without a container transition and
+may save immediately. `runtime` (Minecraft version, mod loader, loader pin,
+Docker image) is baked in and must schedule while active. `stopped-only` (ports,
+max players, memory, extra ports, Docker overrides) stays a draft with a reason.
 
-Only `SERVER_STATUS_STOPPED` is a confirmed stop. Cached status, unknown Docker
-state, paused or deep-sleep containers and transitions take the active,
-fail-closed branch. Both immediate branches send only changed fields: the
-OSS-509 baseline helper omits untouched `max_players`, ports and overrides while
-stopped; an active save sends only changed metadata. A successful save
-re-baselines exactly the sent fields and keeps a mixed draft's unsent rows dirty.
+The cached `SERVER_STATUS_STOPPED` selects the stopped path; the UI does not claim
+authoritative confirmation and the backend re-checks the owning node before a
+stop-only write. Every other status takes the active, fail-closed branch. Both
+immediate branches send only changed fields: the OSS-509 helper omits untouched
+`max_players`, ports and overrides while stopped, and an active save sends only
+changed metadata. Success re-baselines the sent fields and keeps the rest dirty.
 
-Name has both paths. A name-only schedule has no runtime field and keeps every
-existing window. A runtime schedule starts at Next restart; appending it to a
-batch on another window refuses with the mismatch instead of retargeting.
-Configuration-only batches keep `next_restart`, `at_time` and `idle`.
+Name saves immediately and schedules. Name and runtime both use the OSS-510 typed
+Server patch, which admits only Next restart, so a name-only schedule is
+Next-restart-only too. Appending to a batch on another window is refused rather
+than retargeted, and a batch holding an OSS-510 `runtime` item locks its window
+editor to Next restart. Configuration-only batches keep `next_restart`,
+`at_time` and `idle`.
 
-The footer and floating bar read the same plan. The registry exposes `saveReady`,
-`scheduleReady` and `scheduleWindowPolicy`, so the bar cannot offer a whole-form
-save for a runtime-only draft. The footer asks the bar to run its single dialog
-or append action. The schedule closure builds a field-presence intent with
-reviewed and original values; a deliberate loader-pin clear is explicit empty.
+The footer and floating bar read one plan. The registry exposes `saveReady`,
+`scheduleReady`, `scheduleWindowPolicy`, `hasPendingSchedule` and a shared
+per-section in-flight flag, so a runtime-only draft gets no whole-form save and a
+footer action cannot race a bar-owned stage. Availability is a Svelte store, so a
+late adapter install re-enables the action without a remount. The schedule closure
+builds a reviewed field-presence intent with an explicit empty loader-pin clear;
+an empty name is refused before staging.
 
 # Consequences
 
-Overview runtime edits are editable while active but have no Apply now path.
-The default adapter calls OSS-510's `StageServerRuntimeUpdate` with optional
-field presence, `NEXT_RESTART` only and the reviewed batch id/revision; it never
-guesses a shape or falls back to `UpdateServer`. A stale, incompatible-window or
-unsupported-window refusal keeps the draft and stays retryable; without the
-contract the action stays disabled. Tests cover the decision, request presence,
-reviewed identity and error mapping, not live publication.
+Runtime edits are editable while active but have no Apply now path. The default
+adapter calls OSS-510's `StageServerRuntimeUpdate` with optional field presence,
+`NEXT_RESTART` only and the reviewed batch id/revision; it never guesses a shape
+or falls back to `UpdateServer`. A stale, incompatible-window or
+unsupported-window refusal keeps the draft retryable. Tests cover the decision,
+request presence, reviewed identity and error mapping, not live publication.

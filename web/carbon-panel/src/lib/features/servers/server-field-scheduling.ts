@@ -22,6 +22,7 @@
 
 import { create } from '@bufbuild/protobuf';
 import { Code, ConnectError } from '@connectrpc/connect';
+import { derived, get, writable } from 'svelte/store';
 import { rpcClient, silentCallOptions } from '$lib/api/rpc-client';
 import { ConfigApplyWindow } from '$lib/proto/carbonpanel/v1/config_pb';
 import type { ServerRuntimePatch } from '$lib/proto/carbonpanel/v1/server_pb';
@@ -205,18 +206,34 @@ const defaultAdapter: ServerFieldSchedulingAdapter = {
 	}
 };
 
-let adapter: ServerFieldSchedulingAdapter = defaultAdapter;
+/**
+ * The adapter is a store, not a plain module variable, so a component that
+ * mounts before a test or host installs another adapter re-renders its
+ * availability instead of staying permanently disabled.
+ */
+const adapterStore = writable<ServerFieldSchedulingAdapter>(defaultAdapter);
 
-/** The active adapter. Components read `available` before exposing an action. */
+/** Read-only reactive view for components that render availability. */
+export const serverFieldSchedulingState = {
+	subscribe: adapterStore.subscribe
+};
+
+/** Reactive `available` flag for a cheap template/derived read. */
+export const serverFieldSchedulingAvailable = derived(
+	adapterStore,
+	(current) => current.available
+);
+
+/** The active adapter, read imperatively at request time. */
 export function serverFieldScheduling(): ServerFieldSchedulingAdapter {
-	return adapter;
+	return get(adapterStore);
 }
 
 /** Test seam: install a fixture adapter. */
 export function setServerFieldSchedulingAdapter(next: ServerFieldSchedulingAdapter): void {
-	adapter = next;
+	adapterStore.set(next);
 }
 
 export function resetServerFieldSchedulingAdapter(): void {
-	adapter = defaultAdapter;
+	adapterStore.set(defaultAdapter);
 }

@@ -465,6 +465,73 @@ test('schedule the first edit, review it, edit the window, remove one and then t
 	}
 });
 
+test('a runtime batch review is labelled Runtime and locked to Next restart', async () => {
+	const requests: Array<Record<string, unknown>> = [];
+	(rpcClient as unknown as { config: Record<string, unknown> }).config = {
+		getServerConfig: async () => ({ categories: config('live') }),
+		getUpdateBatch: async () => ({
+			open: true,
+			batchId: 'batch-runtime',
+			window: ConfigApplyWindow.NEXT_RESTART,
+			applyAtUnix: 0n,
+			idleMinutes: 0,
+			revision: 2n,
+			items: [
+				{ id: 'runtime-1', kind: 'runtime', action: 'update', summary: 'name: renamed' }
+			]
+		}),
+		updateServerConfig: async (request: Record<string, unknown>) => {
+			requests.push(request);
+			return { categories: config('live') };
+		},
+		discardUpdateBatch: async () => ({})
+	};
+
+	const cardTarget = document.createElement('div');
+	document.body.append(cardTarget);
+	const cardUi = mount(ScheduledChanges as never, {
+		target: cardTarget,
+		props: { serverId: server.id }
+	});
+
+	try {
+		await flush();
+		assert.match(cardTarget.textContent ?? '', /1\s+change waiting/);
+		openReview(cardTarget);
+		await flush(120);
+		const review = dialog('Review schedule');
+		assert.ok(review, 'the runtime batch review opens');
+		assert.match(review.textContent ?? '', /Runtime/, 'the runtime kind has an operator label');
+		assert.match(review.textContent ?? '', /name: renamed/);
+		assert.ok(
+			review.querySelector('[data-testid="runtime-window-note"]'),
+			'the review explains the Next restart constraint'
+		);
+		const windows = Array.from(
+			review.querySelectorAll<HTMLInputElement>('input[type="radio"][name$="-window"]')
+		).map((input) => input.value);
+		assert.deepEqual(windows, ['next_restart'], 'a runtime batch cannot be retargeted');
+		assert.equal(review.querySelector('input[value="idle"]'), null);
+		assert.equal(review.querySelector('input[value="at_time"]'), null);
+		assert.equal(
+			review.querySelector<HTMLInputElement>('input[value="next_restart"]')?.checked,
+			true
+		);
+
+		button(review, 'Save schedule')!.click();
+		await flush(160);
+
+		assert.equal(requests.length, 1);
+		assert.equal(requests[0].updateBatchWindow, true);
+		assert.equal(requests[0].window, ConfigApplyWindow.NEXT_RESTART);
+		assert.equal(requests[0].idleMinutes, 0);
+		assert.equal(requests[0].applyAtUnix, 0n);
+	} finally {
+		unmount(cardUi);
+		cardTarget.remove();
+	}
+});
+
 test('a failed batch read shows a card retry and never offers scheduling', async () => {
 	let read = deferred<void>();
 	let failRead = true;
