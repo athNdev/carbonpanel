@@ -411,7 +411,10 @@ func (s *Store) StageServerRuntimeUpdateExpectingRevision(ctx context.Context, s
 				}
 			}
 		}
-		return nil
+		// A full revert removes the last item; close the now-empty batch instead
+		// of leaving an unpublishable open batch behind. Other staged items and
+		// an applied engine marker keep it open normally.
+		return closeBatchIfNoPendingWork(tx, batch.ID)
 	})
 	if err != nil {
 		return nil, err
@@ -549,10 +552,11 @@ func (s *Store) ListStagedRuntimeChanges(ctx context.Context, serverID string, s
 }
 
 // HasAppliedRuntimeEngineChange reports whether the server's still-open batch
-// contains an applied runtime row that changed an engine field. Such a row is
-// written just before the caller recreates the container; if the process dies
-// in between, the open batch and this row are the durable recovery marker that
-// the next start/restart must recreate instead of starting the old container.
+// contains an applied runtime row that changed an engine field and has not been
+// consumed by a successful replacement. Such a row is written just before the
+// caller recreates the container; if the process dies in between, the open
+// batch and this row are the durable recovery marker that the next
+// start/restart must recreate instead of starting the old container.
 func (s *Store) HasAppliedRuntimeEngineChange(ctx context.Context, serverID string) (bool, error) {
 	if serverID == "" {
 		return false, nil
@@ -564,20 +568,103 @@ func (s *Store) HasAppliedRuntimeEngineChange(ctx context.Context, serverID stri
 	if batch == nil {
 		return false, nil
 	}
-	rows, err := s.ListBatchRuntimeStatus(ctx, batch.ID, StagedStatusApplied)
-	if err != nil {
-		return false, err
+	return batchHasAppliedRuntimeEngineChange(s.db.WithContext(ctx), batch.ID)
+}
+
+// runtimePayloadEngineChanged reports whether a runtime row's payload touches
+// an engine field rather than display metadata alone.
+func runtimePayloadEngineChanged(payload string) (bool, error) {
+	var patch map[string]any
+	if err := json.Unmarshal([]byte(payload), &patch); err != nil {
+		return false, fmt.Errorf("staged runtime payload is corrupt: %w", err)
 	}
-	for _, row := range rows {
-		var patch map[string]any
-		if err := json.Unmarshal([]byte(row.Payload), &patch); err != nil {
-			return false, fmt.Errorf("staged runtime payload is corrupt: %w", err)
+	return RuntimePatchEngineChanged(patch), nil
+}
+
+// batchHasAppliedRuntimeEngineChange reports whether the batch carries an
+// applied engine row whose replacement is still owed. A name-only applied row
+// does not request a recreate and must not block discard or window edits.
+func batchHasAppliedRuntimeEngineChange(tx *gorm.DB, batchID string) (bool, error) {
+	var rows []StagedRuntimeChange
+	if err := tx.Where("batch_id = ? AND status = ?", batchID, StagedStatusApplied).Find(&rows).Error; err != nil {
+		return false, fmt.Errorf("failed to read applied runtime rows: %w", err)
+	}
+	for i := range rows {
+		engine, err := runtimePayloadEngineChanged(rows[i].Payload)
+		if err != nil {
+			return false, err
 		}
-		if RuntimePatchEngineChanged(patch) {
+		if engine {
 			return true, nil
 		}
 	}
 	return false, nil
+}
+
+// hasPendingBatchRuntime reports whether the batch still carries runtime work
+// that must keep its next-restart-only admission: a staged row, or an applied
+// engine row still waiting for its replacement. Consumed and name-only applied
+// rows do not block discard, window edits, or a cron join.
+func hasPendingBatchRuntime(tx *gorm.DB, batchID string) (bool, error) {
+	var staged int64
+	if err := tx.Model(&StagedRuntimeChange{}).
+		Where("batch_id = ? AND status = ?", batchID, StagedStatusStaged).
+		Count(&staged).Error; err != nil {
+		return false, fmt.Errorf("failed to read staged runtime rows: %w", err)
+	}
+	if staged > 0 {
+		return true, nil
+	}
+	return batchHasAppliedRuntimeEngineChange(tx, batchID)
+}
+
+// ConsumeAppliedRuntimeEngineChanges marks applied engine rows in the server's
+// open batch as consumed after exactly one successful container replacement.
+// The row stays as an audit record, staged items in the same batch are left
+// untouched, and the batch may close normally once no staged work remains.
+func (s *Store) ConsumeAppliedRuntimeEngineChanges(ctx context.Context, serverID string) (int64, error) {
+	if serverID == "" {
+		return 0, nil
+	}
+	var consumed int64
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		batch, err := openUpdateBatch(tx, serverID)
+		if err != nil {
+			return err
+		}
+		if batch == nil {
+			return nil
+		}
+		var rows []StagedRuntimeChange
+		if err := tx.Where("batch_id = ? AND status = ?", batch.ID, StagedStatusApplied).Find(&rows).Error; err != nil {
+			return fmt.Errorf("failed to read applied runtime rows: %w", err)
+		}
+		ids := make([]string, 0, len(rows))
+		for i := range rows {
+			engine, err := runtimePayloadEngineChanged(rows[i].Payload)
+			if err != nil {
+				return err
+			}
+			if engine {
+				ids = append(ids, rows[i].ID)
+			}
+		}
+		if len(ids) == 0 {
+			return nil
+		}
+		res := tx.Model(&StagedRuntimeChange{}).
+			Where("id IN ? AND status = ?", ids, StagedStatusApplied).
+			Update("status", StagedStatusConsumed)
+		if res.Error != nil {
+			return res.Error
+		}
+		consumed = res.RowsAffected
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	return consumed, nil
 }
 
 // GetStagedRuntimeChange loads one runtime row, including a closed one.

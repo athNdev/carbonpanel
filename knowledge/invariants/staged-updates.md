@@ -21,10 +21,10 @@ review_after: 2027-01-28
 Discard holds the per-server operation lease and replaces its batch rows before
 it deletes any staged byte: content and config rows become discarded and the
 batch closes in one transaction, then the staged directories are removed. A
-crash can therefore leave only unreferenced bytes, never a staged delete row that
-a later apply would publish. The journal kind `discard-update-batch` records the
-batch or item target, generic container observation keeps its lock, and startup
-reconciliation finishes that target before releasing the lease.
+crash can therefore leave only unreferenced bytes, never a publishable staged
+delete row. The `discard-update-batch` journal records the batch or item target;
+generic container observation keeps its lock and startup reconciliation
+finishes that target before releasing the lease. An unconsumed applied engine row refuses discard until a successful recreate; name-only applied rows stay discardable.
 
 # Publisher outcome
 

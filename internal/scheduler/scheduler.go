@@ -1232,6 +1232,7 @@ type stagedLifecycleStore interface {
 	UpdateServer(ctx context.Context, server *storage.Server) error
 	ClearEphemeralConfigFields(ctx context.Context, serverID string) error
 	HasAppliedRuntimeEngineChange(ctx context.Context, serverID string) (bool, error)
+	ConsumeAppliedRuntimeEngineChanges(ctx context.Context, serverID string) (int64, error)
 }
 
 type stagedLifecycleDocker interface {
@@ -1355,6 +1356,12 @@ func recreateForPendingStagedConfig(ctx context.Context, store stagedLifecycleSt
 		}
 	}
 	undoFiles.Finish()
+	// The replacement now runs the applied engine spec. Mark the marker consumed
+	// so a later start/restart does not recreate a second time; other staged
+	// items in the batch stay open.
+	if _, err := store.ConsumeAppliedRuntimeEngineChanges(ctx, server.ID); err != nil {
+		return true, fmt.Errorf("server restarted but the applied runtime marker could not be consumed: %w", err)
+	}
 	if err := store.ClearEphemeralConfigFields(ctx, server.ID); err != nil {
 		return true, fmt.Errorf("server restarted but temporary config could not be cleared: %w", err)
 	}

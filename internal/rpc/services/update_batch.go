@@ -39,7 +39,11 @@ func (s *ConfigService) GetUpdateBatch(ctx context.Context, req *connect.Request
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
-	if len(runtimes) > 0 {
+	appliedRuntimes, err := s.store.ListBatchRuntimeStatus(ctx, batch.ID, storage.StagedStatusApplied)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	if len(runtimes) > 0 || len(appliedRuntimes) > 0 {
 		if err := s.authorizeRuntimeItems(ctx, req.Msg.GetServerId()); err != nil {
 			return nil, err
 		}
@@ -91,11 +95,18 @@ func (s *ConfigService) openBatchHasRuntimeItems(ctx context.Context, serverID s
 	if batch == nil {
 		return false, nil
 	}
-	rows, err := s.store.ListBatchRuntime(ctx, batch.ID)
+	staged, err := s.store.ListBatchRuntime(ctx, batch.ID)
 	if err != nil {
 		return false, connect.NewError(connect.CodeInternal, err)
 	}
-	return len(rows) > 0, nil
+	if len(staged) > 0 {
+		return true, nil
+	}
+	applied, err := s.store.ListBatchRuntimeStatus(ctx, batch.ID, storage.StagedStatusApplied)
+	if err != nil {
+		return false, connect.NewError(connect.CodeInternal, err)
+	}
+	return len(applied) > 0, nil
 }
 
 // authorizeRuntimeItem applies the runtime-domain grant only when the named
@@ -109,7 +120,10 @@ func (s *ConfigService) authorizeRuntimeItem(ctx context.Context, serverID, item
 		}
 		return connect.NewError(connect.CodeInternal, err)
 	}
-	if row.ServerID != serverID || row.Status != storage.StagedStatusStaged {
+	if row.ServerID != serverID {
+		return nil
+	}
+	if row.Status != storage.StagedStatusStaged && row.Status != storage.StagedStatusApplied {
 		return nil
 	}
 	return s.authorizeRuntimeItems(ctx, serverID)

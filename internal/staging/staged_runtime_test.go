@@ -138,6 +138,30 @@ func TestFinishNextRestartBatchWaitsForRuntime(t *testing.T) {
 	require.Nil(t, open)
 }
 
+func TestFinishNextRestartBatchKeepsUnconsumedAppliedEngineMarker(t *testing.T) {
+	ctx := context.Background()
+	store, data := newStageStore(t)
+	server := runtimeStagingServer(t, store, "runtime-finish-marker", data)
+	row, err := store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, map[string]any{
+		storage.RuntimeFieldMCVersion: "1.20.6",
+	}, storage.UpdateWindowNextRestart, nil, 0, "", 0)
+	require.NoError(t, err)
+	_, _, err = store.ApplyStagedRuntimeChange(ctx, row.ID)
+	require.NoError(t, err)
+
+	require.NoError(t, FinishNextRestartBatch(ctx, store, server.ID))
+	open, err := store.OpenUpdateBatch(ctx, server.ID)
+	require.NoError(t, err)
+	require.NotNil(t, open, "an unconsumed applied engine row keeps the marker batch open")
+
+	_, err = store.ConsumeAppliedRuntimeEngineChanges(ctx, server.ID)
+	require.NoError(t, err)
+	require.NoError(t, FinishNextRestartBatch(ctx, store, server.ID))
+	open, err = store.OpenUpdateBatch(ctx, server.ID)
+	require.NoError(t, err)
+	require.Nil(t, open)
+}
+
 func TestCompensateRecoveredPublicationRestagesAppliedRuntime(t *testing.T) {
 	ctx := context.Background()
 	store, data := newStageStore(t)

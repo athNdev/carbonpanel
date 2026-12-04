@@ -71,6 +71,36 @@ func TestStageServerRuntimeUpdateNameOnlyDoesNotTouchLiveServer(t *testing.T) {
 	require.Len(t, res.Msg.GetBatch().GetItems(), 1, "an idempotent add does not duplicate the runtime item")
 }
 
+func TestStageServerRuntimeUpdateFullRevertClosesEmptyBatch(t *testing.T) {
+	ctx := context.Background()
+	server := &storage.Server{
+		ID: "runtime-stage-revert", Name: "Revert", Status: storage.StatusStopped,
+		MCVersion: "1.21.1", ModLoader: storage.ModLoaderFabric,
+	}
+	svc, store := newRuntimeStageService(t, server)
+
+	first, err := svc.StageServerRuntimeUpdate(ctx, connect.NewRequest(&v1.StageServerRuntimeUpdateRequest{
+		ServerId: server.ID,
+		Patch:    &v1.ServerRuntimePatch{McVersion: proto.String("1.20.6")},
+	}))
+	require.NoError(t, err)
+	require.True(t, first.Msg.GetStaged())
+	require.True(t, first.Msg.GetBatch().GetOpen())
+
+	reverted, err := svc.StageServerRuntimeUpdate(ctx, connect.NewRequest(&v1.StageServerRuntimeUpdateRequest{
+		ServerId:              server.ID,
+		Patch:                 &v1.ServerRuntimePatch{McVersion: proto.String("1.21.1")},
+		ExpectedBatchId:       first.Msg.GetBatch().GetBatchId(),
+		ExpectedBatchRevision: first.Msg.GetBatch().GetRevision(),
+	}))
+	require.NoError(t, err, "a full revert is a normal no-op, not an internal error")
+	require.False(t, reverted.Msg.GetStaged())
+	require.False(t, reverted.Msg.GetBatch().GetOpen())
+	open, err := store.OpenUpdateBatch(ctx, server.ID)
+	require.NoError(t, err)
+	require.Nil(t, open, "the empty batch closes like the last item discard")
+}
+
 func TestStageServerRuntimeUpdateRefusesTimedWindow(t *testing.T) {
 	ctx := context.Background()
 	server := &storage.Server{ID: "runtime-stage-timed", Name: "Timed", Status: storage.StatusStopped}
