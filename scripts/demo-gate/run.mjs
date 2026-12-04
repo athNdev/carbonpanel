@@ -37,7 +37,7 @@ import {
   validateMatrix,
   pendingMethods,
 } from './inventory.mjs';
-import { hashArtifact, readArtifactManifest, validateManifest } from './artifact.mjs';
+import { ARTIFACT_METADATA_FILES, hashArtifact, readArtifactManifest, validateManifest } from './artifact.mjs';
 import { startStaticOrigin } from './static-origin.mjs';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
@@ -358,7 +358,10 @@ export async function runArtifactGate({
   const root = resolve(artifactDir);
   assert(existsSync(join(root, 'index.html')), `no index.html in ${root}`);
   const config = matrix.artifact;
-  const digest = hashArtifact(root, { manifestFile: config.manifestFile });
+  // The committed matrix may predate the metadata list, so use the shared
+  // explicit default rather than inferring exclusions from the directory.
+  const metadataFiles = config.manifestFiles ?? ARTIFACT_METADATA_FILES;
+  const digest = hashArtifact(root, { manifestFile: config.manifestFile, manifestFiles: metadataFiles });
   const read = readArtifactManifest(root, { manifestFile: config.manifestFile });
 
   await record(checks, 'baseline.matrix-drift', 'baseline', async () => matrixDrift(matrix));

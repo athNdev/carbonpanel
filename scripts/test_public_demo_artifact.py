@@ -115,7 +115,7 @@ class PublicDemoArtifactTest(unittest.TestCase):
         # file list stale, so validation reaches the packaging immutability check.
         artifact_root = self.root / "artifact"
         gate = write_gate_manifest(artifact_root, digest=artifact.gate_artifact_digest(
-            artifact_root, extra_exclude=(artifact.MANIFEST_NAME,)))
+            artifact_root))
         manifest = self.manifest()
         manifest["gate_manifest"] = {
             "path": artifact.GATE_MANIFEST_NAME,
@@ -401,6 +401,15 @@ class PublicDemoArtifactTest(unittest.TestCase):
         self.assertFalse(result["eligible"])
         self.assertIn("does not descend", result["reason"])
         self.assertEqual(result["last_good"]["source_commit"], OTHER_COMMIT)
+
+    def test_recheck_refuses_a_v1_last_good_manifest(self):
+        artifact.package(self.package_args())
+        previous = self.root / "v1-manifest.json"
+        manifest = self.manifest()
+        manifest["schema"] = "carbon-panel-public-demo-artifact/v1"
+        previous.write_text(json.dumps(manifest), encoding="utf-8")
+        with self.assertRaisesRegex(artifact.ArtifactError, "manifest schema must be"):
+            artifact.recheck(self.recheck_args(last_good_manifest=str(previous)))
 
     def test_workflow_uses_the_demo_profile_and_stays_read_only(self):
         workflow = (ROOT / ".github" / "workflows" / "public-demo-artifact.yml").read_text(

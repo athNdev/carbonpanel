@@ -15,6 +15,8 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { ARTIFACT_METADATA_FILES, DEMO_MANIFEST_FILE } from './artifact.mjs';
+
 export const DESIGN_BASELINE = '40bc3a0e09675299195bda5a9083c84289c3cfac';
 export const MATRIX_PATH = fileURLToPath(new URL('./matrix.json', import.meta.url));
 export const MATRIX_DOC_PATH = fileURLToPath(new URL('./matrix.md', import.meta.url));
@@ -175,7 +177,10 @@ export function scanProto(root) {
 export function defaultArtifactConfig() {
   return {
     buildProfiles: ['demo', 'public-demo', 'nightly-demo'],
-    manifestFile: 'demo-manifest.json',
+    manifestFile: DEMO_MANIFEST_FILE,
+    // Identity files excluded from the artifact digest. A raw demo build has
+    // only the first; a packaged root has both. Any other file stays hashed.
+    manifestFiles: [...ARTIFACT_METADATA_FILES],
     badge: { selector: '[data-demo-badge]', text: ['Demo'] },
     reset: { selector: '[data-demo-reset]' },
     routeSamples: {},

@@ -42,6 +42,10 @@ BUILD_SELECTION = {
 }
 GATE_MANIFEST_NAME = "demo-manifest.json"
 GATE_SCHEMA = "carbon-panel-demo-gate/v1"
+# The JS gate (scripts/demo-gate/artifact.mjs) excludes exactly these identity
+# files from the digest. They carry the digest they describe; compiled bytes and
+# every other file stay covered.
+GATE_METADATA_FILES = (GATE_MANIFEST_NAME, MANIFEST_NAME)
 DEMO_STAMP_NAME = "demo.json"
 DEFAULT_NIGHTLY_URL = "https://carbonpanel.dev/version-index.json"
 REPOSITORY = "https://github.com/athNdev/carbonpanel"
@@ -135,17 +139,16 @@ def artifact_tree(root):
     return entries, digest
 
 
-def gate_artifact_digest(root, extra_exclude=()):
+def gate_artifact_digest(root):
     """Match scripts/demo-gate/artifact.mjs hashArtifact.
 
-    The digest covers sorted ``path NUL bytes NUL`` records and always excludes
-    demo-manifest.json. The publication manifest is not part of the build
-    output, so callers validating a packaged artifact also exclude it to recover
-    the identity the build stamped.
+    The digest covers sorted ``path NUL bytes NUL`` records and excludes the two
+    explicit identity manifests: ``demo-manifest.json`` from the build and
+    ``public-demo-manifest.json`` added by packaging. Any other file is hashed,
+    so a raw demo build and a packaged root recover the same build identity.
     """
-    exclude = (GATE_MANIFEST_NAME,) + tuple(extra_exclude)
     digest = hashlib.sha256()
-    for relative, path in artifact_files(root, exclude=exclude):
+    for relative, path in artifact_files(root, exclude=GATE_METADATA_FILES):
         digest.update(relative.encode("utf-8"))
         digest.update(b"\0")
         with path.open("rb") as stream:
@@ -176,7 +179,7 @@ def read_demo_stamp(root, expected_source=None):
     return stamp
 
 
-def read_gate_manifest(root, expected_source=None, exclude_public_manifest=False):
+def read_gate_manifest(root, expected_source=None):
     """Verify the demo-gate manifest and recompute its compiled-bytes digest."""
     path = Path(root) / GATE_MANIFEST_NAME
     require(path.is_file(),
@@ -196,8 +199,7 @@ def read_gate_manifest(root, expected_source=None, exclude_public_manifest=False
     declared = gate.get("assetDigest")
     require(isinstance(declared, str) and GATE_DIGEST.fullmatch(declared),
             f"{GATE_MANIFEST_NAME} assetDigest must be a 64-character SHA-256")
-    extra_exclude = (MANIFEST_NAME,) if exclude_public_manifest else ()
-    actual = gate_artifact_digest(root, extra_exclude)
+    actual = gate_artifact_digest(root)
     require(declared == actual,
             f"demo build bytes changed after {GATE_MANIFEST_NAME} was stamped")
     return {
@@ -209,7 +211,7 @@ def read_gate_manifest(root, expected_source=None, exclude_public_manifest=False
     }
 
 
-def demo_identity(root, expected_source=None, exclude_public_manifest=False):
+def demo_identity(root, expected_source=None):
     """Require a real demo build, not an ordinary Panel tree with a manifest."""
     root = Path(root)
     require(root.is_dir(), f"artifact directory does not exist: {root}")
@@ -223,7 +225,7 @@ def demo_identity(root, expected_source=None, exclude_public_manifest=False):
     stamp = read_demo_stamp(root, expected_source)
     require(stamp["version"] == version["version"],
             f"{DEMO_STAMP_NAME} version disagrees with version.json")
-    gate = read_gate_manifest(root, expected_source, exclude_public_manifest)
+    gate = read_gate_manifest(root, expected_source)
     return {
         "version": version["version"],
         "gate_manifest": gate,
@@ -361,7 +363,7 @@ def validate_manifest(manifest_path, artifact, *, expected_source=None,
     require(distribution.get("routing") == "spa-fallback", "distribution must declare the SPA fallback")
     require(distribution.get("host_neutral") is True, "distribution must be host-neutral")
 
-    identity = demo_identity(artifact, commit, exclude_public_manifest=True)
+    identity = demo_identity(artifact, commit)
     require(manifest.get("gate_manifest") == identity["gate_manifest"],
             "manifest gate identity disagrees with the packaged demo build")
     require(manifest.get("demo_stamp") == identity["demo_stamp"],
@@ -415,7 +417,7 @@ def package(args):
             destination = staging / relative
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(path, destination)
-        identity = demo_identity(staging, source_commit, exclude_public_manifest=True)
+        identity = demo_identity(staging, source_commit)
         entries, tree_digest = artifact_tree(staging)
         captured_at = args.captured_at or utc_now()
         manifest = {
