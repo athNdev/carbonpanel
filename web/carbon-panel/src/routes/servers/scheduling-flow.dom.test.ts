@@ -743,13 +743,18 @@ test('a stale removal refreshes the replacement batch, reports once and keeps th
 		assert.match(review.textContent ?? '', /config: motd \(replacement\)/);
 		assert.doesNotMatch(review.textContent ?? '', /config: motd \(A\)/);
 		// The replacement window, not the discarded batch's window, is the one
-		// this still-open editor now offers to change.
+		// this still-open editor now offers to change, and the stale refusal
+		// stays visible beside the retained selection.
 		const replacementWindow = review.querySelector<HTMLInputElement>(
 			'input[type="radio"][value="idle"]'
 		);
 		assert.equal(replacementWindow?.checked, true);
 		assert.equal(review.querySelector<HTMLInputElement>('input[type="number"]')?.value, '9');
-		assert.match(review.textContent ?? '', /After 9 idle minutes/);
+		assert.match(
+			review.querySelector('[role="alert"]')?.textContent ?? '',
+			/changed since it was reviewed/,
+			'the stale error survives the foreign-batch refresh'
+		);
 	} finally {
 		unmount(cardUi);
 		cardTarget.remove();
