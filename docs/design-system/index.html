@@ -3381,26 +3381,31 @@
               <span class="coverage tokens">tokenised</span>
             </header>
             <p class="component-intro">
-              A bottom-center floating bar for unsaved server-view sections: it
-              lists every dirty section as a chip, offers Save all and Undo all,
-              and shakes when a gated lifecycle action is refused.
+              A bottom-center bar for unsaved server settings. Each chip opens its
+              section. Save and scheduling act on eligible fields, and Undo
+              reverts the current drafts.
             </p>
             <div class="component-grid">
               <div class="demo-surface">
-                <span class="spec-label">Dirty state</span>
+                <span class="spec-label">Mixed changes on a running server</span>
                 <div class="action-bar-demo">
                   <p class="action-bar-count">
-                    2 sections with unsaved changes
+                    1 section with unsaved changes
                   </p>
                   <div class="action-bar-chips">
-                    <span class="action-bar-chip">Server settings</span
-                    ><span class="action-bar-chip">Configuration</span>
+                    <span class="action-bar-chip">Server Settings</span>
                   </div>
                   <div class="action-bar-actions">
-                    <span class="button secondary size-sm">Undo all</span
-                    ><span class="button primary size-sm">Save all</span>
+                    <span class="button secondary size-sm"
+                      >Schedule changes</span
+                    ><span class="button secondary size-sm">Undo</span
+                    ><span class="button primary size-sm">Save available</span>
                   </div>
                 </div>
+                <p class="annotation">
+                  Save available applies the Description edit and keeps the Memory
+                  draft. Schedule changes queues Memory for the next restart.
+                </p>
               </div>
               <div class="props">
                 <div class="props-scroll">
@@ -3414,9 +3419,19 @@
                     </thead>
                     <tbody>
                       <tr>
+                        <td><code>serverId</code></td>
+                        <td><code>string</code></td>
+                        <td>—</td>
+                      </tr>
+                      <tr>
                         <td><code>onSelectSection</code></td>
                         <td><code>(id: string) =&gt; void</code></td>
                         <td>—</td>
+                      </tr>
+                      <tr>
+                        <td><code>restoreFocusTo</code></td>
+                        <td><code>HTMLElement | null</code></td>
+                        <td><code>null</code></td>
                       </tr>
                     </tbody>
                   </table>
@@ -3425,36 +3440,75 @@
             </div>
             <ul class="notes">
               <li>
-                The bar is store-driven, not props-driven. Sections register
-                themselves through <code>dirtySections.register()</code> in
+                Sections register through <code>dirtySections.register()</code> in
                 <code>stores/dirty-sections.svelte.ts</code> as a
                 <code>DirtySectionEntry</code> — <code>id</code>,
                 <code>label</code>, <code>isDirty()</code>, <code>save()</code>,
-                <code>undo()</code> and <code>saving()</code> — and unregister
-                on unmount, so the bar and the lifecycle gate only ever describe
+                <code>undo()</code> and <code>saving()</code>, plus optional
+                <code>saveEligibility()</code>, <code>schedule()</code>,
+                <code>scheduleReady()</code>, <code>scheduleWindowPolicy()</code>
+                and <code>hasPendingDraft()</code> — and unregister on
+                unmount, so the bar and the lifecycle gate only ever describe
                 live sections. Registration is idempotent by <code>id</code>.
+                <code>saveEligibility()</code> reports whether all, some or none
+                of the section's dirty fields may be written now. An adapter that
+                still exposes the boolean <code>saveReady()</code> is read as
+                eligible when true and unavailable when false.
               </li>
               <li>
-                The bar mounts only while at least one entry is dirty; on mobile
-                it spans the full width above the safe area.
+                The bar appears while any section is dirty. On mobile it spans
+                the width above the safe area.
                 <code>onSelectSection</code> deep-links a chip to its
-                server-view tab; a chip shows a spinner while its section saves.
-                Save all runs the dirty sections sequentially and stops at the
-                first failure; Undo all is disabled while any save is in flight.
+                server-view tab. A chip shows a spinner while its section saves.
+                Save is enabled only when a dirty section reports at least one
+                field that is eligible now. With no eligible fields it stays
+                disabled. The run writes those fields alone, keeps blocked and
+                restart-only drafts, proceeds sequentially and stops at the first
+                failure. A mixed section reads <code>Save available</code> and
+                the completion message names the drafts that still need a stop
+                or a restart. With an open batch the primary save reads
+                <code>Apply now</code>, or <code>Apply available</code> while
+                another field remains blocked. <code>Discard</code> reverts unsaved
+                drafts. Use the Scheduled update card to manage the open batch.
+              </li>
+              <li>
+                Scheduling waits for a settled batch read for this server and
+                is offered only for dirty sections that register
+                <code>schedule()</code> and report <code>scheduleReady()</code>.
+                With no open batch, <code>Schedule changes</code> opens the
+                window dialog and stages only those eligible edits. Only an
+                adapter whose <code>scheduleWindowPolicy()</code> returns
+                <code>next_restart</code> locks the dialog to
+                <code>Next restart</code>. Server Configuration can also use a
+                time or an idle window. With an open non-legacy
+                batch, <code>Add to scheduled batch</code> appends only eligible
+                edits to that reviewed batch and keeps other drafts. Restart-only
+                edits join a <code>Next restart</code> batch. Legacy cron
+                batches support review and deletion. A failed read shows
+                <code>Could not read scheduled changes</code> with
+                <code>Retry</code> and withholds the scheduling actions.
+              </li>
+              <li>
+                Actions use native disabled while any save or stage is in
+                flight. During an append, its button stays focusable with <code>aria-disabled</code>
+                and <code>aria-busy</code>, shows a spinner, and rejects a second
+                submit internally. Keep the two-pixel focus ring visible against
+                adjacent surfaces. A successful stage, cancel or delete restores
+                focus to the stable anchor (<code>restoreFocusTo</code> when
+                supplied). The dialog stays open while busy. Cancel returns to
+                the unsaved drafts.
               </li>
               <li>
                 A refused gated action calls
                 <code>dirtySections.requestShake()</code>: the bar re-fires the
                 <code>carbon-shake</code> keyframes (translateX ±4 px decaying
                 to ±2 px, two <code>--motion-slow</code> cycles) by toggling its
-                <code>data-shake</code> attribute from a clean frame. Both
-                reduced-motion paths zero the duration, so the polite
-                announcement and the refusal toast — which must name the
-                sections — carry the feedback.
-              </li>
-              <li>
-                The bar announces appearing and dirty-count changes through a
-                polite <code>role="status"</code> region. It sits at
+                <code>data-shake</code> attribute from a clean frame, and moves
+                focus to the bar when focus is elsewhere. Both reduced-motion
+                paths zero the duration, so the polite announcement and the
+                refusal toast — which must name the sections — carry the
+                feedback. The same polite <code>role="status"</code> region
+                announces appearing and dirty-count changes. The bar sits at
                 <code>z-50</code>, the same overlay layer as modals and the
                 shell header; see the Layers composition rule before adding
                 another fixed surface.

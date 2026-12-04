@@ -1,6 +1,6 @@
 ---
 type: Architecture
-title: Runtime model
+title: Runtime model Docker memory limit
 description: Covers the API, console, proxy and scheduler. Effective container limits are qualified before create; storage-opt size does not bound a bind-mounted world. When storage.world_quota_mb is set and world bytes meet it, create is refused.
 status: stable
 owners: [oss-runtime]
@@ -48,6 +48,7 @@ sources:
 - unknown, and are not a hard world quota.
 - daemons on cgroup v1, memory/swap/pids flags the daemon marks unsupported, and
 - `Server.resource_enforcement` carries that view to the console: requested
+- The console distinguishes requested memory from enforced Docker limits; a Docker /info requested memory limit unsupported is a named warning.
 - # Docker boundary
 - The controller holds a Docker client for the local socket or for a remote node.
 - The daemon interprets a bind source on the host, not inside the panel's

@@ -481,7 +481,13 @@ type UpdateServerConfigResponse struct {
 	state      protoimpl.MessageState `protogen:"open.v1"`
 	Categories []*ConfigCategory      `protobuf:"bytes,1,rep,name=categories,proto3" json:"categories,omitempty"`
 	// staged is true when the diff was recorded and the container was not recreated.
-	Staged        bool `protobuf:"varint,2,opt,name=staged,proto3" json:"staged,omitempty"`
+	Staged bool `protobuf:"varint,2,opt,name=staged,proto3" json:"staged,omitempty"`
+	// Identity and revision of the open batch committed by a staging call. Empty
+	// and zero on an immediate save, and omitted by a mixed-version server. A
+	// caller joins this exact acknowledged batch instead of guessing from a later
+	// read; no staged payload is disclosed here.
+	BatchId       string `protobuf:"bytes,3,opt,name=batch_id,json=batchId,proto3" json:"batch_id,omitempty"`
+	BatchRevision int64  `protobuf:"varint,4,opt,name=batch_revision,json=batchRevision,proto3" json:"batch_revision,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -528,6 +534,20 @@ func (x *UpdateServerConfigResponse) GetStaged() bool {
 		return x.Staged
 	}
 	return false
+}
+
+func (x *UpdateServerConfigResponse) GetBatchId() string {
+	if x != nil {
+		return x.BatchId
+	}
+	return ""
+}
+
+func (x *UpdateServerConfigResponse) GetBatchRevision() int64 {
+	if x != nil {
+		return x.BatchRevision
+	}
+	return 0
 }
 
 // Empty global settings request
@@ -1291,12 +1311,14 @@ const file_carbonpanel_v1_config_proto_rawDesc = "" +
 	"\x11expected_batch_id\x18\t \x01(\tR\x0fexpectedBatchId\x1a:\n" +
 	"\fUpdatesEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"t\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xb6\x01\n" +
 	"\x1aUpdateServerConfigResponse\x12>\n" +
 	"\n" +
 	"categories\x18\x01 \x03(\v2\x1e.carbonpanel.v1.ConfigCategoryR\n" +
 	"categories\x12\x16\n" +
-	"\x06staged\x18\x02 \x01(\bR\x06staged\"\x1a\n" +
+	"\x06staged\x18\x02 \x01(\bR\x06staged\x12\x19\n" +
+	"\bbatch_id\x18\x03 \x01(\tR\abatchId\x12%\n" +
+	"\x0ebatch_revision\x18\x04 \x01(\x03R\rbatchRevision\"\x1a\n" +
 	"\x18GetGlobalSettingsRequest\"[\n" +
 	"\x19GetGlobalSettingsResponse\x12>\n" +
 	"\n" +

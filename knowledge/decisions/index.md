@@ -33,6 +33,7 @@
 - [Homepage UI fragments — Decision](homepage-fragments-decision.md) — The homepage reuses feature components consumed by the installed panel. It
 - [Homepage UI fragments — Decision (part 2)](homepage-fragments-decision-2.md) — Prerendered declarative shadow roots contain the actual component HTML and
 - [Image digest provenance](image-digest-provenance.md) — Resolved registry digests are recorded for every image; strict pinning is an opt-in runtime preflight, never a default.
+- [Immediate save eligibility and partial actions](immediate-save-eligibility.md) — The shared Unsaved changes bar saves only changed fields whose value is a valid immediate write, labels partial saves, and explains each excluded field.
 - [Instance owned proxy test sockets](test-listeners.md) — Proxy tests inject instance-owned socket factories and reject non-loopback binds before reaching the operating system.
 - [Library adoption fencing](library-adoption-fencing.md) — Compatibility approval is tuple-bound, binding outcomes keep their reported label, and an unmanaged target is never guessed from a folder name.
 - [Maintained guide publication — Decision](maintained-guide-publication.md) — Automatic docs-only publication of release-independent operational guides
@@ -53,6 +54,7 @@
 - [Module form conversions — Choice](module-form-codecs-choice.md) — Environment keys, metadata keys and volume paths trim whitespace; blank keys
 - [Module form conversions — Choice (part 2)](module-form-codecs-choice-2.md) — Malformed persisted JSON is now reported explicitly rather than silently
 - [Module sidecar confinement parity](module-confinement-parity.md) — Module sidecars inherit the game-container HostConfig baseline; one named, permission-gated profile is the only relaxation.
+- [Multi-section schedule stage identity](multi-section-schedule-stage-identity.md) — Overview and Configuration stages in one run continue on the batch id and revision the previous successful staging mutation acknowledged, never on a later read.
 - [Named egress classes](egress-class-policy.md) — Provider, webhook and archive outbound requests use class-specific policy objects; loopback is a test-only opt-in and remote saves are staged.
 - [Named egress classes — Choice + Alternatives](egress-class-policy-choice.md) — pkg/utils exposes three immutable EgressPolicy values, one per outbound
 - [Named egress classes — Consequence](egress-class-policy-consequence.md) — New outbound families must construct a named policy rather than pass a bare
@@ -79,6 +81,7 @@
 - [Runtime artifact format support — Alternatives + Consequence](runtime-artifact-formats-alternatives.md) — Publishing converted VHDX/VMDK/VDI images from qemu-img output would claim
 - [Runtime artifact format support — Decision](runtime-artifact-formats-decision.md) — Candidate artifact kinds and the evidence required before publication.
 - [Runtime artifact format support — Decision (part 2)](runtime-artifact-formats-decision-2.md) — A filename suffix or byte count is never a deployable-artifact claim.
+- [Scheduled memory changes](staged-memory-scheduling.md) — Memory is a typed next-restart runtime field with owning-node capacity admission, publication revalidation, and exact-MB review.
 - [Scheduled update dashboard card](scheduled-update-dashboard-card.md) — The open staged batch appears as one compact dashboard card beside telemetry, reviewed through the same dialog used to create it.
 - [Scoped local dev-nightly updater](dev-nightly-local-updater.md) — Digest identity, scope and rollback rules for the local WSL Compose updater.
 - [Server configuration batch-read fencing](server-configuration-batch-read-fencing.md) — The Configuration screen applies only the newest staging-window read for the displayed panel and clears a previous panel's applied window on a switch.

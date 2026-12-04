@@ -42,7 +42,7 @@ func TestPendingStagedRecreationKeepsAppliedConfigWhenIdentitySaveFails(t *testi
 		t.Fatal(err)
 	}
 	client := &fakeLifecycleDocker{result: &docker.RecreateContainerResult{NewContainerID: "replacement"}}
-	handled, err := recreateForPendingStagedConfig(ctx, store, client, nil, server, true, true, nil)
+	handled, err := recreateForPendingStagedConfig(ctx, store, client, nil, server, true, true, nil, nil)
 	if !handled || !errors.Is(err, persistErr) || len(client.starts) != 0 {
 		t.Fatalf("handled=%v error=%v starts=%v", handled, err, client.starts)
 	}
@@ -161,7 +161,7 @@ func TestRecreateForPendingStagedConfigRecreatesAppliedRuntimeEngine(t *testing.
 	require.NotNil(t, batch)
 
 	client := &fakeLifecycleDocker{result: &docker.RecreateContainerResult{NewContainerID: "replacement", WasRunning: true}}
-	handled, err := recreateForPendingStagedConfig(ctx, store, client, nil, server, true, true, nil)
+	handled, err := recreateForPendingStagedConfig(ctx, store, client, nil, server, true, true, nil, nil)
 	require.NoError(t, err)
 	require.True(t, handled, "an applied engine runtime row must force a recreate on the next start")
 	require.Equal(t, "replacement", server.ContainerID)
@@ -194,7 +194,7 @@ func TestRecreateForPendingStagedConfigIgnoresAppliedRuntimeNameOnly(t *testing.
 	require.NoError(t, err)
 
 	client := &fakeLifecycleDocker{result: &docker.RecreateContainerResult{NewContainerID: "replacement", WasRunning: true}}
-	handled, err := recreateForPendingStagedConfig(ctx, store, client, nil, server, true, true, nil)
+	handled, err := recreateForPendingStagedConfig(ctx, store, client, nil, server, true, true, nil, nil)
 	require.NoError(t, err)
 	require.False(t, handled, "a name-only applied row must not request a recreate")
 	require.Equal(t, "original", server.ContainerID)

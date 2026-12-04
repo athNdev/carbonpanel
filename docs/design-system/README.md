@@ -152,7 +152,7 @@ decorative animation before proceeding. The stored reduced-motion preference
 | Dialog | CarbonModal / CarbonConfirm | Name, focus lifecycle, keyboard support and an explicit cancellation path. Confirm irreversible actions. |
 | Navigation | CarbonShell / CarbonTabs / CarbonBreadcrumbs | Identify current location and keep navigation predictable; do not expose inaccessible actions as usable. Tab selection uses an accent bar that paints above the active tab background; tabs support arrow-key travel. |
 | Feedback | CarbonInlineLoading / CarbonSpinner / CarbonErrorState / CarbonEmptyState | Explain what happened, whether data may be stale, and the next available step. |
-| Pending changes | CarbonFloatingActionBar | One save/undo surface per page while registered sections hold unsaved edits; chips deep-link to their section. Refusing a gated action shakes the bar and names the sections in a toast; the shake is inert under reduced motion and the toast and announcement carry the reason. |
+| Pending changes | CarbonFloatingActionBar | Use one bar across a page of unsaved edits. Enable Save for eligible fields and use Save available when other drafts remain. Use Schedule changes or Add to scheduled batch for eligible deferred writes. The bar announces lifecycle refusals and skips the shake under reduced motion. |
 
 These are separate Svelte implementations, not a shared component package.
 Their props and behavior are not interchangeable. The tokenized button, tile,

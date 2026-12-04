@@ -53,19 +53,20 @@ one at https://mozilla.org/MPL/2.0/.
 	import { enumToString } from '$lib/utils';
 	import {
 		serverFormDiffersFromBaseline,
-		serverUpdateRequestForSave,
 		snapshotServerForm
 	} from '$lib/components/server-settings-snapshot';
 	import {
 		applyImmediateSaveToBaseline,
 		applyScheduleToBaseline,
-		blockedFieldsMessage,
-		buildImmediatePatch,
+		buildImmediateRequest,
 		buildServerScheduleIntent,
 		fieldLabels,
 		modLoaderTakesVersion,
 		planServerEdit,
-		serverScheduleIntentError
+		serverEditEligibility,
+		serverEditRemainingMessage,
+		serverScheduleIntentError,
+		validateServerMemoryMb
 	} from '$lib/features/servers/server-edit-intent';
 	import {
 		ServerFieldSchedulingUnavailableError,
@@ -185,17 +186,24 @@ one at https://mozilla.org/MPL/2.0/.
 	let pendingBatch = $derived(batch.serverId === server.id && batch.open);
 
 	let scheduleActionLabel = $derived(pendingBatch ? 'Add to scheduled batch' : 'Schedule changes');
-	let scheduleNameError = $derived(
-		editPlan.schedulable.includes('name') && formData.name.trim() === ''
-			? 'Enter a server name before scheduling.'
-			: ''
-	);
+	let eligibility = $derived(serverEditEligibility(editPlan, formData));
+	let saveBlockedReason = $derived(serverEditRemainingMessage(editPlan, formData));
+	let scheduleValueError = $derived.by(() => {
+		if (editPlan.schedulable.includes('name') && formData.name.trim() === '') {
+			return 'Enter a server name before scheduling.';
+		}
+		if (editPlan.schedulable.includes('memory')) {
+			const memoryError = validateServerMemoryMb(memoryText).error;
+			if (memoryError) return memoryError;
+		}
+		return '';
+	});
 	let scheduleBlockedReason = $derived.by(() => {
 		if (!editPlan.canSchedule) return '';
 		if (!scheduleCapability.available) {
 			return 'Scheduling server changes is not available in this build yet.';
 		}
-		if (scheduleNameError) return scheduleNameError;
+		if (scheduleValueError) return scheduleValueError;
 		if (batchLoading || !batchBelongs) {
 			return 'Wait for the scheduled changes to finish loading.';
 		}
@@ -213,7 +221,7 @@ one at https://mozilla.org/MPL/2.0/.
 	let canRequestSchedule = $derived(editPlan.canSchedule && scheduleBlockedReason === '');
 
 	let saveLabel = $derived(
-		!editPlan.cachedStopped && editPlan.canSaveImmediately && editPlan.leftovers.length > 0
+		editPlan.canSaveImmediately && editPlan.leftovers.length > 0
 			? 'Save available changes'
 			: 'Save Changes'
 	);
@@ -438,15 +446,26 @@ one at https://mozilla.org/MPL/2.0/.
 		const input = e.currentTarget as HTMLInputElement;
 		const value = Number(input.value);
 
-		// Prevent negative values
-		if (value < 0) {
-			memoryText = '512';
-			input.value = '512';
-			formData.memory = 512;
+		// The confirmed-stopped path keeps its historical fallback. The active
+		// schedule path validates the raw draft below, so it must never see a
+		// rewritten or truncated value.
+		if (editPlan.cachedStopped) {
+			if (value < 0) {
+				memoryText = '512';
+				input.value = '512';
+				formData.memory = 512;
+				return;
+			}
+			memoryText = input.value;
+			formData.memory = Number.isFinite(value) ? value : 0;
 			return;
 		}
+
+		// Keep the operator's raw text in the control. Only an admissible value
+		// reaches the typed field; an invalid draft stays dirty as 0 so the shared
+		// validator can explain it instead of silently clamping or truncating.
 		memoryText = input.value;
-		formData.memory = Number.isFinite(value) ? value : 0;
+		formData.memory = validateServerMemoryMb(input.value).value ?? 0;
 	}
 
 	function handleMaxPlayersInput(e: Event) {
@@ -522,9 +541,9 @@ one at https://mozilla.org/MPL/2.0/.
 		// in flight must stay dirty, and a stale plan must not re-baseline them.
 		const attemptPlan = editPlan;
 		if (!attemptPlan.canSaveImmediately) {
-			const reason = attemptPlan.blocked.length
-				? blockedFieldsMessage(attemptPlan.blocked)
-				: 'These changes apply on the next restart. Schedule them instead of saving now.';
+			const reason =
+				serverEditRemainingMessage(attemptPlan, formData) ||
+				'No changed settings can be saved now. Undo these edits or stop the server first.';
 			toast.error(reason);
 			if (rethrow) throw new Error(reason);
 			return;
@@ -539,34 +558,26 @@ one at https://mozilla.org/MPL/2.0/.
 			// `saving` in `finally` and shows the failure toast instead of wedging
 			// the Save button and the editor.
 			const sent = snapshotForm(formData);
-			// Both branches send only what changed. While the cached status is
-			// stopped the historical whole-form save is preserved through the
-			// OSS-509 baseline helper, which leaves untouched max players, ports
-			// and overrides out of the request. While active only safe metadata
-			// keys are sent, so an unchanged positive max-players (or an unsent
-			// port/memory/override draft) cannot recreate the container and the
-			// remaining draft stays live.
-			const request = attemptPlan.cachedStopped
-				? serverUpdateRequestForSave(sent, baseline)
-				: buildImmediatePatch(formData, attemptPlan);
+			// Both branches send only what changed and is writable. While stopped
+			// the historical whole-form diff remains, with invalid no-op values
+			// stripped; while active only the safe metadata subset is sent, so an
+			// unchanged positive max-players (or an unsent port/override draft)
+			// cannot recreate the container and the remaining draft stays live.
+			const request = buildImmediateRequest(sent, baseline, attemptPlan);
 			await rpcClient.server.updateServer(request);
 			// The operator may have moved to another server while the request
 			// ran: its baseline belongs to the server that sent it.
 			if (server.id !== savedServerId) return;
-			if (attemptPlan.cachedStopped) {
-				baseline = sent;
-			} else {
-				baseline = applyImmediateSaveToBaseline(baseline, sent, attemptPlan.immediate);
-			}
+			// Re-baseline only the fields actually sent. A stopped whole-form
+			// save can also exclude an invalid value; keeping that draft dirty
+			// lets the operator correct it instead of silently dropping it.
+			baseline = applyImmediateSaveToBaseline(baseline, sent, attemptPlan.immediate);
 			const saved = fieldLabels(attemptPlan.immediate);
-			if (attemptPlan.cachedStopped) {
+			const remaining = serverEditRemainingMessage(attemptPlan, sent);
+			if (attemptPlan.cachedStopped && !remaining) {
 				toast.success('Server settings updated. Restart the server to apply changes.');
-			} else if (attemptPlan.blocked.length > 0) {
-				toast.success(`Saved ${saved.join(', ')}. ${blockedFieldsMessage(attemptPlan.blocked)}`);
-			} else if (attemptPlan.schedulable.length > 0) {
-				toast.success(
-					`Saved ${saved.join(', ')}. Schedule the remaining changes for the next restart.`
-				);
+			} else if (remaining) {
+				toast.success(`Saved ${saved.join(', ')}. ${remaining}`);
 			} else {
 				toast.success('Server settings updated.');
 			}
@@ -606,16 +617,20 @@ one at https://mozilla.org/MPL/2.0/.
 				syncNumericTexts();
 			},
 			saving: () => saving,
-			// The bar must not call save() when only stop-only fields changed.
+			// The bar must not call save() when only stop-only or invalid fields
+			// changed.
 			saveReady: () => editPlan.canSaveImmediately,
-			// The bar must not count this section as fully saved while a draft it
-			// deliberately did not send (the schedulable runtime/name fields) remains.
+			saveEligibility: () => eligibility,
+			// The bar must not count this section as fully saved while any draft
+			// it deliberately did not send remains (runtime/name, stop-only or an
+			// excluded invalid value).
+			hasPendingDraft: () => editPlan.leftovers.length > 0,
 			hasPendingSchedule: () => editPlan.canSchedule,
 			// The typed Server patch contract is the only way to stage Overview
 			// fields. When the OSS-510 adapter is not installed the action is not
 			// offered, so no edit is silently applied or lost.
 			scheduleReady: () =>
-				editPlan.canSchedule && scheduleCapability.available && scheduleNameError === '',
+				editPlan.canSchedule && scheduleCapability.available && scheduleValueError === '',
 			// Name and runtime both travel through the typed patch, whose contract
 			// admits only Next restart. Configuration-only sections keep 'any'.
 			scheduleWindowPolicy: () => (editPlan.nextRestartOnly ? 'next_restart' : 'any'),
@@ -631,7 +646,7 @@ one at https://mozilla.org/MPL/2.0/.
 				if (invalid) throw new Error(invalid);
 				const savedServerId = server.id;
 				const sent = snapshotForm(formData);
-				await capability.stage(intent, {
+				const receipt = await capability.stage(intent, {
 					window,
 					expectedBatchId: expectedBatchId ?? '',
 					expectedRevision: expectedRevision ?? 0,
@@ -642,6 +657,7 @@ one at https://mozilla.org/MPL/2.0/.
 				baseline = applyScheduleToBaseline(baseline, sent, intent);
 				if (!options?.silent) toast.success('Server settings scheduled');
 				onUpdate?.();
+				return receipt;
 			}
 		});
 		return () => dirtySections.unregister('overview');
@@ -665,13 +681,13 @@ one at https://mozilla.org/MPL/2.0/.
 				The last known status of this server is not stopped; the panel re-checks with the owning
 				node before applying. Name and description save immediately.
 				{#if scheduleCapability.available}
-					Minecraft version, mod loader, loader pin and Docker image can be scheduled for the next
-					restart.
+					Minecraft version, mod loader, loader pin, Docker image and memory can be scheduled for
+					the next restart.
 				{:else}
-					Minecraft version, mod loader, loader pin and Docker image can be scheduled once the typed
-					schedule contract is available in this build.
+					Minecraft version, mod loader, loader pin, Docker image and memory can be scheduled once
+					the typed schedule contract is available in this build.
 				{/if}
-				Ports, memory and max players need a stopped server.
+				Ports and max players need a stopped server.
 			</p>
 		</div>
 	{/if}
@@ -1117,10 +1133,10 @@ one at https://mozilla.org/MPL/2.0/.
 			onclick={handleSave}
 			disabled={!editPlan.canSaveImmediately || accountBusy}
 			title={!editPlan.canSaveImmediately && editPlan.changed.length > 0
-				? editPlan.blocked.length > 0
-					? blockedFieldsMessage(editPlan.blocked)
-					: 'These changes apply on the next restart. Schedule them instead of saving now.'
-				: 'Save the settings that can be applied now'}
+				? saveBlockedReason || 'No changed settings can be saved now.'
+				: editPlan.leftovers.length > 0
+					? `Save the settings that can be applied now. ${saveBlockedReason}`.trim()
+					: 'Save the settings that can be applied now'}
 		>
 			{#if saving}
 				<CarbonSpinner size="sm" label="Saving" />
@@ -1135,9 +1151,9 @@ one at https://mozilla.org/MPL/2.0/.
 			{scheduleBlockedReason}
 		</p>
 	{/if}
-	{#if editPlan.blocked.length > 0}
+	{#if saveBlockedReason}
 		<p class="pt-2 text-right text-xs text-warning-text" role="status">
-			{blockedFieldsMessage(editPlan.blocked)}
+			{saveBlockedReason}
 		</p>
 	{/if}
 </div>

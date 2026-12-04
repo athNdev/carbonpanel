@@ -476,7 +476,7 @@ test('a runtime batch review is labelled Runtime and locked to Next restart', as
 			applyAtUnix: 0n,
 			idleMinutes: 0,
 			revision: 2n,
-			items: [{ id: 'runtime-1', kind: 'runtime', action: 'update', summary: 'name: renamed' }]
+			items: [{ id: 'runtime-1', kind: 'runtime', action: 'update', summary: 'Memory: 2045 MB' }]
 		}),
 		updateServerConfig: async (request: Record<string, unknown>) => {
 			requests.push(request);
@@ -500,7 +500,11 @@ test('a runtime batch review is labelled Runtime and locked to Next restart', as
 		const review = dialog('Review schedule');
 		assert.ok(review, 'the runtime batch review opens');
 		assert.match(review.textContent ?? '', /Runtime/, 'the runtime kind has an operator label');
-		assert.match(review.textContent ?? '', /name: renamed/);
+		assert.match(
+			review.textContent ?? '',
+			/Memory: 2045 MB/,
+			'the Overview card review names the field and exact requested MB'
+		);
 		assert.ok(
 			review.querySelector('[data-testid="runtime-window-note"]'),
 			'the review explains the Next restart constraint'

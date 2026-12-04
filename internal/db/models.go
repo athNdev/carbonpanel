@@ -598,6 +598,7 @@ const (
 	RuntimeFieldModLoader     = "mod_loader"
 	RuntimeFieldLoaderVersion = "loader_version"
 	RuntimeFieldDockerImage   = "docker_image"
+	RuntimeFieldMemory        = "memory"
 )
 
 // RuntimePatchFields lists every field a typed runtime patch may carry.
@@ -607,6 +608,7 @@ var RuntimePatchFields = []string{
 	RuntimeFieldModLoader,
 	RuntimeFieldLoaderVersion,
 	RuntimeFieldDockerImage,
+	RuntimeFieldMemory,
 }
 
 // StagedRuntimeChange records a typed Server runtime patch waiting in the
@@ -616,17 +618,21 @@ var RuntimePatchFields = []string{
 // Name-only patches update the display name and never request a recreate;
 // engine patches (version, loader, loader pin, image) do.
 type StagedRuntimeChange struct {
-	ID              string       `json:"id" gorm:"primaryKey"`
-	ServerID        string       `json:"server_id" gorm:"not null;index;column:server_id"`
-	BatchID         string       `json:"batch_id" gorm:"not null;index;column:batch_id"`
-	Payload         string       `json:"payload" gorm:"type:text;column:payload"`
-	BasePayload     string       `json:"base_payload,omitempty" gorm:"type:text;column:base_payload"`
-	PreviousPayload string       `json:"previous_payload,omitempty" gorm:"type:text;column:previous_payload"`
-	Status          StagedStatus `json:"status" gorm:"not null;default:staged;index"`
-	CreatedAt       time.Time    `json:"created_at" gorm:"autoCreateTime;index"`
-	AppliedAt       *time.Time   `json:"applied_at,omitempty" gorm:"column:applied_at"`
-	RolledBackAt    *time.Time   `json:"rolled_back_at,omitempty" gorm:"column:rolled_back_at"`
-	Server          *Server      `json:"-" gorm:"foreignKey:ServerID;constraint:OnDelete:CASCADE"`
+	ID              string `json:"id" gorm:"primaryKey"`
+	ServerID        string `json:"server_id" gorm:"not null;index;column:server_id"`
+	BatchID         string `json:"batch_id" gorm:"not null;index;column:batch_id"`
+	Payload         string `json:"payload" gorm:"type:text;column:payload"`
+	BasePayload     string `json:"base_payload,omitempty" gorm:"type:text;column:base_payload"`
+	PreviousPayload string `json:"previous_payload,omitempty" gorm:"type:text;column:previous_payload"`
+	// ConfigMirrorPayload records the pre-publication ServerConfig memory
+	// mirrors for a patch that touched memory. It is empty on legacy rows and
+	// on patches that did not touch memory.
+	ConfigMirrorPayload string       `json:"config_mirror_payload,omitempty" gorm:"type:text;column:config_mirror_payload"`
+	Status              StagedStatus `json:"status" gorm:"not null;default:staged;index"`
+	CreatedAt           time.Time    `json:"created_at" gorm:"autoCreateTime;index"`
+	AppliedAt           *time.Time   `json:"applied_at,omitempty" gorm:"column:applied_at"`
+	RolledBackAt        *time.Time   `json:"rolled_back_at,omitempty" gorm:"column:rolled_back_at"`
+	Server              *Server      `json:"-" gorm:"foreignKey:ServerID;constraint:OnDelete:CASCADE"`
 }
 
 // ServerUpdateBatch is the one open set of staged updates for a server.
@@ -646,6 +652,15 @@ type ServerUpdateBatch struct {
 	Revision  int64     `json:"revision" gorm:"not null;default:0;column:revision"`
 	CreatedAt time.Time `json:"created_at" gorm:"autoCreateTime"`
 	UpdatedAt time.Time `json:"updated_at" gorm:"autoUpdateTime"`
+}
+
+// UpdateBatchReceipt is the open batch identity committed by the same staging
+// transaction that wrote the item. A caller joins this exact identity on its
+// next stage instead of guessing from a later read that another surface may
+// have replaced.
+type UpdateBatchReceipt struct {
+	BatchID  string
+	Revision int64
 }
 
 // Staged content kinds and actions. Bytes for install and replace live under

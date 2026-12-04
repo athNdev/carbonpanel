@@ -30,6 +30,7 @@ import {
 	ServerRuntimePatchSchema,
 	StageServerRuntimeUpdateRequestSchema
 } from '$lib/proto/carbonpanel/v1/server_pb';
+import { validateServerMemoryMb } from './server-edit-intent';
 import type { ServerScheduleIntent, ScheduledServerFieldChange } from './server-edit-intent';
 import type { ScheduleWindowDraft } from './schedule-window';
 
@@ -52,7 +53,7 @@ export interface ServerFieldSchedulingAdapter {
 	stage(
 		intent: ServerScheduleIntent,
 		options: ServerFieldStageOptions
-	): Promise<ServerFieldStageResult>;
+	): Promise<ServerFieldStageResult | void>;
 }
 
 /** A refusal the UI can show verbatim; it is not an RPC failure. */
@@ -124,6 +125,12 @@ export function runtimeStageErrorMessage(error: unknown): string {
 				return retained(
 					raw ? `The runtime change was rejected: ${raw}.` : 'The runtime change was rejected.'
 				);
+			case Code.ResourceExhausted:
+				return retained(
+					raw
+						? `This memory change cannot be scheduled: ${raw}.`
+						: 'The owning node does not have enough memory for this change.'
+				);
 			case Code.FailedPrecondition:
 				if (windowRelated) {
 					return 'This scheduled batch cannot take runtime changes on its current window. Review the schedule and choose Next restart. Your draft was kept.';
@@ -134,7 +141,11 @@ export function runtimeStageErrorMessage(error: unknown): string {
 			case Code.PermissionDenied:
 				return 'You do not have permission to schedule server runtime changes. Your draft was kept and nothing was staged.';
 			case Code.Unavailable:
-				return 'Carbon Panel could not reach the server. Your draft was kept and nothing was staged.';
+				return retained(
+					raw
+						? `Carbon Panel could not verify this change is safe: ${raw}.`
+						: 'Carbon Panel could not reach the server.'
+				);
 			default:
 				return retained(raw ? cleanRaw(raw) : 'The runtime change could not be staged.');
 		}
@@ -170,12 +181,20 @@ function applyChange(patch: ServerRuntimePatch, change: ScheduledServerFieldChan
 		case 'dockerImage':
 			patch.dockerImage = change.value;
 			break;
+		case 'memory': {
+			// Share the editor's parser here as well: a malformed or out-of-range
+			// draft must never be coerced or wrapped into a different allocation.
+			const memory = validateServerMemoryMb(change.value);
+			if (memory.value === null) throw new ServerFieldStageError(retained(memory.error));
+			patch.memory = memory.value;
+			break;
+		}
 	}
 }
 
 const defaultAdapter: ServerFieldSchedulingAdapter = {
 	available: true,
-	async stage(intent, options): Promise<ServerFieldStageResult> {
+	async stage(intent, options): Promise<ServerFieldStageResult | void> {
 		if (intent.changes.length === 0) {
 			throw new ServerFieldStageError('No server settings changes can be scheduled.');
 		}
@@ -199,9 +218,15 @@ const defaultAdapter: ServerFieldSchedulingAdapter = {
 			throw new ServerFieldStageError(runtimeStageErrorMessage(error), { cause: error });
 		}
 		const batch = response.batch;
+		if (!batch) {
+			// A mixed-version server can acknowledge the stage without returning
+			// the batch. Do not invent a closed batch or a replacement identity:
+			// the caller keeps the reviewed identity it already sent.
+			return;
+		}
 		return {
-			batchId: batch?.batchId ?? options.expectedBatchId ?? '',
-			revision: Number(batch?.revision ?? 0n)
+			batchId: batch.batchId ?? '',
+			revision: Number(batch.revision ?? 0n)
 		};
 	}
 };

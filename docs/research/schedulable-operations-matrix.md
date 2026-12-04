@@ -110,11 +110,19 @@ The tabs are the thirteen defined in
 | Stop | `StopServer` stops the container; does not publish a staged batch | S | `servers/stop` (user) | Journaled stop; status ends `stopped`, never `deepsleep`; no rollback (nothing applied) |
 | Restart | `RestartServer` commits next-restart content/config, then recreates or stop/starts | S | `servers/restart` (user) | Auto-rollback of newly applied config on recreate/start failure; files undone; no rollback after success |
 | Force Recreate | `RecreateServer` rebuilds from the current config; does **not** apply `on_restart` rows | I | `servers/restart` (user) | Immediate recreate; pending `on_restart` rows stay staged for a later start/restart |
-| Save Server settings (name, image, MC/loader/version, memory, ports, Docker overrides, TPS command, idle flags) | `UpdateServer` saves the row; image/port/memory/loader/override changes call `RecreateContainer`; idle flags do not | I | `servers/update` (admin/subuser) | Live recreate; the saved row remains if the recreate fails; no automatic undo. Image/loader/version controls require `stopped` in the UI |
+| Save Server settings (name, image, MC/loader/version, memory, ports, Docker overrides, TPS command, idle flags) | Metadata saves through `UpdateServer`; active image/version/loader/memory edits join the typed next-restart `StageServerRuntimeUpdate` batch; ports, max players and Docker overrides still call `UpdateServer` and need a confirmed stop | I / S (runtime fields while active) | `servers/update` (admin/subuser) | Staged runtime values publish on the next restart with node-capacity revalidation and compensation; an immediate save still recreates live and keeps the saved row if recreation fails |
 | Freeze on Idle / Deep Sleep on Idle and timeouts | `UpdateServer` persists the policy; the idle sweep later pauses or stops | S (idle policy) | `servers/update` (admin/subuser) | Freeze keeps RAM and unpauses; deep sleep stops and wakes on login intent. Not a task and not in the lifecycle journal |
 | Migrate to node | `MigrateServer` journals stop/copy/start on the target node | I | `servers/update` (admin/subuser) | Journaled with uncertain-outcome handling; no schedule surface |
 | Delete server | `DeleteServer` journals the chosen delete/keep/detach/export disposition | I | `servers/delete` (admin/subuser) | Destructive after confirmation; journaled; no schedule surface |
 | Export server archive | `ExportServerArchive`; refuses a non-stopped server and stages a download | R/export | `files/read` (user) | Does not stop or mutate the server; requires `stopped`; no rollback needed |
+
+An active Overview memory edit stages `ServerRuntimePatch.memory` (MiB) on the
+one next-restart batch. Stage admission reuses `UpdateServer`'s owning-node
+capacity validation for an increase; publication revalidates the capacity after
+the staged value reaches the live row and before replacing the container, and a
+refusal compensates the applied value so the batch stays reviewable. The review
+dialog and Overview card show `Memory: <N> MB`. Ports, max players and Docker
+overrides remain stopped-only and are not part of this schedule.
 
 ### Console
 

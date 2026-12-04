@@ -7,10 +7,12 @@ owners: [oss-runtime]
 code_refs:
   - web/carbon-panel/src/lib/features/servers/server-edit-intent.ts
   - web/carbon-panel/src/lib/features/servers/server-field-scheduling.ts
+  - web/carbon-panel/src/lib/components/server-settings-snapshot.ts
   - web/carbon-panel/src/lib/components/server-settings.svelte
   - web/carbon-panel/src/lib/components/carbon/CarbonFloatingActionBar.svelte
   - web/carbon-panel/src/lib/components/ScheduleChangesDialog.svelte
   - web/carbon-panel/src/lib/stores/dirty-sections.svelte.ts
+  - web/carbon-panel/src/lib/features/servers/server-edit-intent.test.ts
 sources:
   - title: Stable 2.2 schedule-only design
     resource: https://carbonpanel.atlassian.net/browse/OSS-511
@@ -21,11 +23,10 @@ sources:
 ---
 # Choice
 
-`server-edit-intent.ts` decides changed Overview fields. `metadata` (name,
-description, lifecycle, idle policy) persists without a container transition and
-may save immediately. `runtime` (Minecraft version, mod loader, loader pin,
-Docker image) is baked in and must schedule while active. `stopped-only` (ports,
-max players, memory, extra ports, Docker overrides) stays a draft with a reason.
+`server-edit-intent.ts` classifies changed Overview fields. `metadata` (name,
+description, lifecycle, idle policy) saves immediately. `runtime` (MC version, mod
+loader, loader pin, Docker image, memory) schedules while active. `stopped-only`
+(ports, max players, extra ports, Docker overrides) stays a draft with a reason.
 
 The cached `SERVER_STATUS_STOPPED` selects the stopped path; the UI does not claim
 authoritative confirmation and the backend re-checks the owning node before a
@@ -42,12 +43,10 @@ editor to Next restart. Configuration-only batches keep `next_restart`,
 `at_time` and `idle`.
 
 The footer and floating bar read one plan. The registry exposes `saveReady`,
-`scheduleReady`, `scheduleWindowPolicy`, `hasPendingSchedule` and a shared
-per-section in-flight flag, so a runtime-only draft gets no whole-form save and a
-footer action cannot race a bar-owned stage. Availability is a Svelte store, so a
-late adapter install re-enables the action without a remount. The schedule closure
-builds a reviewed field-presence intent with an explicit empty loader-pin clear;
-an empty name is refused before staging.
+`saveEligibility`, `scheduleReady`, `scheduleWindowPolicy`, `hasPendingDraft`,
+`hasPendingSchedule` and a per-section in-flight flag; a late adapter install
+re-enables the action. Staging refuses an empty name or non-int32 memory draft.
+See [immediate save eligibility](immediate-save-eligibility.md).
 
 # Consequences
 
@@ -55,5 +54,7 @@ Runtime edits are editable while active but have no Apply now path. The default
 adapter calls OSS-510's `StageServerRuntimeUpdate` with optional field presence,
 `NEXT_RESTART` only and the reviewed batch id/revision; it never guesses a shape
 or falls back to `UpdateServer`. A stale, incompatible-window or
-unsupported-window refusal keeps the draft retryable. Tests cover the decision,
-request presence, reviewed identity and error mapping, not live publication.
+unsupported-window refusal keeps the draft retryable. A memory draft carries the
+exact requested MB; a node-capacity refusal shows the specific limit and keeps
+the draft. Tests cover the decision, request presence, reviewed identity and
+error mapping, not live publication.

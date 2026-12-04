@@ -4,6 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { create } from '@bufbuild/protobuf';
 import { ServerStatus } from '$lib/proto/carbonpanel/v1/common_pb';
+import { AdditionalPortSchema, DockerOverridesSchema } from '$lib/proto/carbonpanel/v1/common_pb';
 import { UpdateServerRequestSchema } from '$lib/proto/carbonpanel/v1/server_pb';
 import { snapshotServerForm } from '$lib/components/server-settings-snapshot';
 import {
@@ -11,11 +12,16 @@ import {
 	SERVER_EDIT_FIELD_RULES,
 	applyImmediateSaveToBaseline,
 	buildImmediatePatch,
+	buildImmediateRequest,
 	buildServerScheduleIntent,
 	isCachedStopped,
 	modLoaderTakesVersion,
 	planServerEdit,
+	serverEditEligibility,
+	serverEditFieldError,
+	serverEditRemainingMessage,
 	serverScheduleIntentError,
+	validateServerMemoryMb,
 	type ServerEditField
 } from './server-edit-intent';
 
@@ -89,12 +95,13 @@ test('loaders that take a build pin are the only ones that keep Loader Version',
 	}
 });
 
-test('the four explicit runtime inputs are schedulable; ports/memory/overrides are not', () => {
+test('the explicit runtime inputs are schedulable; ports and overrides are not', () => {
 	for (const field of SCHEDULABLE_RUNTIME_FIELDS) {
 		assert.equal(SERVER_EDIT_FIELD_RULES[field].effect, 'runtime', field);
 		assert.equal(SERVER_EDIT_FIELD_RULES[field].schedulable, true, field);
 	}
-	for (const field of ['port', 'maxPlayers', 'memory', 'additionalPorts', 'dockerOverrides']) {
+	assert.equal(SERVER_EDIT_FIELD_RULES.memory.schedulable, true, 'memory joins the typed patch');
+	for (const field of ['port', 'maxPlayers', 'additionalPorts', 'dockerOverrides']) {
 		assert.equal(SERVER_EDIT_FIELD_RULES[field as ServerEditField].effect, 'stopped-only', field);
 		assert.equal(SERVER_EDIT_FIELD_RULES[field as ServerEditField].schedulable, false, field);
 	}
@@ -164,8 +171,8 @@ test('active mixed drafts save only safe metadata and keep the other draft', () 
 	const plan = planServerEdit(form, baseline, active);
 
 	assert.deepEqual(plan.immediate, ['name', 'description']);
-	assert.deepEqual(plan.schedulable, ['name', 'mcVersion']);
-	assert.deepEqual(plan.blocked, ['memory']);
+	assert.deepEqual(plan.schedulable, ['name', 'memory', 'mcVersion']);
+	assert.deepEqual(plan.blocked, []);
 	assert.deepEqual(plan.leftovers, ['memory', 'mcVersion']);
 	assert.equal(plan.canSaveImmediately, true);
 	assert.equal(plan.includesRuntime, true);
@@ -282,6 +289,72 @@ test('a whitespace-only name is refused before scheduling', () => {
 	assert.equal(serverScheduleIntentError(intent), 'Enter a server name before scheduling.');
 });
 
+test('memory validation accepts only positive whole int32 megabytes', () => {
+	for (const raw of [1, 2048, 2147483647, '1', ' 2045 ', '2147483647']) {
+		assert.deepEqual(
+			validateServerMemoryMb(raw),
+			{ value: typeof raw === 'number' ? raw : Number(raw.trim()), error: '' },
+			`${String(raw)} is admissible`
+		);
+	}
+
+	for (const raw of [
+		'',
+		'   ',
+		'0',
+		'-1',
+		'+1',
+		'1.5',
+		'1e3',
+		'2147483648',
+		'9007199254740993',
+		'abc',
+		null,
+		undefined,
+		NaN,
+		1.5,
+		-1,
+		2147483648
+	]) {
+		const result = validateServerMemoryMb(raw);
+		assert.equal(result.value, null, `${String(raw)} is refused`);
+		assert.equal(
+			result.error,
+			'Enter a whole-number Memory (MB) value from 1 to 2147483647 before scheduling.'
+		);
+	}
+});
+
+test('memory schedules the exact MB value and refuses any non-int32 draft', () => {
+	const baseline = baseForm();
+	const form = snapshotServerForm(baseline);
+	form.memory = 2045;
+
+	const plan = planServerEdit(form, baseline, active);
+	const intent = buildServerScheduleIntent(form, baseline, plan);
+
+	assert.deepEqual(intent.changes, [
+		{ field: 'memory', label: 'Memory', value: '2045', original: '4096' }
+	]);
+	assert.equal(serverScheduleIntentError(intent), '');
+
+	for (const invalidValue of [0, -1, 1.5, 2147483648, Number.NaN]) {
+		form.memory = invalidValue;
+		const invalidPlan = planServerEdit(form, baseline, active);
+		const invalid = buildServerScheduleIntent(form, baseline, invalidPlan);
+		assert.equal(
+			serverScheduleIntentError(invalid),
+			'Enter a whole-number Memory (MB) value from 1 to 2147483647 before scheduling.',
+			`${String(invalidValue)} is refused`
+		);
+		assert.equal(
+			serverEditEligibility(invalidPlan, form).reason,
+			'Enter a whole-number Memory (MB) value from 1 to 2147483647 before scheduling.',
+			'the bar names the memory validation instead of suggesting an impossible schedule'
+		);
+	}
+});
+
 test('an immediate save re-baselines only the sent fields', () => {
 	const baseline = baseForm();
 	const form = snapshotServerForm(baseline);
@@ -293,6 +366,184 @@ test('an immediate save re-baselines only the sent fields', () => {
 	const next = applyImmediateSaveToBaseline(baseline, sent, plan.immediate);
 
 	assert.equal(next.name, 'renamed');
-	assert.equal(next.memory, 4096, 'the unsent stop-only draft stays dirty');
+	assert.equal(next.memory, 4096, 'the unsent runtime draft stays dirty');
 	assert.equal(next.mcVersion, '1.21.1');
+});
+
+test('active description plus memory saves the description and keeps memory schedulable', () => {
+	const baseline = baseForm();
+	const form = snapshotServerForm(baseline);
+	form.description = 'edited description';
+	form.memory = 8192;
+
+	const plan = planServerEdit(form, baseline, active);
+	const eligibility = serverEditEligibility(plan);
+	const request = buildImmediateRequest(form, baseline, plan);
+
+	assert.deepEqual(plan.immediate, ['description']);
+	assert.deepEqual(plan.invalid, []);
+	assert.deepEqual(plan.leftovers, ['memory']);
+	assert.deepEqual(plan.blocked, []);
+	assert.equal(eligibility.canSave, true);
+	assert.equal(eligibility.partial, true, 'the same section still has an unsent memory draft');
+	assert.equal(eligibility.reason, 'Schedule the remaining changes for the next restart.');
+	assert.equal(request.description, 'edited description');
+	assert.equal(request.memory, 0, 'the runtime draft is never in the immediate request');
+});
+
+test('a blank name is excluded while a valid description in the same section still saves', () => {
+	const baseline = baseForm();
+	const form = snapshotServerForm(baseline);
+	form.name = '   ';
+	form.description = 'edited description';
+
+	const plan = planServerEdit(form, baseline, active);
+	const eligibility = serverEditEligibility(plan);
+	const sent = buildImmediateRequest(form, baseline, plan);
+
+	assert.deepEqual(plan.immediate, ['description']);
+	assert.deepEqual(plan.invalid, ['name']);
+	assert.equal(plan.leftovers.includes('name'), true);
+	assert.equal(eligibility.canSave, true);
+	assert.equal(eligibility.partial, true);
+	assert.equal(eligibility.reason, 'Enter a server name before saving.');
+	assert.equal(sent.name, '', 'the blank name is not sent');
+	assert.equal(sent.description, 'edited description');
+});
+
+test('a section with only a blank name has no immediate write and an exact reason', () => {
+	const baseline = baseForm();
+	const form = snapshotServerForm(baseline);
+	form.name = '   ';
+
+	const plan = planServerEdit(form, baseline, active);
+	const eligibility = serverEditEligibility(plan);
+
+	assert.deepEqual(plan.immediate, []);
+	assert.deepEqual(plan.invalid, ['name']);
+	assert.equal(plan.canSaveImmediately, false);
+	assert.deepEqual(eligibility, {
+		canSave: false,
+		partial: true,
+		reason: 'Enter a server name before saving.'
+	});
+});
+
+test('a description clear is a wire no-op and is excluded from the immediate subset', () => {
+	const baseline = baseForm();
+	const form = snapshotServerForm(baseline);
+	form.description = '';
+
+	const plan = planServerEdit(form, baseline, active);
+	const eligibility = serverEditEligibility(plan);
+	const request = buildImmediateRequest(form, baseline, plan);
+
+	assert.deepEqual(plan.immediate, []);
+	assert.deepEqual(plan.invalid, ['description']);
+	assert.equal(eligibility.canSave, false);
+	assert.equal(
+		eligibility.reason,
+		'Description cannot be cleared with an immediate save. Enter a value or undo this edit.'
+	);
+	assert.equal(request.description, '', 'the no-op clear is not sent as a real update');
+});
+
+test('stopped runtime fields stay immediate while an invalid name in the same draft is excluded', () => {
+	const baseline = baseForm();
+	const form = snapshotServerForm(baseline);
+	form.name = '   ';
+	form.memory = 8192;
+
+	const plan = planServerEdit(form, baseline, stopped);
+	const request = buildImmediateRequest(form, baseline, plan);
+
+	assert.deepEqual(plan.immediate, ['memory']);
+	assert.deepEqual(plan.invalid, ['name']);
+	assert.equal(plan.canSaveImmediately, true);
+	assert.equal(plan.leftovers.includes('name'), true);
+	assert.equal(request.memory, 8192, 'a confirmed-stopped runtime edit keeps its immediate path');
+	assert.equal(request.name, '', 'the invalid name is not sent');
+});
+
+test('numeric sentinels and an empty additional-port list are not immediate writes', () => {
+	const baseline = baseForm();
+	baseline.additionalPorts = [
+		create(AdditionalPortSchema, {
+			name: 'map',
+			containerPort: 8100,
+			hostPort: 28100,
+			protocol: 'tcp',
+			exposePublic: true
+		})
+	];
+	const form = snapshotServerForm(baseline);
+	form.port = undefined;
+	form.memory = 0;
+	form.additionalPorts = [];
+
+	assert.equal(
+		serverEditFieldError('port', form),
+		'Enter a Port between 1 and 65535 before saving.'
+	);
+	assert.equal(
+		serverEditFieldError('memory', form),
+		'Enter a whole-number Memory (MB) value from 1 to 2147483647 before scheduling.'
+	);
+	assert.equal(
+		serverEditFieldError('additionalPorts', form),
+		'Additional Ports cannot be cleared with an immediate save. Keep at least one port or undo this edit.'
+	);
+
+	const plan = planServerEdit(form, baseline, stopped);
+	assert.deepEqual(plan.immediate, []);
+	assert.deepEqual(plan.invalid, ['port', 'memory', 'additionalPorts']);
+	assert.equal(serverEditEligibility(plan).canSave, false);
+	assert.match(serverEditRemainingMessage(plan), /Port between 1 and 65535/);
+	assert.match(serverEditRemainingMessage(plan), /whole-number Memory/);
+	assert.match(serverEditRemainingMessage(plan), /Additional Ports cannot be cleared/);
+});
+
+test('a runtime-only active plan explains the next-restart path without a blanket stop', () => {
+	const baseline = baseForm();
+	const form = snapshotServerForm(baseline);
+	form.memory = 2045;
+
+	const plan = planServerEdit(form, baseline, active);
+	const eligibility = serverEditEligibility(plan);
+
+	assert.deepEqual(plan.immediate, []);
+	assert.equal(eligibility.canSave, false);
+	assert.equal(eligibility.partial, true);
+	assert.equal(eligibility.reason, 'Schedule the remaining changes for the next restart.');
+	assert.doesNotMatch(eligibility.reason, /stop/i);
+});
+
+test('cleared Docker overrides are an explicit write while an empty port list is a no-op', () => {
+	const baseline = baseForm();
+	baseline.dockerOverrides = create(DockerOverridesSchema, {
+		environment: { VIEW_DISTANCE: '12' }
+	});
+	baseline.additionalPorts = [
+		create(AdditionalPortSchema, {
+			name: 'map',
+			containerPort: 8100,
+			hostPort: 28100,
+			protocol: 'tcp',
+			exposePublic: true
+		})
+	];
+	const form = snapshotServerForm(baseline);
+	form.dockerOverrides = undefined;
+	form.additionalPorts = [];
+
+	const plan = planServerEdit(form, baseline, stopped);
+	const request = buildImmediateRequest(form, baseline, plan);
+
+	assert.equal(serverEditFieldError('dockerOverrides', form), '');
+	assert.equal(plan.immediate.includes('dockerOverrides'), true);
+	assert.equal(plan.immediate.includes('additionalPorts'), false);
+	assert.equal(plan.invalid.includes('additionalPorts'), true);
+	assert.ok(request.dockerOverrides, 'the clear is sent as an empty message');
+	assert.deepEqual(request.dockerOverrides.environment, {});
+	assert.deepEqual(request.additionalPorts, [], 'the unencodable port clear stays a no-op');
 });

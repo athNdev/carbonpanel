@@ -207,6 +207,9 @@ message ServerRuntimePatch {
   optional string mod_loader = 3;
   optional string loader_version = 4;
   optional string docker_image = 5;
+  // Memory is the container allocation in MiB. Presence distinguishes an
+  // explicit value from an absent field; zero or negative is refused.
+  optional int32 memory = 6;
 }
 
 // StageServerRuntimeUpdateRequest records a runtime patch in the server's one
