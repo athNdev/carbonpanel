@@ -7,6 +7,11 @@
 // build aliases this module to its local session adapter.
 export const PANEL_SESSION_KIND = 'production';
 
+/** True only in the isolated synthetic public-demo build. */
+export function isPublicDemoSession(): boolean {
+	return false;
+}
+
 /** Resolve immediately: the ordinary build talks to the real controller. */
 export async function preparePanelSession(): Promise<void> {
 	// Intentionally empty. Keeping the seam real means the layout does not need

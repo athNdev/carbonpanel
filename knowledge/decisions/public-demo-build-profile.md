@@ -29,6 +29,8 @@ runtime profile flag.
 
 The aliases select the generated-Connect transport, synthetic session, demo
 banner/reset, credential persistence, download URL and local socket adapter.
+The session adapter also exposes `isPublicDemoSession()`; `/login` renders a
+sign-in-disabled notice instead of credential, registration and recovery forms.
 
 The demo transport registers generated service implementations on one shared
 runtime model. Missing methods are Connect `Unimplemented`; no call delegates to
@@ -37,10 +39,8 @@ non-RPC policies, canonical fixture IDs and typed-refusal rules.
 
 # Alternatives
 
-- A runtime `isDemo` flag would ship demo handlers and guards in the installed
-  Panel and could be flipped by a visitor.
-- A per-request or hostname switch is not a build boundary and risks selecting
-  the demo backend in production.
+- A runtime `isDemo` flag would ship demo handlers and guards in the installed Panel.
+- A per-request or hostname switch is not a build boundary.
 - A service worker cannot cover the first load or the WebSocket handshake.
 
 # Consequence
