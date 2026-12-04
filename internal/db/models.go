@@ -654,6 +654,15 @@ type ServerUpdateBatch struct {
 	UpdatedAt time.Time `json:"updated_at" gorm:"autoUpdateTime"`
 }
 
+// UpdateBatchReceipt is the open batch identity committed by the same staging
+// transaction that wrote the item. A caller joins this exact identity on its
+// next stage instead of guessing from a later read that another surface may
+// have replaced.
+type UpdateBatchReceipt struct {
+	BatchID  string
+	Revision int64
+}
+
 // Staged content kinds and actions. Bytes for install and replace live under
 // the server data root at .carbon-panel/staged, never in mods, datapacks, or
 // the world, until a later apply window copies them.

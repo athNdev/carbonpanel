@@ -530,6 +530,7 @@ func setBatchWindow(tx *gorm.DB, batch *ServerUpdateBatch, window UpdateWindow, 
 			return err
 		}
 		batch.Window, batch.ApplyAt, batch.IdleMinutes = string(window), applyAt, idleMinutes
+		batch.Revision++
 	}
 	// Repair older non-cron rows with a different tuple, leaving matching
 	// rows and independent cron schedules untouched.

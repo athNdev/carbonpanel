@@ -152,7 +152,8 @@ func (s *Store) StageConfigChange(ctx context.Context, serverID string, changes 
 // StageServerConfigUpdateExpectingRevision; TestUnfencedStageServerConfigUpdate
 // RemainsTestOnly fails if a non-test file calls this method.
 func (s *Store) StageServerConfigUpdate(ctx context.Context, serverID string, changes map[string]any, window UpdateWindow, applyAt *time.Time, idleMinutes int) (*StagedConfigChange, error) {
-	return s.stageServerConfigUpdate(ctx, serverID, changes, window, applyAt, idleMinutes, nil, nil)
+	staged, _, err := s.stageServerConfigUpdate(ctx, serverID, changes, window, applyAt, idleMinutes, nil, nil)
+	return staged, err
 }
 
 // StageServerConfigUpdateExpectingRevision adds a config diff to the server's
@@ -162,15 +163,25 @@ func (s *Store) StageServerConfigUpdate(ctx context.Context, serverID string, ch
 // empty expected batch id means the caller reviewed no open batch, so a batch
 // that appeared before the stage is refused too.
 func (s *Store) StageServerConfigUpdateExpectingRevision(ctx context.Context, serverID string, changes map[string]any, window UpdateWindow, applyAt *time.Time, idleMinutes int, expectedBatchID string, expectedRevision int64) (*StagedConfigChange, error) {
+	staged, _, err := s.stageServerConfigUpdate(ctx, serverID, changes, window, applyAt, idleMinutes, &expectedBatchID, &expectedRevision)
+	return staged, err
+}
+
+// StageServerConfigUpdateExpectingRevisionReceipt is the production staging
+// entry point for callers that must continue on the exact batch this mutation
+// committed. The receipt is captured inside the staging transaction, so it
+// cannot name a replacement batch created by another surface afterwards.
+func (s *Store) StageServerConfigUpdateExpectingRevisionReceipt(ctx context.Context, serverID string, changes map[string]any, window UpdateWindow, applyAt *time.Time, idleMinutes int, expectedBatchID string, expectedRevision int64) (*StagedConfigChange, UpdateBatchReceipt, error) {
 	return s.stageServerConfigUpdate(ctx, serverID, changes, window, applyAt, idleMinutes, &expectedBatchID, &expectedRevision)
 }
 
-func (s *Store) stageServerConfigUpdate(ctx context.Context, serverID string, changes map[string]any, window UpdateWindow, applyAt *time.Time, idleMinutes int, expectedBatchID *string, expectedRevision *int64) (*StagedConfigChange, error) {
+func (s *Store) stageServerConfigUpdate(ctx context.Context, serverID string, changes map[string]any, window UpdateWindow, applyAt *time.Time, idleMinutes int, expectedBatchID *string, expectedRevision *int64) (*StagedConfigChange, UpdateBatchReceipt, error) {
 	mode, err := modeForWindow(window, applyAt, idleMinutes)
 	if err != nil {
-		return nil, err
+		return nil, UpdateBatchReceipt{}, err
 	}
-	return s.stageConfigChange(ctx, serverID, changes, stageConfigOptions{
+	var receipt UpdateBatchReceipt
+	staged, err := s.stageConfigChange(ctx, serverID, changes, stageConfigOptions{
 		Mode:             mode,
 		ApplyAt:          applyAt,
 		IdleMinutes:      idleMinutes,
@@ -179,7 +190,12 @@ func (s *Store) stageServerConfigUpdate(ctx context.Context, serverID string, ch
 		JoinOnly:         expectedRevision != nil,
 		ExpectedBatchID:  expectedBatchID,
 		ExpectedRevision: expectedRevision,
+		Receipt:          &receipt,
 	})
+	if err != nil {
+		return nil, UpdateBatchReceipt{}, err
+	}
+	return staged, receipt, nil
 }
 
 // checkReviewedBatch compares the open batch with the identity the caller
@@ -219,6 +235,10 @@ type stageConfigOptions struct {
 	ExpectedBatchID *string
 	// ExpectedRevision is the reviewed batch revision; nil skips the check.
 	ExpectedRevision *int64
+	// Receipt, when set, receives the open batch identity committed by this
+	// transaction. It is written before the transaction returns, so it cannot
+	// name a replacement batch another surface creates afterwards.
+	Receipt *UpdateBatchReceipt
 }
 
 func modeForWindow(window UpdateWindow, applyAt *time.Time, idleMinutes int) (StagedApplyMode, error) {
@@ -492,6 +512,9 @@ func (s *Store) stageConfigChange(ctx context.Context, serverID string, changes 
 			if err := tx.Create(staged).Error; err != nil {
 				return err
 			}
+		}
+		if opts.Receipt != nil {
+			*opts.Receipt = UpdateBatchReceipt{BatchID: batch.ID, Revision: batch.Revision}
 		}
 		return nil
 	})

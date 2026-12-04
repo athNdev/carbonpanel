@@ -85,6 +85,8 @@ test('the registry exposes the brief entry shape and is idempotent by id', () =>
 	assert.match(registry, /readonly save: \(\) => Promise<void>/);
 	assert.match(registry, /readonly undo: \(\) => void/);
 	assert.match(registry, /readonly saving: \(\) => boolean/);
+	assert.match(registry, /readonly saveEligibility\?: \(\) => DirtySectionSaveEligibility/);
+	assert.match(registry, /readonly hasPendingDraft\?: \(\) => boolean/);
 	assert.match(registry, /register\(entry: DirtySectionEntry\): void/);
 	assert.match(registry, /unregister\(id: string\): void/);
 	assert.match(registry, /requestShake\(\): void/);
@@ -93,6 +95,38 @@ test('the registry exposes the brief entry shape and is idempotent by id', () =>
 		/findIndex\(\(existing\) => existing\.id === entry\.id\)/,
 		'duplicate registration replaces the entry instead of stacking it'
 	);
+});
+
+test('the bar consumes section eligibility instead of classifying fields itself', () => {
+	assert.match(bar, /function saveEligibilityOf\(entry: DirtySectionEntry\)/);
+	assert.match(bar, /entry\.saveEligibility\(\)/);
+	assert.match(bar, /entry\.hasPendingDraft\?\.\(\) \?\? entry\.hasPendingSchedule\?\.\(\)/);
+	assert.match(
+		bar,
+		/disabled=\{savingAll \|\| anySaving \|\| addingToBatch \|\| !canSave\}/,
+		'a save cannot start while any section or the add action is busy'
+	);
+	assert.match(
+		bar,
+		/if \(savingAll \|\| addingToBatch \|\| anySaving \|\| dirtyCount === 0\) return;/,
+		'the aggregate guard observes the same live busy state'
+	);
+	assert.match(bar, /const live = saveEligibilityOf\(entry\)/, 'eligibility is re-read per turn');
+	assert.doesNotMatch(
+		bar,
+		/SERVER_EDIT_FIELD_RULES/,
+		'the bar owns no second field classification'
+	);
+});
+
+test('the Overview and Configuration sections register precise immediate eligibility', () => {
+	assert.match(settings, /saveEligibility: \(\) => eligibility/);
+	assert.match(settings, /hasPendingDraft: \(\) => editPlan\.changed\.length > 0/);
+	assert.match(settings, /serverEditEligibility\(editPlan, formData, \{ inlineFields/);
+	assert.match(settings, /buildImmediateRequest\(sent, baseline, attemptPlan\)/);
+	assert.match(configuration, /saveEligibility: \(\) =>/);
+	assert.match(configuration, /canSave: false/);
+	assert.match(configuration, /not confirmed stopped/);
 });
 
 test('start, restart and force recreate are gated on unsaved edits; stop and delete are not', () => {
@@ -169,7 +203,7 @@ test('settings and configuration register and keep their existing save semantics
 	assert.match(configuration, /label: 'Server Configuration'/);
 	assert.match(
 		configuration,
-		/save: \(\) => runPersist\(\{ stage: false \}, true\)/,
+		/save: async \(\) => \{\s*await runPersist\(\{ stage: false \}, true\);/,
 		'bar save applies immediately'
 	);
 	assert.match(
@@ -215,8 +249,8 @@ test('settings dirty state uses a captured baseline, not the live server store',
 	);
 	assert.match(
 		settings,
-		/baseline = sent;/,
-		'a successful save re-baselines to the sent values, before the store refresh lands'
+		/baseline = applyImmediateSaveToBaseline\(baseline, sent, attemptPlan\.immediate\)/,
+		'a successful save re-baselines only the sent values, before the store refresh lands'
 	);
 	assert.match(
 		settings,

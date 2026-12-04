@@ -12,6 +12,7 @@ import { mock } from 'bun:test';
 import '../../../../test/dom-setup.mjs';
 import type { DirtySectionEntry } from '../../stores/dirty-sections.svelte';
 import type { ScheduleWindowDraft } from '../../features/servers/schedule-window';
+import type { DirtySectionSaveEligibility } from '../../stores/dirty-sections.svelte';
 
 // The bar reads the shared scheduled-batch store, whose RPC client imports
 // auth/navigation modules. The route harness supplies the same stubs.
@@ -174,13 +175,19 @@ interface SectionFixture {
 	scheduleReady: boolean;
 	scheduleError: Error | null;
 	scheduleCalls: ScheduleCall[];
+	eligibility: DirtySectionSaveEligibility | null;
+	pendingDraft: boolean | undefined;
 }
 
 /** Register a fixture section whose dirty/saving state the test controls. */
 function makeSection(
 	id: string,
 	label: string,
-	options: { schedulable?: boolean } = {}
+	options: {
+		schedulable?: boolean;
+		eligibility?: DirtySectionSaveEligibility;
+		pendingDraft?: boolean;
+	} = {}
 ): SectionFixture {
 	const fixture: SectionFixture = {
 		id,
@@ -191,7 +198,9 @@ function makeSection(
 		schedulable: options.schedulable ?? false,
 		scheduleReady: true,
 		scheduleError: null,
-		scheduleCalls: []
+		scheduleCalls: [],
+		eligibility: options.eligibility ?? null,
+		pendingDraft: options.pendingDraft
 	};
 	publish(fixture);
 	return fixture;
@@ -231,6 +240,8 @@ function publish(fixture: SectionFixture) {
 		undo: () => {
 			fixture.undos += 1;
 		},
+		...(fixture.eligibility ? { saveEligibility: () => fixture.eligibility! } : {}),
+		...(fixture.pendingDraft === undefined ? {} : { hasPendingDraft: () => fixture.pendingDraft! }),
 		...schedule
 	});
 }
@@ -1272,6 +1283,252 @@ test('a batch read in flight does not offer a create or append action yet', asyn
 		);
 	} finally {
 		dirtySections.unregister('configuration');
+		ui.unmount();
+		resetScheduledBatch();
+	}
+});
+
+test('a partial same-section save is labelled Save available and is not counted as whole', async () => {
+	setBatch(closedBatch());
+	const settings = makeSection('overview', 'Server Settings', {
+		eligibility: {
+			canSave: true,
+			partial: true,
+			reason: 'Schedule the remaining changes for the next restart.'
+		},
+		pendingDraft: true
+	});
+	const configuration = makeSection('configuration', 'Server Configuration');
+	const toasts = captureToasts();
+	const ui = mountUi(CarbonFloatingActionBar, { serverId: 'srv-1', onSelectSection: () => {} });
+	try {
+		await flush();
+		const bar = barElement();
+		assert.ok(bar);
+		const save = findButton(bar, 'Save available');
+		assert.ok(save, 'the bar names the safe subset instead of a whole-section save');
+		assert.equal(save.disabled, false);
+		assert.match(save.title, /Schedule the remaining changes for the next restart/);
+
+		save.click();
+		await flush(100);
+		assert.equal(settings.saves, 1, 'the safe metadata save ran');
+		assert.equal(configuration.saves, 1, 'the whole configuration save ran');
+		assert.doesNotMatch(
+			announcement(),
+			/Saved 2 sections/,
+			'the still-dirty Overview draft is not claimed as fully saved'
+		);
+		assert.doesNotMatch(
+			announcement(),
+			/Some changes still need another action/,
+			'the announcement uses only the precise section reasons'
+		);
+		assert.match(announcement(), /Server Settings: Schedule the remaining changes/);
+		assert.equal(toasts.successes.length, 0, 'no aggregate success overstates the partial save');
+	} finally {
+		toasts.restore();
+		dirtySections.unregister('overview');
+		dirtySections.unregister('configuration');
+		ui.unmount();
+		resetScheduledBatch();
+	}
+});
+
+test('an invalid-only section disables Save with the validation reason, not a stop blanket', async () => {
+	const settings = makeSection('overview', 'Server Settings', {
+		eligibility: {
+			canSave: false,
+			partial: true,
+			reason: 'Enter a server name before saving.'
+		}
+	});
+	const ui = mountUi(CarbonFloatingActionBar, { serverId: 'srv-1', onSelectSection: () => {} });
+	try {
+		await flush();
+		const bar = barElement();
+		assert.ok(bar);
+		const save = findButton(bar, 'Save');
+		assert.ok(save);
+		assert.equal(save.disabled, true, 'no immediate subset is offered');
+		assert.equal(save.title, 'Enter a server name before saving.');
+		assert.doesNotMatch(save.title, /stop|schedule/i, 'the title does not guess another blocker');
+
+		save.click();
+		await flush(0);
+		assert.equal(settings.saves, 0, 'a disabled Save cannot start a request');
+	} finally {
+		dirtySections.unregister('overview');
+		ui.unmount();
+	}
+});
+
+test('a pending batch labels a partial immediate save Apply available and never stages', async () => {
+	setBatch(openBatch({ batchId: 'batch-keep', revision: 6n }));
+	const settings = makeSection('overview', 'Server Settings', {
+		eligibility: {
+			canSave: true,
+			partial: true,
+			reason: 'Enter a server name before saving.'
+		},
+		pendingDraft: true
+	});
+	const toasts = captureToasts();
+	const ui = mountUi(CarbonFloatingActionBar, { serverId: 'srv-1', onSelectSection: () => {} });
+	try {
+		await flush();
+		const readsBefore = batchReadCount;
+		const bar = barElement();
+		assert.ok(bar);
+		const apply = findButton(bar, 'Apply available');
+		assert.ok(apply, 'a partial action never claims the whole draft is applied');
+		assert.equal(findButton(bar, 'Apply now'), undefined);
+		apply.click();
+		await flush(100);
+
+		assert.equal(settings.saves, 1);
+		assert.equal(settings.scheduleCalls.length, 0, 'Apply never stages into the reviewed batch');
+		assert.equal(batchReadCount, readsBefore, 'Apply never mutates or reloads the pending batch');
+		assert.match(announcement(), /Enter a server name before saving/);
+		assert.equal(toasts.errors.length, 0);
+	} finally {
+		toasts.restore();
+		dirtySections.unregister('overview');
+		ui.unmount();
+		resetScheduledBatch();
+	}
+});
+
+test('Save is disabled while another section save is in flight', async () => {
+	setBatch(closedBatch());
+	const settings = makeSection('overview', 'Server Settings');
+	settings.flags.saving = true;
+	publish(settings);
+	const configuration = makeSection('configuration', 'Server Configuration');
+	const ui = mountUi(CarbonFloatingActionBar, { serverId: 'srv-1', onSelectSection: () => {} });
+	try {
+		await flush();
+		const bar = barElement();
+		assert.ok(bar);
+		const save = findButton(bar, 'Save all');
+		assert.ok(save);
+		assert.equal(save.disabled, true, 'a busy section blocks the aggregate save');
+		assert.match(save.title, /save in flight/i);
+		save.click();
+		await flush(0);
+		assert.equal(settings.saves, 0, 'the in-flight section is not double-submitted');
+		assert.equal(configuration.saves, 0, 'the aggregate run never starts while busy');
+	} finally {
+		dirtySections.unregister('overview');
+		dirtySections.unregister('configuration');
+		ui.unmount();
+	}
+});
+
+test('a section that becomes unsavable after the click is skipped with its live reason', async () => {
+	setBatch(closedBatch());
+	const settings = makeSection('overview', 'Server Settings');
+	const configuration = makeSection('configuration', 'Server Configuration', {
+		eligibility: { canSave: true, partial: false, reason: '' }
+	});
+	// The first save invalidates the second section's live draft after the
+	// operator clicked Save all. The bar must re-read the section decision
+	// before starting that request.
+	dirtySections.register({
+		id: settings.id,
+		label: settings.label,
+		isDirty: () => settings.flags.dirty,
+		saving: () => settings.flags.saving,
+		save: async () => {
+			settings.saves += 1;
+			configuration.eligibility = {
+				canSave: false,
+				partial: true,
+				reason: 'Enter a server name before saving.'
+			};
+			publish(configuration);
+		},
+		undo: () => {
+			settings.undos += 1;
+		}
+	});
+	const toasts = captureToasts();
+	const ui = mountUi(CarbonFloatingActionBar, { serverId: 'srv-1', onSelectSection: () => {} });
+	try {
+		await flush();
+		findButton(barElement(), 'Save all')?.click();
+		await flush(120);
+
+		assert.equal(settings.saves, 1, 'the first section saved');
+		assert.equal(configuration.saves, 0, 'the now-unsavable section is not submitted');
+		assert.match(announcement(), /Server Configuration: Enter a server name before saving/);
+		assert.equal(toasts.errors.length, 0);
+	} finally {
+		toasts.restore();
+		dirtySections.unregister('overview');
+		dirtySections.unregister('configuration');
+		ui.unmount();
+	}
+});
+
+test('a saved section with a stop-only leftover is not counted as saved', async () => {
+	setBatch(closedBatch());
+	const settings = makeSection('overview', 'Server Settings', {
+		eligibility: {
+			canSave: true,
+			partial: true,
+			reason: 'Stop the server to apply Port. It is kept in this draft.'
+		},
+		pendingDraft: true
+	});
+	const toasts = captureToasts();
+	const ui = mountUi(CarbonFloatingActionBar, { serverId: 'srv-1', onSelectSection: () => {} });
+	try {
+		await flush();
+		findButton(barElement(), 'Save available')?.click();
+		await flush(100);
+
+		assert.equal(settings.saves, 1);
+		assert.doesNotMatch(
+			announcement(),
+			/^Saved Server Settings\.$/,
+			'no whole-section success claim'
+		);
+		assert.match(announcement(), /Stop the server to apply Port/);
+		assert.equal(toasts.successes.length, 0);
+	} finally {
+		toasts.restore();
+		dirtySections.unregister('overview');
+		ui.unmount();
+	}
+});
+
+test('metadata stays saveable when the scheduled-batch read failed', async () => {
+	setBatch(async () => {
+		throw new Error('batch read unavailable');
+	});
+	const settings = makeSection('overview', 'Server Settings', {
+		eligibility: { canSave: true, partial: false, reason: '' }
+	});
+	const toasts = captureToasts();
+	const originalConsoleError = console.error;
+	console.error = () => {};
+	const ui = mountUi(CarbonFloatingActionBar, { serverId: 'srv-1', onSelectSection: () => {} });
+	try {
+		await flush();
+		const bar = barElement();
+		assert.ok(bar);
+		assert.ok(bar.querySelector('[role="alert"]'), 'the batch read failure stays visible');
+		const save = findButton(bar, 'Save');
+		assert.ok(save, 'metadata does not become unsavable when the schedule store is down');
+		assert.equal(save.disabled, false);
+		save.click();
+		await flush(80);
+		assert.equal(settings.saves, 1, 'the immediate save is independent of the batch read');
+	} finally {
+		console.error = originalConsoleError;
+		toasts.restore();
+		dirtySections.unregister('overview');
 		ui.unmount();
 		resetScheduledBatch();
 	}

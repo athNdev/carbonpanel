@@ -23,26 +23,28 @@ sources:
 `scheduled-batch.ts` is the one read of the open update batch. Each read
 captures the requested server and a generation. It applies its response only
 while it is both the newest read and still the displayed server; a response that
-fails either check is ignored on success and on failure. The newest accepted
-read sets the batch, its window, revision, and items, so a closed batch cannot
-leave an earlier window or item list behind.
+fails either check is ignored. The newest accepted read sets the batch, window,
+revision, and items, so a closed batch cannot leave earlier state behind.
 
 A server-id change resets the view to an empty batch for the new id before its
 read settles. The bar offers scheduling only after a successful read reports no
-open batch, and a failed read renders a visible retry instead of offering
-scheduling. Staging, immediate save, window edit, item or batch delete, and
-adding unsaved edits all refresh that same state. Window edits and removals
-always carry the revision the operator reviewed, including zero for a legacy
-batch. Adds carry that revision and join only the reviewed window; a stale
-revision or a differently windowed add is refused and refreshed instead of
-retargeting a concurrent stage. The dashboard card's Review dialog returns focus
-to its trigger; if that trigger is disconnected or unfocusable (the last removal
-hides the card, or a read error swaps in the error branch), the visible telemetry
-heading takes focus instead. A removal in flight blocks Escape, the backdrop and
-the close button. The floating bar keeps its persistent anchor, and a refused
-append returns focus to its Add action. That action stays focusable with
-`aria-disabled`/`aria-busy`; its guard rejects a second activation, success
-lands on the anchor, and an unrelated save stays natively disabled.
+open batch; a failed read renders a visible retry. Staging, immediate save,
+window edit, item or batch delete, and adding unsaved edits refresh that state.
+Window edits and removals carry the reviewed revision, including zero for a
+legacy batch. Adds carry that revision and join only the reviewed window; a
+stale revision or differently windowed add is refused and refreshed instead of
+retargeting a concurrent stage. Multi-section runs continue on the identity
+their own mutations acknowledged; see
+[Multi-section schedule stage identity](multi-section-schedule-stage-identity.md).
+
+The dashboard card's Review dialog returns focus to its trigger; if that trigger
+is disconnected or unfocusable (the last removal hides the card, or a read error
+swaps in the error branch), the visible telemetry heading takes focus. A removal
+in flight blocks Escape, the backdrop and the close button. The floating bar
+keeps its persistent anchor, and a refused append returns focus to its Add
+action. That action stays focusable with `aria-disabled`/`aria-busy`; its guard
+rejects a second activation, success lands on the anchor, and an unrelated save
+stays natively disabled.
 
 # Consequences
 
@@ -52,9 +54,7 @@ stale window instead of offering it again. The fence covers server changes,
 retries, and concurrent schedule edits without changing what is staged or when
 the scheduler publishes. First-edit, add-to-batch, edit-window, delete,
 pending-state, and theme behavior is covered by
-`scheduling-flow.dom.test.ts`, which mounts the real components against a fake
-RPC. `scheduling-ui.contract.test.ts` is static component-source inspection: it
-pins the modal and the CSS wrapping rules, so it does not prove rendered
-narrow-view layout or overflow. That 320px check belongs to the manual browser
-review harness (`scripts/review`) against a running panel; neither test replaces
-it. This is component-level coverage, not live acceptance.
+`scheduling-flow.dom.test.ts` against fake RPC; `scheduling-ui.contract.test.ts`
+only pins component source and CSS wrapping, so narrow-view layout and overflow
+still belong to the manual browser review harness. This is component-level
+coverage, not live acceptance.

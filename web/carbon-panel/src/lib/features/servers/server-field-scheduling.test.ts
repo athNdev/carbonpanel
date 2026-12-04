@@ -154,6 +154,19 @@ test('maps changed fields onto the typed runtime patch with explicit presence', 
 	assert.deepEqual(result, { batchId: 'batch-1', revision: 3 });
 });
 
+test('a mixed-version stage without a batch receipt stays unacknowledged', async () => {
+	installServerStub({ staged: true });
+	const result = await serverFieldScheduling().stage(
+		intent([{ field: 'name', value: 'renamed', original: 'alpha' }], true, false),
+		nextRestart('batch-1', 3)
+	);
+	assert.equal(
+		result,
+		undefined,
+		'the caller keeps the reviewed identity instead of inventing a closed batch'
+	);
+});
+
 test('memory outside the positive whole int32 range is refused before the RPC', async () => {
 	for (const value of ['', '0', '-1', '+1', '1.5', '1e3', '2147483648', '9007199254740993']) {
 		const calls = installServerStub();

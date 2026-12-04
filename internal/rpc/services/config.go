@@ -473,7 +473,8 @@ func (s *ConfigService) stageServerConfig(ctx context.Context, config *storage.S
 	if len(updates) == 0 {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("no differences vs current config"))
 	}
-	if _, err := s.store.StageServerConfigUpdateExpectingRevision(ctx, msg.ServerId, updates, window, applyAt, idleMinutes, msg.GetExpectedBatchId(), msg.GetExpectedBatchRevision()); err != nil {
+	_, receipt, err := s.store.StageServerConfigUpdateExpectingRevisionReceipt(ctx, msg.ServerId, updates, window, applyAt, idleMinutes, msg.GetExpectedBatchId(), msg.GetExpectedBatchRevision())
+	if err != nil {
 		return nil, connect.NewError(stageErrorCode(err), err)
 	}
 	categories, err := buildConfigCategories(config)
@@ -481,8 +482,10 @@ func (s *ConfigService) stageServerConfig(ctx context.Context, config *storage.S
 		return nil, connect.NewError(connect.CodeInternal, errors.New("failed to format configuration"))
 	}
 	return connect.NewResponse(&v1.UpdateServerConfigResponse{
-		Categories: categories,
-		Staged:     true,
+		Categories:    categories,
+		Staged:        true,
+		BatchId:       receipt.BatchID,
+		BatchRevision: receipt.Revision,
 	}), nil
 }
 

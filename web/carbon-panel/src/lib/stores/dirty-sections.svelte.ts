@@ -18,7 +18,22 @@
  */
 
 import { derived, get, writable } from 'svelte/store';
+import type { ScheduledStageReceipt } from '$lib/features/servers/schedule-stage-identity';
 import type { ScheduleWindowDraft } from '$lib/features/servers/schedule-window';
+
+/**
+ * One section's immediate-save decision. `canSave` means at least one changed
+ * field can travel in a valid immediate request now. `partial` means the
+ * section still has changed fields the immediate request deliberately leaves
+ * out (a schedule-only runtime field, a stop-only field, or an invalid value).
+ * `reason` is the precise operator-facing constraint for the excluded fields;
+ * the bar never re-classifies fields itself.
+ */
+export interface DirtySectionSaveEligibility {
+	readonly canSave: boolean;
+	readonly partial: boolean;
+	readonly reason: string;
+}
 
 export interface DirtySectionEntry {
 	/** Stable id — doubles as the server-view tab id so bar chips can deep-link. */
@@ -35,23 +50,33 @@ export interface DirtySectionEntry {
 	readonly saving: () => boolean;
 	/**
 	 * Optional: false when the section has no changed field it may write now
-	 * (for example, Overview with only stop-only runtime edits). The bar must
-	 * not call `save()` in that state.
+	 * (for example, Overview with only stop-only runtime edits). Kept for
+	 * sections/tests that predate `saveEligibility`; the bar prefers the
+	 * richer eligibility when it is registered.
 	 */
 	readonly saveReady?: () => boolean;
+	/**
+	 * Optional: one immediate-save decision for the bar. It reports both
+	 * whether anything is writable and why other changed fields are excluded,
+	 * so the bar can label a partial save and explain a disabled one without
+	 * owning a second field classification.
+	 */
+	readonly saveEligibility?: () => DirtySectionSaveEligibility;
 	/**
 	 * Optional: stage this section's current edits on an apply window without
 	 * applying them. Only sections whose writes the batch can carry register it.
 	 * expectedBatchId and expectedRevision are the open batch the caller
 	 * reviewed; a stale one is refused instead of retargeting the batch. silent
-	 * keeps a dialog-owned failure inline.
+	 * keeps a dialog-owned failure inline. A successful stage returns the batch
+	 * identity it committed so the caller can stage the next section on the same
+	 * batch without an unscoped read.
 	 */
 	readonly schedule?: (
 		window: ScheduleWindowDraft,
 		expectedRevision?: number,
 		expectedBatchId?: string,
 		options?: { silent?: boolean }
-	) => Promise<void>;
+	) => Promise<ScheduledStageReceipt | void>;
 	/** False when the section has no eligible edits to add to a batch. */
 	readonly scheduleReady?: () => boolean;
 	/**
@@ -67,6 +92,14 @@ export interface DirtySectionEntry {
 	 * fully saved in its aggregate message.
 	 */
 	readonly hasPendingSchedule?: () => boolean;
+	/**
+	 * Optional: the complete unsaved-change flag. It is true for every field
+	 * still different from the re-baselined snapshot after a save, including a
+	 * non-schedulable stop-only field, an invalid value, or a valid edit typed
+	 * while the request was in flight. The bar prefers it over
+	 * `hasPendingSchedule`.
+	 */
+	readonly hasPendingDraft?: () => boolean;
 }
 
 interface RegistryState {
