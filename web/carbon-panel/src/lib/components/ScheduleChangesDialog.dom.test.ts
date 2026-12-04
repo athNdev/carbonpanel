@@ -93,10 +93,78 @@ test('an empty at-time input shows the Choose a time placeholder, not 1970', asy
 		assert.equal(field.value, '', 'no timestamp is invented for an empty at-time draft');
 		assert.equal(field.placeholder, 'Choose a time');
 		assert.doesNotMatch(dialog.textContent ?? '', /1970/);
-		assert.match(dialog.textContent ?? '', /Choose a time/);
+		assert.match(dialog.textContent ?? '', /Saved as UTC\./);
+		assert.match(dialog.textContent ?? '', /timezone is used for this picker\./);
 	} finally {
 		unmount(instance);
 		target.remove();
+	}
+});
+
+test('the editable form explains each window without repeating it in a summary banner', async () => {
+	const { dialog, cleanup } = await mountDialog({
+		mode: 'schedule',
+		onsubmit: async () => {}
+	});
+
+	const assertNoBanner = () => {
+		assert.equal(dialog.querySelector('.schedule-summary'), null, 'the apply-mode banner is gone');
+		assert.doesNotMatch(dialog.textContent ?? '', /not yet applied/i);
+	};
+
+	try {
+		assertNoBanner();
+		assert.match(dialog.textContent ?? '', /The batch waits for the next start or restart\./);
+
+		(dialog.querySelector('input[type="radio"][value="idle"]') as HTMLInputElement).click();
+		await flush(20);
+		const idle = dialog.querySelector('input[type="number"]') as HTMLInputElement;
+		assert.ok(idle, 'the idle field renders');
+		assert.equal(idle.value, '15');
+		assert.match(dialog.textContent ?? '', /A player joining resets the wait\./);
+		assertNoBanner();
+
+		idle.value = '30';
+		idle.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true }));
+		await flush(20);
+		assert.doesNotMatch(dialog.textContent ?? '', /After 30 idle minutes/);
+		assertNoBanner();
+
+		(dialog.querySelector('input[type="radio"][value="at_time"]') as HTMLInputElement).click();
+		await flush(20);
+		const atTime = dialog.querySelector('input[type="datetime-local"]') as HTMLInputElement;
+		assert.ok(atTime, 'the timed field renders');
+		atTime.value = '2030-01-02T03:04';
+		atTime.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true }));
+		await flush(20);
+		assert.match(dialog.textContent ?? '', /Saved as UTC ·/);
+		assertNoBanner();
+
+		(dialog.querySelector('input[type="radio"][value="next_restart"]') as HTMLInputElement).click();
+		await flush(20);
+		assert.equal(dialog.querySelector('input[type="datetime-local"]'), null);
+		assert.equal(dialog.querySelector('input[type="number"]'), null);
+		assertNoBanner();
+	} finally {
+		cleanup();
+	}
+});
+
+test('a next-restart-only batch keeps only that window and the runtime note', async () => {
+	const { dialog, cleanup } = await mountDialog({
+		mode: 'schedule',
+		nextRestartOnly: true,
+		onsubmit: async () => {}
+	});
+
+	try {
+		assert.ok(dialog.querySelector('input[type="radio"][value="next_restart"]'));
+		assert.equal(dialog.querySelector('input[type="radio"][value="idle"]'), null);
+		assert.equal(dialog.querySelector('input[type="radio"][value="at_time"]'), null);
+		assert.match(dialog.textContent ?? '', /Scheduled server changes are applied by the restart/);
+		assert.equal(dialog.querySelector('.schedule-summary'), null);
+	} finally {
+		cleanup();
 	}
 });
 

@@ -535,6 +535,46 @@ test('migrated Carbon controls keep row labels, names and native field semantics
 	}
 });
 
+test('setting details keep defaults and toggle without a per-field copy link', async () => {
+	const configClient = {
+		getServerConfig: async () => ({ categories: richConfig() }),
+		getUpdateBatch: async () => closedBatch(),
+		updateServerConfig: async () => ({ categories: richConfig() })
+	};
+	(rpcClient as unknown as { config: typeof configClient }).config = configClient;
+
+	const target = document.createElement('div');
+	document.body.appendChild(target);
+	const instance = mount(ServerConfiguration, { target, props: { server } });
+
+	try {
+		await flush();
+
+		const details = target.querySelector(
+			'button[aria-label="Details for MOTD"]'
+		) as HTMLButtonElement | null;
+		assert.ok(details, 'the Details toggle renders');
+		assert.equal(details.getAttribute('aria-expanded'), 'false');
+		const help = document.getElementById(details.getAttribute('aria-controls') ?? '');
+		assert.ok(help, 'the toggle controls the row help');
+
+		details.click();
+		await flush(10);
+		assert.equal(details.getAttribute('aria-expanded'), 'true');
+		assert.equal(help.hidden, false);
+		assert.match(help.textContent ?? '', /Default:\s*A Minecraft Server/);
+		assert.equal(button(target, 'Copy link'), undefined, 'no per-field copy-link action remains');
+
+		details.click();
+		await flush(10);
+		assert.equal(details.getAttribute('aria-expanded'), 'false');
+		assert.equal(help.hidden, true);
+	} finally {
+		unmount(instance);
+		target.remove();
+	}
+});
+
 test('edited values, checkbox toggles and numeric text reach the save payload', async () => {
 	const requests: Array<{ serverId: string; updates: Record<string, string> }> = [];
 	const configClient = {
