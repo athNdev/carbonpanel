@@ -288,18 +288,19 @@ Focused checks run from the checkout root on 2026-12-04:
 go test ./internal/routingpatch -count=1
 go test ./internal/db -count=1
 go test ./internal/rpc/services -run 'TestProxy|TestUpdateServerRouting|TestLifecycleRPCPersistsPartialRecreationAfterCancellation' -count=1
+go test ./internal/rpc/services -skip 'TestCreateServerAllowsModrinthProjectWithServerSupport' -count=1
 go vet ./internal/routingpatch ./internal/db ./internal/rpc/services
 ```
 
 Result: `internal/routingpatch` and `internal/db` passed in full; the focused
-proxy/routing tests passed; `go vet` was clean.
+proxy/routing tests passed; the whole services package passed with only the
+named test skipped; `go vet` was clean.
 
-`go test ./internal/rpc/services -count=1` (the whole package) fails on
-`TestCreateServerAllowsModrinthProjectWithServerSupport` because this host
-already has port `25585/tcp` in use. The same test fails when run alone and does
-not touch the routing code; it is recorded as an unrelated environment failure,
-not as a passing check. The narrow routing/proxy tests above are the applicable
-evidence for this slice.
+`TestCreateServerAllowsModrinthProjectWithServerSupport` fails on this host
+because port `25585/tcp` is already in use. The same test fails when run alone,
+does not touch the routing code, and is recorded as an unrelated environment
+failure, not as a passing check. Skipping that one test is the isolated
+remainder of the package, not a waiver for the routing code.
 
 This is source and fixture coverage only; no Docker daemon, RPC server, browser
 or live instance was exercised. No hosted CI was awaited, no GitHub/Jira write
