@@ -98,8 +98,22 @@ echo "=== Clean candidate Compose install and Minecraft join ($mode) ==="
 state="$work/clean-candidate"
 render "$CANDIDATE_IMAGE" "$state"
 compose up -d --pull always
-node "$game_script" create "$state/game.json"
+# OSS-539: real-Docker memory override proof (complements the DOM regression,
+# which proves the editor/request shape but not the Docker-enforced limit).
+# Create with standard memory 1024 MiB and a 2048 MiB override (MiB units,
+# matching the proto/docker client contract); the container must see 2 GiB.
+# This runs only on the clean candidate path and fails closed on any mismatch.
+QUALIFY_MEMORY_LIMIT_MIB=2048 node "$game_script" create "$state/game.json"
 inspect_panel "$STAGED_SHA" | tee "$out/panel-clean.json"
+QUALIFY_MEMORY_LIMIT_MIB=2048 node "$game_script" assert-memory "$state/game.json"
+node "$game_script" stop "$state/game.json"
+docker rm "$(cat "$state/game.json.container")"
+# Edit the override through the normal UpdateServer path while stopped, retain
+# the existing fixture environment, then start normally and verify the real
+# container limit was recreated with the new value.
+QUALIFY_MEMORY_LIMIT_MIB=1536 node "$game_script" update-memory "$state/game.json"
+node "$game_script" start "$state/game.json"
+QUALIFY_MEMORY_LIMIT_MIB=1536 node "$game_script" assert-memory "$state/game.json"
 node "$game_script" stop "$state/game.json"
 docker rm "$(cat "$state/game.json.container")"
 compose down --timeout 20
