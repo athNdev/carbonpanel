@@ -233,15 +233,13 @@ channel aliases). Both references use the same multi-architecture image digest
 and tested Linux downloads. The manifest records registry references.
 
 **Docker Hub tag policy (OSS-535, application repo):** Docker Hub keeps only
-three moving tags: `stable`, `nightly` and `latest`. `latest` follows the
-Nightly channel's exact verified main digest (the same qualified digest as
-`nightly`), not Stable. Immutable version tags (`2.1.0`), minor aliases (`2.1`),
-`sha-<commit>` build refs, and readable `build-*` aliases are not published to
-Docker Hub. GHCR mirrors all three moving aliases and keeps immutable
-version/sha refs and channel aliases needed for verification, provenance, and
-rollback. Moving tags are moved by digest from the GHCR immutable record, so
-redundant Docker Hub tags can be removed without losing the immutable source of
-truth.
+three moving tags: `stable`, `nightly` and `latest`. `latest` follows Stable
+(the same qualified digest as `stable`), not Nightly. Nightly moves `nightly`
+only. Immutable version tags (`2.1.0`), minor aliases (`2.1`), `sha-<commit>`
+build refs, and readable `build-*` aliases are not published to Docker Hub.
+GHCR mirrors all three moving aliases and keeps immutable version/sha refs and
+channel aliases needed for verification, provenance, and rollback. Moving tags
+are moved by digest from the GHCR immutable record.
 
 The Docker Hub repository name and the GHCR name are normalized in one place:
 `atharvnaphade/carbonpanel` and the lowercased GitHub owner/name,
@@ -258,36 +256,38 @@ short-lived `GITHUB_TOKEN` with package-write permission.
 | `2.1.0` | GHCR (immutable) | Exact stable release, immutable |
 | `2.1` | GHCR alias | Moving minor channel, promoted only with a stable `2.1.x` release |
 | `stable` | Docker Hub + GHCR | Moving alias for the qualified Stable release |
-| `latest` | Docker Hub + GHCR | Moving alias that follows Nightly's exact verified main digest |
+| `latest` | Docker Hub + GHCR | Moving alias that follows the qualified Stable release |
 | `sha-<commit>` | GHCR (immutable) | Development build identity from CI-verified main commits; not a version |
-| `nightly` | Docker Hub + GHCR | Development channel for qualified main builds at one verified multi-architecture digest |
+| `nightly` | Docker Hub + GHCR | Development channel for qualified main builds; moves `nightly` only |
 
 Prereleases never move `stable` or the stable minor tag. Every CI-success
 current main qualifies the Nightly channel automatically through the existing
 qualified transaction (exact main re-pin, verified CI, shared transaction lock,
 and fail-closed Pages/registry recovery); scheduled catch-up remains available.
-The qualified Nightly transaction advances `nightly` and `latest` on both
-registries only after exact-commit CI, immutable GHCR sha verification, and the
-docs/marker gates pass. `stable` moves only from the verified Stable
-transaction. Pin a digest or immutable GHCR version tag for reproducible
-rollbacks. The image digest in the release manifest is the immutable reference
-for that release. Module images have their own publishing workflow.
+The qualified Nightly transaction advances `nightly` only on both registries
+after exact-commit CI, immutable GHCR sha verification, and the docs/marker
+gates pass. `latest` follows Stable and is moved only by the verified Stable
+transaction; Nightly never moves `latest`. Pin a digest or immutable GHCR
+version tag for reproducible rollbacks. The image digest in the release manifest
+is the immutable reference for that release. Module images have their own
+publishing workflow.
 
 Readable immutable per-build aliases (`build-YYYY-MM-DD-HHMMSS`) were a
 historical Docker Hub backfill mechanism. Under the Docker Hub channel-tag
 policy (stable, nightly, latest only), new build aliases are not published to
-the application Docker Hub repo. Existing aliases may remain until coordinator
-cleanup removes redundant Docker Hub tags.
+the application Docker Hub repo. Delete obsolete Docker Hub tag references only
+with an explicitly audited, manual action that preserves `stable`, `nightly`,
+and `latest`; no routine cleanup workflow runs automatically.
 
 ## Nightly development channel
 
 `nightly` is a development alias, not a release version or a GitHub release. It
 points to the most recent **qualifying** nightly build of a pinned main commit.
 The immutable identity is the GHCR `sha-<full-commit>` tag; no date alias or
-second digest is created for a nightly. A nightly never moves `stable` or a
-stable minor tag. `nightly` and `latest` are published on BOTH Docker Hub and
+second digest is created for a nightly. A nightly never moves `stable`, a
+stable minor tag, or `latest`. `nightly` is published on BOTH Docker Hub and
 GHCR at the SAME digest and OCI revision (OSS-413/OSS-535); `latest` follows
-Nightly. The immutable sha ref lives on GHCR.
+Stable. The immutable sha ref lives on GHCR.
 
 Before any build or push, the workflow reads the GHCR sha tag with strict lookup
 classification: only a definitive "manifest unknown" for the queried reference is
