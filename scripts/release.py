@@ -3542,17 +3542,27 @@ def mirror_ghcr_sha_cli(args):
                                   authorization=auth_reason)
 
 
-def nightly_activation_decision(sha_observations):
-    """Classify first Nightly activation from ACTUAL immutable observations.
-
-    No silent skips: a mixed pair (normally Docker Hub present, GHCR absent),
-    an unknown registry or a missing pair is explicitly `blocked` with a reason
-    that must be surfaced by the caller. Only one digest/revision present in
-    BOTH registries may activate the candidate.
-    """
+def nightly_activation_decision(sha_observations, ghcr_only=False):
+    """Require verified immutable evidence for the selected publication contract."""
     observations = (sha_observations if isinstance(sha_observations, dict)
                     else _coerce_observation_map(
                         json_argument(sha_observations, default={}) or {}))
+    if ghcr_only:
+        observation = observations.get("ghcr")
+        if (set(observations) != set(IMMUTABLE_REGISTRIES)
+                or not isinstance(observation, (tuple, list))
+                or len(observation) != 2 or not isinstance(observation[1], dict)):
+            return {"action": "blocked", "reason": "GHCR immutable observation is missing or malformed"}
+        info = observation[1]
+        digest, revision = info.get("digest"), info.get("revision")
+        if not valid_digest(digest) or not valid_commit(revision):
+            return {"action": "blocked", "reason": "GHCR immutable digest or revision is not verified"}
+        ok, reason = channel_oci_parity(observations, digest, revision, registries=IMMUTABLE_REGISTRIES)
+        if not ok:
+            return {"action": "blocked", "reason": reason}
+        return {"action": "activate", "reason": "verified GHCR immutable image",
+                "digest": digest, "revision": revision}
+
     states = {}
     for name in CHANNEL_REGISTRIES:
         value = observations.get(name) or ("unknown", {})
@@ -3583,7 +3593,7 @@ def nightly_activation_decision(sha_observations):
 
 
 def nightly_activation_decision_cli(args):
-    decision = nightly_activation_decision(args.observations)
+    decision = nightly_activation_decision(args.observations, ghcr_only=args.ghcr_only)
     print(json.dumps(decision, indent=2))
     write_output(decision)
     return decision
@@ -4449,6 +4459,7 @@ def build_parser():
     stable_site.add_argument("--repository", required=True)
     activation = commands.add_parser("nightly-activation-decision")
     activation.add_argument("--observations", default="{}")
+    activation.add_argument("--ghcr-only", action="store_true", help="use the GHCR immutable record")
     parity = commands.add_parser("verify-channel-parity")
     parity.add_argument("--observations", default="{}")
     parity.add_argument("--digest", required=True)

@@ -37,7 +37,7 @@ sources:
   and `Nightly` only, no legacy doc snapshots, full-SHA pinned links) from the
   built site and exact site build validation. Stale docs never mask a candidate.
 - A move is ONE qualified transaction: reject older candidates against the
-  active receipt, stage both immutable registries and the exact docs artifact,
+  active receipt, verify the immutable GHCR image and stage the exact docs artifact,
   confirm a public candidate marker at the non-active `/docs/candidate/<sha>/`
   route before any alias move, then confirm both registries and the live marker
   agree. A receipt records revision, digests, before/after aliases, docs hash,

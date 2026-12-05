@@ -464,8 +464,9 @@ jobs:
     needs: [build-and-push]
     if: >-
       vars.NIGHTLY_RECOVERY_ACTIVE != 'true' &&
+      ((vars.NIGHTLY_SCHEDULE_PUBLISH == 'true' &&
       ((github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.head_branch == 'main') ||
-      (github.event_name == 'schedule' && github.event.schedule == '0 19 * * *') ||
+      (github.event_name == 'schedule' && github.event.schedule == '0 19 * * *'))) ||
       (github.event_name == 'workflow_dispatch' && inputs.nightly && inputs.recovery == 'off'))
     concurrency:
       group: pages-deploy
@@ -631,9 +632,8 @@ jobs:
         env:
           OBS: ${{ steps.sha_mirror.outputs.observations || steps.sha_obs.outputs.observations }}
         run: |
-          # Mixed Hub/GHCR state is a BLOCKED qualification, never a silent skip.
           python3 scripts/release.py nightly-activation-decision \
-            --observations "$OBS" > activation.json
+            --observations "$OBS" --ghcr-only > activation.json
           cat activation.json >> "$GITHUB_STEP_SUMMARY"
           ACTION=$(jq -r .action activation.json)
           REASON=$(jq -r .reason activation.json)
@@ -1030,9 +1030,11 @@ jobs:
            steps.live_browser.outcome == 'failure' || steps.final_verify.outcome == 'failure')
         env:
           PRIOR: ${{ steps.stage_decision.outputs.prior_receipt }}
+          CANDIDATE_DIGEST: ${{ steps.stage.outputs.digest }}
         run: |
           test -n "$PRIOR" || { echo "::error::no verified prior receipt to restore"; exit 1; }
-          python3 scripts/release.py channel-rollback --receipt "$PRIOR" --apply
+          python3 scripts/release.py channel-rollback --receipt "$PRIOR" \
+            --candidate-digest "$CANDIDATE_DIGEST" --apply
 
       # Restore the EXACT prior docs bytes saved before any candidate write.
       # A re-stamp cannot restore byte identity, so a distinct artifact is used.
@@ -1060,6 +1062,9 @@ jobs:
           OBS=$(python3 scripts/release.py channel-observe --reference nightly | jq -c .observations)
           test "$(printf '%s' "$OBS" | jq -r '.docker_hub[1].digest')" = "$PRIOR_DIGEST"
           test "$(printf '%s' "$OBS" | jq -r '.ghcr[1].digest')" = "$PRIOR_DIGEST"
+          LATEST=$(python3 scripts/release.py channel-observe --reference latest | jq -c .observations)
+          test "$(printf '%s' "$LATEST" | jq -r '.docker_hub[1].digest')" = "$PRIOR_DIGEST"
+          test "$(printf '%s' "$LATEST" | jq -r '.ghcr[1].digest')" = "$PRIOR_DIGEST"
           LIVE_HASH=$(curl -fsSL https://carbonpanel.dev/version-index.json | sha256sum | cut -d' ' -f1)
           test "sha256:$LIVE_HASH" = "$PRIOR_HASH"
           LIVE=$(curl -fsSL https://carbonpanel.dev/version-index.json | jq -c '.channels.nightly')
