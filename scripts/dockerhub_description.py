@@ -50,7 +50,7 @@ HEADER = """\
 Self-hosted Minecraft server and modpack management with Docker. Build modpacks,
 look after your servers, and keep every block on your own terms.
 
-### Current Stable
+## Current Stable
 
 [{version}](https://github.com/{github_repository}/releases/tag/{tag})
 <!-- stable-proof version={version} tag={tag} commit={commit} digest={digest} -->
@@ -59,9 +59,9 @@ look after your servers, and keep every block on your own terms.
 docker pull {repository}:stable
 ```
 
-`latest` follows the Nightly channel. Use a version tag such as `{version}` to pin an exact release.
+`latest` follows Stable. Use a version tag such as `{version}` to pin an exact release.
 
-[Full README](https://github.com/{github_repository}/blob/{ref}/README.md) Â· [Showcase captures](https://github.com/{github_repository}/tree/{showcase_ref}/assets/showcase) Â· [Documentation](https://carbonpanel.dev/docs/) Â· [MCP guide]({mcp_guide_url}) Â· [Docker image](https://hub.docker.com/r/{repository})
+[Full README](https://github.com/{github_repository}/blob/{ref}/README.md) · [Showcase captures](https://github.com/{github_repository}/tree/{showcase_ref}/assets/showcase) · [Documentation](https://carbonpanel.dev/docs/) · [MCP guide]({mcp_guide_url}) · [Docker image](https://hub.docker.com/r/{repository})
 
 > Condensed Docker-focused view. The full README carries the complete feature,
 > MCP and development detail.

@@ -102,11 +102,11 @@ class DockerHubDescriptionTests(unittest.TestCase):
             self.assertEqual(summary["stable_commit"], stable["commit"])
             text = body.read_text(encoding="utf-8")
             # Visible Stable marker: heading, dynamic release link, copyable pull block.
-            self.assertIn("### Current Stable", text)
+            self.assertIn("## Current Stable", text)
             self.assertIn("[" + stable["version"] + "](https://github.com/athNdev/carbonpanel/releases/tag/"
                           + stable["tag"] + ")", text)
             self.assertIn("```sh\ndocker pull atharvnaphade/carbonpanel:stable\n```", text)
-            self.assertIn("`latest` follows the Nightly channel.", text)
+            self.assertIn("`latest` follows Stable.", text)
             self.assertIn("Use a version tag such as `" + stable["version"] + "` to pin an exact release.", text)
             # Machine-readable proof metadata remains in the body.
             self.assertIn("<!-- stable-proof version=" + stable["version"]
@@ -266,10 +266,10 @@ class DockerHubDescriptionTests(unittest.TestCase):
             text = body.read_text(encoding="utf-8")
             self.assertEqual(summary["stable_version"], "2.0.1")
             self.assertEqual(summary["stable_commit"], "1" * 40)
-            self.assertIn("### Current Stable", text)
+            self.assertIn("## Current Stable", text)
             self.assertIn("[2.0.1](https://github.com/athNdev/carbonpanel/releases/tag/carbonpanel-v2.0.1)", text)
             self.assertIn("```sh\ndocker pull atharvnaphade/carbonpanel:stable\n```", text)
-            self.assertIn("latest` follows the Nightly channel", text)
+            self.assertIn("latest` follows Stable", text)
             # Machine-readable proof metadata stays present for the promoted identity.
             self.assertIn("<!-- stable-proof version=2.0.1 tag=carbonpanel-v2.0.1 commit=" + "1" * 40
                           + " digest=sha256:" + "2" * 64 + " -->", text)
