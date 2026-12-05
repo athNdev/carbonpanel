@@ -42,11 +42,11 @@ The prepared template is a **preview** that pins the Carbon Panel 2.2.0 Stable c
 - [SHA-256 sidecar](https://github.com/athNdev/carbonpanel/releases/download/carbonpanel-v2.2.0/carbonpanel-controller-ct.tar.zst.sha256)
 - [Package receipt](https://github.com/athNdev/carbonpanel/releases/download/carbonpanel-v2.2.0/package-receipt.json) for Debian and Docker package provenance
 
-For registry-based downloads, use ORAS to locate the same files attached to the [versioned GHCR image](https://github.com/athNdev/carbonpanel/pkgs/container/carbonpanel):
+For registry-based downloads, use ORAS to locate the same files attached to the [GHCR image](https://github.com/athNdev/carbonpanel/pkgs/container/carbonpanel) for Stable 2.2.0. The digest keeps this command valid when channel tags move:
 
 ```bash
 oras discover --artifact-type application/vnd.carbonpanel.proxmox.controller-ct.v1 \
-  ghcr.io/athndev/carbonpanel:2.2.0
+  ghcr.io/athndev/carbonpanel@sha256:abc152b1a816caa622ed40304781c88035cd0031c81a3b88d87e9f62513039d2
 ```
 
 Pull the returned attachment reference by digest and verify its checksum before importing.
