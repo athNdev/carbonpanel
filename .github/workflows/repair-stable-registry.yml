@@ -9,6 +9,11 @@ on:
         required: true
         type: boolean
         default: false
+      restore_history:
+        description: Restore exact image tags for the three preceding published product releases
+        required: true
+        type: boolean
+        default: false
 
 concurrency:
   group: pages-deploy
@@ -113,5 +118,45 @@ jobs:
             for arch in amd64 arm64; do
               regctl image inspect "$registry@$DIGEST" --platform "linux/$arch" --format '{{json .}}' | jq -e \
                 --arg c "$COMMIT" '.config.Labels["org.opencontainers.image.revision"] == $c'
+            done
+          done
+      - name: Restore historical product releases without moving any channel tags
+        if: inputs.restore_history
+        run: |
+          set -euo pipefail
+          # These are the published Carbon Panel releases preceding 2.2.0.
+          # The CT preview is a separate artifact and has no app image tag.
+          for release in v1.0.40 carbonpanel-v2.0.1 carbonpanel-v2.1.0; do
+            archive="$RUNNER_TEMP/history-$release"
+            mkdir -p "$archive"
+            gh release download "$release" --repo "$GITHUB_REPOSITORY" \
+              --pattern release-manifest.json --dir "$archive"
+            metadata="$archive/release-manifest.json"
+            version=$(jq -er '.version | select(test("^v[0-9]+\\.[0-9]+\\.[0-9]+$")) | ltrimstr("v")' "$metadata")
+            commit=$(jq -er '.commit | select(test("^[0-9a-f]{40}$"))' "$metadata")
+            digest=$(jq -er '.image_digest | select(test("^sha256:[0-9a-f]{64}$"))' "$metadata")
+            test "${release##*v}" = "$version"
+            python3 scripts/release.py verify-release-record --version "$release" --commit "$commit" --digest "$digest"
+            for arch in amd64 arm64; do
+              regctl image inspect "$HUB@$digest" --platform "linux/$arch" --format '{{json .}}' | jq -e \
+                --arg c "$commit" '.config.Labels["org.opencontainers.image.revision"] == $c'
+            done
+            for registry in "$HUB" "$GHCR"; do
+              tags="$(regctl tag ls "$registry")"
+              if grep -Fxq "$version" <<<"$tags"; then
+                test "$(regctl image digest "$registry:$version")" = "$digest"
+              fi
+            done
+            regctl image copy --force-recursive "$HUB@$digest" "$GHCR@$digest"
+            regctl image copy "$HUB@$digest" "$HUB:$version"
+            regctl image copy "$GHCR@$digest" "$GHCR:$version"
+            for registry in "$HUB" "$GHCR"; do
+              test "$(REGCTL_CONFIG="$RUNNER_TEMP/regctl-anonymous.json" DOCKER_CONFIG="$RUNNER_TEMP/docker-anonymous" \
+                regctl image digest "$registry:$version")" = "$digest"
+              for arch in amd64 arm64; do
+                REGCTL_CONFIG="$RUNNER_TEMP/regctl-anonymous.json" DOCKER_CONFIG="$RUNNER_TEMP/docker-anonymous" \
+                  regctl image inspect "$registry:$version" --platform "linux/$arch" --format '{{json .}}' | jq -e \
+                  --arg c "$commit" '.config.Labels["org.opencontainers.image.revision"] == $c'
+              done
             done
           done
