@@ -565,7 +565,7 @@ def manifest_platforms(reference, runner=None, anchor_digest=None):
     never from the mutable tag, so a retag between observation and evidence
     cannot change what is verified. Attestation descriptors are ignored.
     """
-    target = f"{reference}@{anchor_digest}" if anchor_digest else reference
+    target = f"{reference.split('@', 1)[0]}@{anchor_digest}" if anchor_digest else reference
     try:
         raw = (runner or inspect_runner)(
             "docker", "buildx", "imagetools", "inspect", target,
@@ -596,7 +596,7 @@ def platform_manifest_revisions(reference, runner=None, anchor_digest=None):
         try:
             raw = (runner or inspect_runner)(
                 "docker", "buildx", "imagetools", "inspect",
-                f"{reference}@{child}", "--format", "{{json .Image}}")
+                f"{reference.split('@', 1)[0]}@{child}", "--format", "{{json .Image}}")
             image = json.loads(raw)
         except (subprocess.CalledProcessError, OSError, ValueError, TypeError):
             continue
@@ -4042,8 +4042,9 @@ def channel_observe(reference, registries=CHANNEL_REGISTRIES):
     an ambiguous or mixed revision stays empty and fails the move closed.
     """
     observations = {}
-    refs = {"docker_hub": f"{DOCKER_HUB_IMAGE}:{reference}",
-            "ghcr": f"ghcr.io/{ghcr_repository()}:{reference}"}
+    suffix = ("@" if valid_digest(reference) else ":") + reference
+    refs = {"docker_hub": f"{DOCKER_HUB_IMAGE}{suffix}",
+            "ghcr": f"ghcr.io/{ghcr_repository()}{suffix}"}
     for name in registries:
         registry_ref = refs[name]
         observation = observe_reference(registry_ref, strict=True)
@@ -4063,7 +4064,7 @@ def channel_observe_cli(args):
     """CLI: emit registries' observations for a reference (read-only)."""
     if args.registries:
         registries = tuple(r.strip() for r in args.registries.split(",") if r.strip())
-    elif args.reference.startswith("sha-") or re.fullmatch(r"\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?", args.reference):
+    elif valid_digest(args.reference) or args.reference.startswith("sha-") or re.fullmatch(r"\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?", args.reference):
         registries = IMMUTABLE_REGISTRIES
     elif args.reference in ("stable",) or re.fullmatch(r"\d+\.\d+", args.reference):
         registries = channel_registries("stable", alias_name=args.reference)

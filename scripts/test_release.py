@@ -810,7 +810,7 @@ class ReleaseTests(unittest.TestCase):
             # the CLI always derives it from verify-main-ci.
             self.assertNotIn("ci_verified: ${{", source)
         self.assertIn("  workflow_run:", cd)
-        self.assertIn("push: ${{ (steps.channel.outputs.publish == 'true'", cd)
+        self.assertIn("outputs: ${{ (steps.channel.outputs.publish == 'true'", cd)
         self.assertIn("if: needs.build.outputs.publish == 'true'", landing)
         # Workflows remain active: build/validate steps are still present.
         self.assertIn("name: Build and validate the combined website", landing)
@@ -939,7 +939,8 @@ class ReleaseTests(unittest.TestCase):
         self.assertIn("fetch-depth: 0", source)
         self.assertIn("Assert checked-out HEAD equals the pinned commit", source)
         self.assertIn("CI_COMMIT: ${{ steps.pinned.outputs.sha }}", source)
-        self.assertIn("value=sha-${{ steps.pinned.outputs.sha }}", source)
+        self.assertIn("push-by-digest=true", source)
+        self.assertNotIn("value=sha-", source)
         self.assertIn("image.revision=${{ steps.pinned.outputs.sha }}", source)
         self.assertIn("APP_COMMIT=${{ steps.pinned.outputs.sha }}", source)
         # No branch-tip substitution anywhere in the pinned checkout path.
@@ -959,7 +960,7 @@ class ReleaseTests(unittest.TestCase):
         self.assertLess(source.index("Assert checked-out HEAD"),
                         source.index("Docker Hub Credentials & Login Check"))
         self.assertLess(source.index("Assert checked-out HEAD"),
-                        source.index("name: Build (and optionally push) Docker Image"))
+                        source.index("name: Build the image and stage authorized builds by digest"))
 
     def test_landing_checkout_uses_event_commit_implicitly(self):
         source = (release.ROOT / ".github/workflows/landing.yml").read_text(encoding="utf-8")
@@ -985,7 +986,7 @@ class ReleaseTests(unittest.TestCase):
     def test_cd_has_read_only_workflow_permissions(self):
         source = (release.ROOT / ".github/workflows/cd.yml").read_text(encoding="utf-8")
         self.assertIn("permissions:\n  contents: read\n  actions: read", source)
-        self.assertIn("push: ${{ (steps.channel.outputs.publish == 'true'", source)
+        self.assertIn("outputs: ${{ (steps.channel.outputs.publish == 'true'", source)
 
 
     # --- Exact main CI evidence for opt-in developer writes ------------------
@@ -1412,7 +1413,7 @@ class ReleaseTests(unittest.TestCase):
                       "type=raw,value=edge", "value=nightly,enable"):
             self.assertNotIn(token, source)
         self.assertIn("channel-transaction", source)
-        self.assertIn("Move the nightly and latest aliases in both registries by verified digest", source)
+        self.assertIn("Move the Nightly alias in both registries by verified digest", source)
 
     def test_nightly_workflow_wiring_and_verification_only_paths(self):
         import yaml
@@ -1428,10 +1429,9 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(triggers["schedule"][1]["cron"], "0 19 * * *")
         self.assertIn("NIGHTLY_SCHEDULE_PUBLISH", source)
         self.assertIn("nightly-schedule-gate", source)
-        self.assertIn("nightly-schedule-sha-gate", source)
         names = [step.get("name", "") for step in doc["jobs"]["build-and-push"]["steps"]]
-        sha_gate = next(i for i, name in enumerate(names) if "Preflight shared sha tag" in name)
-        build = next(i for i, name in enumerate(names) if name.startswith("Build (and optionally push)"))
+        sha_gate = names.index("Verify an explicitly supplied historical build receipt")
+        build = names.index("Build the image and stage authorized builds by digest")
         resolved = next(i for i, name in enumerate(names)
                         if name.startswith("Resolve the verified immutable digest"))
         self.assertLess(sha_gate, build)
@@ -1479,13 +1479,17 @@ class ReleaseTests(unittest.TestCase):
         prepush = next(i for i, s in enumerate(steps)
                        if "Late main and exact-CI check before any immutable write" in s.get("name", ""))
         build = next(i for i, s in enumerate(steps)
-                     if s.get("name", "").startswith("Build (and optionally push)"))
+                     if s.get("name") == "Build the image and stage authorized builds by digest")
         self.assertLess(prepush, build)
         build_step = steps[build]
+        self.assertFalse(build_step["with"]["push"])
+        self.assertNotIn("tags", build_step["with"])
+        self.assertIn("push-by-digest=true", build_step["with"]["outputs"])
+        self.assertIn("type=cacheonly", build_step["with"]["outputs"])
         self.assertIn("steps.scheduled_prepush.outputs.stable != 'false'",
-                      build_step["with"]["push"])
+                      build_step["with"]["outputs"])
         self.assertIn("steps.scheduled_prepush.outputs.verified != 'false'",
-                      build_step["with"]["push"])
+                      build_step["with"]["outputs"])
         for path in ("release.yml", "modules.yml", "mcp-dist.yml",
                      "runtime-artifacts.yml", "build-inputs.yml", "landing.yml"):
             with self.subTest(workflow=path):
@@ -2572,12 +2576,11 @@ class ChannelPromotionTests(unittest.TestCase):
         self.assertIn("vars.NIGHTLY_SCHEDULE_PUBLISH == 'true'", cond)
         self.assertEqual(tx["concurrency"]["group"], "pages-deploy")
         steps = {s.get("name"): s for s in tx["steps"] if s.get("name")}
-        mirror = steps["Ensure immutable Nightly sha counterpart on GHCR (authorized only)"]
-        # OSS-535: immutable sha is pushed to GHCR by build-and-push; Docker Hub
-        # carries only stable/nightly aliases, so no Docker Hub->GHCR mirror.
-        self.assertIn("channel-observe --reference", mirror["run"])
-        self.assertIn("--registries ghcr", mirror["run"])
-        self.assertIn("GHCR immutable sha tag is missing", mirror["run"])
+        verify = steps["Verify the public GHCR candidate by its staged digest"]
+        self.assertIn('channel-observe --reference "$STAGED_DIGEST"', verify["run"])
+        self.assertIn("--registries ghcr", verify["run"])
+        self.assertIn('verify-channel-parity --registries ghcr', verify["run"])
+        self.assertIn("needs.build-and-push.outputs.digest", verify["env"]["STAGED_DIGEST"])
         self.assertEqual(tx.get("permissions", {}).get("packages"), "write")
         stage = next(s for s in tx["steps"] if s.get("id") == "stage_decision")
         commit = next(s for s in tx["steps"] if s.get("id") == "commit_decision")
