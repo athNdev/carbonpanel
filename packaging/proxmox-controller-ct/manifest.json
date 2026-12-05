@@ -23,7 +23,7 @@
     "channel": "stable",
     "version": "2.2.0",
     "commit": "f465b1ab915125ea0d1216be5cadea7ce2d753d2",
-    "source": "docs/version-index.json",
+    "source": "packaging/proxmox-controller-ct/approved-pins/2.2.0.json",
     "image": "atharvnaphade/carbonpanel@sha256:abc152b1a816caa622ed40304781c88035cd0031c81a3b88d87e9f62513039d2",
     "ghcr_digest": "sha256:abc152b1a816caa622ed40304781c88035cd0031c81a3b88d87e9f62513039d2",
     "amd64_manifest_digest": "sha256:186e0e8bba6f7c353a92657f0dc1a68bce2f1186787c407d896a26f9afb417fd"

@@ -32,8 +32,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: controller-ct-${{ inputs.version || github.run_id }}
+  group: ${{ inputs.publish == true && 'pages-deploy' || format('controller-ct-{0}', github.run_id) }}
   cancel-in-progress: false
+  queue: max
 
 jobs:
   qualify:
@@ -177,6 +178,8 @@ jobs:
       - name: Verify exact-commit main CI succeeded
         id: ci
         run: python3 scripts/runtime_artifacts.py verify-main-ci --commit "${{ github.sha }}"
+      - name: Provision the OCI readback tool
+        run: command -v skopeo >/dev/null || { sudo apt-get update && sudo apt-get install -y skopeo; }
       - name: Publication decision (source/workflow attestation, no textual secret)
         id: gate
         env:
@@ -187,10 +190,22 @@ jobs:
           RUN_ID: ${{ github.run_id }}
           CI_VERIFIED: ${{ steps.ci.outputs.verified }}
         run: |
+          set -euo pipefail
+          PINNED_VERSION=$(jq -er '.controller.version' packaging/proxmox-controller-ct/manifest.json)
+          test "$VERSION" = "controller-ct-v$PINNED_VERSION"
           identity="oss-runtime $REPOSITORY $RUN_ID $VERSION ${SHA:0:12} ${ART_SHA:0:12}"
-          read -r LIVE_STABLE_VERSION LIVE_STABLE_COMMIT LIVE_STABLE_DIGEST LIVE_STABLE_AMD64_DIGEST <<EOF
-          $(python3 -c "import json; v=json.load(open('docs/version-index.json')); m=json.load(open('packaging/proxmox-controller-ct/manifest.json')); c=m['controller']; s=v['stable']; print(s['version'], s['commit'], s['digest'], c['amd64_manifest_digest'])")
-          EOF
+          INDEX=$(curl --fail --silent --show-error --retry 3 https://carbonpanel.dev/version-index.json)
+          LIVE_STABLE_TAG=$(jq -er '.channels.stable.tag' <<< "$INDEX")
+          LIVE_STABLE_VERSION=$(jq -er '.channels.stable.version' <<< "$INDEX")
+          LIVE_STABLE_COMMIT=$(jq -er '.channels.stable.commit | select(test("^[0-9a-f]{40}$"))' <<< "$INDEX")
+          LIVE_STABLE_DIGEST=$(jq -er '.channels.stable.image.digest | select(test("^sha256:[0-9a-f]{64}$"))' <<< "$INDEX")
+          python3 scripts/release.py verify-release-record --version "$LIVE_STABLE_TAG" \
+            --commit "$LIVE_STABLE_COMMIT" --digest "$LIVE_STABLE_DIGEST"
+          python3 -c 'import sys; from scripts.release import verify_live_stable; verify_live_stable(*sys.argv[1:])' \
+            "$LIVE_STABLE_TAG" "$LIVE_STABLE_COMMIT" "$LIVE_STABLE_DIGEST"
+          skopeo inspect --raw "docker://ghcr.io/${REPOSITORY,,}@$LIVE_STABLE_DIGEST" > "$RUNNER_TEMP/stable-index.json"
+          test "sha256:$(sha256sum "$RUNNER_TEMP/stable-index.json" | cut -d' ' -f1)" = "$LIVE_STABLE_DIGEST"
+          LIVE_STABLE_AMD64_DIGEST=$(jq -er '[.manifests[] | select(.platform.os == "linux" and .platform.architecture == "amd64") | .digest] | select(length == 1) | .[0]' "$RUNNER_TEMP/stable-index.json")
           args=(--event workflow_dispatch --ref refs/heads/main --trusted-sha "$SHA"
                 --version "$VERSION" --artifact-sha256 "$ART_SHA" --identity "$identity" --publish
                 --live-stable-version "$LIVE_STABLE_VERSION"

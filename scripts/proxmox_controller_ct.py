@@ -181,7 +181,6 @@ def verify_manifest_against_approved_pin(manifest, approved_pin):
         "amd64_manifest_digest": image["amd64_manifest_digest"],
         "approved_pin": approved_pin_ref,
         "stage_run": product["stage_run"],
-        "production_run": product.get("production_run", ""),
         "live_canonical_stable_required_for_publish": True,
     }
 

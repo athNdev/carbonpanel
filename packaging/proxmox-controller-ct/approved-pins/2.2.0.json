@@ -8,8 +8,7 @@
     "stage_run": "47457961992",
     "stage_tag": "carbonpanel-v2.2.0",
     "stage_digest": "sha256:abc152b1a816caa622ed40304781c88035cd0031c81a3b88d87e9f62513039d2",
-    "packaged_compose_run": "47459070468",
-    "production_run": "47460198210"
+    "packaged_compose_run": "47459070468"
   },
   "image": {
     "name": "atharvnaphade/carbonpanel",
@@ -20,7 +19,6 @@
   "proof": {
     "kind": "official-approved-stable-pin",
     "immutable_distribution_digest_required": true,
-    "live_canonical_stable_required_for_publish": true,
-    "notes": "Approved 2.2.0 Stable production run 47460198210 in progress; stage 47457961992 verified immutable OCI distribution digest; packaged Compose 47459070468. Publication must prove live current canonical Stable and immutable platform digest match before any publish."
+    "live_canonical_stable_required_for_publish": true
   }
 }
