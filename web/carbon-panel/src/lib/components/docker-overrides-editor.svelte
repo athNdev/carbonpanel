@@ -123,18 +123,8 @@ one at https://mozilla.org/MPL/2.0/.
 			(typeof value === 'number' && value === 0) ||
 			(typeof value === 'bigint' && value === 0n)
 		) {
-			// Only delete field when its not an array or object, set arrays and objects to empty
-			if (key == 'environment') {
-				updates.environment = {};
-			} else if (key == 'volumes') {
-				updates.volumes = [];
-			} else if (key == 'entrypoint') {
-				updates.entrypoint = [];
-			} else if (key == 'dns') {
-				updates.dns = [];
-			} else {
-				delete updates[key];
-			}
+			// A protobuf scalar must retain its default so the transport can omit it.
+			updates[key] = create(DockerOverridesSchema)[key];
 		} else {
 			updates[key] = value;
 		}

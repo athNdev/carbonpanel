@@ -4,6 +4,7 @@
 // controls rather than asserting on source text.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import type { DockerOverrides } from '$lib/proto/carbonpanel/v1/common_pb';
 // @ts-expect-error -- Bun supplies this test-only module; the app tsconfig omits Bun types.
 import { mock } from 'bun:test';
 import '../../../test/dom-setup.mjs';
@@ -31,10 +32,9 @@ mock.module('svelte-sonner', () => ({
 }));
 
 const { mount, unmount } = await import('svelte');
-const { create } = await import('@bufbuild/protobuf');
-const { AdditionalPortSchema, DockerOverridesSchema } = await import(
-	'$lib/proto/carbonpanel/v1/common_pb'
-);
+const { create, toJson } = await import('@bufbuild/protobuf');
+const { AdditionalPortSchema, DockerOverridesSchema } =
+	await import('$lib/proto/carbonpanel/v1/common_pb');
 const { default: AdditionalPortsEditor } = await import('./additional-ports-editor.svelte');
 const { default: DockerOverridesEditor } = await import('./docker-overrides-editor.svelte');
 
@@ -455,7 +455,7 @@ test('docker overrides memory input keeps MiB values faithful and parity with JS
 		ui2.unmount();
 	}
 
-	// Clear to undefined, and visual/JSON parity (both yield MiB).
+	// Clear to the protobuf default, which is omitted from the wire payload.
 	const emitted: Array<Record<string, unknown> | undefined> = [];
 	const ui3 = mountUi(DockerOverridesEditor, {
 		overrides: create(DockerOverridesSchema, {
@@ -471,8 +471,12 @@ test('docker overrides memory input keeps MiB values faithful and parity with JS
 		assert.ok(memory);
 		fill(memory, '');
 		await flush(0);
-		const cleared = emitted.at(-1) as Record<string, unknown> | undefined;
-		assert.equal(cleared?.memoryLimit, undefined);
+		const cleared = emitted.at(-1) as DockerOverrides | undefined;
+		assert.equal(cleared?.memoryLimit, 0n);
+		assert.ok(cleared);
+		const clearedJson = toJson(DockerOverridesSchema, cleared);
+		assert.ok(typeof clearedJson === 'object' && clearedJson !== null);
+		assert.ok(!('memoryLimit' in clearedJson));
 		assert.equal(cleared?.shmSize, 67108864n);
 		assert.deepEqual(cleared?.extraHosts, ['fixture.local:127.0.0.1']);
 
