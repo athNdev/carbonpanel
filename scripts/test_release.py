@@ -288,13 +288,13 @@ class ReleaseTests(unittest.TestCase):
 
     def test_promotion_order_puts_immutable_version_before_moving_aliases(self):
         stable = release.promotion_plan("v3.0.0")
-        self.assertEqual([step["tag"] for step in stable], ["3.0.0", "3.0", "latest"])
+        self.assertEqual([step["tag"] for step in stable], ["3.0.0", "stable", "latest"])
         self.assertFalse(stable[0]["mutable"])
         self.assertTrue(all(step["mutable"] for step in stable[1:]))
         self.assertEqual([step["step"] for step in stable], [1, 2, 3])
         prerelease = release.promotion_plan("v3.0.0-alpha.1")
         self.assertEqual([step["tag"] for step in prerelease], ["3.0.0-alpha.1"])
-        self.assertFalse(prerelease[0]["mutable"])  # no latest/minor for prereleases
+        self.assertFalse(prerelease[0]["mutable"])  # no stable/latest for prereleases
         module = release.module_promotion_plan("mod-v2.0.6")
         self.assertEqual([step["tag"] for step in module], ["v2.0.6", "latest"])
         self.assertFalse(module[0]["mutable"])
@@ -304,7 +304,7 @@ class ReleaseTests(unittest.TestCase):
         with redirect_stdout(out):
             release.image_tags(argparse.Namespace(
                 version="v3.0.0", module=False, immutable_only=False))
-        self.assertEqual(out.getvalue().splitlines(), ["3.0.0", "3.0", "latest"])
+        self.assertEqual(out.getvalue().splitlines(), ["3.0.0", "stable", "latest"])
         out = io.StringIO()
         with redirect_stdout(out):
             release.image_tags(argparse.Namespace(
@@ -535,95 +535,42 @@ class ReleaseTests(unittest.TestCase):
                 return json.loads(out.getvalue())
 
         forward = run_case("v3.1.0", ["v3.0.0", "v3.0.5"])
-        self.assertEqual((forward["minor"], forward["latest"]), ("3.1", "true"))
+        self.assertEqual((forward["stable"], forward["latest"]), ("true", "true"))
         old = run_case("v3.0.0", ["v3.1.0"])
-        self.assertEqual((old["minor"], old["latest"]), ("", "false"))
+        self.assertEqual((old["stable"], old["latest"]), ("false", "false"))
         self.assertIn("older", old["reason"])
         prerelease = run_case("v3.1.0-rc.1", ["v3.0.0"])
-        self.assertEqual(prerelease["latest"], "false")
+        self.assertEqual((prerelease["stable"], prerelease["latest"]), ("false", "false"))
         unavailable = run_case("v3.1.0", None)
-        self.assertEqual(unavailable["latest"], "false")
+        self.assertEqual((unavailable["stable"], unavailable["latest"]), ("false", "false"))
         self.assertIn("unavailable", unavailable["reason"])
 
-    def test_promote_alias_preflights_record_registries_and_avoids_overwrite(self):
+    def test_promote_alias_refuses_minor_rolling_tags_under_corrected_policy(self):
         digest = "sha256:" + "a" * 64
-        other = "sha256:" + "d" * 64
-        # OSS-535: minor aliases are GHCR-only (Docker Hub is stable/nightly only).
-        verified_minor = {"ghcr": ["present", {"digest": digest, "revision": "b" * 40,
-                          "platforms": list(release.REQUIRED_PLATFORMS)}]}
-        def call(alias="3.1"):
-            return argparse.Namespace(version="v3.1.0", commit="b" * 40,
-                                      alias=alias, digest=digest)
+        args = argparse.Namespace(version="v3.1.0", commit="b" * 40,
+                                  alias="3.1", digest=digest)
+        with self.assertRaisesRegex(ValueError, "Minor rolling tags are not published"):
+            release.promote_alias(args)
+        # stable/latest are moved by the stable channel transaction, not this command.
+        for alias in ("stable", "latest"):
+            with self.subTest(alias=alias), self.assertRaisesRegex(ValueError, "stable channel transaction"):
+                release.promote_alias(argparse.Namespace(version="v3.1.0", commit="b" * 40,
+                                                         alias=alias, digest=digest))
 
-        with patch.object(release.subprocess, "run") as command, \
-             patch.object(release, "release_provenance", return_value=(True, "verified", None)), \
-             patch.object(release, "observe_reference", side_effect=[
-                 ("absent", None), ("absent", None), present(digest)]), \
-             patch.object(release, "verify_live_stable"), \
-             patch.object(release, "channel_observe", return_value=verified_minor), \
-             patch.object(release, "durable_release_records", return_value={}):
-            release.promote_alias(call())
-            writes = registry_writes(command)
-            self.assertEqual(len(writes), 1)  # GHCR only under two-tag Docker Hub policy
-            self.assertIn("ghcr.io/athndev/carbonpanel:3.1", writes[0].args[0])
-
-        # Interruption then retry: alias already at the verified digest => no overwrite.
-        with patch.object(release.subprocess, "run") as command, \
-             patch.object(release, "release_provenance", return_value=(True, "verified", None)), \
-             patch.object(release, "channel_observe", return_value=verified_minor), \
-             patch.object(release, "verify_live_stable"), \
-             patch.object(release, "observe_reference", return_value=present(digest)), \
-             patch.object(release, "durable_release_records", return_value={}):
-            release.promote_alias(call())
-            self.assertEqual(registry_writes(command), [])  # no overwrite on retry
-
-        # Lagging/unknown registry state refuses any move.
-        with patch.object(release.subprocess, "run") as command, \
-             patch.object(release, "release_provenance", return_value=(True, "verified", None)), \
-             patch.object(release, "observe_reference", return_value=("unknown", None)):
-            with self.assertRaisesRegex(ValueError, "unknown"):
-                release.promote_alias(call())
-            self.assertEqual(registry_writes(command), [])
-
-        # An older dispatch cannot move an alias whose digest proves a newer version.
-        with patch.object(release.subprocess, "run") as command, \
-             patch.object(release, "release_provenance", return_value=(True, "verified", None)), \
-             patch.object(release, "observe_reference", return_value=present(other)), \
-             patch.object(release, "durable_release_records",
-                          return_value={other: "v3.1.2"}):
-            with self.assertRaisesRegex(ValueError, "backwards"):
-                release.promote_alias(argparse.Namespace(
-                    version="v3.1.0", commit="b" * 40, alias="3.1", digest="sha256:" + "e" * 64))
-            self.assertEqual(registry_writes(command), [])
-
-        # An untraceable alias digest is uncertainty: refuse, do not guess.
-        with patch.object(release.subprocess, "run") as command, \
-             patch.object(release, "release_provenance", return_value=(True, "verified", None)), \
-             patch.object(release, "observe_reference", return_value=present(other)), \
-             patch.object(release, "durable_release_records", return_value={}):
-            with self.assertRaisesRegex(ValueError, "provenance"):
-                release.promote_alias(call())
-            self.assertEqual(registry_writes(command), [])
-
-        # No durable release record => no alias move at all.
-        with patch.object(release.subprocess, "run") as command, \
-             patch.object(release, "release_provenance", return_value=(False, "no manifest", None)):
-            with self.assertRaisesRegex(ValueError, "Release record"):
-                release.promote_alias(call())
-            self.assertEqual(registry_writes(command), [])
-
-    def test_dockerhub_two_tag_policy_scopes_registries(self):
-        # OSS-535: Docker Hub app repo keeps stable/nightly/latest; latest follows Nightly.
+    def test_registry_policy_scopes_registries(self):
+        # Corrected policy: immutable version tag in both registries; stable/latest
+        # are the same approved Stable digest on both; nightly is independent.
         self.assertEqual(release.immutable_references("v2.1.0"),
-                         {"ghcr": "ghcr.io/athndev/carbonpanel:2.1.0"})
+                         {"docker_hub": "atharvnaphade/carbonpanel:2.1.0",
+                          "ghcr": "ghcr.io/athndev/carbonpanel:2.1.0"})
         self.assertEqual(release.channel_registries("nightly", alias_name="latest"),
                          ("ghcr", "docker_hub"))
         self.assertEqual(release.channel_registries("nightly", alias_name="nightly"),
                          ("ghcr", "docker_hub"))
         self.assertEqual(release.channel_registries("stable", alias_name="stable"),
                          ("ghcr", "docker_hub"))
-        self.assertEqual(release.channel_registries("stable", alias_name="2.1"),
-                         ("ghcr",))
+        self.assertEqual(release.channel_registries("stable", alias_name="latest"),
+                         ("ghcr", "docker_hub"))
 
     def test_dockerhub_cleanup_candidates_are_read_only_allowlist_diff(self):
         tags = ["latest", "stable", "nightly", "2.1.0", "sha-abc", "edge", "latest", ""]
@@ -693,11 +640,11 @@ class ReleaseTests(unittest.TestCase):
         self.assertIn("if: steps.preflight.outputs.action == 'publish'", source)
         self.assertIn("python3 scripts/release.py verify-immutable", source)
         self.assertIn("  promote-aliases:\n", source)
-        self.assertIn("needs: [plan, publish-immutable, prepare-draft, publish]", source)
-        # OSS-413: no independent stable/latest alias write remains; both go
-        # through the synced transaction and the deployed exact docs marker.
+        self.assertNotIn("publish-minor", source)
+        # Corrected policy: stable/latest same approved Stable digest; no minor rolling tags.
         self.assertNotIn("promote-stable-alias", source)
         self.assertNotIn("--alias latest", source)
+        self.assertIn("Promote latest to the same approved stable digest", source)
         self.assertIn("  stable-channel-transaction:\n", source)
         self.assertIn("channel-promote \\\n", source)
         self.assertIn("needs: [plan, publish-immutable, prepare-draft, stable-channel-transaction]", source)
@@ -1407,7 +1354,7 @@ class ReleaseTests(unittest.TestCase):
 
     def test_nightly_leaves_stable_aliases_and_edge_untouched(self):
         self.assertEqual([step["tag"] for step in release.promotion_plan("v3.0.0")],
-                         ["3.0.0", "3.0", "latest"])
+                         ["3.0.0", "stable", "latest"])
         source = (release.ROOT / ".github/workflows/cd.yml").read_text(encoding="utf-8")
         for token in ("edge-promote", "nightly-promote", "type=raw,value=latest",
                       "type=raw,value=edge", "value=nightly,enable"):
@@ -1657,9 +1604,9 @@ class ReleaseTests(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 release.product_release(bad)
 
-    def test_next_stable_outputs_are_2_0_1_and_minor_2_0_latest(self):
+    def test_next_stable_outputs_are_2_0_1_and_stable_latest(self):
         plan = release.promotion_plan("carbonpanel-v2.0.1")
-        self.assertEqual([step["tag"] for step in plan], ["2.0.1", "2.0", "latest"])
+        self.assertEqual([step["tag"] for step in plan], ["2.0.1", "stable", "latest"])
         self.assertEqual([step["mutable"] for step in plan], [False, True, True])
         self.assertEqual(release.product_release(release.load_release_history()["next_stable"]["git_tag"])["semver"],
                          "2.0.1")
@@ -1673,7 +1620,7 @@ class ReleaseTests(unittest.TestCase):
                                 "--version", "carbonpanel-v2.0.1"]), \
              redirect_stdout(io.StringIO()) as out:
             release.main()
-        self.assertEqual(out.getvalue().split(), ["2.0.1", "2.0", "latest"])
+        self.assertEqual(out.getvalue().split(), ["2.0.1", "stable", "latest"])
         rollback = release.rollback_line()
         self.assertEqual((rollback["minor"], rollback["version"], rollback["commit"]),
                          ("1.0", "v1.0.40", "f88748be6a216b187e675bbb1f110df07e544148"))
@@ -1728,8 +1675,9 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(release.rollback_line_guard("carbonpanel-v2.0.0"), "v2.0.0")
         doc = release.load_release_history()
         self.assertIs(doc["rollback_line"]["permanent_ban_on_future_1_0_x"], False)
+        # Corrected policy: no minor rolling tags from future releases.
         plan = release.promotion_plan("carbonpanel-v1.0.1")
-        self.assertEqual([step["tag"] for step in plan], ["1.0.1", "1.0", "latest"])
+        self.assertEqual([step["tag"] for step in plan], ["1.0.1", "stable", "latest"])
 
     def test_release_history_catalog_validates_and_detects_tamper(self):
         ok, problems = release.verify_release_history()
@@ -1845,28 +1793,14 @@ class ReleaseTests(unittest.TestCase):
             release.alias_promotion(argparse.Namespace(
                 version=product, commit="b" * 40, digest=digest))
         values = json.loads(out.getvalue())
-        self.assertEqual((values["minor"], values["latest"]), ("2.0", "true"))
-        self.assertNotEqual(values["minor"], "1.0")  # rollback alias untouched
+        self.assertEqual((values["stable"], values["latest"]), ("true", "true"))
         provenance.assert_called_once_with(
             "v2.0.0", "b" * 40, digest, git_tag=product)
 
-        with patch.object(release.subprocess, "run") as command, \
-             patch.object(release, "release_provenance",
-                          return_value=(True, "verified", None)) as provenance, \
-             patch.object(release, "verify_live_stable"), \
-             patch.object(release, "channel_observe", return_value={"ghcr": ["present", {
-                 "digest": digest, "revision": "b" * 40, "platforms": list(release.REQUIRED_PLATFORMS)}]}), \
-             patch.object(release, "observe_reference", side_effect=[
-                 ("absent", None), ("absent", None), present(digest)]), \
-             patch.object(release, "durable_release_records", return_value={}):
+        # Corrected policy: no minor rolling tags from future releases.
+        with self.assertRaisesRegex(ValueError, "Minor rolling tags are not published"):
             release.promote_alias(argparse.Namespace(
                 version=product, commit="b" * 40, alias="2.0", digest=digest))
-            writes = registry_writes(command)
-            # OSS-535: minor alias is GHCR-only; Docker Hub receives only stable/nightly.
-            self.assertEqual(len(writes), 1)
-            self.assertIn("ghcr.io/athndev/carbonpanel:2.0", writes[0].args[0])
-            provenance.assert_called_once_with(
-                "v2.0.0", "b" * 40, digest, git_tag=product, allow_prepared_draft=False)
         # A prerelease product tag promotes no stable alias at all.
         out = io.StringIO()
         with patch.object(release, "published_stable_versions",
@@ -1877,7 +1811,7 @@ class ReleaseTests(unittest.TestCase):
             release.alias_promotion(argparse.Namespace(
                 version=product + "-rc.1", commit="b" * 40, digest=old))
         values = json.loads(out.getvalue())
-        self.assertEqual((values["minor"], values["latest"]), ("", "false"))
+        self.assertEqual((values["stable"], values["latest"]), ("false", "false"))
 
 
     def test_upgrade_rehearsal_is_deterministic_and_passes_on_disposable_fixtures(self):
@@ -2074,7 +2008,7 @@ class ReleaseTests(unittest.TestCase):
         # verifies the promoted aliases before the release is exposed.
         promotion = job_block("promote-aliases")
         for step in ("Decide which aliases may advance",
-                     "Verify promoted alias by live observation before publication",
+                     "Verify promoted aliases by live observation before publication",
                      "alias_verify", "alias-promotion", "channel-promote"):
             self.assertIn(step, promotion)
         # (f) stranded-after-immutable is impossible: one run holds the lock for
@@ -2695,20 +2629,17 @@ class ChannelPromotionTests(unittest.TestCase):
             self.assertIn("stable-channel-transaction.outputs.action == 'publish'", condition)
             self.assertIn("stable-channel-transaction.outputs.action == 'noop'", condition)
 
-    def test_no_legacy_alias_write_path_remains_outside_the_qualified_transaction(self):
-        import yaml
+    def test_no_minor_rolling_alias_write_path_remains_in_release_workflow(self):
         files = sorted((release.ROOT / ".github/workflows").glob("*.yml"))
         for path in files:
             with self.subTest(workflow=path.name):
                 source = path.read_text(encoding="utf-8")
-                for token in ("nightly-promote", "edge-promote", "promote-stable-alias",
-                              "--alias latest"):
+                for token in ("nightly-promote", "edge-promote", "promote-stable-alias"):
                     self.assertNotIn(token, source)
         rel = (release.ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
-        self.assertEqual(rel.count("python3 scripts/release.py promote-alias --check-only"), 1)
-        self.assertEqual(rel.count("python3 scripts/release.py promote-alias --version"), 1)
-        self.assertIn("needs: [plan, publish-immutable, prepare-draft, publish]",
-                      rel.split("  publish-minor:")[1])
+        self.assertNotIn("publish-minor", rel)
+        self.assertNotIn("promote-alias --check-only", rel)
+        self.assertNotIn("minor compatibility", rel.lower())
         import re as _re
         for job in ("promote-aliases", "publish"):
             match = _re.search(rf"(?ms)^  {job}:\n(.*?)(?=^  [A-Za-z][\w-]*:\n|\Z)", rel)
@@ -3675,7 +3606,7 @@ class StableReleasePublicationTests(unittest.TestCase):
              patch.object(release.urllib.request, "urlopen", side_effect=[io.BytesIO(encoded), io.BytesIO(b"{}")]), \
              self.assertRaisesRegex(ValueError, "docs"):
             release.verify_live_stable(self.VERSION, self.COMMIT, self.DIGEST)
-        # Stable verification checks the stable alias only; latest is Nightly-owned.
+        # Stable verification checks stable/latest as the same approved Stable digest.
         with patch.object(release, "channel_observe", side_effect=[{}]), \
              patch.object(release.urllib.request, "urlopen") as fetch, self.assertRaisesRegex(ValueError, "stable"):
             release.verify_live_stable(self.VERSION, self.COMMIT, self.DIGEST)
@@ -4021,7 +3952,7 @@ class PublicationDagPathTests(unittest.TestCase):
             "result_stable-channel-transaction": "success" if channel == "stable" else "skipped",
             "result_promote-aliases": "success",
             "result_publish": "success",
-            "result_publish-minor": "success" if channel == "stable" else "skipped",
+            "result_publish-minor": "skipped",
         }
         results.update({k: v for k, v in overrides.items() if k.startswith("result_")})
         values = {"event": event, "request_publish": request_publish,
@@ -4053,9 +3984,6 @@ class PublicationDagPathTests(unittest.TestCase):
         ok, reason = release.publication_phases_decision(
             self.state(**{"result_stable-channel-transaction": "skipped"}))
         self.assertFalse(ok)
-        ok, reason = release.publication_phases_decision(
-            self.state(**{"result_publish-minor": "skipped"}))
-        self.assertFalse(ok)
 
     def test_missing_verification_outputs_fail_closed(self):
         for key in self.OK_OUTPUTS:
@@ -4065,7 +3993,7 @@ class PublicationDagPathTests(unittest.TestCase):
     def test_rehearsal_cannot_run_any_write_phase(self):
         state = self.state(publish="false", request_publish="false")
         for phase in ("publish-immutable", "prepare-draft", "promote-aliases",
-                      "publish", "stable-channel-transaction", "publish-minor"):
+                      "publish", "stable-channel-transaction"):
             state["result_" + phase] = "skipped"
         ok, reason = release.publication_phases_decision(state)
         self.assertTrue(ok, reason)
@@ -4120,7 +4048,7 @@ class PublicationDagPathTests(unittest.TestCase):
                 "--result-plan", "success", "--result-image", "skipped",
                 "--result-immutable", "success", "--result-draft", "success",
                 "--result-transaction", "success", "--result-aliases", "success",
-                "--result-publish", "success", "--result-minor", "success",
+                "--result-publish", "success",
                 "--verified", "true", "--digest", "sha256:" + "a" * 64,
                 "--release-id", "123", "--transaction-action", "publish",
                 "--aliases-verified", "true"]
@@ -4180,17 +4108,16 @@ class PublicationDagPathTests(unittest.TestCase):
         doc = yaml.safe_load(source)
         jobs = doc["jobs"]
         for name in ("prepare-draft", "stable-channel-transaction",
-                     "promote-aliases", "publish", "publish-minor"):
+                     "promote-aliases", "publish"):
             condition = " ".join(str(jobs[name]["if"]).split())
             self.assertIn("always()", condition, name)
             self.assertIn("!cancelled()", condition, name)
             self.assertIn("needs.plan.result == 'success'", condition, name)
-        self.assertIn("needs.prepare-draft.result == 'success'",
-                      " ".join(str(jobs["publish-minor"]["if"]).split()))
+        self.assertNotIn("publish-minor", jobs)
         terminal = jobs["verify-publication-phases"]
         self.assertIn("always()", " ".join(str(terminal["if"]).split()))
         for phase in ("publish-immutable", "prepare-draft", "promote-aliases",
-                      "publish", "publish-minor"):
+                      "publish"):
             self.assertIn(phase, terminal["needs"])
         steps = terminal["steps"]
         trusted = [s for s in steps if str(s.get("with", {}).get("path", "")) == ".trusted-release"]
@@ -4359,7 +4286,6 @@ class BrowserCollectorFailClosedTests(unittest.TestCase):
 class NightlyAliasMigration(unittest.TestCase):
     OLD_NIGHTLY = "sha256:" + "1" * 64
     NEW_NIGHTLY = "sha256:" + "2" * 64
-    STABLE = release.LEGACY_LATEST_210_DIGEST
 
     def _present(self, digest):
         return ("present", {"digest": digest, "platforms": set(release.REQUIRED_PLATFORMS)})
@@ -4378,76 +4304,13 @@ class NightlyAliasMigration(unittest.TestCase):
             return subprocess.CompletedProcess(args, 0)
         return observe, run
 
-    def test_legacy_latest_stable_bound_is_adopted_after_preflight(self):
-        # Real migration: latest == prior stable on both registries, nightly differs.
+    def test_nightly_moves_only_nightly_alias(self):
+        # Corrected policy: nightly alias is independent; latest follows stable.
         states = {
             "atharvnaphade/carbonpanel:nightly": self._present(self.OLD_NIGHTLY),
             "ghcr.io/athndev/carbonpanel:nightly": self._present(self.OLD_NIGHTLY),
-            "atharvnaphade/carbonpanel:latest": self._present(self.STABLE),
-            "ghcr.io/athndev/carbonpanel:latest": self._present(self.STABLE),
-        }
-        calls = []
-        observe, run = self._stateful(states, calls)
-        with patch.object(release, "observe_reference", side_effect=observe), \
-             patch.object(release.subprocess, "run", side_effect=run):
-            release._apply_channel_alias("nightly", self.NEW_NIGHTLY, previous_digest=self.OLD_NIGHTLY)
-
-        observes = [c for c in calls if c[0] == "observe"]
-        writes = [c for c in calls if c[0] == "write"]
-        # All readbacks happen before any write.
-        self.assertEqual(len(observes), 8)  # 4 preflight + 4 post-write verification
-        self.assertTrue(all(c[0] == "observe" for c in calls[:4]))
-        self.assertEqual(writes, [
-            ("write", "ghcr.io/athndev/carbonpanel:nightly"),
-            ("write", "atharvnaphade/carbonpanel:nightly"),
-            ("write", "ghcr.io/athndev/carbonpanel:latest"),
-            ("write", "atharvnaphade/carbonpanel:latest"),
-        ])
-
-    def test_partial_mutation_retry_is_safe(self):
-        # Nightly already moved on both registries; latest still stable-bound.
-        states = {
-            "atharvnaphade/carbonpanel:nightly": self._present(self.NEW_NIGHTLY),
-            "ghcr.io/athndev/carbonpanel:nightly": self._present(self.NEW_NIGHTLY),
-            "atharvnaphade/carbonpanel:latest": self._present(self.STABLE),
-            "ghcr.io/athndev/carbonpanel:latest": self._present(self.STABLE),
-        }
-        calls = []
-        observe, run = self._stateful(states, calls)
-        with patch.object(release, "observe_reference", side_effect=observe), \
-             patch.object(release.subprocess, "run", side_effect=run):
-            release._apply_channel_alias("nightly", self.NEW_NIGHTLY, previous_digest=self.OLD_NIGHTLY)
-
-        self.assertEqual([c[1] for c in calls if c[0] == "write"], [
-            "ghcr.io/athndev/carbonpanel:latest",
-            "atharvnaphade/carbonpanel:latest",
-        ])
-
-    def test_unknown_or_divergent_latest_refuses_without_writes(self):
-        base = {
-            "atharvnaphade/carbonpanel:nightly": self._present(self.OLD_NIGHTLY),
-            "ghcr.io/athndev/carbonpanel:nightly": self._present(self.OLD_NIGHTLY),
-            "atharvnaphade/carbonpanel:latest": self._present(self.STABLE),
-            "ghcr.io/athndev/carbonpanel:latest": self._present(self.STABLE),
-        }
-        for ref, bad in (
-            ("ghcr.io/athndev/carbonpanel:latest", ("unknown", None)),
-            ("ghcr.io/athndev/carbonpanel:latest", self._present("sha256:" + "9" * 64)),
-        ):
-            states = dict(base)
-            states[ref] = bad
-            with patch.object(release, "observe_reference", side_effect=lambda r, strict=False, _s=states: _s[r]), \
-                 patch.object(release.subprocess, "run") as writer:
-                with self.assertRaises(ValueError):
-                    release._apply_channel_alias("nightly", self.NEW_NIGHTLY, previous_digest=self.OLD_NIGHTLY)
-                writer.assert_not_called()
-
-    def test_missing_latest_is_adopted(self):
-        states = {
-            "atharvnaphade/carbonpanel:nightly": self._present(self.OLD_NIGHTLY),
-            "ghcr.io/athndev/carbonpanel:nightly": self._present(self.OLD_NIGHTLY),
-            "atharvnaphade/carbonpanel:latest": ("absent", None),
-            "ghcr.io/athndev/carbonpanel:latest": ("absent", None),
+            "atharvnaphade/carbonpanel:latest": self._present("sha256:" + "9" * 64),
+            "ghcr.io/athndev/carbonpanel:latest": self._present("sha256:" + "9" * 64),
         }
         calls = []
         observe, run = self._stateful(states, calls)
@@ -4455,8 +4318,23 @@ class NightlyAliasMigration(unittest.TestCase):
              patch.object(release.subprocess, "run", side_effect=run):
             release._apply_channel_alias("nightly", self.NEW_NIGHTLY, previous_digest=self.OLD_NIGHTLY)
         writes = [c[1] for c in calls if c[0] == "write"]
-        self.assertIn("atharvnaphade/carbonpanel:latest", writes)
-        self.assertIn("ghcr.io/athndev/carbonpanel:latest", writes)
+        self.assertEqual(writes, [
+            "ghcr.io/athndev/carbonpanel:nightly",
+            "atharvnaphade/carbonpanel:nightly",
+        ])
+        self.assertNotIn("atharvnaphade/carbonpanel:latest", writes)
+        self.assertNotIn("ghcr.io/athndev/carbonpanel:latest", writes)
+
+    def test_nightly_refuses_unknown_state_without_writes(self):
+        states = {
+            "atharvnaphade/carbonpanel:nightly": ("unknown", None),
+            "ghcr.io/athndev/carbonpanel:nightly": self._present(self.OLD_NIGHTLY),
+        }
+        with patch.object(release, "observe_reference", side_effect=lambda r, strict=False, _s=states: _s[r]), \
+             patch.object(release.subprocess, "run") as writer:
+            with self.assertRaises(ValueError):
+                release._apply_channel_alias("nightly", self.NEW_NIGHTLY, previous_digest=self.OLD_NIGHTLY)
+            writer.assert_not_called()
 
 
 if __name__ == "__main__":

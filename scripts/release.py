@@ -428,9 +428,12 @@ def publication_ref_decision(event_name, ref, ci_verified):
 
 def promotion_plan(version_value):
     """Ordered tag destinations. The immutable full version always precedes a
-    moving alias; prereleases publish no stable alias at all. The current 1.0
-    rollback line is 1.0.40; a future 1.0.x patch may move `1.0` only through
-    ordinary explicit monotonic promotion.
+    moving alias; prereleases publish no stable alias at all.
+
+    Corrected registry policy: Stable moves only the `stable` and `latest`
+    aliases, both to the same exact approved Stable digest on both Docker Hub
+    and GHCR. No minor rolling tags are published from future releases. The
+    Nightly alias is independent.
     """
     tag = rollback_line_guard(version_value)
     plain = tag[1:]
@@ -438,8 +441,7 @@ def promotion_plan(version_value):
     plan = [{"tag": plain, "mutable": False,
              "channel": "prerelease" if prerelease else "stable", "step": 1}]
     if not prerelease:
-        major_minor = ".".join(plain.split("-", 1)[0].split(".")[:2])
-        plan.append({"tag": major_minor, "mutable": True, "channel": "stable", "step": 2})
+        plan.append({"tag": "stable", "mutable": True, "channel": "stable", "step": 2})
         plan.append({"tag": "latest", "mutable": True, "channel": "stable", "step": 3})
     return plan
 
@@ -1640,9 +1642,16 @@ def image_tags(args):
 
 
 def immutable_references(tag):
-    """Immutable full-version references. GHCR is the provenance record; Docker Hub
-    keeps only channel aliases under the two-tag policy."""
-    return {"ghcr": github_image(tag)}
+    """Immutable full-version references.
+
+    Corrected registry policy: publish one exact release image version tag in
+    both Docker Hub and GHCR. Moving aliases are handled separately.
+    """
+    plain = version(tag)[1:]
+    return {
+        "docker_hub": f"{DOCKER_HUB_IMAGE}:{plain}",
+        "ghcr": github_image(tag),
+    }
 
 
 def staged_immutable_targets(observations, digest, revision, registries=None):
@@ -1734,9 +1743,8 @@ def alias_promotion(args):
             tag, args.commit, args.digest, git_tag=args.version)
         if not verified:
             allowed, reason = None, "durable release record unavailable: " + detail
-    plain = tag[1:]
-    minor = ".".join(plain.split("-", 1)[0].split(".")[:2])
-    values = {"minor": minor if allowed else "", "latest": "true" if allowed else "false",
+    values = {"stable": "true" if allowed else "false",
+              "latest": "true" if allowed else "false",
               "reason": reason, "digest": args.digest}
     print(json.dumps(values, indent=2))
     write_output(values)
@@ -1745,50 +1753,21 @@ def alias_promotion(args):
 def promote_alias(args):
     """Move one moving alias to an already-verified digest, then re-verify it.
 
-    The durable release record is checked first, then the actual alias digest in
-    every registry. Unknown state or an untraceable current digest refuses;
-    an alias already at the verified digest is left untouched (no overwrite).
+    Corrected registry policy: future releases publish no minor rolling tags.
+    Stable moves only `stable` and `latest` through the stable channel
+    transaction; Nightly is independent. This command refuses minor rolling
+    alias moves.
     """
     tag = resolve_panel_version(args.version)
     if not valid_digest(args.digest):
         raise ValueError("Missing or invalid verified digest")
     minor = ".".join(tag[1:].split("-", 1)[0].split(".")[:2])
-    if args.alias != minor:
-        raise ValueError("Only the release's minor compatibility alias can move here")
-    check_only = getattr(args, "check_only", False)
-    verified, detail, _ = release_provenance(tag, args.commit, args.digest, git_tag=args.version,
-                                            allow_prepared_draft=check_only)
-    if not verified:
-        raise ValueError("Release record refused compatibility alias promotion: " + detail)
-    refs = {name: f"{DOCKER_HUB_IMAGE if name == 'docker_hub' else 'ghcr.io/' + ghcr_repository()}:{minor}"
-            for name in channel_registries("stable", alias_name=minor)}
-    observations = {name: observe_reference(ref, strict=True) for name, ref in refs.items()}
-    if any(state == "unknown" for state, _ in observations.values()):
-        raise ValueError("Compatibility alias state is unknown")
-    records = {digest: observed_tag for digest, observed_tag in durable_release_records().items()
-               if observed_tag.startswith(f"v{minor}.")}
-    allowed, reason = alias_move_decision(tag, args.digest, observations, records)
-    if not allowed:
-        raise ValueError("Compatibility alias promotion refused: " + reason)
-    if check_only:
-        return
-    verify_live_stable(args.version, args.commit, args.digest)
-    for name, ref in refs.items():
-        state, info = observe_reference(ref, strict=True)
-        if state == "present" and info["digest"] == args.digest:
-            continue
-        if (state, info) != observations[name]:
-            raise ValueError("Compatibility alias changed after preflight: " + ref)
-        source = f"ghcr.io/{ghcr_repository()}@{args.digest}"
-        subprocess.run(["docker", "buildx", "imagetools", "create", "--tag", ref, source],
-                       check=True, cwd=ROOT)
-    ok, reason = channel_oci_parity(
-        _coerce_observation_map(channel_observe(minor, registries=tuple(refs.keys()))),
-        args.digest, args.commit, registries=tuple(refs.keys()))
-    if not ok:
-        raise ValueError("Promoted compatibility alias failed verification: " + reason)
-    print(json.dumps({"alias": args.alias, "digest": args.digest,
-                      "moved": True, "reason": reason}, indent=2))
+    if args.alias == minor:
+        raise ValueError("Minor rolling tags are not published for future releases; "
+                         "stable/latest move only through the verified stable channel transaction")
+    if args.alias not in {"stable", "latest"}:
+        raise ValueError("Only the stable or latest alias can move here")
+    raise ValueError("stable/latest promotion is handled by the stable channel transaction")
 
 
 def developer_channel_gate(args):
@@ -1891,14 +1870,14 @@ def publication_phases_decision(state):
                    "publish")
     required = list(side_effect)
     if staged:
-        required += ["stable-channel-transaction", "publish-minor"]
+        required += ["stable-channel-transaction"]
     else:
         # Ordinary (non-Stable) publication must really build and verify the
         # image in this run; only Stable may consume a pinned staged run.
         required.append("image")
 
     if not requested:
-        for job in side_effect + ("stable-channel-transaction", "publish-minor"):
+        for job in side_effect + ("stable-channel-transaction",):
             if results.get(job, "skipped") not in ("skipped", ""):
                 return False, "rehearsal ran side-effect phase " + job
         return True, "rehearsal: no side-effect phase ran"
@@ -1939,7 +1918,7 @@ def verify_publication_phases_cli(args):
         "result_stable-channel-transaction": args.result_transaction,
         "result_promote-aliases": args.result_aliases,
         "result_publish": args.result_publish,
-        "result_publish-minor": args.result_minor,
+        "result_publish-minor": getattr(args, "result_minor", "skipped"),
         "out_publish-immutable_verified": args.verified,
         "out_publish-immutable_digest": args.digest,
         "out_prepare-draft_release_id": args.release_id,
@@ -2247,13 +2226,16 @@ def verify_public_downloads(args):
 
 
 def verify_live_stable(tag, commit, digest):
-    """Verify the public Stable channel only. Never claim or move latest.
+    """Verify the public Stable channel and its latest alias.
 
-    OSS-535: `latest` follows Nightly and is not a Stable alias.
+    Corrected registry policy: stable/latest are the same exact approved Stable
+    digest on both Docker Hub and GHCR. Nightly is independent.
     """
-    ok, reason = channel_oci_parity(_coerce_observation_map(channel_observe("stable")), digest, commit)
-    if not ok:
-        raise ValueError(f"Public stable alias disagrees with the prepared release: {reason}")
+    for alias in ("stable", "latest"):
+        observations = _coerce_observation_map(channel_observe(alias))
+        ok, reason = channel_oci_parity(observations, digest, commit)
+        if not ok:
+            raise ValueError(f"Public {alias} alias disagrees with the prepared release: {reason}")
     indexes = []
     for route in ("/version-index.json", "/docs/version-index.json"):
         with urllib.request.urlopen("https://carbonpanel.dev" + route, timeout=60) as response:
@@ -2367,15 +2349,15 @@ CHANNEL_SELECTOR_LABELS = ("Stable", "Nightly")
 LEGACY_DOC_SNAPSHOTS = ("1.0.39", "3.0.0-alpha.1")
 CHANNEL_REGISTRIES = ("docker_hub", "ghcr")
 
-# OSS-535: the public Docker Hub application repo keeps only the three moving
-# channel tags: stable, nightly and latest. `latest` follows Nightly's exact
-# verified main digest (never a Stable move). Immutable version/sha refs and
-# other moving aliases are published to GHCR, which remains the provenance/
-# rollback record. Docker Hub tags are moved by digest so redundant immutable
-# tags can be removed safely.
+# Corrected registry policy:
+# - stable/latest are the same exact approved Stable digest on both Docker Hub
+#   and GHCR.
+# - one exact published release image version tag exists in both registries.
+# - no minor rolling tags from future releases.
+# - nightly alias is independent.
 ALLOWED_DOCKERHUB_APP_TAGS = frozenset({"stable", "nightly", "latest"})
 DOCKER_HUB_CHANNEL_TAGS = ALLOWED_DOCKERHUB_APP_TAGS  # compatibility alias
-IMMUTABLE_REGISTRIES = ("ghcr",)
+IMMUTABLE_REGISTRIES = ("docker_hub", "ghcr")
 
 
 def dockerhub_cleanup_candidates(tags):
@@ -2413,9 +2395,10 @@ def dockerhub_cleanup_candidates_cli(args):
 def channel_registries(channel, alias_name=None):
     """Registries that should carry a channel alias.
 
-    Docker Hub application policy: stable, nightly and latest. `latest` follows
-    Nightly (moved with the nightly channel, never by Stable). GHCR mirrors all
-    three moving aliases and keeps the immutable provenance/rollback record.
+    Corrected registry policy: stable/latest are the same exact approved Stable
+    digest on both Docker Hub and GHCR. Nightly is independent and is also
+    mirrored on both registries. Immutable version tags are published to both
+    registries; no minor rolling tags are published from future releases.
     """
     name = alias_name or channel
     registries = ["ghcr"]
@@ -3549,7 +3532,7 @@ def nightly_activation_decision(sha_observations, ghcr_only=False):
                         json_argument(sha_observations, default={}) or {}))
     if ghcr_only:
         observation = observations.get("ghcr")
-        if (set(observations) != set(IMMUTABLE_REGISTRIES)
+        if (set(observations) != {"ghcr"}
                 or not isinstance(observation, (tuple, list))
                 or len(observation) != 2 or not isinstance(observation[1], dict)):
             return {"action": "blocked", "reason": "GHCR immutable observation is missing or malformed"}
@@ -3557,7 +3540,7 @@ def nightly_activation_decision(sha_observations, ghcr_only=False):
         digest, revision = info.get("digest"), info.get("revision")
         if not valid_digest(digest) or not valid_commit(revision):
             return {"action": "blocked", "reason": "GHCR immutable digest or revision is not verified"}
-        ok, reason = channel_oci_parity(observations, digest, revision, registries=IMMUTABLE_REGISTRIES)
+        ok, reason = channel_oci_parity(observations, digest, revision, registries=("ghcr",))
         if not ok:
             return {"action": "blocked", "reason": reason}
         return {"action": "activate", "reason": "verified GHCR immutable image",
@@ -4116,20 +4099,20 @@ def _channel_alias_allowed_digests(channel, name, digest, previous_digest=None):
     """Per-reference adoption rules for one alias ref.
 
     Aliases and publication evidence are untrusted: only the verified target
-    digest, the explicitly supplied previous digest, and the documented verified
-    stable-bound baseline are admissible. `latest` may be missing (real
-    migration) and may be adopted only when it is currently bound to the verified
-    stable baseline; it is never adopted from an unknown digest.
+    digest, the explicitly supplied previous digest, and narrowly documented
+    verified baselines are admissible. Never adopt an unknown digest.
     """
     allowed = {digest}
     if previous_digest is not None:
         if not valid_digest(previous_digest):
             raise ValueError("Invalid prior digest for alias move")
         allowed.add(previous_digest)
-    if channel == "nightly" and name == "latest":
-        # Real migration: latest followed Stable before OSS-535. Adopt only that
-        # verified stable-bound digest (or missing latest). Never an unknown one.
-        allowed.update((STABLE_CHANNEL_BASELINE["digest"], LEGACY_LATEST_210_DIGEST))
+    if channel == "stable" and name == "latest":
+        # Corrected policy migration: latest may still point at the last
+        # verified nightly-owned digest during the first stable-owned move.
+        # Only the explicitly supplied previous digest (observed/verified) is
+        # admissible; unknown digests are refused by the preflight.
+        pass
     if channel == "nightly" and name == "nightly" and previous_digest is None:
         # Bounded bootstrap: a first qualified nightly may advance an alias that
         # still holds only the documented Hub-only baseline digest.
@@ -4138,8 +4121,10 @@ def _channel_alias_allowed_digests(channel, name, digest, previous_digest=None):
 
 
 def _channel_alias_missing_allowed(channel, name):
-    # Real migration: latest may not exist yet on a registry.
-    return channel == "nightly" and name == "latest"
+    # Allow missing latest during the stable/latest policy migration only when
+    # the caller supplied a verified previous digest/binding (handled by
+    # preflight); absent is otherwise refused.
+    return False
 
 
 def _apply_channel_alias(channel, digest, previous_digest=None):
@@ -4156,10 +4141,11 @@ def _apply_channel_alias(channel, digest, previous_digest=None):
     if previous_digest is not None and not valid_digest(previous_digest):
         raise ValueError("Invalid prior digest for alias move")
     names = (channel,)
-    # OSS-535: latest follows Nightly's exact verified main digest on both
-    # registries. Stable never moves latest.
-    if channel == "nightly":
-        names = ("nightly", "latest")
+    # Corrected registry policy: stable/latest are the same exact approved
+    # Stable digest on both registries. Nightly alias is independent.
+    # The stable channel promote moves the `stable` alias; `latest` is moved by
+    # the release workflow's explicit latest promotion step with its own
+    # observed-state preflight and verification.
 
     # Preflight: read every ref before writing any ref.
     planned = []

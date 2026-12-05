@@ -619,18 +619,6 @@ jobs:
         run: |
           python3 scripts/release.py publish --draft-only --version "$RELEASE_VERSION" \
             --commit "$RELEASE_COMMIT" --output dist/release
-
-      - name: Preflight the Stable minor compatibility tag before public channel changes
-        if: needs.plan.outputs.channel == 'stable'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_VERSION: ${{ needs.plan.outputs.version }}
-          RELEASE_COMMIT: ${{ needs.plan.outputs.commit }}
-          IMAGE_DIGEST: ${{ needs.publish-immutable.outputs.digest }}
-          SEMVER: ${{ needs.plan.outputs.semver }}
-        run: |
-          python3 scripts/release.py promote-alias --check-only --version "$RELEASE_VERSION" \
-            --commit "$RELEASE_COMMIT" --alias "${SEMVER%.*}" --digest "$IMAGE_DIGEST"
       - name: Capture the prepared release identity
         id: identity
         env:
@@ -1230,8 +1218,9 @@ jobs:
           python3 scripts/release.py alias-promotion \
             --version "$RELEASE_VERSION" --commit "$RELEASE_COMMIT" \
             --digest "$IMAGE_DIGEST"
-      # OSS-413/OSS-535: stable moves only the `stable` alias (Docker Hub and GHCR).
-      # Docker Hub `latest` follows Nightly and must never be moved by Stable.
+      # Corrected registry policy: stable/latest are the same exact approved
+      # Stable digest on both Docker Hub and GHCR. No minor rolling tags.
+      # Nightly alias is independent.
       - name: Promote stable from the synced transaction
         id: stable_aliases
         if: >-
@@ -1256,18 +1245,58 @@ jobs:
             --previous-binding "$(jq -er .verified <<< "$PRIOR")" \
             --immutable "$IMMUTABLE" --aliases "$ALIASES" --apply
 
-      # The GitHub release is exposed only AFTER this observation succeeds.
-      - name: Verify promoted alias by live observation before publication
-        id: alias_verify
+      - name: Promote latest to the same approved stable digest
+        id: latest_alias
         if: >-
           always() && needs.plan.outputs.channel == 'stable' &&
           steps.stable_aliases.outcome == 'success'
         env:
-          CHANNEL_DIGEST: ${{ needs.publish-immutable.outputs.digest }}
+          RELEASE_COMMIT: ${{ needs.plan.outputs.commit }}
+          IMAGE_DIGEST: ${{ needs.publish-immutable.outputs.digest }}
         run: |
-          OBS=$(python3 scripts/release.py channel-observe --reference stable | jq -c .observations)
-          test "$(printf '%s' "$OBS" | jq -r '.docker_hub[1].digest')" = "$CHANNEL_DIGEST"
-          test "$(printf '%s' "$OBS" | jq -r '.ghcr[1].digest')" = "$CHANNEL_DIGEST"
+          python3 - <<'PY'
+          import json, os, subprocess
+          from scripts import release
+          digest = os.environ['IMAGE_DIGEST']
+          commit = os.environ['RELEASE_COMMIT']
+          source = f"ghcr.io/{release.ghcr_repository()}@{digest}"
+          refs = {
+              'docker_hub': f"{release.DOCKER_HUB_IMAGE}:latest",
+              'ghcr': f"ghcr.io/{release.ghcr_repository()}:latest",
+          }
+          observations = {name: release.observe_reference(ref, strict=True) for name, ref in refs.items()}
+          if any(state == 'unknown' for state, _ in observations.values()):
+              raise SystemExit('latest alias state is unknown; refusing to move')
+          for name, ref in refs.items():
+              state, info = observations[name]
+              if state == 'present' and info.get('digest') == digest:
+                  continue
+              subprocess.run(['docker', 'buildx', 'imagetools', 'create', '--tag', ref, source], check=True)
+          obs = release._coerce_observation_map(release.channel_observe('latest'))
+          ok, reason = release.channel_oci_parity(obs, digest, commit)
+          if not ok:
+              raise SystemExit('latest alias verification failed: ' + reason)
+          print(json.dumps({'alias': 'latest', 'digest': digest, 'verified': True}))
+          PY
+
+      # The GitHub release is exposed only AFTER this observation succeeds.
+      - name: Verify promoted aliases by live observation before publication
+        id: alias_verify
+        if: >-
+          always() && needs.plan.outputs.channel == 'stable' &&
+          steps.stable_aliases.outcome == 'success' &&
+          steps.latest_alias.outcome == 'success'
+        env:
+          CHANNEL_DIGEST: ${{ needs.publish-immutable.outputs.digest }}
+          RELEASE_COMMIT: ${{ needs.plan.outputs.commit }}
+        run: |
+          for alias in stable latest; do
+            OBS=$(python3 scripts/release.py channel-observe --reference "$alias" | jq -c .observations)
+            test "$(printf '%s' "$OBS" | jq -r '.docker_hub[1].digest')" = "$CHANNEL_DIGEST"
+            test "$(printf '%s' "$OBS" | jq -r '.ghcr[1].digest')" = "$CHANNEL_DIGEST"
+            python3 scripts/release.py verify-channel-parity --observations "$OBS" \
+              --digest "$CHANNEL_DIGEST" --commit "$RELEASE_COMMIT"
+          done
           echo "verified=true" >> "$GITHUB_OUTPUT"
 
       # Compensation for a failed dual-registry stable alias write: restore
@@ -1305,47 +1334,6 @@ jobs:
           echo "::error::stable alias write failed and was compensated; no success reported"
           exit 1
 
-  publish-minor:
-    name: Promote the compatibility tag for the published Stable release
-    needs: [plan, publish-immutable, prepare-draft, publish]
-    if: >-
-      always() && !cancelled() &&
-      needs.plan.result == 'success' && needs.publish-immutable.result == 'success' &&
-      needs.prepare-draft.result == 'success' && needs.publish.result == 'success' &&
-      needs.plan.outputs.publish == 'true' && needs.plan.outputs.channel == 'stable' &&
-      needs.publish-immutable.outputs.verified == 'true' &&
-      needs.publish-immutable.outputs.digest != '' &&
-      needs.prepare-draft.outputs.release_id != ''
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-      packages: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ needs.plan.outputs.commit }}
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - name: Sign in to Docker Hub
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          username: ${{ secrets.DOCKER_HUB_USERNAME || secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKER_HUB_PASSWORD || secrets.DOCKERHUB_TOKEN }}
-      - name: Sign in to the linked GitHub container registry
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ github.token }}
-      - name: Promote minor compatibility alias after public download verification
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_VERSION: ${{ needs.plan.outputs.version }}
-          RELEASE_COMMIT: ${{ needs.plan.outputs.commit }}
-          IMAGE_DIGEST: ${{ needs.publish-immutable.outputs.digest }}
-          SEMVER: ${{ needs.plan.outputs.semver }}
-        run: |
-          python3 scripts/release.py promote-alias --version "$RELEASE_VERSION" \
-            --commit "$RELEASE_COMMIT" --alias "${SEMVER%.*}" --digest "$IMAGE_DIGEST"
 
   # TERMINAL GATE. A green run with every write phase skipped is NOT a
   # publication. This job runs unconditionally (except full cancellation) and
@@ -1356,7 +1344,7 @@ jobs:
   verify-publication-phases:
     name: Verify every explicit publication phase ran
     needs: [plan, image, publish-immutable, prepare-draft,
-            stable-channel-transaction, promote-aliases, publish, publish-minor]
+            stable-channel-transaction, promote-aliases, publish]
     if: always() && !cancelled()
     runs-on: ubuntu-24.04
     permissions:
@@ -1382,7 +1370,6 @@ jobs:
           RESULT_TRANSACTION: ${{ needs.stable-channel-transaction.result }}
           RESULT_ALIASES: ${{ needs.promote-aliases.result }}
           RESULT_PUBLISH: ${{ needs.publish.result }}
-          RESULT_MINOR: ${{ needs.publish-minor.result }}
           OUT_VERIFIED: ${{ needs.publish-immutable.outputs.verified }}
           OUT_DIGEST: ${{ needs.publish-immutable.outputs.digest }}
           OUT_RELEASE_ID: ${{ needs.prepare-draft.outputs.release_id }}
@@ -1395,7 +1382,7 @@ jobs:
             --result-plan "$RESULT_PLAN" --result-image "$RESULT_IMAGE" \
             --result-immutable "$RESULT_IMMUTABLE" --result-draft "$RESULT_DRAFT" \
             --result-transaction "$RESULT_TRANSACTION" --result-aliases "$RESULT_ALIASES" \
-            --result-publish "$RESULT_PUBLISH" --result-minor "$RESULT_MINOR" \
+            --result-publish "$RESULT_PUBLISH" \
             --verified "$OUT_VERIFIED" --digest "$OUT_DIGEST" \
             --release-id "$OUT_RELEASE_ID" --transaction-action "$OUT_ACTION" \
             --aliases-verified "$OUT_ALIASES_VERIFIED"
