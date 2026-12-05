@@ -50,8 +50,8 @@ sources:
   Docker Hub moving tags are only `stable`, `nightly`, `latest` (OSS-535):
   `latest` follows Nightly after the live install index advertises `:stable`.
   GHCR mirrors all three aliases and keeps immutable version/sha provenance;
-  moving tags are moved by digest from GHCR and Docker Hub gets no
-  immutable version/sha/build tags. Stable aliases promote separately,
+  and Docker Hub has only moving tags. Manual cleanup removes only allowlisted
+  Hub tag references after both channels verify. Stable aliases promote separately,
   serialized, re-verified, monotonic by stable SemVer: no backwards move, no
   Stable alias from a prerelease. Unorderable/unknown alias state is
   refused/omitted with reason. RESUME requires more than identical tag digests: an operator-supplied verified digest,

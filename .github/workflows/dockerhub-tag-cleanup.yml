@@ -1,0 +1,114 @@
+﻿# SPDX-License-Identifier: MPL-2.0
+# Manual Docker Hub tag-ref cleanup for atharvnaphade/carbonpanel (OSS-535).
+# Dry-run by default. Deletes ONLY Hub tag references (no manifest/digest deletes)
+# and never touches GHCR or any other repository. Preserves stable/nightly/latest.
+name: Docker Hub tag cleanup (manual)
+
+on:
+  workflow_dispatch:
+    inputs:
+      allow_tags:
+        description: 'Exact comma-separated Docker Hub tag names to delete (audited). Leave empty for plan-only.'
+        required: false
+        type: string
+        default: ''
+      delete:
+        description: 'Delete the allowlisted Hub tag refs (default false = dry-run plan only)'
+        required: true
+        type: boolean
+        default: false
+      i_understand_delete_tag_refs_only:
+        description: 'I understand this deletes only Hub tag references for atharvnaphade/carbonpanel and preserves stable/nightly/latest'
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# Shared publication lock: do not race Stable/Nightly publication state.
+concurrency:
+  group: pages-deploy
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  cleanup:
+    name: Plan or delete audited Docker Hub tag refs
+    if: github.repository == 'athNdev/carbonpanel' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout workflow scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Assert checked-out HEAD equals the pinned commit
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+        run: |
+          actual=$(git rev-parse HEAD)
+          if [ "$actual" != "$EXPECTED_SHA" ]; then
+            echo "::error::HEAD $actual differs from pinned commit $EXPECTED_SHA"
+            exit 1
+          fi
+
+      - name: Validate inputs
+        id: inputs
+        env:
+          ALLOW_TAGS: ${{ inputs.allow_tags }}
+          DELETE: ${{ inputs.delete }}
+          CONFIRM: ${{ inputs.i_understand_delete_tag_refs_only }}
+        run: |
+          python3 - <<'PY'
+          import os
+          allow = [x.strip() for x in os.environ.get('ALLOW_TAGS','').split(',') if x.strip()]
+          delete = os.environ.get('DELETE') == 'true'
+          confirm = os.environ.get('CONFIRM') == 'true'
+          if delete and not allow:
+              raise SystemExit('::error::delete=true requires explicit allow_tags')
+          if delete and not confirm:
+              raise SystemExit('::error::delete=true requires i_understand_delete_tag_refs_only=true')
+          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as fh:
+              fh.write('delete=' + ('true' if delete else 'false') + '\n')
+          print('delete=', delete)
+          print('allow_tags=', allow)
+          PY
+
+      - name: Dry-run plan
+        if: steps.inputs.outputs.delete != 'true'
+        env:
+          ALLOW_TAGS: ${{ inputs.allow_tags }}
+        run: |
+          set -euo pipefail
+          args=(python3 scripts/dockerhub_tag_cleanup.py plan --repository atharvnaphade/carbonpanel)
+          IFS=',' read -r -a tags <<< "${ALLOW_TAGS:-}"
+          for tag in "${tags[@]}"; do
+            tag="$(echo "$tag" | xargs)"
+            [ -n "$tag" ] && args+=(--allow-tag "$tag")
+          done
+          "${args[@]}"
+
+      - name: Preflight Docker Hub write credentials
+        if: steps.inputs.outputs.delete == 'true'
+        env:
+          DOCKER_HUB_USERNAME: ${{ secrets.DOCKER_HUB_USERNAME || secrets.DOCKERHUB_USERNAME }}
+          DOCKER_HUB_PASSWORD: ${{ secrets.DOCKER_HUB_PASSWORD || secrets.DOCKERHUB_TOKEN }}
+        run: python3 scripts/dockerhub_description.py require-credentials
+
+      - name: Delete audited tag refs (action-time only)
+        if: steps.inputs.outputs.delete == 'true'
+        env:
+          ALLOW_TAGS: ${{ inputs.allow_tags }}
+          DOCKER_HUB_USERNAME: ${{ secrets.DOCKER_HUB_USERNAME || secrets.DOCKERHUB_USERNAME }}
+          DOCKER_HUB_PASSWORD: ${{ secrets.DOCKER_HUB_PASSWORD || secrets.DOCKERHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          args=(python3 scripts/dockerhub_tag_cleanup.py execute --delete --i-understand-delete-tag-refs-only --repository atharvnaphade/carbonpanel)
+          IFS=',' read -r -a tags <<< "${ALLOW_TAGS:-}"
+          for tag in "${tags[@]}"; do
+            tag="$(echo "$tag" | xargs)"
+            [ -n "$tag" ] && args+=(--allow-tag "$tag")
+          done
+          "${args[@]}"
