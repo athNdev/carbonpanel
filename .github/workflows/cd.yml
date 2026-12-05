@@ -19,15 +19,14 @@ on:
   # repository when the explicit repository opt-in NIGHTLY_SCHEDULE_PUBLISH is
   # true (same gate as the native schedule). Developer-channel publication
   # otherwise requires an explicit workflow_dispatch with push=true or
-  # nightly=true, gated in scripts/release.py. The shared sha-<commit> tag is
-  # preflighted before any build/push and reused when already verified.
+  # nightly=true, gated in scripts/release.py. Candidates are staged by digest.
   workflow_run:
     workflows: ["Continuous Integration"]
     types:
       - completed
   # Native Actions cadence only. This is a NIGHTLY-ONLY development alias
   # publisher: it resolves and pins the current main tip, verifies exact-commit
-  # main CI, and reuses the verified sha-<commit> image. It never writes latest,
+  # main CI, and verifies the staged image digest. It never writes latest,
   # a stable minor tag, edge, a release record or any MCP/runtime/module image.
   # Automatic schedule/workflow_run writes are gated by the same explicit
   # repository opt-in NIGHTLY_SCHEDULE_PUBLISH (see releases.md); when unset the
@@ -49,7 +48,7 @@ on:
         type: boolean
         default: false
       nightly:
-        description: 'EXPLICIT nightly opt-in: publish the verified sha-<commit> image and move only the nightly alias (off = build and verify only)'
+        description: 'EXPLICIT Nightly opt-in: stage the image by digest and move only nightly (off = build and verify only)'
         required: true
         type: boolean
         default: false
@@ -99,8 +98,10 @@ permissions:
 
 jobs:
   build-and-push:
-    name: Build & Push Docker Hub Image
+    name: Build the Nightly image and stage its digest
     runs-on: ubuntu-latest
+    outputs:
+      digest: ${{ steps.verified_digest.outputs.digest }}
     permissions:
       contents: read
       actions: read
@@ -116,8 +117,8 @@ jobs:
     # Verification runs share a cancellable group; an opted-in publication uses
     # a separate group that routine main builds cannot cancel mid-write.
     concurrency:
-      # Publication is serialized channel-wide, with no SHA, so edge, nightly
-      # and shared sha-<commit> writes from different commits cannot race. An
+      # Publication is serialized channel-wide so builds for different commits
+      # cannot race on the channel. An
       # enabled automatic nightly (schedule or accepted CI-success workflow_run)
       # joins the SAME fixed group, giving a single-writer proof against manual
       # publishes. It never cancels an in-flight write. Verification stays per-
@@ -236,28 +237,18 @@ jobs:
               --commit "$PINNED_COMMIT"
           fi
 
-      - name: Preflight shared sha tag identity before any build or push
+      - name: Verify an explicitly supplied historical build receipt
         id: sha_gate
-        if: steps.channel.outputs.publish == 'true' || steps.nightly.outputs.publish == 'true'
+        if: github.event_name == 'workflow_dispatch' && (inputs.expected_sha_digest != '' || inputs.pinned_evidence != '') && (steps.channel.outputs.publish == 'true' || steps.nightly.outputs.publish == 'true')
         env:
-          CHANNEL_EVENT: ${{ github.event_name }}
           PINNED_COMMIT: ${{ steps.pinned.outputs.sha }}
           EXPECTED_DIGEST: ${{ inputs.expected_sha_digest }}
           CI_VERIFIED: ${{ steps.ci.outputs.verified }}
           PINNED_EVIDENCE: ${{ inputs.pinned_evidence }}
-        # Reuse a verified existing sha image only with trusted pinned evidence;
-        # conflict, unknown lookup or missing digest fails here with zero writes.
-        # The schedule branch reuses a verified tag or SKIPS a present-but-
-        # unverified/unknown one without any registry write.
         run: |
-          if [ "$CHANNEL_EVENT" = "schedule" ]; then
-            python3 scripts/release.py nightly-schedule-sha-gate \
-              --commit "$PINNED_COMMIT" --ci-verified "$CI_VERIFIED"
-          else
-            python3 scripts/release.py sha-tag-gate \
-              --commit "$PINNED_COMMIT" --expected-digest "$EXPECTED_DIGEST" \
-              --ci-verified "$CI_VERIFIED" --pinned-evidence "$PINNED_EVIDENCE"
-          fi
+          python3 scripts/release.py sha-tag-gate \
+            --commit "$PINNED_COMMIT" --expected-digest "$EXPECTED_DIGEST" \
+            --ci-verified "$CI_VERIFIED" --pinned-evidence "$PINNED_EVIDENCE"
 
       - name: Docker Hub Credentials & Login Check
         id: check-creds
@@ -347,7 +338,7 @@ jobs:
           fi
 
       # An automatic publish may reach buildx with push=true. Re-read the live
-      # main tip and re-verify exact-commit CI HERE, before any immutable sha
+      # main tip and re-verify exact-commit CI HERE, before any digest staging
       # write, so a run that started qualified cannot publish a stale/moving target.
       - name: Late main and exact-CI check before any immutable write (automatic)
         id: scheduled_prepush
@@ -366,7 +357,7 @@ jobs:
           echo "stable=true" >> "$GITHUB_OUTPUT"
           python3 scripts/release.py verify-main-ci --commit "$PINNED_COMMIT"
 
-      - name: Log in to GHCR (immutable sha record)
+      - name: Log in to GHCR (digest staging)
         if: github.event_name != 'pull_request'
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
@@ -380,11 +371,6 @@ jobs:
         with:
           images: |
             ghcr.io/${{ github.repository }}
-          # Buildx writes ONLY the immutable sha reference to GHCR. Docker Hub
-          # receives only moving channel alias tags (stable/nightly/latest) under
-          # the channel-tag policy; see scripts/release.py channel_registries().
-          tags: |
-            type=raw,value=sha-${{ steps.pinned.outputs.sha }}
           labels: |
             org.opencontainers.image.title=Carbon Panel
             org.opencontainers.image.description=A modern Minecraft server and modpack management panel
@@ -396,7 +382,7 @@ jobs:
           flavor: |
             latest=false
 
-      - name: Build (and optionally push) Docker Image
+      - name: Build the image and stage authorized builds by digest
         id: push
         # A reused verified sha image needs no rebuild. Verification-only runs
         # still build locally with push=false.
@@ -406,9 +392,9 @@ jobs:
           context: .
           file: docker/Dockerfile.carbon-panel
           platforms: ${{ github.event_name == 'pull_request' && 'linux/amd64' || 'linux/amd64,linux/arm64' }}
-          # GHCR is the immutable sha record (OSS-535 Docker Hub channel-tag policy).
-          push: ${{ (steps.channel.outputs.publish == 'true' || steps.nightly.outputs.publish == 'true') && steps.sha_gate.outputs.action == 'push' && github.event_name != 'pull_request' && steps.scheduled_prepush.outputs.stable != 'false' && steps.scheduled_prepush.outputs.verified != 'false' }}
-          tags: ${{ steps.meta.outputs.tags }}
+          # Do not create temporary SHA or branch tags in either public registry.
+          push: false
+          outputs: ${{ (steps.channel.outputs.publish == 'true' || steps.nightly.outputs.publish == 'true') && github.ref == 'refs/heads/main' && steps.scheduled_prepush.outputs.stable != 'false' && steps.scheduled_prepush.outputs.verified != 'false' && 'type=image,name=ghcr.io/athndev/carbonpanel,push-by-digest=true,name-canonical=true,push=true' || 'type=cacheonly' }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
@@ -449,7 +435,7 @@ jobs:
       # OSS-413: all moving-alias writes are owned exclusively by the
       # `channel-transaction` job below. The former edge/nightly manual and
       # schedule alias-write steps were REMOVED; this job only builds and
-      # verifies the immutable sha image and never moves a moving alias.
+      # verifies the immutable digest and never moves a channel alias.
 
   # OSS-413 qualified channel transaction. Phase 1 (stage) is zero-write and
   # diagnoses the candidate without touching aliases or canonical docs. The
@@ -574,21 +560,21 @@ jobs:
           version: '1.50.0'
           github_token: ${{ secrets.GITHUB_TOKEN }}
 
-      # Observe the immutable sha reference in BOTH registries before the docs
-      # build: the staged digest is the Nightly candidate input, so the build
-      # must render the real candidate page, never the baseline. Read-only. A
-      # verified sha tag is REUSED on retry (never rebuilt); a missing or
-      # unverified tag leaves this run as opt-off staging with zero writes.
-      - name: Observe the immutable sha reference in both registries
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        if: steps.pinned.outputs.stable == 'true'
+      - name: Verify the public GHCR candidate by its staged digest
         id: sha_obs
         if: steps.pinned.outputs.stable == 'true'
         env:
-          REF: sha-${{ steps.pinned.outputs.sha }}
+          STAGED_DIGEST: ${{ needs.build-and-push.outputs.digest }}
+          CHANNEL_COMMIT: ${{ steps.pinned.outputs.sha }}
         run: |
-          OBS=$(python3 scripts/release.py channel-observe --reference "$REF" | jq -c .observations)
+          set -euo pipefail
+          [[ "$STAGED_DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
+          OBS=$(python3 scripts/release.py channel-observe --reference "$STAGED_DIGEST" --registries ghcr | jq -ce .observations)
+          python3 scripts/release.py verify-channel-parity --registries ghcr \
+            --observations "$OBS" --digest "$STAGED_DIGEST" --commit "$CHANNEL_COMMIT"
           printf 'observations=%s\n' "$OBS" >> "$GITHUB_OUTPUT"
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-        if: steps.pinned.outputs.stable == 'true'
       - name: Sign in to the linked GitHub container registry
         if: steps.pinned.outputs.stable == 'true'
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -596,41 +582,11 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
-      - name: Ensure immutable Nightly sha counterpart on GHCR (authorized only)
-        id: sha_mirror
-        if: >-
-          steps.pinned.outputs.stable == 'true' &&
-          ((github.event_name == 'workflow_dispatch' && inputs.nightly) ||
-          ((github.event_name == 'schedule' || github.event_name == 'workflow_run') && vars.NIGHTLY_SCHEDULE_PUBLISH == 'true' && vars.NIGHTLY_RECOVERY_ACTIVE != 'true'))
-        env:
-          GH_TOKEN: ${{ github.token }}
-          CHANNEL_EVENT: ${{ github.event_name }}
-          CHANNEL_REF: ${{ github.ref }}
-          CHANNEL_COMMIT: ${{ steps.pinned.outputs.sha }}
-          CHANNEL_CI_VERIFIED: ${{ steps.ci.outputs.verified }}
-          NIGHTLY_OPT_IN: ${{ inputs.nightly }}
-          RECOVERY: 'false'
-          PIN_STABLE: ${{ steps.pinned.outputs.stable }}
-          SCHEDULE_OPT_IN: ${{ vars.NIGHTLY_RECOVERY_ACTIVE != 'true' && vars.NIGHTLY_SCHEDULE_PUBLISH || 'false' }}
-        run: |
-          if [ "$(gh api "repos/${GITHUB_REPOSITORY}/commits/main" --jq .sha)" != "$CHANNEL_COMMIT" ]; then
-            echo "::error::main moved after pinning; refusing the stale mirror"
-            exit 1
-          fi
-          # OSS-535: immutable sha is pushed to GHCR by build-and-push. Docker Hub
-          # carries only stable/nightly aliases, so there is no Docker Hub sha tag
-          # to mirror. Observe GHCR only.
-          OBS=$(python3 scripts/release.py channel-observe --reference "sha-$CHANNEL_COMMIT" --registries ghcr | jq -c .observations)
-          if [ "$(printf '%s' "$OBS" | jq -r '.ghcr[0]')" != "present" ]; then
-            echo "::error::GHCR immutable sha tag is missing; build-and-push must publish it before alias move"
-            exit 1
-          fi
-          printf 'observations=%s\n' "$OBS" >> "$GITHUB_OUTPUT"
       - name: Classify first Nightly activation from real immutable observations
         id: activation
         if: steps.pinned.outputs.stable == 'true'
         env:
-          OBS: ${{ steps.sha_mirror.outputs.observations || steps.sha_obs.outputs.observations }}
+          OBS: ${{ steps.sha_obs.outputs.observations }}
         run: |
           python3 scripts/release.py nightly-activation-decision \
             --observations "$OBS" --ghcr-only > activation.json
@@ -640,13 +596,14 @@ jobs:
           echo "action=$ACTION" >> "$GITHUB_OUTPUT"
           echo "reason=$REASON" >> "$GITHUB_OUTPUT"
           if [ "$ACTION" = "blocked" ]; then
-            echo "::warning::Nightly first activation blocked: $REASON"
+            echo "::error::Nightly activation blocked: $REASON"
+            exit 1
           fi
       - name: Resolve the staged immutable digest (reuse on retry)
         id: stage
         if: steps.pinned.outputs.stable == 'true' && steps.activation.outputs.action == 'activate'
         env:
-          OBS: ${{ steps.sha_mirror.outputs.observations || steps.sha_obs.outputs.observations }}
+          OBS: ${{ steps.sha_obs.outputs.observations }}
         run: |
           # OSS-535: immutable sha provenance is GHCR-only; Docker Hub carries
           # only moving aliases (stable/nightly/latest).
@@ -900,18 +857,16 @@ jobs:
             exit 1
           fi
           python3 scripts/release.py verify-main-ci --commit "$PINNED_COMMIT"
-      - name: Move the nightly and latest aliases in both registries by verified digest
+      - name: Move the Nightly alias in both registries by verified digest
         id: alias_move
         if: steps.late_recheck.outcome == 'success'
         env:
           CHANNEL_COMMIT: ${{ steps.pinned.outputs.sha }}
           CHANNEL_DIGEST: ${{ steps.stage.outputs.digest }}
           PRIOR: ${{ steps.stage_decision.outputs.prior_receipt }}
-          SHA_OBS: ${{ steps.sha_mirror.outputs.observations || steps.sha_obs.outputs.observations }}
+          SHA_OBS: ${{ steps.sha_obs.outputs.observations }}
         run: |
-          # Real immutable sha observations (GHCR provenance record). No fabricated
-          # identical pair. channel-promote re-verifies each observation and, for
-          # Nightly, also moves latest to the same verified digest (OSS-535).
+          # channel-promote re-verifies the staged GHCR and prior Nightly observations.
           IMMUTABLE=$(printf '%s' "$SHA_OBS" | jq -c .)
           PREVIOUS_COMMIT=$(jq -er 'select(.verified == true and .channel == "nightly") | .revision' <<< "$PRIOR")
           PREVIOUS_DIGEST=$(jq -er '.digest' <<< "$PRIOR")
@@ -1003,10 +958,6 @@ jobs:
           OBS=$(python3 scripts/release.py channel-observe --reference nightly | jq -c .observations)
           test "$(printf '%s' "$OBS" | jq -r '.docker_hub[1].digest')" = "$CHANNEL_DIGEST"
           test "$(printf '%s' "$OBS" | jq -r '.ghcr[1].digest')" = "$CHANNEL_DIGEST"
-          # OSS-535: latest follows Nightly on both registries.
-          LATEST=$(python3 scripts/release.py channel-observe --reference latest | jq -c .observations)
-          test "$(printf '%s' "$LATEST" | jq -r '.docker_hub[1].digest')" = "$CHANNEL_DIGEST"
-          test "$(printf '%s' "$LATEST" | jq -r '.ghcr[1].digest')" = "$CHANNEL_DIGEST"
           curl -fsSL https://carbonpanel.dev/docs/ -o /dev/null
           curl -fsSL https://carbonpanel.dev/docs/getting-started/proxmox/ -o /dev/null
           curl -fsSL https://carbonpanel.dev/docs/nightly/getting-started/proxmox/ \
@@ -1062,9 +1013,6 @@ jobs:
           OBS=$(python3 scripts/release.py channel-observe --reference nightly | jq -c .observations)
           test "$(printf '%s' "$OBS" | jq -r '.docker_hub[1].digest')" = "$PRIOR_DIGEST"
           test "$(printf '%s' "$OBS" | jq -r '.ghcr[1].digest')" = "$PRIOR_DIGEST"
-          LATEST=$(python3 scripts/release.py channel-observe --reference latest | jq -c .observations)
-          test "$(printf '%s' "$LATEST" | jq -r '.docker_hub[1].digest')" = "$PRIOR_DIGEST"
-          test "$(printf '%s' "$LATEST" | jq -r '.ghcr[1].digest')" = "$PRIOR_DIGEST"
           LIVE_HASH=$(curl -fsSL https://carbonpanel.dev/version-index.json | sha256sum | cut -d' ' -f1)
           test "sha256:$LIVE_HASH" = "$PRIOR_HASH"
           LIVE=$(curl -fsSL https://carbonpanel.dev/version-index.json | jq -c '.channels.nightly')
