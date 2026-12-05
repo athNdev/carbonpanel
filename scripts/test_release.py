@@ -2542,6 +2542,8 @@ class ChannelPromotionTests(unittest.TestCase):
                  for step in doc["jobs"]["channel-transaction"]["steps"] if step.get("id")}
         rollback = steps["rollback"]
         self.assertIn("steps.stage_decision.outputs.prior_receipt", rollback["env"]["PRIOR"])
+        self.assertEqual(rollback["env"]["CANDIDATE_DIGEST"], "${{ steps.stage.outputs.digest }}")
+        self.assertIn('--candidate-digest "$CANDIDATE_DIGEST"', rollback["run"])
         self.assertNotIn("commit_decision.outputs.receipt", str(rollback))
         self.assertIn("always()", rollback["if"])
         self.assertNotIn("steps.commit_decision.outcome == 'success'", rollback["if"])
@@ -2567,6 +2569,7 @@ class ChannelPromotionTests(unittest.TestCase):
         self.assertIn("github.event_name == 'workflow_dispatch'", cond)
         self.assertIn("inputs.nightly", cond)
         self.assertIn("inputs.recovery == 'off'", cond)
+        self.assertIn("vars.NIGHTLY_SCHEDULE_PUBLISH == 'true'", cond)
         self.assertEqual(tx["concurrency"]["group"], "pages-deploy")
         steps = {s.get("name"): s for s in tx["steps"] if s.get("name")}
         mirror = steps["Ensure immutable Nightly sha counterpart on GHCR (authorized only)"]
@@ -3544,6 +3547,7 @@ class NightlyActivationTests(unittest.TestCase):
             with self.subTest(evidence=evidence):
                 result = release.nightly_activation_decision(evidence, ghcr_only=True)
                 self.assertEqual(result["action"], "blocked")
+
 
 
 class NightlyGhcrMirrorTests(unittest.TestCase):
