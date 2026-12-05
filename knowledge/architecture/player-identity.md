@@ -9,6 +9,7 @@ code_refs:
   - internal/rpc/services/player.go
   - internal/playerskin
   - web/carbon-panel/src/lib/features/players
+  - web/carbon-panel/src/routes/players
 sources:
   - title: ADR 0054
     resource: ../../docs/adr/0054-player-last-seen-semantics.md
@@ -42,6 +43,10 @@ sources:
   atlas draws. A definitively unavailable or rejected texture collapses to
   the compact face rather than leaving an empty reserved box; list rows keep
   the compact face.
+- The detail route uses its authorized profile response's online identity for
+  same-scope skin reads before a player joins. Offline profiles still resolve
+  through the scoped roster and server usercache. A portrait is never evidence
+  of a join or allowlist readback.
 
 # Read next
 

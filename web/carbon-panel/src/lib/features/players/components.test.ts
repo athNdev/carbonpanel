@@ -260,6 +260,20 @@ test('skin reads are scoped to the player server for server-scoped moderators', 
 	assert.doesNotMatch(roster, /skinRef=\{player\.skinRef\}\s*\n\s*\{serverId\}/);
 });
 
+test('player detail can load a public skin before a scoped roster row exists', () => {
+	const detail = readFileSync(
+		new URL('../../../routes/players/[key]/+page.svelte', import.meta.url),
+		'utf8'
+	);
+	assert.match(detail, /const ref = detail\?\.ref;/);
+	assert.match(
+		detail,
+		/if \(ref\?\.identityKey && ref\.uuid && !ref\.offlineUuid\) \{\s*skinRef = ref\.identityKey;\s*skinAvailable = true;/
+	);
+	assert.match(detail, /else if \(detail\) \{\s*(?:\/\/[^\n]*\n\s*)?void loadSkinRef\(mine\);/);
+	assert.match(detail, /serverId=\{primaryServerId\}/);
+});
+
 test('player detail renders a static full-body canvas while list rows stay face-only', () => {
 	const avatar = readFileSync(
 		new URL('../../components/player-avatar.svelte', import.meta.url),
