@@ -2656,6 +2656,10 @@ class ChannelPromotionTests(unittest.TestCase):
         # authorize alias promotion, restore the exact prior docs bytes inside
         # the stable transaction so the public marker cannot stay ahead.
         by_id = {step.get("id"): step for step in steps if step.get("id")}
+        alias_probe = by_id["stable_aliases"]
+        self.assertLess(steps.index(by_id["prior"]), steps.index(alias_probe))
+        self.assertEqual(alias_probe["env"]["PRIOR"], "${{ steps.prior.outputs.prior_receipt }}")
+        self.assertIn('--digest "$PRIOR_DIGEST" --commit "$PRIOR_COMMIT"', alias_probe["run"])
         docs_compensate = by_id["docs_compensate"]
         self.assertEqual(docs_compensate.get("with", {}).get("artifact_name"),
                          "github-pages-prior-stable")
