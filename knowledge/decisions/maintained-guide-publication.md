@@ -33,6 +33,8 @@ sources:
 - Both website publishers qualify Stable from matching public docs indexes,
   GitHub Latest, its peeled release tag and release-manifest digest, and the
   matching Linux amd64/arm64 OCI identity in both registries. The verified
+  product channels `stable` and `latest` refer to the same published release.
+  Exact release version tags are separately maintained for pinned pulls. The
   Stable tag, revision and digest are supplied to the builder and validator;
   the legacy render fallback requires exact equality to the verified public
   release. The guide receipt schema is unchanged.

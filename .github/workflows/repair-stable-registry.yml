@@ -1,0 +1,117 @@
+# SPDX-License-Identifier: MPL-2.0
+name: Repair the verified Stable 2.2.0 registry mirror
+
+on:
+  workflow_dispatch:
+    inputs:
+      repair:
+        description: Restore the exact published image graph and converge the verified Stable tags
+        required: true
+        type: boolean
+        default: false
+
+concurrency:
+  group: pages-deploy
+  cancel-in-progress: false
+  queue: max
+
+permissions:
+  contents: read
+  actions: read
+  packages: write
+
+jobs:
+  repair:
+    if: github.ref == 'refs/heads/main' && github.repository == 'athNdev/carbonpanel' && inputs.repair
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      GH_TOKEN: ${{ github.token }}
+      HUB: docker.io/atharvnaphade/carbonpanel
+      GHCR: ghcr.io/athndev/carbonpanel
+      VERSION: '2.2.0'
+      COMMIT: f465b1ab915125ea0d1216be5cadea7ce2d753d2
+      DIGEST: sha256:abc152b1a816caa622ed40304781c88035cd0031c81a3b88d87e9f62513039d2
+      PRIOR_LATEST: sha256:c66927f45d8ff50b9b89a6b482b0f4b61a5342e28b9cec016b7192c1236b8ca8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Verify approved exact main and Stable release identity
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq .commit.sha)" = "$GITHUB_SHA"
+          python3 scripts/release.py verify-main-ci --commit "$GITHUB_SHA"
+          python3 scripts/release.py verify-release-record --version "carbonpanel-v$VERSION" \
+            --commit "$COMMIT" --digest "$DIGEST"
+          curl -fsS https://carbonpanel.dev/version-index.json | jq -e \
+            --arg version "$VERSION" --arg c "$COMMIT" --arg d "$DIGEST" \
+            '.channels.stable | .version == $version and .commit == $c and .image.digest == $d'
+      - name: Install pinned registry tool
+        run: |
+          curl -fsSL --retry 3 \
+            https://github.com/regclient/regclient/releases/download/v0.12.0/regctl-linux-amd64 \
+            -o "$RUNNER_TEMP/regctl"
+          echo "5d29de7d03b04b50e03d7504bf57430d0d0cb434ffa126989b09960f1b0180e4  $RUNNER_TEMP/regctl" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/regctl"
+          printf '%s\n' "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - name: Verify the complete source index and permitted destination tags
+        run: |
+          set -euo pipefail
+          test "$(regctl image digest "$HUB:stable")" = "$DIGEST"
+          test "$(regctl image digest "$GHCR:stable")" = "$DIGEST"
+          source="$(regctl manifest get "$HUB@$DIGEST" --format raw-body)"
+          jq -e '[.manifests[] | select(.platform.os == "linux") | .platform.architecture] | sort == ["amd64","arm64"]' <<<"$source"
+          for child in $(jq -er '.manifests[].digest' <<<"$source"); do
+            test "$(regctl image digest "$HUB@$child")" = "$child"
+          done
+          for registry in "$HUB" "$GHCR"; do
+            latest="$(regctl image digest "$registry:latest")"
+            test "$latest" = "$PRIOR_LATEST" || test "$latest" = "$DIGEST"
+          done
+          # Hub's version tag was explicitly pruned. A conflicting live tag must never be overwritten.
+          hub_tags="$(regctl tag ls "$HUB")"
+          if grep -Fxq "$VERSION" <<<"$hub_tags"; then
+            test "$(regctl image digest "$HUB:$VERSION")" = "$DIGEST"
+          fi
+          test "$(regctl image digest "$GHCR:$VERSION")" = "$DIGEST"
+      - name: Authenticate to the two approved application registries
+        env:
+          HUB_USER: ${{ secrets.DOCKER_HUB_USERNAME || secrets.DOCKERHUB_USERNAME }}
+          HUB_TOKEN: ${{ secrets.DOCKER_HUB_PASSWORD || secrets.DOCKERHUB_TOKEN }}
+          GHCR_USER: ${{ github.actor }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$HUB_TOKEN" | regctl registry login docker.io --user "$HUB_USER" --pass-stdin
+          printf '%s' "$GH_TOKEN" | regctl registry login ghcr.io --user "$GHCR_USER" --pass-stdin
+      - name: Repair the missing GHCR children and update only the intended Stable tags
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq .commit.sha)" = "$GITHUB_SHA"
+          regctl image copy --force-recursive "$HUB@$DIGEST" "$GHCR@$DIGEST"
+          # The Stable anchor itself is unchanged. Before touching the aliases, prove both real platform configs.
+          test "$(regctl image digest "$GHCR:stable")" = "$DIGEST"
+          for arch in amd64 arm64; do
+            regctl image inspect "$GHCR@$DIGEST" --platform "linux/$arch" --format '{{json .}}' | jq -e \
+              --arg c "$COMMIT" '.config.Labels["org.opencontainers.image.revision"] == $c'
+          done
+          regctl image copy "$HUB@$DIGEST" "$HUB:$VERSION"
+          regctl image copy "$HUB@$DIGEST" "$HUB:latest"
+          regctl image copy "$GHCR@$DIGEST" "$GHCR:latest"
+      - name: Verify both public registries without publication credentials
+        run: |
+          set -euo pipefail
+          export REGCTL_CONFIG="$RUNNER_TEMP/regctl-anonymous.json"
+          export DOCKER_CONFIG="$RUNNER_TEMP/docker-anonymous"
+          printf '{}\n' > "$REGCTL_CONFIG"
+          mkdir -p "$DOCKER_CONFIG"
+          for registry in "$HUB" "$GHCR"; do
+            for tag in stable latest "$VERSION"; do
+              test "$(regctl image digest "$registry:$tag")" = "$DIGEST"
+            done
+            for arch in amd64 arm64; do
+              regctl image inspect "$registry@$DIGEST" --platform "linux/$arch" --format '{{json .}}' | jq -e \
+                --arg c "$COMMIT" '.config.Labels["org.opencontainers.image.revision"] == $c'
+            done
+          done

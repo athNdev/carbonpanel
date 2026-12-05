@@ -124,7 +124,9 @@ class PublishedStableTests(unittest.TestCase):
         present = {name: ("present", {"digest": stable["digest"], "revision": stable["commit"],
                                       "platforms": gate.release.REQUIRED_PLATFORMS})
                    for name in gate.release.CHANNEL_REGISTRIES}
-        observations = {name: present for name in ("latest", "stable", stable["version"])}
+        references = (("latest", "stable", stable["version"])
+                      if stable["tag"] == gate.release.LEGACY_STABLE_TAG else ("stable", "latest"))
+        observations = {name: present for name in references}
         observations.update(alias_override or {})
         with patch.object(gate, "github_api", return_value=(
             lambda url: json.dumps(latest if url.endswith("/releases/latest")
@@ -136,7 +138,7 @@ class PublishedStableTests(unittest.TestCase):
             result = gate.qualify_public_stable(self.index, "athNdev/carbonpanel")
             provenance.assert_called_once_with(f"v{stable['version']}", stable["commit"],
                                                stable["digest"], [[latest]], git_tag=stable["tag"])
-            self.assertEqual([call.args[0] for call in observe.call_args_list], list(observations))
+            self.assertEqual([call.args[0] for call in observe.call_args_list], list(references))
             return result
 
     def test_newer_release_renders_and_checks_against_the_observed_identity(self):
@@ -166,7 +168,7 @@ class PublishedStableTests(unittest.TestCase):
             ({"peeled_revision": "d" * 40}, "peel"),
             ({"manifest_verified": False}, "release provenance"),
             ({"alias_override": {"stable": partial}}, "registry evidence"),
-            ({"alias_override": {"2.0.1": partial}}, "registry evidence"),
+            ({"alias_override": {"latest": partial}}, "registry evidence"),
         )
         for kwargs, reason in cases:
             with self.subTest(kwargs=kwargs), self.assertRaisesRegex(ValueError, reason):

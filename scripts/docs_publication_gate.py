@@ -239,7 +239,8 @@ def qualify_public_stable(document, repository):
                                                        [[latest]], git_tag=tag)
     if not verified:
         raise ValueError("Stable release provenance failed: " + reason)
-    for reference in ("latest", "stable", stable["version"]):
+    references = ("latest", "stable", stable["version"]) if legacy else ("stable", "latest")
+    for reference in references:
         observations = release.channel_observe(reference)
         if legacy and reference == "stable" and all(
                 observations.get(registry, [None])[0] == "absent"
