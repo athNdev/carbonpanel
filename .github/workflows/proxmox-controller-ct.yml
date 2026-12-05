@@ -188,8 +188,15 @@ jobs:
           CI_VERIFIED: ${{ steps.ci.outputs.verified }}
         run: |
           identity="oss-runtime $REPOSITORY $RUN_ID $VERSION ${SHA:0:12} ${ART_SHA:0:12}"
+          read -r LIVE_STABLE_VERSION LIVE_STABLE_COMMIT LIVE_STABLE_DIGEST LIVE_STABLE_AMD64_DIGEST <<EOF
+          $(python3 -c "import json; v=json.load(open('docs/version-index.json')); m=json.load(open('packaging/proxmox-controller-ct/manifest.json')); c=m['controller']; s=v['stable']; print(s['version'], s['commit'], s['digest'], c['amd64_manifest_digest'])")
+          EOF
           args=(--event workflow_dispatch --ref refs/heads/main --trusted-sha "$SHA"
-                --version "$VERSION" --artifact-sha256 "$ART_SHA" --identity "$identity" --publish)
+                --version "$VERSION" --artifact-sha256 "$ART_SHA" --identity "$identity" --publish
+                --live-stable-version "$LIVE_STABLE_VERSION"
+                --live-stable-commit "$LIVE_STABLE_COMMIT"
+                --live-stable-digest "$LIVE_STABLE_DIGEST"
+                --live-stable-amd64-digest "$LIVE_STABLE_AMD64_DIGEST")
           [ "$CI_VERIFIED" = "true" ] && args+=(--ci-success)
           python3 scripts/proxmox_controller_ct.py publish-gate "${args[@]}" > "$RUNNER_TEMP/gate.json"
           allowed=$(python3 -c 'import json,sys;print("true" if json.load(open(sys.argv[1]))["allowed"] else "false")' "$RUNNER_TEMP/gate.json")
