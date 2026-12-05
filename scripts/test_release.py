@@ -3532,6 +3532,19 @@ class NightlyActivationTests(unittest.TestCase):
         self.assertEqual(result["digest"], self.DIGEST)
         self.assertEqual(result["revision"], self.COMMIT)
 
+    def test_ghcr_only_requires_verified_multiarch_evidence(self):
+        info = {"digest": self.DIGEST, "revision": self.COMMIT,
+                "platforms": [["linux", "amd64"], ["linux", "arm64"]]}
+        present = {"ghcr": ("present", info)}
+        self.assertEqual(release.nightly_activation_decision(present, ghcr_only=True)["action"], "activate")
+        for evidence in ({}, {"ghcr": ("unknown", {})},
+                         {"ghcr": ("present", {**info, "platforms": [["linux", "amd64"]]})},
+                         {"ghcr": ("present", {**info, "revision": "main"})},
+                         {**present, "docker_hub": ("unknown", {})}):
+            with self.subTest(evidence=evidence):
+                result = release.nightly_activation_decision(evidence, ghcr_only=True)
+                self.assertEqual(result["action"], "blocked")
+
 
 class NightlyGhcrMirrorTests(unittest.TestCase):
     """Authorized Nightly sha mirroring to GHCR is digest-preserving and fail-closed."""
