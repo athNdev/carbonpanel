@@ -297,7 +297,8 @@ func recreationRetryRequired(server *storage.Server, msg *v1.UpdateServerRequest
 	if server.Status != storage.StatusError {
 		return false
 	}
-	return msg.GetMaxPlayers() > 0 || msg.GetClearAdditionalPorts() || len(msg.GetAdditionalPorts()) > 0 || msg.GetDockerOverrides() != nil
+	clearNeedsRetry := msg.GetClearAdditionalPorts() && len(server.AdditionalPorts) > 0
+	return msg.GetMaxPlayers() > 0 || clearNeedsRetry || len(msg.GetAdditionalPorts()) > 0 || msg.GetDockerOverrides() != nil
 }
 
 func (s *ServerService) checkAdditionalHostPorts(ctx context.Context, nodeID string, ports []*v1.AdditionalPort) error {
@@ -2235,7 +2236,8 @@ func (s *ServerService) UpdateServer(ctx context.Context, req *connect.Request[v
 		// effective runtime change needs a host port check, lease replacement
 		// and container recreation; a renamed port label is persisted without
 		// touching Docker.
-		if additionalPortRuntimeChanged(server.AdditionalPorts, additionalPorts) {
+		runtimeChanged := additionalPortRuntimeChanged(server.AdditionalPorts, additionalPorts)
+		if runtimeChanged {
 			if err := s.checkAdditionalHostPorts(ctx, server.NodeID, additionalPorts); err != nil {
 				return nil, err
 			}
@@ -2272,7 +2274,23 @@ func (s *ServerService) UpdateServer(ctx context.Context, req *connect.Request[v
 			needsRecreation = true
 		}
 		server.AdditionalPorts = additionalPorts
-		releaseAdditionalLeases = msg.ClearAdditionalPorts
+		if msg.ClearAdditionalPorts {
+			if runtimeChanged {
+				releaseAdditionalLeases = true
+			} else if len(server.AdditionalPorts) == 0 {
+				// An explicit clear of an already-empty set is a no-op. The only
+				// exception is a previous failed clear that left the stored row
+				// empty but the old lease/container binding still in place.
+				leases, listErr := s.store.ListAdditionalPortLeases(ctx, server.ID)
+				if listErr != nil {
+					return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to read additional port leases: %w", listErr))
+				}
+				if len(leases) > 0 {
+					releaseAdditionalLeases = true
+					needsRecreation = true
+				}
+			}
+		}
 	}
 
 	// Handle docker overrides update

@@ -640,3 +640,62 @@ func TestUpdateServer_FailedLastPortRemovalKeepsTheOldLeaseAndReportsFailure(t *
 		t.Fatalf("remaining port leases = %+v, want the old 28100 lease", leases)
 	}
 }
+
+func TestUpdateServer_ClearAdditionalPortsAlreadyEmptyIsNoOp(t *testing.T) {
+	tests := []struct {
+		name   string
+		status storage.ServerStatus
+	}{
+		{name: "errored", status: storage.StatusError},
+		{name: "stopped", status: storage.StatusStopped},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			store, server := newWholeFormUpdateServer(t)
+			defer func() { _ = store.Close() }()
+			server.Status = tc.status
+			server.AdditionalPorts = nil
+			if tc.status != storage.StatusRunning {
+				server.ContainerID = ""
+			}
+			if err := store.UpdateServer(context.Background(), server); err != nil {
+				t.Fatalf("seed server: %v", err)
+			}
+			if err := store.ReplaceAdditionalPortLeases(context.Background(), server.NodeID, server.ID, nil); err != nil {
+				t.Fatalf("seed empty leases: %v", err)
+			}
+			// No docker client: any recreation attempt would fail.
+			svc := &ServerService{store: store, config: &config.Config{}, log: logger.New()}
+
+			_, err := svc.UpdateServer(ctxWithRole("operator"), connect.NewRequest(&v1.UpdateServerRequest{
+				Id:                   server.ID,
+				ClearAdditionalPorts: true,
+			}))
+			if err != nil {
+				t.Fatalf("UpdateServer() error = %v, want no-op success", err)
+			}
+
+			updated, err := store.GetServer(context.Background(), server.ID)
+			if err != nil {
+				t.Fatalf("reload server: %v", err)
+			}
+			if len(updated.AdditionalPorts) != 0 {
+				t.Fatalf("stored additional ports = %+v, want empty", updated.AdditionalPorts)
+			}
+			if updated.Status != tc.status {
+				t.Fatalf("status = %q, want %q", updated.Status, tc.status)
+			}
+			if updated.ContainerID != server.ContainerID {
+				t.Fatalf("container id = %q, want %q", updated.ContainerID, server.ContainerID)
+			}
+
+			var leases []storage.BackendPortLease
+			if err := store.DB().Where("server_id = ?", server.ID).Find(&leases).Error; err != nil {
+				t.Fatalf("load port leases: %v", err)
+			}
+			if len(leases) != 0 {
+				t.Fatalf("port leases = %+v, want none", leases)
+			}
+		})
+	}
+}
