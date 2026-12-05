@@ -9,7 +9,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
-- Docker Overrides now sends the visual memory request in MiB. Entering 2048 requests a 2 GiB container limit. If you saved an override with the affected visual editor, reopen Docker Overrides and re-enter the intended amount. The update preserves existing saved values.
+- Docker Overrides now sends the visual memory request in MiB. Entering 2048 requests a 2 GiB container limit. If you saved an override with the affected visual editor, reopen Docker Overrides and re-enter the intended amount. Existing saved values are preserved, including JSON-only fields when you edit the override visually.
 
 ## [2.2.0] - 2026-12-05
 

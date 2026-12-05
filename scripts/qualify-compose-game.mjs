@@ -243,7 +243,6 @@ async function main() {
         environment: { ONLINE_MODE: "FALSE" },
         memoryLimit: String(nextMib),
       },
-      requestId: "compose-qualification-update-memory-" + nextMib,
     });
     state.memoryLimitMib = nextMib;
     writeFileSync(stateFile, JSON.stringify(state), { mode: 0o600 });

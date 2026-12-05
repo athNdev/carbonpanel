@@ -458,7 +458,11 @@ test('docker overrides memory input keeps MiB values faithful and parity with JS
 	// Clear to undefined, and visual/JSON parity (both yield MiB).
 	const emitted: Array<Record<string, unknown> | undefined> = [];
 	const ui3 = mountUi(DockerOverridesEditor, {
-		overrides: create(DockerOverridesSchema, { memoryLimit: 2048n }),
+		overrides: create(DockerOverridesSchema, {
+			memoryLimit: 2048n,
+			shmSize: 67108864n,
+			extraHosts: ['fixture.local:127.0.0.1']
+		}),
 		collapsible: false,
 		onchange: (overrides: Record<string, unknown> | undefined) => emitted.push(overrides)
 	});
@@ -469,6 +473,8 @@ test('docker overrides memory input keeps MiB values faithful and parity with JS
 		await flush(0);
 		const cleared = emitted.at(-1) as Record<string, unknown> | undefined;
 		assert.equal(cleared?.memoryLimit, undefined);
+		assert.equal(cleared?.shmSize, 67108864n);
+		assert.deepEqual(cleared?.extraHosts, ['fixture.local:127.0.0.1']);
 
 		fill(memory, '4096');
 		await flush(0);
