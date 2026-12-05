@@ -481,8 +481,8 @@ class CandidateTests(unittest.TestCase):
     def test_checked_in_2_2_0_candidate_ledger_validates(self):
         c = ct.load_candidate(ct.CANDIDATES / "2.2.0.json")
         self.assertEqual(c["product"]["version"], "2.2.0")
-        self.assertEqual(c["product"]["stage_run"], "47450636793")
-        self.assertEqual(c["product"]["commit"], "57417b21472967b23a3965c04d2c55a22c1538f1")
+        self.assertEqual(c["product"]["stage_run"], "47457961992")
+        self.assertEqual(c["product"]["commit"], "f465b1ab915125ea0d1216be5cadea7ce2d753d2")
         self.assertEqual(c["product"]["stage_digest"], c["image"]["distribution_digest"])
 
     def test_candidate_refusals_are_pinned(self):
