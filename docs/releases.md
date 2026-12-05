@@ -290,7 +290,9 @@ artifact, deploy a candidate docs build and confirm its PUBLIC marker over HTTPS
 before moving aliases, then deploy the final docs and confirm both registry
 aliases and the live marker/dropdown agree on the same revision and digest. A
 full receipt records the revision, both digests, before/after alias state, docs
-artifact hash, public marker URLs/status, run IDs and timestamps. Retry uses the
+artifact hash, public marker URLs/status, run IDs and timestamps. The Nightly
+receipt hashes the served version index and uses fresh observations of both
+public aliases after the final site deployment. Retry uses the
 exact staged digest, never a rebuild or blind alias move; partial failure
 reconciles or rolls back to the prior verified receipt.
 

@@ -474,7 +474,7 @@ jobs:
       stage_action: ${{ steps.stage_decision.outputs.action }}
       action: ${{ steps.commit_decision.outputs.action }}
       digest: ${{ steps.stage.outputs.digest }}
-      receipt: ${{ steps.commit_decision.outputs.receipt }}
+      receipt: ${{ steps.final_verify.outputs.receipt }}
     steps:
       - name: Resolve the exact current main revision
         id: pinned
@@ -951,17 +951,36 @@ jobs:
         env:
           CHANNEL_COMMIT: ${{ steps.pinned.outputs.sha }}
           CHANNEL_DIGEST: ${{ steps.stage.outputs.digest }}
+          PRIOR: ${{ steps.stage_decision.outputs.prior_receipt }}
+          PROBE_URL: ${{ steps.probe.outputs.url }}
+          SOURCE_CI_RUN: ${{ github.event.workflow_run.id }}
         run: |
-          LIVE=$(curl -fsSL https://carbonpanel.dev/version-index.json | jq -c '.channels.nightly')
-          test "$(printf '%s' "$LIVE" | jq -r '.commit')" = "$CHANNEL_COMMIT"
-          test "$(printf '%s' "$LIVE" | jq -r '.image.digest')" = "$CHANNEL_DIGEST"
-          OBS=$(python3 scripts/release.py channel-observe --reference nightly | jq -c .observations)
-          test "$(printf '%s' "$OBS" | jq -r '.docker_hub[1].digest')" = "$CHANNEL_DIGEST"
-          test "$(printf '%s' "$OBS" | jq -r '.ghcr[1].digest')" = "$CHANNEL_DIGEST"
+          curl -fsSL https://carbonpanel.dev/version-index.json -o live-version-index.json
+          test "$(jq -er '.channels.nightly.commit' live-version-index.json)" = "$CHANNEL_COMMIT"
+          test "$(jq -er '.channels.nightly.image.digest' live-version-index.json)" = "$CHANNEL_DIGEST"
           curl -fsSL https://carbonpanel.dev/docs/ -o /dev/null
           curl -fsSL https://carbonpanel.dev/docs/getting-started/proxmox/ -o /dev/null
           curl -fsSL https://carbonpanel.dev/docs/nightly/getting-started/proxmox/ \
             | grep -q "raw.githubusercontent.com/athNdev/carbonpanel/main/scripts/proxmox/install-carbon-panel.sh"
+
+          # The stage only observes GHCR. Record both registries from the final
+          # alias checks, with the hash of the marker that was actually served.
+          OBS=$(python3 scripts/release.py channel-observe --reference nightly | jq -ce .observations)
+          SEQ=$(jq -er '.seq + 1' <<< "$PRIOR")
+          ACTIVE=$(env -u GITHUB_OUTPUT python3 scripts/release.py channel-active-receipt \
+            --channel nightly --aliases "$OBS" --docs-commit "$CHANNEL_COMMIT" \
+            --docs-digest "$CHANNEL_DIGEST" --seq "$SEQ" --timestamp "$(date -u +%Y-%m-%dT%H:%M:%SZ)")
+          DOCS_HASH=$(sha256sum live-version-index.json | cut -d' ' -f1)
+          RECEIPT=$(jq -ce --arg docs_hash "sha256:$DOCS_HASH" --argjson prior "$PRIOR" \
+            --arg probe "$PROBE_URL" --arg ci "$SOURCE_CI_RUN" --arg publication "$GITHUB_RUN_ID" '
+              .receipt | select(.verified == true) |
+              .docs_artifact_hash = $docs_hash |
+              .before = $prior.registries |
+              .marker_urls = {candidate:$probe,nightly:"https://carbonpanel.dev/docs/nightly/"} |
+              .run_ids = ({publication:$publication} + (if $ci == "" then {} else {ci:$ci} end))
+            ' <<< "$ACTIVE")
+          printf '%s\n' "$RECEIPT" > channel-receipt.json
+          printf 'receipt=%s\n' "$RECEIPT" >> "$GITHUB_OUTPUT"
 
       # Genuine failure branch. always() with explicit outcome checks and NO
       # commit_decision success guard (a deploy/probe failure skips that step).
@@ -1023,13 +1042,6 @@ jobs:
           echo "::error::channel transaction rolled back to the prior verified receipt; no success reported"
           exit 1
 
-      - name: Record the verified receipt as a workflow artifact (not main)
-        if: steps.final_verify.outcome == 'success'
-        env:
-          RECEIPT: ${{ steps.commit_decision.outputs.receipt }}
-        run: |
-          printf '%s\n' "$RECEIPT" > channel-receipt.json
-          python3 -c "import json; r=json.load(open('channel-receipt.json')); assert r['verified'] and r['registries']['docker_hub']==r['registries']['ghcr']"
       - name: Upload the channel receipt artifact
         if: steps.final_verify.outcome == 'success'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
