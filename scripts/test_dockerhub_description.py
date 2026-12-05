@@ -101,8 +101,18 @@ class DockerHubDescriptionTests(unittest.TestCase):
             self.assertEqual(summary["stable_version"], stable["version"])
             self.assertEqual(summary["stable_commit"], stable["commit"])
             text = body.read_text(encoding="utf-8")
-            self.assertIn("`" + stable["version"] + "` (`" + stable["tag"] + "`", text)
-            self.assertIn("docker pull atharvnaphade/carbonpanel:stable", text)
+            # Visible Stable marker: heading, dynamic release link, copyable pull block.
+            self.assertIn("### Current Stable", text)
+            self.assertIn("[" + stable["version"] + "](https://github.com/athNdev/carbonpanel/releases/tag/"
+                          + stable["tag"] + ")", text)
+            self.assertIn("```sh\ndocker pull atharvnaphade/carbonpanel:stable\n```", text)
+            self.assertIn("`latest` follows the Nightly channel.", text)
+            self.assertIn("Use a version tag such as `" + stable["version"] + "` to pin an exact release.", text)
+            # Machine-readable proof metadata remains in the body.
+            self.assertIn("<!-- stable-proof version=" + stable["version"]
+                          + " tag=" + stable["tag"]
+                          + " commit=" + stable["commit"]
+                          + " digest=" + stable["digest"] + " -->", text)
 
     def test_generated_body_has_absolute_links_and_both_channel_explanations(self):
         config = json.loads(CONFIG.read_text(encoding="utf-8"))
@@ -256,10 +266,15 @@ class DockerHubDescriptionTests(unittest.TestCase):
             text = body.read_text(encoding="utf-8")
             self.assertEqual(summary["stable_version"], "2.0.1")
             self.assertEqual(summary["stable_commit"], "1" * 40)
-            self.assertIn("`2.0.1` (`carbonpanel-v2.0.1`", text)
-            self.assertIn("docker pull atharvnaphade/carbonpanel:stable", text)
+            self.assertIn("### Current Stable", text)
+            self.assertIn("[2.0.1](https://github.com/athNdev/carbonpanel/releases/tag/carbonpanel-v2.0.1)", text)
+            self.assertIn("```sh\ndocker pull atharvnaphade/carbonpanel:stable\n```", text)
+            self.assertIn("latest` follows the Nightly channel", text)
+            # Machine-readable proof metadata stays present for the promoted identity.
+            self.assertIn("<!-- stable-proof version=2.0.1 tag=carbonpanel-v2.0.1 commit=" + "1" * 40
+                          + " digest=sha256:" + "2" * 64 + " -->", text)
             self.assertIn("sha256:" + "2" * 12, text)
-            self.assertNotIn("`" + LEGACY_VERSION + "`", text)
+            self.assertNotIn(LEGACY_VERSION, text)
             self.assertNotIn("The verified stable is", text)
             self.assertLessEqual(summary["bytes"], 25000)
 
@@ -275,8 +290,8 @@ class DockerHubDescriptionTests(unittest.TestCase):
             text = body.read_text(encoding="utf-8")
             self.assertEqual(summary["stable_source"], "live published version index")
             self.assertEqual(summary["stable_version"], "2.0.1")
-            self.assertIn("`2.0.1` (`carbonpanel-v2.0.1`", text)
-            self.assertNotIn("`" + LEGACY_VERSION + "`", text)
+            self.assertIn("[2.0.1](https://github.com/athNdev/carbonpanel/releases/tag/carbonpanel-v2.0.1)", text)
+            self.assertNotIn(LEGACY_VERSION, text)
             # A lagging live index must not silently move the body backwards.
             stale = Path(folder) / "stale.json"
             stale.write_text(json.dumps(legacy_index()), encoding="utf-8")
@@ -321,8 +336,9 @@ class DockerHubDescriptionTests(unittest.TestCase):
             summary = json.loads(generate_to(body, index=index).stdout)
             text = body.read_text(encoding="utf-8")
             self.assertEqual(summary["stable_version"], "3.0.0")
-            self.assertIn("`3.0.0` (`carbonpanel-v3.0.0`", text)
-            self.assertNotIn("`" + LEGACY_VERSION + "`", text)
+            self.assertIn("[3.0.0](https://github.com/athNdev/carbonpanel/releases/tag/carbonpanel-v3.0.0)", text)
+            self.assertIn("<!-- stable-proof version=3.0.0 tag=carbonpanel-v3.0.0 commit=" + "3" * 40, text)
+            self.assertNotIn(LEGACY_VERSION, text)
             self.assertLessEqual(summary["bytes"], 25000)
 
     def test_legacy_and_product_tags_share_release_contract_parsing(self):

@@ -50,10 +50,18 @@ HEADER = """\
 Self-hosted Minecraft server and modpack management with Docker. Build modpacks,
 look after your servers, and keep every block on your own terms.
 
-**Current Stable:** `{version}` (`{tag}`, commit `{commit_short}`, digest `{digest_short}`).
-Install Stable: `docker pull {repository}:stable`.
+### Current Stable
 
-[Full README](https://github.com/{github_repository}/blob/{ref}/README.md) · [Showcase captures](https://github.com/{github_repository}/tree/{showcase_ref}/assets/showcase) · [Documentation](https://carbonpanel.dev/docs/) · [MCP guide]({mcp_guide_url}) · [Docker image](https://hub.docker.com/r/{repository})
+[{version}](https://github.com/{github_repository}/releases/tag/{tag})
+<!-- stable-proof version={version} tag={tag} commit={commit} digest={digest} -->
+
+```sh
+docker pull {repository}:stable
+```
+
+`latest` follows the Nightly channel. Use a version tag such as `{version}` to pin an exact release.
+
+[Full README](https://github.com/{github_repository}/blob/{ref}/README.md) Â· [Showcase captures](https://github.com/{github_repository}/tree/{showcase_ref}/assets/showcase) Â· [Documentation](https://carbonpanel.dev/docs/) Â· [MCP guide]({mcp_guide_url}) Â· [Docker image](https://hub.docker.com/r/{repository})
 
 > Condensed Docker-focused view. The full README carries the complete feature,
 > MCP and development detail.
@@ -454,8 +462,8 @@ def build_body(config, readme_text, stable):
     parts = [HEADER.format(
         version=stable["version"],
         tag=stable["tag"],
-        commit_short=stable["commit"][:12],
-        digest_short=stable["digest"][:19] + "…",
+        commit=stable["commit"],
+        digest=stable["digest"],
         repository=config["repository"],
         github_repository=config["github_repository"],
         ref=config["ref"],
