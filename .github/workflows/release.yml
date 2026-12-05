@@ -513,7 +513,7 @@ jobs:
           password: ${{ github.token }}
       - name: Provision the OCI copy tool
         run: command -v skopeo >/dev/null || { sudo apt-get update && sudo apt-get install -y skopeo; }
-      - name: Preflight exact immutable version in the GHCR provenance record
+      - name: Preflight the exact immutable version in both registries
         id: preflight
         env:
           GH_TOKEN: ${{ github.token }}
@@ -523,13 +523,12 @@ jobs:
         # Read-only. Conflicting digests, unknown registry errors, partial
         # publication states and unverified commit/version provenance all fail
         # here before any write. An identical digest alone is not enough.
-        # OSS-535: immutable version tags are GHCR-only; Docker Hub receives only
-        # stable/nightly channel aliases.
+        # Each published version is immutable in both app repositories.
         run: |
           python3 scripts/release.py preflight-immutable \
             --version "$RELEASE_VERSION" --commit "$RELEASE_COMMIT" \
             --expected-digest "$EXPECTED_DIGEST" --staged-archive dist/verified-oci/image.oci.tar
-      - name: Copy the tested OCI bytes to immutable GHCR version tags
+      - name: Copy the tested OCI bytes to exact version tags
         id: push
         if: steps.preflight.outputs.action == 'publish'
         env:
@@ -551,7 +550,7 @@ jobs:
         run: |
           test "$(cat dist/verified-oci/distribution-digest.txt)" = "$DIGEST"
           echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"
-      - name: Verify immutable GHCR tag to digest and both architectures
+      - name: Verify the version tag digest and both architectures
         id: verify
         env:
           RELEASE_VERSION: ${{ needs.plan.outputs.version }}
@@ -700,7 +699,7 @@ jobs:
         with:
           version: '1.50.0'
           github_token: ${{ secrets.GITHUB_TOKEN }}
-      - name: Observe the exact immutable version in GHCR
+      - name: Observe the exact immutable version in both registries
         id: immutable
         env:
           RELEASE_VERSION: ${{ needs.plan.outputs.version }}
@@ -716,7 +715,7 @@ jobs:
           OBS: ${{ steps.immutable.outputs.observations }}
         run: |
           python3 .trusted-release/scripts/release.py verify-channel-parity \
-            --registries ghcr --observations "$OBS" --digest "$IMAGE_DIGEST" --commit "$RELEASE_COMMIT"
+            --observations "$OBS" --digest "$IMAGE_DIGEST" --commit "$RELEASE_COMMIT"
           GHCR=$(printf '%s' "$OBS" | jq -r '.ghcr[1].digest')
           test "$GHCR" = "$IMAGE_DIGEST"
           printf 'observed=%s\n' "$(jq -nc --arg g "$GHCR" '{ghcr:$g}')" >> "$GITHUB_OUTPUT"
@@ -1245,47 +1244,12 @@ jobs:
             --previous-binding "$(jq -er .verified <<< "$PRIOR")" \
             --immutable "$IMMUTABLE" --aliases "$ALIASES" --apply
 
-      - name: Promote latest to the same approved stable digest
-        id: latest_alias
-        if: >-
-          always() && needs.plan.outputs.channel == 'stable' &&
-          steps.stable_aliases.outcome == 'success'
-        env:
-          RELEASE_COMMIT: ${{ needs.plan.outputs.commit }}
-          IMAGE_DIGEST: ${{ needs.publish-immutable.outputs.digest }}
-        run: |
-          python3 - <<'PY'
-          import json, os, subprocess
-          from scripts import release
-          digest = os.environ['IMAGE_DIGEST']
-          commit = os.environ['RELEASE_COMMIT']
-          source = f"ghcr.io/{release.ghcr_repository()}@{digest}"
-          refs = {
-              'docker_hub': f"{release.DOCKER_HUB_IMAGE}:latest",
-              'ghcr': f"ghcr.io/{release.ghcr_repository()}:latest",
-          }
-          observations = {name: release.observe_reference(ref, strict=True) for name, ref in refs.items()}
-          if any(state == 'unknown' for state, _ in observations.values()):
-              raise SystemExit('latest alias state is unknown; refusing to move')
-          for name, ref in refs.items():
-              state, info = observations[name]
-              if state == 'present' and info.get('digest') == digest:
-                  continue
-              subprocess.run(['docker', 'buildx', 'imagetools', 'create', '--tag', ref, source], check=True)
-          obs = release._coerce_observation_map(release.channel_observe('latest'))
-          ok, reason = release.channel_oci_parity(obs, digest, commit)
-          if not ok:
-              raise SystemExit('latest alias verification failed: ' + reason)
-          print(json.dumps({'alias': 'latest', 'digest': digest, 'verified': True}))
-          PY
-
       # The GitHub release is exposed only AFTER this observation succeeds.
       - name: Verify promoted aliases by live observation before publication
         id: alias_verify
         if: >-
           always() && needs.plan.outputs.channel == 'stable' &&
-          steps.stable_aliases.outcome == 'success' &&
-          steps.latest_alias.outcome == 'success'
+          steps.stable_aliases.outcome == 'success'
         env:
           CHANNEL_DIGEST: ${{ needs.publish-immutable.outputs.digest }}
           RELEASE_COMMIT: ${{ needs.plan.outputs.commit }}
@@ -1323,9 +1287,11 @@ jobs:
           PRIOR_HASH: ${{ needs.stable-channel-transaction.outputs.prior_hash }}
         run: |
           PRIOR_DIGEST=$(printf '%s' "$PRIOR" | jq -r '.digest')
-          OBS=$(python3 scripts/release.py channel-observe --reference stable | jq -c .observations)
-          test "$(printf '%s' "$OBS" | jq -r '.docker_hub[1].digest')" = "$PRIOR_DIGEST"
-          test "$(printf '%s' "$OBS" | jq -r '.ghcr[1].digest')" = "$PRIOR_DIGEST"
+          for alias in stable latest; do
+            OBS=$(python3 scripts/release.py channel-observe --reference "$alias" | jq -c .observations)
+            test "$(printf '%s' "$OBS" | jq -r '.docker_hub[1].digest')" = "$PRIOR_DIGEST"
+            test "$(printf '%s' "$OBS" | jq -r '.ghcr[1].digest')" = "$PRIOR_DIGEST"
+          done
           LIVE_HASH=$(curl -fsSL https://carbonpanel.dev/version-index.json | sha256sum | cut -d' ' -f1)
           test "sha256:$LIVE_HASH" = "$PRIOR_HASH"
       - name: Fail the run when stable compensation was required

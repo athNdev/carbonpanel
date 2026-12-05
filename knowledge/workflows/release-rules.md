@@ -46,12 +46,9 @@ sources:
 - Publication is phased. A read-only preflight classifies each registry
   reference as absent, present or unknown; conflicts, unknown errors and partial
   states refuse. The immutable full-version tag is pushed and verified
-  (tag→digest, both Linux architectures) in GHCR before any alias move.
-  Docker Hub moving tags are only `stable`, `nightly`, `latest` (OSS-535):
-  `latest` follows Nightly after the live install index advertises `:stable`.
-  GHCR mirrors all three aliases and keeps immutable version/sha provenance;
-  and Docker Hub has only moving tags. Manual cleanup removes only allowlisted
-  Hub tag references after both channels verify. Stable aliases promote separately,
+  (tag→digest, both Linux architectures) in both registries before any alias move.
+  `stable` and `latest` move together on both registries. Nightly exports a
+  candidate by digest and moves only `nightly`. Stable aliases promote
   serialized, re-verified, monotonic by stable SemVer: no backwards move, no
   Stable alias from a prerelease. Unorderable/unknown alias state is
   refused/omitted with reason. RESUME requires more than identical tag digests: an operator-supplied verified digest,

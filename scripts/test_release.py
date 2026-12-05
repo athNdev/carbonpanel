@@ -644,7 +644,7 @@ class ReleaseTests(unittest.TestCase):
         # Corrected policy: stable/latest same approved Stable digest; no minor rolling tags.
         self.assertNotIn("promote-stable-alias", source)
         self.assertNotIn("--alias latest", source)
-        self.assertIn("Promote latest to the same approved stable digest", source)
+        self.assertIn("for alias in stable latest", source)
         self.assertIn("  stable-channel-transaction:\n", source)
         self.assertIn("channel-promote \\\n", source)
         self.assertIn("needs: [plan, publish-immutable, prepare-draft, stable-channel-transaction]", source)
@@ -1361,6 +1361,38 @@ class ReleaseTests(unittest.TestCase):
             self.assertNotIn(token, source)
         self.assertIn("channel-transaction", source)
         self.assertIn("Move the Nightly alias in both registries by verified digest", source)
+
+    def test_channel_writer_moves_stable_latest_together_and_nightly_alone(self):
+        before = "sha256:" + "a" * 64
+        target = "sha256:" + "b" * 64
+        registries = ("atharvnaphade/carbonpanel", "ghcr.io/athndev/carbonpanel")
+        for channel, names in (("stable", ("stable", "latest")), ("nightly", ("nightly",))):
+            with self.subTest(channel=channel):
+                references = {f"{registry}:{name}" for registry in registries for name in names}
+                tags = dict.fromkeys(references, before)
+
+                def write(command, **_):
+                    self.assertEqual(command[-1], f"ghcr.io/athndev/carbonpanel@{target}")
+                    tags[command[-2]] = target
+
+                with patch.object(release, "ghcr_repository", return_value="athndev/carbonpanel"), \
+                        patch.object(release, "observe_reference",
+                                     side_effect=lambda ref, **_: present(tags[ref])), \
+                        patch.object(release.subprocess, "run", side_effect=write) as copy:
+                    release._apply_channel_alias(channel, target, previous_digest=before)
+                self.assertEqual(copy.call_count, len(references))
+                self.assertEqual(tags, dict.fromkeys(references, target))
+
+    def test_conflicting_latest_refuses_all_stable_alias_writes(self):
+        prior = "sha256:" + "a" * 64
+        target = "sha256:" + "b" * 64
+        conflict = "sha256:" + "c" * 64
+        with patch.object(release, "observe_reference", side_effect=lambda reference, **_: present(
+                conflict if reference.endswith(":latest") else prior)), \
+                patch.object(release.subprocess, "run") as copy:
+            with self.assertRaisesRegex(ValueError, "changed outside"):
+                release._apply_channel_alias("stable", target, previous_digest=prior)
+        copy.assert_not_called()
 
     def test_nightly_workflow_wiring_and_verification_only_paths(self):
         import yaml
