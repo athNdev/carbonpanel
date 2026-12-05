@@ -170,14 +170,15 @@ Quiet surfaces, clear states and a shared set of foundations.
 
 Carbon Panel publishes two image channels from the same source.
 
-- **Stable** — `:latest` follows tested releases. Pin an immutable version tag
+- **Stable** — `:stable` follows tested releases. Pin an immutable version tag
   for an exact release; see the [Stable documentation](https://carbonpanel.dev/docs/)
   and [releases](https://github.com/athNdev/carbonpanel/releases).
-- **Nightly** — `:nightly` follows qualified main builds as a preview and may
-  contain changes ahead of Stable; see the [Nightly documentation](https://carbonpanel.dev/docs/nightly/).
+- **Nightly** — `:nightly` and `:latest` follow qualified main builds as a
+  preview and may contain changes ahead of Stable; see the
+  [Nightly documentation](https://carbonpanel.dev/docs/nightly/).
 
 The Current Stable shown on the Docker Hub page comes from the verified release
-contract.
+contract. Docker Hub `latest` follows Nightly, not Stable.
 
 ## Quick start
 
@@ -192,7 +193,8 @@ use `carbonpanel-vMAJOR.MINOR.PATCH` tags, while plain `v*` tags remain the
 separate Go/module domain. [Releases](https://github.com/athNdev/carbonpanel/releases)
 publishes the current Stable version and upgrade notes; check the
 [documentation version](https://carbonpanel.dev/docs/versions/) before following
-a guide. Prereleases never move `latest` or a minor alias.
+a guide. Prereleases never move `stable` or a minor alias. Docker Hub `latest`
+follows Nightly.
 
 ### 1. Download the repository and build or pull the image
 
@@ -208,7 +210,7 @@ Or pull the published multi-architecture image from
 [Docker Hub](https://hub.docker.com/r/atharvnaphade/carbonpanel):
 
 ```bash
-docker pull atharvnaphade/carbonpanel:latest
+docker pull atharvnaphade/carbonpanel:stable
 ```
 
 ### 2. Choose your persistent storage paths

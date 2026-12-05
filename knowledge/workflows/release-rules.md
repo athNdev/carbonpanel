@@ -46,12 +46,15 @@ sources:
 - Publication is phased. A read-only preflight classifies each registry
   reference as absent, present or unknown; conflicts, unknown errors and partial
   states refuse. The immutable full-version tag is pushed and verified
-  (tag→digest plus both Linux architectures in both registries) before any
-  alias moves. Aliases are promoted in separate, serialized, re-verified steps,
-  monotonically against published stable SemVer: no moving backwards, no
-  promotion from older versions, no `latest` from prereleases. An alias whose
-  ordering or immutability cannot be established is omitted with a recorded
-  reason rather than guessed. RESUME requires more than identical tag digests:
-  an operator-supplied verified digest, exact tag-to-commit identity and a
-  release manifest whose version, commit, revision and digest all match;
-  unknown or mismatched provenance refuses. Module images use the same split and
+  (tag→digest, both Linux architectures) in GHCR before any alias move.
+  Docker Hub moving tags are only `stable`, `nightly`, `latest` (OSS-535):
+  `latest` follows Nightly after the live install index advertises `:stable`.
+  GHCR mirrors all three aliases and keeps immutable version/sha provenance;
+  moving tags are moved by digest from GHCR and Docker Hub gets no
+  immutable version/sha/build tags. Stable aliases promote separately,
+  serialized, re-verified, monotonic by stable SemVer: no backwards move, no
+  Stable alias from a prerelease. Unorderable/unknown alias state is
+  refused/omitted with reason. RESUME requires more than identical tag digests: an operator-supplied verified digest,
+  exact tag-to-commit identity and a release manifest whose version, commit,
+  revision and digest all match; unknown or mismatched provenance refuses. Module
+  images use the same split and

@@ -3,6 +3,7 @@ import copy
 import itertools
 import unittest
 
+from scripts import release
 from scripts import stable_recovery as recovery
 
 
@@ -64,28 +65,33 @@ class InterruptedPublicationTests(unittest.TestCase):
     def aliases(self, items):
         result = {}
         it = iter(items)
-        for alias in ("latest", "stable"):
-            result[alias] = {registry: next(it) for registry in ("docker_hub", "ghcr")}
+        # OSS-535: only the stable alias is required (Docker Hub + GHCR).
+        for alias in ("stable",):
+            result[alias] = {registry: next(it) for registry in release.channel_registries("stable", alias_name=alias)}
         return result
 
     def test_every_partial_alias_write_is_classified_before_mutation(self):
-        for states in itertools.product((False, True), repeat=4):
+        registries = list(release.channel_registries("stable", "stable"))
+        for states in itertools.product((False, True), repeat=len(registries)):
             observations = self.aliases(self.observed(self.target if advanced else self.prior) for advanced in states)
             self.assertEqual((False, any(states)), recovery.classify_aliases(self.prior, self.target, observations.get))
         prior = self.observed(self.prior)
-        untouched = self.aliases((prior, prior, ["absent", {}], prior))
-        self.assertEqual((True, False), recovery.classify_aliases(self.prior, self.target, untouched.get))
-        for slot in range(4):
+        # One missing stable alias means first-publication setup is still needed.
+        missing_one = [copy.deepcopy(prior) for _ in registries]
+        missing_one[0] = ["absent", {}]
+        self.assertEqual((True, False), recovery.classify_aliases(self.prior, self.target, self.aliases(missing_one).get))
+        for slot in range(len(registries)):
             for invalid in (["unknown", {}], self.observed(self.target | {"commit": "f" * 40}),
                             ["present", {"digest": self.prior["digest"], "revision": self.prior["commit"],
                                          "platforms": [("linux", "amd64")]}]):
-                states = [copy.deepcopy(prior) for _ in range(4)]
+                states = [copy.deepcopy(prior) for _ in registries]
                 states[slot] = invalid
                 with self.subTest(slot=slot, invalid=invalid), self.assertRaises(ValueError):
                     recovery.classify_aliases(self.prior, self.target, self.aliases(states).get)
+        # A missing alias after some registries already advanced is unsafe.
+        mixed = [self.observed(self.target), ["absent", {}]]
         with self.assertRaises(ValueError):
-            recovery.classify_aliases(self.prior, self.target,
-                self.aliases((self.observed(self.target), prior, ["absent", {}], prior)).get)
+            recovery.classify_aliases(self.prior, self.target, self.aliases(mixed).get)
 
 
 if __name__ == "__main__":

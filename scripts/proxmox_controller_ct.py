@@ -707,7 +707,7 @@ def run_firstboot_fixture(firstboot_source, installer_source, image):
         if refused.returncode == 0:
             raise CtError("missing docker CLI was accepted")
         # refusal: moving image tag
-        (share / "controller-image.txt").write_text("atharvnaphade/carbonpanel:latest\n", encoding="utf-8")
+        (share / "controller-image.txt").write_text("atharvnaphade/carbonpanel:stable\n", encoding="utf-8")
         (state / "firstboot.done").unlink(missing_ok=True)
         shutil.rmtree(install)
         install.mkdir()

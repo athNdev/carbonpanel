@@ -50,8 +50,8 @@ def stable_index(tag, version, commit, digest):
     for stable in (index["stable"], index["channels"]["stable"]):
         stable.update({"tag": tag, "version": version, "commit": commit, "digest": digest})
     image = index["channels"]["stable"]["image"]
-    image.update({"digest": digest, "revision": commit, "tag": "latest",
-                  "docker_hub": "atharvnaphade/carbonpanel:latest"})
+    image.update({"digest": digest, "revision": commit, "tag": "stable",
+                  "docker_hub": "atharvnaphade/carbonpanel:stable"})
     return index
 
 
@@ -92,7 +92,7 @@ class DockerHubDescriptionTests(unittest.TestCase):
         # must not require editing these assertions.
         self.assertRegex(stable["version"], r"^\d+\.\d+\.\d+")
         self.assertRegex(stable["commit"], r"^[0-9a-f]{40}$")
-        self.assertEqual(stable["image_tag"], "latest")
+        self.assertEqual(stable["image_tag"], "stable")
         self.assertEqual(description.release_contract.version_from_release_tag(
             stable["tag"]), "v" + stable["version"])
         with tempfile.TemporaryDirectory() as folder:
@@ -102,8 +102,7 @@ class DockerHubDescriptionTests(unittest.TestCase):
             self.assertEqual(summary["stable_commit"], stable["commit"])
             text = body.read_text(encoding="utf-8")
             self.assertIn("`" + stable["version"] + "` (`" + stable["tag"] + "`", text)
-            self.assertIn("docker pull atharvnaphade/carbonpanel:"
-                          + stable["version"], text)
+            self.assertIn("docker pull atharvnaphade/carbonpanel:stable", text)
 
     def test_generated_body_has_absolute_links_and_both_channel_explanations(self):
         config = json.loads(CONFIG.read_text(encoding="utf-8"))
@@ -122,8 +121,8 @@ class DockerHubDescriptionTests(unittest.TestCase):
             self.assertIn("https://hub.docker.com/r/atharvnaphade/carbonpanel", body)
             self.assertIn("https://github.com/athNdev/carbonpanel/blob/main/docs/releases.md", body)
             self.assertIn("## Release channels", body)
-            self.assertIn("`:latest` follows tested releases", body)
-            self.assertIn("`:nightly` follows qualified main builds as a preview", body)
+            self.assertIn("`:stable` follows tested releases", body)
+            self.assertIn("`:nightly` and `:latest` follow qualified main builds", body)
             self.assertIn("contain changes ahead of Stable", body)
             self.assertNotIn("there is no `:stable` tag", body)
             self.assertNotIn("## AI assistant integration (MCP)", body)
@@ -137,7 +136,7 @@ class DockerHubDescriptionTests(unittest.TestCase):
         self.assertNotIn("The verified stable is", readme)
         self.assertNotIn("development snapshot", readme)
         self.assertNotIn("1.0.40", readme)
-        self.assertIn("Prereleases never move `latest` or a minor alias", readme)
+        self.assertIn("Prereleases never move `stable`", readme)
         with tempfile.TemporaryDirectory() as folder:
             target = Path(folder) / "body.md"
             generate_to(target)
@@ -258,7 +257,7 @@ class DockerHubDescriptionTests(unittest.TestCase):
             self.assertEqual(summary["stable_version"], "2.0.1")
             self.assertEqual(summary["stable_commit"], "1" * 40)
             self.assertIn("`2.0.1` (`carbonpanel-v2.0.1`", text)
-            self.assertIn("docker pull atharvnaphade/carbonpanel:2.0.1", text)
+            self.assertIn("docker pull atharvnaphade/carbonpanel:stable", text)
             self.assertIn("sha256:" + "2" * 12, text)
             self.assertNotIn("`" + LEGACY_VERSION + "`", text)
             self.assertNotIn("The verified stable is", text)

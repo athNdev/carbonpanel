@@ -161,8 +161,8 @@ def validate_channel_contract(document, stable_source=None):
                 problems.append(f"{name}.{key} must be the full-SHA commit URL")
     stable = channels["stable"]
     simage = stable.get("image", {}) if isinstance(stable, dict) else {}
-    if simage.get("tag") != "latest" or simage.get("stable_alias") != "stable":
-        problems.append("stable must pin latest and the stable alias")
+    if simage.get("tag") not in ("stable", "latest") or simage.get("stable_alias") != "stable":
+        problems.append("stable must pin the stable alias or the legacy latest alias")
     expected = stable_identity(stable_source) if stable_source is not None else STABLE_BASELINE
     actual = {"tag": stable.get("tag"), "version": stable.get("version"),
               "commit": stable.get("commit"), "digest": simage.get("digest")}

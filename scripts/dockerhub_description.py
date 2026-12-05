@@ -51,7 +51,7 @@ Self-hosted Minecraft server and modpack management with Docker. Build modpacks,
 look after your servers, and keep every block on your own terms.
 
 **Current Stable:** `{version}` (`{tag}`, commit `{commit_short}`, digest `{digest_short}`).
-Install the pinned image: `docker pull {repository}:{version}`.
+Install Stable: `docker pull {repository}:stable`.
 
 [Full README](https://github.com/{github_repository}/blob/{ref}/README.md) · [Showcase captures](https://github.com/{github_repository}/tree/{showcase_ref}/assets/showcase) · [Documentation](https://carbonpanel.dev/docs/) · [MCP guide]({mcp_guide_url}) · [Docker image](https://hub.docker.com/r/{repository})
 
@@ -72,7 +72,7 @@ STALE_STABLE_RE = re.compile(
     re.DOTALL,
 )
 STALE_STABLE_REPLACEMENT = (
-    "Prereleases never move `latest` or a minor alias. "
+    "Prereleases never move `stable`. "
     "See the Current Stable marker above for the published version."
 )
 VERSION_IN_BODY_RE = re.compile(r"\b\d+\.\d+\.\d+\b")
@@ -263,7 +263,7 @@ def prove_stable_publication(stable, releases_json=None, observations=None, mani
     A published docs index alone is not sufficient: Stable deploys the candidate
     index before aliases move and the GitHub release is exposed. Require a
     public, non-prerelease release record whose manifest matches, plus identical
-    verified `:latest` digest/revision in Docker Hub and GHCR. On any mismatch
+    verified `:stable` digest/revision in Docker Hub and GHCR. On any mismatch
     or unavailable provider, refuse so the last published body is preserved.
 
     `releases_json`, `observations` and `manifest` are offline opt-in fixtures;
@@ -292,7 +292,7 @@ def prove_stable_publication(stable, releases_json=None, observations=None, mani
         return False, "release provenance: " + reason, {"manifest": resolved_manifest}
     if observations is None:
         try:
-            observations = release_contract.channel_observe("latest")
+            observations = release_contract.channel_observe("stable")
         except (OSError, ValueError, TypeError) as error:
             return False, "registry observation unavailable: " + str(error), {}
     parity_ok, parity_reason = release_contract.channel_oci_parity(
