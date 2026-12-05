@@ -5,31 +5,31 @@
   "product": {
     "version": "2.2.0",
     "tag": "carbonpanel-v2.2.0",
-    "commit": "f763c81bae7ace4c68c5796698bf4ac10feae42d",
-    "stage_run": "47380712706",
+    "commit": "57417b21472967b23a3965c04d2c55a22c1538f1",
+    "stage_run": "47450636793",
     "stage_tag": "carbonpanel-v2.2.0",
-    "stage_digest": "sha256:2b15bfe58509d18a01fd8cff4e60e5327fb20021ce89692890c7be812170686a",
-    "stage_receipt_sha256": "007fff4048cbd02c481f88e0af399c4a297029bc0ea91645e32538269f44baee",
-    "release_manifest_sha256": "cc80775b113a7d97382f56529308cfff124660c68f8040efa343e386342f5870",
-    "checksums_sha256": "dd8bab2f1edc8d39044780d3367202fc53ec311917f058c38e17754f62a9fdff"
+    "stage_digest": "sha256:8c98adfb722e631205c4c61a7bf83ab65415f1a48a926e2050c8bc99f5a95ca9",
+    "stage_receipt_sha256": "bfc2959d430ed2e8deb7b8a47bfc990a3d954e0f4be9bb23a14bf4ddef39b4a7",
+    "release_manifest_sha256": "fd756b4494a9b1131e8be8d4c71dae3b571ded32c67d25f299cb6961a1a198c0",
+    "checksums_sha256": "b7cb94cbfe73bbebcb58159e593c4970efe641d83d8d3762cdc9335c85ef3138"
   },
   "linux_archive": {
     "name": "carbon-panel_v2.2.0_linux_amd64.tar.gz",
-    "sha256": "7eccb84b3bb225ca445a42904a57c48af92530c519a9a990663ab04e919e383d",
+    "sha256": "8be81026bf92c20e0a2ce7124c2a13417a9d9b65c7d754137c4bb26e69e7e3c8",
     "os": "linux",
     "arch": "amd64",
     "binaries": {
-      "carbon-panel": "ff4e7b0c9cd0704d62f18841e4aadab7cdf38ac2dfddfde83554164e9225b6cc",
-      "carbon-storage": "94a78acc89cd590bae977b380569a2ff6473c9629c663e27d860e8da78eb91e6"
+      "carbon-panel": "1f75168532bf06f8c3a40b4dd9ec2d2892827d0f0facdc705eb94a12a4ec4966",
+      "carbon-storage": "e3b68a7831047fe59eebc38699e276c37fbdeb836ca3356114135e64df556a31"
     }
   },
   "image": {
     "oci_archive": "image.oci.tar",
-    "distribution_digest": "sha256:2b15bfe58509d18a01fd8cff4e60e5327fb20021ce89692890c7be812170686a",
-    "amd64_manifest_digest": "sha256:c98e68e425b51f5be84151fc55482b25e55ef2b1654cc0b1b0d043c9900221c3",
-    "config_digest": "sha256:5646f91ae9f5874da000e3937395145e80a65f69937cb4628c59e9322b517e34",
-    "docker_archive_sha256": "1d18cb50e94baeef586b16d4a108c8820c34b81ce8c2313d5d48c14561bff051",
-    "docker_archive_size": 90859520,
+    "distribution_digest": "sha256:8c98adfb722e631205c4c61a7bf83ab65415f1a48a926e2050c8bc99f5a95ca9",
+    "amd64_manifest_digest": "sha256:c5e991ca012c219f00c446208d6d27353f50eec2b0deccf8b90d01911845199e",
+    "config_digest": "sha256:26ec996562b204c674ec640c2603b82bf1604e160357f696cba5d5cb14b0bf27",
+    "docker_archive_sha256": "a249eacfd01cc7975a62f6ede6bce03ead28c37912b57327233754aee79cbb55",
+    "docker_archive_size": 90869760,
     "repo_tag": "carbonpanel-candidate:2.2.0"
   }
 }

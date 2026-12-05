@@ -51,8 +51,9 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
         run: |
           python3 - <<'PY'
-          import json, os
-          c = json.load(open("packaging/proxmox-controller-ct/candidates/2.2.0.json"))
+          import os
+          from scripts.proxmox_controller_ct import load_candidate
+          c = load_candidate("packaging/proxmox-controller-ct/candidates/2.2.0.json")
           run = str(c["product"]["stage_run"])
           inp = os.environ.get("SOURCE_RUN_INPUT", "").strip()
           event = os.environ.get("EVENT_NAME", "")
@@ -91,10 +92,12 @@ jobs:
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/candidate/stage
       - name: Verify the Linux archive, image, receipt, checksums and release manifest
+        env:
+          PRODUCT_VERSION: ${{ steps.candidate.outputs.product_version }}
         run: |
           python3 scripts/proxmox_controller_ct.py verify-candidate \
             --candidate packaging/proxmox-controller-ct/candidates/2.2.0.json \
-            --linux-archive "$RUNNER_TEMP/candidate/release/carbon-panel_v${{ steps.candidate.outputs.product_version }}_linux_amd64.tar.gz" \
+            --linux-archive "$RUNNER_TEMP/candidate/release/carbon-panel_v${PRODUCT_VERSION}_linux_amd64.tar.gz" \
             --oci-archive "$RUNNER_TEMP/candidate/oci/image.oci.tar" \
             --stage-receipt "$RUNNER_TEMP/candidate/stage/stage.json" \
             --checksums "$RUNNER_TEMP/candidate/release/checksums.txt" \
@@ -169,10 +172,11 @@ jobs:
           sudo cp "$RUNNER_TEMP/rootfs/work/package-receipt.json" "$RUNNER_TEMP/package-receipt.json"
       - name: Assemble, archive and verify the candidate CT
         id: archive
+        env:
+          CT_VERSION: ${{ steps.candidate.outputs.artifact_version }}
         run: |
           PY="$(command -v python3)"
           SPEC=packaging/proxmox-controller-ct/candidates/2.2.0.json
-          CT_VERSION="${{ steps.candidate.outputs.artifact_version }}"
           sudo "$PY" scripts/proxmox_controller_ct.py build --staging "$RUNNER_TEMP/rootfs" \
             --prepared-rootfs "$RUNNER_TEMP/rootfs" --docker-key "$RUNNER_TEMP/docker.gpg" \
             --package-receipt "$RUNNER_TEMP/package-receipt.json" \

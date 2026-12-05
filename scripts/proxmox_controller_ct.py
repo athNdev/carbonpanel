@@ -1633,7 +1633,7 @@ def main(argv=None):
                 candidate_n=args.candidate_n, artifact_version=args.artifact_version)
             rendered = json.dumps(c, indent=2, sort_keys=False) + "\n"
             if args.out:
-                Path(args.out).write_text(rendered, encoding="utf-8")
+                Path(args.out).write_text(rendered, encoding="utf-8", newline="\n")
             print(rendered, end="")
         elif args.command == "build":
             print(json.dumps(build_rootfs(args.staging, m, fixture=args.fixture,
