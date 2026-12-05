@@ -16,6 +16,8 @@ on:
       - 'scripts/ct_release_draft_gate.py'
       - 'scripts/test_ct_release_draft_gate.py'
       - 'scripts/runtime_artifacts.py'
+      - 'scripts/ct_oci_mirror.py'
+      - 'scripts/test_ct_oci_mirror.py'
   workflow_dispatch:
     inputs:
       version:
@@ -50,7 +52,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Targeted fixtures (archive/root shape/ownership/startup/refusal/pin/publication/draft gates)
-        run: python3 -m unittest scripts.test_proxmox_controller_ct scripts.test_ct_release_draft_gate -v
+        run: python3 -m unittest scripts.test_proxmox_controller_ct scripts.test_ct_release_draft_gate scripts.test_ct_oci_mirror -v
       - name: Verify manifest against canonical Stable contract
         run: python3 scripts/proxmox_controller_ct.py verify-manifest
       - name: Install base-build tooling and pin the official Debian 13 key
@@ -217,6 +219,55 @@ jobs:
           allowed=$(python3 -c 'import json,sys;print("true" if json.load(open(sys.argv[1]))["allowed"] else "false")' "$RUNNER_TEMP/gate.json")
           echo "allowed=$allowed" >> "$GITHUB_OUTPUT"
           [ "$allowed" = "true" ] || { cat "$RUNNER_TEMP/gate.json"; exit 1; }
+
+  publish-oci:
+    name: Publish CT OCI artifact to GHCR
+    needs: [qualify, gate]
+    if: needs.gate.outputs.allowed == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+      packages: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v6.0.1
+        with:
+          python-version: '3.12'
+      - name: Install ORAS
+        run: |
+          set -euo pipefail
+          curl -fsSL https://github.com/oras-project/oras/releases/download/v1.2.0/oras_1.2.0_linux_amd64.tar.gz -o /tmp/oras.tgz
+          tar -C /usr/local/bin -xzf /tmp/oras.tgz oras
+      - name: Sign in to GHCR
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+      - name: Download the exact same-run artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.qualify.outputs.artifact_name }}
+          path: ${{ runner.temp }}/ct-oci/layers
+      - name: Plan, preflight, push and verify CT OCI artifact in GHCR
+        env:
+          VERSION: ${{ inputs.version }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          CREATED=$(git show -s --format=%cI "$SHA")
+          python3 scripts/ct_oci_mirror.py plan --layers "$RUNNER_TEMP/ct-oci/layers" \
+            --version "$VERSION" --source-sha "$SHA" --created "$CREATED" \
+            --out "$RUNNER_TEMP/ct-oci/out"
+          python3 scripts/ct_oci_mirror.py preflight --plan "$RUNNER_TEMP/ct-oci/out/plan.json" --execute
+          push_out=$(python3 scripts/ct_oci_mirror.py push --plan "$RUNNER_TEMP/ct-oci/out/plan.json" --target ghcr --execute)
+          echo "$push_out"
+          digest=$(python3 -c "import json,sys;print(json.loads(sys.stdin.read())['digest'])" <<< "$push_out")
+          python3 scripts/ct_oci_mirror.py verify-remote --plan "$RUNNER_TEMP/ct-oci/out/plan.json" --target ghcr --digest "$digest" --execute
+          echo "Published ghcr.io/athndev/carbonpanel-controller-ct:$VERSION@$digest"
 
   publish-select:
     name: Draft artifact-only preview release
