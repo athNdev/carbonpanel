@@ -477,6 +477,22 @@ func TestValidateJVMOptions_Dangerous(t *testing.T) {
 	}
 }
 
+func TestApplyOverrides_MemoryLimitSetsHostConfigMemoryAndSwap(t *testing.T) {
+	hostConfig := &container.HostConfig{}
+	config := &container.Config{}
+	overrides := &v1.DockerOverrides{MemoryLimit: 2048} // MiB
+
+	ApplyOverrides(overrides, config, hostConfig)
+
+	want := int64(2048) * 1024 * 1024
+	if hostConfig.Memory != want {
+		t.Fatalf("Memory = %d, want %d", hostConfig.Memory, want)
+	}
+	if hostConfig.MemorySwap != want {
+		t.Fatalf("MemorySwap = %d, want %d (zero-swap)", hostConfig.MemorySwap, want)
+	}
+}
+
 func TestValidateDockerOverridesConfinement_JVMOptions(t *testing.T) {
 	root := t.TempDir()
 	hostile := &v1.DockerOverrides{

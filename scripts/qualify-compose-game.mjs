@@ -168,6 +168,16 @@ async function main() {
     assert.ok(state.nodeId, "fixture node has no id");
     state.port = (await rpc("ServerService", "GetNextAvailablePort")).port;
     assert.ok(state.port, "no game port allocated");
+    const memoryOverrideMib = process.env.QUALIFY_MEMORY_LIMIT_MIB
+      ? Number(process.env.QUALIFY_MEMORY_LIMIT_MIB)
+      : undefined;
+    const dockerOverrides = { environment: { ONLINE_MODE: "FALSE" } };
+    if (memoryOverrideMib) {
+      // Proto/docker client unit is MiB; 2048 MiB becomes 2147483648 bytes in
+      // HostConfig.Memory/MemorySwap (the visual "2048 MB" editor value).
+      dockerOverrides.memoryLimit = String(memoryOverrideMib);
+      state.memoryLimitMib = memoryOverrideMib;
+    }
     const result = await rpc("ServerService", "CreateServer", {
       name: "compose-qualification",
       description: baselineDescription,
@@ -179,7 +189,7 @@ async function main() {
       node_id: state.nodeId,
       startImmediately: true,
       autoStart: true,
-      dockerOverrides: { environment: { ONLINE_MODE: "FALSE" } },
+      dockerOverrides,
       requestId: "compose-qualification-create",
     });
     state.id = result.server.id;
@@ -189,8 +199,78 @@ async function main() {
     writeFileSync(stateFile, JSON.stringify(state), { mode: 0o600 });
   }
 
-  if (phase === "stop") {
-    await rpc("ServerService", "StopServer", { id: state.id, requestId: "compose-qualification-stop" });
+  function dockerHostMemory(containerId) {
+    const inspected = JSON.parse(execFileSync("docker", [
+      "inspect", "--format", "{{json .HostConfig}}", containerId,
+    ], { encoding: "utf8" }).trim());
+    return { Memory: inspected.Memory, MemorySwap: inspected.MemorySwap };
+  }
+
+  function expectedMemoryLimitBytes(mib) {
+    return mib * 1024 * 1024;
+  }
+
+  if (phase === "assert-memory") {
+    const expectedMib = Number(process.env.QUALIFY_MEMORY_LIMIT_MIB || state.memoryLimitMib);
+    assert.ok(expectedMib, "assert-memory requires QUALIFY_MEMORY_LIMIT_MIB or state.memoryLimitMib");
+    const server = await serverRecord(state.id);
+    assert.equal(server.memory, 1024, "standard server memory must remain the requested 1024 MiB");
+    const override = server.dockerOverrides;
+    assert.ok(override, "GetServer must return dockerOverrides");
+    assert.equal(String(override.memoryLimit), String(expectedMib),
+      "GetServer must persist the exact memoryLimit override independently of standard memory");
+    assert.equal(override.environment?.ONLINE_MODE, "FALSE",
+      "existing fixture docker override environment must be preserved");
+    const containerId = server.containerId || readFileSync(stateFile + ".container", "utf8").trim();
+    assert.ok(containerId, "server has no container id for Docker memory inspection");
+    const host = dockerHostMemory(containerId);
+    const expectedBytes = expectedMemoryLimitBytes(expectedMib);
+    assert.equal(host.Memory, expectedBytes, "Docker HostConfig.Memory must match the memory override");
+    assert.equal(host.MemorySwap, expectedBytes, "Docker HostConfig.MemorySwap must match the 0-swap policy");
+    console.log("Memory override verified: server.memory=1024 MiB, dockerOverrides.memoryLimit=" + expectedMib +
+      " MiB, HostConfig.Memory=" + host.Memory + ", HostConfig.MemorySwap=" + host.MemorySwap);
+    return;
+  }
+
+  if (phase === "update-memory") {
+    const nextMib = Number(process.env.QUALIFY_MEMORY_LIMIT_MIB);
+    assert.ok(nextMib, "update-memory requires QUALIFY_MEMORY_LIMIT_MIB");
+    // Retain the existing fixture environment while changing only the memory
+    // override, matching the normal server-settings edit path.
+    await rpc("ServerService", "UpdateServer", {
+      id: state.id,
+      dockerOverrides: {
+        environment: { ONLINE_MODE: "FALSE" },
+        memoryLimit: String(nextMib),
+      },
+    });
+    state.memoryLimitMib = nextMib;
+    writeFileSync(stateFile, JSON.stringify(state), { mode: 0o600 });
+    const server = await serverRecord(state.id);
+    assert.equal(String(server.dockerOverrides?.memoryLimit), String(nextMib),
+      "UpdateServer must persist the updated memoryLimit override");
+    assert.equal(server.dockerOverrides?.environment?.ONLINE_MODE, "FALSE",
+      "UpdateServer must retain the existing fixture environment");
+    console.log("Updated memory override to " + nextMib + " MiB via UpdateServer");
+    return;
+  }
+
+  if (phase === "start") {
+    await rpc("ServerService", "StartServer", { id: state.id, requestId: "compose-qualification-start" });
+    const server = await waitFor("fixture Minecraft startup after memory update", 250, async () => {
+      const current = await serverRecord(state.id);
+      assert.equal(current.status, "SERVER_STATUS_RUNNING");
+      assert.ok(current.containerId, "server has no Docker container after start");
+      return current;
+    });
+    writeFileSync(stateFile + ".container", server.containerId + "\n");
+    console.log("Server started after memory override update, container " + server.containerId);
+    return;
+  }
+
+  if (phase === "stop" || phase === "stop-after-memory-update") {
+    // The two stops target different container incarnations.
+    await rpc("ServerService", "StopServer", { id: state.id, requestId: "compose-qualification-" + phase });
     await waitFor("fixture Minecraft shutdown", 90, async () => {
       const server = await serverRecord(state.id);
       assert.equal(server.status, "SERVER_STATUS_STOPPED");

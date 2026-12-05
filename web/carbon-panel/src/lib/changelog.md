@@ -5,6 +5,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [2.2.1] - 2026-12-05
+
+### Fixed
+
+- Docker Overrides now sends the visual memory request in MiB. Entering 2048 requests a 2 GiB container limit. If you saved an override with the affected visual editor, reopen Docker Overrides and re-enter the intended amount. Existing saved values are preserved, including JSON-only fields when you edit the override visually.
+
 ## [2.2.0] - 2026-12-05
 
 ### Added
@@ -175,7 +181,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Web UI with Carbon Design System.
 - Docker-based server isolation.
 
-[Unreleased]: https://github.com/athNdev/carbonpanel/compare/carbonpanel-v2.2.0...HEAD
+[Unreleased]: https://github.com/athNdev/carbonpanel/compare/carbonpanel-v2.2.1...HEAD
+[2.2.1]: https://github.com/athNdev/carbonpanel/compare/carbonpanel-v2.2.0...carbonpanel-v2.2.1
 [2.2.0]: https://github.com/athNdev/carbonpanel/compare/carbonpanel-v2.1.0...carbonpanel-v2.2.0
 [2.1.0]: https://github.com/athNdev/carbonpanel/compare/carbonpanel-v2.0.1...carbonpanel-v2.1.0
 [2.0.1]: https://github.com/athNdev/carbonpanel/compare/v1.0.40...carbonpanel-v2.0.1

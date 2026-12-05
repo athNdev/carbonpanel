@@ -13,7 +13,7 @@ one at https://mozilla.org/MPL/2.0/.
 	import { Plus, AlertCircle, Code, ChevronDown, ChevronRight, X } from '@lucide/svelte';
 	import type { DockerOverrides, VolumeMount } from '$lib/proto/carbonpanel/v1/common_pb';
 	import { DockerOverridesSchema, VolumeMountSchema } from '$lib/proto/carbonpanel/v1/common_pb';
-	import { create } from '@bufbuild/protobuf';
+	import { clone, create } from '@bufbuild/protobuf';
 	import {
 		DockerOverridesValidationError,
 		normalizeDockerOverrides,
@@ -108,32 +108,10 @@ one at https://mozilla.org/MPL/2.0/.
 		key: K,
 		value: DockerOverrides[K] | undefined
 	) {
-		if (!overrides) {
-			overrides = create(DockerOverridesSchema, {});
-		}
-
-		// Create a new instance with updated values
-		const updates = create(DockerOverridesSchema, {});
-
-		// Copy existing values
-		if (overrides.environment && Object.keys(overrides.environment).length > 0)
-			updates.environment = { ...overrides.environment };
-		if (overrides.volumes && overrides.volumes.length > 0) updates.volumes = [...overrides.volumes];
-		if (overrides.capAdd && overrides.capAdd.length > 0) updates.capAdd = [...overrides.capAdd];
-		if (overrides.capDrop && overrides.capDrop.length > 0) updates.capDrop = [...overrides.capDrop];
-		if (overrides.devices && overrides.devices.length > 0) updates.devices = [...overrides.devices];
-		if (overrides.networkMode) updates.networkMode = overrides.networkMode;
-		if (overrides.privileged !== undefined) updates.privileged = overrides.privileged;
-		if (overrides.user) updates.user = overrides.user;
-		if (overrides.memoryLimit) updates.memoryLimit = overrides.memoryLimit;
-		if (overrides.cpuLimit) updates.cpuLimit = overrides.cpuLimit;
-		if (overrides.cpusetCpus) updates.cpusetCpus = overrides.cpusetCpus;
-		if (overrides.restartPolicy) updates.restartPolicy = overrides.restartPolicy;
-		if (overrides.entrypoint && overrides.entrypoint.length > 0)
-			updates.entrypoint = [...overrides.entrypoint];
-		if (overrides.dns && overrides.dns.length > 0) updates.dns = [...overrides.dns];
-		if (overrides.labels && Object.keys(overrides.labels).length > 0)
-			updates.labels = { ...overrides.labels };
+		// Keep overrides supplied through JSON or the API when a visual field changes.
+		const updates = overrides
+			? clone(DockerOverridesSchema, overrides)
+			: create(DockerOverridesSchema);
 
 		// Update the specific field
 		if (
@@ -145,18 +123,8 @@ one at https://mozilla.org/MPL/2.0/.
 			(typeof value === 'number' && value === 0) ||
 			(typeof value === 'bigint' && value === 0n)
 		) {
-			// Only delete field when its not an array or object, set arrays and objects to empty
-			if (key == 'environment') {
-				updates.environment = {};
-			} else if (key == 'volumes') {
-				updates.volumes = [];
-			} else if (key == 'entrypoint') {
-				updates.entrypoint = [];
-			} else if (key == 'dns') {
-				updates.dns = [];
-			} else {
-				delete updates[key];
-			}
+			// A protobuf scalar must retain its default so the transport can omit it.
+			updates[key] = create(DockerOverridesSchema)[key];
 		} else {
 			updates[key] = value;
 		}
@@ -587,16 +555,16 @@ one at https://mozilla.org/MPL/2.0/.
 								type="number"
 								min="512"
 								placeholder="e.g., 8192"
-								value={overrides?.memoryLimit
-									? String(Number(overrides.memoryLimit) / 1024 / 1024)
-									: ''}
-								onchange={(e) =>
-									updateOverride(
-										'memoryLimit',
-										e.currentTarget.value
-											? BigInt(Number(e.currentTarget.value) * 1024 * 1024)
-											: undefined
-									)}
+								value={overrides?.memoryLimit ? overrides.memoryLimit.toString() : ''}
+								onchange={(e) => {
+									const raw = e.currentTarget.value.trim();
+									if (raw === '') {
+										updateOverride('memoryLimit', undefined);
+										return;
+									}
+									if (!/^\d+$/.test(raw)) return;
+									updateOverride('memoryLimit', BigInt(raw));
+								}}
 								{disabled}
 								class="[&_input]:h-8 [&_input]:text-xs"
 							/>
