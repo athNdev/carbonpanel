@@ -270,10 +270,7 @@ test('player detail can load a public skin before a scoped roster row exists', (
 		detail,
 		/if \(ref\?\.identityKey && ref\.uuid && !ref\.offlineUuid\) \{\s*skinRef = ref\.identityKey;\s*skinAvailable = true;/
 	);
-	assert.match(
-		detail,
-		/else if \(detail\) \{\s*(?:\/\/[^\n]*\n\s*)?void loadSkinRef\(mine\);/
-	);
+	assert.match(detail, /else if \(detail\) \{\s*(?:\/\/[^\n]*\n\s*)?void loadSkinRef\(mine\);/);
 	assert.match(detail, /serverId=\{primaryServerId\}/);
 });
 
