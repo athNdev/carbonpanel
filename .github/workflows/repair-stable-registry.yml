@@ -120,6 +120,24 @@ jobs:
                 --arg c "$COMMIT" '.config.Labels["org.opencontainers.image.revision"] == $c'
             done
           done
+      - name: Restore the active Nightly graph without retagging it
+        run: |
+          set -euo pipefail
+          marker="$(curl -fsS https://carbonpanel.dev/version-index.json | jq -ce '.channels.nightly')"
+          digest="$(jq -er '.image.digest | select(test("^sha256:[0-9a-f]{64}$"))' <<< "$marker")"
+          commit="$(jq -er '.commit | select(test("^[0-9a-f]{40}$"))' <<< "$marker")"
+          test "$(regctl image digest "$HUB:nightly")" = "$digest"
+          test "$(regctl image digest "$GHCR:nightly")" = "$digest"
+          for arch in amd64 arm64; do
+            regctl image inspect "$HUB@$digest" --platform "linux/$arch" --format '{{json .}}' | jq -e \
+              --arg c "$commit" '.config.Labels["org.opencontainers.image.revision"] == $c'
+          done
+          regctl image copy --force-recursive "$HUB@$digest" "$GHCR@$digest"
+          for arch in amd64 arm64; do
+            REGCTL_CONFIG="$RUNNER_TEMP/regctl-anonymous.json" DOCKER_CONFIG="$RUNNER_TEMP/docker-anonymous" \
+              regctl image inspect "$GHCR:nightly" --platform "linux/$arch" --format '{{json .}}' | jq -e \
+              --arg c "$commit" '.config.Labels["org.opencontainers.image.revision"] == $c'
+          done
       - name: Restore historical product releases without moving any channel tags
         if: inputs.restore_history
         run: |
