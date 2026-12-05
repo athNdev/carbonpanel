@@ -2243,10 +2243,13 @@ def verify_public_downloads(args):
 
 
 def verify_live_stable(tag, commit, digest):
-    for alias in ("stable", "latest"):
-        ok, reason = channel_oci_parity(_coerce_observation_map(channel_observe(alias)), digest, commit)
-        if not ok:
-            raise ValueError(f"Public {alias} alias disagrees with the prepared release: {reason}")
+    """Verify the public Stable channel only. Never claim or move latest.
+
+    OSS-535: `latest` follows Nightly and is not a Stable alias.
+    """
+    ok, reason = channel_oci_parity(_coerce_observation_map(channel_observe("stable")), digest, commit)
+    if not ok:
+        raise ValueError(f"Public stable alias disagrees with the prepared release: {reason}")
     indexes = []
     for route in ("/version-index.json", "/docs/version-index.json"):
         with urllib.request.urlopen("https://carbonpanel.dev" + route, timeout=60) as response:
@@ -2359,19 +2362,54 @@ CHANNEL_SELECTOR_LABELS = ("Stable", "Nightly")
 LEGACY_DOC_SNAPSHOTS = ("1.0.39", "3.0.0-alpha.1")
 CHANNEL_REGISTRIES = ("docker_hub", "ghcr")
 
-# OSS-535: the public Docker Hub application repo keeps only two moving tags
-# (stable, nightly). Immutable version/sha refs and other moving aliases are
+# OSS-535: the public Docker Hub application repo keeps only stable, nightly
+# and latest. `latest` follows Nightly's exact verified main digest (never a
+# Stable move). Immutable version/sha refs and other moving aliases are
 # published to GHCR, which remains the provenance/rollback record. Docker Hub
 # tags are moved by digest so redundant immutable tags can be removed safely.
-DOCKER_HUB_CHANNEL_TAGS = frozenset({"stable", "nightly"})
+DOCKER_HUB_CHANNEL_TAGS = frozenset({"stable", "nightly", "latest"})
+ALLOWED_DOCKERHUB_APP_TAGS = frozenset({"stable", "nightly", "latest"})
 IMMUTABLE_REGISTRIES = ("ghcr",)
+
+
+def dockerhub_cleanup_candidates(tags):
+    """Return Docker Hub app-repo tags that are outside the OSS-535 allowlist.
+
+    Read-only planning helper. It never calls registries or deletes tags.
+    """
+    candidates = []
+    seen = set()
+    for tag in tags:
+        if not isinstance(tag, str) or not tag or tag in seen:
+            continue
+        seen.add(tag)
+        if tag not in ALLOWED_DOCKERHUB_APP_TAGS:
+            candidates.append(tag)
+    return candidates
+
+
+def dockerhub_cleanup_candidates_cli(args):
+    source = json_argument(args.tags, default=None)
+    if source is None:
+        source = json.loads(Path(args.input).read_text(encoding="utf-8"))
+    if isinstance(source, dict) and "tags" in source:
+        source = source["tags"]
+    if not isinstance(source, list):
+        raise ValueError("Provide a JSON list of tag names or an object with tags")
+    candidates = dockerhub_cleanup_candidates(source)
+    values = {"allowed": sorted(ALLOWED_DOCKERHUB_APP_TAGS), "candidates": candidates,
+              "candidate_count": len(candidates)}
+    print(json.dumps(values, indent=2))
+    write_output({"candidates": json.dumps(candidates), "candidate_count": str(len(candidates))})
+    return values
 
 
 def channel_registries(channel, alias_name=None):
     """Registries that should carry a channel alias.
 
-    Docker Hub application policy: only stable and nightly. GHCR keeps the full
-    channel/immutable record used for verification and rollback.
+    Docker Hub application policy: stable, nightly and latest. `latest` follows
+    Nightly (moved with the nightly channel, never by Stable). GHCR mirrors all
+    three moving aliases and keeps the immutable provenance/rollback record.
     """
     name = alias_name or channel
     registries = ["ghcr"]
@@ -2621,9 +2659,15 @@ def channel_move_decision(channel, candidate_commit, candidate_digest,
             channel, candidate_commit, candidate_digest,
             alias_observations or {}, previous, ancestry)
 
-    # OCI channels qualify only after BOTH registries serve the same digest.
+    # OCI channels qualify only after the immutable image is verified in the
+    # registries that carry it (GHCR provenance record). Docker Hub carries only
+    # moving aliases under OSS-535, not immutable sha/version refs.
+    immutable_registries = tuple(immutable_observations.keys()) or IMMUTABLE_REGISTRIES
     parity_ok, parity_reason = channel_oci_parity(
-        immutable_observations or {}, candidate_digest, candidate_commit)
+        immutable_observations or {}, candidate_digest, candidate_commit,
+        registries=immutable_registries)
+    if not immutable_registries or "ghcr" not in immutable_registries:
+        parity_ok, parity_reason = False, "immutable GHCR observation is required"
     if not parity_ok:
         if previous and previous.get("bound") and valid_digest(previous.get("digest", "")):
             return ("rollback",
@@ -2867,12 +2911,16 @@ def channel_transaction_decision(candidate, previous=None, live=None,
         return "refuse", "candidate is not fully qualified (docs marker must match)", previous, []
 
     registries = candidate.get("registries") or {}
-    if set(registries) != set(CHANNEL_REGISTRIES) or any(
-            value != digest for value in registries.values()):
+    # The immutable/provenance record lives on GHCR. Docker Hub carries only
+    # moving aliases under OSS-535, so immutable sha evidence may be GHCR-only.
+    required_immutable = set(IMMUTABLE_REGISTRIES)
+    if (not required_immutable <= set(registries)
+            or not set(registries) <= set(CHANNEL_REGISTRIES)
+            or any(value != digest for value in registries.values())):
         if previous.get("verified"):
-            return ("rollback", "staged digests do not agree in both registries",
+            return ("rollback", "staged digests do not agree across required registries",
                     previous, (TX_ROLLBACK, TX_ROLLBACK_DOCS, TX_DEPLOY_CANONICAL, TX_VERIFY_FINAL))
-        return "refuse", "staged digests do not agree in both registries", previous, []
+        return "refuse", "staged digests do not agree across required registries", previous, []
 
     # Two-phase flow: the staging decision applies all qualification, ordering
     # and dual-registry gates but can never write an alias or deploy docs. Only
@@ -4043,6 +4091,10 @@ def _apply_channel_alias(channel, digest, previous_digest=None):
     if previous_digest is not None and not valid_digest(previous_digest):
         raise ValueError("Invalid prior digest for alias move")
     names = (channel,)
+    # OSS-535: latest follows Nightly's exact verified main digest on both
+    # registries. Stable never moves latest.
+    if channel == "nightly":
+        names = ("nightly", "latest")
     for name in names:
         for registry in channel_registries(channel, alias_name=name):
             repository = DOCKER_HUB_IMAGE if registry == "docker_hub" else "ghcr.io/" + ghcr_repository()
@@ -4055,8 +4107,8 @@ def _apply_channel_alias(channel, digest, previous_digest=None):
                 continue
             if previous_digest is not None and current != previous_digest:
                 raise ValueError("Alias changed outside the qualified transaction: " + reference)
-            # Source from GHCR immutable/provenance record; Docker Hub receives
-            # only channel alias tags under the two-tag policy.
+            # Source from GHCR immutable/provenance record by digest; Docker Hub
+            # receives only the public moving alias tags.
             source = f"ghcr.io/{ghcr_repository()}@{digest}"
             subprocess.run(["docker", "buildx", "imagetools", "create", "--tag",
                             reference, source], check=True, cwd=ROOT)
@@ -4235,6 +4287,9 @@ def build_parser():
     observe = commands.add_parser("channel-observe")
     observe.add_argument("--reference", required=True)
     observe.add_argument("--registries", default="")
+    cleanup = commands.add_parser("dockerhub-cleanup-candidates")
+    cleanup.add_argument("--tags", default="")
+    cleanup.add_argument("--input", default="")
     stable_alias = commands.add_parser("promote-stable-alias")
     stable_alias.add_argument("--ci-verified", default="false")
     stable_alias.add_argument("--tag", default="")
@@ -4345,6 +4400,7 @@ def main():
                 "channel-source-gate": channel_source_gate_cli,
                 "channel-promote": channel_promote_cli,
                 "channel-observe": channel_observe_cli,
+                "dockerhub-cleanup-candidates": dockerhub_cleanup_candidates_cli,
                 "promote-stable-alias": promote_stable_alias_cli,
                 "channel-transaction": channel_transaction_cli,
                 "channel-active-receipt": channel_active_receipt_cli,

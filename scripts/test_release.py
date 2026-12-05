@@ -613,17 +613,22 @@ class ReleaseTests(unittest.TestCase):
             self.assertEqual(registry_writes(command), [])
 
     def test_dockerhub_two_tag_policy_scopes_registries(self):
-        # OSS-535: Docker Hub application repo keeps only stable/nightly (no latest).
+        # OSS-535: Docker Hub app repo keeps stable/nightly/latest; latest follows Nightly.
         self.assertEqual(release.immutable_references("v2.1.0"),
                          {"ghcr": "ghcr.io/athndev/carbonpanel:2.1.0"})
-        self.assertEqual(release.channel_registries("stable", alias_name="latest"),
-                         ("ghcr",))
+        self.assertEqual(release.channel_registries("nightly", alias_name="latest"),
+                         ("ghcr", "docker_hub"))
         self.assertEqual(release.channel_registries("nightly", alias_name="nightly"),
                          ("ghcr", "docker_hub"))
         self.assertEqual(release.channel_registries("stable", alias_name="stable"),
                          ("ghcr", "docker_hub"))
         self.assertEqual(release.channel_registries("stable", alias_name="2.1"),
                          ("ghcr",))
+
+    def test_dockerhub_cleanup_candidates_are_read_only_allowlist_diff(self):
+        tags = ["latest", "stable", "nightly", "2.1.0", "sha-abc", "edge", "latest", ""]
+        self.assertEqual(release.dockerhub_cleanup_candidates(tags),
+                         ["2.1.0", "sha-abc", "edge"])
 
     def test_release_record_decision_and_cli(self):
         digest = "sha256:" + "a" * 64
@@ -1402,7 +1407,7 @@ class ReleaseTests(unittest.TestCase):
                       "type=raw,value=edge", "value=nightly,enable"):
             self.assertNotIn(token, source)
         self.assertIn("channel-transaction", source)
-        self.assertIn("Move the nightly alias in BOTH registries", source)
+        self.assertIn("Move the nightly and latest aliases in both registries by verified digest", source)
 
     def test_nightly_workflow_wiring_and_verification_only_paths(self):
         import yaml
@@ -3639,8 +3644,9 @@ class StableReleasePublicationTests(unittest.TestCase):
              patch.object(release.urllib.request, "urlopen", side_effect=[io.BytesIO(encoded), io.BytesIO(b"{}")]), \
              self.assertRaisesRegex(ValueError, "docs"):
             release.verify_live_stable(self.VERSION, self.COMMIT, self.DIGEST)
-        with patch.object(release, "channel_observe", side_effect=[matched, {}]), \
-             patch.object(release.urllib.request, "urlopen") as fetch, self.assertRaisesRegex(ValueError, "latest"):
+        # Stable verification checks the stable alias only; latest is Nightly-owned.
+        with patch.object(release, "channel_observe", side_effect=[{}]), \
+             patch.object(release.urllib.request, "urlopen") as fetch, self.assertRaisesRegex(ValueError, "stable"):
             release.verify_live_stable(self.VERSION, self.COMMIT, self.DIGEST)
         fetch.assert_not_called()
 

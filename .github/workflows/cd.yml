@@ -626,13 +626,14 @@ jobs:
         env:
           OBS: ${{ steps.sha_mirror.outputs.observations || steps.sha_obs.outputs.observations }}
         run: |
-          PRESENT=$(printf '%s' "$OBS" | jq -r '.docker_hub[0] == "present" and .ghcr[0] == "present"')
+          # OSS-535: immutable sha provenance is GHCR-only; Docker Hub carries
+          # only moving aliases (stable/nightly/latest).
+          PRESENT=$(printf '%s' "$OBS" | jq -r '.ghcr[0] == "present"')
           if [ "$PRESENT" = "true" ]; then
-            DIGEST=$(printf '%s' "$OBS" | jq -r '.docker_hub[1].digest')
+            DIGEST=$(printf '%s' "$OBS" | jq -r '.ghcr[1].digest')
             echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"
-            # REAL observations, never a fabricated identical pair: both
-            # registry digests are carried into every receipt and gate.
-            echo "observed=$(printf '%s' "$OBS" | jq -c '{docker_hub:.docker_hub[1].digest,ghcr:.ghcr[1].digest}')" >> "$GITHUB_OUTPUT"
+            # REAL observations, never a fabricated identical pair.
+            echo "observed=$(printf '%s' "$OBS" | jq -c '{ghcr:.ghcr[1].digest}')" >> "$GITHUB_OUTPUT"
             echo "::notice::verified staged digest reused; no rebuild"
           else
             echo "::notice::no verified staged digest; this run is opt-off staging only"
@@ -872,7 +873,7 @@ jobs:
             exit 1
           fi
           python3 scripts/release.py verify-main-ci --commit "$PINNED_COMMIT"
-      - name: Move the nightly alias in BOTH registries by verified digest
+      - name: Move the nightly and latest aliases in both registries by verified digest
         id: alias_move
         if: steps.late_recheck.outcome == 'success'
         env:
@@ -881,8 +882,9 @@ jobs:
           PRIOR: ${{ steps.stage_decision.outputs.prior_receipt }}
           SHA_OBS: ${{ steps.sha_mirror.outputs.observations || steps.sha_obs.outputs.observations }}
         run: |
-          # The real sha-tag observations from BOTH registries - no fabricated
-          # identical pair. channel-promote re-verifies each observation.
+          # Real immutable sha observations (GHCR provenance record). No fabricated
+          # identical pair. channel-promote re-verifies each observation and, for
+          # Nightly, also moves latest to the same verified digest (OSS-535).
           IMMUTABLE=$(printf '%s' "$SHA_OBS" | jq -c .)
           PREVIOUS_COMMIT=$(jq -er 'select(.verified == true and .channel == "nightly") | .revision' <<< "$PRIOR")
           PREVIOUS_DIGEST=$(jq -er '.digest' <<< "$PRIOR")
@@ -974,6 +976,10 @@ jobs:
           OBS=$(python3 scripts/release.py channel-observe --reference nightly | jq -c .observations)
           test "$(printf '%s' "$OBS" | jq -r '.docker_hub[1].digest')" = "$CHANNEL_DIGEST"
           test "$(printf '%s' "$OBS" | jq -r '.ghcr[1].digest')" = "$CHANNEL_DIGEST"
+          # OSS-535: latest follows Nightly on both registries.
+          LATEST=$(python3 scripts/release.py channel-observe --reference latest | jq -c .observations)
+          test "$(printf '%s' "$LATEST" | jq -r '.docker_hub[1].digest')" = "$CHANNEL_DIGEST"
+          test "$(printf '%s' "$LATEST" | jq -r '.ghcr[1].digest')" = "$CHANNEL_DIGEST"
           curl -fsSL https://carbonpanel.dev/docs/ -o /dev/null
           curl -fsSL https://carbonpanel.dev/docs/getting-started/proxmox/ -o /dev/null
           curl -fsSL https://carbonpanel.dev/docs/nightly/getting-started/proxmox/ \

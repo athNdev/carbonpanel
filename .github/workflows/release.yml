@@ -1233,7 +1233,7 @@ jobs:
             --version "$RELEASE_VERSION" --commit "$RELEASE_COMMIT" \
             --digest "$IMAGE_DIGEST"
       # OSS-413/OSS-535: stable moves only the `stable` alias (Docker Hub and GHCR).
-      # Docker Hub `latest` is not part of the application repo policy.
+      # Docker Hub `latest` follows Nightly and must never be moved by Stable.
       - name: Promote stable from the synced transaction
         id: stable_aliases
         if: >-
