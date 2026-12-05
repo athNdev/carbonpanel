@@ -37,7 +37,8 @@ sources:
   confirm a public candidate marker at the non-active `/docs/candidate/<sha>/`
   route before any alias move, then confirm both registries and the live marker
   agree. A receipt records revision, digests, before/after aliases, docs hash,
-  marker URLs, run IDs and timestamps.
+  marker URLs, run IDs and timestamps. The final Nightly receipt uses fresh
+  observations of both public aliases and hashes the served canonical marker.
 - `nightly` advances on each successful main on BOTH registries at one digest
   with NO GitHub Release and no redundant `rolling` channel. Its revision lives
   in the published artifact, marker and receipt, never a tracked main file that

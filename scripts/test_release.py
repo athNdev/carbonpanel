@@ -2715,6 +2715,27 @@ class ReviewerHighHardeningTests(unittest.TestCase):
         self.assertIn("steps.browser_ui.outcome == 'success'", by_id["final_upload"]["if"])
         self.assertIn("steps.final_upload.outcome == 'success'", by_id["final_deploy"]["if"])
 
+    def test_cd_uploads_the_final_dual_registry_observation_as_its_receipt(self):
+        import yaml
+        workflow = yaml.safe_load(
+            (release.ROOT / ".github/workflows/cd.yml").read_text(encoding="utf-8"))
+        job = workflow["jobs"]["channel-transaction"]
+        steps = {step["id"]: step for step in job["steps"] if "id" in step}
+        verify = steps["final_verify"]
+        command = verify["run"]
+        self.assertEqual(verify["if"], "steps.live_browser.outcome == 'success'")
+        self.assertIn("channel-observe --reference nightly", command)
+        self.assertIn('channel-active-receipt', command)
+        self.assertIn('--aliases "$OBS"', command)
+        self.assertIn('sha256sum live-version-index.json', command)
+        self.assertIn('.before = $prior.registries', command)
+        self.assertEqual(verify["env"]["PRIOR"], "${{ steps.stage_decision.outputs.prior_receipt }}")
+        self.assertEqual(job["outputs"]["receipt"], "${{ steps.final_verify.outputs.receipt }}")
+        upload = next(step for step in job["steps"]
+                      if step.get("name") == "Upload the channel receipt artifact")
+        self.assertEqual(upload["if"], "steps.final_verify.outcome == 'success'")
+        self.assertEqual(upload["with"]["path"], "channel-receipt.json")
+
     def test_public_release_waits_for_verified_aliases_and_live_browser(self):
         import yaml
         doc = yaml.safe_load(
