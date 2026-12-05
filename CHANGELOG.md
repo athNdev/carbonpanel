@@ -5,6 +5,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Docker override memory request input now reads and writes MiB, matching the stored override, raw JSON and container enforcement. Existing saved values display unchanged.
+
 ## [2.2.0] - 2026-12-05
 
 ### Added

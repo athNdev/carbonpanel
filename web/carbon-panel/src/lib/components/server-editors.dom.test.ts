@@ -32,7 +32,9 @@ mock.module('svelte-sonner', () => ({
 
 const { mount, unmount } = await import('svelte');
 const { create } = await import('@bufbuild/protobuf');
-const { AdditionalPortSchema } = await import('$lib/proto/carbonpanel/v1/common_pb');
+const { AdditionalPortSchema, DockerOverridesSchema } = await import(
+	'$lib/proto/carbonpanel/v1/common_pb'
+);
 const { default: AdditionalPortsEditor } = await import('./additional-ports-editor.svelte');
 const { default: DockerOverridesEditor } = await import('./docker-overrides-editor.svelte');
 
@@ -412,7 +414,7 @@ test('docker overrides parse resource, network, DNS and entrypoint fields', asyn
 		assert.ok(overrides);
 		assert.equal(overrides.cpuLimit, 2.5);
 		assert.equal(overrides.cpusetCpus, '0-3');
-		assert.equal(overrides.memoryLimit, 2048n * 1024n * 1024n);
+		assert.equal(overrides.memoryLimit, 2048n);
 		assert.equal(overrides.networkMode, 'host');
 		assert.equal(overrides.restartPolicy, 'always');
 		assert.deepEqual(overrides.dns, ['8.8.8.8', '1.1.1.1']);
@@ -420,6 +422,59 @@ test('docker overrides parse resource, network, DNS and entrypoint fields', asyn
 		assert.equal(overrides.privileged, true);
 	} finally {
 		ui.unmount();
+	}
+});
+
+test('docker overrides memory input keeps MiB values faithful and parity with JSON', async () => {
+	// Known correct saved MiB on reopen.
+	const ui1 = mountUi(DockerOverridesEditor, {
+		overrides: create(DockerOverridesSchema, { memoryLimit: 2048n }),
+		collapsible: false,
+		onchange: () => {}
+	});
+	try {
+		const memory = ui1.target.querySelector<HTMLInputElement>('#memory-limit');
+		assert.ok(memory);
+		assert.equal(memory.value, '2048');
+	} finally {
+		ui1.unmount();
+	}
+
+	// Existing large stored value displayed faithfully with no implicit normalization.
+	const large = 9007199254740993n;
+	const ui2 = mountUi(DockerOverridesEditor, {
+		overrides: create(DockerOverridesSchema, { memoryLimit: large }),
+		collapsible: false,
+		onchange: () => {}
+	});
+	try {
+		const memory = ui2.target.querySelector<HTMLInputElement>('#memory-limit');
+		assert.ok(memory);
+		assert.equal(memory.value, large.toString());
+	} finally {
+		ui2.unmount();
+	}
+
+	// Clear to undefined, and visual/JSON parity (both yield MiB).
+	const emitted: Array<Record<string, unknown> | undefined> = [];
+	const ui3 = mountUi(DockerOverridesEditor, {
+		overrides: create(DockerOverridesSchema, { memoryLimit: 2048n }),
+		collapsible: false,
+		onchange: (overrides: Record<string, unknown> | undefined) => emitted.push(overrides)
+	});
+	try {
+		const memory = ui3.target.querySelector<HTMLInputElement>('#memory-limit');
+		assert.ok(memory);
+		fill(memory, '');
+		await flush(0);
+		const cleared = emitted.at(-1) as Record<string, unknown> | undefined;
+		assert.equal(cleared?.memoryLimit, undefined);
+
+		fill(memory, '4096');
+		await flush(0);
+		assert.equal((emitted.at(-1) as Record<string, unknown>).memoryLimit, 4096n);
+	} finally {
+		ui3.unmount();
 	}
 });
 

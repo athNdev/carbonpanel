@@ -587,16 +587,16 @@ one at https://mozilla.org/MPL/2.0/.
 								type="number"
 								min="512"
 								placeholder="e.g., 8192"
-								value={overrides?.memoryLimit
-									? String(Number(overrides.memoryLimit) / 1024 / 1024)
-									: ''}
-								onchange={(e) =>
-									updateOverride(
-										'memoryLimit',
-										e.currentTarget.value
-											? BigInt(Number(e.currentTarget.value) * 1024 * 1024)
-											: undefined
-									)}
+								value={overrides?.memoryLimit ? overrides.memoryLimit.toString() : ''}
+								onchange={(e) => {
+									const raw = e.currentTarget.value.trim();
+									if (raw === '') {
+										updateOverride('memoryLimit', undefined);
+										return;
+									}
+									if (!/^\d+$/.test(raw)) return;
+									updateOverride('memoryLimit', BigInt(raw));
+								}}
 								{disabled}
 								class="[&_input]:h-8 [&_input]:text-xs"
 							/>
