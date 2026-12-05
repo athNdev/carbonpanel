@@ -268,8 +268,9 @@ async function main() {
     return;
   }
 
-  if (phase === "stop") {
-    await rpc("ServerService", "StopServer", { id: state.id, requestId: "compose-qualification-stop" });
+  if (phase === "stop" || phase === "stop-after-memory-update") {
+    // The two stops target different container incarnations.
+    await rpc("ServerService", "StopServer", { id: state.id, requestId: "compose-qualification-" + phase });
     await waitFor("fixture Minecraft shutdown", 90, async () => {
       const server = await serverRecord(state.id);
       assert.equal(server.status, "SERVER_STATUS_STOPPED");

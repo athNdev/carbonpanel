@@ -113,7 +113,7 @@ node "$game_script" stop "$state/game.json"
 QUALIFY_MEMORY_LIMIT_MIB=1536 node "$game_script" update-memory "$state/game.json"
 node "$game_script" start "$state/game.json"
 QUALIFY_MEMORY_LIMIT_MIB=1536 node "$game_script" assert-memory "$state/game.json"
-node "$game_script" stop "$state/game.json"
+node "$game_script" stop-after-memory-update "$state/game.json"
 docker rm "$(cat "$state/game.json.container")"
 compose down --timeout 20
 
