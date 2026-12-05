@@ -24,3 +24,8 @@ sources:
 - Publication uses only the same-run verified artifact, exact `main` API SHA,
   successful exact-commit main CI and `publish=true`. It creates a draft
   prerelease in the `controller-ct-v*` domain, never a product release or alias.
+- Candidate rehearsal is opt-in and build-only. Its ledger is separate from
+  `docs/version-index.json` and `manifest.json`; the Stable pin is unchanged.
+  Candidate versions carry a `-candidate.N` suffix, embed only verified staged
+  bytes, and are refused by the publication gate. A fixture or local dry-run is
+  never evidence of a live Proxmox import, boot or upgrade.

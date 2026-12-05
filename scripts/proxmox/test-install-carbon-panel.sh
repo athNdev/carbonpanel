@@ -49,6 +49,11 @@ if [ "${1:-}" = "context" ]; then
   esac
 fi
 if [ "${1:-}" = "info" ]; then exit 0; fi
+if [ "${1:-}" = "image" ] && [ "${2:-}" = "inspect" ]; then
+  if [ "${DOCKER_STUB_LOCAL_IMAGE_MISSING:-0}" = "1" ]; then exit 1; fi
+  echo "docker $*" >>"$log"
+  exit 0
+fi
 if [ "${1:-}" = "compose" ]; then
   shift
   if [ "${1:-}" = "version" ]; then exit 0; fi
@@ -65,6 +70,10 @@ if [ "${1:-}" = "compose" ]; then
     esac
   done
   sub="${1:-}"
+  if [ "$sub" = "config" ] && [ "${2:-}" = "--images" ]; then
+    printf '%s\n' "${DOCKER_STUB_COMPOSE_IMAGES:?}"
+    exit 0
+  fi
   if [ "$sub" = "config" ]; then
     if [ "${DOCKER_STUB_FAIL_CONFIG:-0}" = "1" ]; then exit 1; fi
     printf '%s\n' "${DOCKER_STUB_COMPOSE_SERVICES:-carbon-panel}"
@@ -420,5 +429,42 @@ mkdir -p "$TMPROOT/compose-as-dir"
 run_expect_fail "--compose directory refused" bash "$INSTALLER" update --dir "$MISS" --compose "$TMPROOT/compose-as-dir"
 run_expect_fail "--compose rejected for install" bash "$INSTALLER" install --dir "$TMPROOT/install-with-compose" --compose "$EXT/panel-compose.yml"
 pass "--compose argument validation"
+
+# Candidate rehearsal: --local-image installs from a verified local image ID
+# without any registry pull. It is opt-in and never changes the default path.
+LOCAL_ID="sha256:$(printf 'a%.0s' $(seq 1 64))"
+LOCALDIR="$TMPROOT/local-image"
+: >"$DOCKER_STUB_LOG"
+bash "$INSTALLER" install --dir "$LOCALDIR" --image "$LOCAL_ID" --local-image >/dev/null
+grep -Fq "image: \"$LOCAL_ID\"" "$LOCALDIR/compose.yml" || fail "local image should be pinned in compose"
+grep -q 'image inspect' "$DOCKER_STUB_LOG" || fail "local install should verify the local image"
+grep -q 'up -d carbon-panel' "$DOCKER_STUB_LOG" || fail "local install should start the service"
+if grep -q 'pull carbon-panel' "$DOCKER_STUB_LOG"; then
+  fail "local install must not attempt a registry pull"
+fi
+pass "local image install skips pull and starts the service"
+
+run_expect_fail "local image requires sha256 id" \
+  bash "$INSTALLER" install --dir "$TMPROOT/local-bad" --image example.invalid/panel:1 --local-image
+run_expect_fail "local image must be present" \
+  env DOCKER_STUB_LOCAL_IMAGE_MISSING=1 bash "$INSTALLER" install \
+  --dir "$TMPROOT/local-missing" --image "$LOCAL_ID" --local-image
+grep -Fq 'local image is not loaded' "$TMPROOT/last.out" || fail "missing local image should be explicit"
+
+# Upgrade rehearsal: edit the candidate image, then update --local-image.
+LOCALUP="$TMPROOT/local-update"
+mkdir -p "$LOCALUP/data" "$LOCALUP/backups" "$LOCALUP/tmp"
+printf 'custom-compose: keep-me\nservices:\n  carbon-panel:\n    image: "%s"\n' "$LOCAL_ID" >"$LOCALUP/compose.yml"
+printf 'keep-data\n' >"$LOCALUP/data/persist.txt"
+: >"$DOCKER_STUB_LOG"
+DOCKER_STUB_COMPOSE_IMAGES="$LOCAL_ID" bash "$INSTALLER" update --dir "$LOCALUP" --local-image >/dev/null
+grep -q 'image inspect' "$DOCKER_STUB_LOG" || fail "local update should verify the local image"
+grep -q 'up -d carbon-panel' "$DOCKER_STUB_LOG" || fail "local update should recreate the service"
+if grep -q 'pull carbon-panel' "$DOCKER_STUB_LOG"; then
+  fail "local update must not attempt a registry pull"
+fi
+grep -Fq 'keep-data' "$LOCALUP/data/persist.txt" || fail "local update must preserve data"
+grep -Fq 'custom-compose: keep-me' "$LOCALUP/compose.yml" || fail "local update must preserve compose"
+pass "local image update preserves compose/data without pull"
 
 echo "All proxmox installer tests passed."
