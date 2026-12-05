@@ -582,12 +582,18 @@ def read_back_with_retry(expected, repository, opener=None, attempts=10, delay=6
     return data, False, explanation, attempts - 1
 
 
-def require_credentials():
-    """Fail closed when a write is needed, without printing any secret value."""
+def docker_hub_credentials():
+    """Return Docker Hub credentials from the environment without printing them."""
     user = os.environ.get("DOCKER_HUB_USERNAME") or os.environ.get("DOCKERHUB_USERNAME")
     password = (os.environ.get("DOCKER_HUB_PASSWORD")
                 or os.environ.get("DOCKERHUB_TOKEN")
                 or os.environ.get("DOCKER_HUB_TOKEN"))
+    return user, password
+
+
+def require_credentials():
+    """Fail closed when a write is needed, without printing any secret value."""
+    user, password = docker_hub_credentials()
     problems = []
     if not user:
         problems.append("DOCKER_HUB_USERNAME (or DOCKERHUB_USERNAME)")
@@ -596,6 +602,7 @@ def require_credentials():
     if problems:
         raise DescriptionError("Docker Hub write requires missing secret(s): "
                                + ", ".join(problems))
+    return user, password
 
 
 def emit_outputs(values):
