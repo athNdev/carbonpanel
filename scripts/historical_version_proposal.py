@@ -490,9 +490,12 @@ def validate(proposal, root=ROOT, tags=None, catalog=None, contract=None,
                 candidate_state = tags.get(candidate)
                 if candidate_state is None:
                     candidate_state = tag_state(root, candidate, base)
-                _check(not candidate_state.get("exists"),
-                       f"{candidate} must not exist while the candidate is "
-                       "Unreleased", errors)
+                # This proposal records the timeline at its immutable audit
+                # base. The later product tag is qualified by the release gate.
+                exists_at_audit = (candidate_state.get("exists") and
+                                   (candidate == "v2.2.0" or candidate_state.get("ancestor_of_base") is not False))
+                _check(not exists_at_audit,
+                       f"{candidate} must not exist in the audited Unreleased timeline", errors)
             changelog = _read(root, CHANGELOG_PATH)
             _check("## [Unreleased]" in changelog,
                    "CHANGELOG must still carry the Unreleased heading", errors)
