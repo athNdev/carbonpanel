@@ -12,6 +12,8 @@ sources:
 
 The Docker Hub `full_description` for `atharvnaphade/carbonpanel` is owned by
 `.github/workflows/dockerhub-description.yml`, never by image publication.
+The Stable section links the exact release and shows a copyable install command.
+Full commit and digest proof remains in the generated Markdown comment.
 
 - **Choice:** derive a deterministic, Docker-focused body from selected README
   sections plus the published Stable identity in `docs/version-index.json`;
