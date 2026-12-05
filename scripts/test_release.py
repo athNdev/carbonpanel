@@ -2604,10 +2604,14 @@ class ChannelPromotionTests(unittest.TestCase):
         job = doc["jobs"]["stable-channel-transaction"]
         steps = job["steps"]
         self.assertTrue(any("verify-gate-script" in str(step.get("run", "")) for step in steps))
-        self.assertTrue(any("verify-channel-parity" in str(step.get("run", ""))
-                            for step in steps))
+        parity = next(step for step in steps if step.get("id") == "parity")
+        self.assertIn("verify-channel-parity", parity["run"])
+        self.assertIn("docker_hub: .docker_hub[1].digest", parity["run"])
+        self.assertIn("ghcr: .ghcr[1].digest", parity["run"])
+        self.assertIn("select(.docker_hub == $digest and .ghcr == $digest)", parity["run"])
         transaction = next(step for step in steps if step.get("id") == "transaction")
         stage = next(step for step in steps if step.get("id") == "stage_decision")
+        self.assertEqual(stage["env"]["OBSERVED"], "${{ steps.parity.outputs.observed }}")
         self.assertIn('--argjson registries "$OBSERVED"', stage["run"])
         self.assertIn("--phase stage", stage["run"])
         self.assertIn("steps.stage_decision.outputs.candidate", transaction["env"]["STAGED"])

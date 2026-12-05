@@ -716,9 +716,11 @@ jobs:
         run: |
           python3 .trusted-release/scripts/release.py verify-channel-parity \
             --observations "$OBS" --digest "$IMAGE_DIGEST" --commit "$RELEASE_COMMIT"
-          GHCR=$(printf '%s' "$OBS" | jq -r '.ghcr[1].digest')
-          test "$GHCR" = "$IMAGE_DIGEST"
-          printf 'observed=%s\n' "$(jq -nc --arg g "$GHCR" '{ghcr:$g}')" >> "$GITHUB_OUTPUT"
+          OBSERVED=$(jq -ce --arg digest "$IMAGE_DIGEST" '
+            {docker_hub: .docker_hub[1].digest, ghcr: .ghcr[1].digest}
+            | select(.docker_hub == $digest and .ghcr == $digest)
+          ' <<< "$OBS")
+          printf 'observed=%s\n' "$OBSERVED" >> "$GITHUB_OUTPUT"
       - name: Capture the verified prior receipt and exact prior docs bytes
         id: prior
         env:

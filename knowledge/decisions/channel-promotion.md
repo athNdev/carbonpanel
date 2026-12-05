@@ -7,6 +7,7 @@ owners: [oss-runtime]
 code_refs:
   - .github/workflows/cd.yml
   - .github/workflows/landing.yml
+  - .github/workflows/release.yml
   - scripts/release.py
   - docs/adr/0052-channel-promotion-gates.md
 sources:
@@ -24,6 +25,7 @@ sources:
   fails closed.
 - OCI qualification checks both Linux platform revisions at one verified
   digest. Stable verifies the exact release version on Docker Hub and GHCR.
+  Both observed digests are inputs to the Stable transaction stage.
   Nightly stages a digest in GHCR without assigning a development tag, then
   rechecks both public Nightly aliases after promotion. Missing or conflicting
   source evidence refuses the channel move. Verification-only runs do not
