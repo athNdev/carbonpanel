@@ -4335,7 +4335,7 @@ class BrowserCollectorFailClosedTests(unittest.TestCase):
 class NightlyAliasMigration(unittest.TestCase):
     OLD_NIGHTLY = "sha256:" + "1" * 64
     NEW_NIGHTLY = "sha256:" + "2" * 64
-    STABLE = release.STABLE_CHANNEL_BASELINE["digest"]
+    STABLE = release.LEGACY_LATEST_210_DIGEST
 
     def _present(self, digest):
         return ("present", {"digest": digest, "platforms": set(release.REQUIRED_PLATFORMS)})

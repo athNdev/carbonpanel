@@ -50,7 +50,7 @@
     "version": "1.0.40",
     "display": "Stable",
     "commit": "f88748be6a216b187e675bbb1f110df07e544148",
-    "image_tag": "latest",
+    "image_tag": "stable",
     "digest": "sha256:ead260ef33c9a9fa8929097e4e50db02243e8889a74efeb95c8fda622862c001"
   },
   "promotion": {

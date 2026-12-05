@@ -712,7 +712,7 @@ jobs:
         with:
           version: '1.50.0'
           github_token: ${{ secrets.GITHUB_TOKEN }}
-      - name: Observe the exact immutable version in both registries
+      - name: Observe the exact immutable version in GHCR
         id: immutable
         env:
           RELEASE_VERSION: ${{ needs.plan.outputs.version }}
@@ -728,13 +728,10 @@ jobs:
           OBS: ${{ steps.immutable.outputs.observations }}
         run: |
           python3 .trusted-release/scripts/release.py verify-channel-parity \
-            --observations "$OBS" --digest "$IMAGE_DIGEST" --commit "$RELEASE_COMMIT"
-          HUB=$(printf '%s' "$OBS" | jq -r '.docker_hub[1].digest')
+            --registries ghcr --observations "$OBS" --digest "$IMAGE_DIGEST" --commit "$RELEASE_COMMIT"
           GHCR=$(printf '%s' "$OBS" | jq -r '.ghcr[1].digest')
-          test "$HUB" = "$IMAGE_DIGEST"
           test "$GHCR" = "$IMAGE_DIGEST"
-          printf 'observed=%s\n' "$(jq -nc --arg h "$HUB" --arg g "$GHCR" \
-            '{docker_hub:$h,ghcr:$g}')" >> "$GITHUB_OUTPUT"
+          printf 'observed=%s\n' "$(jq -nc --arg g "$GHCR" '{ghcr:$g}')" >> "$GITHUB_OUTPUT"
       - name: Decide first publication or promotion from ACTUAL alias observations
         id: stable_aliases
         env:

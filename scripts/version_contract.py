@@ -38,7 +38,7 @@ CHANNEL_DISPLAY = {"stable": "Stable", "nightly": "Nightly"}
 CHANNEL_ROUTES = {"stable": "/docs/", "nightly": "/docs/nightly/"}
 REGISTRY_REFS = {
     "stable": {
-        # OSS-535: Docker Hub app repo keeps only stable/nightly (no :latest).
+        # OSS-535: latest follows Nightly. Stable consumers use :stable.
         "docker_hub": "atharvnaphade/carbonpanel:stable",
         "ghcr": "ghcr.io/athndev/carbonpanel:stable",
         "tag": "stable",

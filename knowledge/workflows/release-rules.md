@@ -48,9 +48,9 @@ sources:
   states refuse. The immutable full-version tag is pushed and verified
   (tag→digest, both Linux architectures) in GHCR before any alias move.
   Docker Hub moving tags are only `stable`, `nightly`, `latest` (OSS-535):
-  `latest` follows Nightly's exact verified main digest and is never moved by
-  Stable. GHCR mirrors moving aliases and keeps immutable version/sha
-  provenance; moving tags are moved by digest from GHCR and Docker Hub gets no
+  `latest` follows Nightly after the live install index advertises `:stable`.
+  GHCR mirrors all three aliases and keeps immutable version/sha provenance;
+  moving tags are moved by digest from GHCR and Docker Hub gets no
   immutable version/sha/build tags. Stable aliases promote separately,
   serialized, re-verified, monotonic by stable SemVer: no backwards move, no
   Stable alias from a prerelease. Unorderable/unknown alias state is

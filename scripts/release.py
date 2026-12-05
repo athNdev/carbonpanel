@@ -1431,8 +1431,10 @@ def collect(args):
     output.mkdir(parents=True, exist_ok=True)
     image = output.parent / "image"
     image.mkdir(parents=True, exist_ok=True)
-    manifest = {"version": tag, "commit": args.commit, "image": IMAGE + ":" + tag[1:],
-                "github_image": github_image(tag), "artifacts": []}
+    ghcr_ref = github_image(tag)
+    image_ref = IMAGE + ":stable" if product and not product["prerelease"] else ghcr_ref
+    manifest = {"version": tag, "commit": args.commit, "image": image_ref,
+                "github_image": ghcr_ref, "artifacts": []}
     if product:
         manifest.update({"git_tag": product["git_tag"], "semver": product["semver"]})
     for goos, goarch in TARGETS:
@@ -2320,9 +2322,10 @@ def publish(args):
     upgrade = (migration_guide_notes(repository, git_tag)
                if previous_tag == "v1.0.40" and product and not product["prerelease"]
                and int(product["semver"].split(".")[0]) == 2 else "")
+    docker_hub = f"- Docker Hub Stable channel: `{manifest['image']}`\n" if manifest["image"] != manifest["github_image"] else ""
     body = (f"{channel}{upgrade}## Downloads\n\nChoose the archive for your operating system and CPU. Each includes the panel with its web UI, the storage helper, configuration example and licenses.\n\n"
             f"Verify downloads against **checksums.txt**. **release-manifest.json** records the exact source commit and Docker image digest. Back up your database and configuration before upgrading; preserve server worlds and existing data.\n\n"
-            f"Container images (Linux amd64 and arm64):\n\n- Docker Hub: `{manifest['image']}`\n- GitHub Packages: `{manifest['github_image']}`\n\n"
+            f"Container images (Linux amd64 and arm64):\n\n{docker_hub}- GitHub Packages: `{manifest['github_image']}`\n\n"
             f"[Installation and verification](https://github.com/{repository}/blob/{git_tag}/docs/releases.md)\n\n" + generated["body"])
     with tempfile.TemporaryDirectory(prefix="carbon-release-notes-") as temporary:
         notes = Path(temporary) / "notes.md"
@@ -2428,6 +2431,9 @@ STABLE_CHANNEL_BASELINE = {
     "tag": "latest",
     "stable_alias": "stable",
 }
+# The last published Stable release that owned `latest` before OSS-535. Its
+# release manifest, both registries and public docs bound the same digest.
+LEGACY_LATEST_210_DIGEST = "sha256:c66927f45d8ff50b9b89a6b482b0f4b61a5342e28b9cec016b7192c1236b8ca8"
 # A VERIFIED CURRENT Docker Hub nightly baseline. It is NOT a mandatory first
 # publication revision. It may seed nightly only through a recorded, bounded
 # bootstrap that also qualifies in GHCR and whose docs marker matches; otherwise
@@ -2511,8 +2517,8 @@ def validate_channel_contract(document, stable_commit=None, stable_digest=None):
     expected_stable_digest = (
         stable_digest if valid_digest(stable_digest)
         else STABLE_CHANNEL_BASELINE["digest"])
-    if simage.get("tag") != STABLE_CHANNEL_BASELINE["tag"]:
-        problems.append("stable image tag must be latest")
+    if simage.get("tag") not in ("stable", STABLE_CHANNEL_BASELINE["tag"]):
+        problems.append("stable image tag must be stable or the legacy latest alias")
     if simage.get("stable_alias") != STABLE_CHANNEL_BASELINE["stable_alias"]:
         problems.append("stable must define the stable alias")
     if simage.get("digest") != expected_stable_digest:
@@ -3762,9 +3768,10 @@ def verify_gate_script_cli(args):
 
 
 def verify_channel_parity_cli(args):
-    """CLI: prove the OBSERVED digests in both registries match the candidate."""
+    """CLI: prove observed registry digests match the candidate."""
     observations = _coerce_observation_map(json_argument(args.observations, default={}) or {})
-    ok, reason = channel_oci_parity(observations, args.digest, args.commit)
+    registries = IMMUTABLE_REGISTRIES if getattr(args, "registries", "") == "ghcr" else CHANNEL_REGISTRIES
+    ok, reason = channel_oci_parity(observations, args.digest, args.commit, registries=registries)
     values = {"parity": str(ok).lower(), "reason": reason,
               "digest": args.digest, "commit": args.commit}
     print(json.dumps(values, indent=2))
@@ -4111,7 +4118,7 @@ def _channel_alias_allowed_digests(channel, name, digest, previous_digest=None):
     if channel == "nightly" and name == "latest":
         # Real migration: latest followed Stable before OSS-535. Adopt only that
         # verified stable-bound digest (or missing latest). Never an unknown one.
-        allowed.add(STABLE_CHANNEL_BASELINE["digest"])
+        allowed.update((STABLE_CHANNEL_BASELINE["digest"], LEGACY_LATEST_210_DIGEST))
     if channel == "nightly" and name == "nightly" and previous_digest is None:
         # Bounded bootstrap: a first qualified nightly may advance an alias that
         # still holds only the documented Hub-only baseline digest.
@@ -4446,6 +4453,7 @@ def build_parser():
     parity.add_argument("--observations", default="{}")
     parity.add_argument("--digest", required=True)
     parity.add_argument("--commit", required=True)
+    parity.add_argument("--registries", choices=("ghcr",), help="verify the GHCR-only immutable record")
     return parser
 
 

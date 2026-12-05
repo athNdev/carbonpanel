@@ -697,7 +697,12 @@ jobs:
         id: live_marker
         if: steps.pinned.outputs.stable == 'true'
         run: |
-          LIVE=$(curl -fsSL https://carbonpanel.dev/version-index.json | jq -c '.channels.nightly')
+          INDEX=$(curl -fsSL https://carbonpanel.dev/version-index.json)
+          if ! jq -e '.channels.stable.image | .tag == "stable" and (.docker_hub | endswith(":stable")) and (.ghcr | endswith(":stable"))' <<< "$INDEX" >/dev/null; then
+            echo "::error::the public Stable install links must use :stable before Nightly takes over :latest"
+            exit 1
+          fi
+          LIVE=$(jq -c '.channels.nightly' <<< "$INDEX")
           echo "commit=$(printf '%s' "$LIVE" | jq -r '.commit // empty')" >> "$GITHUB_OUTPUT"
           echo "digest=$(printf '%s' "$LIVE" | jq -r '.image.digest // empty')" >> "$GITHUB_OUTPUT"
 
