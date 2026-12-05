@@ -32,8 +32,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: controller-ct-${{ inputs.version || github.run_id }}
+  group: ${{ inputs.publish == true && 'pages-deploy' || format('controller-ct-{0}', github.run_id) }}
   cancel-in-progress: false
+  queue: max
 
 jobs:
   qualify:
@@ -177,6 +178,8 @@ jobs:
       - name: Verify exact-commit main CI succeeded
         id: ci
         run: python3 scripts/runtime_artifacts.py verify-main-ci --commit "${{ github.sha }}"
+      - name: Provision the OCI readback tool
+        run: command -v skopeo >/dev/null || { sudo apt-get update && sudo apt-get install -y skopeo; }
       - name: Publication decision (source/workflow attestation, no textual secret)
         id: gate
         env:
@@ -187,9 +190,28 @@ jobs:
           RUN_ID: ${{ github.run_id }}
           CI_VERIFIED: ${{ steps.ci.outputs.verified }}
         run: |
+          set -euo pipefail
+          PINNED_VERSION=$(jq -er '.controller.version' packaging/proxmox-controller-ct/manifest.json)
+          test "$VERSION" = "controller-ct-v$PINNED_VERSION"
           identity="oss-runtime $REPOSITORY $RUN_ID $VERSION ${SHA:0:12} ${ART_SHA:0:12}"
+          INDEX=$(curl --fail --silent --show-error --retry 3 https://carbonpanel.dev/version-index.json)
+          LIVE_STABLE_TAG=$(jq -er '.channels.stable.tag' <<< "$INDEX")
+          LIVE_STABLE_VERSION=$(jq -er '.channels.stable.version' <<< "$INDEX")
+          LIVE_STABLE_COMMIT=$(jq -er '.channels.stable.commit | select(test("^[0-9a-f]{40}$"))' <<< "$INDEX")
+          LIVE_STABLE_DIGEST=$(jq -er '.channels.stable.image.digest | select(test("^sha256:[0-9a-f]{64}$"))' <<< "$INDEX")
+          python3 scripts/release.py verify-release-record --version "$LIVE_STABLE_TAG" \
+            --commit "$LIVE_STABLE_COMMIT" --digest "$LIVE_STABLE_DIGEST"
+          python3 -c 'import sys; from scripts.release import verify_live_stable; verify_live_stable(*sys.argv[1:])' \
+            "$LIVE_STABLE_TAG" "$LIVE_STABLE_COMMIT" "$LIVE_STABLE_DIGEST"
+          skopeo inspect --raw "docker://ghcr.io/${REPOSITORY,,}@$LIVE_STABLE_DIGEST" > "$RUNNER_TEMP/stable-index.json"
+          test "sha256:$(sha256sum "$RUNNER_TEMP/stable-index.json" | cut -d' ' -f1)" = "$LIVE_STABLE_DIGEST"
+          LIVE_STABLE_AMD64_DIGEST=$(jq -er '[.manifests[] | select(.platform.os == "linux" and .platform.architecture == "amd64") | .digest] | select(length == 1) | .[0]' "$RUNNER_TEMP/stable-index.json")
           args=(--event workflow_dispatch --ref refs/heads/main --trusted-sha "$SHA"
-                --version "$VERSION" --artifact-sha256 "$ART_SHA" --identity "$identity" --publish)
+                --version "$VERSION" --artifact-sha256 "$ART_SHA" --identity "$identity" --publish
+                --live-stable-version "$LIVE_STABLE_VERSION"
+                --live-stable-commit "$LIVE_STABLE_COMMIT"
+                --live-stable-digest "$LIVE_STABLE_DIGEST"
+                --live-stable-amd64-digest "$LIVE_STABLE_AMD64_DIGEST")
           [ "$CI_VERIFIED" = "true" ] && args+=(--ci-success)
           python3 scripts/proxmox_controller_ct.py publish-gate "${args[@]}" > "$RUNNER_TEMP/gate.json"
           allowed=$(python3 -c 'import json,sys;print("true" if json.load(open(sys.argv[1]))["allowed"] else "false")' "$RUNNER_TEMP/gate.json")
@@ -197,13 +219,14 @@ jobs:
           [ "$allowed" = "true" ] || { cat "$RUNNER_TEMP/gate.json"; exit 1; }
 
   publish-select:
-    name: Draft artifact-only preview release
+    name: Publish the qualified CT archive and OCI attachment
     needs: [qualify, gate]
     if: needs.gate.outputs.allowed == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
       contents: write
+      packages: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -226,6 +249,61 @@ jobs:
           python3 scripts/proxmox_controller_ct.py verify-archive --require-real \
             --archive "$RUNNER_TEMP/ct-release/carbonpanel-controller-ct.tar.zst" \
             --checksum "$RUNNER_TEMP/ct-release/carbonpanel-controller-ct.tar.zst.sha256"
+      - name: Install checksum-pinned ORAS
+        run: |
+          set -euo pipefail
+          ARCHIVE=oras_1.4.0_linux_amd64.tar.gz
+          curl -fsSL --retry 3 "https://github.com/oras-project/oras/releases/download/v1.4.0/$ARCHIVE" -o "$RUNNER_TEMP/$ARCHIVE"
+          echo "d8e1dce2fd8ce996f1d901845b688eb0cf505a6082897606f053825bb47935d1  $RUNNER_TEMP/$ARCHIVE" | sha256sum --check --strict
+          tar -xzf "$RUNNER_TEMP/$ARCHIVE" -C "$RUNNER_TEMP" oras
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - name: Sign in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Attach the archive to the exact public Stable OCI image and verify anonymous pull
+        id: oci
+        env:
+          REPOSITORY: ${{ github.repository }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          IMAGE="ghcr.io/${REPOSITORY,,}"
+          STABLE_DIGEST=$(jq -er '.controller.ghcr_digest | select(test("^sha256:[0-9a-f]{64}$"))' packaging/proxmox-controller-ct/manifest.json)
+          SUBJECT="$IMAGE@$STABLE_DIGEST"
+          TYPE=application/vnd.carbonpanel.proxmox.controller-ct.v1
+          MANIFEST="$RUNNER_TEMP/ct-attachment.json"
+          ANONYMOUS="$RUNNER_TEMP/ct-anonymous.json"
+          printf '{}\n' > "$ANONYMOUS"
+          oras manifest fetch --registry-config "$ANONYMOUS" "$SUBJECT" >/dev/null
+          oras discover --registry-config "$ANONYMOUS" --artifact-type "$TYPE" --format json "$SUBJECT" > "$RUNNER_TEMP/ct-discovery.json"
+          COUNT=$(jq -er '(.referrers // []) | length' "$RUNNER_TEMP/ct-discovery.json")
+          cd "$RUNNER_TEMP/ct-release"
+          if [ "$COUNT" = 0 ]; then
+            oras attach --artifact-type "$TYPE" --annotation "org.opencontainers.image.version=$VERSION" \
+              --export-manifest "$MANIFEST" "$SUBJECT" \
+              carbonpanel-controller-ct.tar.zst:application/zstd \
+              carbonpanel-controller-ct.tar.zst.sha256:text/plain \
+              package-receipt.json:application/json
+            CT_DIGEST="sha256:$(sha256sum "$MANIFEST" | cut -d' ' -f1)"
+          elif [ "$COUNT" = 1 ]; then
+            CT_DIGEST=$(jq -er '.referrers[0].digest | select(test("^sha256:[0-9a-f]{64}$"))' "$RUNNER_TEMP/ct-discovery.json")
+          else
+            echo "::error::More than one CT attachment exists for this Stable digest"
+            exit 1
+          fi
+          REF="$IMAGE@$CT_DIGEST"
+          oras manifest fetch --registry-config "$ANONYMOUS" --output "$MANIFEST.public" "$REF"
+          test "sha256:$(sha256sum "$MANIFEST.public" | cut -d' ' -f1)" = "$CT_DIGEST"
+          jq -e --arg subject "$STABLE_DIGEST" --arg type "$TYPE" --arg version "$VERSION" \
+            '.subject.digest == $subject and .artifactType == $type and .annotations["org.opencontainers.image.version"] == $version and (.layers | length) == 3' "$MANIFEST.public" >/dev/null
+          oras pull --registry-config "$ANONYMOUS" --output "$RUNNER_TEMP/ct-public-pull" "$REF"
+          for name in carbonpanel-controller-ct.tar.zst carbonpanel-controller-ct.tar.zst.sha256 package-receipt.json; do
+            cmp -- "$name" "$RUNNER_TEMP/ct-public-pull/$name"
+          done
+          echo "reference=$REF" >> "$GITHUB_OUTPUT"
       - name: Create draft prerelease only (never product release or latest)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -233,6 +311,7 @@ jobs:
           VERSION: ${{ inputs.version }}
           SHA: ${{ github.sha }}
           EXPECTED: ${{ needs.qualify.outputs.artifact_sha256 }}
+          OCI_REF: ${{ steps.oci.outputs.reference }}
         run: |
           case "$VERSION" in controller-ct-v*) ;; *) echo "wrong version domain"; exit 1 ;; esac
           receipt="$RUNNER_TEMP/ct-release/package-receipt.json"
@@ -241,7 +320,7 @@ jobs:
           receipt_sha=$(sha256sum "$receipt" | cut -d' ' -f1)
           gh release create "$VERSION" --draft --prerelease --latest=false --target "$SHA" \
             --title "Controller CT preview $VERSION" \
-            --notes "Artifact-only Debian 13 controller CT preview. Not a Carbon Panel product release, image alias or latest release. Package receipt is attached as package-receipt.json." \
+            --notes "Debian 13 controller CT preview. Download the Proxmox template and its SHA-256 checksum below, or fetch the verified OCI attachment with \`oras pull $OCI_REF\`. The package receipt records the build inputs." \
             "$RUNNER_TEMP/ct-release/carbonpanel-controller-ct.tar.zst" \
             "$RUNNER_TEMP/ct-release/carbonpanel-controller-ct.tar.zst.sha256" \
             "$receipt"

@@ -12,8 +12,10 @@ Docker apt repository, the first-party controller installer, and a first-boot
 systemd unit. Upstream `/usr/share/doc/*/copyright` metadata is retained and a
 checksum-bound package/receipt is embedded under
 `/usr/share/carbon-panel/`. No database, world, secret, SSH host key or machine
-ID is baked in. The controller image is pinned by immutable digest from the
-canonical Stable contract (`docs/version-index.json`).
+ID is baked in. The controller image is pinned by immutable digest from an
+explicit versioned approved pin (`packaging/proxmox-controller-ct/approved-pins/`)
+that must match the live canonical Stable contract (`docs/version-index.json`)
+before publication.
 
 ## Import contract (run on a Proxmox host you control)
 
@@ -48,7 +50,9 @@ artifact.
 
 Publication is a separate `controller-ct-v*` release from exact `main` only,
 gated on the live main API SHA, successful exact-commit main CI, `publish=true`,
-and re-verification of the same-run artifact digest with `--require-real`. The
+live current canonical Stable version/commit/digest proof matching the approved
+pin, immutable amd64 platform digest proof, and re-verification of the same-run
+artifact digest with `--require-real`. The
 write job first creates a **draft** with the archive, its `.sha256` and the
 package receipt, then checks each attached asset's exact name and GitHub digest;
 only after that verification does it publish the release as a **prerelease**

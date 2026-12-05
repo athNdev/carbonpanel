@@ -378,19 +378,18 @@ class HistoricalVersionReplacementTests(unittest.TestCase):
         ct_manifest = copy.deepcopy(self.ct_manifest)
         ct_manifest["controller"]["version"] = "9.9.9"
         errors = self.validate(ct_manifest=ct_manifest)
-        self.assertTrue(any("CT controller version must remain" in item
-                            for item in errors), errors)
+        self.assertTrue(any("CT controller" in item for item in errors), errors)
 
         ct_manifest = copy.deepcopy(self.ct_manifest)
         ct_manifest["controller"]["ghcr_digest"] = "sha256:" + "0" * 64
         errors = self.validate(ct_manifest=ct_manifest)
-        self.assertTrue(any("GHCR digest must equal the version index" in item
+        self.assertTrue(any("digest" in item.lower() and "CT controller" in item
                             for item in errors), errors)
         preflight = proposal_tool.preflight_status(
             ROOT, self.proposal, self.tags, self.catalog, self.contract,
             self.index, ct_manifest)
         checks = {item["check"]: item for item in preflight["checks"]}
-        self.assertFalse(checks["CT manifest agrees with version index"]["ok"])
+        self.assertFalse(checks["CT manifest agrees with its trusted source"]["ok"])
         self.assertFalse(checks[
             "proposal validates against recorded provenance"]["ok"])
         self.assertFalse(preflight["ready"])
@@ -421,12 +420,12 @@ class HistoricalVersionReplacementTests(unittest.TestCase):
         self.assertEqual(report["registry_tags"]["alpha_preview_digest"],
                          "sha256:5c909828f7fc39bfeef5cb2302af67d1ce603c1182527094f0b621bd497b276c")
         self.assertTrue(report["consumer_dependencies"]["proxmox_controller_ct"]
-                        ["agrees_with_version_index"])
+                        ["agrees_with_trusted_source"])
         self.assertEqual(report["consumer_dependencies"]["proxmox_controller_ct"]
-                         ["version"], "1.0.40")
+                         ["version"], self.ct_manifest["controller"]["version"])
         self.assertIn("docs/releases.md", report["rollback_references"])
-        self.assertIn("packaging/proxmox-controller-ct/manifest.json",
-                      report["rollback_references"])
+        if not self.ct_manifest.get("approved_pin"):
+            self.assertIn("packaging/proxmox-controller-ct/manifest.json", report["rollback_references"])
         self.assertIn("CHANGELOG.md", report["public_timeline_references"])
         self.assertTrue(any("no qualified replacement artifacts" in item
                             for item in report["blockers"]))

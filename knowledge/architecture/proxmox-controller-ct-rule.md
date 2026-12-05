@@ -22,5 +22,7 @@ sources:
 - First boot never marks a failed pull as success; the installer owns resume,
   refusals and preservation of operator state.
 - Publication uses only the same-run verified artifact, exact `main` API SHA,
-  successful exact-commit main CI and `publish=true`. It creates a draft
-  prerelease in the `controller-ct-v*` domain, never a product release or alias.
+  successful exact-commit main CI, `publish=true`, and live current canonical
+  Stable version/commit/immutable digest proof matching the explicit versioned
+  approved pin. It creates a draft prerelease in the `controller-ct-v*` domain,
+  never a product release or alias.

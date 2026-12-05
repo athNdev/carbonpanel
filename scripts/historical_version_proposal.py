@@ -26,6 +26,7 @@ from datetime import datetime, timezone
 _ROOT = Path(__file__).resolve().parent.parent
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
+from scripts import proxmox_controller_ct
 
 ROOT = _ROOT
 PROPOSAL_PATH = "docs/plans/historical-version-replacement.json"
@@ -615,16 +616,35 @@ def validate(proposal, root=ROOT, tags=None, catalog=None, contract=None,
     _check(isinstance(replacement.get("rollout_order"), list) and replacement["rollout_order"],
            "artifact replacement needs an explicit rollout order", errors)
 
-    c = ct_manifest.get("controller") or {}
-    _check(c.get("source") == "docs/version-index.json",
+    errors.extend(ct_source_errors(root, ct_manifest, index))
+    return errors
+
+
+def ct_source_errors(root, manifest, index):
+    controller = manifest.get("controller") or {}
+    if manifest.get("approved_pin"):
+        version = controller.get("version") or ""
+        pinned_path = f"packaging/proxmox-controller-ct/approved-pins/{version}.json"
+        if (proxmox_controller_ct.PRODUCT_VERSION.fullmatch(version) is None
+                or controller.get("source") != pinned_path or manifest["approved_pin"] != pinned_path):
+            return ["CT controller source does not match its versioned approved pin"]
+        try:
+            pin = proxmox_controller_ct.load_approved_pin(version, path=root / pinned_path)
+            proxmox_controller_ct.verify_manifest_against_approved_pin(manifest, pin)
+        except (proxmox_controller_ct.CtError, OSError, ValueError, KeyError) as error:
+            return [f"CT controller approved pin mismatch: {error}"]
+        return []
+
+    errors = []
+    _check(controller.get("source") == "docs/version-index.json",
            "CT controller source must remain the generated version index", errors)
-    _check(c.get("version") == index.get("stable", {}).get("version"),
+    _check(controller.get("version") == index.get("stable", {}).get("version"),
            "CT controller version must remain the tracked stable version", errors)
-    _check(c.get("commit") == index.get("stable", {}).get("commit"),
+    _check(controller.get("commit") == index.get("stable", {}).get("commit"),
            "CT controller commit must remain the tracked stable commit", errors)
-    _check(DIGEST.fullmatch(str(c.get("ghcr_digest", ""))) is not None,
+    _check(DIGEST.fullmatch(str(controller.get("ghcr_digest", ""))) is not None,
            "CT controller GHCR digest must be a sha256 digest", errors)
-    _check(c.get("ghcr_digest") == index.get("stable", {}).get("digest"),
+    _check(controller.get("ghcr_digest") == index.get("stable", {}).get("digest"),
            "CT controller GHCR digest must equal the version index stable digest",
            errors)
 
@@ -773,6 +793,7 @@ def audit(root=ROOT):
                 "version": c.get("version"),
                 "commit": c.get("commit"),
                 "image": c.get("image"),
+                "agrees_with_trusted_source": not ct_source_errors(root, ct_manifest, index),
                 "agrees_with_version_index": (
                     c.get("version") == index.get("stable", {}).get("version")
                     and c.get("commit") == index.get("stable", {}).get("commit")
@@ -828,7 +849,6 @@ def preflight_status(root, proposal, tags, catalog, contract, index, ct_manifest
             })
     contract_stable = contract["channels"]["stable"]
     index_stable = index.get("stable", {})
-    ct_controller = ct_manifest.get("controller", {})
     checks.append({
         "check": "stable contract is still v1.0.40",
         "ok": contract_stable.get("tag") == "v1.0.40"
@@ -840,11 +860,8 @@ def preflight_status(root, proposal, tags, catalog, contract, index, ct_manifest
               and index_stable.get("commit") == contract_stable.get("commit"),
     })
     checks.append({
-        "check": "CT manifest agrees with version index",
-        "ok": ct_controller.get("version") == index_stable.get("version")
-              and ct_controller.get("commit") == index_stable.get("commit")
-              and str(index_stable.get("digest", "")) in str(ct_controller.get("image", ""))
-              and ct_controller.get("ghcr_digest") == index_stable.get("digest"),
+        "check": "CT manifest agrees with its trusted source",
+        "ok": not ct_source_errors(root, ct_manifest, index),
     })
     checks.append({
         "check": "replacement artifacts recorded",
