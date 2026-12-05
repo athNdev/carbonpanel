@@ -46,10 +46,11 @@ rendered by BlueMap through the authenticated panel route.
 review client appears in its roster. `showcase-player-lookup` looks up Notch's
 public Minecraft account by exact name and checks the public UUID and the
 decoded portrait. `showcase-server-player-profile` first adds that public
-account to the disposable vanilla server's allowlist through the panel. It then
-opens the server-scoped profile from the roster and captures the Access tab,
-with the rendered skin and moderation controls. No Minecraft session is
-attributed to Notch.
+account to the disposable vanilla server's allowlist through the panel. The
+journey opens the recorded identity from the panel-wide roster with the
+disposable server scope and captures the History tab. The profile shows the
+rendered skin and journaled allowlist action. No gameplay session is attributed
+to Notch.
 
 `showcase-schedule-dialog` stages a real configuration edit on the seeded vanilla
 server and opens the shared Schedule changes dialog from the unsaved changes bar.

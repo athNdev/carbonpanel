@@ -450,12 +450,10 @@ class ShowcasePipelineTest(unittest.TestCase):
         self.assertEqual("Notch", steps[allowlist + 1]["value"])
         self.assertIn('button[type="submit"]', steps[allowlist + 2]["click"])
         self.assertIn('text-is("Added")', steps[allowlist + 3]["waitFor"])
-        self.assertEqual(
-            '#server-detail-tabs-panel-players [data-player-row] button:text-is("Notch")',
-            steps[allowlist + 5]["click"],
-        )
-        self.assertEqual("#player-tab-access", steps[capture - 3]["click"])
-        self.assertIn("Observed access", steps[capture - 2]["waitFor"])
+        self.assertIn('button:text-is("Notch")', steps[capture - 5]["gotoIdentityFromTitle"])
+        self.assertEqual("SHOWCASE_SERVER_ID", steps[capture - 5]["serverEnv"])
+        self.assertEqual("#player-tab-history", steps[capture - 3]["click"])
+        self.assertIn('td:text-is("allowlist_add")', steps[capture - 2]["waitFor"])
         self.assertIn('canvas[data-skin-rendered="true"]', steps[capture - 1]["waitFor"])
         self.assertEqual('[data-testid="showcase-player-detail-content"]', steps[capture]["element"])
 

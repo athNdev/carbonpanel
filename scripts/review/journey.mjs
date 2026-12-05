@@ -149,9 +149,8 @@ async function main() {
         }
         case "gotoIdentityFromTitle": {
           // Read the opaque identity key the real roster renders in its row
-          // title, then open the canonical profile route. This exercises the
-          // real route without the row's server-scoped query, which is not
-          // needed for a cross-server profile capture.
+          // title, then open the canonical profile route. A scoped profile
+          // can use the server ID produced by the disposable fixture.
           const identityKey = await page
             .locator(spec.gotoIdentityFromTitle)
             .first()
@@ -159,7 +158,13 @@ async function main() {
           if (!identityKey || !identityKey.startsWith("pl_")) {
             throw new Error(`no opaque player identity in ${spec.gotoIdentityFromTitle}`);
           }
-          await page.goto(base + `/players/${encodeURIComponent(identityKey)}`, {
+          let scope = "";
+          if (spec.serverEnv) {
+            const serverId = process.env[spec.serverEnv];
+            if (!serverId) throw new Error(`${spec.serverEnv} is not set`);
+            scope = `?server=${encodeURIComponent(serverId)}`;
+          }
+          await page.goto(base + `/players/${encodeURIComponent(identityKey)}${scope}`, {
             waitUntil: "domcontentloaded",
             timeout: 30000,
           });
