@@ -20,11 +20,12 @@ early testing and never move a stable alias.
 
 Use [Stable](https://carbonpanel.dev/docs/) for regular installations and
 [Nightly](https://carbonpanel.dev/docs/nightly/) to try qualified builds from
-`main`. Use `latest` for Stable, including the legacy `1.0.40` publication.
-The product release workflow also publishes `stable` at the same tested image
-digest. Use a full version tag to select a release or a digest to pin its exact
-image. Nightly can advance between Stable releases. Its docs follow the exact
-commit and digest that passed promotion.
+`main`. Use `stable` for Stable (including the legacy `1.0.40` publication).
+The product release workflow publishes `stable` at the same tested image
+digest. Docker Hub `latest` follows Nightly's exact verified main digest and is
+not a Stable alias. Use a full version tag to select a release or a digest to
+pin its exact image. Nightly can advance between Stable releases. Its docs
+follow the exact commit and digest that passed promotion.
 
 Maintain the current Stable minor line. Keep earlier releases available for
 pinned installs and documented rollback. A previous line gets a maintenance
@@ -231,14 +232,16 @@ provenance record) and to `atharvnaphade/carbonpanel` on Docker Hub (public
 channel aliases). Both references use the same multi-architecture image digest
 and tested Linux downloads. The manifest records registry references.
 
-**Docker Hub two-tag policy (OSS-535, application repo):** Docker Hub keeps only
-two moving tags: `latest` (qualified Stable) and `nightly` (qualified latest
-main). Immutable version tags (`2.1.0`), minor aliases (`2.1`), `stable`,
+**Docker Hub tag policy (OSS-535, application repo):** Docker Hub keeps only
+three moving tags: `stable`, `nightly` and `latest`. `latest` follows the
+Nightly channel's exact verified main digest (the same qualified digest as
+`nightly`), not Stable. Immutable version tags (`2.1.0`), minor aliases (`2.1`),
 `sha-<commit>` build refs, and readable `build-*` aliases are not published to
-Docker Hub. GHCR keeps immutable version/sha refs and channel aliases needed for
-verification, provenance, and rollback. Docker Hub channel tags are moved by
-digest from the GHCR immutable record, so redundant Docker Hub tags can be
-removed without losing the immutable source of truth.
+Docker Hub. GHCR mirrors all three moving aliases and keeps immutable
+version/sha refs and channel aliases needed for verification, provenance, and
+rollback. Moving tags are moved by digest from the GHCR immutable record, so
+redundant Docker Hub tags can be removed without losing the immutable source of
+truth.
 
 The Docker Hub repository name and the GHCR name are normalized in one place:
 `atharvnaphade/carbonpanel` and the lowercased GitHub owner/name,
@@ -254,19 +257,21 @@ short-lived `GITHUB_TOKEN` with package-write permission.
 | `2.0.1-alpha.1` | GHCR (immutable) | Exact prerelease; never moves a stable alias |
 | `2.1.0` | GHCR (immutable) | Exact stable release, immutable |
 | `2.1` | GHCR alias | Moving minor channel, promoted only with a stable `2.1.x` release |
-| `latest` | Docker Hub + GHCR | Moving alias for the qualified Stable release |
-| `stable` | GHCR alias | Moving stable alias published by the product release workflow |
+| `stable` | Docker Hub + GHCR | Moving alias for the qualified Stable release |
+| `latest` | Docker Hub + GHCR | Moving alias that follows Nightly's exact verified main digest |
 | `sha-<commit>` | GHCR (immutable) | Development build identity from CI-verified main commits; not a version |
 | `nightly` | Docker Hub + GHCR | Development channel for qualified main builds at one verified multi-architecture digest |
 
-Prereleases never move `latest` or the stable minor tag. An ordinary main merge
-builds and verifies; it does not move `nightly`. The qualified Nightly
-transaction advances `nightly` on both registries only after exact-commit CI,
-immutable GHCR sha verification, and the docs/marker gates pass. `latest` moves
-only from the verified stable transaction. Pin a digest or immutable GHCR
-version tag for reproducible rollbacks. The image digest in the release manifest
-is the immutable reference for that release. Module images have their own
-publishing workflow.
+Prereleases never move `stable` or the stable minor tag. Every CI-success
+current main qualifies the Nightly channel automatically through the existing
+qualified transaction (exact main re-pin, verified CI, shared transaction lock,
+and fail-closed Pages/registry recovery); scheduled catch-up remains available.
+The qualified Nightly transaction advances `nightly` and `latest` on both
+registries only after exact-commit CI, immutable GHCR sha verification, and the
+docs/marker gates pass. `stable` moves only from the verified Stable
+transaction. Pin a digest or immutable GHCR version tag for reproducible
+rollbacks. The image digest in the release manifest is the immutable reference
+for that release. Module images have their own publishing workflow.
 
 Readable immutable per-build aliases (`build-YYYY-MM-DD-HHMMSS`) were a
 historical Docker Hub backfill mechanism. Under the two-tag Docker Hub policy,
@@ -278,10 +283,10 @@ aliases may remain until coordinator cleanup removes redundant Docker Hub tags.
 `nightly` is a development alias, not a release version or a GitHub release. It
 points to the most recent **qualifying** nightly build of a pinned main commit.
 The immutable identity is the GHCR `sha-<full-commit>` tag; no date alias or
-second digest is created for a nightly. A nightly never moves `latest` or a
-stable minor tag. `nightly` is published on BOTH Docker Hub and GHCR at the
-SAME digest and OCI revision (OSS-413). Docker Hub carries only the `nightly`
-alias (two-tag policy); the immutable sha ref lives on GHCR.
+second digest is created for a nightly. A nightly never moves `stable` or a
+stable minor tag. `nightly` and `latest` are published on BOTH Docker Hub and
+GHCR at the SAME digest and OCI revision (OSS-413/OSS-535); `latest` follows
+Nightly. The immutable sha ref lives on GHCR.
 
 Before any build or push, the workflow reads the GHCR sha tag with strict lookup
 classification: only a definitive "manifest unknown" for the queried reference is
@@ -362,12 +367,12 @@ gate even when the variable is enabled. The schedule joins the same fixed,
 non-cancellable `cd-publish-edge` concurrency group as manual publishes, so
 only one writer can touch the shared sha identity and aliases at a time.
 
-Nightly never writes `latest`, a stable minor tag, `edge`, a GitHub release, a
+Nightly never writes `stable`, a stable minor tag, `edge`, a GitHub release, a
 release record or any MCP/runtime/module image; those lanes have no schedule
-trigger. Its GHCR write is the verified dual-registry immutable sha mirror
-and/or alias move described by the OSS-413 gates below, not a separate release
-lane. Seeding a live `nightly` tag is a distinct, separately authorized
-operation; the existing `edge` image predates current main and is never
+trigger. Nightly moves `nightly` and `latest` together as the same verified
+main digest (OSS-535), not as a separate Stable/release lane. Seeding a live
+`nightly` tag is a distinct, separately authorized operation; the existing
+`edge` image predates current main and is never
 relabelled as a fresh nightly.
 
 ## OSS-413 verified channel promotion
@@ -402,8 +407,9 @@ facing `nightly` alias and the existing supported release aliases are sufficient
 Nightly revision belongs in the published artifact/marker and the receipt only;
 no mutable Nightly state is committed to main, which would self-trigger CI.
 Canonical `carbonpanel-v*` builds stay immutable. A reconciliation run re-verifies
-and repairs drift. `latest` and the `stable` alias move only from the verified
-stable digest observed in both registries and bound to the public docs revision.
+and repairs drift. The `stable` alias moves only from the verified stable digest
+observed in both registries and bound to the public docs revision. `latest`
+follows Nightly's verified main digest and is never moved by Stable.
 
 **Selecting the next Stable.** The classified catalog records the selected
 `next_stable` identity, its minor alias and its MAJOR migration boundary.
