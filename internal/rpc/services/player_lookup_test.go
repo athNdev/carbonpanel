@@ -424,6 +424,125 @@ func TestSetWhitelistManualAddFailureKeepsJournalFailed(t *testing.T) {
 	}
 }
 
+func TestSetWhitelistManualAddCreatesAccessStateAndSurfacesInRoster(t *testing.T) {
+	svc, store, source, _ := newPlayerTestService(t)
+	svc.SetEdition("java")
+	withLookup(svc, func(string) identityLookup {
+		return identityLookup{Status: "not_found", Note: "no online profile yet"}
+	})
+
+	res, err := svc.SetWhitelistEntry(context.Background(), connect.NewRequest(&v1.SetWhitelistEntryRequest{
+		ServerId: "srv-1", PlayerQuery: "FreshName", RequestId: "wl-access-state-1",
+	}))
+	if err != nil {
+		t.Fatalf("manual allowlist add: %v", err)
+	}
+	if source.allowlist != 1 || source.lastWhitelistName != "FreshName" {
+		t.Fatalf("allowlist command not applied: %+v", source)
+	}
+	if !res.Msg.Outcome.Results[0].Success {
+		t.Fatalf("result = %+v", res.Msg.Outcome.Results[0])
+	}
+
+	// The identity was registered by the add, but no session row should exist.
+	var identity storage.PlayerIdentity
+	if err := store.DB().Where("current_name = ?", "FreshName").First(&identity).Error; err != nil {
+		t.Fatalf("identity: %v", err)
+	}
+	var sessions int64
+	if err := store.DB().Model(&storage.PlayerSession{}).Where("identity_id = ? AND server_id = ?", identity.ID, "srv-1").Count(&sessions).Error; err != nil {
+		t.Fatal(err)
+	}
+	if sessions != 0 {
+		t.Fatalf("allowlist add must not create a fake session, got %d", sessions)
+	}
+
+	// Access state is persisted so the roster can surface the player.
+	var state storage.PlayerAccessState
+	if err := store.DB().Where("identity_id = ? AND server_id = ?", identity.ID, "srv-1").First(&state).Error; err != nil {
+		t.Fatalf("access state: %v", err)
+	}
+	if !state.Whitelisted {
+		t.Fatalf("expected whitelisted access state, got %+v", state)
+	}
+	if state.Source != "allowlist" {
+		t.Fatalf("source = %q, want allowlist", state.Source)
+	}
+	if state.Confidence != "detected" {
+		t.Fatalf("confidence = %q, want detected", state.Confidence)
+	}
+	if state.ObservedAt.IsZero() {
+		t.Fatal("observed_at must be set")
+	}
+	// Add does not fabricate ban/op/mute state.
+	if state.Banned || state.Operator || state.Mute {
+		t.Fatalf("allowlist add must not fabricate moderation state: %+v", state)
+	}
+
+	// Roster/list surfaces the player even without a session row.
+	list, err := svc.ListPlayers(context.Background(), connect.NewRequest(&v1.ListPlayersRequest{ServerId: "srv-1"}))
+	if err != nil {
+		t.Fatalf("ListPlayers: %v", err)
+	}
+	found := false
+	for _, p := range list.Msg.Players {
+		if p.Ref.IdentityKey == identity.ID {
+			found = true
+			if !p.Whitelisted {
+				t.Fatalf("roster player not marked whitelisted: %+v", p)
+			}
+			if p.Banned || p.Operator {
+				t.Fatalf("roster fabricated moderation flags: %+v", p)
+			}
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("allowlisted player missing from roster; got %d players", len(list.Msg.Players))
+	}
+}
+
+func TestSetWhitelistAddPreservesExistingAccessStateFlags(t *testing.T) {
+	svc, store, source, _ := newPlayerTestService(t)
+	svc.SetEdition("java")
+
+	// Pre-existing identity with an access state that carries moderation flags.
+	identity, err := store.EnsurePlayerIdentity(context.Background(), lookupUUID, "Existing", "", "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RecordPlayerAccess(context.Background(), storage.PlayerAccessState{
+		IdentityID: identity.ID, ServerID: "srv-1",
+		Operator: true, OpLevel: 4, Banned: true, BanReason: "grief", Mute: true,
+		Source: "rcon", Confidence: "detected", ObservedAt: time.Now().UTC().Add(-time.Hour),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := svc.SetWhitelistEntry(context.Background(), connect.NewRequest(&v1.SetWhitelistEntryRequest{
+		ServerId: "srv-1", IdentityKey: identity.ID, PlayerName: "Existing", RequestId: "wl-preserve-1",
+	}))
+	if err != nil {
+		t.Fatalf("allowlist add: %v", err)
+	}
+	if source.allowlist != 1 {
+		t.Fatalf("allowlist command not applied: %+v", source)
+	}
+	_ = res
+
+	var state storage.PlayerAccessState
+	if err := store.DB().Where("identity_id = ? AND server_id = ?", identity.ID, "srv-1").First(&state).Error; err != nil {
+		t.Fatalf("access state: %v", err)
+	}
+	if !state.Whitelisted {
+		t.Fatalf("whitelisted not set: %+v", state)
+	}
+	// Existing moderation flags must be preserved.
+	if !state.Banned || state.BanReason != "grief" || !state.Operator || state.OpLevel != 4 || !state.Mute {
+		t.Fatalf("allowlist add clobbered existing access state: %+v", state)
+	}
+}
+
 type portraitLookupProvider struct {
 	fakeSkin
 	get func(context.Context, string, string) (skinAsset, error)

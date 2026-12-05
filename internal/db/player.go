@@ -434,6 +434,33 @@ func (s *Store) RecordPlayerAccess(ctx context.Context, state PlayerAccessState)
 	}).Create(&state).Error
 }
 
+// EnsurePlayerAllowlistState records that a server's allowlist now includes the
+// identity. It creates the access-state row when missing, or flips whitelisted
+// on while preserving operator/ban/mute fields. It never creates a session: an
+// allowlist add is not a presence observation.
+func (s *Store) EnsurePlayerAllowlistState(ctx context.Context, identityID, serverID, source string) error {
+	if identityID == "" || serverID == "" {
+		return errors.New("player access state requires identity and server")
+	}
+	now := time.Now().UTC()
+	return s.db.WithContext(ctx).Clauses(clause.OnConflict{
+		Columns: []clause.Column{{Name: "identity_id"}, {Name: "server_id"}},
+		DoUpdates: clause.Assignments(map[string]any{
+			"whitelisted": true,
+			"source":      source,
+			"confidence":  "detected",
+			"observed_at": now,
+		}),
+	}).Create(&PlayerAccessState{
+		IdentityID:  identityID,
+		ServerID:    serverID,
+		Whitelisted: true,
+		Source:      source,
+		Confidence:  "detected",
+		ObservedAt:  now,
+	}).Error
+}
+
 // ListPlayerAccess returns observed access states for one identity.
 func (s *Store) ListPlayerAccess(ctx context.Context, identityID string) ([]PlayerAccessState, error) {
 	var out []PlayerAccessState

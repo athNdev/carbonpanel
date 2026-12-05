@@ -1489,6 +1489,14 @@ func (s *PlayerService) SetWhitelistEntry(ctx context.Context, req *connect.Requ
 	if err != nil {
 		return nil, err
 	}
+	// A successful allowlist add must leave the player visible in the roster even
+	// before they have ever joined (no session row). Persist an access-state row
+	// for the resolved identity; never create a fake session. Remove is unchanged.
+	if !msg.Remove {
+		if err := s.store.EnsurePlayerAllowlistState(ctx, identityKey, msg.ServerId, "allowlist"); err != nil {
+			s.log.Error("Failed to persist allowlist access state for %s on %s: %v", identityKey, msg.ServerId, err)
+		}
+	}
 	return connect.NewResponse(&v1.SetWhitelistEntryResponse{Outcome: out}), nil
 }
 
