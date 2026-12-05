@@ -18,6 +18,7 @@ from contextlib import nullcontext
 import json
 import os
 from pathlib import Path
+import re
 import sys
 import urllib.error
 import urllib.parse
@@ -34,7 +35,7 @@ NAMESPACE = "atharvnaphade"
 REPO_NAME = "carbonpanel"
 PRESERVED_TAGS = ("latest", "nightly", "stable")
 HUB_API = "https://hub.docker.com"
-HUB_LOGIN_URL = HUB_API + "/v2/users/login/"
+HUB_LOGIN_URL = HUB_API + "/v2/auth/token"
 HUB_TAGS_URL = HUB_API + "/v2/namespaces/{namespace}/repositories/{name}/tags"
 HUB_TAG_URL = HUB_TAGS_URL + "/{tag}"
 LIVE_INDEX_URL = hub_desc.LIVE_INDEX_URL
@@ -52,10 +53,8 @@ def validate_repository(repository):
 
 
 def normalize_tag(tag):
-    if not isinstance(tag, str) or not tag or tag.strip() != tag:
-        raise CleanupError("tag must be a non-empty string without surrounding whitespace: " + repr(tag))
-    if "/" in tag or "\\" in tag or "?" in tag or "#" in tag:
-        raise CleanupError("tag contains an unsupported character: " + tag)
+    if not isinstance(tag, str) or not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}", tag):
+        raise CleanupError("invalid Docker Hub tag name: " + repr(tag))
     return tag
 
 
@@ -92,7 +91,7 @@ def _json_request(url, *, method="GET", payload=None, token=None, opener=None, t
         data = json.dumps(payload).encode("utf-8")
         headers["Content-Type"] = "application/json"
     if token:
-        headers["Authorization"] = "JWT " + token
+        headers["Authorization"] = "Bearer " + token
     request = urllib.request.Request(url, data=data, headers=headers, method=method)
     opener = opener or urllib.request.urlopen
     try:
@@ -102,20 +101,7 @@ def _json_request(url, *, method="GET", payload=None, token=None, opener=None, t
                 return None
             return json.loads(body.decode("utf-8"))
     except urllib.error.HTTPError as error:
-        detail = ""
-        try:
-            raw = error.read().decode("utf-8", errors="replace")
-            if raw:
-                parsed = json.loads(raw)
-                if isinstance(parsed, dict):
-                    # Never echo secrets; Hub errors are descriptive without them.
-                    detail = str(parsed.get("message") or parsed.get("detail") or "")
-        except Exception:
-            detail = ""
-        message = "Docker Hub API {} {} returned HTTP {}".format(method, url, error.code)
-        if detail:
-            message += ": " + detail
-        raise CleanupError(message) from error
+        raise CleanupError("Docker Hub API {} {} returned HTTP {}".format(method, url, error.code)) from error
     except urllib.error.URLError as error:
         raise CleanupError("could not reach Docker Hub API {} {}: {}".format(method, url, error.reason)) from error
 
@@ -123,9 +109,9 @@ def _json_request(url, *, method="GET", payload=None, token=None, opener=None, t
 def hub_login(*, opener=None, timeout=30):
     user, password = hub_desc.docker_hub_credentials()
     hub_desc.require_credentials()
-    payload = {"username": user, "password": password}
+    payload = {"identifier": user, "secret": password}
     data = _json_request(HUB_LOGIN_URL, method="POST", payload=payload, opener=opener, timeout=timeout)
-    token = (data or {}).get("token")
+    token = (data or {}).get("access_token")
     if not token or not isinstance(token, str):
         raise CleanupError("Docker Hub login did not return a token")
     return token
@@ -165,6 +151,8 @@ def enumerate_tags(*, repository=REPOSITORY, opener=None, timeout=30, page_size=
 
 def delete_tag_reference(tag, *, repository=REPOSITORY, token, opener=None, timeout=30):
     validate_repository(repository)
+    if tag in PRESERVED_TAGS:
+        raise CleanupError("preserved tag cannot be deleted: " + tag)
     encoded = encode_tag(tag)
     url = HUB_TAG_URL.format(namespace=NAMESPACE, name=REPO_NAME, tag=encoded)
     _json_request(url, method="DELETE", token=token, opener=opener, timeout=timeout)
@@ -337,6 +325,8 @@ def verify_stable_release_guard(*, live_index_fixture=None, pages_index_fixture=
         raise CleanupError("live Pages stable marker does not match the verified stable release identity")
     if marker_digest != stable["digest"] or marker_revision != stable["commit"]:
         raise CleanupError("live Pages stable marker does not match the verified stable digest/revision")
+    if stable["image_tag"] != "stable" or stable_image.get("tag") != "stable":
+        raise CleanupError("both public indexes must advertise the Stable alias")
 
     releases_json = _load_json_file(releases_fixture) if releases_fixture else None
     observations = _load_json_file(stable_observations_fixture) if stable_observations_fixture else None
@@ -584,6 +574,10 @@ def main(argv=None):
     parser = build_parser()
     args = parser.parse_args(argv)
     try:
+        if args.command == "execute" and args.delete and any(
+            value for key, value in vars(args).items() if key.endswith("_fixture")
+        ):
+            raise CleanupError("deletion requires live evidence; fixture arguments cannot be used")
         return args.handler(args)
     except (CleanupError, hub_desc.DescriptionError) as error:
         print(str(error), file=sys.stderr)

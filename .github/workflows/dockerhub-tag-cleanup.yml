@@ -35,6 +35,7 @@ concurrency:
 jobs:
   cleanup:
     name: Plan or delete audited Docker Hub tag refs
+    if: github.repository == 'athNdev/carbonpanel' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout workflow scripts
@@ -42,21 +43,9 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Resolve the pinned commit
-        id: pinned
-        env:
-          EVENT_SHA: ${{ github.sha }}
-        run: echo "sha=$EVENT_SHA" >> "$GITHUB_OUTPUT"
-
-      - name: Checkout the pinned commit
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ steps.pinned.outputs.sha }}
-          fetch-depth: 0
-
       - name: Assert checked-out HEAD equals the pinned commit
         env:
-          EXPECTED_SHA: ${{ steps.pinned.outputs.sha }}
+          EXPECTED_SHA: ${{ github.sha }}
         run: |
           actual=$(git rev-parse HEAD)
           if [ "$actual" != "$EXPECTED_SHA" ]; then

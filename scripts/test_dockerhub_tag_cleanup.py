@@ -194,10 +194,11 @@ class ExecuteTests(unittest.TestCase):
              mock.patch.object(cleanup, "delete_tag_reference", side_effect=fake_delete), \
              mock.patch.object(cleanup, "verify_stable_release_guard", return_value=self.guard_result()), \
              mock.patch.object(cleanup, "verify_nightly_latest_move_guard", return_value=self.move_result()):
-            rc = cleanup.main(["execute", "--delete", "--i-understand-delete-tag-refs-only",
-                               "--tags-fixture", str(self.tags_file),
-                               "--tags-after-fixture", str(self.tags_file),
-                               "--allow-tag", "v1.0.40"])
+            args = cleanup.build_parser().parse_args([
+                "execute", "--delete", "--i-understand-delete-tag-refs-only",
+                "--tags-fixture", str(self.tags_file), "--tags-after-fixture", str(self.tags_file),
+                "--allow-tag", "v1.0.40"])
+            rc = cleanup.command_execute(args)
         self.assertEqual(rc, 0)
         self.assertEqual([c["tag"] for c in calls], ["v1.0.40"])
 
@@ -223,11 +224,12 @@ class ExecuteTests(unittest.TestCase):
              mock.patch.object(cleanup, "delete_tag_reference", side_effect=fake_delete), \
              mock.patch.object(cleanup, "verify_stable_release_guard", return_value=self.guard_result()), \
              mock.patch.object(cleanup, "verify_nightly_latest_move_guard", return_value=self.move_result()):
-            rc = cleanup.main(["execute", "--delete", "--i-understand-delete-tag-refs-only",
-                               "--tags-fixture", str(self.tags_file),
-                               "--tags-after-fixture", str(after_file),
-                               "--allow-tag", "v1.0.40", "--allow-tag", "sha-deadbeef"])
-        self.assertEqual(rc, 2)
+            args = cleanup.build_parser().parse_args([
+                "execute", "--delete", "--i-understand-delete-tag-refs-only",
+                "--tags-fixture", str(self.tags_file), "--tags-after-fixture", str(after_file),
+                "--allow-tag", "v1.0.40", "--allow-tag", "sha-deadbeef"])
+            with self.assertRaisesRegex(cleanup.CleanupError, "partial progress"):
+                cleanup.command_execute(args)
         self.assertIn("sha-deadbeef", deleted)
 
     def test_partial_failure_fails_when_preserved_tags_missing_after(self):
@@ -296,7 +298,7 @@ class HubApiTests(unittest.TestCase):
                                               token="tok", opener=opener)
         self.assertEqual(seen["method"], "DELETE")
         self.assertEqual(seen["url"], "https://hub.docker.com/v2/namespaces/atharvnaphade/repositories/carbonpanel/tags/v1.0.40")
-        self.assertEqual(seen["auth"], "JWT tok")
+        self.assertEqual(seen["auth"], "Bearer tok")
         self.assertTrue(result["deleted"])
 
     def test_normalize_tag_rejects_slashes_and_whitespace(self):
