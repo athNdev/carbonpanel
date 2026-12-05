@@ -48,9 +48,10 @@ public Minecraft account by exact name and checks the public UUID and the
 decoded portrait. `showcase-server-player-profile` first adds that public
 account to the disposable vanilla server's allowlist through the panel. The
 journey opens the recorded identity from the panel-wide roster with the
-disposable server scope and captures the History tab. The profile shows the
-rendered skin and journaled allowlist action. No gameplay session is attributed
-to Notch.
+disposable server scope, verifies the journaled allowlist action in History,
+then captures the Overview. The scoped profile may show a placeholder avatar
+when the server roster has yet to index the player. The public lookup capture
+includes the verified skin. No gameplay session is attributed to Notch.
 
 `showcase-schedule-dialog` stages a real configuration edit on the seeded vanilla
 server and opens the shared Schedule changes dialog from the unsaved changes bar.

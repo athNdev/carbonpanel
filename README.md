@@ -92,9 +92,9 @@ Look up an exact Minecraft username or UUID from the panel-wide Players page.
 
 [![Player lookup showing Notch's public Minecraft username, UUID, and skin](https://raw.githubusercontent.com/athNdev/carbonpanel/showcase-assets/assets/showcase/showcase-player-lookup.png)](https://github.com/athNdev/carbonpanel/blob/showcase-assets/assets/showcase/showcase-player-lookup.png)
 
-Open a player's profile to review their server-scoped moderation history.
+Open a player's profile for identity details, presence, and server-scoped moderation history.
 
-[![Notch's server-scoped player profile with a rendered skin and recorded allowlist action](https://raw.githubusercontent.com/athNdev/carbonpanel/showcase-assets/assets/showcase/showcase-server-player-profile.png)](https://github.com/athNdev/carbonpanel/blob/showcase-assets/assets/showcase/showcase-server-player-profile.png)
+[![Notch's server-scoped player profile showing identity, presence, and last observed status](https://raw.githubusercontent.com/athNdev/carbonpanel/showcase-assets/assets/showcase/showcase-server-player-profile.png)](https://github.com/athNdev/carbonpanel/blob/showcase-assets/assets/showcase/showcase-server-player-profile.png)
 
 Add a player to a server's allowlist before they have joined, with a typed,
 auditable action.

@@ -569,10 +569,14 @@
       "name": "the scoped profile shows the recorded allowlist action"
     },
     {
-      "waitFor": "canvas[data-skin-rendered=\"true\"][aria-label=\"Notch full-body skin preview\"]",
-      "timeout": 30000,
+      "click": "#player-tab-overview",
       "feature": "players",
-      "name": "the public skin finished rendering on the server-scoped profile"
+      "name": "return to the player profile overview"
+    },
+    {
+      "waitFor": "[data-testid=\"showcase-player-detail-content\"]:has(h1:text-is(\"Notch\")) #player-panel-overview:has-text(\"Presence\")",
+      "feature": "players",
+      "name": "the scoped overview shows Notch and presence provenance"
     },
     {
       "screenshot": "showcase-server-player-profile",
@@ -580,9 +584,9 @@
       "maxHeight": 820,
       "scroll": false,
       "feature": "players",
-      "name": "server-scoped Notch profile on the History tab",
-      "alt": "Notch's server-scoped player profile with a rendered skin and recorded allowlist action",
-      "focus": "Player portrait and the server's audited moderation history"
+      "name": "server-scoped Notch profile overview",
+      "alt": "Notch's server-scoped player profile showing identity, presence, and last observed status",
+      "focus": "Player identity, profile navigation and presence provenance"
     },
     {
       "goto": "/players",

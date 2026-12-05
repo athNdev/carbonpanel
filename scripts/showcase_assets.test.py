@@ -450,11 +450,12 @@ class ShowcasePipelineTest(unittest.TestCase):
         self.assertEqual("Notch", steps[allowlist + 1]["value"])
         self.assertIn('button[type="submit"]', steps[allowlist + 2]["click"])
         self.assertIn('text-is("Added")', steps[allowlist + 3]["waitFor"])
-        self.assertIn('button:text-is("Notch")', steps[capture - 5]["gotoIdentityFromTitle"])
-        self.assertEqual("SHOWCASE_SERVER_ID", steps[capture - 5]["serverEnv"])
-        self.assertEqual("#player-tab-history", steps[capture - 3]["click"])
-        self.assertIn('td:text-is("allowlist_add")', steps[capture - 2]["waitFor"])
-        self.assertIn('canvas[data-skin-rendered="true"]', steps[capture - 1]["waitFor"])
+        self.assertIn('button:text-is("Notch")', steps[capture - 6]["gotoIdentityFromTitle"])
+        self.assertEqual("SHOWCASE_SERVER_ID", steps[capture - 6]["serverEnv"])
+        self.assertEqual("#player-tab-history", steps[capture - 4]["click"])
+        self.assertIn('td:text-is("allowlist_add")', steps[capture - 3]["waitFor"])
+        self.assertEqual("#player-tab-overview", steps[capture - 2]["click"])
+        self.assertIn('h1:text-is("Notch")', steps[capture - 1]["waitFor"])
         self.assertEqual('[data-testid="showcase-player-detail-content"]', steps[capture]["element"])
 
     def test_schedule_and_archive_scenes_capture_real_application_state(self) -> None:
