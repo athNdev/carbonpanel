@@ -132,6 +132,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		const mine = ++detailGeneration;
 		detailLoading = true;
 		detailError = null;
+		detail = null;
 		resetSections();
 		try {
 			const response = await rpcClient.player.getPlayer(
@@ -149,7 +150,16 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		// Capabilities are server-scoped and needed by Diagnostics regardless of
 		// the tab selected first.
 		void loadCapabilities(mine);
-		void loadSkinRef(mine);
+		// The scoped profile already carries the online identity. A player can
+		// have a public skin before appearing in the server's observed roster.
+		const ref = detail?.ref;
+		if (ref?.identityKey && ref.uuid && !ref.offlineUuid) {
+			skinRef = ref.identityKey;
+			skinAvailable = true;
+		} else if (detail) {
+			// Offline identities still depend on the server's usercache.
+			void loadSkinRef(mine);
+		}
 	}
 
 	async function loadSkinRef(generation: number) {

@@ -579,14 +579,20 @@
       "name": "the scoped overview shows Notch and presence provenance"
     },
     {
+      "waitFor": "canvas[data-skin-rendered=\"true\"][aria-hidden=\"false\"][aria-label=\"Notch full-body skin preview\"]",
+      "timeout": 30000,
+      "feature": "players",
+      "name": "Notch's 3D skin rendered on the scoped profile overview"
+    },
+    {
       "screenshot": "showcase-server-player-profile",
       "element": "[data-testid=\"showcase-player-detail-content\"]",
       "maxHeight": 820,
       "scroll": false,
       "feature": "players",
       "name": "server-scoped Notch profile overview",
-      "alt": "Notch's server-scoped player profile showing identity, presence, and last observed status",
-      "focus": "Player identity, profile navigation and presence provenance"
+      "alt": "Notch's server-scoped player profile showing his 3D skin, identity, and presence",
+      "focus": "Rendered 3D skin, player identity and presence provenance"
     },
     {
       "goto": "/players",
