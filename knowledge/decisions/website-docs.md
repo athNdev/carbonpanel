@@ -13,6 +13,7 @@ sources:
 # Parts
 
 - [Website and documentation publication — Decision](website-docs-decision.md) — The homepage and documentation share one artifact. Only the website deployment
+- [Homepage entry paths and channel-neutral metadata — Decision](homepage-entry-paths.md) — Two hero entry paths, subordinate sample controls, no version claim.
 - [Website and documentation publication — Decision (part 2)](website-docs-decision-2.md) — reserve artwork space with viewport-relative percentage padding on that
 - [Website and documentation publication — Rationale + Verification](website-docs-rationale.md) — Independent Pages deployments overwrite one another. A single artifact preserves
 

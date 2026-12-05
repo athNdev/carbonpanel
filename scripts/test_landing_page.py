@@ -7,11 +7,19 @@
 """Regression checks for the standalone landing page."""
 
 from html.parser import HTMLParser
+import html
+import json
 from pathlib import Path
+import re
 from urllib.parse import urlsplit
 import unittest
 
 from scripts import release
+
+
+def homepage_text(page):
+    """Visible homepage prose with tags collapsed to single spaces."""
+    return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", page))).strip()
 
 
 class InstallCommandParser(HTMLParser):
@@ -133,6 +141,57 @@ class LandingPageTests(unittest.TestCase):
         self.assertNotIn("<iframe", page)
         self.assertNotIn("showcase/", page)
         self.assertIn("No server connected", page)
+
+    def test_hero_separates_the_two_entry_paths_from_the_sample_controls(self):
+        root = Path(__file__).resolve().parent.parent
+        page = (root / "landing/index.html").read_text(encoding="utf-8")
+        actions = re.search(r'<div class="hero-actions">(.*?)</div>', page, re.S)
+        self.assertIsNotNone(actions)
+        self.assertIn('href="./docs/getting-started/docker-compose/"', actions.group(1))
+        self.assertIn('href="https://demo.carbonpanel.dev/"', actions.group(1))
+        self.assertNotIn("Try the controls", actions.group(1))
+        self.assertRegex(
+            page,
+            r'class="hero-controls"[\s\S]*?href="#server-example"[\s\S]*?data-try-controls',
+        )
+
+    def test_narrow_compatibility_label_keeps_word_spacing(self):
+        root = Path(__file__).resolve().parent.parent
+        page = (root / "landing/index.html").read_text(encoding="utf-8")
+        label = re.search(r"<p>(FROM THE FIRST BLOCK.*?)</p>", page, re.S)
+        self.assertIsNotNone(label)
+        # The narrow layout hides the line break, so removing the element must
+        # still leave a space between the two clauses.
+        collapsed = re.sub(r"<br\s*/?>", "", label.group(1))
+        self.assertEqual(
+            re.sub(r"\s+", " ", collapsed).strip(),
+            "FROM THE FIRST BLOCK TO YOUR NEXT MODPACK.",
+        )
+
+    def test_structured_data_is_channel_neutral_and_matches_the_visible_faq(self):
+        root = Path(__file__).resolve().parent.parent
+        page = (root / "landing/index.html").read_text(encoding="utf-8")
+        script = re.search(
+            r'<script type="application/ld\+json">(.*?)</script>', page, re.S
+        )
+        self.assertIsNotNone(script)
+        nodes = {node["@type"]: node for node in json.loads(script.group(1))["@graph"]}
+        # The homepage names no channel, so it must not advertise a version that
+        # disagrees with the version contract.
+        self.assertNotIn("softwareVersion", nodes["SoftwareSourceCode"])
+        self.assertNotIn("softwareVersion", page)
+
+        summaries = [
+            re.sub(r"\s+", " ", html.unescape(match.group(1))).strip()
+            for match in re.finditer(r"<summary>\s*(.*?)\s*<span", page, re.S)
+        ]
+        questions = nodes["FAQPage"]["mainEntity"]
+        self.assertEqual(len(questions), len(summaries))
+        visible = homepage_text(page)
+        for entry in questions:
+            self.assertIn(entry["name"], summaries)
+            answer = re.sub(r"\s+", " ", entry["acceptedAnswer"]["text"])
+            self.assertIn(answer, visible)
 
 
 if __name__ == "__main__":

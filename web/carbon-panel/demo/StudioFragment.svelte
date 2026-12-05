@@ -143,6 +143,13 @@
 		mods = mods.map((item) => (selectedSlugs.includes(item.slug) ? { ...item, side } : item));
 		edited = true;
 		message = `${selectedSlugs.length} mods: ${side}`;
+		// Production clears the batch selection after a batch action succeeds.
+		selectedSlugs = [];
+	}
+	function bulkPin(pinned: boolean) {
+		pin(selectedSlugs, pinned);
+		// Production clears the batch selection after a batch action succeeds.
+		selectedSlugs = [];
 	}
 	function checkUpdates() {
 		checkedUpdates = true;
@@ -187,7 +194,7 @@
 				>
 			</div>
 		</header>
-		<CarbonTabs {tabs} bind:selectedTab={activeTab} idPrefix="studio-demo" />
+		<CarbonTabs {tabs} bind:selectedTab={activeTab} idPrefix="studio-demo" wrap />
 		<CarbonInactiveTabPanels {tabs} selectedTab={activeTab} idPrefix="studio-demo" />
 		<div
 			class="studio-stage"
@@ -306,8 +313,8 @@
 						<strong>{selectedSlugs.length} selected</strong><CarbonButton
 							kind="ghost"
 							size="sm"
-							onclick={() => pin(selectedSlugs, true)}>Pin selected</CarbonButton
-						><CarbonButton kind="ghost" size="sm" onclick={() => pin(selectedSlugs, false)}
+							onclick={() => bulkPin(true)}>Pin selected</CarbonButton
+						><CarbonButton kind="ghost" size="sm" onclick={() => bulkPin(false)}
 							>Unpin selected</CarbonButton
 						><label
 							>Side<select

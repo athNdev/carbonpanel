@@ -196,19 +196,29 @@ try {
   }
   results.push("detail groups player count, explains stale readings and preserves heading hierarchy at 360/768/1440");
   const tile = detail.getByTestId("showcase-runtime-tile");
-  for (const [state, orbits] of [["RUNNING", 0], ["STARTING", 1], ["RESTARTING", 2]]) {
+  for (const [state, runningCartons, activeSelector] of [
+    ["RUNNING", 3, ".cartons--running .carton"],
+    ["STARTING", 0, ".carton--loading"],
+    ["RESTARTING", 0, ".carton--loading"],
+  ]) {
     fleet[1].status = "SERVER_STATUS_" + state;
     await page.reload();
     await tile.locator(".runtime-sigil").waitFor();
     assert.equal(await tile.locator(".runtime-contour").count(), 0, "initial status does not flash");
-    assert.equal(await tile.locator(".sigil-orbit").count(), orbits);
-    if (orbits) {
+    assert.equal(await tile.locator(".sigil-orbit").count(), 0, "orbit glyph is replaced");
+    if (runningCartons) {
+      assert.equal(await tile.locator(".cartons--running .carton").count(), runningCartons);
       const animation = () =>
-        tile.locator(".sigil-orbit").first().evaluate((el) => getComputedStyle(el).animationName);
-      assert.ok((await animation()).endsWith("runtime-orbit"));
+        tile
+          .locator(".cartons--running .carton")
+          .first()
+          .evaluate((el) => getComputedStyle(el).animationName);
+      assert.ok((await animation()).includes("carton-travel"));
       await page.emulateMedia({ reducedMotion: "reduce" });
       assert.equal(await animation(), "none");
       await page.emulateMedia({ reducedMotion: "no-preference" });
+    } else {
+      assert.equal(await tile.locator(activeSelector).count(), 1);
     }
   }
   for (const [state, shift] of [
@@ -233,7 +243,7 @@ try {
     assert.equal(await effect.count(), 0, "restoring motion does not replay the transition");
   }
   fleet[1].status = "SERVER_STATUS_ERROR";
-  results.push("runtime sigil orbit and one-shot contour effects reflect status changes and respect reduced motion");
+  results.push("runtime conveyor and one-shot contour effects reflect status changes and respect reduced motion");
   await checkFieldAppearance(page, base);
   results.push("server settings and inventory fields share accessible state treatments in both themes");
   await page.goto(base);

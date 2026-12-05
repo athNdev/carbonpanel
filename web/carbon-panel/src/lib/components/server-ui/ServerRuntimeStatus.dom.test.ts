@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MPL-2.0
+﻿// SPDX-License-Identifier: MPL-2.0
 // Real-DOM coverage for the shared runtime status graphic: every state keeps a
 // readable label, the reason survives an error, and the geometric mark is
 // decorative rather than a second name for the status.
@@ -48,12 +48,16 @@ function render(status: number, statusReason = '', proxied = false) {
 	return target;
 }
 
-test('running keeps a still, labelled mark and no caption', () => {
+test('running keeps a labelled conveyor with travelling cartons and no caption', () => {
 	const target = render(ServerStatus.RUNNING);
 	const tile = target.querySelector('[data-testid="showcase-runtime-tile"]');
 	assert.ok(tile, 'the shared tile renders');
 	assert.equal(tile.querySelector('.runtime-sigil')?.getAttribute('data-state'), 'running');
-	assert.equal(tile.querySelectorAll('.sigil-orbit').length, 0, 'stable state is still');
+	assert.equal(
+		tile.querySelectorAll('.cartons--running .carton').length,
+		3,
+		'running shows cartons that travel the conveyor loop'
+	);
 	assert.equal(
 		tile.querySelectorAll('.runtime-contour').length,
 		0,
@@ -66,28 +70,41 @@ test('running keeps a still, labelled mark and no caption', () => {
 	assert.ok(tile.querySelector('.runtime-instrument')?.getAttribute('aria-hidden') === 'true');
 });
 
-test('transitional states carry one non-determinate orbit, restarting two', () => {
+test('transitional states keep the conveyor and show an active carton', () => {
 	const starting = render(ServerStatus.STARTING);
-	assert.equal(starting.querySelectorAll('.sigil-orbit').length, 1);
+	assert.equal(starting.querySelector('.runtime-sigil')?.getAttribute('data-state'), 'starting');
+	assert.ok(starting.querySelector('.carton--loading'), 'starting shows a loading carton');
 	assert.match(starting.textContent ?? '', /Modpack downloads may take several minutes/);
 
 	teardown();
 
 	const restarting = render(ServerStatus.RESTARTING);
-	assert.equal(restarting.querySelectorAll('.sigil-orbit').length, 2);
+	assert.equal(
+		restarting.querySelector('.runtime-sigil')?.getAttribute('data-state'),
+		'restarting'
+	);
+	assert.ok(restarting.querySelector('.carton--loading'), 'restarting shows an active carton');
 	assert.match(restarting.textContent ?? '', /Restarting/i);
+
+	teardown();
+
+	const stopping = render(ServerStatus.STOPPING);
+	assert.equal(stopping.querySelector('.runtime-sigil')?.getAttribute('data-state'), 'stopping');
+	assert.ok(stopping.querySelector('.carton--exiting'), 'stopping shows a carton exiting');
 });
 
 test('error names the recorded reason and unhealthy names the condition', () => {
 	const failed = render(ServerStatus.ERROR, 'Fixture failure');
 	assert.match(failed.textContent ?? '', /Server failed: Fixture failure/);
 	assert.equal(failed.querySelector('.runtime-sigil')?.getAttribute('data-state'), 'error');
+	assert.ok(failed.querySelector('.status-mark--error'), 'error shows a fault mark');
 
 	teardown();
 
 	const unhealthy = render(ServerStatus.UNHEALTHY);
 	assert.match(unhealthy.textContent ?? '', /Server running but failing health checks/);
 	assert.equal(unhealthy.querySelector('.runtime-sigil')?.getAttribute('data-state'), 'unhealthy');
+	assert.ok(unhealthy.querySelector('.status-mark--warn'), 'unhealthy shows a warning mark');
 });
 
 test('deep sleep explains the wake path for proxied and direct joins', () => {
@@ -106,6 +123,7 @@ test('the graphic uses Carbon ink for every state instead of a literal colour', 
 	assert.match(tile.getAttribute('style') ?? '', /--runtime-ink:\s*var\(--tag-green-text\)/);
 	assert.equal(tile.querySelectorAll('polygon').length, 0, 'the gear teeth are gone');
 	assert.equal(tile.querySelectorAll('.drive-wheel, .runtime-shift').length, 0);
+	assert.equal(tile.querySelectorAll('.sigil-orbit').length, 0, 'the orbit glyph is replaced');
 });
 
 test.after(() => {

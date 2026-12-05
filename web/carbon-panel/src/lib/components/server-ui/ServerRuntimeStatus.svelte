@@ -41,10 +41,10 @@
 	});
 
 	/*
-	 * The sigil is a Carbon aperture: four square corner rules around a
-	 * state-shaped core. Stable states are still; only the transitional
-	 * lifecycle states carry a slow, non-determinate orbit. Shape, text and
-	 * color all identify the state, so no meaning survives only in motion.
+	 * The sigil is a small conveyor: a belt with two rollers and cartons.
+	 * Stable states are still; Running moves cartons across the belt in a
+	 * bounded loop. Shape, text and color all identify the state, so no
+	 * meaning survives only in motion.
 	 */
 	const sigilStates: Record<number, string> = {
 		[ServerStatus.CREATING]: 'creating',
@@ -113,54 +113,103 @@
 			{/if}
 		{/key}
 		<div class="runtime-sigil" data-state={sigilState}>
-			<svg viewBox="0 0 96 96" aria-hidden="true">
-				<g class="sigil-brackets">
-					<path class="bracket bracket--tl" d="M28 10H10v18" />
-					<path class="bracket bracket--tr" d="M68 10h18v18" />
-					<path class="bracket bracket--br" d="M86 68v18H68" />
-					<path class="bracket bracket--bl" d="M28 86H10V68" />
+			<svg viewBox="0 15 96 66" aria-hidden="true">
+				<g
+					class="conveyor"
+					class:conveyor--dim={sigilState === 'deep-sleep' || sigilState === 'stopped'}
+				>
+					<line class="belt" x1="18" y1="58" x2="78" y2="58" />
+					<line class="belt" x1="18" y1="68" x2="78" y2="68" />
+					<circle class="roller" cx="20" cy="63" r="5.5" />
+					<circle class="roller" cx="76" cy="63" r="5.5" />
+					<circle class="roller-hub" cx="20" cy="63" r="1.6" />
+					<circle class="roller-hub" cx="76" cy="63" r="1.6" />
+					<g class="roller-spokes" class:roller-spokes--spin={sigilState === 'running' || busy}>
+						<g class="roller-spoke-group" style="transform-origin: 20px 63px">
+							<line class="roller-spoke" x1="20" y1="58.5" x2="20" y2="67.5" />
+							<line class="roller-spoke" x1="15.5" y1="63" x2="24.5" y2="63" />
+						</g>
+						<g
+							class="roller-spoke-group roller-spoke-group--right"
+							style="transform-origin: 76px 63px"
+						>
+							<line class="roller-spoke" x1="76" y1="58.5" x2="76" y2="67.5" />
+							<line class="roller-spoke" x1="71.5" y1="63" x2="80.5" y2="63" />
+						</g>
+					</g>
+					<line class="belt-tick" x1="30" y1="58" x2="30" y2="68" />
+					<line class="belt-tick" x1="42" y1="58" x2="42" y2="68" />
+					<line class="belt-tick" x1="54" y1="58" x2="54" y2="68" />
+					<line class="belt-tick" x1="66" y1="58" x2="66" y2="68" />
 				</g>
 
 				{#if sigilState === 'running'}
-					<path
-						class="core core--running"
-						d="M48 33 63 48 48 63 33 48Zm0 8 7 7-7 7-7-7Z"
-						fill-rule="evenodd"
-					/>
-				{:else if sigilState === 'creating' || sigilState === 'starting'}
-					<path class="core" d="M48 34 62 48 48 62 34 48Z" />
-				{:else if sigilState === 'restarting'}
-					<path class="core" d="M48 36 60 48 48 60 36 48Z" />
-					<path class="core core--echo" d="M48 30 66 48 48 66 30 48Z" />
-				{:else if sigilState === 'stopping'}
-					<path class="core core--small" d="M48 38 58 48 48 58 38 48Z" />
-				{:else if sigilState === 'stopped'}
-					<path class="core core--small" d="M48 38 58 48 48 58 38 48Z" />
-				{:else if sigilState === 'paused'}
-					<rect class="core core--fill" x="38" y="36" width="7" height="24" />
-					<rect class="core core--fill" x="51" y="36" width="7" height="24" />
-				{:else if sigilState === 'deep-sleep'}
-					<path class="core" d="M48 35 62 48 48 61 34 48Z" />
-					<path class="core core--fill core--dim" d="M48 35 34 48 48 61Z" />
-				{:else if sigilState === 'unhealthy'}
-					<path class="core core--broken" d="M48 35 62 48M48 61 34 48" />
-					<path class="core core--fault" d="M64 34h6" />
-				{:else if sigilState === 'error'}
-					<path class="core core--small" d="M48 37 59 48 48 59 37 48Z" />
-					<path class="core core--broken" d="M42 42 54 54M54 42 42 54" />
-				{:else}
-					<path class="core core--small" d="M48 38 58 48 48 58 38 48Z" />
-				{/if}
-
-				{#if busy}
-					<g class="sigil-orbit sigil-orbit--a">
-						<rect x="45.5" y="4" width="5" height="5" />
-					</g>
-					{#if sigilState === 'restarting'}
-						<g class="sigil-orbit sigil-orbit--b">
-							<rect x="45.5" y="87" width="5" height="5" />
+					<g class="cartons cartons--running">
+						<g class="carton carton--a">
+							<rect class="carton-box" x="24" y="42" width="14" height="14" rx="1" />
+							<path class="carton-fold" d="M24 46h14M31 42v4" />
 						</g>
-					{/if}
+						<g class="carton carton--b">
+							<rect class="carton-box" x="24" y="42" width="14" height="14" rx="1" />
+							<path class="carton-fold" d="M24 46h14M31 42v4" />
+						</g>
+						<g class="carton carton--c">
+							<rect class="carton-box" x="24" y="42" width="14" height="14" rx="1" />
+							<path class="carton-fold" d="M24 46h14M31 42v4" />
+						</g>
+					</g>
+				{:else if sigilState === 'creating' || sigilState === 'starting'}
+					<g class="carton carton--loading">
+						<rect class="carton-box" x="41" y="42" width="14" height="14" rx="1" />
+						<path class="carton-fold" d="M41 46h14M48 42v4" />
+					</g>
+					<path class="status-mark status-mark--up" d="M48 30v8M44 34l4-4 4 4" />
+				{:else if sigilState === 'restarting'}
+					<g class="carton carton--loading carton--loading-reverse">
+						<rect class="carton-box" x="41" y="42" width="14" height="14" rx="1" />
+						<path class="carton-fold" d="M41 46h14M48 42v4" />
+					</g>
+					<path class="status-mark" d="M40 32a9 9 0 0 1 16 0M56 32a9 9 0 0 1-16 0" />
+					<path class="status-mark" d="M53 29l3 3 3-3M43 35l-3-3-3 3" />
+				{:else if sigilState === 'stopping'}
+					<g class="carton carton--exiting">
+						<rect class="carton-box" x="41" y="42" width="14" height="14" rx="1" />
+						<path class="carton-fold" d="M41 46h14M48 42v4" />
+					</g>
+					<path class="status-mark status-mark--down" d="M66 30v8M62 34l4 4 4-4" />
+				{:else if sigilState === 'stopped'}
+					<!-- empty belt -->
+				{:else if sigilState === 'paused'}
+					<g class="carton">
+						<rect class="carton-box" x="41" y="42" width="14" height="14" rx="1" />
+						<path class="carton-fold" d="M41 46h14M48 42v4" />
+					</g>
+					<rect class="status-fill" x="41" y="28" width="4" height="10" rx="0.5" />
+					<rect class="status-fill" x="51" y="28" width="4" height="10" rx="0.5" />
+				{:else if sigilState === 'deep-sleep'}
+					<g class="carton carton--dim">
+						<rect class="carton-box" x="41" y="42" width="14" height="14" rx="1" />
+						<path class="carton-fold" d="M41 46h14M48 42v4" />
+					</g>
+					<path class="status-mark status-mark--moon" d="M56 28a7 7 0 1 0 3 9 5.5 5.5 0 0 1-3-9Z" />
+				{:else if sigilState === 'unhealthy'}
+					<g class="carton carton--warn">
+						<rect class="carton-box" x="41" y="42" width="14" height="14" rx="1" />
+						<path class="carton-fold" d="M41 46h14M48 42v4" />
+					</g>
+					<path class="status-mark status-mark--warn" d="M48 26l7 12H41Z" />
+					<path class="status-mark status-mark--warn" d="M48 30v3M48 35v.8" />
+				{:else if sigilState === 'error'}
+					<g class="carton carton--error">
+						<rect class="carton-box" x="41" y="42" width="14" height="14" rx="1" />
+						<path class="carton-fold" d="M41 46h14M48 42v4" />
+					</g>
+					<path class="status-mark status-mark--error" d="M43 28l10 10M53 28 43 38" />
+				{:else}
+					<g class="carton carton--dim">
+						<rect class="carton-box" x="41" y="42" width="14" height="14" rx="1" />
+						<path class="carton-fold" d="M41 46h14M48 42v4" />
+					</g>
 				{/if}
 			</svg>
 		</div>
@@ -221,8 +270,8 @@
 		position: relative;
 		z-index: 1;
 		display: grid;
-		width: min(7rem, 50%);
-		aspect-ratio: 1;
+		width: min(9rem, 60%);
+		aspect-ratio: 96 / 66;
 		place-items: center;
 	}
 	.runtime-sigil svg {
@@ -231,88 +280,170 @@
 		overflow: visible;
 	}
 
-	.sigil-brackets {
-		transform-box: view-box;
-		transform-origin: center;
-		transition: transform var(--motion-surface) var(--ease-out-quart);
+	/* Conveyor glyph */
+	.belt {
+		stroke: currentColor;
+		stroke-width: 1.6;
+		stroke-linecap: square;
+		opacity: 0.75;
 	}
-	.bracket {
+	.belt-tick {
+		stroke: currentColor;
+		stroke-width: 1;
+		opacity: 0.18;
+	}
+	.roller {
 		fill: none;
 		stroke: currentColor;
-		stroke-width: 1.75;
-		stroke-linecap: square;
-		stroke-opacity: 0.6;
+		stroke-width: 1.6;
+		opacity: 0.85;
 	}
-	.runtime-sigil[data-state='stopping'] .sigil-brackets,
-	.runtime-sigil[data-state='stopped'] .sigil-brackets {
-		transform: scale(0.82);
+	.roller-hub {
+		fill: currentColor;
+		opacity: 0.55;
 	}
-	.runtime-sigil[data-state='paused'] .sigil-brackets,
-	.runtime-sigil[data-state='deep-sleep'] .sigil-brackets {
-		transform: scale(0.88);
-	}
-	.runtime-sigil[data-state='unhealthy'] .sigil-brackets {
-		transform: translate(2px, -2px);
-	}
-
-	.core {
-		fill: none;
+	.roller-spoke {
 		stroke: currentColor;
-		stroke-width: 2;
+		stroke-width: 1.1;
 		stroke-linecap: square;
-		stroke-linejoin: miter;
+		opacity: 0.45;
 	}
-	.core--running {
-		fill: currentColor;
-		stroke: none;
+	.roller-spoke-group {
+		transform-box: fill-box;
 	}
-	.core--fill {
-		fill: currentColor;
-		stroke: none;
-	}
-	.core--dim {
-		fill-opacity: 0.55;
-	}
-	.core--small {
-		stroke-opacity: 0.7;
-	}
-	.core--echo {
-		stroke-opacity: 0.3;
-	}
-	.core--broken {
-		stroke-opacity: 0.8;
-	}
-	.core--fault {
-		stroke-width: 2;
-		stroke-opacity: 0.9;
+	.conveyor--dim .belt,
+	.conveyor--dim .roller,
+	.conveyor--dim .roller-spoke {
+		opacity: 0.4;
 	}
 
-	/* The orbit is deliberately slower than a spinner and has no filled track,
-	 * so it reports activity rather than progress. */
-	.sigil-orbit {
-		transform-box: view-box;
-		transform-origin: center;
-		animation: runtime-orbit calc(var(--carbon-motion-pulse-duration) * 4) linear infinite;
+	/* Running: rollers turn and cartons travel across, fading in/out. */
+	.roller-spokes--spin .roller-spoke-group {
+		animation: roller-turn 2.4s linear infinite;
+		transform-origin: 20px 63px;
 	}
-	.sigil-orbit rect {
-		fill: currentColor;
-		opacity: 0.7;
+	.roller-spokes--spin .roller-spoke-group--right {
+		transform-origin: 76px 63px;
 	}
-	.sigil-orbit--b {
-		animation-direction: reverse;
-		animation-duration: calc(var(--carbon-motion-pulse-duration) * 5);
+
+	.cartons--running .carton {
+		animation: carton-travel 3.2s linear infinite;
 	}
-	.runtime-sigil[data-state='stopping'] .sigil-orbit {
-		animation-direction: reverse;
-		animation-duration: calc(var(--carbon-motion-pulse-duration) * 5);
+	.cartons--running .carton--b {
+		animation-delay: -1.066s;
 	}
-	.runtime-sigil[data-state='restarting'] .sigil-orbit--a {
-		animation-direction: reverse;
+	.cartons--running .carton--c {
+		animation-delay: -2.133s;
 	}
-	@keyframes runtime-orbit {
+
+	@keyframes carton-travel {
+		0% {
+			transform: translateX(-20px);
+			opacity: 0;
+		}
+		12% {
+			opacity: 1;
+		}
+		82% {
+			opacity: 1;
+		}
+		100% {
+			transform: translateX(38px);
+			opacity: 0;
+		}
+	}
+
+	@keyframes roller-turn {
 		to {
 			transform: rotate(360deg);
 		}
+	}
+
+	/* Busy states: gentle carton pulse to show activity without implying progress. */
+	.carton--loading {
+		animation: carton-pulse 2.4s ease-in-out infinite;
+		transform-origin: 48px 49px;
+	}
+	.carton--loading-reverse {
+		animation-direction: alternate-reverse;
+	}
+	.carton--exiting {
+		animation: carton-exit 2.8s ease-in-out infinite;
+		transform-origin: 48px 49px;
+	}
+	@keyframes carton-pulse {
+		0%,
+		100% {
+			transform: translateY(0);
+			opacity: 0.75;
+		}
+		50% {
+			transform: translateY(-2px);
+			opacity: 1;
+		}
+	}
+	@keyframes carton-exit {
+		0% {
+			transform: translateX(0);
+			opacity: 0.9;
+		}
+		70% {
+			transform: translateX(10px);
+			opacity: 0.25;
+		}
+		100% {
+			transform: translateX(10px);
+			opacity: 0;
+		}
+	}
+
+	.carton-box {
+		fill: color-mix(in srgb, currentColor 12%, transparent);
+		stroke: currentColor;
+		stroke-width: 1.6;
+		stroke-linejoin: round;
+	}
+	.carton-fold {
+		fill: none;
+		stroke: currentColor;
+		stroke-width: 1.1;
+		stroke-linecap: square;
+		opacity: 0.7;
+	}
+	.carton--dim {
+		opacity: 0.45;
+	}
+	.carton--warn .carton-box,
+	.carton--error .carton-box {
+		opacity: 0.85;
+	}
+
+	.status-mark {
+		fill: none;
+		stroke: currentColor;
+		stroke-width: 1.8;
+		stroke-linecap: square;
+		stroke-linejoin: miter;
+	}
+	.status-mark--up,
+	.status-mark--down {
+		opacity: 0.9;
+	}
+	.status-mark--moon {
+		fill: currentColor;
+		stroke: none;
+		opacity: 0.75;
+	}
+	.status-mark--warn {
+		opacity: 0.95;
+	}
+	.status-mark--error {
+		stroke-width: 2;
+		opacity: 0.95;
+	}
+	.status-fill {
+		fill: currentColor;
+		opacity: 0.9;
 	}
 
 	/* A one-shot contour around the mark. Engage opens and rotates the square;
@@ -329,7 +460,7 @@
 	.contour {
 		position: absolute;
 		width: 5.25rem;
-		aspect-ratio: 1;
+		aspect-ratio: 96 / 66;
 		border: 1.5px solid currentColor;
 		opacity: 0;
 	}
@@ -414,19 +545,19 @@
 	}
 
 	@media (prefers-reduced-motion: reduce) {
-		.sigil-orbit,
+		.cartons--running .carton,
+		.carton--loading,
+		.carton--exiting,
+		.roller-spokes--spin .roller-spoke-group,
 		.runtime-contour .contour {
 			animation: none;
 		}
-		.sigil-brackets {
-			transition: none;
-		}
 	}
-	:global([data-carbon-motion='reduced']) .sigil-orbit,
+	:global([data-carbon-motion='reduced']) .cartons--running .carton,
+	:global([data-carbon-motion='reduced']) .carton--loading,
+	:global([data-carbon-motion='reduced']) .carton--exiting,
+	:global([data-carbon-motion='reduced']) .roller-spokes--spin .roller-spoke-group,
 	:global([data-carbon-motion='reduced']) .runtime-contour .contour {
 		animation: none;
-	}
-	:global([data-carbon-motion='reduced']) .sigil-brackets {
-		transition: none;
 	}
 </style>
