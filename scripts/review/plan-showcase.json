@@ -488,6 +488,27 @@
       "padding": 24
     },
     {
+      "fill": "[role=\"dialog\"] section[aria-label=\"Add allowlist entry\"] input",
+      "value": "Notch",
+      "feature": "players",
+      "name": "enter Notch's public username in the disposable allowlist"
+    },
+    {
+      "click": "[role=\"dialog\"] section[aria-label=\"Add allowlist entry\"] button[type=\"submit\"]",
+      "feature": "players",
+      "name": "apply the allowlist entry through the server UI"
+    },
+    {
+      "waitFor": "[role=\"dialog\"] section[aria-label=\"Add allowlist entry\"] [role=\"status\"] :text-is(\"Added\")",
+      "feature": "players",
+      "name": "confirm the disposable server accepted the allowlist entry"
+    },
+    {
+      "click": "[role=\"dialog\"]:has(section[aria-label=\"Add allowlist entry\"]) button[aria-label=\"Close modal\"]",
+      "feature": "players",
+      "name": "return to the server Players tab"
+    },
+    {
       "setViewport": { "width": 1256, "height": 1040 },
       "feature": "players",
       "name": "restore the compact player capture viewport"
@@ -499,9 +520,9 @@
     },
     {
       "fill": "section[aria-labelledby=\"player-lookup-heading\"] input",
-      "value": "ReviewGuest",
+      "value": "Notch",
       "feature": "players",
-      "name": "enter the exact observed fixture name"
+      "name": "enter the exact public Minecraft username"
     },
     {
       "click": "section[aria-labelledby=\"player-lookup-heading\"] button[type=\"submit\"]",
@@ -509,17 +530,63 @@
       "name": "submit the real player lookup"
     },
     {
-      "waitFor": "article[aria-labelledby=\"lookup-player-name\"]:has(#lookup-player-name:text-is(\"ReviewGuest\")):has-text(\"Carbon Panel observations\")",
+      "waitFor": "article[aria-labelledby=\"lookup-player-name\"]:has(#lookup-player-name:text-is(\"Notch\")):has-text(\"Minecraft account\"):has-text(\"069a79f4-44e9-4726-a5be-fca90e38aaf5\")",
       "feature": "players",
-      "name": "the lookup shows the local fixture observation"
+      "name": "the lookup shows the verified public Minecraft account"
+    },
+    {
+      "assertImageLoaded": "article[aria-labelledby=\"lookup-player-name\"] img[alt=\"Full-body skin for Notch\"]",
+      "feature": "players",
+      "name": "the public lookup skin decoded"
     },
     {
       "screenshot": "showcase-player-lookup",
       "element": "section[aria-labelledby=\"player-lookup-heading\"]",
       "feature": "players",
-      "name": "exact player lookup with its observed result",
-      "alt": "Player lookup result for ReviewGuest with Carbon Panel observations as its identity source",
-      "focus": "Exact-name search, identity result and its source"
+      "name": "exact lookup of Notch's public Minecraft profile",
+      "alt": "Player lookup showing Notch's public Minecraft username, UUID, and skin",
+      "focus": "Exact-name search, Mojang account identity and its skin"
+    },
+    {
+      "gotoIdentityFromTitle": "[data-player-row]:has(button:text-is(\"Notch\")) span[title^=\"pl_\"]",
+      "serverEnv": "SHOWCASE_SERVER_ID",
+      "feature": "players",
+      "name": "scope Notch's recorded profile to the disposable server"
+    },
+    {
+      "waitFor": "#player-panel-overview",
+      "feature": "players",
+      "name": "wait for the server-scoped profile to load"
+    },
+    {
+      "click": "#player-tab-history",
+      "feature": "players",
+      "name": "open the player's moderation history"
+    },
+    {
+      "waitFor": "#player-panel-history:has-text(\"Moderation history\") tr:has(td:text-is(\"allowlist_add\")):has(td:text-is(\"Recorded\"))",
+      "feature": "players",
+      "name": "the scoped profile shows the recorded allowlist action"
+    },
+    {
+      "click": "#player-tab-overview",
+      "feature": "players",
+      "name": "return to the player profile overview"
+    },
+    {
+      "waitFor": "[data-testid=\"showcase-player-detail-content\"]:has(h1:text-is(\"Notch\")) #player-panel-overview:has-text(\"Presence\")",
+      "feature": "players",
+      "name": "the scoped overview shows Notch and presence provenance"
+    },
+    {
+      "screenshot": "showcase-server-player-profile",
+      "element": "[data-testid=\"showcase-player-detail-content\"]",
+      "maxHeight": 820,
+      "scroll": false,
+      "feature": "players",
+      "name": "server-scoped Notch profile overview",
+      "alt": "Notch's server-scoped player profile showing identity, presence, and last observed status",
+      "focus": "Player identity, profile navigation and presence provenance"
     },
     {
       "goto": "/players",

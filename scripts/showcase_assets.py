@@ -299,6 +299,11 @@ def build(args: argparse.Namespace) -> None:
     if "PANEL_REVIEW_USER" not in seed_text or "Register" not in seed_text:
         raise AssetError("seed script does not describe an isolated seeded installation")
 
+    public_player = any(image["name"] == "showcase-server-player-profile" for image in images)
+    data_origin = "seeded fixture account, node, server and modpacks; no production installation data"
+    if public_player:
+        data_origin += "; Notch public Minecraft profile and skin from first-party services"
+
     manifest = {
         "kind": KIND,
         "schemaVersion": SCHEMA_VERSION,
@@ -317,7 +322,7 @@ def build(args: argparse.Namespace) -> None:
         },
         "provenance": {
             "installation": "isolated disposable seeded review stack (scripts/review/devstack.sh)",
-            "dataOrigin": "seeded fixture account, node, server and modpacks; no production data",
+            "dataOrigin": data_origin,
             "seedScript": {"path": args.seed_script, "sha256": seed_hash},
             "capture": "unretouched Chromium captures of the packaged application",
             "credentials": "isolated review credentials, never published",

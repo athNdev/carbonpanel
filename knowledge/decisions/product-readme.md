@@ -41,8 +41,8 @@ Capture verifies the app's active theme at each screenshot.
 
 The review stack uses its own fixtures and preserves data on shutdown. The
 canonical set adds the shared Schedule changes dialog and a prepared stopped-server
-archive export; both close without writing the live server. The Players tab and
-exact player lookup verify a scoped observation from the loopback fixture client.
+archive export; both close without writing the live server. The Players tab uses
+the loopback client; lookup and the scoped profile use Notch's public account.
 The journey targets stable tab and panel IDs and pins Bun to the frontend CI
 version. Main pushes run capture with a weekly backstop; subset and non-main
 dispatches produce a validated artifact.

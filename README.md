@@ -89,9 +89,12 @@ Review the players a server has observed and manage access from its Players tab.
 [![Server Players tab showing the observed ReviewGuest fixture and player access controls](https://raw.githubusercontent.com/athNdev/carbonpanel/showcase-assets/assets/showcase/showcase-server-players.png)](https://github.com/athNdev/carbonpanel/blob/showcase-assets/assets/showcase/showcase-server-players.png)
 
 Look up an exact Minecraft username or UUID from the panel-wide Players page.
-This example shows a player observed by the review server.
 
-[![Player lookup result for ReviewGuest with Carbon Panel observations as its identity source](https://raw.githubusercontent.com/athNdev/carbonpanel/showcase-assets/assets/showcase/showcase-player-lookup.png)](https://github.com/athNdev/carbonpanel/blob/showcase-assets/assets/showcase/showcase-player-lookup.png)
+[![Player lookup showing Notch's public Minecraft username, UUID, and skin](https://raw.githubusercontent.com/athNdev/carbonpanel/showcase-assets/assets/showcase/showcase-player-lookup.png)](https://github.com/athNdev/carbonpanel/blob/showcase-assets/assets/showcase/showcase-player-lookup.png)
+
+Open a player's profile for identity details, presence, and server-scoped moderation history.
+
+[![Notch's server-scoped player profile showing identity, presence, and last observed status](https://raw.githubusercontent.com/athNdev/carbonpanel/showcase-assets/assets/showcase/showcase-server-player-profile.png)](https://github.com/athNdev/carbonpanel/blob/showcase-assets/assets/showcase/showcase-server-player-profile.png)
 
 Add a player to a server's allowlist before they have joined, with a typed,
 auditable action.

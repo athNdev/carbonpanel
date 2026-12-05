@@ -373,6 +373,7 @@ class ShowcasePipelineTest(unittest.TestCase):
             "showcase-dashboard-full",
             "showcase-server-players",
             "showcase-player-lookup",
+            "showcase-server-player-profile",
             "showcase-player-allowlist",
             "showcase-schedule-dialog",
             "showcase-server-archive",
@@ -424,18 +425,38 @@ class ShowcasePipelineTest(unittest.TestCase):
         self.assertLess(observation, roster)
         self.assertLess(roster, capture)
 
-    def test_player_lookup_capture_requires_the_seeded_local_result(self) -> None:
+    def test_player_lookup_capture_requires_the_public_profile_and_skin(self) -> None:
         plan = Path(__file__).resolve().parent / "review" / "plan-showcase.json"
         steps = json.loads(plan.read_text(encoding="utf-8"))["steps"]
         capture = next(i for i, step in enumerate(steps) if step.get("screenshot") == "showcase-player-lookup")
         target = 'section[aria-labelledby="player-lookup-heading"]'
         self.assertEqual(target, steps[capture]["element"])
-        self.assertTrue(all(step.get("feature") == "players" for step in steps[capture - 3:capture + 1]))
-        self.assertEqual(target + " input", steps[capture - 3]["fill"])
-        self.assertEqual("ReviewGuest", steps[capture - 3]["value"])
-        self.assertEqual(target + ' button[type="submit"]', steps[capture - 2]["click"])
-        self.assertIn('text-is("ReviewGuest")', steps[capture - 1]["waitFor"])
-        self.assertIn("Carbon Panel observations", steps[capture - 1]["waitFor"])
+        self.assertTrue(all(step.get("feature") == "players" for step in steps[capture - 4:capture + 1]))
+        self.assertEqual(target + " input", steps[capture - 4]["fill"])
+        self.assertEqual("Notch", steps[capture - 4]["value"])
+        self.assertEqual(target + ' button[type="submit"]', steps[capture - 3]["click"])
+        self.assertIn('text-is("Notch")', steps[capture - 2]["waitFor"])
+        self.assertIn("Minecraft account", steps[capture - 2]["waitFor"])
+        self.assertIn("069a79f4-44e9-4726-a5be-fca90e38aaf5", steps[capture - 2]["waitFor"])
+        self.assertIn('img[alt="Full-body skin for Notch"]', steps[capture - 1]["assertImageLoaded"])
+
+    def test_server_player_profile_follows_the_allowlist_ui_and_roster(self) -> None:
+        plan = Path(__file__).resolve().parent / "review" / "plan-showcase.json"
+        steps = json.loads(plan.read_text(encoding="utf-8"))["steps"]
+        allowlist = next(i for i, step in enumerate(steps) if step.get("screenshot") == "showcase-player-allowlist")
+        capture = next(i for i, step in enumerate(steps) if step.get("screenshot") == "showcase-server-player-profile")
+        self.assertLess(allowlist, capture)
+        self.assertTrue(all(step.get("feature") == "players" for step in steps[allowlist:capture + 1]))
+        self.assertEqual("Notch", steps[allowlist + 1]["value"])
+        self.assertIn('button[type="submit"]', steps[allowlist + 2]["click"])
+        self.assertIn('text-is("Added")', steps[allowlist + 3]["waitFor"])
+        self.assertIn('button:text-is("Notch")', steps[capture - 6]["gotoIdentityFromTitle"])
+        self.assertEqual("SHOWCASE_SERVER_ID", steps[capture - 6]["serverEnv"])
+        self.assertEqual("#player-tab-history", steps[capture - 4]["click"])
+        self.assertIn('td:text-is("allowlist_add")', steps[capture - 3]["waitFor"])
+        self.assertEqual("#player-tab-overview", steps[capture - 2]["click"])
+        self.assertIn('h1:text-is("Notch")', steps[capture - 1]["waitFor"])
+        self.assertEqual('[data-testid="showcase-player-detail-content"]', steps[capture]["element"])
 
     def test_schedule_and_archive_scenes_capture_real_application_state(self) -> None:
         # The 2.2.0 scenes must not become staged mockups: the schedule dialog
