@@ -168,8 +168,7 @@ jobs:
     outputs:
       allowed: ${{ steps.gate.outputs.allowed }}
       product_tag: ${{ steps.gate.outputs.product_tag }}
-      product_commit: ${{ steps.gate.outputs.product_commit }}
-      product_version: ${{ steps.gate.outputs.product_version }}
+      product_release_url: ${{ steps.gate.outputs.product_release_url }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -232,8 +231,14 @@ jobs:
           allowed=$(python3 -c 'import json,sys;print("true" if json.load(open(sys.argv[1]))["allowed"] else "false")' "$RUNNER_TEMP/gate.json")
           echo "allowed=$allowed" >> "$GITHUB_OUTPUT"
           echo "product_tag=$PINNED_TAG" >> "$GITHUB_OUTPUT"
-          echo "product_commit=$PINNED_COMMIT" >> "$GITHUB_OUTPUT"
-          echo "product_version=$PINNED_VERSION" >> "$GITHUB_OUTPUT"
+          view=$(gh release view "$PINNED_TAG" --repo "$REPOSITORY" --json apiUrl,isDraft,isPrerelease,tagName)
+          ref="refs/tags/$PINNED_TAG"
+          tag_refs=$(git ls-remote --exit-code origin "$ref" "$ref^{}")
+          tag_commit=$(awk -v ref="$ref" '$2 == ref { direct = $1 } $2 == ref "^{}" { peeled = $1 } END { print (peeled ? peeled : direct) }' <<< "$tag_refs")
+          product_release_url=$(python3 scripts/ct_release_draft_gate.py stable-release \
+            --view "$view" --product-tag "$PINNED_TAG" --product-commit "$PINNED_COMMIT" --tag-commit "$tag_commit")
+          jq -e '.immutable == false' <<< "$(gh api "$product_release_url")" >/dev/null
+          echo "product_release_url=$product_release_url" >> "$GITHUB_OUTPUT"
           [ "$allowed" = "true" ] || { cat "$RUNNER_TEMP/gate.json"; exit 1; }
 
   publish-select:
@@ -327,7 +332,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
           PRODUCT_TAG: ${{ needs.gate.outputs.product_tag }}
-          PRODUCT_COMMIT: ${{ needs.gate.outputs.product_commit }}
+          PRODUCT_RELEASE_URL: ${{ needs.gate.outputs.product_release_url }}
           EXPECTED: ${{ needs.qualify.outputs.artifact_sha256 }}
         run: |
           set -euo pipefail
@@ -340,11 +345,11 @@ jobs:
           receipt_sha=$(sha256sum "$receipt" | cut -d' ' -f1)
           [ "$archive_sha" = "$EXPECTED" ] || { echo "archive digest drift"; exit 1; }
 
-          # Independently verify the existing public Stable product release identity (tag/release id/commit).
-          view=$(gh release view "$PRODUCT_TAG" --repo "$REPO" \
-            --json apiUrl,isDraft,isPrerelease,tagName,targetCommitish)
-          api_url=$(python3 scripts/ct_release_draft_gate.py stable-release \
-            --view "$view" --product-tag "$PRODUCT_TAG" --product-commit "$PRODUCT_COMMIT")
+          # Recheck the same public release before writing any assets.
+          release=$(gh api "$PRODUCT_RELEASE_URL")
+          jq -e --arg tag "$PRODUCT_TAG" \
+            '.tag_name == $tag and .draft == false and .prerelease == false and .immutable == false' <<< "$release" >/dev/null
+          api_url="$PRODUCT_RELEASE_URL"
 
           before=$(gh api "$api_url" --jq '.assets[] | "\(.name) \(.digest)"')
           plan=$(python3 scripts/ct_release_draft_gate.py plan-uploads \
@@ -373,4 +378,3 @@ jobs:
           test "$(sha256sum "$tmpdir/carbonpanel-controller-ct.tar.zst" | cut -d' ' -f1)" = "$archive_sha"
           test "$(sha256sum "$tmpdir/carbonpanel-controller-ct.tar.zst.sha256" | cut -d' ' -f1)" = "$checksum_sha"
           test "$(sha256sum "$tmpdir/package-receipt.json" | cut -d' ' -f1)" = "$receipt_sha"
-

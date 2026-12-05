@@ -43,18 +43,17 @@ def _parse_assets(assets_text):
     return got
 
 
-def stable_release_target(view, product_tag, product_commit):
+def stable_release_target(view, product_tag, product_commit, tag_commit):
     """Validate the existing public Stable product release identity."""
     if not isinstance(view, dict):
         raise GateError("release view is not a JSON object")
-    if view.get("isDraft") is True:
+    if view.get("isDraft") is not False:
         raise GateError("target release is a draft; refusing to mutate")
-    if view.get("isPrerelease") is True:
+    if view.get("isPrerelease") is not False:
         raise GateError("target release is a prerelease; refusing to mutate")
     if view.get("tagName") != product_tag:
         raise GateError("release tag does not match the Stable product tag")
-    target = view.get("targetCommitish") or ""
-    if product_commit and target != product_commit:
+    if not re.fullmatch(r"[0-9a-f]{40}", product_commit) or tag_commit != product_commit:
         raise GateError("release target commit does not match the Stable product commit")
     api = view.get("apiUrl") or ""
     if RELEASE_ID_URL.fullmatch(api) is None:
@@ -120,6 +119,7 @@ def main(argv=None):
     t.add_argument("--view", required=True, help="JSON from gh release view --json ...")
     t.add_argument("--product-tag", required=True)
     t.add_argument("--product-commit", required=True)
+    t.add_argument("--tag-commit", required=True, help="commit resolved from the remote Git tag")
     a = sub.add_parser("plan-uploads", help="plan missing CT asset uploads; fail on incompatible existing assets")
     a.add_argument("--assets", required=True, help="newline-separated '<name> <digest>' from gh api")
     a.add_argument("--archive-sha", required=True)
@@ -136,7 +136,7 @@ def main(argv=None):
     args = p.parse_args(argv)
     try:
         if args.command == "stable-release":
-            print(stable_release_target(json.loads(args.view), args.product_tag, args.product_commit))
+            print(stable_release_target(json.loads(args.view), args.product_tag, args.product_commit, args.tag_commit))
         elif args.command == "plan-uploads":
             print(json.dumps(plan_ct_asset_uploads(args.assets, args.archive_sha,
                                                    args.checksum_sha, args.receipt_sha),

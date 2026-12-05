@@ -16,26 +16,31 @@ class StableReleaseTargetTests(unittest.TestCase):
             "isDraft": False,
             "isPrerelease": False,
             "tagName": PRODUCT_TAG,
-            "targetCommitish": PRODUCT_COMMIT,
+            "targetCommitish": "main",
             "apiUrl": API,
         }
         data.update(overrides)
         return data
 
     def test_public_stable_release_yields_release_id_url(self):
-        self.assertEqual(gate.stable_release_target(self.view(), PRODUCT_TAG, PRODUCT_COMMIT), API)
+        self.assertEqual(gate.stable_release_target(self.view(), PRODUCT_TAG, PRODUCT_COMMIT, PRODUCT_COMMIT), API)
 
     def test_draft_prerelease_wrong_tag_wrong_commit_and_bad_url_refused(self):
         for bad in (
             self.view(isDraft=True),
             self.view(isPrerelease=True),
             self.view(tagName="controller-ct-v2.2.1"),
-            self.view(targetCommitish="b" * 40),
+            self.view(isDraft=None),
+            self.view(isPrerelease=None),
             self.view(apiUrl="https://api.github.com/repos/x/y/releases/tags/z"),
             self.view(apiUrl="https://example.com/releases/1"),
         ):
             with self.assertRaises(gate.GateError):
-                gate.stable_release_target(bad, PRODUCT_TAG, PRODUCT_COMMIT)
+                gate.stable_release_target(bad, PRODUCT_TAG, PRODUCT_COMMIT, PRODUCT_COMMIT)
+
+    def test_product_tag_must_resolve_to_approved_commit(self):
+        with self.assertRaisesRegex(gate.GateError, "commit"):
+            gate.stable_release_target(self.view(), PRODUCT_TAG, PRODUCT_COMMIT, "b" * 40)
 
 
 class PlanUploadTests(unittest.TestCase):
