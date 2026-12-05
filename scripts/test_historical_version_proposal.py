@@ -455,6 +455,14 @@ class HistoricalVersionReplacementTests(unittest.TestCase):
                 self.assertTrue(any(name in item and "must not exist" in item
                                     for item in errors), errors)
 
+    def test_product_tag_after_the_audit_does_not_change_the_unreleased_snapshot(self):
+        tags = copy.deepcopy(self.tags)
+        name = "carbonpanel-v2.2.0"
+        tags[name] = {"name": name, "exists": True, "object": "a" * 40,
+                      "kind": "commit", "peeled_commit": "a" * 40,
+                      "ancestor_of_base": False}
+        self.assertEqual(self.validate(tags=tags), [])
+
     def test_preflight_is_not_ready_on_validation_errors(self):
         proposal = copy.deepcopy(self.proposal)
         proposal["publication"]["published"] = True

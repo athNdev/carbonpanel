@@ -732,15 +732,6 @@ jobs:
           GHCR=$(printf '%s' "$OBS" | jq -r '.ghcr[1].digest')
           test "$GHCR" = "$IMAGE_DIGEST"
           printf 'observed=%s\n' "$(jq -nc --arg g "$GHCR" '{ghcr:$g}')" >> "$GITHUB_OUTPUT"
-      - name: Decide first publication or promotion from ACTUAL alias observations
-        id: stable_aliases
-        env:
-          IMAGE_DIGEST: ${{ needs.publish-immutable.outputs.digest }}
-          RELEASE_COMMIT: ${{ needs.plan.outputs.commit }}
-        run: |
-          STABLE=$(python3 .trusted-release/scripts/release.py channel-observe --reference stable | jq -c .observations)
-          python3 .trusted-release/scripts/release.py stable-alias-decision \
-            --stable "$STABLE" --digest "$IMAGE_DIGEST" --commit "$RELEASE_COMMIT"
       - name: Capture the verified prior receipt and exact prior docs bytes
         id: prior
         env:
@@ -770,6 +761,16 @@ jobs:
           echo "hash=$(printf '%s' "$RESULT" | jq -r .hash)" >> "$GITHUB_OUTPUT"
           echo "deployment_id=$(printf '%s' "$BASE" | jq -r .deployment_id)" >> "$GITHUB_OUTPUT"
           echo "prior_artifact=$(printf '%s' "$RESULT" | jq -r .artifact_id)" >> "$GITHUB_OUTPUT"
+      - name: Check the Stable aliases against the verified prior receipt
+        id: stable_aliases
+        env:
+          PRIOR: ${{ steps.prior.outputs.prior_receipt }}
+        run: |
+          PRIOR_COMMIT=$(jq -er 'select(.verified == true and .channel == "stable") | .revision' <<< "$PRIOR")
+          PRIOR_DIGEST=$(jq -er 'select(.verified == true and .channel == "stable") | .digest' <<< "$PRIOR")
+          STABLE=$(python3 .trusted-release/scripts/release.py channel-observe --reference stable | jq -ce .observations)
+          python3 .trusted-release/scripts/release.py stable-alias-decision \
+            --stable "$STABLE" --digest "$PRIOR_DIGEST" --commit "$PRIOR_COMMIT"
       - name: Keep the exact prior docs bytes for alias-write compensation
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
