@@ -22,13 +22,13 @@ sources:
 - The PR workflow builds the real signed rootfs and uploads the verified
   artifact; the publish job re-verifies its digest with `--require-real` and the
   publish gate requires live current canonical Stable version/commit/immutable
-  platform digest proof matching the approved pin before a draft is promoted to a
-  prerelease. Verification requires the enabled `multi-user.target.wants`
-  first-boot symlink and a real receipt with signed Debian 13 InRelease digest,
-  publishable flag and complete package hashes.
-- Draft promotion uses the release-id API URL from `gh release view --json`,
-  never `GET /releases/tags`; `ct_release_draft_gate.py` proves the view is
-  still a draft for the exact tag and target commit and that attached asset
-  names/digests match before the draft becomes a prerelease.
+  platform digest proof matching the approved pin, plus the public Stable marker
+  and product release record, before attaching assets.
+- Attachment targets the existing public Stable product release by immutable
+  release-id API URL from `gh release view --json` (never `/releases/tags`).
+  `ct_release_draft_gate.py` proves the target is public/non-prerelease for the
+  exact product tag+commit, plans uploads (fail closed on incompatible existing
+  CT assets; resume only identical missing assets), and verifies all three CT
+  asset bytes/digests and preserved non-CT product assets after upload.
 - A successful fixture run is not a live `pct` import/boot proof. No such
   runner exists in this lane; record the limitation rather than claiming one.

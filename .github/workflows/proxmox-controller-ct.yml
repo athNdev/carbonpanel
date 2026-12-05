@@ -2,8 +2,9 @@
 # OSS-415: Controller CT (traditional unprivileged amd64 system container).
 # PR/branch qualification builds the REAL Debian 13 rootfs and verifies the
 # archive, but never writes. Publication consumes that same-run artifact only,
-# under an exact main-SHA/API gate and explicit publish=true. No product tag,
-# image alias, registry push or general release is touched.
+# under an exact main-SHA/API gate and explicit publish=true, and attaches the
+# verified CT assets to the existing public Stable product release (never a
+# standalone controller-ct prerelease, never a new product tag/alias).
 name: Controller CT artifact
 
 on:
@@ -19,11 +20,11 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Artifact-only version: controller-ct-vMAJOR.MINOR.PATCH'
+        description: 'Internal CT version (controller-ct-vMAJOR.MINOR.PATCH); assets attach to the existing Stable product release'
         required: true
         type: string
       publish:
-        description: 'Publish verified same-run artifact as draft prerelease (false stages only)'
+        description: 'Attach verified same-run CT assets to the existing public Stable product release (false stages only)'
         required: false
         default: false
         type: boolean
@@ -166,6 +167,9 @@ jobs:
       GH_TOKEN: ${{ github.token }}
     outputs:
       allowed: ${{ steps.gate.outputs.allowed }}
+      product_tag: ${{ steps.gate.outputs.product_tag }}
+      product_commit: ${{ steps.gate.outputs.product_commit }}
+      product_version: ${{ steps.gate.outputs.product_version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -192,6 +196,9 @@ jobs:
         run: |
           set -euo pipefail
           PINNED_VERSION=$(jq -er '.controller.version' packaging/proxmox-controller-ct/manifest.json)
+          PINNED_TAG=$(jq -er '.product.tag' "packaging/proxmox-controller-ct/approved-pins/${PINNED_VERSION}.json")
+          PINNED_COMMIT=$(jq -er '.product.commit' "packaging/proxmox-controller-ct/approved-pins/${PINNED_VERSION}.json")
+          PINNED_DIGEST=$(jq -er '.product.stage_digest' "packaging/proxmox-controller-ct/approved-pins/${PINNED_VERSION}.json")
           test "$VERSION" = "controller-ct-v$PINNED_VERSION"
           identity="oss-runtime $REPOSITORY $RUN_ID $VERSION ${SHA:0:12} ${ART_SHA:0:12}"
           INDEX=$(curl --fail --silent --show-error --retry 3 https://carbonpanel.dev/version-index.json)
@@ -199,13 +206,21 @@ jobs:
           LIVE_STABLE_VERSION=$(jq -er '.channels.stable.version' <<< "$INDEX")
           LIVE_STABLE_COMMIT=$(jq -er '.channels.stable.commit | select(test("^[0-9a-f]{40}$"))' <<< "$INDEX")
           LIVE_STABLE_DIGEST=$(jq -er '.channels.stable.image.digest | select(test("^sha256:[0-9a-f]{64}$"))' <<< "$INDEX")
-          python3 scripts/release.py verify-release-record --version "$LIVE_STABLE_TAG" \
-            --commit "$LIVE_STABLE_COMMIT" --digest "$LIVE_STABLE_DIGEST"
+          # Public Stable marker must match the approved pin.
+          test "$LIVE_STABLE_VERSION" = "$PINNED_VERSION"
+          test "$LIVE_STABLE_COMMIT" = "$PINNED_COMMIT"
+          test "$LIVE_STABLE_DIGEST" = "$PINNED_DIGEST"
+          # Independently verify the public Stable marker and the exact product release record.
           python3 -c 'import sys; from scripts.release import verify_live_stable; verify_live_stable(*sys.argv[1:])' \
             "$LIVE_STABLE_TAG" "$LIVE_STABLE_COMMIT" "$LIVE_STABLE_DIGEST"
+          python3 scripts/release.py verify-release-record --version "$PINNED_TAG" \
+            --commit "$PINNED_COMMIT" --digest "$PINNED_DIGEST"
+          # Fetch anonymous GHCR index by digest and verify the exact amd64 child before pinning/publish.
           skopeo inspect --raw "docker://ghcr.io/${REPOSITORY,,}@$LIVE_STABLE_DIGEST" > "$RUNNER_TEMP/stable-index.json"
           test "sha256:$(sha256sum "$RUNNER_TEMP/stable-index.json" | cut -d' ' -f1)" = "$LIVE_STABLE_DIGEST"
           LIVE_STABLE_AMD64_DIGEST=$(jq -er '[.manifests[] | select(.platform.os == "linux" and .platform.architecture == "amd64") | .digest] | select(length == 1) | .[0]' "$RUNNER_TEMP/stable-index.json")
+          PINNED_AMD64_DIGEST=$(jq -er '.image.amd64_manifest_digest' "packaging/proxmox-controller-ct/approved-pins/${PINNED_VERSION}.json")
+          test "$LIVE_STABLE_AMD64_DIGEST" = "$PINNED_AMD64_DIGEST"
           args=(--event workflow_dispatch --ref refs/heads/main --trusted-sha "$SHA"
                 --version "$VERSION" --artifact-sha256 "$ART_SHA" --identity "$identity" --publish
                 --live-stable-version "$LIVE_STABLE_VERSION"
@@ -216,10 +231,13 @@ jobs:
           python3 scripts/proxmox_controller_ct.py publish-gate "${args[@]}" > "$RUNNER_TEMP/gate.json"
           allowed=$(python3 -c 'import json,sys;print("true" if json.load(open(sys.argv[1]))["allowed"] else "false")' "$RUNNER_TEMP/gate.json")
           echo "allowed=$allowed" >> "$GITHUB_OUTPUT"
+          echo "product_tag=$PINNED_TAG" >> "$GITHUB_OUTPUT"
+          echo "product_commit=$PINNED_COMMIT" >> "$GITHUB_OUTPUT"
+          echo "product_version=$PINNED_VERSION" >> "$GITHUB_OUTPUT"
           [ "$allowed" = "true" ] || { cat "$RUNNER_TEMP/gate.json"; exit 1; }
 
   publish-select:
-    name: Publish the qualified CT archive and OCI attachment
+    name: Attach verified CT assets to the existing Stable product release
     needs: [qualify, gate]
     if: needs.gate.outputs.allowed == 'true'
     runs-on: ubuntu-24.04
@@ -304,34 +322,55 @@ jobs:
             cmp -- "$name" "$RUNNER_TEMP/ct-public-pull/$name"
           done
           echo "reference=$REF" >> "$GITHUB_OUTPUT"
-      - name: Create draft prerelease only (never product release or latest)
+      - name: Attach CT assets to the existing public Stable product release (no clobber)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
-          VERSION: ${{ inputs.version }}
-          SHA: ${{ github.sha }}
+          PRODUCT_TAG: ${{ needs.gate.outputs.product_tag }}
+          PRODUCT_COMMIT: ${{ needs.gate.outputs.product_commit }}
           EXPECTED: ${{ needs.qualify.outputs.artifact_sha256 }}
-          OCI_REF: ${{ steps.oci.outputs.reference }}
         run: |
-          case "$VERSION" in controller-ct-v*) ;; *) echo "wrong version domain"; exit 1 ;; esac
+          set -euo pipefail
+          archive="$RUNNER_TEMP/ct-release/carbonpanel-controller-ct.tar.zst"
+          checksum_file="$RUNNER_TEMP/ct-release/carbonpanel-controller-ct.tar.zst.sha256"
           receipt="$RUNNER_TEMP/ct-release/package-receipt.json"
-          [ -f "$receipt" ] || { echo "package receipt missing"; exit 1; }
-          checksum_sha=$(sha256sum "$RUNNER_TEMP/ct-release/carbonpanel-controller-ct.tar.zst.sha256" | cut -d' ' -f1)
+          for f in "$archive" "$checksum_file" "$receipt"; do [ -f "$f" ] || { echo "missing $f"; exit 1; }; done
+          archive_sha=$(sha256sum "$archive" | cut -d' ' -f1)
+          checksum_sha=$(sha256sum "$checksum_file" | cut -d' ' -f1)
           receipt_sha=$(sha256sum "$receipt" | cut -d' ' -f1)
-          gh release create "$VERSION" --draft --prerelease --latest=false --target "$SHA" \
-            --title "Controller CT preview $VERSION" \
-            --notes "Debian 13 controller CT preview. Download the Proxmox template and its SHA-256 checksum below, or fetch the verified OCI attachment with \`oras pull $OCI_REF\`. The package receipt records the build inputs." \
-            "$RUNNER_TEMP/ct-release/carbonpanel-controller-ct.tar.zst" \
-            "$RUNNER_TEMP/ct-release/carbonpanel-controller-ct.tar.zst.sha256" \
-            "$receipt"
-          # gh release view uses GraphQL and can see drafts; REST releases/tags
-          # cannot. Validate the immutable release-id URL before any write.
-          view=$(gh release view "$VERSION" --repo "$REPO" \
-            --json apiUrl,isDraft,tagName,targetCommitish)
-          api_url=$(python3 scripts/ct_release_draft_gate.py draft-url \
-            --view "$view" --version "$VERSION" --sha "$SHA")
-          assets=$(gh api "$api_url" --jq '.assets[] | "\(.name) \(.digest)"')
+          [ "$archive_sha" = "$EXPECTED" ] || { echo "archive digest drift"; exit 1; }
+
+          # Independently verify the existing public Stable product release identity (tag/release id/commit).
+          view=$(gh release view "$PRODUCT_TAG" --repo "$REPO" \
+            --json apiUrl,isDraft,isPrerelease,tagName,targetCommitish)
+          api_url=$(python3 scripts/ct_release_draft_gate.py stable-release \
+            --view "$view" --product-tag "$PRODUCT_TAG" --product-commit "$PRODUCT_COMMIT")
+
+          before=$(gh api "$api_url" --jq '.assets[] | "\(.name) \(.digest)"')
+          plan=$(python3 scripts/ct_release_draft_gate.py plan-uploads \
+            --assets "$before" --archive-sha "$archive_sha" \
+            --checksum-sha "$checksum_sha" --receipt-sha "$receipt_sha")
+          echo "$plan"
+
+          # Resume partial identical uploads without clobbering any existing asset/version/notes/alias.
+          for name in $(python3 -c 'import json,sys; print(" ".join(json.loads(sys.argv[1])["upload"]))' "$plan"); do
+            gh release upload "$PRODUCT_TAG" "$RUNNER_TEMP/ct-release/$name" --repo "$REPO"
+          done
+
+          after=$(gh api "$api_url" --jq '.assets[] | "\(.name) \(.digest)"')
           python3 scripts/ct_release_draft_gate.py verify-assets \
-            --assets "$assets" --archive-sha "$EXPECTED" \
+            --assets "$after" --archive-sha "$archive_sha" \
             --checksum-sha "$checksum_sha" --receipt-sha "$receipt_sha"
-          gh release edit "$VERSION" --draft=false --prerelease --latest=false
+          python3 scripts/ct_release_draft_gate.py verify-preserved \
+            --before "$before" --after "$after"
+
+          # Verify all three official CT file bytes as published on the Stable release.
+          tmpdir=$(mktemp -d)
+          gh release download "$PRODUCT_TAG" --repo "$REPO" \
+            -p 'carbonpanel-controller-ct.tar.zst' \
+            -p 'carbonpanel-controller-ct.tar.zst.sha256' \
+            -p 'package-receipt.json' -D "$tmpdir" --clobber
+          test "$(sha256sum "$tmpdir/carbonpanel-controller-ct.tar.zst" | cut -d' ' -f1)" = "$archive_sha"
+          test "$(sha256sum "$tmpdir/carbonpanel-controller-ct.tar.zst.sha256" | cut -d' ' -f1)" = "$checksum_sha"
+          test "$(sha256sum "$tmpdir/package-receipt.json" | cut -d' ' -f1)" = "$receipt_sha"
+

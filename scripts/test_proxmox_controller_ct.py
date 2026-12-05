@@ -18,12 +18,12 @@ class ProvenanceTests(unittest.TestCase):
         m = ct.load_manifest()
         result = ct.verify_manifest_against_repo(m)
         self.assertEqual(result["status"], "PASS")
-        self.assertEqual(result["controller_version"], "2.2.0")
-        self.assertEqual(result["controller_commit"], "f465b1ab915125ea0d1216be5cadea7ce2d753d2")
+        self.assertEqual(result["controller_version"], "2.2.1")
+        self.assertEqual(result["controller_commit"], "50867b0f8776c3b724abae1a0b7b80c9e273d69d")
         self.assertEqual(result["controller_digest"],
-                         "sha256:abc152b1a816caa622ed40304781c88035cd0031c81a3b88d87e9f62513039d2")
+                         "sha256:cb8b7d76ec318bbaf0c290795863fe34c0c82200c1ec12753ec1c6617f952174")
         self.assertEqual(result["amd64_manifest_digest"],
-                         "sha256:186e0e8bba6f7c353a92657f0dc1a68bce2f1186787c407d896a26f9afb417fd")
+                         "sha256:f0c7417d8cb0ffa8fbe7923f2765765bf6afce50db1ce3e709660d59d109f5b6")
         self.assertEqual(result["base_suite"], "trixie")
         # Explicit versioned approved pin is accepted while legacy index is still
         # on the previous Stable; publish remains gated on live canonical Stable.
