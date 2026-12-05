@@ -950,11 +950,11 @@ class ReleaseTests(unittest.TestCase):
                 self.assertNotIn("head_sha || github.sha", line)
         # Publication is one fixed, channel-wide, non-cancelling group: two
         # opted-in publishes of different commits cannot race on :edge.
-        self.assertIn("&& (inputs.push || inputs.nightly)) || (github.event_name == 'schedule'", source)
+        self.assertIn("(inputs.push || inputs.nightly)) || ((github.event_name == 'schedule' || github.event_name == 'workflow_run')", source)
+        self.assertIn("vars.NIGHTLY_SCHEDULE_PUBLISH == 'true' && vars.NIGHTLY_RECOVERY_ACTIVE != 'true'", source)
         self.assertIn("&& 'cd-publish-edge' || format('cd-verify-{0}'", source)
         self.assertIn("|| format('cd-verify-{0}'", source)
         self.assertIn("cancel-in-progress: ${{ !((github.event_name == 'workflow_dispatch'", source)
-        self.assertIn("|| (github.event_name == 'schedule' && vars.NIGHTLY_SCHEDULE_PUBLISH == 'true')) }}", source)
         # Pin assertion precedes every side-effecting step.
         self.assertLess(source.index("Assert checked-out HEAD"),
                         source.index("Docker Hub Credentials & Login Check"))
@@ -1073,21 +1073,26 @@ class ReleaseTests(unittest.TestCase):
 
     def test_scheduled_nightly_decision_is_bounded_and_verify_only(self):
         trusted = release.TRUSTED_DEVELOPER_REF
-        allowed, reason = release.nightly_schedule_decision(
-            "schedule", trusted, "true", "true", "true")
-        self.assertTrue(allowed)
-        self.assertIn("authorized", reason)
+        for label, event in (("schedule", "schedule"), ("accepted CI-success workflow_run", "workflow_run")):
+            with self.subTest(case=label):
+                allowed, reason = release.nightly_schedule_decision(
+                    event, trusted, "true", "true", "true")
+                self.assertTrue(allowed)
+                self.assertIn("authorized", reason)
         for label, event, ref, ci, stable, setting in (
             ("setting off (default)", "schedule", trusted, "true", "true", "false"),
             ("empty setting", "schedule", trusted, "true", "true", ""),
+            ("workflow_run setting off", "workflow_run", trusted, "true", "true", "false"),
             ("main moved", "schedule", trusted, "true", "false", "true"),
+            ("workflow_run stale/not current main", "workflow_run", trusted, "true", "false", "true"),
             ("CI failed", "schedule", trusted, "false", "true", "true"),
+            ("workflow_run CI not verified", "workflow_run", trusted, "false", "true", "true"),
             ("non-default ref", "schedule", "refs/heads/feature/x", "true", "true", "true"),
+            ("workflow_run non-default ref", "workflow_run", "refs/heads/feature/x", "true", "true", "true"),
             ("tag ref", "schedule", "refs/tags/v3.0.0", "true", "true", "true"),
             ("blank ref", "schedule", "", "true", "true", "true"),
             ("push event", "push", trusted, "true", "true", "true"),
             ("pull request event", "pull_request", trusted, "true", "true", "true"),
-            ("workflow_run event", "workflow_run", trusted, "true", "true", "true"),
             ("dispatch event", "workflow_dispatch", trusted, "true", "true", "true"),
         ):
             with self.subTest(case=label):
@@ -1454,8 +1459,10 @@ class ReleaseTests(unittest.TestCase):
         cd = yaml.safe_load(cd_source)
         steps = cd["jobs"]["build-and-push"]["steps"]
         self.assertIn("cd-publish-edge", cd["jobs"]["build-and-push"]["concurrency"]["group"])
-        self.assertIn("github.event_name == 'schedule' && vars.NIGHTLY_SCHEDULE_PUBLISH == 'true'",
-                      cd["jobs"]["build-and-push"]["concurrency"]["group"])
+        group = cd["jobs"]["build-and-push"]["concurrency"]["group"]
+        self.assertIn("github.event_name == 'schedule' || github.event_name == 'workflow_run'", group)
+        self.assertIn("vars.NIGHTLY_SCHEDULE_PUBLISH == 'true'", group)
+        self.assertIn("vars.NIGHTLY_RECOVERY_ACTIVE != 'true'", group)
         for token in ("promote-alias", "release-record", "verify-release-record",
                       "alias-promotion", "modules-promotion", "module-promotion",
                       "value=latest", "value=edge", "nightly-promote", "edge-promote"):
@@ -4323,6 +4330,109 @@ class BrowserCollectorFailClosedTests(unittest.TestCase):
             "/docs/nightly/|1440": {"html": "<html>ok</html>", "status": 404,
                                     "url": "http://127.0.0.1:1/docs/nightly/"}}))
         self.assertIn("HTTP status 404", message)
+
+
+class NightlyAliasMigration(unittest.TestCase):
+    OLD_NIGHTLY = "sha256:" + "1" * 64
+    NEW_NIGHTLY = "sha256:" + "2" * 64
+    STABLE = release.STABLE_CHANNEL_BASELINE["digest"]
+
+    def _present(self, digest):
+        return ("present", {"digest": digest, "platforms": set(release.REQUIRED_PLATFORMS)})
+
+    def _stateful(self, states, calls=None):
+        def observe(ref, strict=False):
+            if calls is not None:
+                calls.append(("observe", ref))
+            return states[ref]
+
+        def run(args, check=False, cwd=None, **kwargs):
+            ref = args[args.index("--tag") + 1]
+            if calls is not None:
+                calls.append(("write", ref))
+            states[ref] = self._present(self.NEW_NIGHTLY)
+            return subprocess.CompletedProcess(args, 0)
+        return observe, run
+
+    def test_legacy_latest_stable_bound_is_adopted_after_preflight(self):
+        # Real migration: latest == prior stable on both registries, nightly differs.
+        states = {
+            "atharvnaphade/carbonpanel:nightly": self._present(self.OLD_NIGHTLY),
+            "ghcr.io/athndev/carbonpanel:nightly": self._present(self.OLD_NIGHTLY),
+            "atharvnaphade/carbonpanel:latest": self._present(self.STABLE),
+            "ghcr.io/athndev/carbonpanel:latest": self._present(self.STABLE),
+        }
+        calls = []
+        observe, run = self._stateful(states, calls)
+        with patch.object(release, "observe_reference", side_effect=observe), \
+             patch.object(release.subprocess, "run", side_effect=run):
+            release._apply_channel_alias("nightly", self.NEW_NIGHTLY, previous_digest=self.OLD_NIGHTLY)
+
+        observes = [c for c in calls if c[0] == "observe"]
+        writes = [c for c in calls if c[0] == "write"]
+        # All readbacks happen before any write.
+        self.assertEqual(len(observes), 8)  # 4 preflight + 4 post-write verification
+        self.assertTrue(all(c[0] == "observe" for c in calls[:4]))
+        self.assertEqual(writes, [
+            ("write", "ghcr.io/athndev/carbonpanel:nightly"),
+            ("write", "atharvnaphade/carbonpanel:nightly"),
+            ("write", "ghcr.io/athndev/carbonpanel:latest"),
+            ("write", "atharvnaphade/carbonpanel:latest"),
+        ])
+
+    def test_partial_mutation_retry_is_safe(self):
+        # Nightly already moved on both registries; latest still stable-bound.
+        states = {
+            "atharvnaphade/carbonpanel:nightly": self._present(self.NEW_NIGHTLY),
+            "ghcr.io/athndev/carbonpanel:nightly": self._present(self.NEW_NIGHTLY),
+            "atharvnaphade/carbonpanel:latest": self._present(self.STABLE),
+            "ghcr.io/athndev/carbonpanel:latest": self._present(self.STABLE),
+        }
+        calls = []
+        observe, run = self._stateful(states, calls)
+        with patch.object(release, "observe_reference", side_effect=observe), \
+             patch.object(release.subprocess, "run", side_effect=run):
+            release._apply_channel_alias("nightly", self.NEW_NIGHTLY, previous_digest=self.OLD_NIGHTLY)
+
+        self.assertEqual([c[1] for c in calls if c[0] == "write"], [
+            "ghcr.io/athndev/carbonpanel:latest",
+            "atharvnaphade/carbonpanel:latest",
+        ])
+
+    def test_unknown_or_divergent_latest_refuses_without_writes(self):
+        base = {
+            "atharvnaphade/carbonpanel:nightly": self._present(self.OLD_NIGHTLY),
+            "ghcr.io/athndev/carbonpanel:nightly": self._present(self.OLD_NIGHTLY),
+            "atharvnaphade/carbonpanel:latest": self._present(self.STABLE),
+            "ghcr.io/athndev/carbonpanel:latest": self._present(self.STABLE),
+        }
+        for ref, bad in (
+            ("ghcr.io/athndev/carbonpanel:latest", ("unknown", None)),
+            ("ghcr.io/athndev/carbonpanel:latest", self._present("sha256:" + "9" * 64)),
+        ):
+            states = dict(base)
+            states[ref] = bad
+            with patch.object(release, "observe_reference", side_effect=lambda r, strict=False, _s=states: _s[r]), \
+                 patch.object(release.subprocess, "run") as writer:
+                with self.assertRaises(ValueError):
+                    release._apply_channel_alias("nightly", self.NEW_NIGHTLY, previous_digest=self.OLD_NIGHTLY)
+                writer.assert_not_called()
+
+    def test_missing_latest_is_adopted(self):
+        states = {
+            "atharvnaphade/carbonpanel:nightly": self._present(self.OLD_NIGHTLY),
+            "ghcr.io/athndev/carbonpanel:nightly": self._present(self.OLD_NIGHTLY),
+            "atharvnaphade/carbonpanel:latest": ("absent", None),
+            "ghcr.io/athndev/carbonpanel:latest": ("absent", None),
+        }
+        calls = []
+        observe, run = self._stateful(states, calls)
+        with patch.object(release, "observe_reference", side_effect=observe), \
+             patch.object(release.subprocess, "run", side_effect=run):
+            release._apply_channel_alias("nightly", self.NEW_NIGHTLY, previous_digest=self.OLD_NIGHTLY)
+        writes = [c[1] for c in calls if c[0] == "write"]
+        self.assertIn("atharvnaphade/carbonpanel:latest", writes)
+        self.assertIn("ghcr.io/athndev/carbonpanel:latest", writes)
 
 
 if __name__ == "__main__":

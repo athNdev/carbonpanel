@@ -1030,27 +1030,29 @@ def nightly_channel_decision(event_name, opt_in=False, run_event="", conclusion=
 
 def nightly_schedule_decision(event_name, ref="", ci_verified=False,
                               pin_stable=False, operator_setting=False):
-    """Native Actions schedule gate for the nightly-only development alias.
+    """Automatic trusted-main nightly gate for schedule and accepted CI workflow_run.
 
-    A scheduled run verifies by default. It may publish only when all of the
-    following hold: this is a native `schedule` event, the ref is the trusted
-    default branch, exact main CI is green for the pinned commit, the main tip
-    was stable across reads (it did not move mid-run), and a separately
-    reviewed, default-off operator setting is enabled. `push`, `pull_request`,
-    `workflow_run`, `workflow_dispatch` and tag events never take this path;
-    the stable/latest/edge aliases and release records are not touched here.
+    A run verifies by default. It may publish only when all of the following
+    hold: this is a native `schedule` event or an accepted `workflow_run` from
+    verified CI success on main, the ref is the trusted default branch, exact
+    main CI is green for the pinned commit, the main tip was stable across
+    reads (it did not move mid-run), and the same explicit repository opt-in
+    setting is enabled. `push`, `pull_request`, `workflow_dispatch` and tag
+    events never take this path; the stable/latest/edge aliases and release
+    records are not touched here.
     """
-    if event_name != "schedule":
-        return False, "scheduled nightly path is schedule-only"
+    if event_name not in ("schedule", "workflow_run"):
+        return False, "automatic nightly path is schedule/workflow_run-only"
     if not ref or ref != TRUSTED_DEVELOPER_REF:
-        return False, "scheduled nightly requires the trusted default branch"
+        return False, "automatic nightly requires the trusted default branch"
     if str(ci_verified).strip().lower() != "true":
-        return False, "scheduled nightly requires exact main CI verification"
+        return False, "automatic nightly requires exact main CI verification"
     if str(pin_stable).strip().lower() != "true":
-        return False, "scheduled nightly requires a stable main pin"
+        return False, "automatic nightly requires a stable main pin"
     if str(operator_setting).strip().lower() != "true":
-        return False, "scheduled nightly is verify-only until the operator setting is enabled"
-    return True, "scheduled trusted-main nightly authorized"
+        return False, "automatic nightly is verify-only until the operator setting is enabled"
+    label = "scheduled" if event_name == "schedule" else "accepted CI-success workflow_run"
+    return True, f"{label} trusted-main nightly authorized"
 
 
 def nightly_immutable_reference(commit):
@@ -2362,13 +2364,14 @@ CHANNEL_SELECTOR_LABELS = ("Stable", "Nightly")
 LEGACY_DOC_SNAPSHOTS = ("1.0.39", "3.0.0-alpha.1")
 CHANNEL_REGISTRIES = ("docker_hub", "ghcr")
 
-# OSS-535: the public Docker Hub application repo keeps only stable, nightly
-# and latest. `latest` follows Nightly's exact verified main digest (never a
-# Stable move). Immutable version/sha refs and other moving aliases are
-# published to GHCR, which remains the provenance/rollback record. Docker Hub
-# tags are moved by digest so redundant immutable tags can be removed safely.
-DOCKER_HUB_CHANNEL_TAGS = frozenset({"stable", "nightly", "latest"})
+# OSS-535: the public Docker Hub application repo keeps only the three moving
+# channel tags: stable, nightly and latest. `latest` follows Nightly's exact
+# verified main digest (never a Stable move). Immutable version/sha refs and
+# other moving aliases are published to GHCR, which remains the provenance/
+# rollback record. Docker Hub tags are moved by digest so redundant immutable
+# tags can be removed safely.
 ALLOWED_DOCKERHUB_APP_TAGS = frozenset({"stable", "nightly", "latest"})
+DOCKER_HUB_CHANNEL_TAGS = ALLOWED_DOCKERHUB_APP_TAGS  # compatibility alias
 IMMUTABLE_REGISTRIES = ("ghcr",)
 
 
@@ -3866,7 +3869,11 @@ def channel_rollback(receipt, apply=False, bounded_baseline=False, candidate_dig
                 raise ValueError("Stable rollback needs the qualified candidate digest")
             _apply_channel_alias("stable", receipt["digest"], previous_digest=candidate_digest)
         else:
-            _apply_channel_alias(receipt.get("channel", "nightly"), receipt["digest"])
+            channel = receipt.get("channel", "nightly")
+            # Roll back from a partially applied candidate when supplied; retries
+            # are also safe when the alias is already at the verified receipt.
+            prev = candidate_digest if valid_digest(candidate_digest) else None
+            _apply_channel_alias(channel, receipt["digest"], previous_digest=prev)
     return values
 
 
@@ -3979,10 +3986,13 @@ def channel_promote_cli(args):
     if action == "refuse":
         raise ValueError("Channel promotion refused: " + reason)
     if args.apply and action in ("publish", "rollback", "noop"):
-        if args.channel == "stable" and previous:
-            _apply_channel_alias(args.channel, target, previous_digest=previous["digest"])
+        if action == "rollback":
+            # Restore the previous verified digest; the live alias may still be at
+            # the failed candidate digest (partial mutation) or already rolled back.
+            _apply_channel_alias(args.channel, target, previous_digest=args.digest)
         else:
-            _apply_channel_alias(args.channel, target)
+            bound = previous.get("digest") if previous and previous.get("bound") else None
+            _apply_channel_alias(args.channel, target, previous_digest=bound)
     return action
 
 
@@ -4084,8 +4094,45 @@ def promote_stable_alias_cli(args):
             verify_tag_digest(observe_reference(reference, strict=True), target)
 
 
+def _channel_alias_allowed_digests(channel, name, digest, previous_digest=None):
+    """Per-reference adoption rules for one alias ref.
+
+    Aliases and publication evidence are untrusted: only the verified target
+    digest, the explicitly supplied previous digest, and the documented verified
+    stable-bound baseline are admissible. `latest` may be missing (real
+    migration) and may be adopted only when it is currently bound to the verified
+    stable baseline; it is never adopted from an unknown digest.
+    """
+    allowed = {digest}
+    if previous_digest is not None:
+        if not valid_digest(previous_digest):
+            raise ValueError("Invalid prior digest for alias move")
+        allowed.add(previous_digest)
+    if channel == "nightly" and name == "latest":
+        # Real migration: latest followed Stable before OSS-535. Adopt only that
+        # verified stable-bound digest (or missing latest). Never an unknown one.
+        allowed.add(STABLE_CHANNEL_BASELINE["digest"])
+    if channel == "nightly" and name == "nightly" and previous_digest is None:
+        # Bounded bootstrap: a first qualified nightly may advance an alias that
+        # still holds only the documented Hub-only baseline digest.
+        allowed.add(NIGHTLY_HUB_BASELINE["digest"])
+    return allowed
+
+
+def _channel_alias_missing_allowed(channel, name):
+    # Real migration: latest may not exist yet on a registry.
+    return channel == "nightly" and name == "latest"
+
+
 def _apply_channel_alias(channel, digest, previous_digest=None):
-    """Move only the expected active aliases. A conflicting live tag is preserved."""
+    """Move only the expected active aliases. A conflicting live tag is preserved.
+
+    Preflight ALL readbacks before any write and pin the original digest per
+    reference. A partial mutation is safe to retry because each ref is moved
+    only when its original digest is the verified target, the supplied previous
+    digest, or the single documented stable-bound adoption digest for latest.
+    Unknown/divergent digests refuse; aliases are never trusted as evidence.
+    """
     if not valid_digest(digest):
         raise ValueError("Missing or invalid verified digest for alias move")
     if previous_digest is not None and not valid_digest(previous_digest):
@@ -4095,7 +4142,12 @@ def _apply_channel_alias(channel, digest, previous_digest=None):
     # registries. Stable never moves latest.
     if channel == "nightly":
         names = ("nightly", "latest")
+
+    # Preflight: read every ref before writing any ref.
+    planned = []
     for name in names:
+        allowed = _channel_alias_allowed_digests(channel, name, digest, previous_digest)
+        allow_missing = _channel_alias_missing_allowed(channel, name)
         for registry in channel_registries(channel, alias_name=name):
             repository = DOCKER_HUB_IMAGE if registry == "docker_hub" else "ghcr.io/" + ghcr_repository()
             reference = repository + ":" + name
@@ -4103,16 +4155,27 @@ def _apply_channel_alias(channel, digest, previous_digest=None):
             if state not in ("absent", "present"):
                 raise ValueError("Cannot determine current digest of " + reference)
             current = (info or {}).get("digest")
-            if current == digest:
-                continue
-            if previous_digest is not None and current != previous_digest:
+            if state == "absent":
+                if not allow_missing:
+                    raise ValueError("Alias is missing outside the qualified transaction: " + reference)
+            elif current == digest:
+                pass  # already converged; idempotent retry
+            elif current not in allowed:
                 raise ValueError("Alias changed outside the qualified transaction: " + reference)
-            # Source from GHCR immutable/provenance record by digest; Docker Hub
-            # receives only the public moving alias tags.
-            source = f"ghcr.io/{ghcr_repository()}@{digest}"
-            subprocess.run(["docker", "buildx", "imagetools", "create", "--tag",
-                            reference, source], check=True, cwd=ROOT)
-            verify_tag_digest(observe_reference(reference, strict=True), digest)
+            planned.append({"name": name, "registry": registry, "reference": reference,
+                            "state": state, "current": current})
+
+    # Apply: only refs that are not already at the target.
+    for item in planned:
+        if item["state"] == "present" and item["current"] == digest:
+            continue
+        reference = item["reference"]
+        # Source from GHCR immutable/provenance record by digest; Docker Hub
+        # receives only the public moving alias tags.
+        source = f"ghcr.io/{ghcr_repository()}@{digest}"
+        subprocess.run(["docker", "buildx", "imagetools", "create", "--tag",
+                        reference, source], check=True, cwd=ROOT)
+        verify_tag_digest(observe_reference(reference, strict=True), digest)
 
 
 def build_parser():

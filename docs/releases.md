@@ -274,9 +274,10 @@ rollbacks. The image digest in the release manifest is the immutable reference
 for that release. Module images have their own publishing workflow.
 
 Readable immutable per-build aliases (`build-YYYY-MM-DD-HHMMSS`) were a
-historical Docker Hub backfill mechanism. Under the two-tag Docker Hub policy,
-new build aliases are not published to the application Docker Hub repo. Existing
-aliases may remain until coordinator cleanup removes redundant Docker Hub tags.
+historical Docker Hub backfill mechanism. Under the Docker Hub channel-tag
+policy (stable, nightly, latest only), new build aliases are not published to
+the application Docker Hub repo. Existing aliases may remain until coordinator
+cleanup removes redundant Docker Hub tags.
 
 ## Nightly development channel
 
