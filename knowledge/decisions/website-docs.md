@@ -22,3 +22,6 @@ proof. Pages uploads retain the proof's dot-directory. The website build exclude
 other hidden paths from the generated artifact.
 Stable publication checks that these public files match the trusted dispatch
 revision so older release targets cannot remove or revert them.
+
+The maintained Proxmox guide links to the released controller CT archive,
+checksum and package receipt, and identifies the matching public GHCR artifact.
