@@ -23,4 +23,9 @@ lives in `/usr/share/carbon-panel`. First boot is
 `carbon-panel-ct-firstboot.service`, ordered after guest network and Docker,
 retrying on failure, and delegating all existing-state decisions to the
 bundled installer. No host socket, privileged CT, baked identity or secret is
-shipped. Publication is an artifact-only `controller-ct-v*` draft prerelease.
+shipped. Publication attaches the verified CT assets to the existing public
+Stable product release (independently verified tag/release id/commit/digest);
+it never creates a standalone `controller-ct-v*` prerelease. The internal
+`controller-ct-v*` version remains only for manifest/OCI metadata. Uploads
+fail closed on incompatible existing assets and resume only identical missing
+assets without clobbering release notes, aliases or product assets.

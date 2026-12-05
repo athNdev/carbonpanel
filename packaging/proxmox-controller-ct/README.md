@@ -48,25 +48,25 @@ PR and branch qualification runs build the real rootfs, archive it with GNU tar
 and first-boot success/refusal/idempotence, then upload the exact verified
 artifact.
 
-Publication is a separate `controller-ct-v*` release from exact `main` only,
-gated on the live main API SHA, successful exact-commit main CI, `publish=true`,
-live current canonical Stable version/commit/digest proof matching the approved
-pin, immutable amd64 platform digest proof, and re-verification of the same-run
-artifact digest with `--require-real`. The
-write job first creates a **draft** with the archive, its `.sha256` and the
-package receipt, then checks each attached asset's exact name and GitHub digest;
-only after that verification does it publish the release as a **prerelease**
-with `latest=false`. Before coordinator approval the release may exist only as
-a draft; no public prerelease is created automatically. It never updates
-product releases, aliases or images.
+Publication attaches the verified CT archive, `.sha256` and package receipt to
+the **existing public Stable product release** (exact product tag/release id,
+commit and digest) from exact `main` only, gated on the live main API SHA,
+successful exact-commit main CI, `publish=true`, live public Stable marker,
+independently verified product release record, immutable OCI distribution and
+amd64 child digests matching the approved pin, and re-verification of the
+same-run artifact digest with `--require-real`. It never creates a standalone
+`controller-ct-v*` prerelease and never updates product tags, aliases or images.
+Existing release assets are preserved; CT assets are uploaded only when missing
+and fail closed if an existing CT asset digest differs.
 
 ## Receipt
 
-Each preview release attaches `package-receipt.json` alongside the archive and
-its `.sha256`. Read what actually shipped with the exact digest-bound asset:
+The existing public Stable product release attaches `package-receipt.json`
+alongside the archive and its `.sha256`. Read what actually shipped with the
+exact digest-bound asset:
 
 ```
-gh release download controller-ct-vX.Y.Z -p package-receipt.json
+gh release download carbonpanel-vX.Y.Z -p package-receipt.json
 python3 -m json.tool package-receipt.json
 ```
 
