@@ -16,6 +16,7 @@ live demo. The embedded server, Studio and update-batch fixtures stay visible as
 interactive samples; their "Try the controls" jump lives in the hero footnote so
 it does not compete with the two ways in. The jump still hydrates and focuses
 the server fixture rather than only scrolling.
+The navigation and footer link to the community at `discord.carbonpanel.dev`.
 
 The homepage names no release channel and must not hard-code a product version
 in its metadata; channel identity belongs to the documentation version contract.
