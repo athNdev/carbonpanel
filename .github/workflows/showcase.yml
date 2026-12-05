@@ -54,7 +54,7 @@ on:
   workflow_dispatch:
     inputs:
       players:
-        description: 'Capture player roster and allowlist (feature gate)'
+        description: 'Capture player roster, lookup, and allowlist (feature gate)'
         required: false
         default: true
         type: boolean
@@ -362,7 +362,8 @@ jobs:
         run: |
           for name in \
             showcase-dashboard showcase-dashboard-full showcase-server-detail showcase-studio showcase-modpacks \
-            showcase-library showcase-library-revisions showcase-player-allowlist \
+            showcase-library showcase-library-revisions showcase-server-players \
+            showcase-player-lookup showcase-player-allowlist \
             showcase-schedule-dialog showcase-server-archive \
             showcase-worlds-list showcase-world-tab showcase-world-view
           do

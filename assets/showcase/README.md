@@ -29,7 +29,8 @@ is used.
 
 The canonical bundle contains `showcase-dashboard`, `showcase-dashboard-full`,
 `showcase-server-detail`, `showcase-studio`, `showcase-modpacks`,
-`showcase-library`, `showcase-library-revisions`, `showcase-player-allowlist`,
+`showcase-library`, `showcase-library-revisions`, `showcase-server-players`,
+`showcase-player-lookup`, `showcase-player-allowlist`,
 `showcase-schedule-dialog`, `showcase-server-archive`,
 `showcase-worlds-list`, `showcase-world-tab`, and `showcase-world-view`.
 Both dashboard images are native 2× captures of the 1440 × 1280 desktop
@@ -40,6 +41,12 @@ runtime cards and rendered map preview. Console, Studio, the modpack catalog
 and World Library also show their page context in dark mode. The World View frame
 uses a broad camera over the seeded Vanilla server's generated Overworld,
 rendered by BlueMap through the authenticated panel route.
+
+`showcase-server-players` shows the vanilla server's Players tab after the
+review client appears in its roster. `showcase-player-lookup` submits the
+fixture's exact in-game name on the panel-wide Players page and requires the
+result to identify Carbon Panel observations as its source. An unresolved
+lookup or a first-party account match cannot be published as the fixture.
 
 `showcase-schedule-dialog` stages a real configuration edit on the seeded vanilla
 server and opens the shared Schedule changes dialog from the unsaved changes bar.

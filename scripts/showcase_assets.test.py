@@ -371,6 +371,8 @@ class ShowcasePipelineTest(unittest.TestCase):
             "showcase-world-tab",
             "showcase-worlds-list",
             "showcase-dashboard-full",
+            "showcase-server-players",
+            "showcase-player-lookup",
             "showcase-player-allowlist",
             "showcase-schedule-dialog",
             "showcase-server-archive",
@@ -417,6 +419,23 @@ class ShowcasePipelineTest(unittest.TestCase):
             '#server-detail-tabs-panel-players [data-player-row]:has-text("ReviewGuest")'
         )
         self.assertLess(observation, capture)
+        roster = next(i for i, step in enumerate(steps) if step.get("screenshot") == "showcase-server-players")
+        self.assertEqual("#server-detail-tabs-panel-players", steps[roster]["element"])
+        self.assertLess(observation, roster)
+        self.assertLess(roster, capture)
+
+    def test_player_lookup_capture_requires_the_seeded_local_result(self) -> None:
+        plan = Path(__file__).resolve().parent / "review" / "plan-showcase.json"
+        steps = json.loads(plan.read_text(encoding="utf-8"))["steps"]
+        capture = next(i for i, step in enumerate(steps) if step.get("screenshot") == "showcase-player-lookup")
+        target = 'section[aria-labelledby="player-lookup-heading"]'
+        self.assertEqual(target, steps[capture]["element"])
+        self.assertTrue(all(step.get("feature") == "players" for step in steps[capture - 3:capture + 1]))
+        self.assertEqual(target + " input", steps[capture - 3]["fill"])
+        self.assertEqual("ReviewGuest", steps[capture - 3]["value"])
+        self.assertEqual(target + ' button[type="submit"]', steps[capture - 2]["click"])
+        self.assertIn('text-is("ReviewGuest")', steps[capture - 1]["waitFor"])
+        self.assertIn("Carbon Panel observations", steps[capture - 1]["waitFor"])
 
     def test_schedule_and_archive_scenes_capture_real_application_state(self) -> None:
         # The 2.2.0 scenes must not become staged mockups: the schedule dialog

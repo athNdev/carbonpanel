@@ -460,6 +460,14 @@
       "name": "actual game client appears in the server-scoped roster"
     },
     {
+      "screenshot": "showcase-server-players",
+      "element": "#server-detail-tabs-panel-players",
+      "feature": "players",
+      "name": "server-scoped player roster",
+      "alt": "Server Players tab showing the observed ReviewGuest fixture and player access controls",
+      "focus": "Server player rows and access controls"
+    },
+    {
       "click": "#server-detail-tabs-panel-players button:has-text(\"Add player to allowlist\")",
       "feature": "players",
       "name": "open the allowlist dialog"
@@ -483,6 +491,35 @@
       "setViewport": { "width": 1256, "height": 1040 },
       "feature": "players",
       "name": "restore the compact player capture viewport"
+    },
+    {
+      "goto": "/players",
+      "feature": "players",
+      "name": "open the panel-wide Players page for lookup"
+    },
+    {
+      "fill": "section[aria-labelledby=\"player-lookup-heading\"] input",
+      "value": "ReviewGuest",
+      "feature": "players",
+      "name": "enter the exact observed fixture name"
+    },
+    {
+      "click": "section[aria-labelledby=\"player-lookup-heading\"] button[type=\"submit\"]",
+      "feature": "players",
+      "name": "submit the real player lookup"
+    },
+    {
+      "waitFor": "article[aria-labelledby=\"lookup-player-name\"]:has(#lookup-player-name:text-is(\"ReviewGuest\")):has-text(\"Carbon Panel observations\")",
+      "feature": "players",
+      "name": "the lookup shows the local fixture observation"
+    },
+    {
+      "screenshot": "showcase-player-lookup",
+      "element": "section[aria-labelledby=\"player-lookup-heading\"]",
+      "feature": "players",
+      "name": "exact player lookup with its observed result",
+      "alt": "Player lookup result for ReviewGuest with Carbon Panel observations as its identity source",
+      "focus": "Exact-name search, identity result and its source"
     },
     {
       "goto": "/players",

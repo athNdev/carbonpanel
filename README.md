@@ -84,10 +84,19 @@ Open a rendered map of a world in the panel, with real terrain tiles and the ren
 
 ### Decide who connects.
 
+Review the players a server has observed and manage access from its Players tab.
+
+[![Server Players tab showing the observed ReviewGuest fixture and player access controls](https://raw.githubusercontent.com/athNdev/carbonpanel/showcase-assets/assets/showcase/showcase-server-players.png)](https://github.com/athNdev/carbonpanel/blob/showcase-assets/assets/showcase/showcase-server-players.png)
+
+Look up an exact Minecraft username or UUID from the panel-wide Players page.
+This example shows a player observed by the review server.
+
+[![Player lookup result for ReviewGuest with Carbon Panel observations as its identity source](https://raw.githubusercontent.com/athNdev/carbonpanel/showcase-assets/assets/showcase/showcase-player-lookup.png)](https://github.com/athNdev/carbonpanel/blob/showcase-assets/assets/showcase/showcase-player-lookup.png)
+
 Add a player to a server's allowlist before they have joined, with a typed,
 auditable action.
 
-[![Server Players tab showing an observed player and the allowlist controls](https://raw.githubusercontent.com/athNdev/carbonpanel/showcase-assets/assets/showcase/showcase-player-allowlist.png)](https://github.com/athNdev/carbonpanel/blob/showcase-assets/assets/showcase/showcase-player-allowlist.png)
+[![Add player to allowlist dialog with a username or UUID field](https://raw.githubusercontent.com/athNdev/carbonpanel/showcase-assets/assets/showcase/showcase-player-allowlist.png)](https://github.com/athNdev/carbonpanel/blob/showcase-assets/assets/showcase/showcase-player-allowlist.png)
 
 ### The next update. When you're ready.
 
