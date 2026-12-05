@@ -17,7 +17,9 @@ sources:
   candidate first-boot load/local-install and the publication gate.
 - `python3 scripts/proxmox_controller_ct.py verify-candidate` checks the
   checked-in candidate ledger against the exact staged Linux archive, OCI
-  image, stage receipt, checksums and release manifest. Candidate evidence is
+  image, stage receipt, checksums and release manifest.
+  `derive-candidate` computes the ledger from those same verified inputs (no
+  invented hashes) so a new stage can be pinned audibly. Candidate evidence is
   build/fixture-only; a live `pct` boot is still required for Done.
 - `proxmox_controller_ct.py verify-manifest` cross-checks the controller
   version/digest against `docs/version-index.json` Stable and the Debian base

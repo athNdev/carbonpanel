@@ -84,6 +84,26 @@ python3 scripts/proxmox_controller_ct.py verify-candidate \
   --release-manifest release-manifest.json
 
 python3 -m unittest scripts.test_proxmox_controller_ct -v
+`
+
+When a new verified build-only stage exists, derive (do not hand-edit) the
+ledger from the exact staged bytes, then verify it:
+
+`
+python3 scripts/proxmox_controller_ct.py derive-candidate \
+  --product-version 2.2.0 --stage-run <STAGE_RUN_ID> \
+  --linux-archive carbon-panel_v2.2.0_linux_amd64.tar.gz \
+  --oci-archive image.oci.tar \
+  --stage-receipt stage.json --checksums checksums.txt \
+  --release-manifest release-manifest.json \
+  --out packaging/proxmox-controller-ct/candidates/2.2.0.json
+
+python3 scripts/proxmox_controller_ct.py verify-candidate \
+  --candidate packaging/proxmox-controller-ct/candidates/2.2.0.json \
+  --linux-archive carbon-panel_v2.2.0_linux_amd64.tar.gz \
+  --oci-archive image.oci.tar \
+  --stage-receipt stage.json --checksums checksums.txt \
+  --release-manifest release-manifest.json
 ```
 
 This lane proves archive shape, candidate/source integrity, first-boot

@@ -470,6 +470,193 @@ def verify_candidate_inputs(c, linux_archive=None, oci_archive=None,
         }
     return result
 
+def _inspect_oci_digests(c, oci_path):
+    """Read OCI archive and return pinned digests anchored by stage distribution digest."""
+    path = Path(oci_path)
+    if not path.is_file():
+        raise CtError("candidate OCI archive is missing: " + str(path))
+    with tarfile.open(path, mode="r:") as tf:
+        names = set(tf.getnames())
+        if "index.json" not in names or "oci-layout" not in names:
+            raise CtError("candidate image is not an OCI archive")
+        layout = json.loads(tf.extractfile("oci-layout").read())
+        if layout.get("imageLayoutVersion") != "1.0.0":
+            raise CtError("unsupported OCI image layout version")
+        index = json.loads(tf.extractfile("index.json").read())
+        def blob(digest):
+            raw = tf.extractfile("blobs/sha256/" + digest[7:]).read()
+            _check_sha("OCI blob " + digest[:19], digest[7:], raw)
+            return raw
+        nested = None
+        for entry in index.get("manifests", []):
+            raw = blob(entry["digest"])
+            if entry["digest"] != c["image"]["distribution_digest"]:
+                continue
+            data = json.loads(raw)
+            if any(m.get("platform", {}).get("architecture") == c["linux_archive"]["arch"]
+                   and m.get("platform", {}).get("os") == c["linux_archive"]["os"]
+                   for m in data.get("manifests", [])):
+                nested = data
+                break
+        if nested is None:
+            raise CtError("candidate OCI archive does not contain the pinned distribution index")
+        manifest_entry = next(
+            m for m in nested["manifests"]
+            if m.get("platform", {}).get("architecture") == c["linux_archive"]["arch"]
+            and m.get("platform", {}).get("os") == c["linux_archive"]["os"])
+        manifest_raw = blob(manifest_entry["digest"])
+        manifest = json.loads(manifest_raw)
+        config_raw = blob(manifest["config"]["digest"])
+        config = json.loads(config_raw)
+    return {
+        "distribution_digest": c["image"]["distribution_digest"],
+        "amd64_manifest_digest": manifest_entry["digest"],
+        "config_digest": manifest["config"]["digest"],
+        "config": config,
+        "manifest": manifest,
+    }
+
+
+def derive_candidate_ledger(product_version, stage_run, linux_archive, oci_archive,
+                            stage_receipt, checksums, release_manifest,
+                            candidate_n=1, artifact_version=None):
+    """Derive a candidate ledger from verified staged release inputs.
+
+    Computes every hash from actual bytes and cross-checks stage receipt,
+    checksums, release manifest, Linux archive and OCI image contents using
+    the same verification loaders as verify-candidate. Never invents hashes.
+    """
+    if PRODUCT_VERSION.fullmatch(product_version or "") is None:
+        raise CtError("product version must be X.Y.Z")
+    if not re.fullmatch(r"[1-9][0-9]*", str(stage_run or "")):
+        raise CtError("stage run must be a numeric workflow run id")
+    stage_run = str(stage_run)
+    candidate_n = int(candidate_n)
+    if candidate_n < 1:
+        raise CtError("candidate_n must be >= 1")
+    artifact_version = artifact_version or "controller-ct-v%s-candidate.%s" % (
+        product_version, candidate_n)
+    if CANDIDATE_VERSION.fullmatch(artifact_version) is None:
+        raise CtError("candidate artifact version must use controller-ct-vX.Y.Z-candidate.N")
+
+    receipt_data = Path(stage_receipt).read_bytes()
+    receipt = json.loads(receipt_data)
+    for field in ("run", "repo", "workflow_sha", "tag", "commit", "digest"):
+        if not str(receipt.get(field, "")).strip():
+            raise CtError("stage receipt missing %s" % field)
+    if receipt.get("run") != stage_run:
+        raise CtError("stage receipt run does not match --stage-run")
+    if receipt.get("tag") != "carbonpanel-v%s" % product_version:
+        raise CtError("stage receipt tag does not match the product version")
+    if receipt.get("commit") != receipt.get("workflow_sha"):
+        raise CtError("stage receipt commit/workflow_sha disagree")
+    if FULL_SHA.fullmatch(str(receipt.get("commit", ""))) is None:
+        raise CtError("stage receipt commit must be a full 40-hex SHA")
+    digest = str(receipt.get("digest", ""))
+    if not digest.startswith("sha256:") or SHA256.fullmatch(digest[7:]) is None:
+        raise CtError("stage receipt digest must be a sha256 digest")
+
+    manifest_data = Path(release_manifest).read_bytes()
+    manifest = json.loads(manifest_data)
+    if manifest.get("version") != "v" + product_version:
+        raise CtError("release manifest version does not match the product version")
+    if manifest.get("commit") != receipt["commit"]:
+        raise CtError("release manifest commit does not match the stage receipt")
+    if manifest.get("git_tag") != receipt["tag"] or manifest.get("semver") != product_version:
+        raise CtError("release manifest tag/semver does not match the stage receipt")
+
+    checksums_data = Path(checksums).read_bytes()
+    entries = {}
+    for line in checksums_data.decode("utf-8").splitlines():
+        parts = line.split()
+        if len(parts) >= 2:
+            entries[parts[-1].lstrip("*")] = parts[0]
+    linux_name = "carbon-panel_v%s_linux_amd64.tar.gz" % product_version
+    if linux_name not in entries:
+        raise CtError("checksums.txt is missing " + linux_name)
+    if "release-manifest.json" not in entries:
+        raise CtError("checksums.txt is missing release-manifest.json")
+    if entries["release-manifest.json"] != _sha256_bytes(manifest_data):
+        raise CtError("checksums.txt disagrees with release-manifest.json bytes")
+    if entries[linux_name] != sha256_file(linux_archive):
+        raise CtError("checksums.txt disagrees with Linux archive bytes")
+    names = {item.get("name"): item for item in manifest.get("artifacts", []) if isinstance(item, dict)}
+    item = names.get(linux_name)
+    if not item or item.get("sha256") != entries[linux_name]:
+        raise CtError("release manifest does not bind the Linux archive")
+
+    linux_bytes = Path(linux_archive).read_bytes()
+    linux_sha = _sha256_bytes(linux_bytes)
+    binaries = {}
+    build_info = None
+    with tarfile.open(fileobj=io.BytesIO(linux_bytes), mode="r:gz") as tf:
+        names_in = set(tf.getnames())
+        if "BUILD-INFO.json" not in names_in:
+            raise CtError("candidate Linux archive has no BUILD-INFO.json")
+        build_info = json.loads(tf.extractfile("BUILD-INFO.json").read())
+        for name in ("carbon-panel", "carbon-storage"):
+            if name not in names_in:
+                raise CtError("candidate Linux archive is missing " + name)
+            binaries[name] = hashlib.sha256(tf.extractfile(name).read()).hexdigest()
+    if str(build_info.get("version", "")).lstrip("v") != product_version:
+        raise CtError("Linux archive version does not match the product version")
+    if build_info.get("semver") != product_version or build_info.get("git_tag") != receipt["tag"]:
+        raise CtError("Linux archive semver/tag does not match the stage receipt")
+    if build_info.get("commit") != receipt["commit"]:
+        raise CtError("Linux archive commit does not match the stage receipt")
+    if build_info.get("os") != "linux" or build_info.get("arch") != "amd64":
+        raise CtError("candidate Linux archive is not linux/amd64")
+
+    candidate = {
+        "schema": CANDIDATE_SCHEMA,
+        "candidate": True,
+        "artifact_version": artifact_version,
+        "product": {
+            "version": product_version,
+            "tag": receipt["tag"],
+            "commit": receipt["commit"],
+            "stage_run": stage_run,
+            "stage_tag": receipt["tag"],
+            "stage_digest": digest,
+            "stage_receipt_sha256": _sha256_bytes(receipt_data),
+            "release_manifest_sha256": _sha256_bytes(manifest_data),
+            "checksums_sha256": _sha256_bytes(checksums_data),
+        },
+        "linux_archive": {
+            "name": linux_name,
+            "sha256": linux_sha,
+            "os": "linux",
+            "arch": "amd64",
+            "binaries": binaries,
+        },
+        "image": {
+            "oci_archive": "image.oci.tar",
+            "distribution_digest": digest,
+            "amd64_manifest_digest": None,
+            "config_digest": None,
+            "docker_archive_sha256": "0" * 64,
+            "docker_archive_size": 1,
+            "repo_tag": "carbonpanel-candidate:%s" % product_version,
+        },
+    }
+    oci = _inspect_oci_digests(candidate, oci_archive)
+    candidate["image"]["amd64_manifest_digest"] = oci["amd64_manifest_digest"]
+    candidate["image"]["config_digest"] = oci["config_digest"]
+
+    with tempfile.TemporaryDirectory() as td:
+        derived = derive_docker_archive(candidate, oci_archive, Path(td) / "image.docker.tar")
+    candidate["image"]["docker_archive_sha256"] = derived["sha256"]
+    candidate["image"]["docker_archive_size"] = derived["size"]
+
+    validate_candidate(candidate)
+    verify_candidate_inputs(
+        candidate, linux_archive=linux_archive, oci_archive=oci_archive,
+        stage_receipt=stage_receipt, checksums=checksums, release_manifest=release_manifest)
+    with tempfile.TemporaryDirectory() as td:
+        oci_to_docker_archive(candidate, oci_archive, Path(td) / "image.docker.tar")
+    return candidate
+
+
 
 # --- zstd via libzstd (no installs, no external tool dependency) -------------
 _zstd = None
@@ -1380,6 +1567,18 @@ def build_parser():
     vc.add_argument("--stage-receipt")
     vc.add_argument("--checksums")
     vc.add_argument("--release-manifest")
+
+    dc = sub.add_parser("derive-candidate", help="derive a candidate ledger from verified staged inputs (no invented hashes)")
+    dc.add_argument("--product-version", required=True)
+    dc.add_argument("--stage-run", required=True)
+    dc.add_argument("--linux-archive", required=True)
+    dc.add_argument("--oci-archive", required=True)
+    dc.add_argument("--stage-receipt", required=True)
+    dc.add_argument("--checksums", required=True)
+    dc.add_argument("--release-manifest", required=True)
+    dc.add_argument("--candidate-n", type=int, default=1)
+    dc.add_argument("--artifact-version")
+    dc.add_argument("--out", help="write the derived ledger JSON to this path")
     b = sub.add_parser("build", help="assemble rootfs staging from verified inputs")
     b.add_argument("--staging", required=True)
     b.add_argument("--fixture", action="store_true")
@@ -1425,6 +1624,17 @@ def main(argv=None):
                 c, linux_archive=args.linux_archive, oci_archive=args.oci_archive,
                 stage_receipt=args.stage_receipt, checksums=args.checksums,
                 release_manifest=args.release_manifest), sort_keys=True))
+        elif args.command == "derive-candidate":
+            c = derive_candidate_ledger(
+                args.product_version, args.stage_run,
+                linux_archive=args.linux_archive, oci_archive=args.oci_archive,
+                stage_receipt=args.stage_receipt, checksums=args.checksums,
+                release_manifest=args.release_manifest,
+                candidate_n=args.candidate_n, artifact_version=args.artifact_version)
+            rendered = json.dumps(c, indent=2, sort_keys=False) + "\n"
+            if args.out:
+                Path(args.out).write_text(rendered, encoding="utf-8")
+            print(rendered, end="")
         elif args.command == "build":
             print(json.dumps(build_rootfs(args.staging, m, fixture=args.fixture,
                                           base_archive=Path(args.base_archive) if args.base_archive else None,

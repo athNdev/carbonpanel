@@ -562,6 +562,29 @@ class CandidateTests(unittest.TestCase):
         self.assertEqual(result["status"], "PASS")
         self.assertIn("no-pull", result["checks"])
 
+    def test_derive_candidate_ledger_from_verified_inputs(self):
+        derived = ct.derive_candidate_ledger(
+            "9.9.9", "12345",
+            linux_archive=self.linux, oci_archive=self.oci,
+            stage_receipt=self.stage, checksums=self.checksums,
+            release_manifest=self.release)
+        expected = ct.load_candidate(self.spec)
+        self.assertEqual(derived, expected)
+        # Derived ledger must itself pass the normal verifier.
+        result = ct.verify_candidate_inputs(
+            derived, linux_archive=self.linux, oci_archive=self.oci,
+            stage_receipt=self.stage, checksums=self.checksums,
+            release_manifest=self.release)
+        self.assertEqual(result["status"], "PASS")
+
+    def test_derive_candidate_refuses_mismatched_stage_run(self):
+        with self.assertRaises(ct.CtError):
+            ct.derive_candidate_ledger(
+                "9.9.9", "99999",
+                linux_archive=self.linux, oci_archive=self.oci,
+                stage_receipt=self.stage, checksums=self.checksums,
+                release_manifest=self.release)
+
 
 if __name__ == "__main__":
     unittest.main()

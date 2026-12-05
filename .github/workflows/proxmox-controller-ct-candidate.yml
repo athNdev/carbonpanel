@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: MPL-2.0
 # OSS-415 candidate rehearsal: build a REAL unprivileged amd64 controller CT
-# from the verified 2.2.0 staged release inputs, proving the controller payload
-# is byte-identical to the staged Linux archive. This workflow is build-only:
+# from verified staged release inputs, proving the controller payload is
+# byte-identical to the staged Linux archive. This workflow is build-only:
 # it has no registry credentials, no release write, no publish input and no
 # gate/publish job. The candidate version domain is refused by the normal
-# publication gate. Dispatched only by an owner; never triggered by a push.
+# publication gate. Runs on same-repo PRs (validated branch) and explicit owner
+# dispatch; never on fork refs and never with write permission.
 name: Controller CT candidate rehearsal
 
 on:
@@ -13,20 +14,29 @@ on:
       source_run:
         description: 'Build-only product stage run pinned in the candidate ledger'
         required: true
-        default: '47380712706'
         type: string
+  pull_request:
+    paths:
+      - '.github/workflows/proxmox-controller-ct-candidate.yml'
+      - 'packaging/proxmox-controller-ct/**'
+      - 'scripts/proxmox_controller_ct.py'
+      - 'scripts/test_proxmox_controller_ct.py'
+      - 'scripts/proxmox/install-carbon-panel.sh'
+      - 'scripts/proxmox/test-install-carbon-panel.sh'
 
 permissions:
   contents: read
   actions: read
 
 concurrency:
-  group: controller-ct-candidate-${{ github.run_id }}
+  group: controller-ct-candidate-${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: false
 
 jobs:
   rehearse:
-    name: Build-only 2.2.0 candidate CT (never publishes)
+    name: Build-only candidate CT (never publishes)
+    # Same-repo PRs only (no fork/untrusted arbitrary refs) or explicit dispatch.
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
@@ -34,43 +44,57 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v6.0.1
         with:
           python-version: '3.12'
-      - name: Pin the candidate inputs from the exact build-only stage run
+      - name: Resolve immutable candidate coordinates from the checked-in ledger
+        id: candidate
         env:
-          SOURCE_RUN: ${{ inputs.source_run }}
+          SOURCE_RUN_INPUT: ${{ inputs.source_run || '' }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           python3 - <<'PY'
-          import json, os, sys
+          import json, os
           c = json.load(open("packaging/proxmox-controller-ct/candidates/2.2.0.json"))
-          if c["product"]["stage_run"] != os.environ["SOURCE_RUN"]:
-              sys.exit("source_run does not match the checked-in candidate ledger")
-          print("candidate ledger pins stage run", c["product"]["stage_run"])
+          run = str(c["product"]["stage_run"])
+          inp = os.environ.get("SOURCE_RUN_INPUT", "").strip()
+          event = os.environ.get("EVENT_NAME", "")
+          if inp and inp != run:
+              raise SystemExit("source_run input does not match the checked-in candidate ledger")
+          if event == "workflow_dispatch" and not inp:
+              raise SystemExit("workflow_dispatch requires source_run")
+          print("candidate ledger pins stage run", run)
+          print("product_commit=" + c["product"]["commit"])
+          print("product_version=" + c["product"]["version"])
+          print("artifact_version=" + c["artifact_version"])
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write("source_run=" + run + "\n")
+              out.write("product_version=" + c["product"]["version"] + "\n")
+              out.write("artifact_version=" + c["artifact_version"] + "\n")
           PY
       - name: Download the verified staged product bytes (read-only)
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: verified-release-downloads
-          run-id: ${{ inputs.source_run }}
+          run-id: ${{ steps.candidate.outputs.source_run }}
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/candidate/release
       - name: Download the verified staged OCI image (read-only)
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: verified-release-oci
-          run-id: ${{ inputs.source_run }}
+          run-id: ${{ steps.candidate.outputs.source_run }}
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/candidate/oci
       - name: Download the qualified stable stage receipt (read-only)
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: qualified-stable-stage
-          run-id: ${{ inputs.source_run }}
+          run-id: ${{ steps.candidate.outputs.source_run }}
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/candidate/stage
       - name: Verify the Linux archive, image, receipt, checksums and release manifest
         run: |
           python3 scripts/proxmox_controller_ct.py verify-candidate \
             --candidate packaging/proxmox-controller-ct/candidates/2.2.0.json \
-            --linux-archive "$RUNNER_TEMP/candidate/release/carbon-panel_v2.2.0_linux_amd64.tar.gz" \
+            --linux-archive "$RUNNER_TEMP/candidate/release/carbon-panel_v${{ steps.candidate.outputs.product_version }}_linux_amd64.tar.gz" \
             --oci-archive "$RUNNER_TEMP/candidate/oci/image.oci.tar" \
             --stage-receipt "$RUNNER_TEMP/candidate/stage/stage.json" \
             --checksums "$RUNNER_TEMP/candidate/release/checksums.txt" \
@@ -148,7 +172,7 @@ jobs:
         run: |
           PY="$(command -v python3)"
           SPEC=packaging/proxmox-controller-ct/candidates/2.2.0.json
-          CT_VERSION=$(python3 -c 'import json;print(json.load(open("packaging/proxmox-controller-ct/candidates/2.2.0.json"))["artifact_version"])')
+          CT_VERSION="${{ steps.candidate.outputs.artifact_version }}"
           sudo "$PY" scripts/proxmox_controller_ct.py build --staging "$RUNNER_TEMP/rootfs" \
             --prepared-rootfs "$RUNNER_TEMP/rootfs" --docker-key "$RUNNER_TEMP/docker.gpg" \
             --package-receipt "$RUNNER_TEMP/package-receipt.json" \
