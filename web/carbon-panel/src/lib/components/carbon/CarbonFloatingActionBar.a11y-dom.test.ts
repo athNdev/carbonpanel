@@ -321,6 +321,40 @@ test('the bar publishes a clearance marker for narrow toast stacking', async () 
 			'the bar exposes how far the toast viewport must rise'
 		);
 
+		// The published token is the bar's own measured footprint, not a
+		// constant: at 390x844 the bar's top edge is 140px above the bottom.
+		const host = barElement();
+		assert.ok(host instanceof HTMLElement);
+		const originalInnerHeight = window.innerHeight;
+		try {
+			Object.defineProperty(window, 'innerHeight', { configurable: true, value: 844 });
+			host.getBoundingClientRect = () =>
+				({ top: 704, bottom: 844, left: 0, right: 390, width: 390, height: 140 }) as DOMRect;
+			window.dispatchEvent(new Event('resize'));
+			await flush(0);
+			assert.equal(
+				document.documentElement.style.getPropertyValue('--carbon-floating-bar-clearance'),
+				'140px',
+				'the token equals the measured bar height at 390x844'
+			);
+
+			Object.defineProperty(window, 'innerHeight', { configurable: true, value: 700 });
+			host.getBoundingClientRect = () =>
+				({ top: 620, bottom: 700, left: 0, right: 390, width: 390, height: 80 }) as DOMRect;
+			window.dispatchEvent(new Event('resize'));
+			await flush(0);
+			assert.equal(
+				document.documentElement.style.getPropertyValue('--carbon-floating-bar-clearance'),
+				'80px',
+				'a shorter bar republishes a smaller clearance'
+			);
+		} finally {
+			Object.defineProperty(window, 'innerHeight', {
+				configurable: true,
+				value: originalInnerHeight
+			});
+		}
+
 		section.flags.dirty = false;
 		publish(section);
 		await flush(0);

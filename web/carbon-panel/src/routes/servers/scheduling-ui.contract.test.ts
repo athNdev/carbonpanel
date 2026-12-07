@@ -19,6 +19,7 @@ const routing = read('../../lib/components/server-routing.svelte');
 const settings = read('../../lib/components/server-settings.svelte');
 const serverTabPanel = read('../../lib/components/server-ui/ServerTabPanel.svelte');
 const route = read('./[id]/+page.svelte');
+const appCss = read('../../app.css');
 
 test('the schedule dialog is a Carbon modal with one labelled decision', () => {
 	assert.match(dialog, /<CarbonModal/);
@@ -304,6 +305,49 @@ test('server-detail forms reserve the floating bar clearance', () => {
 		configuration,
 		/reserveFloatingBar/,
 		'Configuration opts into the shared clearance contract'
+	);
+});
+
+test('the page and every form scrollport reserve the bar only while it is mounted', () => {
+	// The token is the bar's measured footprint from the viewport bottom.
+	assert.match(bar, /Math\.ceil\(window\.innerHeight - host\.getBoundingClientRect\(\)\.top\)/);
+
+	// The page-level spacer is inert without a mounted bar and reserves the
+	// same token once the bar publishes it.
+	assert.match(
+		route,
+		/\.server-detail-bar-clearance\s*\{\s*display:\s*none;\s*\}/,
+		'a clean server page contributes no trailing band'
+	);
+	assert.match(
+		route,
+		/:global\(html\[data-carbon-floating-bar-visible\]\) \.server-detail-bar-clearance\s*\{[^}]*display:\s*block;[^}]*flex:\s*none;[^}]*block-size:\s*calc\(\s*var\(--carbon-floating-bar-clearance, 0px\) \+ var\(--carbon-space-4\)/s,
+		'the page spacer appears with the bar and reserves the token'
+	);
+	assert.match(
+		route,
+		/:global\(html\[data-carbon-floating-bar-visible\] #carbon-main\)\s*\{\s*scroll-padding-bottom:\s*calc\(\s*var\(--carbon-floating-bar-clearance, 0px\) \+ var\(--carbon-space-4\)/s,
+		'the page scroll container pads only while the bar owns the bottom band'
+	);
+
+	// The form body is the real scrollport, and its spacer only renders in
+	// form mode so fill tabs never inherit a phantom gap.
+	assert.match(appCss, /\.server-tab-body--form\s*\{\s*overflow-y:\s*auto;\s*\}/);
+	assert.match(appCss, /--carbon-space-4:\s*0\.75rem/);
+	assert.match(serverTabPanel, /\{#if reserveFloatingBar && mode === 'form'\}/);
+
+	// Overview's inner scroller is the element focus scrolling targets.
+	assert.match(settings, /class="server-settings-body[^"]*overflow-y-auto/);
+
+	// Routing keeps the in-header refusal reason and the first field clear
+	// when the browser's own focus scroll runs.
+	assert.match(
+		routing,
+		/\.routing-save-reason\s*\{[^}]*scroll-margin-bottom:\s*calc\(\s*var\(--carbon-floating-bar-clearance, 0px\) \+ 1rem\)/s
+	);
+	assert.match(
+		routing,
+		/:global\(\.routing-tab-panel #hostname\)\s*\{\s*scroll-margin-bottom:\s*calc\(\s*var\(--carbon-floating-bar-clearance, 0px\) \+ 1rem\)/s
 	);
 });
 
