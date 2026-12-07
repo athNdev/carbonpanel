@@ -1580,6 +1580,41 @@ func (c *Client) ResolveModuleContainerPreferring(ctx context.Context, moduleID,
 	return inspectToSummary(inspectResult.Container), nil
 }
 
+// ListModuleContainers returns every container that carries this module's
+// label within the current installation, matching the label and installation
+// scope used by ResolveModuleContainerPreferring. Unlike identity resolution it
+// is not trying to pick one container: it returns all matches, including a
+// retained replacement, so a full delete can remove every sidecar the module
+// owns without touching a foreign installation.
+func (c *Client) ListModuleContainers(ctx context.Context, moduleID string) ([]string, error) {
+	if strings.TrimSpace(moduleID) == "" {
+		return nil, fmt.Errorf("list module containers: module id is empty")
+	}
+
+	ctx, cancel := boundedCall(ctx)
+	defer cancel()
+
+	filterArgs := make(client.Filters)
+	filterArgs.Add("label", fmt.Sprintf("carbon-panel.module.id=%s", moduleID))
+	filterArgs = c.filterByInstallation(filterArgs)
+
+	listResult, err := c.docker.ContainerList(ctx, client.ContainerListOptions{
+		All:     true,
+		Filters: filterArgs,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list module containers: label lookup failed: %w", err)
+	}
+
+	ids := make([]string, 0, len(listResult.Items))
+	for _, item := range listResult.Items {
+		if item.ID != "" {
+			ids = append(ids, item.ID)
+		}
+	}
+	return ids, nil
+}
+
 // pickModuleContainer chooses the sidecar that should be adopted when more
 // than one container still carries the module label. A retained
 // replaced-but-not-removed name is never the live identity. A recorded id

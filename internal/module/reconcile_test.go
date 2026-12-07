@@ -136,6 +136,20 @@ func TestDecideModule(t *testing.T) {
 			want:   actionAdopt,
 		},
 		{
+			name:   "a restarting container is not mistaken for a clean stop",
+			mod:    &storage.Module{Status: storage.ModuleStatusRunning, ContainerID: "same"},
+			parent: running,
+			obs:    ModuleObservation{Exists: true, ContainerID: "same", Running: false, Alive: true},
+			want:   actionNone,
+		},
+		{
+			name:   "a starting container while the row says stopped is adopted as running",
+			mod:    &storage.Module{Status: storage.ModuleStatusStopped, ContainerID: "same"},
+			parent: running,
+			obs:    ModuleObservation{Exists: true, ContainerID: "same", Running: false, Alive: true},
+			want:   actionAdopt,
+		},
+		{
 			name:   "an agreeing observation needs no work",
 			mod:    &storage.Module{Status: storage.ModuleStatusRunning, ContainerID: "same"},
 			parent: running,
@@ -352,6 +366,48 @@ func TestReconcileModuleAdoptsTheDaemonStatus(t *testing.T) {
 	}
 	if got.Status != storage.ModuleStatusRunning {
 		t.Errorf("status = %s, want running", got.Status)
+	}
+}
+
+func TestReconcileModuleKeepsARunningModuleWhileDockerRestartsIt(t *testing.T) {
+	manager, store := newModuleReconcileFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/containers/json"):
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`[{"Id":"restarting-container","Names":["/carbon-panel-module-mod-restarting"],"State":"restarting","Status":"Restarting"}]`))
+		case strings.Contains(r.URL.Path, "/containers/restarting-container/json"):
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"Id":"restarting-container","Name":"/carbon-panel-module-mod-restarting","State":{"Status":"restarting","Running":true,"ExitCode":1},"Config":{"Labels":{}}}`))
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	ctx := context.Background()
+	server := &storage.Server{ID: "srv-restarting", Name: "srv", Status: storage.StatusRunning, NodeID: "local"}
+	if err := store.DB().Create(server).Error; err != nil {
+		t.Fatal(err)
+	}
+	mod := &storage.Module{
+		ID: "mod-restarting", Name: "sidecar", ServerID: server.ID, NodeID: "local",
+		ContainerID: "restarting-container", Status: storage.ModuleStatusRunning,
+	}
+	if err := store.DB().Create(mod).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	outcome, err := manager.ReconcileModule(ctx, mod.ID)
+	if err != nil {
+		t.Fatalf("ReconcileModule: %v", err)
+	}
+	if outcome != ReconcileInSync {
+		t.Fatalf("outcome = %s, want in_sync while Docker restarts the container", outcome)
+	}
+	got, err := store.GetModule(ctx, mod.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ContainerID != "restarting-container" || got.Status != storage.ModuleStatusRunning {
+		t.Fatalf("restarting sidecar was marked stopped: %+v", got)
 	}
 }
 

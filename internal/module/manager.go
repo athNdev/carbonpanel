@@ -931,7 +931,7 @@ func (m *Manager) deleteModule(ctx context.Context, moduleID string) error {
 		return fmt.Errorf("failed to get module: %w", err)
 	}
 	var dockerCli *docker.Client
-	if module.ContainerID != "" {
+	if module.ContainerID != "" || module.NodeID != "" {
 		dockerCli, err = m.resolveDocker(module.NodeID)
 		if err != nil {
 			return fmt.Errorf("failed to delete module %s: %w", module.Name, err)
@@ -939,16 +939,41 @@ func (m *Manager) deleteModule(ctx context.Context, moduleID string) error {
 	}
 
 	// Stop if running
-	if module.Status == storage.ModuleStatusRunning {
+	if module.Status == storage.ModuleStatusRunning && module.ContainerID != "" {
 		if err := m.stopModule(ctx, moduleID); err != nil {
 			m.logger.Error("Failed to stop module for deletion: %v", err)
 		}
 	}
 
-	// Remove container
-	if module.ContainerID != "" {
-		if err := dockerCli.RemoveContainer(ctx, module.ContainerID); err != nil && !errdefs.IsNotFound(err) {
-			return fmt.Errorf("failed to remove module container %s: %w", module.ContainerID, err)
+	// Remove the recorded container first. It may be stale or already gone
+	// after an out-of-band replace, so a 404 is not a failure: the label sweep
+	// below is what finds the live sidecar and anything else the module owns.
+	recordedRemoved := false
+	if module.ContainerID != "" && dockerCli != nil {
+		removeErr := dockerCli.RemoveContainer(ctx, module.ContainerID)
+		if removeErr != nil && !errdefs.IsNotFound(removeErr) {
+			return fmt.Errorf("failed to remove module container %s: %w", module.ContainerID, removeErr)
+		}
+		recordedRemoved = removeErr == nil
+	}
+
+	// Always resolve the remaining containers by the same module label and
+	// installation scope reconciliation uses. This catches a replacement that
+	// appeared after the record was written, a duplicate sidecar, and a
+	// recorded container that was already a 404. Only containers owned by this
+	// module are returned, so foreign containers are never touched.
+	if dockerCli != nil {
+		ownedIDs, err := dockerCli.ListModuleContainers(ctx, module.ID)
+		if err != nil {
+			return fmt.Errorf("failed to list module containers %s: %w", module.Name, err)
+		}
+		for _, containerID := range ownedIDs {
+			if recordedRemoved && containerID == module.ContainerID {
+				continue
+			}
+			if err := dockerCli.RemoveContainer(ctx, containerID); err != nil && !errdefs.IsNotFound(err) {
+				return fmt.Errorf("failed to remove module container %s: %w", containerID, err)
+			}
 		}
 	}
 
