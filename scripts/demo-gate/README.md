@@ -29,6 +29,17 @@ node scripts/demo-gate/run.mjs --artifact tmp/demo-build \
 node --test scripts/demo-gate/
 ```
 
+## Pull-request contract
+
+`.github/workflows/public-demo-contract.yml` runs on pull requests and main
+pushes that touch the demo package, gate, build selectors, route tree, protobuf
+contracts or the artifact lane. It runs the Python artifact tests and the
+non-browser `node --test` unit suites (everything except the browser-backed
+`gate-browser.test.mjs`), builds `web/carbon-panel/demo-build` with
+`CARBONPANEL_BUILD_PROFILE=demo`, installs the pinned Chromium harness, runs
+`run.mjs --target artifact`, and uploads `tmp/demo-gate-output/` as evidence.
+The lane is read-only and never deploys or publishes.
+
 The browser driver is the locked Playwright package already used by
 `scripts/review`; install it with `node scripts/review/setup-browser.mjs`.
 Evidence is written to `tmp/demo-gate-output/<timestamp>/` (`gate.json`,
