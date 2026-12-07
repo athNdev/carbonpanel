@@ -205,7 +205,9 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 <ServerTabPanel
 	title="Backups"
-	description="Scheduled and on-demand archives with restore and sticky locks"
+	description={readOnly
+		? 'Seeded backup records in a read-only demo. Restore, lock and backup actions are unavailable.'
+		: 'Scheduled and on-demand archives with restore and sticky locks'}
 >
 	{#snippet actions()}
 		{#if readOnly}
@@ -241,63 +243,70 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 				{/if}
 			</p>
 		{:else}
-			<table class="w-full text-xs" aria-label="Server backups">
-				<thead>
-					<tr class="border-b border-border text-left text-muted-foreground">
-						<th scope="col" class="py-2 pr-4 font-medium">Name</th>
-						<th scope="col" class="py-2 pr-4 font-medium">Created</th>
-						<th scope="col" class="py-2 pr-4 font-medium">Size</th>
-						<th scope="col" class="py-2 pr-4 font-medium">Status</th>
-						<th scope="col" class="py-2 font-medium">Actions</th>
-					</tr>
-				</thead>
-				<tbody>
-					{#each backups as backup (backup.id)}
-						<tr class="border-b border-border font-mono text-foreground">
-							<td class="max-w-[220px] truncate py-2 pr-4" title={backup.name}>
-								{backup.name}{#if backup.locked}
-									<span class="ml-2 border border-warning/50 px-1 text-xs text-warning-text"
-										>LOCKED</span
-									>
-								{/if}</td
-							>
-							<td class="py-2 pr-4 whitespace-nowrap">{formatTimestamp(backup.createdAt)}</td>
-							<td class="py-2 pr-4">{formatBytes(backup.sizeBytes)}</td>
-							<td class="py-2 pr-4">{backup.status}</td>
-							<td class="flex flex-wrap gap-2 py-2">
-								{#if readOnly}
-									<span class="text-muted-foreground">Seeded archive</span>
-								{:else}
-									<button
-										type="button"
-										class="h-7 rounded-none bg-secondary px-3 text-foreground transition-colors hover:bg-[var(--button-secondary-hover)] disabled:opacity-50"
-										disabled={acting !== null}
-										onclick={() => promptRestore(backup)}
-									>
-										{acting === `restore:${backup.id}` ? '…' : 'Restore'}
-									</button>
-									<button
-										type="button"
-										class="h-7 rounded-none bg-secondary px-3 text-foreground transition-colors hover:bg-[var(--button-secondary-hover)] disabled:opacity-50"
-										disabled={acting !== null}
-										onclick={() => toggleLock(backup.id, !backup.locked)}
-									>
-										{acting === `lock:${backup.id}` ? '…' : backup.locked ? 'Unlock' : 'Lock'}
-									</button>
-									<button
-										type="button"
-										class="h-7 rounded-none bg-secondary px-3 text-foreground transition-colors hover:bg-[var(--button-secondary-hover)] disabled:opacity-50"
-										disabled={acting !== null || backup.locked}
-										onclick={() => promptDelete(backup)}
-									>
-										{acting === `delete:${backup.id}` ? '…' : 'Delete'}
-									</button>
-								{/if}
-							</td>
+			<div
+				class="overflow-x-auto"
+				tabindex={readOnly ? 0 : undefined}
+				role={readOnly ? 'region' : undefined}
+				aria-label={readOnly ? 'Seeded backups; scroll horizontally for every column' : undefined}
+			>
+				<table class="w-full text-xs {readOnly ? 'min-w-[36rem]' : ''}" aria-label="Server backups">
+					<thead>
+						<tr class="border-b border-border text-left text-muted-foreground">
+							<th scope="col" class="py-2 pr-4 font-medium">Name</th>
+							<th scope="col" class="py-2 pr-4 font-medium">Created</th>
+							<th scope="col" class="py-2 pr-4 font-medium">Size</th>
+							<th scope="col" class="py-2 pr-4 font-medium">Status</th>
+							<th scope="col" class="py-2 font-medium">Actions</th>
 						</tr>
-					{/each}
-				</tbody>
-			</table>
+					</thead>
+					<tbody>
+						{#each backups as backup (backup.id)}
+							<tr class="border-b border-border font-mono text-foreground">
+								<td class="max-w-[220px] truncate py-2 pr-4" title={backup.name}>
+									{backup.name}{#if backup.locked}
+										<span class="ml-2 border border-warning/50 px-1 text-xs text-warning-text"
+											>LOCKED</span
+										>
+									{/if}</td
+								>
+								<td class="py-2 pr-4 whitespace-nowrap">{formatTimestamp(backup.createdAt)}</td>
+								<td class="py-2 pr-4">{formatBytes(backup.sizeBytes)}</td>
+								<td class="py-2 pr-4">{backup.status}</td>
+								<td class="flex flex-wrap gap-2 py-2">
+									{#if readOnly}
+										<span class="text-muted-foreground">Seeded archive</span>
+									{:else}
+										<button
+											type="button"
+											class="h-7 rounded-none bg-secondary px-3 text-foreground transition-colors hover:bg-[var(--button-secondary-hover)] disabled:opacity-50"
+											disabled={acting !== null}
+											onclick={() => promptRestore(backup)}
+										>
+											{acting === `restore:${backup.id}` ? '…' : 'Restore'}
+										</button>
+										<button
+											type="button"
+											class="h-7 rounded-none bg-secondary px-3 text-foreground transition-colors hover:bg-[var(--button-secondary-hover)] disabled:opacity-50"
+											disabled={acting !== null}
+											onclick={() => toggleLock(backup.id, !backup.locked)}
+										>
+											{acting === `lock:${backup.id}` ? '…' : backup.locked ? 'Unlock' : 'Lock'}
+										</button>
+										<button
+											type="button"
+											class="h-7 rounded-none bg-secondary px-3 text-foreground transition-colors hover:bg-[var(--button-secondary-hover)] disabled:opacity-50"
+											disabled={acting !== null || backup.locked}
+											onclick={() => promptDelete(backup)}
+										>
+											{acting === `delete:${backup.id}` ? '…' : 'Delete'}
+										</button>
+									{/if}
+								</td>
+							</tr>
+						{/each}
+					</tbody>
+				</table>
+			</div>
 		{/if}
 	</div>
 </ServerTabPanel>

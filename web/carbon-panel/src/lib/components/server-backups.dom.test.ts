@@ -338,3 +338,60 @@ test('an unmarked create-backup failure produces exactly one component toast', a
 		ui.unmount();
 	}
 });
+
+test('the read-only demo describes seeded archives without promising restore or locks', async () => {
+	stubBackupClient();
+	const ui = mountUi({ readOnly: true });
+	try {
+		await flush();
+		const text = ui.target.textContent ?? '';
+		assert.match(text, /Seeded backup records in a read-only demo/);
+		assert.doesNotMatch(
+			text,
+			/restore and sticky locks/,
+			'the demo must not promise actions it refuses'
+		);
+		assert.doesNotMatch(text, /Back up now/);
+
+		const table = ui.target.querySelector<HTMLTableElement>('table[aria-label="Server backups"]');
+		assert.ok(table, 'the seeded backups table renders');
+		assert.ok(
+			table.className.includes('min-w-[36rem]'),
+			'the demo table keeps an explicit readable width instead of compressing columns'
+		);
+		const region = table.parentElement;
+		assert.equal(region?.getAttribute('role'), 'region', 'the scroll container is announced');
+		assert.equal(
+			region?.getAttribute('tabindex'),
+			'0',
+			'the scroll container is keyboard reachable'
+		);
+		assert.ok(
+			region?.className.includes('overflow-x-auto'),
+			'the narrow-width table scrolls horizontally inside the demo tab'
+		);
+	} finally {
+		ui.unmount();
+	}
+});
+
+test('the ordinary backups tab keeps its full description and unwrapped table', async () => {
+	stubBackupClient();
+	const ui = mountUi();
+	try {
+		await flush();
+		const text = ui.target.textContent ?? '';
+		assert.match(text, /Scheduled and on-demand archives with restore and sticky locks/);
+		assert.match(text, /Back up now/, 'the ordinary product keeps its create action');
+		const table = ui.target.querySelector<HTMLTableElement>('table[aria-label="Server backups"]');
+		assert.ok(table);
+		assert.equal(
+			table.parentElement?.getAttribute('role'),
+			null,
+			'the ordinary layout gains no demo scroll region'
+		);
+		assert.doesNotMatch(table.className, /min-w-\[36rem\]/);
+	} finally {
+		ui.unmount();
+	}
+});

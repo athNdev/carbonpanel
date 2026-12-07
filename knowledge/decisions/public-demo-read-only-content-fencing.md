@@ -18,6 +18,7 @@ The public demo registers only list/read handlers for server content. Files,
 backups, modules and installed mods render read-only affordances: write actions,
 drag-to-move and keyboard delete/edit shortcuts are absent or inert, and an
 empty read-only list describes the seed instead of offering a create action.
+Read-only headers describe seeded records without promising refused restore or lock actions, announce a refusal once, and keep wide tables in a keyboard-reachable scroller.
 Every mutation that has no handler stays out of the registration so Connect
 fails it closed with typed `Unimplemented`; no adapter reports a fake success.
 A read-only Files tree swallows Delete/Backspace so they cannot navigate the
