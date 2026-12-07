@@ -45,6 +45,9 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	}
 	let { demoMode = isPublicDemoSession() }: Props = $props();
 	const ADD_NODE_REFUSAL = 'Adding Docker nodes is not available in the public demo.';
+	const EDIT_NODE_REFUSAL = 'Editing Docker nodes is not available in the public demo.';
+	const DELETE_NODE_REFUSAL = 'Deleting Docker nodes is not available in the public demo.';
+	const NODE_MANAGEMENT_REFUSAL = 'Docker node management is not available in the public demo.';
 	let loading = $state(true);
 	let nodes = $state<Node[]>([]);
 	let pingingNodeId = $state<string | null>(null);
@@ -376,6 +379,10 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	}
 
 	function openEditNode(node: Node) {
+		if (demoMode) {
+			toast.error(EDIT_NODE_REFUSAL);
+			return;
+		}
 		editTriggerNodeId = node.id;
 		// TLS secrets are redacted on read. Never copy whatever the response
 		// carries into editable state: an empty value means "unchanged", and a
@@ -410,6 +417,10 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	}
 
 	async function handleUpdateNode() {
+		if (demoMode) {
+			toast.error(EDIT_NODE_REFUSAL);
+			return;
+		}
 		if (!editingNode) return;
 		if (!editingNode.name.trim()) {
 			toast.error('Node name is required');
@@ -465,6 +476,10 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	let confirmOpen = $state(false);
 
 	async function handleDeleteNode(node: Node) {
+		if (demoMode) {
+			toast.error(DELETE_NODE_REFUSAL);
+			return;
+		}
 		if (node.isLocal) {
 			toast.error('Local Docker daemon cannot be deleted');
 			return;
@@ -480,6 +495,10 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	}
 
 	async function confirmDeleteNode() {
+		if (demoMode) {
+			toast.error(DELETE_NODE_REFUSAL);
+			return;
+		}
 		const node = pendingDelete;
 		if (!node) return;
 		try {
@@ -682,6 +701,14 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 						Add a remote Docker host to scale servers across multiple physical machines, or
 						auto-detect daemons listening on your local network.
 					</p>
+					{#if demoMode}
+						<p
+							class="mx-auto max-w-md font-sans text-xs text-muted-foreground"
+							data-demo-node-management-refusal
+						>
+							{NODE_MANAGEMENT_REFUSAL}
+						</p>
+					{/if}
 				</div>
 				<div class="flex flex-wrap items-center justify-center gap-2">
 					<CarbonButton
