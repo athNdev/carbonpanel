@@ -1112,36 +1112,64 @@ func (m *ModOnlineManager) Install(ctx context.Context, server *storage.Server, 
 		return InstallModsResponse{}, &ModBrowseError{Status: http.StatusBadRequest, Message: "cannot install mods without a target server"}
 	}
 
-	modsDir, err := modsDirectory(ctx, m.store, server, true, m.storageResolver)
+	info, transport, err := serverStorageNode(ctx, m.store, server)
 	if err != nil {
-		if nodestorage.IsUnavailable(err) {
-			m.log.Error("mod install refused: %v", err)
-			return InstallModsResponse{}, &ModBrowseError{Status: http.StatusServiceUnavailable, Message: "node storage is not available"}
-		}
 		m.log.Error("mod install storage: %v", err)
 		return InstallModsResponse{}, &ModBrowseError{Status: http.StatusInternalServerError, Message: "failed to resolve mods directory"}
 	}
-	if modsDir == "" {
-		return InstallModsResponse{}, &ModBrowseError{Status: http.StatusBadRequest, Message: "server does not support mods"}
-	}
-	// modsDirectory resolves through minecraft.GetModsPath, so Paper-family
-	// loaders already land on <dataRoot>/plugins: the same handler serves
-	// mods and plugins by loader, and the filename/size checks below apply
-	// unchanged to plugin jars.
 
-	if err := os.MkdirAll(modsDir, 0755); err != nil {
-		return InstallModsResponse{}, &ModBrowseError{Status: http.StatusInternalServerError, Message: fmt.Sprintf("failed to create mods directory: %v", err)}
+	// A transport-only node's data root exists only on the node. Open it
+	// through the resolver and address the mods directory relative to that
+	// root; never create or open a controller-side copy of the node path.
+	var modsStore nodestorage.Accessor
+	var modsPrefix string
+	if transport {
+		modsPrefix = minecraft.GetModsPath("", server.ModLoader)
+		if modsPrefix == "" {
+			return InstallModsResponse{}, &ModBrowseError{Status: http.StatusBadRequest, Message: "server does not support mods"}
+		}
+		modsStore, err = m.storageResolver.ForNode(ctx, info, server.DataPath)
+		if err != nil {
+			if nodestorage.IsUnavailable(err) {
+				m.log.Error("mod install refused: %v", err)
+				return InstallModsResponse{}, &ModBrowseError{Status: http.StatusServiceUnavailable, Message: "node storage is not available"}
+			}
+			m.log.Error("mod install storage: %v", err)
+			return InstallModsResponse{}, &ModBrowseError{Status: http.StatusInternalServerError, Message: fmt.Sprintf("failed to open mods directory: %v", err)}
+		}
+	} else {
+		modsDir, err := modsDirectory(ctx, m.store, server, true, m.storageResolver)
+		if err != nil {
+			if nodestorage.IsUnavailable(err) {
+				m.log.Error("mod install refused: %v", err)
+				return InstallModsResponse{}, &ModBrowseError{Status: http.StatusServiceUnavailable, Message: "node storage is not available"}
+			}
+			m.log.Error("mod install storage: %v", err)
+			return InstallModsResponse{}, &ModBrowseError{Status: http.StatusInternalServerError, Message: "failed to resolve mods directory"}
+		}
+		if modsDir == "" {
+			return InstallModsResponse{}, &ModBrowseError{Status: http.StatusBadRequest, Message: "server does not support mods"}
+		}
+		// modsDirectory resolves through minecraft.GetModsPath, so Paper-family
+		// loaders already land on <dataRoot>/plugins: the same handler serves
+		// mods and plugins by loader, and the filename/size checks below apply
+		// unchanged to plugin jars.
+
+		if err := os.MkdirAll(modsDir, 0755); err != nil {
+			return InstallModsResponse{}, &ModBrowseError{Status: http.StatusInternalServerError, Message: fmt.Sprintf("failed to create mods directory: %v", err)}
+		}
+		modsStore, err = nodestorage.NewLocal(modsDir)
+		if err != nil {
+			return InstallModsResponse{}, &ModBrowseError{Status: http.StatusInternalServerError, Message: fmt.Sprintf("failed to open mods directory: %v", err)}
+		}
 	}
 
 	if len(items) == 0 {
+		_ = modsStore.Close()
 		return InstallModsResponse{}, &ModBrowseError{Status: http.StatusBadRequest, Message: "no mods specified to install"}
 	}
-	storageRoot, err := nodestorage.NewLocal(modsDir)
-	if err != nil {
-		return InstallModsResponse{}, &ModBrowseError{Status: http.StatusInternalServerError, Message: fmt.Sprintf("failed to open mods directory: %v", err)}
-	}
 	defer func() {
-		if closeErr := storageRoot.Close(); closeErr != nil {
+		if closeErr := modsStore.Close(); closeErr != nil {
 			m.log.Warn("closing mod install directory: %v", closeErr)
 		}
 	}()
@@ -1187,7 +1215,11 @@ func (m *ModOnlineManager) Install(ctx context.Context, server *storage.Server, 
 		if limit <= 0 || limit > storageworker.MaxStreamBytes {
 			limit = storageworker.MaxStreamBytes
 		}
-		out, err := storageRoot.BeginWrite(ctx, fileName, limit)
+		target := fileName
+		if modsPrefix != "" {
+			target = filepath.Join(modsPrefix, fileName)
+		}
+		out, err := modsStore.BeginWrite(ctx, target, limit)
 		if err != nil {
 			res.Body.Close()
 			resp.Errors = append(resp.Errors, fmt.Sprintf("failed to save %s: %v", item.Name, err))

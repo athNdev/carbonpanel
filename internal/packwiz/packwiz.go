@@ -1449,6 +1449,101 @@ func (m *Manager) BakeToServerContent(packID, modsDir, datapacksDir string) (Bak
 	return res, nil
 }
 
+// ArchiveSink publishes one baked server archive. Implementations must not
+// report success until the whole archive is stored.
+type ArchiveSink interface {
+	WriteArchive(ctx context.Context, name string, body io.Reader, limit int64) error
+}
+
+// bakeArchiveLimit caps one baked archive. It matches the legacy directory
+// bake path.
+const bakeArchiveLimit int64 = 500 * 1024 * 1024
+
+// BakeToServerContentThrough installs the server-side parts of a pack through
+// node-owned sinks, addressed relative to the server data root. A nil sink
+// skips that content kind but still counts client-only entries, matching an
+// empty directory in BakeToServerContent.
+func (m *Manager) BakeToServerContentThrough(ctx context.Context, packID string, mods, datapacks ArchiveSink) (BakeResult, error) {
+	var res BakeResult
+	pack, err := m.GetPack(packID)
+	if err != nil {
+		return res, err
+	}
+
+	if mods != nil {
+		if err := pack.ValidateServerBake(); err != nil {
+			return res, err
+		}
+	}
+
+	installedMods, clientMods, err := m.installArchivesThrough(ctx, pack.Mods, mods)
+	if err != nil {
+		return res, err
+	}
+	res.Mods = installedMods
+	res.ClientOnly = clientMods
+
+	installedDatapacks, clientDatapacks, err := m.installArchivesThrough(ctx, pack.Datapacks, datapacks)
+	if err != nil {
+		return res, err
+	}
+	res.Datapacks = installedDatapacks
+	res.ClientOnly += clientDatapacks
+
+	// A dedicated server never loads resource or shader packs.
+	res.ClientOnly += len(pack.ResourcePacks) + len(pack.ShaderPacks)
+	return res, nil
+}
+
+// installArchivesThrough downloads each item into sink, skipping client-side
+// entries, and reports how many archives were written and how many were
+// skipped as client-only. A nil sink installs nothing.
+func (m *Manager) installArchivesThrough(ctx context.Context, items []ModItem, sink ArchiveSink) (installed, clientOnly int, err error) {
+	if sink == nil {
+		for _, item := range items {
+			if item.Side == "client" {
+				clientOnly++
+			}
+		}
+		return 0, clientOnly, nil
+	}
+
+	for _, item := range items {
+		if item.Side == "client" {
+			clientOnly++
+			continue
+		}
+		if item.DownloadURL == "" || item.FileName == "" {
+			continue
+		}
+
+		cleanFileName := filepath.Base(filepath.Clean(item.FileName))
+		if cleanFileName == "." || cleanFileName == "/" || strings.Contains(cleanFileName, "..") {
+			continue
+		}
+
+		req, reqErr := http.NewRequestWithContext(ctx, http.MethodGet, item.DownloadURL, nil)
+		if reqErr != nil {
+			continue
+		}
+		resp, reqErr := m.httpClient.Do(req)
+		if reqErr != nil || resp.StatusCode != http.StatusOK {
+			if resp != nil {
+				_ = resp.Body.Close()
+			}
+			continue
+		}
+
+		writeErr := sink.WriteArchive(ctx, cleanFileName, io.LimitReader(resp.Body, bakeArchiveLimit), bakeArchiveLimit)
+		_ = resp.Body.Close()
+		if writeErr == nil {
+			installed++
+		}
+	}
+
+	return installed, clientOnly, nil
+}
+
 // installArchives downloads each item into dir, skipping client-side entries,
 // and reports how many archives were written and how many were skipped as
 // client-only. An empty dir installs nothing.
