@@ -72,7 +72,7 @@ func bindingReview(ctx context.Context, store any, op db.ServerOperation) (strin
 	if node == nil {
 		return missingNodeReview(op, server.NodeID)
 	}
-	if node.ID != op.NodeID && !(localNodeBinding(node.ID) && localNodeBinding(op.NodeID)) {
+	if node.ID != op.NodeID && (!localNodeBinding(node.ID) || !localNodeBinding(op.NodeID)) {
 		return fmt.Sprintf("server %s now uses a different node than the operation recorded", op.ServerID), true
 	}
 	if op.EndpointGeneration != 0 && node.EndpointGeneration != 0 && op.EndpointGeneration != node.EndpointGeneration {
