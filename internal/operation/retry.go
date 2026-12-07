@@ -67,8 +67,8 @@ func retryOnce(ctx context.Context, store ReviewStore, observer Observer, log *l
 			}
 			continue
 		}
-		if reason, changed := bindingReview(ctx, store, *op); changed {
-			detail := bindingHeldDetail(*op, reason)
+		if verdict := bindingReview(ctx, store, *op); verdict.changed {
+			detail := bindingHeldDetail(*op, verdict.reason)
 			if noteStore, ok := store.(interface {
 				NoteActiveServerOperation(ctx context.Context, id, detail string) error
 			}); ok {
@@ -76,6 +76,11 @@ func retryOnce(ctx context.Context, store ReviewStore, observer Observer, log *l
 			}
 			if log != nil {
 				log.Error("Interrupted %s operation %s for server %s stays locked: %s", op.Kind, op.ID, op.ServerID, detail)
+			}
+			if verdict.unreadable {
+				// The binding row could not be read, so this pass proved
+				// nothing. Check again instead of dropping the review.
+				still = append(still, id)
 			}
 			continue
 		}

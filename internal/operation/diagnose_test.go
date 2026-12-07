@@ -207,10 +207,11 @@ func TestDescribeDoesNotExposeTheDaemonID(t *testing.T) {
 			ID: "node-1", EndpointGeneration: 2, DaemonID: "replacement-daemon-fingerprint",
 		}},
 	}
-	reason, held := bindingReview(context.Background(), store, changed)
-	if !held {
-		t.Fatalf("bindingReview = %q, false; want the changed daemon held", reason)
+	verdict := bindingReview(context.Background(), store, changed)
+	if !verdict.changed {
+		t.Fatalf("bindingReview = %q, false; want the changed daemon held", verdict.reason)
 	}
+	reason := verdict.reason
 	changed.LastError = bindingHeldDetail(changed, reason)
 	view = DescribeAtForNode(&changed, node, atRow)
 	if view.LastError == "" {

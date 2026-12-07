@@ -65,10 +65,23 @@ type oss545Store struct {
 
 	advances []string
 	notes    []string
+
+	failServerReads int
+	serverReads     int
 }
 
 func (s *oss545Store) ListActiveServerOperations(context.Context) ([]db.ServerOperation, error) {
 	return append([]db.ServerOperation(nil), s.ops...), nil
+}
+
+func (s *oss545Store) GetServerOperation(_ context.Context, id string) (*db.ServerOperation, error) {
+	for _, op := range s.ops {
+		if op.ID == id {
+			op := op
+			return &op, nil
+		}
+	}
+	return nil, nil
 }
 
 func (s *oss545Store) AdvanceServerOperation(_ context.Context, id, _, _, detail string) error {
@@ -82,6 +95,10 @@ func (s *oss545Store) NoteActiveServerOperation(_ context.Context, id, detail st
 }
 
 func (s *oss545Store) GetServer(_ context.Context, id string) (*db.Server, error) {
+	s.serverReads++
+	if s.serverReads <= s.failServerReads {
+		return nil, errors.New("database is locked")
+	}
 	if server, ok := s.servers[id]; ok {
 		return server, nil
 	}
@@ -357,5 +374,98 @@ func TestRecoverInterruptedRealStoreApplyBatchChangedNodePersistsReason(t *testi
 	}
 	if !strings.Contains(got.LastError, "different node") {
 		t.Fatalf("LastError = %q, want the node change persisted", got.LastError)
+	}
+}
+
+// A failed binding read proves nothing about the daemon, so startup recovery
+// must keep the operation eligible for a later review instead of leaving the
+// lock held until restart.
+func TestRecoverInterruptedKeepsUnreadableBindingForRetry(t *testing.T) {
+	ctx := context.Background()
+	serverID := "server-unreadable"
+	store := &oss545Store{
+		ops: []db.ServerOperation{{
+			ID: "op-unreadable", ServerID: serverID, NodeID: "default",
+			Kind: "start", Phase: db.ServerOperationExecuting, ActiveServer: &serverID,
+		}},
+		servers:         map[string]*db.Server{"server-unreadable": {ID: serverID, NodeID: "default"}},
+		nodes:           map[string]*db.Node{"default": {ID: "default"}},
+		failServerReads: 1,
+	}
+	observer := &oss545Observer{}
+
+	summary, err := RecoverInterrupted(ctx, store, observer, logger.New())
+	if err != nil {
+		t.Fatalf("RecoverInterrupted: %v", err)
+	}
+	if summary.NeedsReview != 1 || summary.Recovered != 0 {
+		t.Fatalf("summary = %+v, want one review and no recovery", summary)
+	}
+	if observer.calls != 0 {
+		t.Fatalf("observer called %d times while the binding was unreadable", observer.calls)
+	}
+	if len(summary.ReviewIDs) != 1 || summary.ReviewIDs[0] != "op-unreadable" {
+		t.Fatalf("ReviewIDs = %v, want the unreadable operation retained for retry", summary.ReviewIDs)
+	}
+
+	still := retryOnce(ctx, store, observer, logger.New(), summary.ReviewIDs)
+	if len(still) != 0 {
+		t.Fatalf("retry still = %v, want the operation released once the binding reads", still)
+	}
+	if observer.calls != 1 {
+		t.Fatalf("observer called %d times after the binding became readable, want 1", observer.calls)
+	}
+}
+
+// A transient binding read failure during RetryReview must keep the id so the
+// next pass rechecks it, while a confirmed mismatch stops the retries.
+func TestRetryOnceKeepsUnreadableBinding(t *testing.T) {
+	ctx := context.Background()
+	serverID := "server-unreadable"
+	store := &oss545Store{
+		ops: []db.ServerOperation{{
+			ID: "op-unreadable", ServerID: serverID, NodeID: "default",
+			Kind: "start", Phase: db.ServerOperationExecuting, ActiveServer: &serverID,
+		}},
+		failServerReads: 1,
+	}
+	observer := &oss545Observer{}
+
+	still := retryOnce(ctx, store, observer, logger.New(), []string{"op-unreadable"})
+	if len(still) != 1 || still[0] != "op-unreadable" {
+		t.Fatalf("retry still = %v, want the unreadable operation kept", still)
+	}
+	if observer.calls != 0 {
+		t.Fatalf("observer called %d times while the binding was unreadable", observer.calls)
+	}
+	if len(store.notes) == 0 || !strings.Contains(store.notes[len(store.notes)-1], "could not be read") {
+		t.Fatalf("notes = %v, want the unreadable binding recorded", store.notes)
+	}
+}
+
+// A legacy local alias and a canonical controller-local node row address the
+// same daemon, so the alias upgrade alone must not hold the operation.
+func TestRecoverInterruptedAcceptsCanonicalLocalNodeForLegacyAlias(t *testing.T) {
+	ctx := context.Background()
+	serverID := "server-local"
+	store := &oss545Store{
+		ops: []db.ServerOperation{{
+			ID: "op-local", ServerID: serverID, NodeID: "local",
+			Kind: "start", Phase: db.ServerOperationExecuting, ActiveServer: &serverID,
+		}},
+		servers: map[string]*db.Server{"server-local": {ID: serverID, NodeID: "node-canonical-local"}},
+		nodes:   map[string]*db.Node{"node-canonical-local": {ID: "node-canonical-local", IsLocal: true}},
+	}
+	observer := &oss545Observer{}
+
+	summary, err := RecoverInterrupted(ctx, store, observer, logger.New())
+	if err != nil {
+		t.Fatalf("RecoverInterrupted: %v", err)
+	}
+	if summary.Recovered != 1 || summary.NeedsReview != 0 {
+		t.Fatalf("summary = %+v, want the legacy alias observed on the local daemon", summary)
+	}
+	if observer.calls != 1 {
+		t.Fatalf("observer called %d times, want 1", observer.calls)
 	}
 }

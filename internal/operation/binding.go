@@ -23,25 +23,33 @@ type BindingStore interface {
 	GetNode(ctx context.Context, id string) (*db.Node, error)
 }
 
-// bindingReview reports why an operation no longer belongs to the server's
-// current node binding. The second result is true when the lock must stay with
-// no observation at all: observing the new daemon could release a lock that was
-// taken against a different endpoint generation or daemon identity.
-func bindingReview(ctx context.Context, store any, op db.ServerOperation) (string, bool) {
+// bindingVerdict reports why an operation no longer belongs to the server's
+// current node binding. changed means the lock must stay with no observation at
+// all: observing the new daemon could release a lock that was taken against a
+// different endpoint generation or daemon identity. unreadable marks a row read
+// failure rather than a recorded mismatch: the lock still stays, but a later
+// recovery pass must be allowed to decide once the store is readable again.
+type bindingVerdict struct {
+	reason     string
+	changed    bool
+	unreadable bool
+}
+
+func bindingReview(ctx context.Context, store any, op db.ServerOperation) bindingVerdict {
 	bindings, ok := store.(BindingStore)
 	if !ok {
-		return "", false
+		return bindingVerdict{}
 	}
 
 	server, err := bindings.GetServer(ctx, op.ServerID)
 	if err != nil {
 		if errors.Is(err, db.ErrServerNotFound) {
-			return fmt.Sprintf("server %s is no longer configured", op.ServerID), true
+			return bindingVerdict{reason: fmt.Sprintf("server %s is no longer configured", op.ServerID), changed: true}
 		}
-		return fmt.Sprintf("server binding for %s could not be read: %v", op.ServerID, err), true
+		return bindingVerdict{reason: fmt.Sprintf("server binding for %s could not be read: %v", op.ServerID, err), changed: true, unreadable: true}
 	}
 	if server == nil {
-		return fmt.Sprintf("server %s is no longer configured", op.ServerID), true
+		return bindingVerdict{reason: fmt.Sprintf("server %s is no longer configured", op.ServerID), changed: true}
 	}
 	if server.NodeID == "" {
 		// Controller-local servers historically have no node binding at all;
@@ -49,17 +57,17 @@ func bindingReview(ctx context.Context, store any, op db.ServerOperation) (strin
 		// An operation that names a different node is not local, though, and
 		// observing the controller daemon says nothing about it.
 		if localNodeBinding(op.NodeID) {
-			return "", false
+			return bindingVerdict{}
 		}
-		return fmt.Sprintf("server %s is configured locally but the operation belongs to a different node", op.ServerID), true
+		return bindingVerdict{reason: fmt.Sprintf("server %s is configured locally but the operation belongs to a different node", op.ServerID), changed: true}
 	}
 	if op.NodeID == "" {
 		if localNodeBinding(server.NodeID) {
 			// Legacy controller-local operation, now recorded against a
 			// local node id. There is no old endpoint identity to compare.
-			return "", false
+			return bindingVerdict{}
 		}
-		return fmt.Sprintf("server %s now uses a different node but the operation has no node binding", op.ServerID), true
+		return bindingVerdict{reason: fmt.Sprintf("server %s now uses a different node but the operation has no node binding", op.ServerID), changed: true}
 	}
 
 	node, err := bindings.GetNode(ctx, server.NodeID)
@@ -67,31 +75,34 @@ func bindingReview(ctx context.Context, store any, op db.ServerOperation) (strin
 		if errors.Is(err, db.ErrNodeNotFound) {
 			return missingNodeReview(op, server.NodeID)
 		}
-		return fmt.Sprintf("node binding for server %s could not be read: %v", op.ServerID, err), true
+		return bindingVerdict{reason: fmt.Sprintf("node binding for server %s could not be read: %v", op.ServerID, err), changed: true, unreadable: true}
 	}
 	if node == nil {
 		return missingNodeReview(op, server.NodeID)
 	}
-	if node.ID != op.NodeID && (!localNodeBinding(node.ID) || !localNodeBinding(op.NodeID)) {
-		return fmt.Sprintf("server %s now uses a different node than the operation recorded", op.ServerID), true
+	// A legacy local alias and a canonical controller-local node row address the
+	// same daemon, so the alias upgrade alone is not a node change.
+	legacyLocal := node.IsLocal && localNodeBinding(op.NodeID)
+	if node.ID != op.NodeID && !legacyLocal && (!localNodeBinding(node.ID) || !localNodeBinding(op.NodeID)) {
+		return bindingVerdict{reason: fmt.Sprintf("server %s now uses a different node than the operation recorded", op.ServerID), changed: true}
 	}
 	if op.EndpointGeneration != 0 && node.EndpointGeneration != 0 && op.EndpointGeneration != node.EndpointGeneration {
-		return fmt.Sprintf("the node for server %s is now at endpoint generation %d but the operation belongs to endpoint generation %d", op.ServerID, node.EndpointGeneration, op.EndpointGeneration), true
+		return bindingVerdict{reason: fmt.Sprintf("the node for server %s is now at endpoint generation %d but the operation belongs to endpoint generation %d", op.ServerID, node.EndpointGeneration, op.EndpointGeneration), changed: true}
 	}
 	if op.DaemonID != "" && node.DaemonID != "" && op.DaemonID != node.DaemonID {
-		return fmt.Sprintf("the node for server %s now runs a different daemon identity than the operation recorded", op.ServerID), true
+		return bindingVerdict{reason: fmt.Sprintf("the node for server %s now runs a different daemon identity than the operation recorded", op.ServerID), changed: true}
 	}
-	return "", false
+	return bindingVerdict{}
 }
 
 // missingNodeReview preserves the controller-local path when no node row
 // exists. A remote node id without a row is still left to the observer, whose
 // locator fails closed instead of falling back to the local daemon.
-func missingNodeReview(op db.ServerOperation, serverNodeID string) (string, bool) {
+func missingNodeReview(op db.ServerOperation, serverNodeID string) bindingVerdict {
 	if serverNodeID == op.NodeID || (localNodeBinding(serverNodeID) && localNodeBinding(op.NodeID)) {
-		return "", false
+		return bindingVerdict{}
 	}
-	return fmt.Sprintf("server %s now uses a different node than the operation recorded", op.ServerID), true
+	return bindingVerdict{reason: fmt.Sprintf("server %s now uses a different node than the operation recorded", op.ServerID), changed: true}
 }
 
 func localNodeBinding(nodeID string) bool {
@@ -113,7 +124,8 @@ func localNodeBinding(nodeID string) bool {
 // node the journal cannot be placed, and operation recovery already holds it.
 func ReviewRecordedBinding(ctx context.Context, store any, op db.ServerOperation) (string, bool) {
 	if op.NodeID != "" || op.EndpointGeneration != 0 || op.DaemonID != "" {
-		return bindingReview(ctx, store, op)
+		verdict := bindingReview(ctx, store, op)
+		return verdict.reason, verdict.changed
 	}
 	bindings, ok := store.(BindingStore)
 	if !ok {
