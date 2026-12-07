@@ -123,6 +123,47 @@ const editableServer = create(ServerSchema, {
 	status: ServerStatus.STOPPED
 });
 
+function serverWithAdditionalPort(status = ServerStatus.STOPPED) {
+	return create(ServerSchema, {
+		id: 'srv-ports',
+		name: 'ports',
+		description: 'keeps its description',
+		port: 25566,
+		maxPlayers: 20,
+		memory: 4096,
+		modLoader: ModLoader.FABRIC,
+		mcVersion: '1.21.1',
+		loaderVersion: '',
+		dockerImage: 'image:one',
+		status,
+		additionalPorts: [
+			create(AdditionalPortSchema, {
+				name: 'BlueMap',
+				containerPort: 8100,
+				hostPort: 28100,
+				protocol: 'tcp',
+				exposePublic: true
+			})
+		]
+	});
+}
+
+function openAdditionalPorts(target: HTMLElement) {
+	const accordion = Array.from(target.querySelectorAll('button')).find((candidate) =>
+		candidate.textContent?.includes('Additional Ports')
+	);
+	assert.ok(accordion, 'the Additional Ports accordion renders');
+	accordion.click();
+}
+
+function removeFirstAdditionalPort(target: HTMLElement) {
+	const remove = target.querySelector<HTMLButtonElement>(
+		'button[aria-label="Remove additional port 1"]'
+	);
+	assert.ok(remove, 'the first additional port exposes its remove action');
+	remove.click();
+}
+
 const localNode = create(NodeSchema, {
 	id: 'node-1',
 	name: 'local-node',
@@ -449,6 +490,128 @@ test('a rename-only save leaves unchanged ports, overrides and max players out o
 		assert.deepEqual(request.additionalPorts, [], 'unchanged additional ports are omitted');
 		assert.equal(request.dockerOverrides, undefined, 'unchanged Docker overrides are omitted');
 		assert.equal(request.description, '', 'unchanged description is omitted');
+	} finally {
+		ui.destroy();
+	}
+});
+
+test('removing the last additional port sends an explicit clear and re-baselines', async () => {
+	installOptions();
+	const updates: Array<Record<string, unknown>> = [];
+	(rpcClient as unknown as { server: Record<string, unknown> }).server = {
+		updateServer: async (request: Record<string, unknown>) => {
+			updates.push(request);
+			return {};
+		}
+	};
+
+	const ui = mountUi(serverWithAdditionalPort());
+	try {
+		await flush();
+		openAdditionalPorts(ui.target);
+		await flush(10);
+		removeFirstAdditionalPort(ui.target);
+		await flush(10);
+
+		assert.equal(saveButton(ui.target).disabled, false, 'the last-port removal is saveable');
+		saveButton(ui.target).click();
+		await flush();
+
+		assert.equal(updates.length, 1, 'the form sends exactly one update');
+		assert.deepEqual(updates[0].additionalPorts, []);
+		assert.equal(
+			updates[0].clearAdditionalPorts,
+			true,
+			'the removed last port is an explicit clear, not an omitted list'
+		);
+		assert.equal(updates[0].description, '', 'an unchanged description is not sent');
+		assert.equal(
+			saveButton(ui.target).disabled,
+			true,
+			'a successful clear makes the empty list the clean baseline'
+		);
+		assert.equal(
+			ui.target.querySelector('button[aria-label="Remove additional port 1"]'),
+			null,
+			'the removed row does not come back'
+		);
+	} finally {
+		ui.destroy();
+	}
+});
+
+test('an active last-port removal stays a stopped-only draft', async () => {
+	installOptions();
+	const updates: Array<Record<string, unknown>> = [];
+	(rpcClient as unknown as { server: Record<string, unknown> }).server = {
+		updateServer: async (request: Record<string, unknown>) => {
+			updates.push(request);
+			return {};
+		}
+	};
+
+	const ui = mountUi(serverWithAdditionalPort(ServerStatus.RUNNING));
+	try {
+		await flush();
+		openAdditionalPorts(ui.target);
+		await flush(10);
+		removeFirstAdditionalPort(ui.target);
+		await flush(10);
+
+		const save = saveButton(ui.target);
+		assert.equal(save.disabled, true, 'an active server cannot apply the port removal');
+		assert.match(save.title, /Stop the server to apply Additional Ports/);
+		save.click();
+		await flush();
+
+		assert.equal(updates.length, 0, 'the stopped-only draft never reaches the live endpoint');
+	} finally {
+		ui.destroy();
+	}
+});
+
+test('a failed last-port removal keeps the draft and reports the error', async () => {
+	installOptions();
+	let fail = true;
+	const updates: Array<Record<string, unknown>> = [];
+	(rpcClient as unknown as { server: Record<string, unknown> }).server = {
+		updateServer: async (request: Record<string, unknown>) => {
+			if (fail) {
+				fail = false;
+				throw new Error('recreation failed');
+			}
+			updates.push(request);
+			return {};
+		}
+	};
+
+	const ui = mountUi(serverWithAdditionalPort());
+	try {
+		await flush();
+		openAdditionalPorts(ui.target);
+		await flush(10);
+		removeFirstAdditionalPort(ui.target);
+		await flush(10);
+
+		saveButton(ui.target).click();
+		await flush();
+		assert.equal(updates.length, 0);
+		assert.deepEqual(toastMessages.error, ['Failed to update server settings']);
+		assert.equal(
+			ui.target.querySelector('button[aria-label="Remove additional port 1"]'),
+			null,
+			'the removed row stays removed in the restored draft'
+		);
+		assert.equal(
+			saveButton(ui.target).disabled,
+			false,
+			'the failed clear stays available for retry'
+		);
+
+		saveButton(ui.target).click();
+		await flush();
+		assert.equal(updates.length, 1);
+		assert.equal(updates[0].clearAdditionalPorts, true);
 	} finally {
 		ui.destroy();
 	}

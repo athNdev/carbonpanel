@@ -150,8 +150,8 @@ export interface ServerEditPlan {
 	readonly blocked: readonly ServerEditField[];
 	/**
 	 * Changed fields excluded from `immediate` because their current value
-	 * cannot be encoded as a real write (empty name, blank description clear,
-	 * a numeric sentinel, an attempted clear of every additional port).
+	 * cannot be encoded as a real write (empty name or a numeric sentinel).
+	 * Description and last-port clears use their explicit clear flags instead.
 	 */
 	readonly invalid: readonly ServerEditField[];
 	/** Operator-facing reasons for `invalid` and `blocked`, in field order. */
@@ -262,19 +262,16 @@ function isNonNegativeInteger(value: number | undefined): boolean {
 /**
  * Why a changed field cannot travel in a valid immediate request. The
  * `UpdateServer` wire format uses several sentinels ("absent string",
- * `max_players = 0`, `memory = 0`, empty additional ports) that mean "leave
- * the stored value alone", so a draft that lands on one of them would be a
- * silent no-op. Empty names and blank descriptions are ignored for the same
- * reason. Returns an empty string when the value is writable.
+ * `max_players = 0`, `memory = 0`, an empty description or additional-port
+ * list) that mean "leave the stored value alone", so a draft that lands on one
+ * of them would be a silent no-op. Description and last-port clears are sent
+ * with their explicit clear flags, not as sentinels. Returns an empty string
+ * when the value is writable.
  */
 export function serverEditFieldError(field: ServerEditField, form: UpdateServerRequest): string {
 	switch (field) {
 		case 'name':
 			return nonEmpty(form.name) ? '' : 'Enter a server name before saving.';
-		case 'description':
-			return (form.description ?? '') !== ''
-				? ''
-				: 'Description cannot be cleared with an immediate save. Enter a value or undo this edit.';
 		case 'port':
 			return isPort(form.port) ? '' : 'Enter a Port between 1 and 65535 before saving.';
 		case 'maxPlayers':
@@ -300,10 +297,6 @@ export function serverEditFieldError(field: ServerEditField, form: UpdateServerR
 			return isNonNegativeInteger(form.deepSleepTimeoutMinutes)
 				? ''
 				: 'Idle minutes before deep sleep must be between 0 and 2147483647.';
-		case 'additionalPorts':
-			return form.additionalPorts.length > 0
-				? ''
-				: 'Additional Ports cannot be cleared with an immediate save. Keep at least one port or undo this edit.';
 		default:
 			return '';
 	}
@@ -513,6 +506,8 @@ export function buildImmediatePatch(
 		id: form.id,
 		name: includes('name') ? form.name : '',
 		description: includes('description') ? form.description : '',
+		// An empty description is a deliberate clear only with its presence flag.
+		clearDescription: includes('description') && form.description === '',
 		port: includes('port') ? form.port : undefined,
 		// max_players is not optional on the wire; zero means "leave it as is".
 		maxPlayers: 0,
@@ -553,7 +548,10 @@ export function buildImmediateRequest(
 	const request = serverUpdateRequestForSave(form, baseline);
 	const includes = (field: ServerEditField) => plan.immediate.includes(field);
 	if (!includes('name')) request.name = '';
-	if (!includes('description')) request.description = '';
+	if (!includes('description')) {
+		request.description = '';
+		request.clearDescription = false;
+	}
 	if (!includes('port')) request.port = undefined;
 	if (!includes('maxPlayers')) request.maxPlayers = 0;
 	if (!includes('memory')) request.memory = 0;
@@ -568,7 +566,10 @@ export function buildImmediateRequest(
 	if (!includes('idleTimeoutMinutes')) request.idleTimeoutMinutes = undefined;
 	if (!includes('autoDeepSleep')) request.autoDeepSleep = undefined;
 	if (!includes('deepSleepTimeoutMinutes')) request.deepSleepTimeoutMinutes = undefined;
-	if (!includes('additionalPorts')) request.additionalPorts = [];
+	if (!includes('additionalPorts')) {
+		request.additionalPorts = [];
+		request.clearAdditionalPorts = false;
+	}
 	if (!includes('dockerOverrides')) request.dockerOverrides = undefined;
 	return request;
 }

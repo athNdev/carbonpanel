@@ -346,6 +346,12 @@ test('a rename-only save omits unchanged recreation-triggering fields', () => {
 	assert.equal(request.name, 'renamed');
 	assert.equal(request.maxPlayers, 0, 'unchanged max players is omitted (zero is not a write)');
 	assert.deepEqual(request.additionalPorts, [], 'unchanged additional ports are omitted');
+	assert.equal(
+		request.clearAdditionalPorts,
+		false,
+		'an omitted additional-port list is not an explicit clear'
+	);
+	assert.equal(request.clearDescription, false);
 	assert.equal(request.dockerOverrides, undefined, 'unchanged Docker overrides are omitted');
 	assert.equal(request.port, undefined, 'unchanged optional port is absent');
 	assert.equal(request.autoStart, undefined, 'unchanged optional booleans are absent');
@@ -400,6 +406,22 @@ test('Docker override edits and clears keep their explicit presence', () => {
 		'clearing every override sends an empty message instead of omitting the field'
 	);
 	assert.deepEqual(clearedRequest.dockerOverrides.environment, {});
+});
+
+test('a description clear and last-port clear carry explicit presence', () => {
+	const baseline = completeForm();
+	const form = snapshotServerForm(baseline);
+	form.description = '';
+	form.additionalPorts = [];
+
+	const request = serverUpdateRequestForSave(form, baseline);
+
+	assert.equal(request.description, '');
+	assert.equal(request.clearDescription, true, 'the empty description is a real clear');
+	assert.deepEqual(request.additionalPorts, []);
+	assert.equal(request.clearAdditionalPorts, true, 'removing the last port is a real clear');
+	assert.equal(request.name, '', 'unrelated fields stay omitted');
+	assert.equal(request.maxPlayers, 0);
 });
 
 test('a changed optional boolean keeps an explicit false', () => {

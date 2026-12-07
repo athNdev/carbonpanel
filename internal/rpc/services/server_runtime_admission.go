@@ -35,7 +35,11 @@ func changedStopOnlyFields(server *storage.Server, msg *v1.UpdateServerRequest) 
 	if msg.GetMemory() > 0 && int(msg.GetMemory()) != server.Memory {
 		changed = append(changed, "memory")
 	}
-	if additionalPortsChangedForAdmission(server.AdditionalPorts, msg.GetAdditionalPorts()) {
+	if msg.GetClearAdditionalPorts() {
+		if len(server.AdditionalPorts) > 0 {
+			changed = append(changed, "additional ports")
+		}
+	} else if additionalPortsChangedForAdmission(server.AdditionalPorts, msg.GetAdditionalPorts()) {
 		changed = append(changed, "additional ports")
 	}
 	if msg.DockerOverrides != nil && !dockerOverridesEqual(server.DockerOverrides, msg.DockerOverrides) {
@@ -57,8 +61,9 @@ func changedStopOnlyFields(server *storage.Server, msg *v1.UpdateServerRequest) 
 }
 
 // additionalPortsChangedForAdmission treats an empty request list as "not
-// supplied", matching the update path, and otherwise compares only the fields
-// that change the container's published ports. A label-only or reordered edit is
+// supplied", matching the update path; an explicit clear is handled by the
+// caller before this comparison. It otherwise compares only the fields that
+// change the container's published ports. A label-only or reordered edit is
 // therefore immediate while a host/container/protocol/bind change is
 // restart-bound.
 func additionalPortsChangedForAdmission(current, requested []*v1.AdditionalPort) bool {

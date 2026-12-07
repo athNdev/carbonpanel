@@ -41,8 +41,8 @@ and a batch holding an OSS-510 `runtime` item locks its window editor to Next
 restart. Configuration-only batches keep `next_restart`, `at_time` and `idle`.
 
 Editable numeric fields share the signed-int32 bound `2147483647`; Max Players is
-positive and timeouts accept zero. An unencodable draft stays raw and unsent.
-
+positive, timeouts accept zero, and an unencodable draft stays raw. Description
+and last-port clears use explicit flags; see [explicit clear presence](server-update-explicit-clear.md).
 The footer and bar read one plan. The registry exposes `saveReady`,
 `saveEligibility`, `scheduleReady`, `scheduleWindowPolicy`, `hasPendingDraft`,
 `hasPendingSchedule` and an in-flight flag; a late adapter install re-enables it.

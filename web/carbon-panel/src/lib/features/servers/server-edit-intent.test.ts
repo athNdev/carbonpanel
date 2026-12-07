@@ -463,7 +463,7 @@ test('inline field validation is not repeated while other excluded reasons remai
 	);
 });
 
-test('a description clear is a wire no-op and is excluded from the immediate subset', () => {
+test('a deliberate description clear is explicit and immediate', () => {
 	const baseline = baseForm();
 	const form = snapshotServerForm(baseline);
 	form.description = '';
@@ -472,14 +472,16 @@ test('a description clear is a wire no-op and is excluded from the immediate sub
 	const eligibility = serverEditEligibility(plan);
 	const request = buildImmediateRequest(form, baseline, plan);
 
-	assert.deepEqual(plan.immediate, []);
-	assert.deepEqual(plan.invalid, ['description']);
-	assert.equal(eligibility.canSave, false);
+	assert.deepEqual(plan.immediate, ['description']);
+	assert.deepEqual(plan.invalid, []);
+	assert.equal(eligibility.canSave, true);
+	assert.equal(eligibility.reason, '');
+	assert.equal(request.description, '');
 	assert.equal(
-		eligibility.reason,
-		'Description cannot be cleared with an immediate save. Enter a value or undo this edit.'
+		request.clearDescription,
+		true,
+		'the empty description is a real clear, not an omitted field'
 	);
-	assert.equal(request.description, '', 'the no-op clear is not sent as a real update');
 });
 
 test('stopped runtime fields stay immediate while an invalid name in the same draft is excluded', () => {
@@ -499,7 +501,7 @@ test('stopped runtime fields stay immediate while an invalid name in the same dr
 	assert.equal(request.name, '', 'the invalid name is not sent');
 });
 
-test('numeric sentinels and an empty additional-port list are not immediate writes', () => {
+test('numeric sentinels stay excluded while an explicit last-port clear writes', () => {
 	const baseline = baseForm();
 	baseline.additionalPorts = [
 		create(AdditionalPortSchema, {
@@ -525,16 +527,24 @@ test('numeric sentinels and an empty additional-port list are not immediate writ
 	);
 	assert.equal(
 		serverEditFieldError('additionalPorts', form),
-		'Additional Ports cannot be cleared with an immediate save. Keep at least one port or undo this edit.'
+		'',
+		'the last port may be removed with the explicit clear flag'
 	);
 
 	const plan = planServerEdit(form, baseline, stopped);
-	assert.deepEqual(plan.immediate, []);
-	assert.deepEqual(plan.invalid, ['port', 'memory', 'additionalPorts']);
-	assert.equal(serverEditEligibility(plan).canSave, false);
+	const request = buildImmediateRequest(form, baseline, plan);
+	assert.deepEqual(plan.immediate, ['additionalPorts']);
+	assert.deepEqual(plan.invalid, ['port', 'memory']);
+	assert.equal(serverEditEligibility(plan).canSave, true);
 	assert.match(serverEditRemainingMessage(plan), /Port between 1 and 65535/);
 	assert.match(serverEditRemainingMessage(plan), /whole-number Memory/);
-	assert.match(serverEditRemainingMessage(plan), /Additional Ports cannot be cleared/);
+	assert.doesNotMatch(serverEditRemainingMessage(plan), /Additional Ports/);
+	assert.deepEqual(request.additionalPorts, []);
+	assert.equal(
+		request.clearAdditionalPorts,
+		true,
+		'removing the last port is an explicit clear, not an omitted list'
+	);
 });
 
 test('numeric fields accept the signed int32 upper bound and refuse the next value', () => {
@@ -631,7 +641,7 @@ test('a runtime-only active plan explains the next-restart path without a blanke
 	assert.doesNotMatch(eligibility.reason, /stop/i);
 });
 
-test('cleared Docker overrides are an explicit write while an empty port list is a no-op', () => {
+test('cleared Docker overrides and the last port are both explicit writes', () => {
 	const baseline = baseForm();
 	baseline.dockerOverrides = create(DockerOverridesSchema, {
 		environment: { VIEW_DISTANCE: '12' }
@@ -654,9 +664,10 @@ test('cleared Docker overrides are an explicit write while an empty port list is
 
 	assert.equal(serverEditFieldError('dockerOverrides', form), '');
 	assert.equal(plan.immediate.includes('dockerOverrides'), true);
-	assert.equal(plan.immediate.includes('additionalPorts'), false);
-	assert.equal(plan.invalid.includes('additionalPorts'), true);
+	assert.equal(plan.immediate.includes('additionalPorts'), true);
+	assert.equal(plan.invalid.includes('additionalPorts'), false);
 	assert.ok(request.dockerOverrides, 'the clear is sent as an empty message');
 	assert.deepEqual(request.dockerOverrides.environment, {});
-	assert.deepEqual(request.additionalPorts, [], 'the unencodable port clear stays a no-op');
+	assert.deepEqual(request.additionalPorts, []);
+	assert.equal(request.clearAdditionalPorts, true);
 });
