@@ -20,7 +20,7 @@
 // registered. This is a drift check, not a TypeScript compiler.
 
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 
 const PUBLIC_DEMO_ROOT = ['web', 'carbon-panel', 'src', 'lib', 'public-demo'];
 
@@ -149,26 +149,37 @@ function propertyKey(segment) {
   return { key: match[1] ?? match[2] ?? match[3], rest: text.slice(match[0].length) };
 }
 
-function objectShape(body, file) {
-  const keys = new Set();
-  const values = new Map();
+function objectShape(body, file, resolveSpread) {
+  const result = { keys: new Set(), values: new Map(), resolved: true };
   for (const rawSegment of splitTopLevel(body, ',')) {
     const segment = rawSegment.trim();
-    if (!segment || segment.startsWith('...')) continue;
+    if (!segment) continue;
+    if (segment.startsWith('...')) {
+      // An object spread mounts the base object's handlers too. Skipping it
+      // would leave the original method set invisible and make the mounted
+      // registrations look like they had disappeared.
+      const spread = resolveSpread?.(segment.slice(3).trim(), file);
+      if (!spread) {
+        result.unresolved = true;
+        continue;
+      }
+      merge(result, spread);
+      continue;
+    }
     const parsed = propertyKey(segment);
     if (!parsed) continue;
-    keys.add(parsed.key);
+    result.keys.add(parsed.key);
     if (parsed.rest.startsWith(':')) {
-      values.set(parsed.key, { expression: parsed.rest.slice(1).trim(), file });
+      result.values.set(parsed.key, { expression: parsed.rest.slice(1).trim(), file });
     } else if (parsed.rest.startsWith('(')) {
       // Method shorthand: the property name is the handler, its body is not
       // another implementation expression.
-      values.set(parsed.key, { expression: '{}', file });
+      result.values.set(parsed.key, { expression: '{}', file });
     } else if (parsed.rest === '' || parsed.rest.startsWith(',') || parsed.rest.startsWith('}')) {
-      values.set(parsed.key, { expression: parsed.key, file });
+      result.values.set(parsed.key, { expression: parsed.key, file });
     }
   }
-  return { keys, values, resolved: true };
+  return result;
 }
 
 function classShape(body, file) {
@@ -379,7 +390,9 @@ function createResolver(fileCache) {
     if (text.startsWith('{')) {
       const close = scanBalanced(text, 0);
       if (close < 0) return { ...emptyResult(), unresolved: true };
-      return objectShape(text.slice(1, close), file);
+      return objectShape(text.slice(1, close), file, (spread, spreadFile) =>
+        resolveExpression(spread, spreadFile, seen)
+      );
     }
     if (text.startsWith('new ')) {
       const match = /^new\s+([A-Za-z_$][\w$]*)\s*\(/.exec(text);
@@ -415,7 +428,11 @@ function createResolver(fileCache) {
     if (seen.has(key)) return emptyResult();
     const nextSeen = new Set(seen).add(key);
     const expressions = assignmentExpressions(source(file), name);
-    if (expressions.length === 0) return { ...emptyResult(), unresolved: true };
+    if (expressions.length === 0) {
+      const imported = importTargets(source(file), file).get(name);
+      if (imported) return resolveIdentifier(name, imported, nextSeen);
+      return { ...emptyResult(), unresolved: true };
+    }
     const result = emptyResult();
     for (const expression of expressions) {
       merge(result, resolveExpression(expression, file, nextSeen));
@@ -509,20 +526,20 @@ export function scanRegistrations(root, { knownServices = null } = {}) {
   const services = new Map();
   const issues = [];
   for (const absolute of registrationFiles(root)) {
-    const relative = absolute.slice(root.length + 1).split('\\').join('/');
+    const relativePath = relative(root, absolute).split(sep).join('/');
     const source = readFileSync(absolute, 'utf8');
     for (const site of registerCallSites(source)) {
       if (knownServices && !knownServices.has(site.service)) continue;
       const result = resolve(site.expression, absolute);
-      if (!result.resolved) {
+      if (!result.resolved || result.unresolved) {
         issues.push(
-          `${relative}: cannot resolve the implementation registered for ${site.service} (${site.expression.slice(0, 80)})`,
+          `${relativePath}: cannot resolve the implementation registered for ${site.service} (${site.expression.slice(0, 80)})`,
         );
         continue;
       }
       const entry = services.get(site.service) ?? { methods: new Set(), sites: [] };
       for (const method of result.keys) entry.methods.add(method);
-      entry.sites.push(relative);
+      entry.sites.push(relativePath);
       services.set(site.service, entry);
     }
   }

@@ -1486,8 +1486,8 @@
       "method": "ScanNodes",
       "proto": "node.proto",
       "stream": "unary",
-      "status": "unavailable",
-      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (node registry writes and scanning are not modeled)"
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/fleet/register.ts#scanNodes - typed refusal; the demo scans no host and throws FailedPrecondition instead of the unregistered Unimplemented path"
     },
     {
       "key": "NodeService.UpdateNode",
@@ -2161,8 +2161,8 @@
       "method": "UploadToMCLogs",
       "proto": "server.proto",
       "stream": "unary",
-      "status": "unavailable",
-      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (archive, migration, update and MCLogs writes are outside the synthetic fleet)"
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/fleet/register.ts#uploadToMCLogs - typed refusal; no log leaves the tab and FailedPrecondition replaces the unregistered Unimplemented path"
     },
     {
       "key": "StagedConfigService.ApplyStagedChange",
@@ -2242,8 +2242,8 @@
       "method": "DownloadSupportBundle",
       "proto": "support.proto",
       "stream": "unary",
-      "status": "unavailable",
-      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (support bundle and log export are not modeled)"
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/settings/support.ts#downloadSupportBundle - typed refusal; no bundle file is available and FailedPrecondition replaces the unregistered Unimplemented path"
     },
     {
       "key": "SupportService.GenerateSupportBundle",
@@ -2251,8 +2251,8 @@
       "method": "GenerateSupportBundle",
       "proto": "support.proto",
       "stream": "unary",
-      "status": "unavailable",
-      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (support bundle and log export are not modeled)"
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/settings/support.ts#generateSupportBundle - typed refusal; no archive is created and FailedPrecondition replaces the unregistered Unimplemented path"
     },
     {
       "key": "SupportService.GetApplicationLogs",
@@ -2269,8 +2269,8 @@
       "method": "UploadSupportBundle",
       "proto": "support.proto",
       "stream": "unary",
-      "status": "unavailable",
-      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (support bundle and log export are not modeled)"
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/settings/support.ts#uploadSupportBundle - typed refusal; nothing is sent to a support service and FailedPrecondition replaces the unregistered Unimplemented path"
     },
     {
       "key": "TaskService.CancelExecution",
@@ -3182,8 +3182,8 @@
       "evidence": "web/carbon-panel/src/lib/public-demo/fleet/fleet.ts#nodeService.pingNode"
     },
     "NodeService.ScanNodes": {
-      "status": "unavailable",
-      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (node registry writes and scanning are not modeled)"
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/fleet/register.ts#scanNodes - typed refusal; the demo scans no host and throws FailedPrecondition instead of the unregistered Unimplemented path"
     },
     "NodeService.UpdateNode": {
       "status": "unavailable",
@@ -3478,8 +3478,8 @@
       "evidence": "web/carbon-panel/src/lib/public-demo/fleet/fleet.ts#serverService.updateServer"
     },
     "ServerService.UploadToMCLogs": {
-      "status": "unavailable",
-      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (archive, migration, update and MCLogs writes are outside the synthetic fleet)"
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/fleet/register.ts#uploadToMCLogs - typed refusal; no log leaves the tab and FailedPrecondition replaces the unregistered Unimplemented path"
     },
     "StagedConfigService.ApplyStagedChange": {
       "status": "unavailable",
@@ -3514,20 +3514,20 @@
       "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (subuser management is not modeled)"
     },
     "SupportService.DownloadSupportBundle": {
-      "status": "unavailable",
-      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (support bundle and log export are not modeled)"
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/settings/support.ts#downloadSupportBundle - typed refusal; no bundle file is available and FailedPrecondition replaces the unregistered Unimplemented path"
     },
     "SupportService.GenerateSupportBundle": {
-      "status": "unavailable",
-      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (support bundle and log export are not modeled)"
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/settings/support.ts#generateSupportBundle - typed refusal; no archive is created and FailedPrecondition replaces the unregistered Unimplemented path"
     },
     "SupportService.GetApplicationLogs": {
       "status": "modeled",
       "evidence": "web/carbon-panel/src/lib/public-demo/settings/support.ts#createDemoSupportHandlers.getApplicationLogs"
     },
     "SupportService.UploadSupportBundle": {
-      "status": "unavailable",
-      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (support bundle and log export are not modeled)"
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/settings/support.ts#uploadSupportBundle - typed refusal; nothing is sent to a support service and FailedPrecondition replaces the unregistered Unimplemented path"
     },
     "TaskService.CancelExecution": {
       "status": "modeled",

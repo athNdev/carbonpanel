@@ -64,6 +64,38 @@ test('the scanner resolves object creators, member adapters and class instances'
   assert.ok(config.keys.has('updateServerConfig'), [...config.keys].join(', '));
 });
 
+test('an object spread keeps the base handlers visible beside an override', () => {
+  const root = tempDemoTree({
+    'web/carbon-panel/src/lib/public-demo/fleet/fleet.ts': `
+export const fleet = {
+  nodeService: {
+    listNodes() {},
+    getNode() {},
+  },
+};
+`,
+    'web/carbon-panel/src/lib/public-demo/fleet/register.ts': `
+import { fleet } from './fleet.ts';
+
+registerService(NodeService, {
+  ...fleet.nodeService,
+  scanNodes() {
+    throw new Error('not modeled');
+  },
+});
+`,
+  });
+  try {
+    const registration = scanRegistrations(root);
+    assert.deepEqual(registration.issues, []);
+    const node = registration.services.get('NodeService');
+    assert.ok(node, 'NodeService is registered');
+    assert.deepEqual([...node.methods].sort(), ['getNode', 'listNodes', 'scanNodes']);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('a modeled declaration without a registration fails (PlayerService stale style)', () => {
   const matrix = readMatrix();
   const { services } = servicesFrom(matrix);

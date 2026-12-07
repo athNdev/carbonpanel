@@ -7,7 +7,7 @@ Design baseline: `40bc3a0e09675299195bda5a9083c84289c3cfac`
 
 - Routes: 21
 - Services: 28
-- Generated methods: 256 (118 modeled, 138 unavailable, 0 pending)
+- Generated methods: 256 (123 modeled, 133 unavailable, 0 pending)
 
 ## Stages
 
@@ -201,7 +201,7 @@ Design baseline: `40bc3a0e09675299195bda5a9083c84289c3cfac`
 | `NodeService.GetNode` | unary | modeled | web/carbon-panel/src/lib/public-demo/fleet/fleet.ts#nodeService.getNode |
 | `NodeService.ListNodes` | unary | modeled | web/carbon-panel/src/lib/public-demo/fleet/fleet.ts#nodeService.listNodes |
 | `NodeService.PingNode` | unary | modeled | web/carbon-panel/src/lib/public-demo/fleet/fleet.ts#nodeService.pingNode |
-| `NodeService.ScanNodes` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (node registry writes and scanning are not modeled) |
+| `NodeService.ScanNodes` | unary | modeled | web/carbon-panel/src/lib/public-demo/fleet/register.ts#scanNodes - typed refusal; the demo scans no host and throws FailedPrecondition instead of the unregistered Unimplemented path |
 | `NodeService.UpdateNode` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (node registry writes and scanning are not modeled) |
 | `OperationService.GetOperation` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (no operation journal is modeled) |
 | `OperationService.ListOperations` | unary | modeled | web/carbon-panel/src/lib/public-demo/content/server-content.ts#operations.listOperations |
@@ -276,7 +276,7 @@ Design baseline: `40bc3a0e09675299195bda5a9083c84289c3cfac`
 | `ServerService.StartServer` | unary | modeled | web/carbon-panel/src/lib/public-demo/fleet/fleet.ts#serverService.startServer |
 | `ServerService.StopServer` | unary | modeled | web/carbon-panel/src/lib/public-demo/fleet/fleet.ts#serverService.stopServer |
 | `ServerService.UpdateServer` | unary | modeled | web/carbon-panel/src/lib/public-demo/fleet/fleet.ts#serverService.updateServer |
-| `ServerService.UploadToMCLogs` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (archive, migration, update and MCLogs writes are outside the synthetic fleet) |
+| `ServerService.UploadToMCLogs` | unary | modeled | web/carbon-panel/src/lib/public-demo/fleet/register.ts#uploadToMCLogs - typed refusal; no log leaves the tab and FailedPrecondition replaces the unregistered Unimplemented path |
 | `StagedConfigService.ApplyStagedChange` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (staged changes use ConfigService batches; no StagedConfigService handler is registered) |
 | `StagedConfigService.DiscardStagedChange` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (staged changes use ConfigService batches; no StagedConfigService handler is registered) |
 | `StagedConfigService.ListStagedChanges` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (staged changes use ConfigService batches; no StagedConfigService handler is registered) |
@@ -285,10 +285,10 @@ Design baseline: `40bc3a0e09675299195bda5a9083c84289c3cfac`
 | `SubuserService.ListSubusers` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (subuser management is not modeled) |
 | `SubuserService.RemoveSubuser` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (subuser management is not modeled) |
 | `SubuserService.SetSubuser` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (subuser management is not modeled) |
-| `SupportService.DownloadSupportBundle` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (support bundle and log export are not modeled) |
-| `SupportService.GenerateSupportBundle` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (support bundle and log export are not modeled) |
+| `SupportService.DownloadSupportBundle` | unary | modeled | web/carbon-panel/src/lib/public-demo/settings/support.ts#downloadSupportBundle - typed refusal; no bundle file is available and FailedPrecondition replaces the unregistered Unimplemented path |
+| `SupportService.GenerateSupportBundle` | unary | modeled | web/carbon-panel/src/lib/public-demo/settings/support.ts#generateSupportBundle - typed refusal; no archive is created and FailedPrecondition replaces the unregistered Unimplemented path |
 | `SupportService.GetApplicationLogs` | unary | modeled | web/carbon-panel/src/lib/public-demo/settings/support.ts#createDemoSupportHandlers.getApplicationLogs |
-| `SupportService.UploadSupportBundle` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (support bundle and log export are not modeled) |
+| `SupportService.UploadSupportBundle` | unary | modeled | web/carbon-panel/src/lib/public-demo/settings/support.ts#uploadSupportBundle - typed refusal; nothing is sent to a support service and FailedPrecondition replaces the unregistered Unimplemented path |
 | `TaskService.CancelExecution` | unary | modeled | web/carbon-panel/src/lib/public-demo/settings/tasks.ts#createDemoTaskHandlers.cancelExecution |
 | `TaskService.CreateTask` | unary | modeled | web/carbon-panel/src/lib/public-demo/settings/tasks.ts#createDemoTaskHandlers.createTask |
 | `TaskService.DeleteTask` | unary | modeled | web/carbon-panel/src/lib/public-demo/settings/tasks.ts#createDemoTaskHandlers.deleteTask |

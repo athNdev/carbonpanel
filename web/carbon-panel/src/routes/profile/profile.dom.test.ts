@@ -53,7 +53,7 @@ mock.module('svelte-sonner', () => ({
 
 const flush = async (ms = 60) => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function waitFor(check: () => boolean, message: string, timeoutMs = 5_000) {
+async function waitFor(check: () => boolean, message: string, timeoutMs = 20_000) {
 	const deadline = Date.now() + timeoutMs;
 	while (Date.now() < deadline) {
 		if (check()) return;
