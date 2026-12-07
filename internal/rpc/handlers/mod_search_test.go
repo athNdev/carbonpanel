@@ -811,3 +811,112 @@ func TestModOnlineManager_ProviderSearchOutcomes(t *testing.T) {
 		assert.Empty(t, outcome.Warnings)
 	})
 }
+
+// TestModOnlineManager_BrowseOutageHTTPContract pins OSS-274/OSS-462 at the
+// legacy JSON browse boundary. Search() returning a typed error is not enough:
+// handleSearch must translate a total outage into a 5xx that can never be
+// mistaken for a successful empty page. A partial outage whose surviving
+// provider has zero matches must stay a 200 with warnings, and a genuinely
+// empty page must carry neither warnings nor an error.
+func TestModOnlineManager_BrowseOutageHTTPContract(t *testing.T) {
+	type searchResponse struct {
+		Results  []SearchModResult `json:"results"`
+		Count    int               `json:"count"`
+		Warnings []string          `json:"warnings"`
+	}
+
+	newManager := func(t *testing.T, hangarURL, modrinthURL string) *ModOnlineManager {
+		t.Helper()
+		store, _, _ := newModSearchStore(t)
+		authMgr, policyEnforcer := testNoAuthPolicy(t)
+		return NewModOnlineManager(store, logger.New(), authMgr, policyEnforcer, ModOnlineOptions{
+			HangarBaseURL:   hangarURL,
+			ModrinthBaseURL: modrinthURL,
+		})
+	}
+	search := func(t *testing.T, manager *ModOnlineManager) *httptest.ResponseRecorder {
+		t.Helper()
+		// loader=paper asks both providers (Hangar + Modrinth plugins), which
+		// is the only multi-provider browse path.
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/servers/srv-paper/mods/search?loader=paper&mc_version=1.21.1&query=needle-query", nil)
+		rec := httptest.NewRecorder()
+		manager.ServeHTTP(rec, req) // routes to handleSearch
+		return rec
+	}
+	decode := func(t *testing.T, rec *httptest.ResponseRecorder) searchResponse {
+		t.Helper()
+		var payload searchResponse
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &payload), "body: %s", rec.Body.String())
+		return payload
+	}
+
+	t.Run("total outage is a redacted 502 not an empty success", func(t *testing.T) {
+		hangar := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Error(w, "SECRET_HANGAR_BODY", http.StatusServiceUnavailable)
+		}))
+		t.Cleanup(hangar.Close)
+		modrinth := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Error(w, "SECRET_MODRINTH_BODY", http.StatusServiceUnavailable)
+		}))
+		t.Cleanup(modrinth.Close)
+
+		rec := search(t, newManager(t, hangar.URL, modrinth.URL))
+
+		require.Equal(t, http.StatusBadGateway, rec.Code, "body: %s", rec.Body.String())
+		body := rec.Body.String()
+		assert.Contains(t, body, indexers.ProviderSearchUnavailablePrefix)
+		assert.Contains(t, body, "hangar")
+		assert.Contains(t, body, "modrinth")
+		// Never the successful empty-browse payload the UI renders as
+		// "No matching ...".
+		assert.NotContains(t, body, `"results"`)
+		assert.NotContains(t, body, "No matching")
+		// Redaction: no query, provider body, or provider URL.
+		assert.NotContains(t, body, "needle-query")
+		assert.NotContains(t, body, "SECRET_HANGAR_BODY")
+		assert.NotContains(t, body, "SECRET_MODRINTH_BODY")
+		assert.NotContains(t, body, hangar.URL)
+		assert.NotContains(t, body, modrinth.URL)
+	})
+
+	t.Run("partial outage with zero healthy matches is 200 plus warnings", func(t *testing.T) {
+		hangar := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Error(w, "SECRET_HANGAR_BODY", http.StatusInternalServerError)
+		}))
+		t.Cleanup(hangar.Close)
+		modrinth := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte(`{"hits":[],"offset":0,"limit":25,"total_hits":0}`))
+		}))
+		t.Cleanup(modrinth.Close)
+
+		rec := search(t, newManager(t, hangar.URL, modrinth.URL))
+
+		require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
+		payload := decode(t, rec)
+		assert.Empty(t, payload.Results, "the healthy provider genuinely matched nothing")
+		assert.Zero(t, payload.Count)
+		require.NotEmpty(t, payload.Warnings, "a partial outage must not read as complete coverage")
+		assert.Contains(t, payload.Warnings[0], "hangar")
+		assert.NotContains(t, rec.Body.String(), "SECRET_HANGAR_BODY")
+		assert.NotContains(t, rec.Body.String(), "needle-query")
+	})
+
+	t.Run("healthy zero matches is 200 with empty results and no warnings", func(t *testing.T) {
+		hangar := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte(`{"pagination":{"count":0,"limit":25,"offset":0},"result":[]}`))
+		}))
+		t.Cleanup(hangar.Close)
+		modrinth := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte(`{"hits":[],"offset":0,"limit":25,"total_hits":0}`))
+		}))
+		t.Cleanup(modrinth.Close)
+
+		rec := search(t, newManager(t, hangar.URL, modrinth.URL))
+
+		require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
+		payload := decode(t, rec)
+		assert.Empty(t, payload.Results)
+		assert.Zero(t, payload.Count)
+		assert.Empty(t, payload.Warnings, "complete coverage with no matches has no warnings")
+	})
+}
