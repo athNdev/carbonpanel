@@ -11,6 +11,7 @@ import (
 	"fmt"
 
 	"connectrpc.com/connect"
+	"github.com/containerd/errdefs"
 
 	storage "github.com/athNdev/carbon-panel/internal/db"
 	v1 "github.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1"
@@ -105,6 +106,44 @@ func (s *ServerService) confirmStoppedForRuntimeChange(ctx context.Context, serv
 	if status != storage.StatusStopped {
 		return connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf(
 			"stop the server before changing restart-bound settings immediately; the container is %q", status))
+	}
+	return nil
+}
+
+// confirmPendingRecreationCanProceed gates the retry of a failed recreation.
+// The stored row already carries the requested runtime values and StatusError,
+// so there are no changed fields for confirmStoppedForRuntimeChange to check.
+// Before persisting anything, require the owning node to confirm that the
+// tracked container is still stopped (or already gone). A concurrent start or
+// an unknown container state must refuse the retry and leave the pending row
+// untouched instead of recreating a lifecycle that is no longer ours to replace.
+func (s *ServerService) confirmPendingRecreationCanProceed(ctx context.Context, server *storage.Server) error {
+	if server == nil {
+		return connect.NewError(connect.CodeFailedPrecondition, errors.New("server is required"))
+	}
+	if server.ContainerID == "" {
+		return nil
+	}
+	dockerCli, err := s.getDockerClientStrict(server.NodeID)
+	if err != nil || dockerCli == nil {
+		if err == nil {
+			err = errors.New("no Docker client for node")
+		}
+		return connect.NewError(connect.CodeUnavailable, fmt.Errorf(
+			"docker node %q unavailable: %w", server.NodeID, err))
+	}
+	status, err := dockerCli.GetContainerStatus(ctx, server.ContainerID)
+	if err != nil {
+		if errdefs.IsNotFound(err) {
+			return nil
+		}
+		return connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf(
+			"cannot confirm the tracked container for the pending recreation of server %s: %w", server.ID, err))
+	}
+	if status != storage.StatusStopped {
+		return connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf(
+			"cannot retry the pending recreation of server %s while its tracked container is %q; stop the server and retry the same Save",
+			server.ID, status))
 	}
 	return nil
 }

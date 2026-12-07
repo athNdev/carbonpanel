@@ -294,11 +294,24 @@ func dockerOverridesEqual(current, requested *v1.DockerOverrides) bool {
 // operator retry of the same request must therefore try the replacement again
 // instead of treating those values as unchanged.
 func recreationRetryRequired(server *storage.Server, msg *v1.UpdateServerRequest) bool {
-	if server.Status != storage.StatusError {
+	if server == nil || msg == nil || server.Status != storage.StatusError {
 		return false
 	}
 	clearNeedsRetry := msg.GetClearAdditionalPorts() && len(server.AdditionalPorts) > 0
-	return msg.GetMaxPlayers() > 0 || clearNeedsRetry || len(msg.GetAdditionalPorts()) > 0 || msg.GetDockerOverrides() != nil
+	// Every field that takes part in container recreation must keep the
+	// recreation pending. Omitting one (Memory, port, runtime versions or the
+	// image) lets a whole-form retry match the already-persisted desired row
+	// and report a saved update against the unreplaced container.
+	return msg.GetMaxPlayers() > 0 ||
+		msg.GetMemory() > 0 ||
+		msg.Port != nil ||
+		msg.GetMcVersion() != "" ||
+		msg.GetModLoader() != "" ||
+		msg.LoaderVersion != nil ||
+		msg.GetDockerImage() != "" ||
+		clearNeedsRetry ||
+		len(msg.GetAdditionalPorts()) > 0 ||
+		msg.GetDockerOverrides() != nil
 }
 
 func (s *ServerService) checkAdditionalHostPorts(ctx context.Context, nodeID string, ports []*v1.AdditionalPort) error {
@@ -2049,6 +2062,15 @@ func (s *ServerService) UpdateServer(ctx context.Context, req *connect.Request[v
 			return nil, err
 		}
 	}
+	// A failed recreation leaves the requested values already stored and the
+	// row in StatusError. The retry has no changed field for the normal
+	// admission gate above, so re-confirm the stopped window here before any
+	// write. A container that started in the meantime refuses the retry.
+	if recreationRetryRequired(server, msg) {
+		if err := s.confirmPendingRecreationCanProceed(ctx, server); err != nil {
+			return nil, err
+		}
+	}
 	capacityLockHeld := false
 	defer func() {
 		if capacityLockHeld {
@@ -2432,7 +2454,7 @@ func (s *ServerService) UpdateServer(ctx context.Context, req *connect.Request[v
 		result, err := serverruntime.Recreate(ctx, s.store, dockerCli, server, serverConfig)
 		if err != nil {
 			s.log.Error("Failed to recreate container: %v", err)
-			operationErr := fmt.Errorf("server settings were saved, but container recreation failed: %w", err)
+			operationErr := fmt.Errorf("server settings are pending and were not applied: container recreation failed: %w; resolve the failure and retry the same Save to finish the replacement", err)
 			return nil, connect.NewError(connect.CodeInternal, operationErr)
 		} else {
 			server.Status = statusAfterContainerRecreation(server.Status, result.WasRunning)
