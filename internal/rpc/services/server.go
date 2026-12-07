@@ -526,8 +526,9 @@ func (s *ServerService) selectNodeWithHostCapacity(ctx context.Context, strategy
 	wg.Wait()
 
 	// Disk admission uses the collector's measured per-server data and the
-	// node filesystem capacity. Without a metric the node capacity stays 0,
-	// which preserves the existing unlimited semantics rather than guessing.
+	// node filesystem capacity. Without a metric the node capacity stays 0 and
+	// disk-reserving requests exclude that node (fail-closed); requests with no
+	// disk requirement are unaffected.
 	s.populateNodeDiskStats(ctx, nodes)
 
 	eligible := docker.FilterEligibleNodesForRequest(nodes, req)

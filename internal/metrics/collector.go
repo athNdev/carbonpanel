@@ -609,7 +609,7 @@ func (c *Collector) collectDiskUsage() {
 			m.DiskTotal = serverDiskTotal
 			m.WorldSize = totalWorldSize
 			m.WorldLimitBytes = worldLimitBytes
-			m.WorldQuotaExceeded = worldLimitBytes > 0 && totalWorldSize > worldLimitBytes
+			m.WorldQuotaExceeded = worldLimitBytes > 0 && totalWorldSize >= worldLimitBytes
 			m.WorldFreeInodes = inodeBudget
 			m.WorldFilesystemFreeBytes = freeBytesBudget
 			m.BackupStagingBytes = stagingBudget
