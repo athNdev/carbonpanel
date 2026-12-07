@@ -159,11 +159,16 @@ function objectShape(body, file, resolveSpread) {
       // would leave the original method set invisible and make the mounted
       // registrations look like they had disappeared.
       const spread = resolveSpread?.(segment.slice(3).trim(), file);
-      if (!spread) {
+      // A spread that cannot be resolved at all, or one whose own shape is
+      // only partially known, must fail closed: the mounted method set is
+      // incomplete even though the override keys beside it resolved.
+      if (!spread || !spread.resolved) {
         result.unresolved = true;
+        if (spread) merge(result, spread);
         continue;
       }
       merge(result, spread);
+      result.unresolved ||= Boolean(spread.unresolved);
       continue;
     }
     const parsed = propertyKey(segment);

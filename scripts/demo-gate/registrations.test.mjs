@@ -96,6 +96,91 @@ registerService(NodeService, {
   }
 });
 
+test('an unresolved spread in a registration object is reported, not silently accepted', () => {
+  const root = tempDemoTree({
+    'web/carbon-panel/src/lib/public-demo/fleet/register.ts': `
+registerService(NodeService, {
+  ...missingBase,
+  extra() {},
+});
+`,
+  });
+  try {
+    const registration = scanRegistrations(root);
+    assert.equal(registration.services.size, 0);
+    assert.equal(registration.issues.length, 1, registration.issues.join('\n'));
+    assert.ok(
+      registration.issues[0].includes('NodeService') &&
+        registration.issues[0].includes('cannot resolve'),
+      registration.issues.join('\n'),
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('a factory returning an unresolved spread is reported, not silently accepted', () => {
+  const root = tempDemoTree({
+    'web/carbon-panel/src/lib/public-demo/fleet/service.ts': `
+export function createNodeService() {
+  return {
+    ...missingBase,
+    extra() {},
+  };
+}
+`,
+    'web/carbon-panel/src/lib/public-demo/fleet/register.ts': `
+import { createNodeService } from './service.ts';
+
+registerService(NodeService, createNodeService());
+`,
+  });
+  try {
+    const registration = scanRegistrations(root);
+    assert.equal(registration.services.size, 0);
+    assert.equal(registration.issues.length, 1, registration.issues.join('\n'));
+    assert.ok(
+      registration.issues[0].includes('NodeService') &&
+        registration.issues[0].includes('cannot resolve'),
+      registration.issues.join('\n'),
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('a partially unresolved spread is propagated through a nested object', () => {
+  const root = tempDemoTree({
+    'web/carbon-panel/src/lib/public-demo/fleet/service.ts': `
+const base = {
+  ...missingBase,
+  listNodes() {},
+};
+export const nodeService = {
+  ...base,
+  extra() {},
+};
+`,
+    'web/carbon-panel/src/lib/public-demo/fleet/register.ts': `
+import { nodeService } from './service.ts';
+
+registerService(NodeService, nodeService);
+`,
+  });
+  try {
+    const registration = scanRegistrations(root);
+    assert.equal(registration.services.size, 0);
+    assert.equal(registration.issues.length, 1, registration.issues.join('\n'));
+    assert.ok(
+      registration.issues[0].includes('NodeService') &&
+        registration.issues[0].includes('cannot resolve'),
+      registration.issues.join('\n'),
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('a modeled declaration without a registration fails (PlayerService stale style)', () => {
   const matrix = readMatrix();
   const { services } = servicesFrom(matrix);
