@@ -18,6 +18,7 @@ import (
 
 	storage "github.com/athNdev/carbon-panel/internal/db"
 	"github.com/athNdev/carbon-panel/internal/docker"
+	"github.com/athNdev/carbon-panel/internal/operation"
 	"github.com/athNdev/carbon-panel/internal/staging"
 	"github.com/athNdev/carbon-panel/pkg/logger"
 	"github.com/stretchr/testify/require"
@@ -67,19 +68,22 @@ func TestRecoverInterruptedPublicationsUsesServerNodeObserver(t *testing.T) {
 		ContainerID: "old", Status: storage.StatusRunning, DataPath: t.TempDir(),
 	}
 	require.NoError(t, store.CreateServer(ctx, server))
-	batchID := seedUncertainStagedPublication(t, ctx, store, server)
 
 	// Shared storage keeps the data tree reachable while the daemon is remote.
 	require.NoError(t, store.CreateNode(ctx, &storage.Node{
 		ID: "remote-node", Name: "remote", IsLocal: false, Enabled: true,
 		Host: "tcp://remote.invalid:2375", StorageRoot: filepath.Dir(server.DataPath),
 	}))
+	// The publication was recorded against the server's assigned remote node,
+	// so recovery observes that node.
+	server.NodeID = "remote-node"
+	require.NoError(t, store.UpdateServer(ctx, server))
 
-	// The publisher recorded the replacement before timing out, then the
-	// server row was reconciled to its remote node.
+	batchID := seedUncertainStagedPublication(t, ctx, store, server)
+
+	// The publisher recorded the replacement before timing out.
 	recorded, err := store.GetServer(ctx, server.ID)
 	require.NoError(t, err)
-	recorded.NodeID = "remote-node"
 	recorded.ContainerID = "replacement"
 	require.NoError(t, store.UpdateServer(ctx, recorded))
 
@@ -141,4 +145,64 @@ func TestRecoverInterruptedPublicationsUsesServerNodeObserver(t *testing.T) {
 	active, err := store.ListActiveServerOperations(ctx)
 	require.NoError(t, err)
 	require.Empty(t, active)
+}
+
+type countingObserve struct {
+	calls int
+}
+
+func (c *countingObserve) Observe(context.Context, string, string) (operation.Observed, error) {
+	c.calls++
+	return operation.Observed{Exists: true, ContainerID: "replacement", Running: true}, nil
+}
+
+// TestRecoverInterruptedPublicationsRefusesMovedNode proves startup recovery
+// does not observe a staged publication through a node the operation was not
+// recorded against. The server was reconciled to a remote node after the
+// publish was left uncertain, so the new daemon may report a container that
+// happens to match; completing there would release the lock against the wrong
+// daemon. Only an operator can confirm the outcome.
+func TestRecoverInterruptedPublicationsRefusesMovedNode(t *testing.T) {
+	ctx := context.Background()
+	store := setupTestStore(t)
+	t.Cleanup(func() { _ = store.Close() })
+
+	server := &storage.Server{
+		ID: "srv-moved-recovery", Name: "moved server", NodeID: "",
+		ContainerID: "old", Status: storage.StatusRunning, DataPath: t.TempDir(),
+	}
+	require.NoError(t, store.CreateServer(ctx, server))
+	batchID := seedUncertainStagedPublication(t, ctx, store, server)
+
+	require.NoError(t, store.CreateNode(ctx, &storage.Node{
+		ID: "moved-node", Name: "moved", IsLocal: false, Enabled: true,
+		Host: "tcp://moved.invalid:2375", StorageRoot: filepath.Dir(server.DataPath),
+	}))
+
+	// The server was reconciled to the new node after the publish was recorded,
+	// and that node reports a container matching the recorded replacement.
+	recorded, err := store.GetServer(ctx, server.ID)
+	require.NoError(t, err)
+	recorded.NodeID = "moved-node"
+	recorded.ContainerID = "replacement"
+	require.NoError(t, store.UpdateServer(ctx, recorded))
+
+	observer := &countingObserve{}
+	summary, err := staging.RecoverInterruptedPublications(ctx, store, observer, logger.New())
+	require.NoError(t, err)
+	require.Equal(t, 1, summary.Scanned)
+	require.Equal(t, 1, summary.NeedsReview)
+	require.Zero(t, summary.Completed)
+	require.Zero(t, observer.calls, "a moved binding must not be observed through the new node")
+
+	open, err := store.OpenUpdateBatch(ctx, server.ID)
+	require.NoError(t, err)
+	require.NotNil(t, open, "the staged batch must stay retained")
+	rows, err := store.ListBatchContent(ctx, batchID)
+	require.NoError(t, err)
+	require.NotEmpty(t, rows, "the staged rows must stay retained")
+	active, err := store.ListActiveServerOperations(ctx)
+	require.NoError(t, err)
+	require.Len(t, active, 1)
+	require.Contains(t, active[0].LastError, "different node")
 }

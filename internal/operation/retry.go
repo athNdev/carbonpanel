@@ -61,9 +61,32 @@ func retryOnce(ctx context.Context, store ReviewStore, observer Observer, log *l
 		if op.ActiveServer == nil {
 			continue
 		}
+		if stagedKind(op.Kind) {
+			// Staged publication and discard recovery is owned by
+			// internal/staging, which re-checks the binding gate and only
+			// releases the lock after the batch and snapshot agree.
+			continue
+		}
 		if keepsWorldLock(op.Kind) || op.Kind == "backup" {
 			if log != nil {
 				log.Warn("Interrupted %s operation %s for server %s stays locked until an operator resolves it", op.Kind, op.ID, op.ServerID)
+			}
+			continue
+		}
+		if verdict := bindingReview(ctx, store, *op); verdict.changed {
+			detail := bindingHeldDetail(*op, verdict.reason)
+			if noteStore, ok := store.(interface {
+				NoteActiveServerOperation(ctx context.Context, id, detail string) error
+			}); ok {
+				_ = noteStore.NoteActiveServerOperation(ctx, op.ID, detail)
+			}
+			if log != nil {
+				log.Error("Interrupted %s operation %s for server %s stays locked: %s", op.Kind, op.ID, op.ServerID, detail)
+			}
+			if verdict.unreadable {
+				// The binding row could not be read, so this pass proved
+				// nothing. Check again instead of dropping the review.
+				still = append(still, id)
 			}
 			continue
 		}

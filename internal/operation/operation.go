@@ -60,6 +60,22 @@ func RecoverInterrupted(ctx context.Context, store Store, observer Observer, log
 
 	summary := Summary{Scanned: len(ops)}
 	for _, op := range ops {
+		if verdict := bindingReview(ctx, store, op); verdict.changed {
+			// The daemon that owns this lock was replaced or moved. An
+			// observation of the new daemon says nothing about the
+			// operation the old one may still have accepted.
+			summary.NeedsReview++
+			noteHeldWorld(ctx, store, log, op, bindingHeldDetail(op, verdict.reason))
+			if verdict.unreadable && !stagedKind(op.Kind) {
+				// A store read failed, so the binding is not disproved.
+				// Keep the lock but let RetryReview decide once it is
+				// readable instead of holding until restart. Staged
+				// kinds are re-checked by internal/staging, which owns
+				// their batch reconciliation.
+				summary.ReviewIDs = append(summary.ReviewIDs, op.ID)
+			}
+			continue
+		}
 		if op.Kind == "apply-batch" {
 			// A staged publication has its own batch, snapshot and publisher
 			// outcome. The scheduler recovers it through
@@ -147,6 +163,11 @@ func ResumeInterruptedBackups(ctx context.Context, store Store, observer Observe
 			continue
 		}
 		summary.Scanned++
+		if verdict := bindingReview(ctx, store, op); verdict.changed {
+			summary.NeedsReview++
+			noteHeldWorld(ctx, store, log, op, bindingHeldDetail(op, verdict.reason))
+			continue
+		}
 		observed, observeErr := observer.Observe(ctx, op.ServerID, op.ContainerID)
 		if observeErr != nil {
 			summary.NeedsReview++

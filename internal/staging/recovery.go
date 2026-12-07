@@ -64,6 +64,18 @@ func RecoverInterruptedPublications(ctx context.Context, store *storage.Store, o
 			continue
 		}
 		summary.Scanned++
+		if reason, changed := operation.ReviewRecordedBinding(ctx, store, op); changed {
+			// The batch is about to be observed through the server's current
+			// node. A moved binding means that node is not the one the
+			// publisher recorded, so neither completing nor compensating the
+			// batch is justified until an operator resolves it.
+			summary.NeedsReview++
+			cause := fmt.Errorf("server %s no longer matches the recorded node binding: %s", op.ServerID, reason)
+			if noteErr := notePublicationReview(ctx, store, log, op, cause); noteErr != nil && log != nil {
+				log.Error("Interrupted staged publication %s for server %s stays locked: %v", op.ID, op.ServerID, noteErr)
+			}
+			continue
+		}
 		result, recoverErr := recoverPublication(ctx, store, observer, op, resolver)
 		if recoverErr != nil {
 			summary.NeedsReview++

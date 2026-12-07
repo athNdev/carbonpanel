@@ -6,6 +6,7 @@
 package operation
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -193,6 +194,34 @@ func TestDescribeDoesNotExposeTheDaemonID(t *testing.T) {
 	for _, field := range []string{view.Reason, view.LastError, string(view.Correlation), view.NodeID} {
 		if strings.Contains(field, "raw-daemon-fingerprint") {
 			t.Fatalf("raw daemon id leaked in %q", field)
+		}
+	}
+
+	// The persisted review reason comes from bindingReview. A regression that
+	// puts the node or daemon identifiers back into that text would surface in
+	// LastError here.
+	changed := *o
+	store := &oss545Store{
+		servers: map[string]*db.Server{"srv-1": {ID: "srv-1", NodeID: "node-1"}},
+		nodes: map[string]*db.Node{"node-1": {
+			ID: "node-1", EndpointGeneration: 2, DaemonID: "replacement-daemon-fingerprint",
+		}},
+	}
+	verdict := bindingReview(context.Background(), store, changed)
+	if !verdict.changed {
+		t.Fatalf("bindingReview = %q, false; want the changed daemon held", verdict.reason)
+	}
+	reason := verdict.reason
+	changed.LastError = bindingHeldDetail(changed, reason)
+	view = DescribeAtForNode(&changed, node, atRow)
+	if view.LastError == "" {
+		t.Fatal("LastError is empty; the persisted reason was not covered")
+	}
+	for _, field := range []string{view.Reason, view.LastError} {
+		for _, raw := range []string{"raw-daemon-fingerprint", "replacement-daemon-fingerprint", "node-1"} {
+			if strings.Contains(field, raw) {
+				t.Fatalf("raw identifier %q leaked in %q", raw, field)
+			}
 		}
 	}
 }
