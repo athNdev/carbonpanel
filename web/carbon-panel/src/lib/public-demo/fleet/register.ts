@@ -3,6 +3,7 @@
 // of NodeService and ServerService; mounting them on the shared runtime makes
 // every lifecycle, log and command write read back from the same fleet model.
 
+import { Code, ConnectError } from '@connectrpc/connect';
 import { MinecraftService } from '$lib/proto/carbonpanel/v1/minecraft_pb';
 import { ModpackService } from '$lib/proto/carbonpanel/v1/modpack_pb';
 import { NodeService } from '$lib/proto/carbonpanel/v1/node_pb';
@@ -31,8 +32,23 @@ export function getDemoFleet(runtime: PublicDemoRuntime): DemoFleet {
  */
 export function registerPublicDemoFleet(runtime: PublicDemoRuntime): void {
 	const fleet = getDemoFleet(runtime);
-	runtime.registerService(NodeService, fleet.nodeService);
-	runtime.registerService(ServerService, fleet.serverService);
+	// These operations would need a Docker host or an external log service.
+	// Refuse them here, at the first call, so the UI can show one demo sentence
+	// instead of Connect's generic `[unimplemented]` error.
+	const scanNodes = () => {
+		throw new ConnectError(
+			'Docker daemon auto-detection is unavailable in the public demo; no host is scanned.',
+			Code.FailedPrecondition
+		);
+	};
+	const uploadToMCLogs = () => {
+		throw new ConnectError(
+			'Uploading logs to mclo.gs is unavailable in the public demo; no log leaves this tab.',
+			Code.FailedPrecondition
+		);
+	};
+	runtime.registerService(NodeService, { ...fleet.nodeService, scanNodes });
+	runtime.registerService(ServerService, { ...fleet.serverService, uploadToMCLogs });
 	// The create-server wizard needs a typed runtime catalog before it can
 	// advance its engine step; these are deterministic handlers, not state.
 	runtime.registerService(MinecraftService, demoMinecraftHandlers());

@@ -11,6 +11,7 @@ one at https://mozilla.org/MPL/2.0/.
 <script lang="ts">
 	import { onDestroy, tick, untrack } from 'svelte';
 	import { rpcClient, wasRpcErrorToasted } from '$lib/api/rpc-client';
+	import { inlineRpcMessage } from '$lib/api/rpc-error';
 	import { create } from '@bufbuild/protobuf';
 	import type { Server } from '$lib/proto/carbonpanel/v1/common_pb';
 	import { ServerStatus } from '$lib/proto/carbonpanel/v1/common_pb';
@@ -431,8 +432,7 @@ one at https://mozilla.org/MPL/2.0/.
 			}
 		} catch (error) {
 			reportError(
-				'Failed to upload to mclo.gs: ' +
-					(error instanceof Error ? error.message : 'Unknown error'),
+				'Failed to upload to mclo.gs: ' + inlineRpcMessage(error, 'Unknown error'),
 				error
 			);
 		} finally {

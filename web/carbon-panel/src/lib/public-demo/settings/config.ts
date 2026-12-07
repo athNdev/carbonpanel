@@ -232,6 +232,15 @@ function clearBatchApplyError(state: DemoSettingsSessionState, serverId: string)
 	}
 }
 
+// Provider API keys are secrets. The public demo has no provider egress and no
+// persistent secret store, so an API-key save is refused before any value is
+// written instead of falling through to the generic unknown-key error.
+const PROVIDER_SECRET_CONFIG_KEYS = new Set(['cfApiKey', 'modrinthToken']);
+
+function includesProviderSecret(updates: Record<string, string>): boolean {
+	return Object.keys(updates).some((key) => PROVIDER_SECRET_CONFIG_KEYS.has(key));
+}
+
 function applyUpdatesToCategories(
 	categories: ReturnType<typeof cloneConfigCategories>,
 	updates: Record<string, string>
@@ -571,6 +580,12 @@ export function createDemoConfigHandlers(state: DemoSettingsSessionState) {
 		},
 
 		async updateGlobalSettings(req: UpdateGlobalSettingsRequest) {
+			if (includesProviderSecret(req.updates)) {
+				throw new ConnectError(
+					'Saving provider API keys is unavailable in the public demo; no secret is stored.',
+					Code.FailedPrecondition
+				);
+			}
 			const next = cloneConfigCategories(state.globalSettings);
 			applyUpdatesToCategories(next, req.updates);
 			state.globalSettings = next;

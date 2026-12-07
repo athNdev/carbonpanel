@@ -7,7 +7,8 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
-	import { rpcClient, silentCallOptions } from '$lib/api/rpc-client';
+	import { rpcClient, silentCallOptions, wasRpcErrorToasted } from '$lib/api/rpc-client';
+	import { inlineRpcMessage } from '$lib/api/rpc-error';
 	import { NodeStatus, type Node } from '$lib/proto/carbonpanel/v1/node_pb';
 	import { parseCapacity } from '$lib/utils/node-capacity';
 	import { toast } from 'svelte-sonner';
@@ -212,9 +213,11 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			}
 			await loadNodes();
 		} catch (error: unknown) {
-			toast.error(
-				`Auto-detect failed: ${error instanceof Error ? error.message : 'Unknown error'}`
-			);
+			// A silent scan leaves reporting to this component; strip any
+			// transport prefix and show the bounded refusal message.
+			if (!wasRpcErrorToasted(error)) {
+				toast.error(`Auto-detect failed: ${inlineRpcMessage(error, 'Unknown error')}`);
+			}
 		} finally {
 			scanning = false;
 		}

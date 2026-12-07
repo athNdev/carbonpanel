@@ -4,6 +4,7 @@
 // the synthetic session instead of blaming file logging or probing the host.
 
 import { create } from '@bufbuild/protobuf';
+import { Code, ConnectError } from '@connectrpc/connect';
 import type { PublicDemoRuntime } from '../runtime';
 import {
 	GetApplicationLogsResponseSchema,
@@ -11,6 +12,13 @@ import {
 } from '$lib/proto/carbonpanel/v1/support_pb';
 
 const DEMO_LOG_LIMIT = 100;
+
+// The demo host has no archive workspace and no support-service egress. Refuse
+// each bundle action with one typed sentence instead of creating a file or
+// letting Connect answer with a raw `[unimplemented]` transport error.
+function supportBundleRefusal(message: string): never {
+	throw new ConnectError(message, Code.FailedPrecondition);
+}
 
 function demoLogLines(generation: number): string[] {
 	return [
@@ -37,6 +45,24 @@ export function createDemoSupportHandlers(runtime: PublicDemoRuntime) {
 				filename: 'carbon-panel-demo.log',
 				size: BigInt(new TextEncoder().encode(content).length)
 			});
+		},
+
+		generateSupportBundle() {
+			return supportBundleRefusal(
+				'Generating support bundles is unavailable in the public demo; no archive is created.'
+			);
+		},
+
+		uploadSupportBundle() {
+			return supportBundleRefusal(
+				'Uploading support bundles is unavailable in the public demo; nothing is sent to a support service.'
+			);
+		},
+
+		downloadSupportBundle() {
+			return supportBundleRefusal(
+				'Downloading support bundles is unavailable in the public demo; no bundle file is available.'
+			);
 		}
 	};
 }
