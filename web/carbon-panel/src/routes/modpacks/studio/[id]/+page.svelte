@@ -103,8 +103,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	type Pack = StudioPack;
 
 	const demoMode = isPublicDemoSession();
-	const DEPLOY_REFUSAL =
-		'Deploying a modpack to a server is not available in the public demo.';
+	const DEPLOY_REFUSAL = 'Deploying a modpack to a server is not available in the public demo.';
 	const DEMO_SAVE_NOTICE =
 		'Saved for this demo session. Reloading restores the sample modpack; export the pack to keep changes.';
 
@@ -706,12 +705,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 		<div class="flex flex-wrap items-center gap-2">
 			{#if pack}
-				<CarbonButton
-					kind="tertiary"
-					size="sm"
-					class="rounded-none"
-					onclick={openDeployDialog}
-				>
+				<CarbonButton kind="tertiary" size="sm" class="rounded-none" onclick={openDeployDialog}>
 					<Rocket class="h-3.5 w-3.5 text-accent-text" />
 					Deploy to Server
 				</CarbonButton>
@@ -759,10 +753,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 					<h2 class="text-base font-semibold text-foreground">Modpack Settings</h2>
 					<p class="text-xs text-muted-foreground">Configure runtime parameters</p>
 					{#if demoMode}
-						<p
-							class="mt-2 text-xs text-muted-foreground"
-							data-demo-studio-save-notice
-						>
+						<p class="mt-2 text-xs text-muted-foreground" data-demo-studio-save-notice>
 							Edits last for this demo session only. Reloading restores the sample modpack.
 						</p>
 					{/if}

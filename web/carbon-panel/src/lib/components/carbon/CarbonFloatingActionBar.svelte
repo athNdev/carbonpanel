@@ -615,7 +615,8 @@
 	tabindex="-1"
 	class="schedule-focus-anchor"
 	aria-label={dirtyCount > 0 ? 'Unsaved changes' : undefined}
-	data-schedule-focus-anchor="bar">{#if !demoMode || dirtyCount > 0}Unsaved changes{/if}</span
+	data-schedule-focus-anchor="bar"
+	>{#if !demoMode || dirtyCount > 0}Unsaved changes{/if}</span
 >
 
 {#if dirtyCount > 0}

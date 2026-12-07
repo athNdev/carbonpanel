@@ -111,7 +111,10 @@ const services = {
 	task: TaskService
 };
 for (const [key, service] of Object.entries(services)) {
-	(rpcClient as unknown as Record<string, unknown>)[key] = createClient(service as never, transport);
+	(rpcClient as unknown as Record<string, unknown>)[key] = createClient(
+		service as never,
+		transport
+	);
 }
 const { mount, unmount } = await import('svelte');
 const { default: Page } = await import('./[id]/+page.svelte');

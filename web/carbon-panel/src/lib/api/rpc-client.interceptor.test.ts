@@ -61,7 +61,11 @@ function fakeRequest(options: { silent?: boolean; method?: string } = {}): FakeR
 
 async function failedCall(
 	message: string,
-	options: { silent?: boolean; code?: ConstructorParameters<typeof ConnectError>[1]; method?: string } = {}
+	options: {
+		silent?: boolean;
+		code?: ConstructorParameters<typeof ConnectError>[1];
+		method?: string;
+	} = {}
 ): Promise<unknown> {
 	const next = async (): Promise<never> => {
 		throw new ConnectError(message, options.code ?? Code.FailedPrecondition);
