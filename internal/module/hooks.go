@@ -191,7 +191,7 @@ func (m *Manager) ensureModuleStarted(ctx context.Context, module *storage.Modul
 		return err
 	}
 	if obs.Exists {
-		if obs.ContainerID != "" && obs.ContainerID != module.ContainerID {
+		if obs.ContainerID != module.ContainerID {
 			if err := m.store.UpdateModuleContainerID(ctx, module.ID, obs.ContainerID); err != nil {
 				return err
 			}
@@ -201,15 +201,12 @@ func (m *Manager) ensureModuleStarted(ctx context.Context, module *storage.Modul
 		// container. StartModule on a live sidecar re-runs its init command, so
 		// an ensure-start must be a no-op once the daemon reports it alive.
 		if moduleObservationAlive(obs) {
-			latest, err := m.store.GetModule(ctx, module.ID)
-			if err != nil {
-				return err
-			}
 			status := moduleObservationStatus(obs)
-			if latest.Status != status {
+			if module.Status != status {
 				if err := m.store.UpdateModuleStatus(ctx, module.ID, status); err != nil {
 					return err
 				}
+				module.Status = status
 			}
 			return nil
 		}

@@ -84,6 +84,48 @@ func (d *moduleDaemon) startCount() int {
 	return d.starts
 }
 
+// containerIDFromPath extracts the id from /containers/<id>/<action>.
+func containerIDFromPath(path string) string {
+	const marker = "/containers/"
+	i := strings.Index(path, marker)
+	if i < 0 {
+		return ""
+	}
+	rest := path[i+len(marker):]
+	if j := strings.Index(rest, "/"); j >= 0 {
+		rest = rest[:j]
+	}
+	return rest
+}
+
+// setContainerStateLocked mirrors the daemon state transition a start or stop
+// performs, so a second reconcile pass observes the sidecar the first pass
+// actually left behind instead of the state it was created in. The caller holds
+// d.mu.
+func (d *moduleDaemon) setContainerStateLocked(id, state string, running bool) {
+	if id == "" {
+		return
+	}
+	for _, c := range d.containers {
+		if c["Id"] == id {
+			c["State"] = state
+		}
+	}
+	body, ok := d.inspect[id]
+	if !ok {
+		return
+	}
+	if running {
+		body = strings.Replace(body, `"Status":"created"`, `"Status":"running"`, 1)
+		body = strings.Replace(body, `"Status":"exited"`, `"Status":"running"`, 1)
+		body = strings.Replace(body, `"Running":false`, `"Running":true`, 1)
+	} else {
+		body = strings.Replace(body, `"Status":"running"`, `"Status":"exited"`, 1)
+		body = strings.Replace(body, `"Running":true`, `"Running":false`, 1)
+	}
+	d.inspect[id] = body
+}
+
 func (d *moduleDaemon) handler() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		d.mu.Lock()
@@ -119,9 +161,11 @@ func (d *moduleDaemon) handler() http.HandlerFunc {
 			_, _ = fmt.Fprintf(w, `{"Id":%q}`, id)
 		case r.Method == http.MethodPost && strings.Contains(r.URL.Path, "/start"):
 			d.starts++
+			d.setContainerStateLocked(containerIDFromPath(r.URL.Path), "running", true)
 			w.WriteHeader(http.StatusNoContent)
 		case r.Method == http.MethodPost && strings.Contains(r.URL.Path, "/stop"):
 			d.stops++
+			d.setContainerStateLocked(containerIDFromPath(r.URL.Path), "exited", false)
 			w.WriteHeader(http.StatusNoContent)
 		case r.Method == http.MethodDelete && strings.Contains(r.URL.Path, "/containers/"):
 			d.deletes++
@@ -248,6 +292,72 @@ func TestDriftJourneyLostContainerDoesNotPurgeVolumes(t *testing.T) {
 	}
 	if got.Ports[0].HostPort != 19132 {
 		t.Fatalf("host port drifted to %d during restore", got.Ports[0].HostPort)
+	}
+}
+
+func TestDriftJourneyReconcileIsIdempotent(t *testing.T) {
+	daemon := newModuleDaemon()
+	daemon.setEmpty()
+	manager, store := newDriftFixture(t, daemon)
+	_, mod := seedRunningSidecar(t, store, "mod-idempotent", "vanished")
+
+	// Hooks configured on the module would be an extra start or stop if a
+	// reconcile pass emitted an event hook. A pass must not.
+	stored, err := store.GetModule(context.Background(), mod.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored.EventHooks = []*v1.ModuleEventHook{
+		{Event: v1.TriggeredEventType_TRIGGERED_EVENT_TYPE_SERVER_START, Action: v1.ModuleEventAction_MODULE_EVENT_ACTION_START},
+		{Event: v1.TriggeredEventType_TRIGGERED_EVENT_TYPE_SERVER_START, Action: v1.ModuleEventAction_MODULE_EVENT_ACTION_STOP},
+	}
+	if err := store.DB().Save(stored).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	outcome, err := manager.ReconcileModule(context.Background(), mod.ID)
+	if err != nil {
+		t.Fatalf("first ReconcileModule: %v", err)
+	}
+	if outcome != ReconcileRecreated {
+		t.Fatalf("first outcome = %s, want recreated after the container vanished", outcome)
+	}
+	createsAfterFirst, deletesAfterFirst, volumeDeletesAfterFirst := daemon.snapshot()
+	startsAfterFirst := daemon.startCount()
+	if createsAfterFirst != 1 || startsAfterFirst != 1 {
+		t.Fatalf("first pass creates=%d starts=%d, want one create and one start", createsAfterFirst, startsAfterFirst)
+	}
+	if deletesAfterFirst != 0 || volumeDeletesAfterFirst != 0 {
+		t.Fatalf("first pass deletes=%d volumeDeletes=%d, want 0", deletesAfterFirst, volumeDeletesAfterFirst)
+	}
+	recreated, err := store.GetModule(context.Background(), mod.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if recreated.ContainerID != daemon.nextCreateID || recreated.Status != storage.ModuleStatusRunning {
+		t.Fatalf("recreated module = container %q status %s, want %q running",
+			recreated.ContainerID, recreated.Status, daemon.nextCreateID)
+	}
+
+	outcome, err = manager.ReconcileModule(context.Background(), mod.ID)
+	if err != nil {
+		t.Fatalf("second ReconcileModule: %v", err)
+	}
+	if outcome != ReconcileInSync {
+		t.Fatalf("second outcome = %s, want in_sync", outcome)
+	}
+	creates, deletes, volumeDeletes := daemon.snapshot()
+	if creates != createsAfterFirst {
+		t.Fatalf("second pass creates = %d, want no additional create (first pass %d)", creates, createsAfterFirst)
+	}
+	if starts := daemon.startCount(); starts != startsAfterFirst {
+		t.Fatalf("second pass starts = %d, want no additional start (first pass %d)", starts, startsAfterFirst)
+	}
+	if deletes != deletesAfterFirst || volumeDeletes != volumeDeletesAfterFirst {
+		t.Fatalf("second pass deletes=%d volumeDeletes=%d, want no removals", deletes, volumeDeletes)
+	}
+	if stops := daemon.stopCount(); stops != 0 {
+		t.Fatalf("second pass stops = %d, want zero hook or lifecycle emissions", stops)
 	}
 }
 

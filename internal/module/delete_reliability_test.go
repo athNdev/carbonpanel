@@ -7,6 +7,7 @@ package module
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -119,6 +120,108 @@ func TestDeleteModuleRemovesAReplacedContainerByModuleLabel(t *testing.T) {
 	}
 	if _, err := store.GetModule(context.Background(), module.ID); err == nil {
 		t.Fatal("module row still exists after delete")
+	}
+}
+
+func TestDeleteModuleRemovesEveryContainerOwnedByTheModule(t *testing.T) {
+	type fixtureContainer struct {
+		id             string
+		moduleID       string
+		installationID string
+	}
+	var mu sync.Mutex
+	containers := []fixtureContainer{
+		{id: "recorded-live", moduleID: "module-delete-multi", installationID: "installation-a"},
+		{id: "second-live", moduleID: "module-delete-multi", installationID: "installation-a"},
+		{id: "foreign-module-live", moduleID: "someone-elses-module", installationID: "installation-a"},
+		{id: "foreign-installation-live", moduleID: "module-delete-multi", installationID: "installation-b"},
+	}
+	removed := map[string]bool{}
+	dockerAPI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/containers/json"):
+			filters := r.URL.Query().Get("filters")
+			mu.Lock()
+			list := make([]map[string]any, 0, len(containers))
+			for _, c := range containers {
+				if !strings.Contains(filters, "carbon-panel.module.id="+c.moduleID) {
+					continue
+				}
+				if !strings.Contains(filters, "carbon-panel.installation="+c.installationID) {
+					continue
+				}
+				list = append(list, map[string]any{
+					"Id": c.id, "Names": []string{"/" + c.id}, "State": "exited",
+					"Labels": map[string]string{
+						"carbon-panel.module.id":    c.moduleID,
+						"carbon-panel.installation": c.installationID,
+					},
+				})
+			}
+			mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(list)
+		case r.Method == http.MethodDelete && strings.Contains(r.URL.Path, "/containers/"):
+			id := containerIDFromPath(r.URL.Path)
+			mu.Lock()
+			removed[id] = true
+			kept := containers[:0]
+			for _, c := range containers {
+				if c.id != id {
+					kept = append(kept, c)
+				}
+			}
+			containers = kept
+			mu.Unlock()
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer dockerAPI.Close()
+
+	store := setupTestStore(t)
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Errorf("close store: %v", err)
+		}
+	})
+	dockerClient, err := docker.NewClient(
+		strings.Replace(dockerAPI.URL, "http://", "tcp://", 1),
+		logger.New(),
+		docker.ClientConfig{InstallationID: "installation-a"},
+	)
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := dockerClient.Close(); err != nil {
+			t.Errorf("close Docker client: %v", err)
+		}
+	})
+	manager := NewManager(store, dockerClient, nil, nil, nil, logger.New())
+	module := &storage.Module{
+		ID: "module-delete-multi", Name: "delete-multi", ServerID: "server-delete-multi",
+		NodeID: "local", ContainerID: "recorded-live", Status: storage.ModuleStatusStopped,
+	}
+	if err := store.DB().Create(module).Error; err != nil {
+		t.Fatalf("create module fixture: %v", err)
+	}
+
+	if err := manager.DeleteModule(context.Background(), module.ID); err != nil {
+		t.Fatalf("DeleteModule: %v", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	for _, id := range []string{"recorded-live", "second-live"} {
+		if !removed[id] {
+			t.Errorf("container %q owned by the module was not removed", id)
+		}
+	}
+	for _, id := range []string{"foreign-module-live", "foreign-installation-live"} {
+		if removed[id] {
+			t.Errorf("DeleteModule removed foreign container %q", id)
+		}
 	}
 }
 
