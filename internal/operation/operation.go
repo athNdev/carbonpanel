@@ -78,6 +78,14 @@ func RecoverInterrupted(ctx context.Context, store Store, observer Observer, log
 			summary.NeedsReview++
 			continue
 		}
+		if reason, changed := bindingReview(ctx, store, op); changed {
+			// The daemon that owns this lock was replaced or moved. An
+			// observation of the new daemon says nothing about the
+			// operation the old one may still have accepted.
+			summary.NeedsReview++
+			noteHeldWorld(ctx, store, log, op, bindingHeldDetail(op, reason))
+			continue
+		}
 		observed, observeErr := observer.Observe(ctx, op.ServerID, op.ContainerID)
 		if observeErr != nil {
 			summary.NeedsReview++
@@ -147,6 +155,11 @@ func ResumeInterruptedBackups(ctx context.Context, store Store, observer Observe
 			continue
 		}
 		summary.Scanned++
+		if reason, changed := bindingReview(ctx, store, op); changed {
+			summary.NeedsReview++
+			noteHeldWorld(ctx, store, log, op, bindingHeldDetail(op, reason))
+			continue
+		}
 		observed, observeErr := observer.Observe(ctx, op.ServerID, op.ContainerID)
 		if observeErr != nil {
 			summary.NeedsReview++

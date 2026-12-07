@@ -67,6 +67,18 @@ func retryOnce(ctx context.Context, store ReviewStore, observer Observer, log *l
 			}
 			continue
 		}
+		if reason, changed := bindingReview(ctx, store, *op); changed {
+			detail := bindingHeldDetail(*op, reason)
+			if noteStore, ok := store.(interface {
+				NoteActiveServerOperation(ctx context.Context, id, detail string) error
+			}); ok {
+				_ = noteStore.NoteActiveServerOperation(ctx, op.ID, detail)
+			}
+			if log != nil {
+				log.Error("Interrupted %s operation %s for server %s stays locked: %s", op.Kind, op.ID, op.ServerID, detail)
+			}
+			continue
+		}
 		observed, observeErr := observer.Observe(ctx, op.ServerID, op.ContainerID)
 		if observeErr != nil {
 			still = append(still, id)

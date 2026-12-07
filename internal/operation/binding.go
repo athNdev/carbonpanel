@@ -1,0 +1,108 @@
+// SPDX-License-Identifier: MPL-2.0
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+package operation
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/athNdev/carbon-panel/internal/db"
+	"gorm.io/gorm"
+)
+
+// BindingStore reads the server and node rows that record which daemon an
+// interrupted operation was allowed to mutate. *db.Store satisfies it; stores
+// used by older callers may not, in which case recovery keeps its previous
+// container-only behavior.
+type BindingStore interface {
+	GetServer(ctx context.Context, id string) (*db.Server, error)
+	GetNode(ctx context.Context, id string) (*db.Node, error)
+}
+
+// bindingReview reports why an operation no longer belongs to the server's
+// current node binding. The second result is true when the lock must stay with
+// no observation at all: observing the new daemon could release a lock that was
+// taken against a different endpoint generation or daemon identity.
+func bindingReview(ctx context.Context, store any, op db.ServerOperation) (string, bool) {
+	bindings, ok := store.(BindingStore)
+	if !ok {
+		return "", false
+	}
+
+	server, err := bindings.GetServer(ctx, op.ServerID)
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return fmt.Sprintf("server %s is no longer configured", op.ServerID), true
+		}
+		return fmt.Sprintf("server binding for %s could not be read: %v", op.ServerID, err), true
+	}
+	if server == nil {
+		return fmt.Sprintf("server %s is no longer configured", op.ServerID), true
+	}
+	if server.NodeID == "" {
+		// Controller-local servers historically have no node binding at all;
+		// their operation journal looks exactly like the pre-binding format.
+		return "", false
+	}
+	if op.NodeID == "" {
+		if localNodeBinding(server.NodeID) {
+			// Legacy controller-local operation, now recorded against a
+			// local node id. There is no old endpoint identity to compare.
+			return "", false
+		}
+		return fmt.Sprintf("server %s now uses node %q but the operation has no node binding", op.ServerID, server.NodeID), true
+	}
+
+	node, err := bindings.GetNode(ctx, server.NodeID)
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return missingNodeReview(op, server.NodeID)
+		}
+		return fmt.Sprintf("node binding %q for server %s could not be read: %v", server.NodeID, op.ServerID, err), true
+	}
+	if node == nil {
+		return missingNodeReview(op, server.NodeID)
+	}
+	if node.ID != op.NodeID {
+		return fmt.Sprintf("server %s now uses node %q but the operation belongs to node %q", op.ServerID, node.ID, op.NodeID), true
+	}
+	if op.EndpointGeneration != 0 && node.EndpointGeneration != 0 && op.EndpointGeneration != node.EndpointGeneration {
+		return fmt.Sprintf("node %q is now at endpoint generation %d but the operation belongs to endpoint generation %d", node.ID, node.EndpointGeneration, op.EndpointGeneration), true
+	}
+	if op.DaemonID != "" && node.DaemonID != "" && op.DaemonID != node.DaemonID {
+		return fmt.Sprintf("node %q is now daemon %q but the operation belongs to daemon %q", node.ID, node.DaemonID, op.DaemonID), true
+	}
+	return "", false
+}
+
+// missingNodeReview preserves the controller-local path when no node row
+// exists. A remote node id without a row is still left to the observer, whose
+// locator fails closed instead of falling back to the local daemon.
+func missingNodeReview(op db.ServerOperation, serverNodeID string) (string, bool) {
+	if serverNodeID == op.NodeID || (localNodeBinding(serverNodeID) && localNodeBinding(op.NodeID)) {
+		return "", false
+	}
+	return fmt.Sprintf("server %s now uses node %q but the operation belongs to node %q", op.ServerID, serverNodeID, op.NodeID), true
+}
+
+func localNodeBinding(nodeID string) bool {
+	switch strings.ToLower(strings.TrimSpace(nodeID)) {
+	case "", "local", "default":
+		return true
+	default:
+		return false
+	}
+}
+
+func bindingHeldDetail(op db.ServerOperation, reason string) string {
+	detail := "Operation no longer matches the server's node binding: " + reason + ". Review the operation before releasing the lock."
+	if action := nextAction(op.Kind); action != "" {
+		return action + " " + detail
+	}
+	return detail
+}

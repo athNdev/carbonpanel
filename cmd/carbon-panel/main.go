@@ -303,16 +303,32 @@ func main() {
 	// treated as if the mutation never happened. Locks that cannot be observed yet
 	// are retried until the daemon answers; the operator can also release one
 	// with -operations resolve, which does not delete containers.
+	//
+	// The pool is created before recovery because an operation may belong to a
+	// remote node. Observing it through the controller's local daemon would
+	// report the container absent and incorrectly release the lock.
+	clientPool := docker.NewClientPool(store, dockerClient, log)
+	nodeLocator := docker.NewLocator(clientPool, dockerClient, store)
+	nodeObserver := operation.NewNodeDockerObserver(func(ctx context.Context, serverID string) (*docker.Client, error) {
+		server, err := store.GetServer(ctx, serverID)
+		if err != nil {
+			return nil, fmt.Errorf("load server %s for operation recovery: %w", serverID, err)
+		}
+		if server == nil {
+			return nil, fmt.Errorf("server %s is not configured", serverID)
+		}
+		return nodeLocator.For(ctx, server.NodeID)
+	})
 	reviewCtx, stopReview := context.WithCancel(context.Background())
 	defer stopReview()
-	if summary, recErr := operation.RecoverInterrupted(ctx, store, operation.NewDockerObserver(dockerClient), log); recErr != nil {
+	if summary, recErr := operation.RecoverInterrupted(ctx, store, nodeObserver, log); recErr != nil {
 		log.Error("Failed to recover interrupted server operations: %v", recErr)
 	} else {
 		if summary.Scanned > 0 {
 			log.Warn("Interrupted server operations: %d scanned, %d recovered, %d require review", summary.Scanned, summary.Recovered, summary.NeedsReview)
 		}
 		if len(summary.ReviewIDs) > 0 {
-			go operation.RetryReview(reviewCtx, store, operation.NewDockerObserver(dockerClient), log, summary.ReviewIDs, 15*time.Second)
+			go operation.RetryReview(reviewCtx, store, nodeObserver, log, summary.ReviewIDs, 15*time.Second)
 		}
 	}
 
@@ -376,11 +392,10 @@ func main() {
 	// so every listener and direct-knock route is born with a valid wake handler).
 	proxyManager := proxy.NewManager(store, cfg, log, dockerClient.GetDockerClient())
 
-	// Initialize Docker client pool for multi-node support (created early so
-	// downstream components like the command sender, metrics collector, and
-	// module manager can resolve per-node Docker clients rather than always
-	// targeting the local daemon).
-	clientPool := docker.NewClientPool(store, dockerClient, log)
+	// Initialize Docker client pool settings for multi-node support. The pool
+	// itself was created before operation recovery so boot can observe remote
+	// nodes; downstream components resolve per-node clients from it rather than
+	// always targeting the local daemon.
 	clientPool.SetProxyEnabled(cfg.Proxy.Enabled)
 	clientPool.StartHealthChecker(30 * time.Second)
 	defer clientPool.StopHealthChecker()
@@ -417,7 +432,7 @@ func main() {
 	// off. Turn them back on before idle managers or boot can use that world,
 	// and keep the lock when the command fails. This does not start a stopped
 	// server.
-	if summary, recErr := operation.ResumeInterruptedBackups(ctx, store, operation.NewDockerObserver(dockerClient), commandSaver{sender}, log); recErr != nil {
+	if summary, recErr := operation.ResumeInterruptedBackups(ctx, store, nodeObserver, commandSaver{sender}, log); recErr != nil {
 		log.Error("Failed to resume saves after an interrupted backup: %v", recErr)
 	} else if summary.Scanned > 0 {
 		log.Warn("Interrupted backups: %d scanned, %d recovered after save-on, %d still locked", summary.Scanned, summary.Recovered, summary.NeedsReview)
