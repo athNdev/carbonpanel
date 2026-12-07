@@ -1108,8 +1108,8 @@
       "method": "GetModpackFiles",
       "proto": "modpack.proto",
       "stream": "unary",
-      "status": "unavailable",
-      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (remote indexer, import and sync operations are outside the synthetic catalog)"
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/studio/register.ts#getModpackFiles"
     },
     {
       "key": "ModpackService.GetModpackVersions",
@@ -3014,8 +3014,8 @@
       "evidence": "web/carbon-panel/src/lib/public-demo/fleet/minecraft.ts#demoModpackHandlers.getModpackConfig"
     },
     "ModpackService.GetModpackFiles": {
-      "status": "unavailable",
-      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (remote indexer, import and sync operations are outside the synthetic catalog)"
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/studio/register.ts#getModpackFiles"
     },
     "ModpackService.GetModpackVersions": {
       "status": "modeled",

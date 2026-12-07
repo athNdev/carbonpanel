@@ -7,7 +7,7 @@ Design baseline: `40bc3a0e09675299195bda5a9083c84289c3cfac`
 
 - Routes: 21
 - Services: 28
-- Generated methods: 256 (123 modeled, 133 unavailable, 0 pending)
+- Generated methods: 256 (124 modeled, 132 unavailable, 0 pending)
 
 ## Stages
 
@@ -159,7 +159,7 @@ Design baseline: `40bc3a0e09675299195bda5a9083c84289c3cfac`
 | `ModpackService.GetModpackBySlug` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (remote indexer, import and sync operations are outside the synthetic catalog) |
 | `ModpackService.GetModpackByURL` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (remote indexer, import and sync operations are outside the synthetic catalog) |
 | `ModpackService.GetModpackConfig` | unary | modeled | web/carbon-panel/src/lib/public-demo/fleet/minecraft.ts#demoModpackHandlers.getModpackConfig |
-| `ModpackService.GetModpackFiles` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (remote indexer, import and sync operations are outside the synthetic catalog) |
+| `ModpackService.GetModpackFiles` | unary | modeled | web/carbon-panel/src/lib/public-demo/studio/register.ts#getModpackFiles |
 | `ModpackService.GetModpackVersions` | unary | modeled | web/carbon-panel/src/lib/public-demo/fleet/minecraft.ts#demoModpackHandlers.getModpackVersions |
 | `ModpackService.ImportRemoteModpack` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (remote indexer, import and sync operations are outside the synthetic catalog) |
 | `ModpackService.ImportUploadedModpack` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (remote indexer, import and sync operations are outside the synthetic catalog) |
