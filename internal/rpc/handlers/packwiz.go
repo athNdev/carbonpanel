@@ -885,47 +885,116 @@ func (h *PackwizHandler) handleDeploy(w http.ResponseWriter, r *http.Request, pa
 		return
 	}
 
-	// Mode B: bake into the server's data directory on the node's mapped storage.
-	dataRoot, err := serverDataDirectory(r.Context(), h.store, server, true, h.storageResolver)
-	if err != nil {
-		if nodestorage.IsUnavailable(err) {
-			h.log.Error("packwiz bake refused: %v", err)
-			http.Error(w, "node storage is not available", http.StatusServiceUnavailable)
-			return
-		}
-		h.log.Error("packwiz bake storage: %v", err)
+	// Mode B: bake into the server's data directory on the node's mapped
+	// storage. A transport-only node is written through its storage accessor;
+	// a controller-local or shared-storage node keeps the mapped-path
+	// behaviour.
+	info, transport, nodeErr := serverStorageNode(r.Context(), h.store, server)
+	if nodeErr != nil {
+		h.log.Error("packwiz bake storage: %v", nodeErr)
 		http.Error(w, "failed to resolve server storage", http.StatusInternalServerError)
 		return
 	}
-	modsDir := minecraft.GetModsPath(dataRoot, server.ModLoader)
-	if modsDir == "" {
-		http.Error(w, "server does not support mods", http.StatusBadRequest)
-		return
-	}
 
-	levelName := ""
-	if props, propErr := minecraft.LoadServerProperties(dataRoot); propErr == nil {
-		levelName = props.GetString("level-name", "")
-	}
-
-	if runtimeChanged {
-		if err := h.store.UpdateServer(r.Context(), server); err != nil {
-			http.Error(w, fmt.Sprintf("failed to update server: %v", err), http.StatusInternalServerError)
+	var dataRoot string
+	var result packwiz.BakeResult
+	if transport {
+		accessor, err := h.storageResolver.ForNode(r.Context(), info, server.DataPath)
+		if err != nil {
+			if nodestorage.IsUnavailable(err) {
+				h.log.Error("packwiz bake refused: %v", err)
+				http.Error(w, "node storage is not available", http.StatusServiceUnavailable)
+				return
+			}
+			h.log.Error("packwiz bake storage: %v", err)
+			http.Error(w, "failed to resolve server storage", http.StatusInternalServerError)
 			return
 		}
-	}
+		defer func() {
+			if closeErr := accessor.Close(); closeErr != nil {
+				h.log.Warn("closing packwiz bake storage: %v", closeErr)
+			}
+		}()
 
-	result, err := h.manager.BakeToServerContent(packID, modsDir, minecraft.GetDatapacksPath(dataRoot, levelName))
-	if err != nil {
-		if runtimeChanged {
-			server.MCVersion = oldMCVersion
-			server.ModLoader = oldModLoader
-			if rbErr := h.store.UpdateServer(r.Context(), server); rbErr != nil {
-				h.log.Error("packwiz bake rollback failed after bake error: %v (original: %v)", rbErr, err)
+		modsPrefix := minecraft.GetModsPath("", server.ModLoader)
+		if modsPrefix == "" {
+			http.Error(w, "server does not support mods", http.StatusBadRequest)
+			return
+		}
+
+		levelName := ""
+		if propsData, readErr := accessor.ReadFile("server.properties"); readErr == nil {
+			if props, parseErr := minecraft.ParseServerProperties(bytes.NewReader(propsData)); parseErr == nil {
+				levelName = props.GetString("level-name", "")
 			}
 		}
-		http.Error(w, fmt.Sprintf("failed to bake to server: %v", err), http.StatusInternalServerError)
-		return
+
+		if runtimeChanged {
+			if err := h.store.UpdateServer(r.Context(), server); err != nil {
+				http.Error(w, fmt.Sprintf("failed to update server: %v", err), http.StatusInternalServerError)
+				return
+			}
+		}
+
+		result, err = h.manager.BakeToServerContentThrough(r.Context(), packID,
+			nodeArchiveSink{accessor: accessor, dir: modsPrefix},
+			nodeArchiveSink{accessor: accessor, dir: minecraft.GetDatapacksPath("", levelName)},
+		)
+		if err != nil {
+			if runtimeChanged {
+				server.MCVersion = oldMCVersion
+				server.ModLoader = oldModLoader
+				if rbErr := h.store.UpdateServer(r.Context(), server); rbErr != nil {
+					h.log.Error("packwiz bake rollback failed after bake error: %v (original: %v)", rbErr, err)
+				}
+			}
+			http.Error(w, fmt.Sprintf("failed to bake to server: %v", err), http.StatusInternalServerError)
+			return
+		}
+		dataRoot = accessor.Root()
+	} else {
+		var err error
+		dataRoot, err = serverDataDirectory(r.Context(), h.store, server, true, h.storageResolver)
+		if err != nil {
+			if nodestorage.IsUnavailable(err) {
+				h.log.Error("packwiz bake refused: %v", err)
+				http.Error(w, "node storage is not available", http.StatusServiceUnavailable)
+				return
+			}
+			h.log.Error("packwiz bake storage: %v", err)
+			http.Error(w, "failed to resolve server storage", http.StatusInternalServerError)
+			return
+		}
+		modsDir := minecraft.GetModsPath(dataRoot, server.ModLoader)
+		if modsDir == "" {
+			http.Error(w, "server does not support mods", http.StatusBadRequest)
+			return
+		}
+
+		levelName := ""
+		if props, propErr := minecraft.LoadServerProperties(dataRoot); propErr == nil {
+			levelName = props.GetString("level-name", "")
+		}
+
+		if runtimeChanged {
+			if err := h.store.UpdateServer(r.Context(), server); err != nil {
+				http.Error(w, fmt.Sprintf("failed to update server: %v", err), http.StatusInternalServerError)
+				return
+			}
+		}
+
+		result, err = h.manager.BakeToServerContent(packID, modsDir, minecraft.GetDatapacksPath(dataRoot, levelName))
+		if err != nil {
+			if runtimeChanged {
+				server.MCVersion = oldMCVersion
+				server.ModLoader = oldModLoader
+				if rbErr := h.store.UpdateServer(r.Context(), server); rbErr != nil {
+					h.log.Error("packwiz bake rollback failed after bake error: %v (original: %v)", rbErr, err)
+				}
+			}
+			http.Error(w, fmt.Sprintf("failed to bake to server: %v", err), http.StatusInternalServerError)
+			return
+		}
 	}
 	installed := []string{fmt.Sprintf("%d mod(s)", result.Mods)}
 	if result.Datapacks > 0 {
