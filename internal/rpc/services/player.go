@@ -220,7 +220,9 @@ func playerSourceEnum(src string) v1.PlayerDataSource {
 		return v1.PlayerDataSource_PLAYER_DATA_SOURCE_IDENTITY_SERVICE
 	case "bridge":
 		return v1.PlayerDataSource_PLAYER_DATA_SOURCE_BRIDGE
-	case "panel_db":
+	case "panel_db", storage.SourceManualAllowlist:
+		// A manual allowlist add is an operator action recorded in the panel
+		// DB, not a server observation; it has no dedicated wire enum.
 		return v1.PlayerDataSource_PLAYER_DATA_SOURCE_PANEL_DB
 	default:
 		return v1.PlayerDataSource_PLAYER_DATA_SOURCE_PRESENCE
@@ -1489,13 +1491,18 @@ func (s *PlayerService) SetWhitelistEntry(ctx context.Context, req *connect.Requ
 	if err != nil {
 		return nil, err
 	}
-	// A successful allowlist add must leave the player visible in the roster even
-	// before they have ever joined (no session row). Persist an access-state row
-	// for the resolved identity; never create a fake session. Remove is unchanged.
-	if !msg.Remove {
-		if err := s.store.EnsurePlayerAllowlistState(ctx, identityKey, msg.ServerId, "allowlist"); err != nil {
-			s.log.Error("Failed to persist allowlist access state for %s on %s: %v", identityKey, msg.ServerId, err)
+	// A successful allowlist change must be reflected on the access-state row
+	// without creating a fake session. Adds create the row when the player has
+	// never joined; removes clear only the allowlist bit. This is post-success
+	// bookkeeping, so a client disconnect must not skip it.
+	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if msg.Remove {
+		if err := s.store.ClearPlayerAllowlistState(writeCtx, identityKey, msg.ServerId); err != nil {
+			s.log.Error("Failed to clear allowlist access state for %s on %s: %v", identityKey, msg.ServerId, err)
 		}
+	} else if err := s.store.EnsurePlayerAllowlistState(writeCtx, identityKey, msg.ServerId, storage.SourceManualAllowlist); err != nil {
+		s.log.Error("Failed to persist allowlist access state for %s on %s: %v", identityKey, msg.ServerId, err)
 	}
 	return connect.NewResponse(&v1.SetWhitelistEntryResponse{Outcome: out}), nil
 }
@@ -1763,8 +1770,20 @@ func (s *PlayerService) UndoPlayerAction(ctx context.Context, req *connect.Reque
 		err = source.SetOperator(ctx, name, 4, false)
 	case "allowlist_add":
 		err = source.SetWhitelist(ctx, name, true)
+		if err == nil {
+			// The entry is gone; clear the allowlist bit so the roster cannot
+			// keep claiming an access that no longer exists.
+			if clearErr := s.store.ClearPlayerAllowlistState(ctx, row.IdentityKey, row.ServerID); clearErr != nil {
+				s.log.Error("Failed to clear allowlist access state for %s on %s: %v", row.IdentityKey, row.ServerID, clearErr)
+			}
+		}
 	case "allowlist_remove":
 		err = source.SetWhitelist(ctx, name, false)
+		if err == nil {
+			if ensureErr := s.store.EnsurePlayerAllowlistState(ctx, row.IdentityKey, row.ServerID, storage.SourceManualAllowlist); ensureErr != nil {
+				s.log.Error("Failed to persist allowlist access state for %s on %s: %v", row.IdentityKey, row.ServerID, ensureErr)
+			}
+		}
 	default:
 		err = fmt.Errorf("action %q has no supported undo", row.Action)
 	}
