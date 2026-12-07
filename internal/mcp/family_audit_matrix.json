@@ -5468,7 +5468,7 @@
       "mounted": true,
       "support": "excluded",
       "class": "exclude",
-      "reason": "UNAUTHENTICATED READINESS PROBE. Public, read-only, no ACL evidence.",
+      "reason": "UNAUTHENTICATED READINESS PROBE. Public, read-only, no ACL evidence; /readyz/detail is the additive structured projection.",
       "reasonRef": "internal/rpc/server.go (HTTP registration)",
       "equivalentFlow": "ServerService/GetServer and NodeService/PingNode (ACL-scoped status).",
       "composedBy": "/carbonpanel.v1.NodeService/PingNode",
@@ -5479,7 +5479,8 @@
         "verified": false
       },
       "httpMounts": [
-        "/readyz"
+        "/readyz",
+        "/readyz/detail"
       ]
     },
     {

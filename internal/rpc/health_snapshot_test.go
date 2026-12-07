@@ -68,6 +68,44 @@ func TestHealthSnapshotUsesCollectedSLPForPlayable(t *testing.T) {
 	}
 }
 
+func TestReadinessSnapshotKeepsRuntimeAndGameSeparate(t *testing.T) {
+	store := newTestStore(t)
+	ctx := context.Background()
+	if err := store.CreateServer(ctx, &storage.Server{
+		ID: "s1", Name: "alpha", Status: storage.StatusRunning, DataPath: t.TempDir(),
+	}); err != nil {
+		t.Fatalf("create server: %v", err)
+	}
+
+	s := &Server{store: store, startedAt: time.Now().Add(-time.Minute)}
+	ready := s.healthReadiness(ctx)
+
+	if !ready.Ready {
+		t.Fatalf("API ready = false with a healthy database: %+v", ready.Checks)
+	}
+	if ready.RuntimeReady {
+		t.Error("runtimeReady = true without a Docker observation")
+	}
+	if ready.Servers.Playable != 0 {
+		t.Errorf("playable = %d, want 0 without SLP/RCON", ready.Servers.Playable)
+	}
+
+	collector := metrics.NewCollector(store, nil, nil, nil, nil, nil)
+	collector.SeedMetrics(metrics.ServerMetrics{
+		ServerID:       "s1",
+		SLPAvailable:   true,
+		SLPLastUpdated: time.Now(),
+	})
+	s.metricsCollector = collector
+	ready = s.healthReadiness(ctx)
+	if ready.Servers.Playable != 1 {
+		t.Fatalf("playable = %d, want 1 with fresh SLP: %+v", ready.Servers.Playable, ready.Checks)
+	}
+	if ready.RuntimeReady {
+		t.Error("runtimeReady = true without a Docker observation")
+	}
+}
+
 func TestHealthSnapshotStartingPastDeadlineIsNotStopped(t *testing.T) {
 	store := newTestStore(t)
 	ctx := context.Background()
