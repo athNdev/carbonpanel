@@ -1727,12 +1727,15 @@ func (s *Store) CreateNode(ctx context.Context, node *Node) error {
 	return nil
 }
 
+// ErrNodeNotFound indicates that no node exists with the requested ID.
+var ErrNodeNotFound = errors.New("node not found")
+
 func (s *Store) GetNode(ctx context.Context, id string) (*Node, error) {
 	var node Node
 	err := s.db.WithContext(ctx).First(&node, "id = ?", id).Error
 	if err != nil {
 		if err == gorm.ErrRecordNotFound {
-			return nil, fmt.Errorf("node not found")
+			return nil, ErrNodeNotFound
 		}
 		return nil, err
 	}
@@ -1772,7 +1775,7 @@ func (s *Store) DeleteNode(ctx context.Context, id string) error {
 	var node Node
 	if err := s.db.WithContext(ctx).First(&node, "id = ?", id).Error; err != nil {
 		if err == gorm.ErrRecordNotFound {
-			return fmt.Errorf("node not found")
+			return ErrNodeNotFound
 		}
 		return err
 	}

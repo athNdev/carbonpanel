@@ -8,13 +8,55 @@ package operation
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/athNdev/carbon-panel/internal/config"
 	"github.com/athNdev/carbon-panel/internal/db"
 	"github.com/athNdev/carbon-panel/internal/docker"
 	"github.com/athNdev/carbon-panel/pkg/logger"
 )
+
+func newRealOperationStore(t *testing.T) *db.Store {
+	t.Helper()
+	store, err := db.NewSQLiteStore(&config.Config{
+		Database: config.DatabaseConfig{
+			Path:        filepath.Join(t.TempDir(), "operations.db"),
+			AutoMigrate: true,
+		},
+	})
+	if err != nil {
+		t.Fatalf("create real store: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	return store
+}
+
+func beginInterruptedOperation(t *testing.T, store *db.Store, serverID, nodeID string) db.ServerOperation {
+	t.Helper()
+	ctx := context.Background()
+	op, _, err := store.BeginServerOperation(ctx, serverID, nodeID, "container-1", "request-"+serverID, "start", "digest-"+serverID)
+	if err != nil {
+		t.Fatalf("BeginServerOperation: %v", err)
+	}
+	if err := store.AdvanceServerOperation(ctx, op.ID, db.ServerOperationPrepared, db.ServerOperationExecuting, ""); err != nil {
+		t.Fatalf("AdvanceServerOperation: %v", err)
+	}
+	return *op
+}
+
+// nodeLookupErrorStore injects one genuine node-lookup failure into a real
+// store, so recovery is judged against the same journal and server rows it
+// sees in production.
+type nodeLookupErrorStore struct {
+	*db.Store
+	err error
+}
+
+func (s nodeLookupErrorStore) GetNode(context.Context, string) (*db.Node, error) {
+	return nil, s.err
+}
 
 type oss545Store struct {
 	ops     []db.ServerOperation
@@ -157,5 +199,81 @@ func TestRecoverInterruptedRefusesChangedDaemonID(t *testing.T) {
 	}
 	if len(store.notes) != 1 || !strings.Contains(store.notes[0], "daemon") {
 		t.Fatalf("notes = %v, want daemon reason", store.notes)
+	}
+}
+
+// TestRecoverInterruptedRealStoreLegacyLocalAliasIsRecovered covers the store's
+// actual not-found errors. A legacy local server with no node row and an
+// operation recorded against an equivalent local alias must still be observed
+// and released; the error checks must not depend on gorm.ErrRecordNotFound.
+func TestRecoverInterruptedRealStoreLegacyLocalAliasIsRecovered(t *testing.T) {
+	ctx := context.Background()
+	store := newRealOperationStore(t)
+	if err := store.CreateServer(ctx, &db.Server{ID: "server-local", Name: "local alias", NodeID: "local"}); err != nil {
+		t.Fatalf("CreateServer: %v", err)
+	}
+	if _, err := store.GetNode(ctx, "default"); !errors.Is(err, db.ErrNodeNotFound) {
+		t.Fatalf("GetNode missing error = %v, want db.ErrNodeNotFound", err)
+	}
+
+	op := beginInterruptedOperation(t, store, "server-local", "default")
+	observer := &oss545Observer{}
+
+	summary, err := RecoverInterrupted(ctx, store, observer, logger.New())
+	if err != nil {
+		t.Fatalf("RecoverInterrupted: %v", err)
+	}
+	if observer.calls != 1 {
+		t.Fatalf("observer called %d times, want the legacy local operation observed", observer.calls)
+	}
+	if summary.Recovered != 1 || summary.NeedsReview != 0 {
+		t.Fatalf("summary = %+v, want the legacy local operation recovered", summary)
+	}
+
+	got, err := store.GetServerOperation(ctx, op.ID)
+	if err != nil {
+		t.Fatalf("GetServerOperation: %v", err)
+	}
+	if got.Phase != db.ServerOperationRecovered || got.ActiveServer != nil {
+		t.Fatalf("operation = phase %q, active %v; want recovered with the lock released", got.Phase, got.ActiveServer)
+	}
+}
+
+// TestRecoverInterruptedGenuineBindingErrorKeepsLock proves a real store lookup
+// failure is not confused with a missing row: the daemon is not observed and
+// the lock stays in place.
+func TestRecoverInterruptedGenuineBindingErrorKeepsLock(t *testing.T) {
+	ctx := context.Background()
+	store := newRealOperationStore(t)
+	if err := store.CreateServer(ctx, &db.Server{ID: "server-remote", Name: "remote", NodeID: "node-remote"}); err != nil {
+		t.Fatalf("CreateServer: %v", err)
+	}
+	op := beginInterruptedOperation(t, store, "server-remote", "node-remote")
+
+	genuine := errors.New("database is locked")
+	observer := &oss545Observer{}
+	summary, err := RecoverInterrupted(ctx, nodeLookupErrorStore{Store: store, err: genuine}, observer, logger.New())
+	if err != nil {
+		t.Fatalf("RecoverInterrupted: %v", err)
+	}
+	if observer.calls != 0 {
+		t.Fatalf("observer called %d times after a genuine store error", observer.calls)
+	}
+	if summary.Recovered != 0 || summary.NeedsReview != 1 {
+		t.Fatalf("summary = %+v, want the lock kept for review", summary)
+	}
+
+	got, err := store.GetServerOperation(ctx, op.ID)
+	if err != nil {
+		t.Fatalf("GetServerOperation: %v", err)
+	}
+	if got.Phase != db.ServerOperationExecuting || got.ActiveServer == nil {
+		t.Fatalf("operation = phase %q, active %v; want executing with the lock held", got.Phase, got.ActiveServer)
+	}
+	if !strings.Contains(got.LastError, "could not be read") {
+		t.Fatalf("LastError = %q, want the genuine lookup failure recorded", got.LastError)
+	}
+	if strings.Contains(got.LastError, "node-remote") {
+		t.Fatalf("LastError = %q, want no raw node id persisted", got.LastError)
 	}
 }

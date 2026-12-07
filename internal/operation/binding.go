@@ -12,7 +12,6 @@ import (
 	"strings"
 
 	"github.com/athNdev/carbon-panel/internal/db"
-	"gorm.io/gorm"
 )
 
 // BindingStore reads the server and node rows that record which daemon an
@@ -36,7 +35,7 @@ func bindingReview(ctx context.Context, store any, op db.ServerOperation) (strin
 
 	server, err := bindings.GetServer(ctx, op.ServerID)
 	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
+		if errors.Is(err, db.ErrServerNotFound) {
 			return fmt.Sprintf("server %s is no longer configured", op.ServerID), true
 		}
 		return fmt.Sprintf("server binding for %s could not be read: %v", op.ServerID, err), true
@@ -47,7 +46,12 @@ func bindingReview(ctx context.Context, store any, op db.ServerOperation) (strin
 	if server.NodeID == "" {
 		// Controller-local servers historically have no node binding at all;
 		// their operation journal looks exactly like the pre-binding format.
-		return "", false
+		// An operation that names a different node is not local, though, and
+		// observing the controller daemon says nothing about it.
+		if localNodeBinding(op.NodeID) {
+			return "", false
+		}
+		return fmt.Sprintf("server %s is configured locally but the operation belongs to a different node", op.ServerID), true
 	}
 	if op.NodeID == "" {
 		if localNodeBinding(server.NodeID) {
@@ -55,27 +59,27 @@ func bindingReview(ctx context.Context, store any, op db.ServerOperation) (strin
 			// local node id. There is no old endpoint identity to compare.
 			return "", false
 		}
-		return fmt.Sprintf("server %s now uses node %q but the operation has no node binding", op.ServerID, server.NodeID), true
+		return fmt.Sprintf("server %s now uses a different node but the operation has no node binding", op.ServerID), true
 	}
 
 	node, err := bindings.GetNode(ctx, server.NodeID)
 	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
+		if errors.Is(err, db.ErrNodeNotFound) {
 			return missingNodeReview(op, server.NodeID)
 		}
-		return fmt.Sprintf("node binding %q for server %s could not be read: %v", server.NodeID, op.ServerID, err), true
+		return fmt.Sprintf("node binding for server %s could not be read: %v", op.ServerID, err), true
 	}
 	if node == nil {
 		return missingNodeReview(op, server.NodeID)
 	}
-	if node.ID != op.NodeID {
-		return fmt.Sprintf("server %s now uses node %q but the operation belongs to node %q", op.ServerID, node.ID, op.NodeID), true
+	if node.ID != op.NodeID && !(localNodeBinding(node.ID) && localNodeBinding(op.NodeID)) {
+		return fmt.Sprintf("server %s now uses a different node than the operation recorded", op.ServerID), true
 	}
 	if op.EndpointGeneration != 0 && node.EndpointGeneration != 0 && op.EndpointGeneration != node.EndpointGeneration {
-		return fmt.Sprintf("node %q is now at endpoint generation %d but the operation belongs to endpoint generation %d", node.ID, node.EndpointGeneration, op.EndpointGeneration), true
+		return fmt.Sprintf("the node for server %s is now at endpoint generation %d but the operation belongs to endpoint generation %d", op.ServerID, node.EndpointGeneration, op.EndpointGeneration), true
 	}
 	if op.DaemonID != "" && node.DaemonID != "" && op.DaemonID != node.DaemonID {
-		return fmt.Sprintf("node %q is now daemon %q but the operation belongs to daemon %q", node.ID, node.DaemonID, op.DaemonID), true
+		return fmt.Sprintf("the node for server %s now runs a different daemon identity than the operation recorded", op.ServerID), true
 	}
 	return "", false
 }
@@ -87,7 +91,7 @@ func missingNodeReview(op db.ServerOperation, serverNodeID string) (string, bool
 	if serverNodeID == op.NodeID || (localNodeBinding(serverNodeID) && localNodeBinding(op.NodeID)) {
 		return "", false
 	}
-	return fmt.Sprintf("server %s now uses node %q but the operation belongs to node %q", op.ServerID, serverNodeID, op.NodeID), true
+	return fmt.Sprintf("server %s now uses a different node than the operation recorded", op.ServerID), true
 }
 
 func localNodeBinding(nodeID string) bool {
