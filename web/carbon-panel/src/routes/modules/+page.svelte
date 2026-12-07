@@ -13,7 +13,9 @@ one at https://mozilla.org/MPL/2.0/.
 	import CarbonInactiveTabPanels from '$lib/components/carbon/CarbonInactiveTabPanels.svelte';
 	import TemplateManagement from './TemplateManagement.svelte';
 	import ActiveModules from './ActiveModules.svelte';
+	import { isPublicDemoSession } from '$lib/api/panel-session';
 
+	const demoMode = isPublicDemoSession();
 	let activeTab = $state('templates');
 
 	const moduleTabs = [
@@ -49,7 +51,7 @@ one at https://mozilla.org/MPL/2.0/.
 			tabindex="0"
 		>
 			{#if activeTab === 'templates'}
-				<TemplateManagement />
+				<TemplateManagement {demoMode} />
 			{:else if activeTab === 'active'}
 				<ActiveModules />
 			{/if}

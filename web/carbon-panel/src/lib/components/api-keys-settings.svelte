@@ -19,8 +19,16 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		ShieldCheck,
 		Save
 	} from '@lucide/svelte';
+	import { isPublicDemoSession } from '$lib/api/panel-session';
 	import { rpcClient, wasRpcErrorToasted } from '$lib/api/rpc-client';
 	import { inlineRpcMessage } from '$lib/api/rpc-error';
+
+	interface Props {
+		demoMode?: boolean;
+	}
+	let { demoMode = isPublicDemoSession() }: Props = $props();
+	const API_KEY_REFUSAL =
+		'Saving provider API keys and credentials is unavailable in the public demo; no credential is stored.';
 
 	let cfApiKey = $state('');
 	let modrinthToken = $state('');
@@ -140,6 +148,15 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 </script>
 
 <div class="space-y-6">
+	{#if demoMode}
+		<div
+			role="note"
+			class="border border-border bg-card p-4 font-sans text-xs text-muted-foreground"
+			data-demo-api-keys-refusal
+		>
+			{API_KEY_REFUSAL}
+		</div>
+	{:else}
 	<!-- CurseForge API Key Card -->
 	<div class="space-y-4 rounded-none border border-border bg-card p-5 shadow-none">
 		<div class="flex items-start justify-between border-b border-border pb-4">
@@ -373,4 +390,5 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			{/if}
 		</CarbonButton>
 	</div>
+	{/if}
 </div>

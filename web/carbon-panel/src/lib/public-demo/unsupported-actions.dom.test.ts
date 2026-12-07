@@ -82,8 +82,6 @@ mock.module('$lib/stores/websocket.svelte', () => ({
 	}
 }));
 
-const API_KEY_REFUSAL =
-	'Saving provider API keys is unavailable in the public demo; no secret is stored.';
 const GENERATE_REFUSAL =
 	'Generating support bundles is unavailable in the public demo; no archive is created.';
 const UPLOAD_SUPPORT_REFUSAL =
@@ -200,28 +198,6 @@ function assertHonest(call: ToastCall, message: string) {
 	assert.equal(call.message, message);
 	assert.doesNotMatch(message, /\[unimplemented\]|unknown config key|HTTP 5\d\d/i);
 }
-
-test(
-	'API-keys save shows the demo refusal instead of the generic toast',
-	{ timeout: 20_000 },
-	async () => {
-		resetObservations();
-		const { default: ApiKeysSettings } = await import('$lib/components/api-keys-settings.svelte');
-		const target = await mountUi(ApiKeysSettings);
-
-		const save = buttonByText(target, 'Save API keys');
-		assert.ok(save, 'the save control renders');
-		await waitFor(() => !save.disabled, 'the save control enables after loading');
-		save.click();
-
-		await waitFor(() => errorToasts.length > 0, 'the refusal appears');
-		assert.equal(errorToasts.length, 1, 'exactly one failure toast');
-		assertHonest(errorToasts[0], API_KEY_REFUSAL);
-		assert.equal(successToasts.length, 0, 'no false success is shown');
-		assert.deepEqual(externalRequests, [], 'no external request is made');
-		assert.deepEqual(openedUrls, [], 'no popup is opened');
-	}
-);
 
 test(
 	'support bundle generation shows the demo refusal without an archive',

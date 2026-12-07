@@ -159,6 +159,30 @@ test('seeded server content reads back from local fixtures only', () => {
 	assert.equal(operations.countsByOutcome.success, 1);
 });
 
+test('paper fixture copy matches the installed mods surface', () => {
+	const mods = demoMods(PAPER);
+	assert.deepEqual(
+		mods.map((mod) => mod.fileName),
+		['demo-essentials-1.0.0.jar'],
+		'the Mods surface shows the installed plugin'
+	);
+
+	const install = demoActivity(PAPER).find((entry) => entry.event === 'mod.install');
+	assert.ok(install, 'the install activity is seeded');
+	assert.equal(
+		JSON.parse(install.properties).outcome,
+		'success',
+		'the activity does not promise a staged batch with no batch surface'
+	);
+	assert.doesNotMatch(install.properties, /staged|batch|pending/i);
+
+	const backups = demoBackups(PAPER);
+	assert.ok(
+		backups.every((backup) => !/before-plugin-update|staged|batch/i.test(backup.name)),
+		'backup names do not promise plugin prep the surface cannot show'
+	);
+});
+
 test('unknown servers are refused instead of returning another server fixture', () => {
 	const runtime = runtimeWithContent();
 	const files = handler(runtime, 'carbonpanel.v1.FileService');

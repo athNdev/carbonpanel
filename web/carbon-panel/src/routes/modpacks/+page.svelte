@@ -50,6 +50,7 @@ one at https://mozilla.org/MPL/2.0/.
 	} from '$lib/proto/carbonpanel/v1/modpack_pb';
 	import { SearchModpacksRequestSchema } from '$lib/proto/carbonpanel/v1/modpack_pb';
 	import { NodeStatus } from '$lib/proto/carbonpanel/v1/node_pb';
+	import { isPublicDemoSession } from '$lib/api/panel-session';
 	import { rpcClient, wasRpcErrorToasted } from '$lib/api/rpc-client';
 	import { formatRpcError, inlineRpcMessage } from '$lib/api/rpc-error';
 	import { debounce } from 'lodash-es';
@@ -93,6 +94,10 @@ one at https://mozilla.org/MPL/2.0/.
 	let indexerName = $derived(selectedIndexer === 'fuego' ? 'CurseForge' : 'Modrinth');
 	let detailPack = $state<IndexedModpack | null>(null);
 	let showDetails = $state(false);
+	const demoMode = isPublicDemoSession();
+	const SYNC_REFUSAL = 'Syncing modpack indexes is not available in the public demo.';
+	const CREATE_SERVER_REFUSAL =
+		'Creating a server from a modpack is not available in the public demo.';
 	const downloadCount = new Intl.NumberFormat(undefined, { notation: 'compact' });
 
 	let libraryTabs = $derived([
@@ -133,7 +138,7 @@ one at https://mozilla.org/MPL/2.0/.
 			searchModpacks()
 		]);
 
-		if (searchResults && searchResults.total === 0 && !searchParams.query) {
+		if (searchResults && searchResults.total === 0 && !searchParams.query && !demoMode) {
 			syncModpacks();
 		}
 	});
@@ -194,6 +199,10 @@ one at https://mozilla.org/MPL/2.0/.
 	}
 
 	async function _syncModpacks() {
+		if (demoMode) {
+			toast.error(SYNC_REFUSAL);
+			return;
+		}
 		syncing = true;
 		try {
 			const result = await rpcClient.modpack.syncModpacks({
@@ -391,6 +400,10 @@ one at https://mozilla.org/MPL/2.0/.
 	}
 
 	async function handleUseInServer(modpack: IndexedModpack) {
+		if (demoMode) {
+			toast.error(CREATE_SERVER_REFUSAL);
+			return;
+		}
 		try {
 			const res = await rpcClient.node.listNodes({});
 			const active = (res.nodes || []).filter((n) => n.enabled && n.status === NodeStatus.ONLINE);
@@ -949,13 +962,22 @@ one at https://mozilla.org/MPL/2.0/.
 							<option value="custom">Custom</option>
 						</CarbonSelect>
 
-						<CarbonTextInput
-							type="password"
-							label="Auth token (optional)"
-							placeholder="Bearer token or GitHub PAT"
-							bind:value={remoteAuthToken}
-							disabled={importingRemote}
-						/>
+						{#if demoMode}
+							<p
+								class="self-end font-sans text-xs text-muted-foreground"
+								data-demo-remote-token-refusal
+							>
+								Auth tokens and remote imports are unavailable in the public demo.
+							</p>
+						{:else}
+							<CarbonTextInput
+								type="password"
+								label="Auth token (optional)"
+								placeholder="Bearer token or GitHub PAT"
+								bind:value={remoteAuthToken}
+								disabled={importingRemote}
+							/>
+						{/if}
 					</div>
 
 					<CarbonTextInput

@@ -166,7 +166,7 @@ const BACKUP_SEEDS: Record<DemoContentServerId, BackupSeed[]> = {
 			status: 'completed'
 		},
 		{
-			name: 'demo-paper-manual-before-plugin-batch',
+			name: 'demo-paper-manual-before-plugin-install',
 			sizeBytes: 199_229_440n,
 			minutesAgo: 6 * 24 * 60,
 			locked: false,
@@ -256,7 +256,7 @@ const ACTIVITY_SEEDS: Record<DemoContentServerId, ActivitySeed[]> = {
 			minutesAgo: 6 * 24 * 60,
 			subjectType: 'mod',
 			properties: {
-				outcome: 'staged',
+				outcome: 'success',
 				display_name: 'Demo Essentials',
 				file: 'demo-essentials-1.0.0.jar'
 			}
