@@ -790,7 +790,10 @@ func ApplyOverrides(overrides *v1.DockerOverrides, config *container.Config, hos
 		hostConfig.ReadonlyRootfs = true
 	}
 	if len(overrides.GetSecurityOpt()) > 0 {
-		hostConfig.SecurityOpt = overrides.GetSecurityOpt()
+		// Merge instead of replace so no-new-privileges survives a custom
+		// seccomp or AppArmor profile. ValidateDockerSecurityOpts refuses a
+		// conflicting value before this runs.
+		hostConfig.SecurityOpt = mergeSecurityOpts(hostConfig.SecurityOpt, overrides.GetSecurityOpt())
 	}
 
 	// Apply PIDs limit (fork bomb guard)
@@ -861,11 +864,9 @@ func applyServerRootfs(hostConfig *container.HostConfig, config *container.Confi
 	}
 	config.Env = append(filteredEnv, skipNsswitchConfEnv+"=TRUE")
 	applyServerWorkTemp(config, hostConfig)
-	for i := range hostConfig.Mounts {
-		if hostConfig.Mounts[i].Target == "/data" {
-			hostConfig.Mounts[i].ReadOnly = false
-		}
-	}
+	// The base /data bind is writable. A read-only /data override is left in
+	// place so runtimeprofile refuses it before create instead of silently
+	// widening the mount and letting the bootstrap fail later.
 }
 
 // validateServerPorts rejects out-of-range container-side ports before any

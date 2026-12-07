@@ -314,18 +314,18 @@ func TestPreflightAcceptsASupportedNonRootUser(t *testing.T) {
 	}
 }
 
-func TestPreflightWarnsWhenAnOverrideDropsNoNewPrivileges(t *testing.T) {
-	overrides := &v1.DockerOverrides{SecurityOpt: []string{"seccomp=unconfined"}}
+func TestPreflightKeepsNoNewPrivilegesWithCustomSecurityOpt(t *testing.T) {
+	overrides := &v1.DockerOverrides{SecurityOpt: []string{"seccomp=./custom.json"}}
 	profile := DescribeRuntime(resolvedMinecraftContainer(overrides, false))
 
-	if !hasIssue(profile, RuntimeIssueNoNewPrivilegesDisabled) {
-		t.Fatalf("issues = %v, want no_new_privileges_disabled", issueCodes(profile))
+	if hasIssue(profile, RuntimeIssueNoNewPrivilegesDisabled) {
+		t.Fatalf("issues = %v, want no_new_privileges_disabled absent", issueCodes(profile))
 	}
 	if profile.Fatal() {
 		t.Fatalf("a confinement warning stopped creation: %v", issueCodes(profile))
 	}
 	if err := PreflightProfile(profile); err != nil {
-		t.Fatalf("a warning must not refuse creation: %v", err)
+		t.Fatalf("a supported security option must not refuse creation: %v", err)
 	}
 }
 

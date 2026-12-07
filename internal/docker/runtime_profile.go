@@ -62,6 +62,10 @@ const (
 	RuntimeIssueReadOnlyRootUserMod          = runtimeprofile.RuntimeIssueReadOnlyRootUserMod
 	RuntimeIssueSensitiveMount               = runtimeprofile.RuntimeIssueSensitiveMount
 	RuntimeIssueTmpfsReplaced                = runtimeprofile.RuntimeIssueTmpfsReplaced
+	RuntimeIssueTmpfsUnsupported             = runtimeprofile.RuntimeIssueTmpfsUnsupported
+	RuntimeIssueDataMountVolatile            = runtimeprofile.RuntimeIssueDataMountVolatile
+	RuntimeIssueWorkTempReadOnly             = runtimeprofile.RuntimeIssueWorkTempReadOnly
+	RuntimeIssueSkipChownOwnerMismatch       = runtimeprofile.RuntimeIssueSkipChownOwnerMismatch
 )
 
 var ErrRuntimeIncompatible = runtimeprofile.ErrRuntimeIncompatible

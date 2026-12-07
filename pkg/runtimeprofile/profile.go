@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/mount"
 )
 
 // SkipNsswitchConf tells the itzg image not to rewrite /etc/nsswitch.conf.
@@ -191,6 +192,18 @@ const (
 	// RuntimeIssueTmpfsReplaced is raised when a bind or volume covers /tmp
 	// and therefore replaces the default noexec tmpfs.
 	RuntimeIssueTmpfsReplaced RuntimeIssueCode = "tmpfs_replaced"
+	// RuntimeIssueTmpfsUnsupported is raised when an ephemeral tmpfs is
+	// requested at a path outside the explicit capability matrix.
+	RuntimeIssueTmpfsUnsupported RuntimeIssueCode = "tmpfs_unsupported_path"
+	// RuntimeIssueDataMountVolatile is raised when /data itself is a tmpfs, so
+	// the world would disappear on the next restart.
+	RuntimeIssueDataMountVolatile RuntimeIssueCode = "data_mount_volatile"
+	// RuntimeIssueWorkTempReadOnly is raised when /data/.tmp, where modpack
+	// downloads and native libraries are written, is read-only.
+	RuntimeIssueWorkTempReadOnly RuntimeIssueCode = "work_temp_read_only"
+	// RuntimeIssueSkipChownOwnerMismatch is raised when SKIP_CHOWN tells the
+	// bootstrap not to chown /data even though it is owned by another uid.
+	RuntimeIssueSkipChownOwnerMismatch RuntimeIssueCode = "skip_chown_owner_mismatch"
 )
 
 // RuntimeIssue is one compatibility finding with an actionable remedy.
@@ -300,6 +313,7 @@ type RuntimeProfile struct {
 	RootStartDropUser bool
 	ReadOnlyRootfs    bool
 	DataMount         string
+	DataMountType     mount.Type
 	DataWritable      bool
 	Tmpfs             map[string]string
 	CapAdd            []string
@@ -313,7 +327,13 @@ type RuntimeProfile struct {
 	// SkipDataChown is true when SKIP_CHOWN is set so the image will not
 	// recursively chown /data on this start.
 	SkipDataChown bool
-	Issues        []RuntimeIssue
+	// GameUID and GameGID are the numeric ids the image will run as when they
+	// can be determined from config.User or the itzg UID/GID environment.
+	// GameIDsKnown is false when the ids cannot be resolved before boot.
+	GameUID      int
+	GameGID      int
+	GameIDsKnown bool
+	Issues       []RuntimeIssue
 }
 
 // Fatal reports whether any issue blocks a boot.
@@ -376,6 +396,7 @@ func DescribeRuntime(spec RuntimeSpec) RuntimeProfile {
 			if containerPath(m.Target) == "/data" {
 				// Docker last-wins when two mounts share a target.
 				profile.DataMount = m.Source
+				profile.DataMountType = m.Type
 				profile.DataWritable = !m.ReadOnly
 			}
 		}
@@ -399,6 +420,13 @@ func DescribeRuntime(spec RuntimeSpec) RuntimeProfile {
 		// An explicit non-root user cannot perform the root-then-drop
 		// bootstrap; the image must already own the data.
 		profile.RootStartDropUser = spec.MinecraftImage && uid == 0
+	}
+	if uid, ok := gameUID(spec); ok {
+		profile.GameUID = uid
+		if gid, gidOK := gameGID(spec); gidOK {
+			profile.GameGID = gid
+			profile.GameIDsKnown = true
+		}
 	}
 	profile.Issues = runtimeIssues(spec, profile)
 	sort.SliceStable(profile.Issues, func(a, b int) bool {
@@ -507,6 +535,14 @@ func runtimeIssues(spec RuntimeSpec, profile RuntimeProfile) []RuntimeIssue {
 			Remedy:   "make the /data mount writable; a read-only world cannot be created or updated",
 		})
 	}
+	if profile.DataMountType == mount.TypeTmpfs {
+		issues = append(issues, RuntimeIssue{
+			Code:     RuntimeIssueDataMountVolatile,
+			Severity: RuntimeFatal,
+			Detail:   "the effective /data mount is a tmpfs",
+			Remedy:   "bind a persistent server data directory at /data; a tmpfs world is lost on every restart",
+		})
+	}
 
 	if uid, ok := resolveRuntimeUser(profile.User); ok && uid != 0 && spec.DataOwnerUID != nil && *spec.DataOwnerUID != uid {
 		issues = append(issues, RuntimeIssue{
@@ -515,6 +551,17 @@ func runtimeIssues(spec RuntimeSpec, profile RuntimeProfile) []RuntimeIssue {
 			Detail:   fmt.Sprintf("the container runs as uid %d but the world directory is owned by uid %d", uid, *spec.DataOwnerUID),
 			Remedy:   "chown the data directory to the runtime uid:gid, or run the image as root and let its bootstrap drop privileges",
 		})
+	}
+
+	if profile.RootStartDropUser && profile.SkipDataChown && spec.DataOwnerUID != nil {
+		if uid, ok := gameUID(spec); ok && uid != 0 && uid != *spec.DataOwnerUID {
+			issues = append(issues, RuntimeIssue{
+				Code:     RuntimeIssueSkipChownOwnerMismatch,
+				Severity: RuntimeFatal,
+				Detail:   fmt.Sprintf("SKIP_CHOWN=TRUE but /data is owned by uid %d instead of the game uid %d", *spec.DataOwnerUID, uid),
+				Remedy:   "unset SKIP_CHOWN so the bootstrap can chown /data, or chown the data directory to the game uid before starting",
+			})
+		}
 	}
 
 	if profile.MinecraftImage && profile.RootStartDropUser && profile.ReadOnlyRootfs {
@@ -550,6 +597,7 @@ func runtimeIssues(spec RuntimeSpec, profile RuntimeProfile) []RuntimeIssue {
 				})
 			}
 		}
+		issues = append(issues, capabilityMatrixIssues(spec, profile)...)
 	}
 
 	if spec.Daemon != nil && spec.Daemon.Rootless && profile.MinecraftImage && profile.RootStartDropUser &&
@@ -702,6 +750,70 @@ func runtimeIssues(spec RuntimeSpec, profile RuntimeProfile) []RuntimeIssue {
 			Detail:   fmt.Sprintf("storage.container_writable_mb is %d MB but the root filesystem is read-only", spec.WritableLayerMB),
 			Remedy:   "leave the cap at 0 for a read-only root, or set it only for an image that writes outside /data",
 		})
+	}
+
+	return issues
+}
+
+// capabilityMatrixIssues validates the explicit mount contract: tmpfs is only
+// accepted at declared ephemeral paths, and required-writable paths reject
+// read-only mounts before Docker is asked to create anything.
+func capabilityMatrixIssues(spec RuntimeSpec, profile RuntimeProfile) []RuntimeIssue {
+	var issues []RuntimeIssue
+
+	for target := range profile.Tmpfs {
+		cleaned := containerPath(target)
+		if cleaned == "/data" {
+			issues = append(issues, RuntimeIssue{
+				Code:     RuntimeIssueDataMountVolatile,
+				Severity: RuntimeFatal,
+				Detail:   "the effective /data mount is a tmpfs",
+				Remedy:   "bind a persistent server data directory at /data; a tmpfs world is lost on every restart",
+			})
+			continue
+		}
+		if !TmpfsAtSupportedPath(cleaned) {
+			issues = append(issues, RuntimeIssue{
+				Code:     RuntimeIssueTmpfsUnsupported,
+				Severity: RuntimeFatal,
+				Detail:   fmt.Sprintf("tmpfs is requested at %q: %s", cleaned, tmpfsUnsupportedReason(cleaned)),
+				Remedy:   "mount tmpfs only at /tmp, /run or /var/tmp, and keep the world and work-temp directory on a persistent /data bind",
+			})
+		}
+	}
+
+	for _, m := range spec.HostConfig.Mounts {
+		target := containerPath(m.Target)
+		if target == "/data" {
+			continue // the effective /data mount is validated above
+		}
+		if m.Type == mount.TypeTmpfs {
+			if !TmpfsAtSupportedPath(target) {
+				issues = append(issues, RuntimeIssue{
+					Code:     RuntimeIssueTmpfsUnsupported,
+					Severity: RuntimeFatal,
+					Detail:   fmt.Sprintf("tmpfs is requested at %q: %s", target, tmpfsUnsupportedReason(target)),
+					Remedy:   "mount tmpfs only at /tmp, /run or /var/tmp, and keep the world and work-temp directory on a persistent /data bind",
+				})
+			}
+			continue
+		}
+		if _, required := writablePathRequirement(target); required && m.ReadOnly {
+			code := RuntimeIssueDataMountReadOnly
+			detail := fmt.Sprintf("/data is mounted read-only during bootstrap from %q", m.Source)
+			remedy := "make the /data mount writable; the image must build the world on first start"
+			if target == "/data/.tmp" {
+				code = RuntimeIssueWorkTempReadOnly
+				detail = fmt.Sprintf("/data/.tmp is mounted read-only from %q", m.Source)
+				remedy = "make the /data/.tmp mount writable; modpack downloads and native libraries are written there"
+			}
+			issues = append(issues, RuntimeIssue{
+				Code:     code,
+				Severity: RuntimeFatal,
+				Detail:   detail,
+				Remedy:   remedy,
+			})
+		}
 	}
 
 	return issues
