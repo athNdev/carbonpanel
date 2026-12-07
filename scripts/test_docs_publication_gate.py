@@ -473,8 +473,10 @@ class PagesBaselineTests(unittest.TestCase):
         latest = jobs["136544870678"]
         latest["steps"][-1]["conclusion"] = "failure"
         baseline, reason = gate.pages_deployment_identity(deployments, statuses, jobs.get)
-        self.assertIsNone(baseline)
-        self.assertIn("unverified final Pages step", reason)
+        self.assertEqual(reason, "")
+        self.assertEqual(baseline["deployment_id"], self.DEPLOYMENT)
+        self.assertTrue(baseline["degraded"])
+        self.assertEqual(baseline["degraded_from"], ["7951625248"])
         # A job with zero recognized Pages deploy steps never deployed: it is a
         # benign no-op, so the scan continues to the older real success.
         latest["steps"] = []
@@ -482,6 +484,7 @@ class PagesBaselineTests(unittest.TestCase):
         self.assertEqual(reason, "")
         self.assertEqual(baseline["deployment_id"], self.DEPLOYMENT)
         self.assertEqual(baseline["run_id"], self.RUN)
+        self.assertFalse(baseline["degraded"])
 
     def deployment_records(self, specs):
         """Build deployment/status/job records from (created, id, sha, state, steps)."""
@@ -526,7 +529,7 @@ class PagesBaselineTests(unittest.TestCase):
                           baseline["artifact_verified"]),
                          ("8148964970", "601234567", True))
 
-    def test_attempted_failed_deploy_step_stops_the_scan(self):
+    def test_attempted_failed_deploy_step_defers_to_older_verified_deploy(self):
         failed = {"id": 8154395647, "environment": "github-pages",
                   "sha": "5" * 40, "created_at": "2026-11-29T12:00:00Z"}
         older = {"id": 8148964970, "environment": "github-pages",
@@ -557,17 +560,43 @@ class PagesBaselineTests(unittest.TestCase):
                                    "steps": [
                     {"number": 1, "name": "Deploy the final canonical artifact",
                      "conclusion": "success"}]})
+            if "/runs/100/artifacts" in url:
+                return json.dumps({"artifacts": [
+                    {"id": 900100, "name": "github-pages", "expired": False}]})
             raise AssertionError(f"unexpected API read: {url}")
 
         with patch.object(gate, "github_api", return_value=(
                 api, "https://api.github.com/repos/athNdev/carbonpanel")):
             baseline, reason = gate.pages_baseline("athNdev/carbonpanel")
-        self.assertIsNone(baseline)
-        self.assertIn("unverified final Pages step", reason)
+        # One failed Pages step must not wedge every later run: the older
+        # verified deployment is resolved and named as degraded. Its bytes are
+        # still re-proved against live Pages by fetch-prior-pages before use.
+        self.assertEqual(reason, "")
+        self.assertEqual(baseline["deployment_id"], "8148964970")
+        self.assertEqual(baseline["run_id"], "100")
+        self.assertEqual(baseline["artifact_id"], "900100")
+        self.assertTrue(baseline["artifact_verified"])
+        self.assertTrue(baseline["degraded"])
+        self.assertEqual(baseline["degraded_from"], ["8154395647"])
         deployment_reads = [url for url in reads if "/deployments?" in url]
         self.assertEqual(len(deployment_reads), 1)
         self.assertIn("page=1", deployment_reads[0])
-        self.assertFalse(any("/artifacts" in url for url in reads))
+
+    def test_failed_deploy_step_without_older_verified_deploy_stays_fatal(self):
+        deployments, statuses, jobs = self.deployment_records([
+            ("2026-11-29T12:00:00Z", "8154395647", "5" * 40, "success", [
+                {"number": 1, "name": "Deploy the final canonical artifact",
+                 "conclusion": "failure"}]),
+            ("2026-11-28T22:00:00Z", "8148964970", self.SHA, "success", [
+                {"number": 1, "name": "Deploy the final canonical artifact",
+                 "conclusion": "cancelled"}]),
+        ])
+        identity, reason = gate.pages_deployment_identity(
+            deployments, statuses, jobs.get)
+        self.assertIsNone(identity)
+        self.assertIn("unverified Pages steps", reason)
+        self.assertIn("8154395647", reason)
+        self.assertIn("8148964970", reason)
 
     def test_pagination_reads_older_page_after_no_op_records(self):
         page_one = [{"id": 8100000000 + index, "environment": "github-pages",

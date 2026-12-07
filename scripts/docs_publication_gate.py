@@ -559,6 +559,7 @@ def pages_deployment_identity(deployments, statuses_by_id, get_job,
         return None, "no github-pages deployment was observed"
     candidates.sort(key=lambda item: (str(item.get("created_at") or ""),
                                       int(item.get("id") or 0)), reverse=True)
+    unverified = []
     for deployment in candidates:
         statuses = statuses_by_id.get(str(deployment.get("id"))) or []
         if not statuses:
@@ -597,11 +598,25 @@ def pages_deployment_identity(deployments, statuses_by_id, get_job,
             continue
         step, artifact_name = max(attempted, key=lambda entry: entry[0]["number"])
         if step.get("conclusion") != "success":
-            return None, f"deployment {deployment.get('id')} has an unverified final Pages step"
+            # A completed but unsuccessful Pages deploy step does not prove the
+            # bytes it may have written. It is not silently trusted and it is
+            # not fatal on its own: remember it and keep looking for an older
+            # deployment whose deploy step really succeeded. Every caller must
+            # re-prove the resolved artifact against live bytes before it
+            # writes (fetch-prior-pages requires exact equality), so an older
+            # verified deployment stays a safe baseline. Returning fatal here
+            # instead let one failed rollback step wedge every later run, since
+            # no publication could ever replace the poisoned record.
+            unverified.append(str(deployment.get("id")))
+            continue
         return {"deployment_id": str(deployment.get("id")), "run_id": run_id,
                 "sha": str(deployment.get("sha") or ""),
                 "job_id": job_id, "deploy_step": step["name"], "artifact_name": artifact_name,
-                "environment": environment, "state": "success"}, ""
+                "environment": environment, "state": "success",
+                "degraded": bool(unverified), "degraded_from": unverified}, ""
+    if unverified:
+        return None, (f"{PAGES_DEPLOYMENT_EXHAUSTED}; unverified Pages steps on "
+                      f"deployment(s) {', '.join(unverified)}")
     return None, PAGES_DEPLOYMENT_EXHAUSTED
 
 
@@ -801,8 +816,9 @@ def pages_baseline(repository):
         if identity:
             break
         # Only benign exhaustion (every observed record was a non-deploying
-        # no-op) may advance to older pages; any fatal identity stops here.
-        if reason != PAGES_DEPLOYMENT_EXHAUSTED:
+        # no-op or an unverified step above a missing success) may advance to
+        # older pages; any fatal identity stops here.
+        if not reason.startswith(PAGES_DEPLOYMENT_EXHAUSTED):
             return None, reason
     if not identity:
         return None, reason

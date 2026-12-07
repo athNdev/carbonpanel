@@ -678,6 +678,9 @@ jobs:
           BASE=$(python3 scripts/docs_publication_gate.py pages-baseline \
             --repository "$GITHUB_REPOSITORY")
           test "$(printf '%s' "$BASE" | jq -r .artifact_verified)" = "true"
+          if [ "$(printf '%s' "$BASE" | jq -r '.degraded // false')" = "true" ]; then
+            echo "::warning::Pages baseline skipped unverified deployment(s) $(printf '%s' "$BASE" | jq -c '.degraded_from'); live bytes must still match the artifact exactly"
+          fi
           RESULT=$(python3 scripts/docs_publication_gate.py fetch-prior-pages \
             --site .website-build/prior-site --repository "$GITHUB_REPOSITORY" \
             --artifact-id "$(printf '%s' "$BASE" | jq -r .artifact_id)" \
