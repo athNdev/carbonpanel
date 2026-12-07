@@ -279,6 +279,10 @@ func (s *Server) setupHandler() {
 	// catch-all, which otherwise answers 200 HTML for any unknown path).
 	mux.HandleFunc("/healthz", handlers.NewHealthHandler(s.startedAt, nil))
 	mux.HandleFunc("/readyz", handlers.NewHealthHandler(s.startedAt, s.dbReady))
+	// Additive structured projection. /readyz remains the lightweight
+	// process/database gate; this endpoint adds runtime and game evidence
+	// without changing /readyz's status code or payload.
+	mux.HandleFunc("/readyz/detail", handlers.NewReadinessHandler(s.healthReadiness))
 	mux.HandleFunc("/health/detail", handlers.NewLayeredHealthHandler(s.healthSnapshot))
 
 	// Register OIDC HTTP handlers. These are deliberately plain HTTP routes,
@@ -799,10 +803,10 @@ func (s *Server) SetReconcilerNudge(fn func(serverID string)) {
 	}
 }
 
-// healthSnapshot observes each layer with a bounded deadline. A layer that
-// cannot be observed is reported as unknown, never as healthy: a green answer
-// must mean evidence, not a missing check.
-func (s *Server) healthSnapshot(ctx context.Context) health.Snapshot {
+// healthInput observes each layer with a bounded deadline. A layer that cannot
+// be observed is reported as unknown, never as healthy: a green answer must
+// mean evidence, not a missing check.
+func (s *Server) healthInput(ctx context.Context) health.Input {
 	in := health.Input{
 		StartedAt:      s.startedAt,
 		CheckedAt:      time.Now(),
@@ -857,7 +861,19 @@ func (s *Server) healthSnapshot(ctx context.Context) health.Snapshot {
 		}
 	}
 
-	return health.Compute(in)
+	return in
+}
+
+// healthSnapshot returns the layered aggregate used by /health/detail.
+func (s *Server) healthSnapshot(ctx context.Context) health.Snapshot {
+	return health.Compute(s.healthInput(ctx))
+}
+
+// healthReadiness returns the structured per-check projection used by
+// /readyz/detail. It shares healthInput's observations so the two diagnostics
+// cannot disagree about what was measured or when.
+func (s *Server) healthReadiness(ctx context.Context) health.Readiness {
+	return health.ComputeReadiness(s.healthInput(ctx))
 }
 
 // observeRuntime fans out Docker pings across enabled nodes. One down node is
