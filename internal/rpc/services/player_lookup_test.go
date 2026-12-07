@@ -673,6 +673,129 @@ func TestUndoPlayerActionAllowlistAddClearsAccessStateAndPreservesFlags(t *testi
 	}
 }
 
+// The earlier allowlist bookkeeping wrote the bare literal "allowlist" as the
+// access-state source. Those rows must decode as PANEL_DB, not PRESENCE.
+func TestWhitelistLegacySourceDecodesAsPanelDB(t *testing.T) {
+	svc, store, _, _ := newPlayerTestService(t)
+
+	identity, err := store.EnsurePlayerIdentity(context.Background(), lookupUUID, "LegacyAllowlist", "", "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RecordPlayerAccess(context.Background(), storage.PlayerAccessState{
+		IdentityID: identity.ID, ServerID: "srv-1", Whitelisted: true,
+		Source: "allowlist", Confidence: "detected", ObservedAt: time.Now().UTC(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	res, err := svc.ListPlayerAccess(context.Background(), connect.NewRequest(&v1.ListPlayerAccessRequest{
+		IdentityKey: identity.ID, ServerId: "srv-1",
+	}))
+	if err != nil {
+		t.Fatalf("ListPlayerAccess: %v", err)
+	}
+	if len(res.Msg.States) != 1 || res.Msg.States[0].Observation == nil {
+		t.Fatalf("access states = %+v", res.Msg.States)
+	}
+	if got := res.Msg.States[0].Observation.Source; got != v1.PlayerDataSource_PLAYER_DATA_SOURCE_PANEL_DB {
+		t.Fatalf("legacy allowlist source = %v, want PANEL_DB", got)
+	}
+
+	// Both the legacy literal and the current manual source map the same way.
+	for _, src := range []string{"allowlist", storage.SourceManualAllowlist} {
+		if got := playerSourceEnum(src); got != v1.PlayerDataSource_PLAYER_DATA_SOURCE_PANEL_DB {
+			t.Fatalf("playerSourceEnum(%q) = %v, want PANEL_DB", src, got)
+		}
+	}
+}
+
+func TestUndoPlayerActionAllowlistRemoveEnsuresAccessStateAndPreservesFlags(t *testing.T) {
+	svc, store, source, _ := newPlayerTestService(t)
+	svc.SetEdition("java")
+
+	identity, err := store.EnsurePlayerIdentity(context.Background(), lookupUUID, "Existing", "", "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RecordPlayerAccess(context.Background(), storage.PlayerAccessState{
+		IdentityID: identity.ID, ServerID: "srv-1",
+		Operator: true, OpLevel: 4, Banned: true, BanReason: "grief", Mute: true,
+		Source: "rcon", Confidence: "detected", ObservedAt: time.Now().UTC().Add(-time.Hour),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	remove, err := svc.SetWhitelistEntry(context.Background(), connect.NewRequest(&v1.SetWhitelistEntryRequest{
+		ServerId: "srv-1", IdentityKey: identity.ID, PlayerName: "Existing", Remove: true, RequestId: "wl-undo-remove-1",
+	}))
+	if err != nil {
+		t.Fatalf("allowlist remove: %v", err)
+	}
+	undoToken := remove.Msg.Outcome.Results[0].UndoToken
+	if undoToken == "" {
+		t.Fatal("allowlist remove did not expose an undo token")
+	}
+	undo, err := svc.UndoPlayerAction(context.Background(), connect.NewRequest(&v1.UndoPlayerActionRequest{
+		ServerId: "srv-1", UndoToken: undoToken, RequestId: "wl-undo-remove-2",
+	}))
+	if err != nil {
+		t.Fatalf("undo allowlist remove: %v", err)
+	}
+	if !undo.Msg.Outcome.Results[0].Success || source.lastWhitelistRemove || source.allowlist != 2 {
+		t.Fatalf("undo did not re-add the allowlist entry: result=%+v source=%+v", undo.Msg.Outcome.Results[0], source)
+	}
+
+	var state storage.PlayerAccessState
+	if err := store.DB().Where("identity_id = ? AND server_id = ?", identity.ID, "srv-1").First(&state).Error; err != nil {
+		t.Fatalf("access state: %v", err)
+	}
+	if !state.Whitelisted {
+		t.Fatalf("undo of allowlist remove left whitelisted=false: %+v", state)
+	}
+	if !state.Banned || state.BanReason != "grief" || !state.Operator || state.OpLevel != 4 || !state.Mute {
+		t.Fatalf("undo clobbered other access flags: %+v", state)
+	}
+}
+
+func TestUndoPlayerActionAllowlistAddWithoutAccessRowIsNoOp(t *testing.T) {
+	svc, store, source, _ := newPlayerTestService(t)
+	svc.SetEdition("java")
+
+	identity, err := store.EnsurePlayerIdentity(context.Background(), lookupUUID, "Existing", "", "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	add, err := svc.SetWhitelistEntry(context.Background(), connect.NewRequest(&v1.SetWhitelistEntryRequest{
+		ServerId: "srv-1", IdentityKey: identity.ID, PlayerName: "Existing", RequestId: "wl-undo-missing-1",
+	}))
+	if err != nil {
+		t.Fatalf("allowlist add: %v", err)
+	}
+	// Simulate a row that predates access-state bookkeeping (or was pruned
+	// elsewhere): clearing a missing row must be a successful no-op.
+	if err := store.DB().Where("identity_id = ? AND server_id = ?", identity.ID, "srv-1").
+		Delete(&storage.PlayerAccessState{}).Error; err != nil {
+		t.Fatal(err)
+	}
+	undo, err := svc.UndoPlayerAction(context.Background(), connect.NewRequest(&v1.UndoPlayerActionRequest{
+		ServerId: "srv-1", UndoToken: add.Msg.Outcome.Results[0].UndoToken, RequestId: "wl-undo-missing-2",
+	}))
+	if err != nil {
+		t.Fatalf("undo allowlist add without access row: %v", err)
+	}
+	if !undo.Msg.Outcome.Results[0].Success || !source.lastWhitelistRemove || source.allowlist != 2 {
+		t.Fatalf("undo did not remove the allowlist entry: result=%+v source=%+v", undo.Msg.Outcome.Results[0], source)
+	}
+	var count int64
+	if err := store.DB().Model(&storage.PlayerAccessState{}).
+		Where("identity_id = ? AND server_id = ?", identity.ID, "srv-1").Count(&count).Error; err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Fatalf("clear of a missing access row created %d rows", count)
+	}
+}
+
 type portraitLookupProvider struct {
 	fakeSkin
 	get func(context.Context, string, string) (skinAsset, error)

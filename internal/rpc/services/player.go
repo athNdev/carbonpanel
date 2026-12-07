@@ -220,9 +220,11 @@ func playerSourceEnum(src string) v1.PlayerDataSource {
 		return v1.PlayerDataSource_PLAYER_DATA_SOURCE_IDENTITY_SERVICE
 	case "bridge":
 		return v1.PlayerDataSource_PLAYER_DATA_SOURCE_BRIDGE
-	case "panel_db", storage.SourceManualAllowlist:
+	case "panel_db", storage.SourceManualAllowlist, "allowlist":
 		// A manual allowlist add is an operator action recorded in the panel
-		// DB, not a server observation; it has no dedicated wire enum.
+		// DB, not a server observation; it has no dedicated wire enum. The
+		// bare "allowlist" literal is legacy provenance written before the
+		// source was renamed to manual_allowlist, so it decodes the same way.
 		return v1.PlayerDataSource_PLAYER_DATA_SOURCE_PANEL_DB
 	default:
 		return v1.PlayerDataSource_PLAYER_DATA_SOURCE_PRESENCE
@@ -1680,6 +1682,10 @@ func (s *PlayerService) BulkPlayerAction(ctx context.Context, req *connect.Reque
 	}
 	results := make([]*v1.PlayerActionResult, 0, len(msg.IdentityKeys))
 	failures := 0
+	// Post-success access-state bookkeeping and journal finalization must not be
+	// skipped when the client disconnects mid-bulk; detach from cancellation.
+	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
 	for _, key := range msg.IdentityKeys {
 		identity, err := s.identity(ctx, key)
 		if err != nil {
@@ -1710,15 +1716,27 @@ func (s *PlayerService) BulkPlayerAction(ctx context.Context, req *connect.Reque
 			results = append(results, &v1.PlayerActionResult{IdentityKey: key, Success: false, ErrorCode: "source_error", Message: actionErr.Error()})
 			continue
 		}
+		// Mirror the single-target allowlist bookkeeping: an add ensures the
+		// access-state row so the roster can surface a never-joined player, and
+		// a remove clears only the whitelisted bit while preserving the other
+		// observed flags. Neither path creates a session.
+		switch msg.Kind {
+		case "allowlist_add":
+			if ensureErr := s.store.EnsurePlayerAllowlistState(writeCtx, key, msg.ServerId, storage.SourceManualAllowlist); ensureErr != nil {
+				s.log.Error("Failed to persist allowlist access state for %s on %s: %v", key, msg.ServerId, ensureErr)
+			}
+		case "allowlist_remove":
+			if clearErr := s.store.ClearPlayerAllowlistState(writeCtx, key, msg.ServerId); clearErr != nil {
+				s.log.Error("Failed to clear allowlist access state for %s on %s: %v", key, msg.ServerId, clearErr)
+			}
+		}
 		results = append(results, &v1.PlayerActionResult{IdentityKey: key, Success: true, Message: "applied via " + sourceName})
 	}
-	finalCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-	defer cancel()
 	phase := storage.PlayerActionComplete
 	if failures == len(msg.IdentityKeys) {
 		phase = storage.PlayerActionFailed
 	}
-	if err := s.store.AdvancePlayerAction(finalCtx, row.ID, storage.PlayerActionPrepared, phase, fmt.Sprintf("%d of %d failed", failures, len(msg.IdentityKeys))); err != nil {
+	if err := s.store.AdvancePlayerAction(writeCtx, row.ID, storage.PlayerActionPrepared, phase, fmt.Sprintf("%d of %d failed", failures, len(msg.IdentityKeys))); err != nil {
 		s.log.Error("Failed to finalize bulk journal %s: %v", row.ID, err)
 	}
 	s.auditPlayer(ctx, clientIP(req.Peer().Addr), activity.EventPlayerBulk, msg.ServerId, strings.Join(msg.IdentityKeys, ","), msg.RequestId, map[string]any{
@@ -1759,6 +1777,11 @@ func (s *PlayerService) UndoPlayerAction(ctx context.Context, req *connect.Reque
 		return nil, err
 	}
 	name := identity.CurrentName
+	// Undo bookkeeping is post-success work: a client disconnect must not skip
+	// the access-state update, so it runs on a detached timeout like
+	// SetWhitelistEntry.
+	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
 	switch row.Action {
 	case "ban":
 		err = source.Pardon(ctx, name)
@@ -1773,14 +1796,14 @@ func (s *PlayerService) UndoPlayerAction(ctx context.Context, req *connect.Reque
 		if err == nil {
 			// The entry is gone; clear the allowlist bit so the roster cannot
 			// keep claiming an access that no longer exists.
-			if clearErr := s.store.ClearPlayerAllowlistState(ctx, row.IdentityKey, row.ServerID); clearErr != nil {
+			if clearErr := s.store.ClearPlayerAllowlistState(writeCtx, row.IdentityKey, row.ServerID); clearErr != nil {
 				s.log.Error("Failed to clear allowlist access state for %s on %s: %v", row.IdentityKey, row.ServerID, clearErr)
 			}
 		}
 	case "allowlist_remove":
 		err = source.SetWhitelist(ctx, name, false)
 		if err == nil {
-			if ensureErr := s.store.EnsurePlayerAllowlistState(ctx, row.IdentityKey, row.ServerID, storage.SourceManualAllowlist); ensureErr != nil {
+			if ensureErr := s.store.EnsurePlayerAllowlistState(writeCtx, row.IdentityKey, row.ServerID, storage.SourceManualAllowlist); ensureErr != nil {
 				s.log.Error("Failed to persist allowlist access state for %s on %s: %v", row.IdentityKey, row.ServerID, ensureErr)
 			}
 		}

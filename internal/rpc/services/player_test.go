@@ -425,6 +425,110 @@ func TestBulkPartialResultsArePerTarget(t *testing.T) {
 	}
 }
 
+func TestBulkAllowlistAddSurfacesRosterAndRemoveClearsPreservingFlags(t *testing.T) {
+	svc, store, source, _ := newPlayerTestService(t)
+
+	fresh, err := store.EnsurePlayerIdentity(context.Background(), "ffffffff-ffff-ffff-ffff-ffffffffffff", "BulkFresh", "", "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	flagged, err := store.EnsurePlayerIdentity(context.Background(), "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee", "BulkFlagged", "", "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	observedAt := time.Now().UTC().Add(-time.Hour)
+	if err := store.RecordPlayerAccess(context.Background(), storage.PlayerAccessState{
+		IdentityID: flagged.ID, ServerID: "srv-1",
+		Operator: true, OpLevel: 4, Banned: true, BanReason: "grief", Mute: true,
+		Source: "rcon", Confidence: "detected", ObservedAt: observedAt,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	keys := []string{fresh.ID, flagged.ID}
+	add, err := svc.BulkPlayerAction(context.Background(), connect.NewRequest(&v1.BulkPlayerActionRequest{
+		ServerId: "srv-1", Kind: "allowlist_add", IdentityKeys: keys, RequestId: "bulk-allowlist-add-1",
+	}))
+	if err != nil {
+		t.Fatalf("bulk allowlist add: %v", err)
+	}
+	for _, result := range add.Msg.Outcome.Results {
+		if !result.Success {
+			t.Fatalf("bulk allowlist add result: %+v", result)
+		}
+	}
+	if source.allowlist != 2 || source.lastWhitelistRemove {
+		t.Fatalf("bulk add did not apply two allowlist adds: %+v", source)
+	}
+
+	// A never-joined player gets an access-state row and appears in the roster.
+	var freshState storage.PlayerAccessState
+	if err := store.DB().Where("identity_id = ? AND server_id = ?", fresh.ID, "srv-1").First(&freshState).Error; err != nil {
+		t.Fatalf("fresh access state: %v", err)
+	}
+	if !freshState.Whitelisted || freshState.Source != storage.SourceManualAllowlist {
+		t.Fatalf("bulk add did not persist allowlist access state: %+v", freshState)
+	}
+	roster, err := svc.ListPlayers(context.Background(), connect.NewRequest(&v1.ListPlayersRequest{ServerId: "srv-1"}))
+	if err != nil {
+		t.Fatalf("ListPlayers: %v", err)
+	}
+	seen := map[string]*v1.PlayerSummary{}
+	for _, player := range roster.Msg.Players {
+		seen[player.Ref.IdentityKey] = player
+	}
+	if seen[fresh.ID] == nil || !seen[fresh.ID].Whitelisted {
+		t.Fatalf("bulk-added player missing from roster or not whitelisted: %+v", seen[fresh.ID])
+	}
+	if seen[flagged.ID] == nil || !seen[flagged.ID].Whitelisted {
+		t.Fatalf("bulk-added flagged player missing from roster or not whitelisted: %+v", seen[flagged.ID])
+	}
+
+	var flaggedState storage.PlayerAccessState
+	if err := store.DB().Where("identity_id = ? AND server_id = ?", flagged.ID, "srv-1").First(&flaggedState).Error; err != nil {
+		t.Fatalf("flagged access state: %v", err)
+	}
+	if !flaggedState.Whitelisted || !flaggedState.Banned || flaggedState.BanReason != "grief" ||
+		!flaggedState.Operator || flaggedState.OpLevel != 4 || !flaggedState.Mute {
+		t.Fatalf("bulk add clobbered existing access flags: %+v", flaggedState)
+	}
+	if flaggedState.Source != "rcon" || !flaggedState.ObservedAt.Equal(observedAt) {
+		t.Fatalf("bulk add relabeled existing access provenance: %+v", flaggedState)
+	}
+
+	remove, err := svc.BulkPlayerAction(context.Background(), connect.NewRequest(&v1.BulkPlayerActionRequest{
+		ServerId: "srv-1", Kind: "allowlist_remove", IdentityKeys: keys, RequestId: "bulk-allowlist-remove-1",
+	}))
+	if err != nil {
+		t.Fatalf("bulk allowlist remove: %v", err)
+	}
+	for _, result := range remove.Msg.Outcome.Results {
+		if !result.Success {
+			t.Fatalf("bulk allowlist remove result: %+v", result)
+		}
+	}
+	if source.allowlist != 4 || !source.lastWhitelistRemove {
+		t.Fatalf("bulk remove did not apply two allowlist removes: %+v", source)
+	}
+
+	if err := store.DB().Where("identity_id = ? AND server_id = ?", fresh.ID, "srv-1").First(&freshState).Error; err != nil {
+		t.Fatalf("fresh access state after remove: %v", err)
+	}
+	if freshState.Whitelisted {
+		t.Fatalf("bulk remove left whitelisted=true: %+v", freshState)
+	}
+	if err := store.DB().Where("identity_id = ? AND server_id = ?", flagged.ID, "srv-1").First(&flaggedState).Error; err != nil {
+		t.Fatalf("flagged access state after remove: %v", err)
+	}
+	if flaggedState.Whitelisted {
+		t.Fatalf("bulk remove left whitelisted=true: %+v", flaggedState)
+	}
+	if !flaggedState.Banned || flaggedState.BanReason != "grief" ||
+		!flaggedState.Operator || flaggedState.OpLevel != 4 || !flaggedState.Mute {
+		t.Fatalf("bulk remove clobbered other access flags: %+v", flaggedState)
+	}
+}
+
 func TestDeepDataIsBoundedAndProvenanced(t *testing.T) {
 	svc, store, _, _ := newPlayerTestService(t)
 	identity := seedIdentity(t, store, "DeepReader", "99999999-9999-9999-9999-999999999999", "srv-1", time.Now())
