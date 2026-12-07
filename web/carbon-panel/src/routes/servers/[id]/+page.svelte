@@ -161,6 +161,33 @@ one at https://mozilla.org/MPL/2.0/.
 		subViewTabs.find((tab) => tab.id === detailUrl.searchParams.get('tab'))?.id ?? 'overview'
 	);
 
+	// A direct `?tab=` link activates the panel, but the initial viewport starts
+	// at the page header, leaving a tall panel below the fold. Scroll the target
+	// into view exactly once after it mounts. Ordinary tab clicks keep the
+	// visitor's scroll position and focus untouched, and the URL state is
+	// unchanged.
+	const deepLinkTab = (() => {
+		const requested = detailUrl.searchParams.get('tab');
+		return requested && requested !== 'overview' && subViewTabs.some((tab) => tab.id === requested)
+			? requested
+			: null;
+	})();
+	let deepLinkScrollSettled = deepLinkTab === null;
+	$effect(() => {
+		if (deepLinkScrollSettled) return;
+		if (activeTab !== deepLinkTab) {
+			deepLinkScrollSettled = true;
+			return;
+		}
+		if (loading || !server) return;
+		const panel = document.getElementById(`server-detail-tabs-panel-${deepLinkTab}`);
+		if (!panel) return;
+		deepLinkScrollSettled = true;
+		void tick().then(() => {
+			if (activeTab === deepLinkTab) panel.scrollIntoView({ block: 'start' });
+		});
+	});
+
 	// OSS-464: the editable sections (Overview → Server Settings, Configuration,
 	// Routing) stay mounted once visited so unsaved edits — and their registry
 	// entries — survive tab switches. Deep links start with their target
