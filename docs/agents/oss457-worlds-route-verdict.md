@@ -15,7 +15,9 @@ OSS-457 is a mixed ticket:
 - The "legacy World View tab" removal is **already shipped**: the server detail page has one
   `World` tab and opens World View as a dialog; there is no duplicate tab.
 
-Only `VERDICT.md` is committed with this report.
+Only `docs/agents/oss457-worlds-route-verdict.md` is committed with this report. The route
+disposition below is evidence for the owner's delete-vs-amend call, which remains open (see
+"Reconciliation with the prior coordination audit"); this report does not decide it.
 
 ## 1. Datapack Enter fix (shipped, tested)
 
@@ -46,7 +48,7 @@ The handler both cancels the implicit submit and runs only `search()`.
 - Index: `web/carbon-panel/src/routes/worlds/+page.svelte` — real page with
   `CarbonPageHeader title="World View"` (`:188`), target rows keyed by `targetHref(target)`
   (`:326-339`), and the `resolve('/worlds/[server]/[world]', ...)` link builder (`:164-171`).
-- Detail: `web/carbon-panel/src/routes/worlds/[server]/[world]/+page.svelte:8-10` renders
+- Detail: `web/carbon-panel/src/routes/worlds/[server]/[world]/+page.svelte:7-9` renders
   `WorldViewWorkspace serverId={page.params.server} worldKey={page.params.world}`.
 - Rendering is client-side (`web/carbon-panel/src/routes/+layout.ts:1-3`: `ssr = false`,
   `prerender = false`), so the dynamic route is resolved by the SPA router rather than a
