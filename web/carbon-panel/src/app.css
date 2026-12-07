@@ -828,9 +828,14 @@ one at https://mozilla.org/MPL/2.0/.
 		overflow-x: auto;
 		-webkit-overflow-scrolling: touch;
 	}
+	/*
+		Inline SVG in this app is UI iconography, sized by the control that owns
+		it. Applying height:auto to it at this breakpoint let a tight header
+		shrink the modal close glyph along with its 32px button. Content media
+		keeps the safety net; icons keep the size their component chose.
+	*/
 	img,
 	video,
-	svg,
 	canvas {
 		max-width: 100%;
 		height: auto;
