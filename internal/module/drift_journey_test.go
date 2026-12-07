@@ -32,6 +32,7 @@ type moduleDaemon struct {
 	containers    []map[string]any
 	inspect       map[string]string
 	creates       int
+	starts        int
 	stops         int
 	volumeDeletes int
 	deletes       int
@@ -77,6 +78,12 @@ func (d *moduleDaemon) stopCount() int {
 	return d.stops
 }
 
+func (d *moduleDaemon) startCount() int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.starts
+}
+
 func (d *moduleDaemon) handler() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		d.mu.Lock()
@@ -111,6 +118,7 @@ func (d *moduleDaemon) handler() http.HandlerFunc {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = fmt.Fprintf(w, `{"Id":%q}`, id)
 		case r.Method == http.MethodPost && strings.Contains(r.URL.Path, "/start"):
+			d.starts++
 			w.WriteHeader(http.StatusNoContent)
 		case r.Method == http.MethodPost && strings.Contains(r.URL.Path, "/stop"):
 			d.stops++
@@ -262,6 +270,9 @@ func TestDriftJourneyFailedHookRetryDoesNotDuplicate(t *testing.T) {
 	}
 	if deletes != 0 || volumeDeletes != 0 {
 		t.Fatalf("hook retry deleted sidecar data: deletes=%d volumeDeletes=%d", deletes, volumeDeletes)
+	}
+	if starts := daemon.startCount(); starts != 0 {
+		t.Fatalf("starts = %d, an ensure-start hook retry must not restart a live sidecar or rerun its init command", starts)
 	}
 	got, err := store.GetModule(context.Background(), mod.ID)
 	if err != nil {

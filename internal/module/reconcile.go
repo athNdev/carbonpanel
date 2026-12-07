@@ -81,6 +81,29 @@ type ModuleObservation struct {
 	ContainerID string
 	// Running is true when the container's state is running.
 	Running bool
+	// Alive is true when the daemon reports a live lifecycle state that is
+	// not a clean stop: starting, restarting, unhealthy, or paused. A running
+	// module must not be recorded as stopped just because Docker is mid
+	// restart or a health check has not settled yet.
+	Alive bool
+}
+
+// moduleObservationAlive reports whether the container holds a live identity.
+// Running is kept as a fallback so callers that only know the coarse bit
+// (older tests and fakes) still behave correctly.
+func moduleObservationAlive(obs ModuleObservation) bool {
+	return obs.Running || obs.Alive
+}
+
+// moduleObservationStatus maps a live container to the module's running
+// state. Module records have no separate transient states, so starting,
+// restarting, unhealthy, and paused all stay running until the next pass sees
+// a terminal state.
+func moduleObservationStatus(obs ModuleObservation) storage.ModuleStatus {
+	if moduleObservationAlive(obs) {
+		return storage.ModuleStatusRunning
+	}
+	return storage.ModuleStatusStopped
 }
 
 // decideModule is the pure part of a convergence pass: given the record, the
@@ -130,10 +153,12 @@ func decideModuleObservation(mod *storage.Module, parent *storage.Server, obs Mo
 	if obs.ContainerID != "" && obs.ContainerID != mod.ContainerID {
 		return actionAdopt
 	}
-	if obs.Running && mod.Status != storage.ModuleStatusRunning {
+	observedRunning := moduleObservationAlive(obs)
+	recordedRunning := mod.Status == storage.ModuleStatusRunning
+	if observedRunning && !recordedRunning {
 		return actionAdopt
 	}
-	if !obs.Running && mod.Status == storage.ModuleStatusRunning {
+	if !observedRunning && recordedRunning {
 		return actionAdopt
 	}
 	return actionNone
@@ -265,10 +290,7 @@ func (m *Manager) ReconcileModule(ctx context.Context, moduleID string) (Reconci
 			}
 			m.logger.Info("Adopted container %s for module %s", shortID(obs.ContainerID), mod.Name)
 		}
-		status := storage.ModuleStatusStopped
-		if obs.Running {
-			status = storage.ModuleStatusRunning
-		}
+		status := moduleObservationStatus(obs)
 		if status != mod.Status {
 			if err := m.store.UpdateModuleStatus(ctx, mod.ID, status); err != nil {
 				return ReconcileSkipped, fmt.Errorf("record module %s status: %w", mod.Name, err)
@@ -390,10 +412,7 @@ func (m *Manager) restoreMissingModuleContainer(ctx context.Context, moduleID st
 				return err
 			}
 		}
-		status := storage.ModuleStatusStopped
-		if obs.Running {
-			status = storage.ModuleStatusRunning
-		}
+		status := moduleObservationStatus(obs)
 		if status != mod.Status {
 			if err := m.store.UpdateModuleStatus(ctx, mod.ID, status); err != nil {
 				return err
@@ -449,7 +468,20 @@ func observeModule(ctx context.Context, cli *docker.Client, moduleID, recordedID
 		Exists:      true,
 		ContainerID: summary.ID,
 		Running:     status == storage.StatusRunning,
+		Alive:       moduleContainerStatusAlive(status),
 	}, nil
+}
+
+// moduleContainerStatusAlive mirrors the server observer's notion of a live
+// container. A starting, restarting, unhealthy, or paused sidecar still owns
+// its identity and must not be recorded as a clean stop.
+func moduleContainerStatusAlive(status storage.ServerStatus) bool {
+	switch status {
+	case storage.StatusRunning, storage.StatusStarting, storage.StatusUnhealthy, storage.StatusPaused:
+		return true
+	default:
+		return false
+	}
 }
 
 func shortID(id string) string {
