@@ -378,7 +378,12 @@ one at https://mozilla.org/MPL/2.0/.
 
 			await Promise.all([searchModpacks(), loadUploadedPacks()]);
 		} catch (err: unknown) {
-			toast.error(err instanceof Error ? err.message : 'Failed to import modpack');
+			// The interceptor already toasted a non-silent RPC failure; a second
+			// toast here would repeat the same refusal. Plain failures still get
+			// the message because nothing else reports them.
+			if (!wasRpcErrorToasted(err)) {
+				toast.error(err instanceof Error ? err.message : 'Failed to import modpack');
+			}
 			console.error(err);
 		} finally {
 			importingRemote = false;

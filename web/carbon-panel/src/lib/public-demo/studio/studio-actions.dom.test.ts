@@ -35,17 +35,19 @@ mock.module('$app/state', () => ({ page: pageState }));
 
 const errorToasts: string[] = [];
 const successToasts: string[] = [];
+const infoToasts: string[] = [];
 mock.module('svelte-sonner', () => ({
 	toast: {
 		error: (message: unknown) => errorToasts.push(String(message)),
 		success: (message: unknown) => successToasts.push(String(message)),
 		warning: (message: unknown) => successToasts.push(String(message)),
-		info: () => {}
+		info: (message: unknown) => infoToasts.push(String(message))
 	}
 }));
 
-// Keep the real chunked upload for the demo refusal tests, but let one test
-// make the transfer succeed so it can reach the post-upload import RPC.
+// Keep the real chunked upload for the demo refusal tests, but let individual
+// tests drive the upload seam so they can reach the post-upload RPC or abort an
+// in-flight transfer without a real XHR.
 const actualChunkedUpload = await import('$lib/utils/chunked-upload');
 let uploadFileImpl: typeof actualChunkedUpload.uploadFile = actualChunkedUpload.uploadFile;
 mock.module('$lib/utils/chunked-upload', () => ({
@@ -222,6 +224,7 @@ async function mountComponent(
 	beforeMount?.();
 	errorToasts.length = 0;
 	successToasts.length = 0;
+	infoToasts.length = 0;
 	const target = document.createElement('div');
 	document.body.appendChild(target);
 	const instance = mount(component as never, { target, props });
@@ -822,6 +825,120 @@ test(
 		} finally {
 			uploadFileImpl = originalUploadFile;
 			(rpcClient as unknown as Record<string, unknown>).modpack = originalModpack;
+		}
+	}
+);
+test('a remote import RPC failure shows one toast, not two', { timeout: 20_000 }, async () => {
+	const { authInterceptor } = await import('$lib/api/rpc-client');
+	const { ConnectError, Code } = await import('@connectrpc/connect');
+	const REMOTE_FAILURE = 'Importing this URL is not available in the public demo.';
+	const modpackRegistration = runtime
+		.getServiceRegistrations()
+		.find((entry) => entry.service.typeName === 'carbonpanel.v1.ModpackService');
+	assert.ok(modpackRegistration, 'the demo registers ModpackService');
+
+	const interceptedTransport = createRouterTransport(
+		(router) => {
+			router.service(ModpackService, {
+				...modpackRegistration.implementation,
+				importRemoteModpack() {
+					throw new ConnectError(REMOTE_FAILURE, Code.FailedPrecondition);
+				}
+			} as unknown as Parameters<typeof router.service>[1]);
+		},
+		{ transport: { interceptors: [authInterceptor] } }
+	);
+
+	const originalModpack = rpcClient.modpack;
+	(rpcClient as unknown as Record<string, unknown>).modpack = createClient(
+		ModpackService,
+		interceptedTransport
+	);
+	try {
+		const { default: ModpacksList } = await import('../../../routes/modpacks/+page.svelte');
+		await mountComponent(ModpacksList);
+		await waitFor(
+			() => (document.body.textContent ?? '').includes('Atlas Expedition'),
+			'the demo modpack renders'
+		);
+
+		requireButton('Import modpack').click();
+		await waitFor(() => buttonByText('From URL') !== undefined, 'the URL tab renders');
+		requireButton('From URL').click();
+		await waitFor(
+			() => document.querySelector('#import-method-panel-url') !== null,
+			'the URL panel renders'
+		);
+		const panel = document.querySelector('#import-method-panel-url');
+		assert.ok(panel, 'the URL panel is present');
+		const urlInput = panel.querySelector<HTMLInputElement>(
+			'input[placeholder^="https://github.com/owner/repo/releases"]'
+		);
+		assert.ok(urlInput, 'the archive URL field renders');
+		setInputValue(urlInput, 'https://example.invalid/demo-pack.zip');
+		const submit = requireButton('Import modpack', panel);
+		await waitFor(() => !submit.disabled, 'the URL import action enables');
+		submit.click();
+
+		await waitFor(() => errorToasts.length > 0, 'the remote import refusal toast renders');
+		await flush(40);
+
+		assert.equal(errorToasts.length, 1, 'the interceptor toast is not duplicated');
+		assert.equal(errorToasts[0], REMOTE_FAILURE);
+		assert.doesNotMatch(errorToasts.join(' '), /HTTP\s*\d{3}|\[[a-z0-9_]+\]|unimplemented/i);
+		assert.ok(!successToasts.some((message) => message.includes('imported')));
+	} finally {
+		(rpcClient as unknown as Record<string, unknown>).modpack = originalModpack;
+	}
+});
+
+test(
+	'cancelling an in-flight upload shows the info toast, not an error',
+	{ timeout: 20_000 },
+	async () => {
+		const originalUploadFile = uploadFileImpl;
+		let uploadSignal: AbortSignal | undefined;
+		// The component contracts with uploadFile: report progress, then reject
+		// with "Upload cancelled" when the abort signal fires.
+		uploadFileImpl = async (_file, options) => {
+			options?.onProgress?.({
+				sessionId: 'demo-upload-session',
+				bytesUploaded: 1,
+				totalBytes: 10,
+				chunksUploaded: 0,
+				totalChunks: 1,
+				percentComplete: 10
+			});
+			uploadSignal = options?.signal;
+			return new Promise<never>((_resolve, reject) => {
+				options?.signal?.addEventListener('abort', () => reject(new Error('Upload cancelled')), {
+					once: true
+				});
+			});
+		};
+		try {
+			const { default: ModpacksList } = await import('../../../routes/modpacks/+page.svelte');
+			await mountComponent(ModpacksList);
+			await waitFor(
+				() => (document.body.textContent ?? '').includes('Atlas Expedition'),
+				'the demo modpack renders'
+			);
+
+			selectFiles([new File(['zip'], 'demo-cancel.zip', { type: 'application/zip' })]);
+			await waitFor(
+				() => document.querySelector('button[aria-label="Cancel import"]') !== null,
+				'the cancel control renders while the upload runs'
+			);
+			document.querySelector<HTMLButtonElement>('button[aria-label="Cancel import"]')?.click();
+
+			await waitFor(() => infoToasts.length > 0, 'the cancellation info toast renders');
+			assert.equal(infoToasts.length, 1);
+			assert.equal(infoToasts[0], 'Import cancelled');
+			assert.equal(errorToasts.length, 0, 'cancellation is not an error');
+			assert.equal(uploadSignal?.aborted, true, 'the upload signal was aborted');
+			assert.ok(!successToasts.some((message) => message.includes('imported')));
+		} finally {
+			uploadFileImpl = originalUploadFile;
 		}
 	}
 );
