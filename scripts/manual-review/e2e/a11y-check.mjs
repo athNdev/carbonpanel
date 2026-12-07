@@ -2041,12 +2041,40 @@ async function runNarrowSettingsJourney(browser, base) {
 						for (const button of await actions.getByRole('button').all())
 							await assertHorizontallyVisible(button);
 						await capture('defaults');
+						// OSS-429 asks for narrowed settings to stay readable and keyboard
+						// operable with the navigation both collapsed and expanded, so drive
+						// both states instead of only flipping the toggle.
 						const navigation = page.locator('button[aria-controls="carbon-sidenav"]');
+						const sidenav = page.locator('#carbon-sidenav');
+						if (width === 360 && (await sidenav.getAttribute('inert')) === null)
+							throw new Error('Collapsed narrow navigation must be inert');
 						await navigation.press('Enter');
 						const toggled = await navigation.getAttribute('aria-expanded');
 						if (toggled !== (width === 360 ? 'true' : 'false'))
 							throw new Error('Keyboard navigation toggle did not change state');
-						if (width === 360) await page.keyboard.press('Escape');
+						if (width === 360) {
+							if ((await sidenav.getAttribute('inert')) !== null)
+								throw new Error('Expanded narrow navigation stayed inert');
+							const primaryNav = page.getByRole('navigation', { name: 'Main Navigation' });
+							await primaryNav.waitFor();
+							const links = await primaryNav.getByRole('link').all();
+							if (links.length === 0) throw new Error('Expanded navigation exposed no destinations');
+							for (const link of links) {
+								if (!((await link.textContent()) ?? '').trim())
+									throw new Error('An expanded navigation link lost its visible label');
+								await assertHorizontallyVisible(link);
+							}
+							await capture('navigation-expanded');
+							await page.keyboard.press('Escape');
+							if ((await navigation.getAttribute('aria-expanded')) !== 'false')
+								throw new Error('Escape did not collapse the narrow navigation');
+							if ((await sidenav.getAttribute('inert')) === null)
+								throw new Error('Escape left the narrow navigation interactive');
+						} else {
+							await navigation.press('Enter');
+							if ((await navigation.getAttribute('aria-expanded')) !== 'true')
+								throw new Error('Desktop navigation rail did not re-expand');
+						}
 						await assertHorizontallyVisible(save);
 						state.savedMotd = undefined;
 						await save.press('Enter');
