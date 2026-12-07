@@ -103,6 +103,20 @@ func localNodeBinding(nodeID string) bool {
 	}
 }
 
+// ReviewRecordedBinding reports whether a staged operation recorded a node
+// binding that no longer matches the server's configured node. Staged
+// publication and discard recovery run after operation recovery at startup and
+// observe through the server's current node, so they must apply this gate
+// before touching a batch. An operation with no recorded binding at all is a
+// legacy controller-local journal: an absent binding cannot prove a move, so
+// it keeps the existing container-identity checks instead of being held.
+func ReviewRecordedBinding(ctx context.Context, store any, op db.ServerOperation) (string, bool) {
+	if op.NodeID == "" && op.EndpointGeneration == 0 && op.DaemonID == "" {
+		return "", false
+	}
+	return bindingReview(ctx, store, op)
+}
+
 func bindingHeldDetail(op db.ServerOperation, reason string) string {
 	detail := "Operation no longer matches the server's node binding: " + reason + ". Review the operation before releasing the lock."
 	if action := nextAction(op.Kind); action != "" {

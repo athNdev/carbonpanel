@@ -52,6 +52,16 @@ func RecoverInterruptedDiscards(ctx context.Context, store *storage.Store, log *
 			continue
 		}
 		summary.Scanned++
+		if reason, changed := operation.ReviewRecordedBinding(ctx, store, op); changed {
+			// Discard reconciliation opens the server's current node, so a
+			// moved binding must not release the lock or touch staged bytes.
+			summary.NeedsReview++
+			cause := fmt.Errorf("server %s no longer matches the recorded node binding: %s", op.ServerID, reason)
+			if noteErr := noteDiscardReview(ctx, store, op, cause); noteErr != nil && log != nil {
+				log.Error("Interrupted staged discard %s for server %s stays locked: %v", op.ID, op.ServerID, noteErr)
+			}
+			continue
+		}
 		if err := reconcileDiscard(ctx, store, op, resolver); err != nil {
 			summary.NeedsReview++
 			if noteErr := noteDiscardReview(ctx, store, op, err); noteErr != nil && log != nil {
