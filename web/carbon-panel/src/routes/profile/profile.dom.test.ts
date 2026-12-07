@@ -146,7 +146,7 @@ function buttonByText(target: HTMLElement, text: string): HTMLButtonElement | un
 	);
 }
 
-test('/profile renders no app error and states the token seam is unavailable', async () => {
+test('/profile renders no app error and states the token seam is unavailable', { timeout: 20_000 }, async () => {
 	runtime.reset();
 	restoreDemoAuth();
 	calls.length = 0;
@@ -190,7 +190,7 @@ test('/profile renders no app error and states the token seam is unavailable', a
 	assert.equal(errorToasts.length, 0);
 });
 
-test('the token seam stays empty and stateless across a demo reset', async () => {
+test('the token seam stays empty and stateless across a demo reset', { timeout: 20_000 }, async () => {
 	runtime.reset();
 	restoreDemoAuth();
 

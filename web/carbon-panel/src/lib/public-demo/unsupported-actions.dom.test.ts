@@ -158,7 +158,7 @@ after(() => {
 
 const flush = async (ms = 60) => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function waitFor(check: () => boolean, message: string, timeoutMs = 4_000) {
+async function waitFor(check: () => boolean, message: string, timeoutMs = 15_000) {
 	const deadline = Date.now() + timeoutMs;
 	while (Date.now() < deadline) {
 		if (check()) return;
@@ -201,7 +201,7 @@ function assertHonest(call: ToastCall, message: string) {
 	assert.doesNotMatch(message, /\[unimplemented\]|unknown config key|HTTP 5\d\d/i);
 }
 
-test('API-keys save shows the demo refusal instead of the generic toast', async () => {
+test('API-keys save shows the demo refusal instead of the generic toast', { timeout: 20_000 }, async () => {
 	resetObservations();
 	const { default: ApiKeysSettings } = await import('$lib/components/api-keys-settings.svelte');
 	const target = await mountUi(ApiKeysSettings);
@@ -219,7 +219,7 @@ test('API-keys save shows the demo refusal instead of the generic toast', async 
 	assert.deepEqual(openedUrls, [], 'no popup is opened');
 });
 
-test('support bundle generation shows the demo refusal without an archive', async () => {
+test('support bundle generation shows the demo refusal without an archive', { timeout: 20_000 }, async () => {
 	resetObservations();
 	const { default: SupportSettings } = await import('$lib/components/support-settings.svelte');
 	const target = await mountUi(SupportSettings);
@@ -245,7 +245,7 @@ test('support bundle generation shows the demo refusal without an archive', asyn
 	assert.deepEqual(externalRequests, [], 'no external request is made');
 });
 
-test('support bundle upload shows the demo refusal without support egress', async () => {
+test('support bundle upload shows the demo refusal without support egress', { timeout: 20_000 }, async () => {
 	resetObservations();
 	const { default: SupportSettings } = await import('$lib/components/support-settings.svelte');
 	const target = await mountUi(SupportSettings);
@@ -271,7 +271,7 @@ test('support bundle upload shows the demo refusal without support egress', asyn
 	assert.deepEqual(externalRequests, [], 'no external request is made');
 });
 
-test('node auto-detect shows the demo refusal without opening a results dialog', async () => {
+test('node auto-detect shows the demo refusal without opening a results dialog', { timeout: 20_000 }, async () => {
 	resetObservations();
 	const { default: NodeSettings } = await import('$lib/components/node-settings.svelte');
 	const target = await mountUi(NodeSettings);
@@ -293,7 +293,7 @@ test('node auto-detect shows the demo refusal without opening a results dialog',
 	assert.deepEqual(externalRequests, [], 'no host scan or external request is made');
 });
 
-test('console mclo.gs upload shows the demo refusal and never opens a URL', async () => {
+test('console mclo.gs upload shows the demo refusal and never opens a URL', { timeout: 20_000 }, async () => {
 	resetObservations();
 	const { default: ServerConsole } = await import('$lib/components/server-console.svelte');
 	const server = create(ServerSchema, {

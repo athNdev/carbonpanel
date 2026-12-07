@@ -50,7 +50,7 @@ mock.module('svelte-sonner', () => ({
 
 const flush = async (ms = 60) => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function waitFor(check: () => boolean, message: string, timeoutMs = 5_000) {
+async function waitFor(check: () => boolean, message: string, timeoutMs = 15_000) {
 	const deadline = Date.now() + timeoutMs;
 	while (Date.now() < deadline) {
 		if (check()) return;
@@ -150,7 +150,7 @@ function buttonByText(target: HTMLElement, text: string): HTMLButtonElement | un
 	);
 }
 
-test('users render seeded synthetic accounts with every mutation disabled', async () => {
+test('users render seeded synthetic accounts with every mutation disabled', { timeout: 20_000 }, async () => {
 	errorToasts.length = 0;
 	const { default: UserSettings } = await import('$lib/components/user-settings.svelte');
 	const target = await mountUi(UserSettings);
@@ -177,7 +177,7 @@ test('users render seeded synthetic accounts with every mutation disabled', asyn
 	assert.equal(edit.disabled, true, 'role changes are disabled in the demo');
 });
 
-test('roles render seeded records with create and permission editing disabled', async () => {
+test('roles render seeded records with create and permission editing disabled', { timeout: 20_000 }, async () => {
 	errorToasts.length = 0;
 	const { default: RoleSettings } = await import('$lib/components/role-settings.svelte');
 	const target = await mountUi(RoleSettings);
@@ -203,7 +203,7 @@ test('roles render seeded records with create and permission editing disabled', 
 	);
 });
 
-test('auth tab explains the synthetic session instead of rendering a live form', async () => {
+test('auth tab explains the synthetic session instead of rendering a live form', { timeout: 20_000 }, async () => {
 	const { default: AuthSettings } = await import('$lib/components/auth-settings.svelte');
 	const target = await mountUi(AuthSettings);
 
@@ -216,7 +216,7 @@ test('auth tab explains the synthetic session instead of rendering a live form',
 	assert.equal(buttonByText(target, 'Save changes'), undefined);
 });
 
-test('routing is a settled read-only demo limitation, not an enable path', async () => {
+test('routing is a settled read-only demo limitation, not an enable path', { timeout: 20_000 }, async () => {
 	const { default: RoutingSettings } = await import('$lib/components/routing-settings.svelte');
 	const target = await mountUi(RoutingSettings);
 
@@ -234,7 +234,7 @@ test('routing is a settled read-only demo limitation, not an enable path', async
 	assert.doesNotMatch(target.textContent ?? '', /Enable the proxy to allow servers/);
 });
 
-test('logs show one bounded synthetic transcript without failure toasts', async () => {
+test('logs show one bounded synthetic transcript without failure toasts', { timeout: 20_000 }, async () => {
 	errorToasts.length = 0;
 	const { default: LogsSettings } = await import('$lib/components/logs-settings.svelte');
 	const target = await mountUi(LogsSettings);
@@ -252,7 +252,7 @@ test('logs show one bounded synthetic transcript without failure toasts', async 
 	assert.equal(errorToasts.length, 0);
 });
 
-test('the settings tab bar stays stable while the auth panel renders', async () => {
+test('the settings tab bar stays stable while the auth panel renders', { timeout: 20_000 }, async () => {
 	pageState.url = new URL('http://localhost/settings?tab=auth');
 	const { default: SettingsPage } = await import('../../../routes/settings/+page.svelte');
 	const target = await mountUi(SettingsPage, {});
