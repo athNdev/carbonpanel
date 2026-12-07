@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { join } from 'node:path';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readMatrix } from './inventory.mjs';
 import {
@@ -107,4 +109,90 @@ test('an unavailable declaration that is actually registered fails', () => {
     issues.some((issue) => issue.includes(method.key) && issue.includes('is unavailable but')),
     issues.join('\n'),
   );
+});
+
+/** Write a synthetic public-demo tree under a fresh temporary root. */
+function tempDemoTree(files) {
+  const root = mkdtempSync(join(tmpdir(), 'demo-gate-registrations-'));
+  for (const [relative, contents] of Object.entries(files)) {
+    const file = join(root, ...relative.split('/'));
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, contents);
+  }
+  return root;
+}
+
+test('a multiline registration with leading whitespace and comments resolves its factory', () => {
+  const root = tempDemoTree({
+    'web/carbon-panel/src/lib/public-demo/proxy/service.ts': `
+export function createDemoProxyService() {
+  // The adapter only exposes read operations.
+  return {
+    getProxyListeners() {},
+    createProxyListener() {},
+  };
+}
+`,
+    'web/carbon-panel/src/lib/public-demo/proxy/register.ts': `
+import { createDemoProxyService } from './service.ts';
+
+// Register the read-only proxy adapter after the fleet.
+registerService(
+  ProxyService,
+  createDemoProxyService({
+    /* Resolved at request time. */
+    serverExists: (serverId) => Boolean(serverId),
+  }),
+);
+`,
+  });
+  try {
+    const registration = scanRegistrations(root);
+    assert.deepEqual(registration.issues, []);
+    const proxy = registration.services.get('ProxyService');
+    assert.ok(proxy, 'ProxyService is registered');
+    assert.deepEqual(
+      [...proxy.methods].sort(),
+      ['createProxyListener', 'getProxyListeners'],
+    );
+    assert.deepEqual(proxy.sites, [
+      'web/carbon-panel/src/lib/public-demo/proxy/register.ts',
+    ]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('an unresolved or empty registration expression is reported, not silently accepted', () => {
+  const root = tempDemoTree({
+    'web/carbon-panel/src/lib/public-demo/broken/register.ts': `
+registerService(
+  BrokenService,
+  missingFactory({}),
+);
+
+registerService(
+  EmptyService,
+);
+`,
+  });
+  try {
+    const registration = scanRegistrations(root);
+    assert.equal(registration.services.size, 0);
+    assert.equal(registration.issues.length, 2, registration.issues.join('\n'));
+    assert.ok(
+      registration.issues.some(
+        (issue) => issue.includes('BrokenService') && issue.includes('cannot resolve'),
+      ),
+      registration.issues.join('\n'),
+    );
+    assert.ok(
+      registration.issues.some(
+        (issue) => issue.includes('EmptyService') && issue.includes('cannot resolve'),
+      ),
+      registration.issues.join('\n'),
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
