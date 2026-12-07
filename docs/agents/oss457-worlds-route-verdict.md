@@ -143,3 +143,10 @@ A DOM-level run of `NativeMapViewport.dom.test.ts` and
 `WorldViewWorkspace.native-dimension.dom.test.ts` could not start in this checkout because
 `web/carbon-panel/node_modules` is absent (`Cannot find module '@happy-dom/global-registrator'`);
 the source-level tests above are the runnable /worlds-route coverage here.
+
+## Reconciliation with the prior coordination audit
+
+The 2026-12-08 08:18 coordination pass classified the restored routes as a merge-integrity regression: commit 8b523182d deleted `routes/worlds/+page.svelte` and the server/world page, and restack merge 6244ab6d1 restored the pre-deletion blob. This document does not settle that conflict on its own. It records what is verifiably true at main (routes, Copy map link, single World tab and dialog all live and tested) and why deleting them now would remove a working, user-visible entry point.
+
+Resolution path: the owner confirms whether OSS-457's removal acceptance still applies. If it does, the routes, the Copy map link and their source tests are removed in one reviewed change; if it does not, the ticket acceptance is amended to say the standalone routes stay and only the duplicate tab is removed. OSS-457 stays In Review until that call is made.
+
