@@ -108,7 +108,7 @@ func newRecoveryDockerAPI(t *testing.T) (*httptest.Server, *recoveryDockerAPI) {
 			fake.mu.Lock()
 			status := fake.status
 			fake.mu.Unlock()
-			fmt.Fprintf(w, `{"Id":"observed","Name":"/observed","State":{"Running":%t,"Status":%q}}`,
+			_, _ = fmt.Fprintf(w, `{"Id":"observed","Name":"/observed","State":{"Running":%t,"Status":%q}}`,
 				status == "running", status)
 		case strings.HasSuffix(r.URL.Path, "/containers/create"):
 			var body map[string]any
