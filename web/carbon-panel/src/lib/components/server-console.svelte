@@ -11,6 +11,7 @@ one at https://mozilla.org/MPL/2.0/.
 <script lang="ts">
 	import { onDestroy, tick, untrack } from 'svelte';
 	import { rpcClient, wasRpcErrorToasted } from '$lib/api/rpc-client';
+	import { isPublicDemoSession } from '$lib/api/panel-session';
 	import { inlineRpcMessage } from '$lib/api/rpc-error';
 	import { create } from '@bufbuild/protobuf';
 	import type { Server } from '$lib/proto/carbonpanel/v1/common_pb';
@@ -64,6 +65,7 @@ one at https://mozilla.org/MPL/2.0/.
 	);
 
 	let { server, active = false }: { server: Server; active?: boolean } = $props();
+	const demoMode = isPublicDemoSession();
 
 	let logEntries = $state<LogEntry[]>([]);
 
@@ -121,6 +123,15 @@ one at https://mozilla.org/MPL/2.0/.
 	function reportError(message: string, error?: unknown) {
 		// The RPC interceptor already toasted non-silent RPC failures; keep the
 		// assertive announcement exactly once without a second error toast.
+		if (demoMode) {
+			// The public demo must expose one signal per refusal. A tagged failure
+			// is already visible as the interceptor toast, so mirroring it into the
+			// assertive alert repeats it; an untagged failure uses the durable
+			// inline alert instead of adding a second toast. The ordinary product
+			// keeps its existing toast plus announcement.
+			if (!wasRpcErrorToasted(error)) alertMessage = message;
+			return;
+		}
 		if (!wasRpcErrorToasted(error)) {
 			toast.error(message);
 		}
