@@ -49,7 +49,10 @@ async function waitFor(check: () => boolean, message: string, timeoutMs = 15_000
 	throw new Error(message);
 }
 
-function buttonByExactText(text: string, root: ParentNode = document): HTMLButtonElement | undefined {
+function buttonByExactText(
+	text: string,
+	root: ParentNode = document
+): HTMLButtonElement | undefined {
 	return [...root.querySelectorAll<HTMLButtonElement>('button')].find(
 		(button) => (button.textContent ?? '').replace(/\s+/g, ' ').trim() === text
 	);
@@ -96,39 +99,35 @@ after(() => {
 	document.body.innerHTML = '';
 });
 
-test(
-	'the ordinary Import trigger still opens the import dialog',
-	{ timeout: 20_000 },
-	async () => {
-		const { default: ModpacksPage } = await import('./+page.svelte');
-		const target = document.createElement('div');
-		document.body.appendChild(target);
-		const instance = mount(ModpacksPage as never, { target });
-		cleanup = () => {
-			unmount(instance);
-			target.remove();
-			cleanup = null;
-		};
+test('the ordinary Import trigger still opens the import dialog', { timeout: 20_000 }, async () => {
+	const { default: ModpacksPage } = await import('./+page.svelte');
+	const target = document.createElement('div');
+	document.body.appendChild(target);
+	const instance = mount(ModpacksPage as never, { target });
+	cleanup = () => {
+		unmount(instance);
+		target.remove();
+		cleanup = null;
+	};
 
-		await waitFor(
-			() => buttonByExactText('Import modpack', target) !== undefined,
-			'the ordinary Import trigger renders'
-		);
-		buttonByExactText('Import modpack', target)?.click();
-		await waitFor(
-			() => document.querySelector('[role="dialog"]') !== null,
-			'the ordinary import dialog opens'
-		);
+	await waitFor(
+		() => buttonByExactText('Import modpack', target) !== undefined,
+		'the ordinary Import trigger renders'
+	);
+	buttonByExactText('Import modpack', target)?.click();
+	await waitFor(
+		() => document.querySelector('[role="dialog"]') !== null,
+		'the ordinary import dialog opens'
+	);
 
-		const dialog = document.querySelector('[role="dialog"]');
-		assert.ok(dialog, 'the import dialog is present');
-		assert.match(dialog.textContent ?? '', /Import modpack/);
-		assert.ok(
-			[...dialog.querySelectorAll('button')].some((button) =>
-				(button.textContent ?? '').includes('From URL')
-			),
-			'the URL import method is available outside the demo'
-		);
-		assert.equal(errorToasts.length, 0, 'the ordinary trigger emits no refusal');
-	}
-);
+	const dialog = document.querySelector('[role="dialog"]');
+	assert.ok(dialog, 'the import dialog is present');
+	assert.match(dialog.textContent ?? '', /Import modpack/);
+	assert.ok(
+		[...dialog.querySelectorAll('button')].some((button) =>
+			(button.textContent ?? '').includes('From URL')
+		),
+		'the URL import method is available outside the demo'
+	);
+	assert.equal(errorToasts.length, 0, 'the ordinary trigger emits no refusal');
+});

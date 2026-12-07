@@ -620,10 +620,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 					<span>Refresh</span>
 				</CarbonButton>
 				{#if demoMode}
-					<p
-						class="max-w-xs font-sans text-xs text-muted-foreground"
-						data-demo-add-node-refusal
-					>
+					<p class="max-w-xs font-sans text-xs text-muted-foreground" data-demo-add-node-refusal>
 						{ADD_NODE_REFUSAL}
 					</p>
 				{:else}

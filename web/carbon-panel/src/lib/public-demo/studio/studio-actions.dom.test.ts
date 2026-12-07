@@ -203,8 +203,7 @@ const MISSING_PACK = 'This modpack is not available in the public demo.';
 const MISSING_OVERRIDE = 'That override file is not available in the public demo.';
 const SEARCH_REFUSAL = 'Searching external content providers is not available in the public demo.';
 const UPLOAD_REFUSAL = 'Uploading archives is not available in the public demo.';
-const REMOTE_IMPORT_REFUSAL =
-	'Importing modpacks from a URL is not available in the public demo.';
+const REMOTE_IMPORT_REFUSAL = 'Importing modpacks from a URL is not available in the public demo.';
 
 before(() => {
 	delete (window as Window & { __carbonPublicDemoGuard?: boolean }).__carbonPublicDemoGuard;
@@ -389,32 +388,36 @@ test(
 	}
 );
 
-test('modpack sync and create-server each produce one coherent refusal', { timeout: 20_000 }, async () => {
-	const { default: ModpacksPage } = await import('../../../routes/modpacks/+page.svelte');
-	const target = await mountComponent(ModpacksPage);
-	await waitFor(() => buttonByText('Sync from', target) !== undefined, 'the sync control renders');
+test(
+	'modpack sync and create-server each produce one coherent refusal',
+	{ timeout: 20_000 },
+	async () => {
+		const { default: ModpacksPage } = await import('../../../routes/modpacks/+page.svelte');
+		const target = await mountComponent(ModpacksPage);
+		await waitFor(
+			() => buttonByText('Sync from', target) !== undefined,
+			'the sync control renders'
+		);
 
-	requireButton('Sync from', target).click();
-	await waitFor(() => errorToasts.length === 1, 'one sync refusal renders');
-	assert.equal(
-		errorToasts[0],
-		'Syncing modpack indexes is not available in the public demo.'
-	);
-	await flush(1400);
-	assert.equal(errorToasts.length, 1, 'the sync refusal is not duplicated');
+		requireButton('Sync from', target).click();
+		await waitFor(() => errorToasts.length === 1, 'one sync refusal renders');
+		assert.equal(errorToasts[0], 'Syncing modpack indexes is not available in the public demo.');
+		await flush(1400);
+		assert.equal(errorToasts.length, 1, 'the sync refusal is not duplicated');
 
-	errorToasts.length = 0;
-	const create = requireButton('Create server', target);
-	create.click();
-	await waitFor(() => errorToasts.length === 1, 'one create-server refusal renders');
-	assert.equal(
-		errorToasts[0],
-		'Creating a server from a modpack is not available in the public demo.'
-	);
-	assert.equal(successToasts.length, 0, 'neither action reports success');
-	assert.doesNotMatch(errorToasts.join(' '), /This operation is not supported|unimplemented/i);
-	assert.equal(errorToasts.length, 1, 'create-server stays a single signal');
-});
+		errorToasts.length = 0;
+		const create = requireButton('Create server', target);
+		create.click();
+		await waitFor(() => errorToasts.length === 1, 'one create-server refusal renders');
+		assert.equal(
+			errorToasts[0],
+			'Creating a server from a modpack is not available in the public demo.'
+		);
+		assert.equal(successToasts.length, 0, 'neither action reports success');
+		assert.doesNotMatch(errorToasts.join(' '), /This operation is not supported|unimplemented/i);
+		assert.equal(errorToasts.length, 1, 'create-server stays a single signal');
+	}
+);
 
 test('mod side, pin and remove toasts keep the demo sentence', { timeout: 20_000 }, async () => {
 	const { default: StudioDetail } =

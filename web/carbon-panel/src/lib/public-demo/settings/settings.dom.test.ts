@@ -359,10 +359,7 @@ test(
 				'no TLS credential field renders'
 			);
 			assert.equal(updateCalls, 0, 'no update RPC runs');
-			assert.doesNotMatch(
-				errorToasts.join(' '),
-				/This operation is not supported|unimplemented/i
-			);
+			assert.doesNotMatch(errorToasts.join(' '), /This operation is not supported|unimplemented/i);
 
 			const remove = target.querySelector<HTMLButtonElement>(
 				'button[aria-label="Delete Demo Edge"]'
@@ -374,10 +371,7 @@ test(
 			assert.equal(errorToasts[1], 'Deleting Docker nodes is not available in the public demo.');
 			assert.equal(document.querySelector('[role="dialog"]'), null, 'no delete dialog opens');
 			assert.equal(deleteCalls, 0, 'no delete RPC runs');
-			assert.doesNotMatch(
-				errorToasts.join(' '),
-				/This operation is not supported|unimplemented/i
-			);
+			assert.doesNotMatch(errorToasts.join(' '), /This operation is not supported|unimplemented/i);
 		} finally {
 			nodeClient.updateNode = originalUpdateNode;
 			nodeClient.deleteNode = originalDeleteNode;
