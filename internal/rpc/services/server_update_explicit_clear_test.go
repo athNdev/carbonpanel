@@ -699,3 +699,108 @@ func TestUpdateServer_ClearAdditionalPortsAlreadyEmptyIsNoOp(t *testing.T) {
 		})
 	}
 }
+
+// additionalPortLeases returns the leases still held for one server.
+func additionalPortLeases(t *testing.T, svc *ServerService, serverID string) []storage.BackendPortLease {
+	t.Helper()
+	var leases []storage.BackendPortLease
+	if err := svc.store.DB().Where("server_id = ?", serverID).Find(&leases).Error; err != nil {
+		t.Fatalf("load port leases: %v", err)
+	}
+	return leases
+}
+
+// A clear whose recreation failed persists the empty row but keeps the old
+// lease and the container that still publishes it. Re-sending the same
+// explicit clear is the only way back to a consistent state.
+func TestUpdateServer_ClearAdditionalPortsReconcilesOrphanedLeases(t *testing.T) {
+	svc, server, calls := newLastPortClearFixture(t, true)
+
+	if _, err := svc.UpdateServer(ctxWithRole("operator"), connect.NewRequest(&v1.UpdateServerRequest{
+		Id:                   server.ID,
+		ClearAdditionalPorts: true,
+	})); connect.CodeOf(err) != connect.CodeInternal {
+		t.Fatalf("failed clear code = %v, want internal (error %v)", connect.CodeOf(err), err)
+	}
+	orphaned, err := svc.store.GetServer(context.Background(), server.ID)
+	if err != nil {
+		t.Fatalf("reload server: %v", err)
+	}
+	if len(orphaned.AdditionalPorts) != 0 || orphaned.ContainerID != "original" || orphaned.Status != storage.StatusError {
+		t.Fatalf("orphaned state = ports %+v container %q status %q",
+			orphaned.AdditionalPorts, orphaned.ContainerID, orphaned.Status)
+	}
+	if leases := additionalPortLeases(t, svc, server.ID); len(leases) != 1 || leases[0].Port != 28100 {
+		t.Fatalf("orphaned leases = %+v, want the old 28100 lease", leases)
+	}
+
+	// Retrying while the image is still unavailable must report the failure
+	// and keep the lease the restored container still publishes.
+	calls.setFailImage(true)
+	if _, err := svc.UpdateServer(ctxWithRole("operator"), connect.NewRequest(&v1.UpdateServerRequest{
+		Id:                   server.ID,
+		ClearAdditionalPorts: true,
+	})); connect.CodeOf(err) != connect.CodeInternal {
+		t.Fatalf("repeated failed clear code = %v, want internal (error %v)", connect.CodeOf(err), err)
+	}
+	if leases := additionalPortLeases(t, svc, server.ID); len(leases) != 1 || leases[0].Port != 28100 {
+		t.Fatalf("leases after repeated failure = %+v, want the old 28100 lease", leases)
+	}
+	updated, err := svc.store.GetServer(context.Background(), server.ID)
+	if err != nil {
+		t.Fatalf("reload server: %v", err)
+	}
+	if len(updated.AdditionalPorts) != 0 || updated.ContainerID != "original" {
+		t.Fatalf("stored runtime after repeated failure = ports %+v container %q",
+			updated.AdditionalPorts, updated.ContainerID)
+	}
+
+	// Once the image resolves, the same explicit clear reconciles the stale
+	// lease by recreating the container instead of silently skipping.
+	calls.setFailImage(false)
+	if _, err := svc.UpdateServer(ctxWithRole("operator"), connect.NewRequest(&v1.UpdateServerRequest{
+		Id:                   server.ID,
+		ClearAdditionalPorts: true,
+	})); err != nil {
+		t.Fatalf("retried clear error = %v, want success", err)
+	}
+	reconciled, err := svc.store.GetServer(context.Background(), server.ID)
+	if err != nil {
+		t.Fatalf("reload server: %v", err)
+	}
+	if len(reconciled.AdditionalPorts) != 0 || reconciled.ContainerID != "replacement" {
+		t.Fatalf("reconciled runtime = ports %+v container %q, want empty on the replacement",
+			reconciled.AdditionalPorts, reconciled.ContainerID)
+	}
+	if leases := additionalPortLeases(t, svc, server.ID); len(leases) != 0 {
+		t.Fatalf("leases after the retried clear = %+v, want none", leases)
+	}
+	if created, removed := calls.snapshot(); !created || !removed {
+		t.Fatalf("retried clear did not recreate: created=%v removed-old=%v", created, removed)
+	}
+}
+
+// A clear with nothing left to reconcile must not touch the container.
+func TestUpdateServer_ClearAdditionalPortsWithoutLeasesTouchesNoContainer(t *testing.T) {
+	svc, server, calls := newLastPortClearFixture(t, true)
+	server.AdditionalPorts = nil
+	if err := svc.store.UpdateServer(context.Background(), server); err != nil {
+		t.Fatalf("seed cleared row: %v", err)
+	}
+	if err := svc.store.ReplaceAdditionalPortLeases(context.Background(), server.NodeID, server.ID, nil); err != nil {
+		t.Fatalf("seed empty leases: %v", err)
+	}
+
+	if _, err := svc.UpdateServer(ctxWithRole("operator"), connect.NewRequest(&v1.UpdateServerRequest{
+		Id:                   server.ID,
+		ClearAdditionalPorts: true,
+	})); err != nil {
+		t.Fatalf("UpdateServer() error = %v, want no-op success", err)
+	}
+	if created, removed := calls.snapshot(); created || removed {
+		t.Fatalf("no-op clear touched the container: created=%v removed-old=%v", created, removed)
+	}
+	if snapshots := calls.imageLeasePortSnapshots(); len(snapshots) != 0 {
+		t.Fatalf("no-op clear inspected the image: %v", snapshots)
+	}
+}
