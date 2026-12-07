@@ -23,16 +23,32 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		CarbonButton,
 		CarbonConfirm,
 		CarbonErrorState,
-		CarbonSpinner
+		CarbonSpinner,
+		CarbonTag
 	} from '$lib/components/carbon';
+	import { PANEL_TRANSPORT_KIND } from '$lib/api/panel-transport';
 	import ServerTabPanel from '$lib/components/server-ui/ServerTabPanel.svelte';
 
-	let { server, active = false }: { server: Server; active?: boolean } = $props();
+	interface Props {
+		server: Server;
+		active?: boolean;
+		/** Explicit override for embedding and tests; defaults to the transport kind. */
+		readOnly?: boolean;
+	}
+
+	let { server, active = false, readOnly: readOnlyOverride }: Props = $props();
+	// The public demo exposes a seeded read-back list only. Create, restore,
+	// delete and lock remain typed Unavailable, so the controls stay hidden.
+	const readOnly = readOnlyOverride ?? (PANEL_TRANSPORT_KIND as string) === 'public-demo';
 
 	let backups = $state<BackupRecord[]>([]);
 	let loading = $state(false);
 	let loadError = $state<string | null>(null);
 	let acting = $state<string | null>(null);
+	// A response for the previous server must not replace the new server's list,
+	// set its error state or terminate its loading indicator.
+	let requestNumber = 0;
+	let previousServerId = server.id;
 
 	let pendingDelete = $state<BackupRecord | null>(null);
 	let deleteConfirmOpen = $state(false);
@@ -41,13 +57,18 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	let restoreConfirmOpen = $state(false);
 
 	async function loadBackups() {
+		const serverId = server.id;
+		const requestToken = ++requestNumber;
+		const isCurrent = () => requestToken === requestNumber && server.id === serverId;
 		loading = true;
 		loadError = null;
 		try {
-			const request = create(ListBackupsRequestSchema, { serverId: server.id, limit: 100 });
+			const request = create(ListBackupsRequestSchema, { serverId, limit: 100 });
 			const response = await rpcClient.backup.listBackups(request);
+			if (!isCurrent()) return;
 			backups = response.backups;
 		} catch (error) {
+			if (!isCurrent()) return;
 			loadError = error instanceof Error ? error.message : 'Failed to load backups';
 			if (!wasRpcErrorToasted(error)) {
 				toast.error(
@@ -55,7 +76,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 				);
 			}
 		} finally {
-			loading = false;
+			if (isCurrent()) loading = false;
 		}
 	}
 
@@ -169,6 +190,13 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	}
 
 	$effect(() => {
+		if (server.id !== previousServerId) {
+			previousServerId = server.id;
+			requestNumber += 1;
+			backups = [];
+			loadError = null;
+			loading = active;
+		}
 		if (active) {
 			loadBackups();
 		}
@@ -180,14 +208,18 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	description="Scheduled and on-demand archives with restore and sticky locks"
 >
 	{#snippet actions()}
-		<CarbonButton
-			kind="primary"
-			size="sm"
-			onclick={createBackupNow}
-			disabled={acting !== null || loading}
-		>
-			{acting === 'create' ? 'Backing up…' : 'Back up now'}
-		</CarbonButton>
+		{#if readOnly}
+			<CarbonTag type="gray" size="sm">Read-only demo</CarbonTag>
+		{:else}
+			<CarbonButton
+				kind="primary"
+				size="sm"
+				onclick={createBackupNow}
+				disabled={acting !== null || loading}
+			>
+				{acting === 'create' ? 'Backing up…' : 'Back up now'}
+			</CarbonButton>
+		{/if}
 		<CarbonButton kind="secondary" size="sm" onclick={loadBackups} disabled={loading}>
 			{loading ? 'Loading…' : 'Refresh'}
 		</CarbonButton>
@@ -202,7 +234,11 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			</div>
 		{:else if backups.length === 0}
 			<p class="py-8 text-center font-mono text-xs text-muted-foreground">
-				No backups yet. Back up now or create a scheduled backup task.
+				{#if readOnly}
+					No seeded backups exist for this demo server.
+				{:else}
+					No backups yet. Back up now or create a scheduled backup task.
+				{/if}
 			</p>
 		{:else}
 			<table class="w-full text-xs" aria-label="Server backups">
@@ -229,30 +265,34 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 							<td class="py-2 pr-4">{formatBytes(backup.sizeBytes)}</td>
 							<td class="py-2 pr-4">{backup.status}</td>
 							<td class="flex flex-wrap gap-2 py-2">
-								<button
-									type="button"
-									class="h-7 rounded-none bg-secondary px-3 text-foreground transition-colors hover:bg-[var(--button-secondary-hover)] disabled:opacity-50"
-									disabled={acting !== null}
-									onclick={() => promptRestore(backup)}
-								>
-									{acting === `restore:${backup.id}` ? '…' : 'Restore'}
-								</button>
-								<button
-									type="button"
-									class="h-7 rounded-none bg-secondary px-3 text-foreground transition-colors hover:bg-[var(--button-secondary-hover)] disabled:opacity-50"
-									disabled={acting !== null}
-									onclick={() => toggleLock(backup.id, !backup.locked)}
-								>
-									{acting === `lock:${backup.id}` ? '…' : backup.locked ? 'Unlock' : 'Lock'}
-								</button>
-								<button
-									type="button"
-									class="h-7 rounded-none bg-secondary px-3 text-foreground transition-colors hover:bg-[var(--button-secondary-hover)] disabled:opacity-50"
-									disabled={acting !== null || backup.locked}
-									onclick={() => promptDelete(backup)}
-								>
-									{acting === `delete:${backup.id}` ? '…' : 'Delete'}
-								</button>
+								{#if readOnly}
+									<span class="text-muted-foreground">Seeded archive</span>
+								{:else}
+									<button
+										type="button"
+										class="h-7 rounded-none bg-secondary px-3 text-foreground transition-colors hover:bg-[var(--button-secondary-hover)] disabled:opacity-50"
+										disabled={acting !== null}
+										onclick={() => promptRestore(backup)}
+									>
+										{acting === `restore:${backup.id}` ? '…' : 'Restore'}
+									</button>
+									<button
+										type="button"
+										class="h-7 rounded-none bg-secondary px-3 text-foreground transition-colors hover:bg-[var(--button-secondary-hover)] disabled:opacity-50"
+										disabled={acting !== null}
+										onclick={() => toggleLock(backup.id, !backup.locked)}
+									>
+										{acting === `lock:${backup.id}` ? '…' : backup.locked ? 'Unlock' : 'Lock'}
+									</button>
+									<button
+										type="button"
+										class="h-7 rounded-none bg-secondary px-3 text-foreground transition-colors hover:bg-[var(--button-secondary-hover)] disabled:opacity-50"
+										disabled={acting !== null || backup.locked}
+										onclick={() => promptDelete(backup)}
+									>
+										{acting === `delete:${backup.id}` ? '…' : 'Delete'}
+									</button>
+								{/if}
 							</td>
 						</tr>
 					{/each}

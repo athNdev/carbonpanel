@@ -45,6 +45,8 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	import { toast } from 'svelte-sonner';
 	import { CarbonErrorState } from '$lib/components/carbon';
 	import { apiFetch } from '$lib/api/fetch';
+	import { apiErrorMessage } from '$lib/api/response-error';
+	import { actionErrorMessage } from '$lib/features/modpacks/studio/action-error';
 	import { installRequiredDependencies } from '$lib/features/modpacks/studio/dependencies';
 	import {
 		migrationErrorMessage,
@@ -175,13 +177,11 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 				headers: { 'Content-Type': 'application/json' },
 				body: JSON.stringify({ upload_session_id: sessionId, file_name: file.name })
 			});
-			if (!res.ok) {
-				throw new Error((await res.text()) || `HTTP ${res.status}`);
-			}
+			if (!res.ok) throw new Error(await apiErrorMessage(res, `HTTP ${res.status}`));
 			toast.success(`Uploaded datapack ${file.name}`);
 			await loadFiles();
-		} catch (e) {
-			toast.error(e instanceof Error ? e.message : 'Upload failed');
+		} catch (err) {
+			toast.error(actionErrorMessage(err, 'Upload failed'));
 		} finally {
 			uploadingDatapack = false;
 		}
@@ -278,8 +278,8 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			loadedMCVersion = data?.mc_version || '';
 		} catch (err) {
 			console.error('Failed to load pack:', err);
-			loadError = err instanceof Error ? err.message : 'Failed to load modpack project';
-			toast.error('Failed to load modpack project');
+			loadError = actionErrorMessage(err, 'Failed to load modpack project');
+			toast.error(actionErrorMessage(err, 'Failed to load modpack project'));
 		} finally {
 			loading = false;
 		}
@@ -307,7 +307,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			}
 		} catch (err) {
 			console.error('Failed to save pack:', err);
-			toast.error('Failed to save modpack settings');
+			toast.error(actionErrorMessage(err, 'Failed to save modpack settings'));
 		} finally {
 			saving = false;
 		}
@@ -322,7 +322,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			toast.success(`Set ${mod.name} side to ${newSide}`);
 		} catch (err) {
 			console.error('Failed to update mod side:', err);
-			toast.error('Failed to update mod side');
+			toast.error(actionErrorMessage(err, 'Failed to update mod side'));
 		}
 	}
 
@@ -335,7 +335,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			toast.success(newPinned ? `Pinned ${mod.name}` : `Unpinned ${mod.name}`);
 		} catch (err) {
 			console.error('Failed to update mod pin:', err);
-			toast.error('Failed to update mod');
+			toast.error(actionErrorMessage(err, 'Failed to update mod'));
 		}
 	}
 
@@ -348,7 +348,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			toast.success(`Removed ${mod.name} from modpack`);
 		} catch (err) {
 			console.error('Failed to delete mod:', err);
-			toast.error('Failed to remove mod');
+			toast.error(actionErrorMessage(err, 'Failed to remove mod'));
 		}
 	}
 
@@ -361,7 +361,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			await loadPack();
 		} catch (err) {
 			console.error('Batch action failed:', err);
-			toast.error((err instanceof Error ? err.message : undefined) || 'Batch action failed');
+			toast.error(actionErrorMessage(err, 'Batch action failed'));
 		}
 	}
 
@@ -374,7 +374,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			toast.success(`Checked updates: ${availableCount} newer versions available`);
 		} catch (err) {
 			console.error('Check updates failed:', err);
-			toast.error('Failed to check mod updates');
+			toast.error(actionErrorMessage(err, 'Failed to check mod updates'));
 		} finally {
 			checkingUpdates = false;
 		}
@@ -405,7 +405,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			await loadFiles();
 		} catch (err) {
 			console.error('Failed to save file:', err);
-			toast.error('Failed to save override file');
+			toast.error(actionErrorMessage(err, 'Failed to save override file'));
 		} finally {
 			savingFile = false;
 		}
@@ -428,7 +428,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			await loadFiles();
 		} catch (err) {
 			console.error('Failed to delete file:', err);
-			toast.error('Failed to delete override file');
+			toast.error(actionErrorMessage(err, 'Failed to delete override file'));
 		} finally {
 			pendingDeleteFile = null;
 		}
@@ -468,7 +468,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			await loadRawTomls();
 		} catch (err) {
 			console.error('Refresh failed:', err);
-			toast.error('Failed to refresh pack index');
+			toast.error(actionErrorMessage(err, 'Failed to refresh pack index'));
 		} finally {
 			refreshing = false;
 		}
@@ -559,7 +559,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			await loadPack();
 		} catch (err) {
 			console.error('Failed to add mod:', err);
-			toast.error((err instanceof Error ? err.message : undefined) || 'Failed to add mod to pack');
+			toast.error(actionErrorMessage(err, 'Failed to add mod to pack'));
 		} finally {
 			const { [item.id]: _settled, ...rest } = addingSlugs;
 			addingSlugs = rest;
@@ -602,9 +602,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			await loadPack();
 		} catch (err) {
 			console.error('Failed to add mod from URL:', err);
-			toast.error(
-				(err instanceof Error ? err.message : undefined) || 'Failed to add direct URL mod'
-			);
+			toast.error(actionErrorMessage(err, 'Failed to add direct URL mod'));
 		} finally {
 			addingUrlMod = false;
 		}

@@ -50,7 +50,8 @@ one at https://mozilla.org/MPL/2.0/.
 	} from '$lib/proto/carbonpanel/v1/modpack_pb';
 	import { SearchModpacksRequestSchema } from '$lib/proto/carbonpanel/v1/modpack_pb';
 	import { NodeStatus } from '$lib/proto/carbonpanel/v1/node_pb';
-	import { rpcClient } from '$lib/api/rpc-client';
+	import { rpcClient, wasRpcErrorToasted } from '$lib/api/rpc-client';
+	import { formatRpcError, inlineRpcMessage } from '$lib/api/rpc-error';
 	import { debounce } from 'lodash-es';
 	import { uploadFile, cancelUpload, type UploadProgress } from '$lib/utils/chunked-upload';
 	import { formatBytes } from '$lib/utils';
@@ -204,7 +205,7 @@ one at https://mozilla.org/MPL/2.0/.
 			toast.success(`Synced ${result.syncedCount} modpacks from ${indexerName}`);
 			await searchModpacks();
 		} catch (error) {
-			toast.error(error instanceof Error ? error.message : 'Failed to sync modpacks');
+			toast.error(formatRpcError(error, 'Failed to sync modpacks'));
 			console.error(error);
 		} finally {
 			syncing = false;
@@ -272,6 +273,7 @@ one at https://mozilla.org/MPL/2.0/.
 
 	function providerName(indexer: string): string {
 		if (indexer === 'manual') return 'Imported';
+		if (indexer === 'demo') return 'Demo library';
 		if (indexer === 'modrinth') return 'Modrinth';
 		if (indexer === 'fuego') return 'CurseForge';
 		return indexer || 'Unknown provider';
@@ -320,6 +322,11 @@ one at https://mozilla.org/MPL/2.0/.
 		} catch (error: unknown) {
 			if (error instanceof Error && error.message === 'Upload cancelled') {
 				toast.info('Import cancelled');
+			} else if (!wasRpcErrorToasted(error)) {
+				// Keep the server/demo sentence instead of silently dropping the
+				// failure (the upload pre-step refuses before any bytes are sent).
+				// A non-silent RPC failure was already reported by the interceptor.
+				toast.error(inlineRpcMessage(error, 'Failed to import modpack'));
 			}
 		} finally {
 			uploading = false;
@@ -371,7 +378,12 @@ one at https://mozilla.org/MPL/2.0/.
 
 			await Promise.all([searchModpacks(), loadUploadedPacks()]);
 		} catch (err: unknown) {
-			toast.error(err instanceof Error ? err.message : 'Failed to import modpack');
+			// The interceptor already toasted a non-silent RPC failure; a second
+			// toast here would repeat the same refusal. Plain failures still get
+			// the message because nothing else reports them.
+			if (!wasRpcErrorToasted(err)) {
+				toast.error(err instanceof Error ? err.message : 'Failed to import modpack');
+			}
 			console.error(err);
 		} finally {
 			importingRemote = false;

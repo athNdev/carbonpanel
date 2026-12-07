@@ -1,0 +1,274 @@
+// SPDX-License-Identifier: MPL-2.0
+// Real-DOM coverage for the public-demo Settings surfaces. Users, roles, auth,
+// routing and logs must each render one honest read-only state instead of an
+// empty tab, an un-saveable toggle or a repeating failure toast.
+
+import test, { after } from 'node:test';
+import assert from 'node:assert/strict';
+// @ts-expect-error -- Bun supplies this test-only module; the app tsconfig omits Bun types.
+import { mock } from 'bun:test';
+import '../../../../test/dom-setup.mjs';
+
+const pageState = {
+	url: new URL('http://localhost/settings'),
+	params: {},
+	data: {},
+	state: {}
+};
+
+mock.module('$app/navigation', () => ({
+	goto: () => Promise.resolve(),
+	invalidateAll: () => Promise.resolve(),
+	onNavigate: () => {},
+	beforeNavigate: () => {},
+	afterNavigate: () => {},
+	pushState: () => {},
+	replaceState: () => {},
+	preloadData: () => Promise.resolve()
+}));
+mock.module('$app/paths', () => ({
+	resolve: (path: string, params?: Record<string, string>) =>
+		path.replace(/\[(\w+)\]/g, (_, key: string) => params?.[key] ?? `:${key}`),
+	asset: (path: string) => path
+}));
+mock.module('$app/env', () => ({ browser: true }));
+mock.module('$app/state', () => ({ page: pageState }));
+mock.module('$lib/api/panel-session', () => ({
+	PANEL_SESSION_KIND: 'public-demo',
+	isPublicDemoSession: () => true,
+	preparePanelSession: async () => ({ loadedAdapters: [], guardInstalled: true })
+}));
+
+const errorToasts: string[] = [];
+mock.module('svelte-sonner', () => ({
+	toast: {
+		error: (message: unknown) => errorToasts.push(String(message)),
+		success: () => {},
+		info: () => {}
+	}
+}));
+
+const flush = async (ms = 60) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function waitFor(check: () => boolean, message: string, timeoutMs = 15_000) {
+	const deadline = Date.now() + timeoutMs;
+	while (Date.now() < deadline) {
+		if (check()) return;
+		await flush(25);
+	}
+	throw new Error(message);
+}
+
+const { create } = await import('@bufbuild/protobuf');
+const { createClient, createRouterTransport } = await import('@connectrpc/connect');
+const { PermissionSchema, UserSchema } = await import('$lib/proto/carbonpanel/v1/common_pb');
+const { UserService } = await import('$lib/proto/carbonpanel/v1/user_pb');
+const { RoleService } = await import('$lib/proto/carbonpanel/v1/role_pb');
+const { SupportService } = await import('$lib/proto/carbonpanel/v1/support_pb');
+const { ConfigService } = await import('$lib/proto/carbonpanel/v1/config_pb');
+const { PublicDemoRuntime } = await import('../runtime');
+const { registerPublicDemoFleet } = await import('../fleet/register');
+const { registerPublicDemoSettings } = await import('./register');
+
+const runtime = new PublicDemoRuntime();
+registerPublicDemoFleet(runtime);
+registerPublicDemoSettings(runtime);
+const transport = createRouterTransport((router) => {
+	for (const registration of runtime.getServiceRegistrations()) {
+		router.service(
+			registration.service,
+			registration.implementation as Parameters<typeof router.service>[1]
+		);
+	}
+});
+
+const { rpcClient } = await import('$lib/api/rpc-client');
+const { authStore } = await import('$lib/stores/auth');
+const replacements: Record<string, unknown> = {
+	user: createClient(UserService, transport),
+	role: createClient(RoleService, transport),
+	support: createClient(SupportService, transport),
+	config: createClient(ConfigService, transport)
+};
+const originals: Record<string, unknown> = {};
+for (const [key, client] of Object.entries(replacements)) {
+	originals[key] = (rpcClient as unknown as Record<string, unknown>)[key];
+	(rpcClient as unknown as Record<string, unknown>)[key] = client;
+}
+
+authStore.restoreState({
+	user: create(UserSchema, {
+		id: 'demo-operator',
+		username: 'demo_operator',
+		email: 'demo_operator@example.invalid',
+		authProvider: 'demo',
+		isActive: true,
+		roles: ['admin'],
+		localRoles: ['admin']
+	}),
+	token: 'demo-session-test',
+	permissions: [create(PermissionSchema, { resource: '*', action: '*', objectId: '*' })],
+	isAuthenticated: true,
+	isLoading: false,
+	localAuthEnabled: true,
+	oidcEnabled: false,
+	canLinkOidc: false,
+	firstUserSetup: false,
+	allowRegistration: false,
+	anonymousAccessEnabled: false
+});
+
+const { mount, unmount } = await import('svelte');
+let cleanup: (() => void) | null = null;
+
+after(() => {
+	cleanup?.();
+	for (const [key, original] of Object.entries(originals)) {
+		(rpcClient as unknown as Record<string, unknown>)[key] = original;
+	}
+	document.body.innerHTML = '';
+});
+
+async function mountUi(component: unknown, props: Record<string, unknown> = { demoMode: true }) {
+	cleanup?.();
+	document.body.innerHTML = '';
+	const target = document.createElement('div');
+	document.body.appendChild(target);
+	const instance = mount(component as never, { target, props });
+	cleanup = () => {
+		unmount(instance);
+		target.remove();
+		cleanup = null;
+	};
+	await flush(80);
+	return target;
+}
+
+function buttonByText(target: HTMLElement, text: string): HTMLButtonElement | undefined {
+	return [...target.querySelectorAll<HTMLButtonElement>('button')].find((button) =>
+		(button.textContent ?? '').replace(/\s+/g, ' ').trim().includes(text)
+	);
+}
+
+test('users render seeded synthetic accounts with every mutation disabled', { timeout: 20_000 }, async () => {
+	errorToasts.length = 0;
+	const { default: UserSettings } = await import('$lib/components/user-settings.svelte');
+	const target = await mountUi(UserSettings);
+	await waitFor(
+		() => (target.textContent ?? '').includes('demo_ada'),
+		'the seeded synthetic users render'
+	);
+
+	const text = target.textContent ?? '';
+	assert.match(text, /seeded synthetic demo accounts/);
+	assert.match(text, /Invite links and controlled registration are not available/);
+	assert.doesNotMatch(text, /No users found|Failed to load users/);
+	assert.equal(errorToasts.length, 0);
+
+	const add = buttonByText(target, 'Add User');
+	const invite = buttonByText(target, 'Create Invite');
+	assert.ok(add, 'the Add User control remains visible');
+	assert.equal(add.disabled, true, 'account creation is disabled in the demo');
+	assert.ok(invite, 'the Create Invite control remains visible');
+	assert.equal(invite.disabled, true, 'invite creation is disabled in the demo');
+
+	const edit = target.querySelector<HTMLButtonElement>('button[aria-label="Edit demo_ada"]');
+	assert.ok(edit, 'the seeded user exposes its edit affordance');
+	assert.equal(edit.disabled, true, 'role changes are disabled in the demo');
+});
+
+test('roles render seeded records with create and permission editing disabled', { timeout: 20_000 }, async () => {
+	errorToasts.length = 0;
+	const { default: RoleSettings } = await import('$lib/components/role-settings.svelte');
+	const target = await mountUi(RoleSettings);
+	await waitFor(
+		() => (target.textContent ?? '').includes('moderator'),
+		'the seeded synthetic roles render'
+	);
+
+	const text = target.textContent ?? '';
+	assert.match(text, /seeded synthetic demo records/);
+	assert.doesNotMatch(text, /Failed to load roles/);
+	assert.equal(errorToasts.length, 0);
+
+	const create = target.querySelector<HTMLButtonElement>('[data-role-create]');
+	assert.ok(create);
+	assert.equal(create.disabled, true, 'role creation is disabled in the demo');
+
+	const edits = [...target.querySelectorAll<HTMLButtonElement>('[data-role-edit]')];
+	assert.ok(edits.length >= 1);
+	assert.ok(
+		edits.every((button) => button.disabled),
+		'permission editing is disabled in the demo'
+	);
+});
+
+test('auth tab explains the synthetic session instead of rendering a live form', { timeout: 20_000 }, async () => {
+	const { default: AuthSettings } = await import('$lib/components/auth-settings.svelte');
+	const target = await mountUi(AuthSettings);
+
+	await waitFor(
+		() => (target.textContent ?? '').includes('Authentication settings are not available'),
+		'the honest auth explanation renders'
+	);
+	assert.match(target.textContent ?? '', /synthetic\s+signed-in session/);
+	assert.equal(target.querySelector('#session-timeout-hours'), null);
+	assert.equal(buttonByText(target, 'Save changes'), undefined);
+});
+
+test('routing is a settled read-only demo limitation, not an enable path', { timeout: 20_000 }, async () => {
+	const { default: RoutingSettings } = await import('$lib/components/routing-settings.svelte');
+	const target = await mountUi(RoutingSettings);
+
+	await waitFor(
+		() => (target.textContent ?? '').includes('Routing is not available in the public demo'),
+		'the routing limitation renders'
+	);
+	const toggle = target.querySelector<HTMLInputElement>('#proxy-enabled');
+	assert.ok(toggle, 'the proxy control remains visible');
+	assert.equal(toggle.disabled, true, 'the proxy toggle cannot be flipped in the demo');
+
+	const save = buttonByText(target, 'Unavailable in demo');
+	assert.ok(save, 'the save control states its demo state');
+	assert.equal(save.disabled, true, 'routing cannot be saved in the demo');
+	assert.doesNotMatch(target.textContent ?? '', /Enable the proxy to allow servers/);
+});
+
+test('logs show one bounded synthetic transcript without failure toasts', { timeout: 20_000 }, async () => {
+	errorToasts.length = 0;
+	const { default: LogsSettings } = await import('$lib/components/logs-settings.svelte');
+	const target = await mountUi(LogsSettings);
+
+	await waitFor(
+		() => (target.textContent ?? '').includes('public demo: synthetic session started'),
+		'the seeded transcript renders'
+	);
+	assert.match(target.textContent ?? '', /Seeded sample logs for the public demo/);
+	assert.match(target.textContent ?? '', /carbon-panel-demo\.log/);
+	assert.doesNotMatch(target.textContent ?? '', /File logging may not be enabled/);
+
+	// A later poll must not produce a repeating toast loop.
+	await flush(120);
+	assert.equal(errorToasts.length, 0);
+});
+
+test('the settings tab bar stays stable while the auth panel renders', { timeout: 20_000 }, async () => {
+	pageState.url = new URL('http://localhost/settings?tab=auth');
+	const { default: SettingsPage } = await import('../../../routes/settings/+page.svelte');
+	const target = await mountUi(SettingsPage, {});
+
+	await waitFor(
+		() => (target.textContent ?? '').includes('Authentication settings are not available'),
+		'the auth tab renders its demo panel'
+	);
+	for (const label of ['Routing', 'Auth', 'Logs', 'Users', 'Roles']) {
+		assert.ok(
+			[...target.querySelectorAll('button')].some(
+				(button) => (button.textContent ?? '').trim() === label
+			),
+			`the ${label} tab remains in the settings navigation`
+		);
+	}
+	assert.doesNotMatch(target.textContent ?? '', /Settings unavailable/);
+	pageState.url = new URL('http://localhost/settings');
+});

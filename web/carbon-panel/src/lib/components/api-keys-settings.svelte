@@ -19,7 +19,8 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		ShieldCheck,
 		Save
 	} from '@lucide/svelte';
-	import { rpcClient } from '$lib/api/rpc-client';
+	import { rpcClient, wasRpcErrorToasted } from '$lib/api/rpc-client';
+	import { inlineRpcMessage } from '$lib/api/rpc-error';
 
 	let cfApiKey = $state('');
 	let modrinthToken = $state('');
@@ -122,7 +123,12 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			toast.success('API key settings saved');
 		} catch (err) {
 			console.error('Failed to save API keys:', err);
-			toast.error('Failed to save API key settings');
+			// Surface the server refusal (for example the demo's API-key message)
+			// instead of a generic toast. The interceptor already toasted a
+			// non-silent failure, so only report when it did not.
+			if (!wasRpcErrorToasted(err)) {
+				toast.error(inlineRpcMessage(err, 'Failed to save API key settings'));
+			}
 		} finally {
 			saving = false;
 		}
