@@ -10,6 +10,7 @@ package module
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"sync"
@@ -931,7 +932,7 @@ func (m *Manager) deleteModule(ctx context.Context, moduleID string) error {
 		return fmt.Errorf("failed to get module: %w", err)
 	}
 	var dockerCli *docker.Client
-	if module.ContainerID != "" {
+	if module.ContainerID != "" || module.NodeID != "" {
 		dockerCli, err = m.resolveDocker(module.NodeID)
 		if err != nil {
 			return fmt.Errorf("failed to delete module %s: %w", module.Name, err)
@@ -939,16 +940,37 @@ func (m *Manager) deleteModule(ctx context.Context, moduleID string) error {
 	}
 
 	// Stop if running
-	if module.Status == storage.ModuleStatusRunning {
+	if module.Status == storage.ModuleStatusRunning && module.ContainerID != "" {
 		if err := m.stopModule(ctx, moduleID); err != nil {
 			m.logger.Error("Failed to stop module for deletion: %v", err)
 		}
 	}
 
-	// Remove container
-	if module.ContainerID != "" {
-		if err := dockerCli.RemoveContainer(ctx, module.ContainerID); err != nil && !errdefs.IsNotFound(err) {
-			return fmt.Errorf("failed to remove module container %s: %w", module.ContainerID, err)
+	// Remove the recorded container. When the record has no ID, or the ID is
+	// stale because the container was replaced out of band, resolve the live
+	// sidecar by its module label so a full delete cannot orphan it.
+	containerID := module.ContainerID
+	if containerID == "" && dockerCli != nil {
+		containerID, err = m.resolveModuleContainerForDelete(ctx, dockerCli, module.ID, "")
+		if err != nil {
+			return fmt.Errorf("failed to resolve module container %s: %w", module.Name, err)
+		}
+	}
+	if containerID != "" {
+		removeErr := dockerCli.RemoveContainer(ctx, containerID)
+		if removeErr != nil && !errdefs.IsNotFound(removeErr) {
+			return fmt.Errorf("failed to remove module container %s: %w", containerID, removeErr)
+		}
+		if errdefs.IsNotFound(removeErr) && module.ContainerID != "" {
+			replacement, resolveErr := m.resolveModuleContainerForDelete(ctx, dockerCli, module.ID, "")
+			if resolveErr != nil {
+				return fmt.Errorf("failed to re-resolve module container %s: %w", module.Name, resolveErr)
+			}
+			if replacement != "" && replacement != containerID {
+				if err := dockerCli.RemoveContainer(ctx, replacement); err != nil && !errdefs.IsNotFound(err) {
+					return fmt.Errorf("failed to remove module container %s: %w", replacement, err)
+				}
+			}
 		}
 	}
 
@@ -957,6 +979,24 @@ func (m *Manager) deleteModule(ctx context.Context, moduleID string) error {
 	}
 	m.logger.Info("Deleted module: %s", module.Name)
 	return nil
+}
+
+// resolveModuleContainerForDelete finds the live container for a module using
+// the same identity resolution as reconciliation. A genuinely absent
+// container returns an empty ID; any other lookup failure is uncertain and
+// must preserve the module row rather than silently orphaning a sidecar.
+func (m *Manager) resolveModuleContainerForDelete(ctx context.Context, dockerCli *docker.Client, moduleID, recordedID string) (string, error) {
+	summary, err := dockerCli.ResolveModuleContainerPreferring(ctx, moduleID, recordedID)
+	if err != nil {
+		if errors.Is(err, docker.ErrContainerNotResolved) {
+			return "", nil
+		}
+		return "", err
+	}
+	if summary == nil {
+		return "", nil
+	}
+	return summary.ID, nil
 }
 
 // ForgetModule drops the panel record and API token without stopping or
