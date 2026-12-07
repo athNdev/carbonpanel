@@ -7,6 +7,7 @@ owners: [oss-runtime]
 code_refs:
   - web/carbon-panel/src/lib/public-demo/fleet
   - web/carbon-panel/src/lib/public-demo/proxy
+  - web/carbon-panel/src/lib/components/node-settings.svelte
   - web/carbon-panel/src/routes/servers
 ---
 
@@ -36,6 +37,11 @@ an Unimplemented toast. `GetServerRouting` resolves the current fleet and
 returns `NotFound` for an unknown or deleted server id. Proxy mutations and
 Velocity secret reads/writes stay absent from the handler and are therefore
 typed `Unimplemented`.
+
+The Docker node settings page refuses Edit and Delete on seeded demo nodes before
+any dialog opens, one sentence each ("Editing Docker nodes…", "Deleting Docker
+nodes…"), with no form, TLS credential fields or node RPC; zero demo nodes say
+management is unavailable instead of only omitting Add. Ordinary builds keep the full flows.
 
 # Alternatives
 

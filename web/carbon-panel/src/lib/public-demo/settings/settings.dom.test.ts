@@ -319,6 +319,106 @@ test(
 	}
 );
 
+test(
+	'editing or deleting a seeded demo node is refused before any dialog or RPC',
+	{ timeout: 20_000 },
+	async () => {
+		errorToasts.length = 0;
+		const { default: NodeSettings } = await import('$lib/components/node-settings.svelte');
+		const target = await mountUi(NodeSettings);
+		await waitFor(
+			() => target.querySelector('button[aria-label="Edit Demo Edge"]') !== null,
+			'the seeded demo node renders'
+		);
+
+		const nodeClient = rpcClient.node as unknown as Record<string, unknown>;
+		const originalUpdateNode = nodeClient.updateNode;
+		const originalDeleteNode = nodeClient.deleteNode;
+		let updateCalls = 0;
+		let deleteCalls = 0;
+		nodeClient.updateNode = async () => {
+			updateCalls += 1;
+			throw new Error('updateNode must not run in the public demo');
+		};
+		nodeClient.deleteNode = async () => {
+			deleteCalls += 1;
+			throw new Error('deleteNode must not run in the public demo');
+		};
+
+		try {
+			const edit = target.querySelector<HTMLButtonElement>('button[aria-label="Edit Demo Edge"]');
+			assert.ok(edit, 'the seeded node exposes an edit control');
+			edit.click();
+			await waitFor(() => errorToasts.length === 1, 'the edit refusal renders');
+
+			assert.equal(errorToasts[0], 'Editing Docker nodes is not available in the public demo.');
+			assert.equal(document.querySelector('[role="dialog"]'), null, 'no edit dialog opens');
+			assert.equal(
+				document.querySelector('input[type="password"]'),
+				null,
+				'no TLS credential field renders'
+			);
+			assert.equal(updateCalls, 0, 'no update RPC runs');
+			assert.doesNotMatch(
+				errorToasts.join(' '),
+				/This operation is not supported|unimplemented/i
+			);
+
+			const remove = target.querySelector<HTMLButtonElement>(
+				'button[aria-label="Delete Demo Edge"]'
+			);
+			assert.ok(remove, 'the seeded remote node exposes a delete control');
+			remove.click();
+			await waitFor(() => errorToasts.length === 2, 'the delete refusal renders');
+
+			assert.equal(errorToasts[1], 'Deleting Docker nodes is not available in the public demo.');
+			assert.equal(document.querySelector('[role="dialog"]'), null, 'no delete dialog opens');
+			assert.equal(deleteCalls, 0, 'no delete RPC runs');
+			assert.doesNotMatch(
+				errorToasts.join(' '),
+				/This operation is not supported|unimplemented/i
+			);
+		} finally {
+			nodeClient.updateNode = originalUpdateNode;
+			nodeClient.deleteNode = originalDeleteNode;
+		}
+	}
+);
+
+test(
+	'the demo empty node state explains that node management is unavailable',
+	{ timeout: 20_000 },
+	async () => {
+		errorToasts.length = 0;
+		const nodeClient = rpcClient.node as unknown as Record<string, unknown>;
+		const originalListNodes = nodeClient.listNodes;
+		nodeClient.listNodes = async () => ({ nodes: [] });
+
+		try {
+			const { default: NodeSettings } = await import('$lib/components/node-settings.svelte');
+			const target = await mountUi(NodeSettings);
+			await waitFor(
+				() => (target.textContent ?? '').includes('No Docker nodes found'),
+				'the empty node state renders'
+			);
+
+			assert.match(
+				target.textContent ?? '',
+				/Docker node management is not available in the public demo\./
+			);
+			assert.ok(target.querySelector('[data-demo-node-management-refusal]'));
+			assert.equal(
+				buttonByText(target, 'Add Docker node'),
+				undefined,
+				'the demo empty state still omits the Add control'
+			);
+			assert.equal(errorToasts.length, 0);
+		} finally {
+			nodeClient.listNodes = originalListNodes;
+		}
+	}
+);
+
 test('module template creation is not offered in the demo', { timeout: 20_000 }, async () => {
 	errorToasts.length = 0;
 	const { default: TemplateManagement } =
