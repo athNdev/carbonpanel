@@ -349,6 +349,50 @@ test('an untagged demo refusal uses the durable alert without a competing toast'
 	}
 });
 
+test('a tagged demo refusal clears the previous untagged announcement', async () => {
+	errorToasts.length = 0;
+	demoSession = true;
+	let attempts = 0;
+	stubServerClient({
+		uploadToMCLogs: async () => {
+			attempts += 1;
+			if (attempts === 1) {
+				throw new Error('Upload failed before the transport could report it.');
+			}
+			throw taggedError(
+				'Uploading logs to mclo.gs is unavailable in the public demo; no log leaves this tab.'
+			);
+		}
+	});
+	const ui = mountUi();
+	try {
+		await flush();
+		const upload = ui.target.querySelector(
+			'[aria-label="Upload logs to mclo.gs"]'
+		) as HTMLButtonElement;
+		upload.click();
+		await flush();
+		assert.match(
+			alertText(ui.target),
+			/Upload failed before the transport could report it/,
+			'the untagged refusal is announced inline'
+		);
+
+		assert.equal(upload.disabled, false, 'a rejected upload re-enables the control');
+		upload.click();
+		await flush();
+		assert.equal(
+			alertText(ui.target),
+			'',
+			'a suppressed tagged refusal clears the stale announcement instead of leaving it behind'
+		);
+		assert.deepEqual(errorToasts, [], 'the demo adds no toast for a tagged refusal');
+	} finally {
+		ui.unmount();
+		demoSession = false;
+	}
+});
+
 test('a tagged log-listing failure terminates loading, re-enables Refresh and announces once', async () => {
 	errorToasts.length = 0;
 	const pending = deferred<{ logs: unknown[] }>();
