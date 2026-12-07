@@ -203,6 +203,8 @@ const MISSING_PACK = 'This modpack is not available in the public demo.';
 const MISSING_OVERRIDE = 'That override file is not available in the public demo.';
 const SEARCH_REFUSAL = 'Searching external content providers is not available in the public demo.';
 const UPLOAD_REFUSAL = 'Uploading archives is not available in the public demo.';
+const REMOTE_IMPORT_REFUSAL =
+	'Importing modpacks from a URL is not available in the public demo.';
 
 before(() => {
 	delete (window as Window & { __carbonPublicDemoGuard?: boolean }).__carbonPublicDemoGuard;
@@ -412,23 +414,6 @@ test('modpack sync and create-server each produce one coherent refusal', { timeo
 	assert.equal(successToasts.length, 0, 'neither action reports success');
 	assert.doesNotMatch(errorToasts.join(' '), /This operation is not supported|unimplemented/i);
 	assert.equal(errorToasts.length, 1, 'create-server stays a single signal');
-
-	requireButton('Import modpack', document).click();
-	await waitFor(() => buttonByText('From URL', document) !== undefined, 'the import modal opens');
-	requireButton('From URL', document).click();
-	await waitFor(
-		() => document.querySelector('[data-demo-remote-token-refusal]') !== null,
-		'the auth-token refusal renders'
-	);
-	assert.equal(
-		document.querySelector('input[type="password"]'),
-		null,
-		'the demo never renders a credential input that cannot work'
-	);
-	assert.match(
-		textOf(document.querySelector('[data-demo-remote-token-refusal]')),
-		/Auth tokens and remote imports are unavailable/
-	);
 });
 
 test('mod side, pin and remove toasts keep the demo sentence', { timeout: 20_000 }, async () => {
@@ -915,33 +900,10 @@ test(
 		}
 	}
 );
-test('a remote import RPC failure shows one toast, not two', { timeout: 20_000 }, async () => {
-	const { authInterceptor } = await import('$lib/api/rpc-client');
-	const { ConnectError, Code } = await import('@connectrpc/connect');
-	const REMOTE_FAILURE = 'Importing this URL is not available in the public demo.';
-	const modpackRegistration = runtime
-		.getServiceRegistrations()
-		.find((entry) => entry.service.typeName === 'carbonpanel.v1.ModpackService');
-	assert.ok(modpackRegistration, 'the demo registers ModpackService');
-
-	const interceptedTransport = createRouterTransport(
-		(router) => {
-			router.service(ModpackService, {
-				...modpackRegistration.implementation,
-				importRemoteModpack() {
-					throw new ConnectError(REMOTE_FAILURE, Code.FailedPrecondition);
-				}
-			} as unknown as Parameters<typeof router.service>[1]);
-		},
-		{ transport: { interceptors: [authInterceptor] } }
-	);
-
-	const originalModpack = rpcClient.modpack;
-	(rpcClient as unknown as Record<string, unknown>).modpack = createClient(
-		ModpackService,
-		interceptedTransport
-	);
-	try {
+test(
+	'the demo Import control refuses before any dialog, RPC or external request',
+	{ timeout: 20_000 },
+	async () => {
 		const { default: ModpacksList } = await import('../../../routes/modpacks/+page.svelte');
 		await mountComponent(ModpacksList);
 		await waitFor(
@@ -949,35 +911,41 @@ test('a remote import RPC failure shows one toast, not two', { timeout: 20_000 }
 			'the demo modpack renders'
 		);
 
-		requireButton('Import modpack').click();
-		await waitFor(() => buttonByText('From URL') !== undefined, 'the URL tab renders');
-		requireButton('From URL').click();
-		await waitFor(
-			() => document.querySelector('#import-method-panel-url') !== null,
-			'the URL panel renders'
-		);
-		const panel = document.querySelector('#import-method-panel-url');
-		assert.ok(panel, 'the URL panel is present');
-		const urlInput = panel.querySelector<HTMLInputElement>(
-			'input[placeholder^="https://github.com/owner/repo/releases"]'
-		);
-		assert.ok(urlInput, 'the archive URL field renders');
-		setInputValue(urlInput, 'https://example.invalid/demo-pack.zip');
-		const submit = requireButton('Import modpack', panel);
-		await waitFor(() => !submit.disabled, 'the URL import action enables');
-		submit.click();
+		const modpackClient = rpcClient.modpack as unknown as Record<string, unknown>;
+		const originalImportRemote = modpackClient.importRemoteModpack;
+		let importCalls = 0;
+		modpackClient.importRemoteModpack = async () => {
+			importCalls += 1;
+			return { message: 'should not run' };
+		};
 
-		await waitFor(() => errorToasts.length > 0, 'the remote import refusal toast renders');
-		await flush(40);
+		const originalFetch = globalThis.fetch;
+		let externalRequests = 0;
+		globalThis.fetch = ((...args: Parameters<typeof fetch>) => {
+			externalRequests += 1;
+			return originalFetch(...args);
+		}) as typeof fetch;
 
-		assert.equal(errorToasts.length, 1, 'the interceptor toast is not duplicated');
-		assert.equal(errorToasts[0], REMOTE_FAILURE);
-		assert.doesNotMatch(errorToasts.join(' '), /HTTP\s*\d{3}|\[[a-z0-9_]+\]|unimplemented/i);
-		assert.ok(!successToasts.some((message) => message.includes('imported')));
-	} finally {
-		(rpcClient as unknown as Record<string, unknown>).modpack = originalModpack;
+		try {
+			requireExactButton('Import modpack').click();
+			await waitFor(() => errorToasts.length === 1, 'the import refusal toast renders');
+			await flush(80);
+
+			assert.equal(errorToasts[0], REMOTE_IMPORT_REFUSAL);
+			assert.equal(document.querySelector('[role="dialog"]'), null, 'no import dialog opens');
+			assert.equal(importCalls, 0, 'no remote import RPC runs');
+			assert.equal(externalRequests, 0, 'no external request is attempted');
+			assert.doesNotMatch(
+				errorToasts.join(' '),
+				/This operation is not supported|unimplemented|HTTP\s*\d{3}/i
+			);
+			assert.equal(errorToasts.length, 1, 'the import refusal stays one signal');
+		} finally {
+			modpackClient.importRemoteModpack = originalImportRemote;
+			globalThis.fetch = originalFetch;
+		}
 	}
-});
+);
 
 test(
 	'cancelling an in-flight upload shows the info toast, not an error',

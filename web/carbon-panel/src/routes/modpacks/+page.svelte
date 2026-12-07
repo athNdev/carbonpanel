@@ -98,6 +98,8 @@ one at https://mozilla.org/MPL/2.0/.
 	const SYNC_REFUSAL = 'Syncing modpack indexes is not available in the public demo.';
 	const CREATE_SERVER_REFUSAL =
 		'Creating a server from a modpack is not available in the public demo.';
+	const REMOTE_IMPORT_REFUSAL =
+		'Importing modpacks from a URL is not available in the public demo.';
 	const downloadCount = new Intl.NumberFormat(undefined, { notation: 'compact' });
 
 	let libraryTabs = $derived([
@@ -358,7 +360,19 @@ one at https://mozilla.org/MPL/2.0/.
 		fileInput?.click();
 	}
 
+	function openImportModal() {
+		if (demoMode) {
+			toast.error(REMOTE_IMPORT_REFUSAL);
+			return;
+		}
+		showImportModal = true;
+	}
+
 	async function handleRemoteImport() {
+		if (demoMode) {
+			toast.error(REMOTE_IMPORT_REFUSAL);
+			return;
+		}
 		const trimmedUrl = remoteUrl.trim();
 		if (!trimmedUrl) {
 			toast.error('Enter a modpack URL');
@@ -487,7 +501,7 @@ one at https://mozilla.org/MPL/2.0/.
 	<!-- Top Bar -->
 	<CarbonPageHeader title="Modpacks" description="Browse, import and manage modpack packages">
 		{#snippet actions()}
-			<CarbonButton kind="primary" size="md" onclick={() => (showImportModal = true)}>
+			<CarbonButton kind="primary" size="md" onclick={openImportModal}>
 				<Upload class="h-4 w-4" />
 				Import modpack
 			</CarbonButton>
