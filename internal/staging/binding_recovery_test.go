@@ -65,6 +65,37 @@ func TestRecoverInterruptedPublicationRefusesMovedNode(t *testing.T) {
 	require.Contains(t, got.LastError, "staged publication retained")
 }
 
+// TestRecoverInterruptedPublicationRefusesLegacyJournalOnRemoteNode covers a
+// journal that predates recorded binding columns on a server since assigned to
+// a remote node: it cannot be placed on that daemon, so staging must not
+// complete it after operation recovery has already held it.
+func TestRecoverInterruptedPublicationRefusesLegacyJournalOnRemoteNode(t *testing.T) {
+	ctx := context.Background()
+	store, data := newStageStore(t)
+	newMovedNodeServer(t, store, "srv-legacy-moved", data, "node-legacy-remote")
+
+	serverID := "srv-legacy-moved"
+	op := &storage.ServerOperation{
+		ID: "legacy-apply-batch", ServerID: serverID, RequestKey: "request-legacy",
+		Kind: "apply-batch", PayloadHash: "digest-legacy", Phase: storage.ServerOperationExecuting,
+		ActiveServer: &serverID,
+	}
+	require.NoError(t, store.DB().Create(op).Error)
+
+	observer := &recordingObserve{}
+	summary, err := RecoverInterruptedPublications(ctx, store, observer, nil)
+	require.NoError(t, err)
+	require.Equal(t, 1, summary.Scanned)
+	require.Equal(t, 1, summary.NeedsReview)
+	require.Zero(t, summary.Completed)
+	require.Zero(t, observer.calls, "an unplaceable journal must not be observed through a remote node")
+
+	got, err := store.GetServerOperation(ctx, op.ID)
+	require.NoError(t, err)
+	require.NotNil(t, got.ActiveServer, "the operation lock must stay held")
+	require.Contains(t, got.LastError, "no recorded binding")
+}
+
 // TestRecoverInterruptedDiscardRefusesMovedNode proves discard reconciliation
 // does not release the lock or touch staged bytes through a node the operation
 // was not recorded against.

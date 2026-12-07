@@ -107,14 +107,32 @@ func localNodeBinding(nodeID string) bool {
 // binding that no longer matches the server's configured node. Staged
 // publication and discard recovery run after operation recovery at startup and
 // observe through the server's current node, so they must apply this gate
-// before touching a batch. An operation with no recorded binding at all is a
-// legacy controller-local journal: an absent binding cannot prove a move, so
-// it keeps the existing container-identity checks instead of being held.
+// before touching a batch. A journal with no recorded binding can only belong
+// to the controller-local daemon, so it keeps the existing container-identity
+// checks while the server stays local; once the server is assigned to a remote
+// node the journal cannot be placed, and operation recovery already holds it.
 func ReviewRecordedBinding(ctx context.Context, store any, op db.ServerOperation) (string, bool) {
-	if op.NodeID == "" && op.EndpointGeneration == 0 && op.DaemonID == "" {
+	if op.NodeID != "" || op.EndpointGeneration != 0 || op.DaemonID != "" {
+		return bindingReview(ctx, store, op)
+	}
+	bindings, ok := store.(BindingStore)
+	if !ok {
 		return "", false
 	}
-	return bindingReview(ctx, store, op)
+	server, err := bindings.GetServer(ctx, op.ServerID)
+	if err != nil {
+		if errors.Is(err, db.ErrServerNotFound) {
+			return fmt.Sprintf("server %s is no longer configured", op.ServerID), true
+		}
+		return fmt.Sprintf("server binding for %s could not be read: %v", op.ServerID, err), true
+	}
+	if server == nil {
+		return fmt.Sprintf("server %s is no longer configured", op.ServerID), true
+	}
+	if !localNodeBinding(server.NodeID) {
+		return fmt.Sprintf("server %s now uses a remote node the operation has no recorded binding for", op.ServerID), true
+	}
+	return "", false
 }
 
 func bindingHeldDetail(op db.ServerOperation, reason string) string {
