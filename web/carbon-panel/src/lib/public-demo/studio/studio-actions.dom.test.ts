@@ -419,6 +419,40 @@ test(
 	}
 );
 
+test(
+	'modpack details loads files without a transport toast and keeps one create-server refusal',
+	{ timeout: 20_000 },
+	async () => {
+		const { default: ModpacksPage } = await import('../../../routes/modpacks/+page.svelte');
+		await mountComponent(ModpacksPage);
+		await waitFor(
+			() =>
+				document.querySelector('button[aria-label="View details for Atlas Expedition"]') !== null,
+			'the demo modpack card renders'
+		);
+		document
+			.querySelector<HTMLButtonElement>('button[aria-label="View details for Atlas Expedition"]')
+			?.click();
+		await waitFor(
+			() => (document.body.textContent ?? '').includes('No files indexed for this pack yet.'),
+			'the files section resolves instead of erroring'
+		);
+
+		// Opening details must not add the generic unimplemented toast.
+		assert.equal(errorToasts.length, 0, 'details loads with no transport toast');
+		assert.ok(!(document.body.textContent ?? '').includes('Files could not be loaded.'));
+
+		requireExactButton('Use in Server').click();
+		await waitFor(() => errorToasts.length === 1, 'one create-server refusal renders');
+		assert.equal(
+			errorToasts[0],
+			'Creating a server from a modpack is not available in the public demo.'
+		);
+		assert.doesNotMatch(errorToasts.join(' '), /This operation is not supported|unimplemented/i);
+		assert.equal(successToasts.length, 0, 'the action reports no success');
+	}
+);
+
 test('mod side, pin and remove toasts keep the demo sentence', { timeout: 20_000 }, async () => {
 	const { default: StudioDetail } =
 		await import('../../../routes/modpacks/studio/[id]/+page.svelte');

@@ -13,9 +13,13 @@ import { create } from '@bufbuild/protobuf';
 import { Code, ConnectError } from '@connectrpc/connect';
 import {
 	GetIndexerStatusResponseSchema,
-	ModpackService
+	GetModpackFilesResponseSchema,
+	ModpackFileSchema,
+	ModpackService,
+	type GetModpackFilesRequest
 } from '$lib/proto/carbonpanel/v1/modpack_pb';
 import { UploadService } from '$lib/proto/carbonpanel/v1/upload_pb';
+import { DEMO_MODPACK_ID } from '../fleet/minecraft';
 import type { PublicDemoRuntime } from '../runtime';
 import type { DemoStudioPack } from './fixtures';
 import { DemoStudioStore } from './store';
@@ -406,6 +410,28 @@ export function registerPublicDemoStudio(runtime: PublicDemoRuntime): void {
 				totalModpacks: 1,
 				modpacksByIndexer: {}
 			});
+		},
+		getModpackFiles(request: GetModpackFilesRequest) {
+			// `ModpackDetails` loads this on every open. The demo library is local
+			// and has no downloaded archives, so the synthetic preset answers with
+			// an empty list instead of letting Connect report the method missing.
+			// Studio override files saved in this tab are mapped as real entries.
+			const files = store.files(request.id).map((file, sortIndex) =>
+				create(ModpackFileSchema, {
+					id: `${request.id}:${file.path}`,
+					modpackId: request.id,
+					displayName: file.path,
+					fileName: file.path.split('/').pop() || file.path,
+					fileLength: BigInt(file.size),
+					gameVersions: [],
+					sortIndex,
+					sha256: ''
+				})
+			);
+			if (store.has(request.id) || request.id === DEMO_MODPACK_ID) {
+				return create(GetModpackFilesResponseSchema, { files });
+			}
+			throw new ConnectError('This modpack is not available in the public demo.', Code.NotFound);
 		},
 		syncModpacks() {
 			// No provider is contacted and the synthetic library does not change,

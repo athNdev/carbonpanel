@@ -6,6 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Code, ConnectError } from '@connectrpc/connect';
 import { PublicDemoRuntime } from '../runtime';
+import { DEMO_MODPACK_ID } from '../fleet/minecraft';
 import { registerPublicDemoStudio } from './register';
 import { fetchStudioPack } from '../../features/modpacks/studio/pack-metadata';
 import { DEFAULT_EXPORT_OPTIONS, downloadPackExport } from '../../features/modpacks/studio/export';
@@ -262,6 +263,65 @@ test('indexer status is deterministic and sync cannot claim success', async () =
 	const message = formatRpcError(refusal, 'Failed to sync modpacks');
 	assert.equal(message, 'External catalog sync is disabled in the public demo.');
 	assert.doesNotMatch(message, /\[[a-z0-9_]+\]|unimplemented|HTTP\s*\d{3}/i);
+});
+
+test('modpack files resolve without a transport refusal and sync still refuses', async () => {
+	const runtime = runtimeWithStudio();
+	const registration = runtime
+		.getServiceRegistrations()
+		.find((entry) => entry.service.typeName === 'carbonpanel.v1.ModpackService');
+	assert.ok(registration);
+	const modpack = registration.implementation as Record<string, (...args: unknown[]) => unknown>;
+
+	// The seeded Studio pack has no generated archives yet, but the details
+	// section must resolve a list rather than surface an unimplemented method.
+	const seed = (await modpack.getModpackFiles({ id: 'sample' })) as { files: unknown[] };
+	assert.ok(Array.isArray(seed.files));
+	assert.equal(seed.files.length, 0);
+
+	// The synthetic fleet preset also has no downloaded archives.
+	const preset = (await modpack.getModpackFiles({ id: DEMO_MODPACK_ID })) as { files: unknown[] };
+	assert.deepEqual(preset.files, []);
+
+	// A saved Studio override is mapped to the generated file message.
+	await call(runtime, 'POST', '/api/v1/packwiz/packs/sample/files', {
+		headers: { 'content-type': 'application/json' },
+		body: JSON.stringify({ path: 'config/demo.json', content: '{"demo":true}' })
+	});
+	const saved = (await modpack.getModpackFiles({ id: 'sample' })) as {
+		files: Array<{ id: string; modpackId: string; fileName: string; fileLength: bigint }>;
+	};
+	assert.equal(saved.files.length, 1);
+	assert.equal(saved.files[0].modpackId, 'sample');
+	assert.equal(saved.files[0].fileName, 'demo.json');
+	assert.ok(saved.files[0].fileLength > 0n);
+
+	// A genuinely missing pack keeps the existing demo sentence, never a
+	// generic transport code.
+	await assert.rejects(
+		async () => modpack.getModpackFiles({ id: 'not-in-demo' }),
+		(error: unknown) => {
+			assert.ok(error instanceof ConnectError);
+			assert.equal(error.code, Code.NotFound);
+			assert.equal(error.rawMessage, 'This modpack is not available in the public demo.');
+			return true;
+		}
+	);
+
+	// Reading files must not turn the remaining write into a second signal
+	// shape: sync still refuses with the demo sentence.
+	let refusal: unknown;
+	try {
+		await modpack.syncModpacks({});
+	} catch (error) {
+		refusal = error;
+	}
+	assert.ok(refusal instanceof ConnectError);
+	assert.equal(refusal.code, Code.FailedPrecondition);
+	assert.equal(
+		formatRpcError(refusal, 'Failed to sync modpacks'),
+		'External catalog sync is disabled in the public demo.'
+	);
 });
 
 async function readPack(runtime: PublicDemoRuntime, id: string) {
