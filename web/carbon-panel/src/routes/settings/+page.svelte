@@ -159,7 +159,7 @@ one at https://mozilla.org/MPL/2.0/.
 				</div>
 			{:else if activeTab === 'api-keys' && showSettings}
 				<div class="motion-fade-in space-y-4">
-					<ApiKeysSettings />
+					<ApiKeysSettings {demoMode} />
 				</div>
 			{:else if activeTab === 'routing' && showSettings}
 				<div class="motion-fade-in space-y-4">
@@ -167,7 +167,7 @@ one at https://mozilla.org/MPL/2.0/.
 				</div>
 			{:else if activeTab === 'nodes' && showSettings}
 				<div class="motion-fade-in space-y-4">
-					<NodeSettings />
+					<NodeSettings {demoMode} />
 				</div>
 			{:else if activeTab === 'auth' && showSettings}
 				<div class="motion-fade-in space-y-4">

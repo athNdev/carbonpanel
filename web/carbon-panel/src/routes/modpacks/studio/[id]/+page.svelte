@@ -44,6 +44,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	} from '@lucide/svelte';
 	import { toast } from 'svelte-sonner';
 	import { CarbonErrorState } from '$lib/components/carbon';
+	import { isPublicDemoSession } from '$lib/api/panel-session';
 	import { apiFetch } from '$lib/api/fetch';
 	import { apiErrorMessage } from '$lib/api/response-error';
 	import { actionErrorMessage } from '$lib/features/modpacks/studio/action-error';
@@ -100,6 +101,12 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	import { formatBytes } from '$lib/utils';
 
 	type Pack = StudioPack;
+
+	const demoMode = isPublicDemoSession();
+	const DEPLOY_REFUSAL =
+		'Deploying a modpack to a server is not available in the public demo.';
+	const DEMO_SAVE_NOTICE =
+		'Saved for this demo session. Reloading restores the sample modpack; export the pack to keep changes.';
 
 	let packId = $derived(page.params.id);
 
@@ -236,6 +243,14 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	// Deploy Dialog State
 	let deployDialogOpen = $state(false);
 
+	function openDeployDialog() {
+		if (demoMode) {
+			toast.error(DEPLOY_REFUSAL);
+			return;
+		}
+		deployDialogOpen = true;
+	}
+
 	const MC_VERSIONS = [
 		'1.21.4',
 		'1.21.1',
@@ -303,7 +318,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 				);
 				await simulateMigration(false);
 			} else {
-				toast.success('Modpack settings saved');
+				toast.success(demoMode ? DEMO_SAVE_NOTICE : 'Modpack settings saved');
 			}
 		} catch (err) {
 			console.error('Failed to save pack:', err);
@@ -695,7 +710,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 					kind="tertiary"
 					size="sm"
 					class="rounded-none"
-					onclick={() => (deployDialogOpen = true)}
+					onclick={openDeployDialog}
 				>
 					<Rocket class="h-3.5 w-3.5 text-accent-text" />
 					Deploy to Server
@@ -743,6 +758,14 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 				<div class="border-b border-border pb-3">
 					<h2 class="text-base font-semibold text-foreground">Modpack Settings</h2>
 					<p class="text-xs text-muted-foreground">Configure runtime parameters</p>
+					{#if demoMode}
+						<p
+							class="mt-2 text-xs text-muted-foreground"
+							data-demo-studio-save-notice
+						>
+							Edits last for this demo session only. Reloading restores the sample modpack.
+						</p>
+					{/if}
 				</div>
 
 				<div class="space-y-3">

@@ -32,6 +32,11 @@ mock.module('$app/paths', () => ({
 }));
 mock.module('$app/env', () => ({ browser: true }));
 mock.module('$app/state', () => ({ page: pageState }));
+mock.module('$lib/api/panel-session', () => ({
+	PANEL_SESSION_KIND: 'public-demo',
+	isPublicDemoSession: () => true,
+	preparePanelSession: async () => ({ loadedAdapters: [], guardInstalled: true })
+}));
 
 const errorToasts: string[] = [];
 const successToasts: string[] = [];
@@ -324,6 +329,44 @@ test(
 );
 
 test(
+	'the page deploy action refuses with one toast and opens no dialog',
+	{ timeout: 20_000 },
+	async () => {
+		const target = await mountStudioDetail();
+		requireButton('Deploy to Server', target).click();
+
+		await waitFor(() => errorToasts.length > 0, 'the deploy refusal renders');
+		assert.equal(errorToasts.length, 1, 'exactly one refusal');
+		assert.equal(
+			errorToasts[0],
+			'Deploying a modpack to a server is not available in the public demo.'
+		);
+		assert.equal(successToasts.length, 0);
+		assert.equal(
+			(document.body.textContent ?? '').includes('Deploy modpack'),
+			false,
+			'the deploy dialog does not open'
+		);
+		assert.doesNotMatch(errorToasts.join(' '), /unimplemented|HTTP\s*\d{3}/i);
+	}
+);
+
+test(
+	'the metadata save discloses the session-only reset instead of a silent revert',
+	{ timeout: 20_000 },
+	async () => {
+		const target = await mountStudioDetail();
+		requireButton('Save Settings', target).click();
+
+		await waitFor(() => successToasts.length > 0, 'the save succeeds in the session store');
+		assert.match(successToasts.at(-1) ?? '', /Saved for this demo session/);
+		assert.match(successToasts.at(-1) ?? '', /Reloading restores the sample modpack/);
+		assert.ok(target.querySelector('[data-demo-studio-save-notice]'));
+		assert.doesNotMatch(successToasts.join(' '), /^Modpack settings saved$/);
+	}
+);
+
+test(
 	'the export dialog shows the demo refusal and saves nothing',
 	{ timeout: 20_000 },
 	async () => {
@@ -343,6 +386,50 @@ test(
 		assert.ok(!successToasts.some((message) => message.includes('Exported')));
 	}
 );
+
+test('modpack sync and create-server each produce one coherent refusal', { timeout: 20_000 }, async () => {
+	const { default: ModpacksPage } = await import('../../../routes/modpacks/+page.svelte');
+	const target = await mountComponent(ModpacksPage);
+	await waitFor(() => buttonByText('Sync from', target) !== undefined, 'the sync control renders');
+
+	requireButton('Sync from', target).click();
+	await waitFor(() => errorToasts.length === 1, 'one sync refusal renders');
+	assert.equal(
+		errorToasts[0],
+		'Syncing modpack indexes is not available in the public demo.'
+	);
+	await flush(1400);
+	assert.equal(errorToasts.length, 1, 'the sync refusal is not duplicated');
+
+	errorToasts.length = 0;
+	const create = requireButton('Create server', target);
+	create.click();
+	await waitFor(() => errorToasts.length === 1, 'one create-server refusal renders');
+	assert.equal(
+		errorToasts[0],
+		'Creating a server from a modpack is not available in the public demo.'
+	);
+	assert.equal(successToasts.length, 0, 'neither action reports success');
+	assert.doesNotMatch(errorToasts.join(' '), /This operation is not supported|unimplemented/i);
+	assert.equal(errorToasts.length, 1, 'create-server stays a single signal');
+
+	requireButton('Import modpack', document).click();
+	await waitFor(() => buttonByText('From URL', document) !== undefined, 'the import modal opens');
+	requireButton('From URL', document).click();
+	await waitFor(
+		() => document.querySelector('[data-demo-remote-token-refusal]') !== null,
+		'the auth-token refusal renders'
+	);
+	assert.equal(
+		document.querySelector('input[type="password"]'),
+		null,
+		'the demo never renders a credential input that cannot work'
+	);
+	assert.match(
+		textOf(document.querySelector('[data-demo-remote-token-refusal]')),
+		/Auth tokens and remote imports are unavailable/
+	);
+});
 
 test('mod side, pin and remove toasts keep the demo sentence', { timeout: 20_000 }, async () => {
 	const { default: StudioDetail } =

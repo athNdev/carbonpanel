@@ -7,6 +7,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
+	import { isPublicDemoSession } from '$lib/api/panel-session';
 	import { rpcClient, silentCallOptions, wasRpcErrorToasted } from '$lib/api/rpc-client';
 	import { inlineRpcMessage } from '$lib/api/rpc-error';
 	import { NodeStatus, type Node } from '$lib/proto/carbonpanel/v1/node_pb';
@@ -39,6 +40,11 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		validateTlsReplacement,
 		type TlsCredentialIntent
 	} from '$lib/utils/node-tls-form';
+	interface Props {
+		demoMode?: boolean;
+	}
+	let { demoMode = isPublicDemoSession() }: Props = $props();
+	const ADD_NODE_REFUSAL = 'Adding Docker nodes is not available in the public demo.';
 	let loading = $state(true);
 	let nodes = $state<Node[]>([]);
 	let pingingNodeId = $state<string | null>(null);
@@ -594,16 +600,25 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 					<RefreshCw class="h-4 w-4 {loading ? 'animate-spin' : ''}" />
 					<span>Refresh</span>
 				</CarbonButton>
-				<CarbonButton
-					kind="primary"
-					size="md"
-					class="justify-center"
-					data-node-add
-					onclick={() => (showAddDialog = true)}
-				>
-					<Plus class="h-4 w-4" />
-					<span>Add Docker node</span>
-				</CarbonButton>
+				{#if demoMode}
+					<p
+						class="max-w-xs font-sans text-xs text-muted-foreground"
+						data-demo-add-node-refusal
+					>
+						{ADD_NODE_REFUSAL}
+					</p>
+				{:else}
+					<CarbonButton
+						kind="primary"
+						size="md"
+						class="justify-center"
+						data-node-add
+						onclick={() => (showAddDialog = true)}
+					>
+						<Plus class="h-4 w-4" />
+						<span>Add Docker node</span>
+					</CarbonButton>
+				{/if}
 			</div>
 		</div>
 
@@ -679,15 +694,17 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 						<Radio class="h-4 w-4 {scanning ? 'animate-pulse' : ''}" />
 						<span>{scanning ? 'Scanning…' : 'Auto-detect daemons'}</span>
 					</CarbonButton>
-					<CarbonButton
-						kind="primary"
-						size="md"
-						class="justify-center"
-						onclick={() => (showAddDialog = true)}
-					>
-						<Plus class="h-4 w-4" />
-						<span>Add Docker node</span>
-					</CarbonButton>
+					{#if !demoMode}
+						<CarbonButton
+							kind="primary"
+							size="md"
+							class="justify-center"
+							onclick={() => (showAddDialog = true)}
+						>
+							<Plus class="h-4 w-4" />
+							<span>Add Docker node</span>
+						</CarbonButton>
+					{/if}
 				</div>
 			</div>
 		</CarbonTile>

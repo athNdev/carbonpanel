@@ -66,13 +66,17 @@ const { UserService } = await import('$lib/proto/carbonpanel/v1/user_pb');
 const { RoleService } = await import('$lib/proto/carbonpanel/v1/role_pb');
 const { SupportService } = await import('$lib/proto/carbonpanel/v1/support_pb');
 const { ConfigService } = await import('$lib/proto/carbonpanel/v1/config_pb');
+const { ModuleService } = await import('$lib/proto/carbonpanel/v1/module_pb');
+const { NodeService } = await import('$lib/proto/carbonpanel/v1/node_pb');
 const { PublicDemoRuntime } = await import('../runtime');
 const { registerPublicDemoFleet } = await import('../fleet/register');
 const { registerPublicDemoSettings } = await import('./register');
+const { registerPublicDemoContent } = await import('../content/register');
 
 const runtime = new PublicDemoRuntime();
 registerPublicDemoFleet(runtime);
 registerPublicDemoSettings(runtime);
+registerPublicDemoContent(runtime);
 const transport = createRouterTransport((router) => {
 	for (const registration of runtime.getServiceRegistrations()) {
 		router.service(
@@ -88,7 +92,9 @@ const replacements: Record<string, unknown> = {
 	user: createClient(UserService, transport),
 	role: createClient(RoleService, transport),
 	support: createClient(SupportService, transport),
-	config: createClient(ConfigService, transport)
+	config: createClient(ConfigService, transport),
+	module: createClient(ModuleService, transport),
+	node: createClient(NodeService, transport)
 };
 const originals: Record<string, unknown> = {};
 for (const [key, client] of Object.entries(replacements)) {
@@ -250,6 +256,85 @@ test('logs show one bounded synthetic transcript without failure toasts', { time
 	// A later poll must not produce a repeating toast loop.
 	await flush(120);
 	assert.equal(errorToasts.length, 0);
+});
+
+test('adding a Docker node is refused at entry and never submits raw API text', { timeout: 20_000 }, async () => {
+	errorToasts.length = 0;
+	const { default: NodeSettings } = await import('$lib/components/node-settings.svelte');
+	const target = await mountUi(NodeSettings);
+	await waitFor(
+		() => (target.textContent ?? '').includes('Adding Docker nodes is not available'),
+		'the add-node refusal renders'
+	);
+
+	const text = (target.textContent ?? '').replace(/\s+/g, ' ');
+	assert.equal(buttonByText(target, 'Add Docker node'), undefined);
+	assert.equal(target.querySelector('[data-node-add]'), null);
+	assert.doesNotMatch(text, /unimplemented|unknown config key|\[[a-z0-9_]+\]/i);
+	assert.equal(errorToasts.length, 0);
+});
+
+test('the ordinary node settings still offer the add-node dialog', { timeout: 20_000 }, async () => {
+	const { default: NodeSettings } = await import('$lib/components/node-settings.svelte');
+	const target = await mountUi(NodeSettings, { demoMode: false });
+	await waitFor(() => buttonByText(target, 'Add Docker node') !== undefined, 'add control renders');
+
+	const add = buttonByText(target, 'Add Docker node');
+	assert.ok(add);
+	add.click();
+	await waitFor(
+		() => (document.body.textContent ?? '').includes('Add Docker Daemon Node'),
+		'the add-node dialog opens outside the demo'
+	);
+});
+
+test('module template creation is not offered in the demo', { timeout: 20_000 }, async () => {
+	errorToasts.length = 0;
+	const { default: TemplateManagement } =
+		await import('../../../routes/modules/TemplateManagement.svelte');
+	const target = await mountUi(TemplateManagement);
+	await waitFor(
+		() => (target.textContent ?? '').includes('Creating module templates is not available'),
+		'the template refusal renders'
+	);
+
+	assert.equal(buttonByText(target, 'Create Template'), undefined);
+	assert.ok(target.querySelector('[data-demo-create-template-refusal]'));
+	assert.equal(errorToasts.length, 0);
+});
+
+test('the ordinary template manager still offers Create Template', { timeout: 20_000 }, async () => {
+	const { default: TemplateManagement } =
+		await import('../../../routes/modules/TemplateManagement.svelte');
+	const target = await mountUi(TemplateManagement, { demoMode: false });
+	const create = buttonByText(target, 'Create Template');
+	assert.ok(create, 'the product build keeps its create affordance');
+	assert.equal(create.disabled, false);
+});
+
+test('credential fields that cannot work are absent in the demo', { timeout: 20_000 }, async () => {
+	errorToasts.length = 0;
+	const { default: ApiKeysSettings } = await import('$lib/components/api-keys-settings.svelte');
+	const target = await mountUi(ApiKeysSettings);
+	await waitFor(
+		() => (target.textContent ?? '').includes('credentials is unavailable'),
+		'the credential refusal renders'
+	);
+
+	assert.equal(target.querySelector('#cf-api-key'), null);
+	assert.equal(target.querySelector('#modrinth-token'), null);
+	assert.equal(target.querySelector('#modrinth-ua'), null);
+	assert.equal(buttonByText(target, 'Save API keys'), undefined);
+	assert.doesNotMatch(target.textContent ?? '', /unimplemented|unknown config key/i);
+	assert.equal(errorToasts.length, 0);
+});
+
+test('the ordinary API-key form keeps its credential inputs', { timeout: 20_000 }, async () => {
+	const { default: ApiKeysSettings } = await import('$lib/components/api-keys-settings.svelte');
+	const target = await mountUi(ApiKeysSettings, { demoMode: false });
+	await waitFor(() => target.querySelector('#cf-api-key') !== null, 'credential input renders');
+	assert.ok(target.querySelector('#modrinth-token'));
+	assert.ok(buttonByText(target, 'Save API keys'));
 });
 
 test('the settings tab bar stays stable while the auth panel renders', { timeout: 20_000 }, async () => {
