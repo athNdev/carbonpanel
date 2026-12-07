@@ -189,6 +189,73 @@ func TestCollectDiskUsage_MeasuresServerDir(t *testing.T) {
 	if !got.WorldFreeInodes.Known && got.WorldFreeInodes.Reason == "" {
 		t.Errorf("WorldFreeInodes = %+v, want known or explicit reason", got.WorldFreeInodes)
 	}
+	if got.WorldLimitBytes != 0 || got.WorldQuotaExceeded {
+		t.Errorf("world quota = limit %d exceeded %t, want unset default", got.WorldLimitBytes, got.WorldQuotaExceeded)
+	}
+}
+
+func TestCollectDiskUsage_ComparesWorldSizeWithConfiguredLimits(t *testing.T) {
+	dir := t.TempDir()
+	dataDir := filepath.Join(dir, "data")
+	for _, world := range []string{"world", "world_nether"} {
+		if err := os.MkdirAll(filepath.Join(dataDir, world), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dataDir, world, "region.mca"), make([]byte, 700<<10), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// WorldBytes only recognizes a world directory that contains level.dat.
+	if err := os.WriteFile(filepath.Join(dataDir, "world", "level.dat"), []byte{1}, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	dbName := strings.NewReplacer("/", "_", " ", "_").Replace(t.Name())
+	store, err := db.NewSQLiteStore(&config.Config{
+		Database: config.DatabaseConfig{
+			Path:           fmt.Sprintf("file:%s?mode=memory&cache=shared", dbName),
+			AutoMigrate:    true,
+			MaxConnections: 5,
+		},
+	})
+	if err != nil {
+		t.Fatalf("failed to create store: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	if err := store.Migrate(); err != nil {
+		t.Fatalf("failed to migrate: %v", err)
+	}
+	if err := store.DB().Create(&db.Server{
+		ID:       "srv-world-quota",
+		Name:     "world-quota-test",
+		DataPath: dataDir,
+	}).Error; err != nil {
+		t.Fatalf("failed to insert server: %v", err)
+	}
+
+	cfg := &config.Config{}
+	cfg.Storage.DataDir = dir
+	cfg.Storage.TempDir = filepath.Join(dir, "staging")
+	cfg.Storage.WorldQuotaMB = 1
+	if err := os.MkdirAll(cfg.Storage.TempDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	c := NewCollectorWithPool(store, nil, nil, nil, cfg, nil, logger.New())
+	c.collectDiskUsage()
+
+	got := c.GetMetrics("srv-world-quota")
+	if got == nil {
+		t.Fatal("no metrics recorded for server")
+	}
+	if got.WorldLimitBytes != 1<<20 {
+		t.Errorf("WorldLimitBytes = %d, want %d", got.WorldLimitBytes, 1<<20)
+	}
+	if got.WorldSize <= got.WorldLimitBytes {
+		t.Errorf("WorldSize = %d, want measured bytes above the 1 MiB limit", got.WorldSize)
+	}
+	if !got.WorldQuotaExceeded {
+		t.Errorf("WorldQuotaExceeded = false for world %d over limit %d", got.WorldSize, got.WorldLimitBytes)
+	}
 }
 
 func TestClearLifecycle_ForgetsBaseline(t *testing.T) {

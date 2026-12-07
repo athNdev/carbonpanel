@@ -1,7 +1,7 @@
 ---
 type: Architecture
 title: Runtime model Docker memory limit
-description: Covers the API, console, proxy and scheduler. Effective container limits are qualified before create; storage-opt size does not bound a bind-mounted world. When storage.world_quota_mb is set and world bytes meet it, create is refused.
+description: Container runtime profiles are qualified before create, including operator overrides; storage-opt size cannot bound a bind-mounted world. Unenforceable writable-layer quota fails create; excess world bytes are refused.
 status: stable
 owners: [oss-runtime]
 code_refs: [cmd/carbon-panel, internal/rpc, internal/proxy, internal/db, internal/docker, internal/docker/resource_enforcement.go, pkg/runtimeprofile, web/carbon-panel/src/lib/utils/resource-enforcement.ts, pkg/files, internal/scheduler, internal/operation, internal/reconciler, web/carbon-panel]
@@ -39,16 +39,16 @@ sources:
 - The Docker event supervisor refreshes its node set while it runs, including
 - When storage.world_quota_mb is set and world bytes meet it, create is refused with world_quota_exceeded.
 - bind. That directory is on the same disk as the world, it is executable, and
-- Before the daemon is asked to create a container, `docker.PreflightRuntime`
+- Before the daemon is asked to create a container, `docker.PreflightRuntime` qualifies the Minecraft container runtime profile, including operator overrides, against Docker `/info`.
 - mount is the effective world bind. Preflight
 - is set. World growth is measured by the metrics collector against the node
 - refuses create with `world_quota_exceeded` before the daemon is asked. Unset
 - `world_quota_unmeasured`. That refusal is not `WorldDiskEnforced` and is not
 - Free bytes on the world filesystem are a separate budget beside total capacity
 - unknown, and are not a hard world quota.
-- daemons on cgroup v1, memory/swap/pids flags the daemon marks unsupported, and
-- `Server.resource_enforcement` carries that view to the console: requested
-- The console distinguishes requested memory from enforced Docker limits; a Docker /info requested memory limit unsupported is a named warning.
+- daemons on cgroup v1, memory/swap/pids flags the daemon marks unsupported, and `Server.resource_enforcement` carries that view to the console, which distinguishes requested memory from enforced Docker limits; an unsupported requested memory limit is a named warning.
+- Container create calls `docker.ApplyDiskQuotaIfSupported` for `storage.container_writable_mb`: overlay2 plus xfs and a non-rootless, non-userns daemon apply `storage-opt size`; any other driver, missing `/info`, rootless or userns remap fails create with a named capability reason instead of ignoring the cap. A read-only root needs no cap.
+- The collector exposes `WorldLimitBytes` and `WorldQuotaExceeded` beside `WorldSize`, so the configured world cap and measured bind-mounted world bytes are comparable; placement reserves configured memory plus module sidecar memory, and the writable/world caps plus a backup staging copy, against measured node capacity, and does not admit a disk reservation to an unmeasured node.
 - # Docker boundary
 - The controller holds a Docker client for the local socket or for a remote node.
 - The daemon interprets a bind source on the host, not inside the panel's

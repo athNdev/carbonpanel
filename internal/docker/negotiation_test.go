@@ -3,7 +3,6 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-
 package docker
 
 import (
@@ -129,8 +128,10 @@ func TestDaemonEnforcementReadsDockerInfo(t *testing.T) {
 	if !got.Rootless {
 		t.Fatal("Rootless = false, want true")
 	}
-	if !got.WritableLayerQuotaSupported {
-		t.Fatal("WritableLayerQuotaSupported = false, want true")
+	// Rootless is detected, so xfs project quotas are not a qualified
+	// writable-layer enforcement path even though the driver reports overlay2.
+	if got.WritableLayerQuotaSupported {
+		t.Fatal("WritableLayerQuotaSupported = true, want false for rootless daemon")
 	}
 }
 

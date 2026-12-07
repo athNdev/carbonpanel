@@ -3,12 +3,12 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-
 package docker
 
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 
 	models "github.com/athNdev/carbon-panel/internal/db"
@@ -111,6 +111,116 @@ func TestFilterEligibleNodes(t *testing.T) {
 	if eligibleHighMem[0].ID != "node-unlimited" {
 		t.Fatalf("expected node-unlimited, got %s", eligibleHighMem[0].ID)
 	}
+}
+
+func TestFilterEligibleNodesForRequestAccountsForDiskAndOverhead(t *testing.T) {
+	nodes := []*models.Node{
+		{
+			ID:                "node-fits",
+			Enabled:           true,
+			Status:            models.NodeStatusOnline,
+			MaxMemoryMB:       4096,
+			AllocatedMemoryMB: 1024,
+			MaxDiskMB:         4096,
+			AllocatedDiskMB:   1024,
+		},
+		{
+			ID:                "node-disk-full",
+			Enabled:           true,
+			Status:            models.NodeStatusOnline,
+			MaxMemoryMB:       4096,
+			AllocatedMemoryMB: 1024,
+			MaxDiskMB:         2000,
+			AllocatedDiskMB:   1000,
+		},
+		{
+			ID:                "node-memory-overhead",
+			Enabled:           true,
+			Status:            models.NodeStatusOnline,
+			MaxMemoryMB:       1600,
+			AllocatedMemoryMB: 1024,
+			MaxDiskMB:         4096,
+			AllocatedDiskMB:   0,
+		},
+		{
+			ID:                "node-disk-unmeasured",
+			Enabled:           true,
+			Status:            models.NodeStatusOnline,
+			MaxMemoryMB:       4096,
+			AllocatedMemoryMB: 1024,
+			MaxDiskMB:         0,
+			AllocatedDiskMB:   0,
+		},
+	}
+	req := PlacementRequest{
+		MemoryMB:        512,
+		DiskMB:          600,
+		SidecarMemoryMB: 256,
+		SidecarDiskMB:   100,
+		BackupDiskMB:    600,
+	}
+	if got, want := req.TotalMemoryMB(), int64(768); got != want {
+		t.Fatalf("TotalMemoryMB() = %d, want %d", got, want)
+	}
+	if got, want := req.TotalDiskMB(), int64(1300); got != want {
+		t.Fatalf("TotalDiskMB() = %d, want %d", got, want)
+	}
+
+	eligible := FilterEligibleNodesForRequest(nodes, req)
+	if len(eligible) != 1 || eligible[0].ID != "node-fits" {
+		t.Fatalf("eligible = %v, want only node-fits", nodeIDs(eligible))
+	}
+
+	// Disk capacity that has not been measured yet is not treated as unlimited.
+	if got := FilterEligibleNodesForRequest(nodes[3:], req); len(got) != 0 {
+		t.Fatalf("unmeasured disk capacity admitted node %v", nodeIDs(got))
+	}
+
+	// A memory reservation including a sidecar must not squeeze into the last
+	// 1024 MB of node-memory-overhead.
+	overMemory := PlacementRequest{MemoryMB: 1024, SidecarMemoryMB: 1}
+	if got := FilterEligibleNodesForRequest(nodes[2:3], overMemory); len(got) != 0 {
+		t.Fatalf("over-commit admitted node %v", nodeIDs(got))
+	}
+
+	// A disk request plus backup staging must not fit node-disk-full's last
+	// 1000 MB.
+	overDisk := PlacementRequest{DiskMB: 500, BackupDiskMB: 600}
+	if got := FilterEligibleNodesForRequest(nodes[1:2], overDisk); len(got) != 0 {
+		t.Fatalf("over-commit admitted node %v", nodeIDs(got))
+	}
+}
+
+func TestSelectNodeForRequestRefusesOverCommit(t *testing.T) {
+	store := &mockPlacementStore{nodes: []*models.Node{{
+		ID:                "node-1",
+		Enabled:           true,
+		Status:            models.NodeStatusOnline,
+		MaxMemoryMB:       2048,
+		AllocatedMemoryMB: 1024,
+		MaxDiskMB:         2048,
+		AllocatedDiskMB:   1024,
+	}}}
+	engine := NewPlacementEngine(store)
+	_, err := engine.SelectNodeForRequest(context.Background(), StrategyLeastMemory, PlacementRequest{
+		MemoryMB:     512,
+		DiskMB:       768,
+		BackupDiskMB: 768,
+	})
+	if err == nil {
+		t.Fatal("SelectNodeForRequest() error = nil, want over-commit refusal")
+	}
+	if !strings.Contains(err.Error(), "MB disk") || !strings.Contains(err.Error(), "backup") {
+		t.Fatalf("SelectNodeForRequest() error = %v, want clear memory/disk refusal", err)
+	}
+}
+
+func nodeIDs(nodes []*models.Node) []string {
+	ids := make([]string, 0, len(nodes))
+	for _, n := range nodes {
+		ids = append(ids, n.ID)
+	}
+	return ids
 }
 
 func TestSelectLeastMemory(t *testing.T) {

@@ -1198,12 +1198,27 @@ func (c *Client) CreateContainer(ctx context.Context, server *models.Server, ser
 	ApplyOverrides(server.DockerOverrides, config, hostConfig)
 	applyServerRootfs(hostConfig, config, server.DockerOverrides)
 
+	// Qualify daemon capabilities once, before the create path decides whether
+	// the configured writable-layer cap can actually be enforced. The same
+	// snapshot feeds the runtime profile below.
+	var enforcement *DaemonEnforcement
+	if e, enfErr := c.DaemonEnforcement(ctx); enfErr != nil {
+		c.log.Warn("Runtime qualification could not read Docker daemon capabilities: %v", enfErr)
+	} else {
+		enforcement = &e
+	}
+
 	// A writable-layer cap only applies to a writable root. A read-only root
 	// cannot grow, and the world is a bind mount either way, so setting
 	// storage-opt on a read-only container would advertise a limit that can
 	// never take effect.
-	if !hostConfig.ReadonlyRootfs {
-		ApplyDiskQuota(hostConfig, c.config.ContainerWritableMB)
+	quota, quotaErr := ApplyDiskQuotaIfSupported(hostConfig, c.config.ContainerWritableMB, !hostConfig.ReadonlyRootfs, enforcement)
+	if quotaErr != nil {
+		return "", fmt.Errorf("server %s: %w", server.ID, quotaErr)
+	}
+	if quota.RequestedMB > 0 {
+		c.log.Debug("Writable-layer disk quota for server %s: supported=%t applied=%t reason=%s",
+			server.ID, quota.Supported, quota.Applied, quota.Reason)
 	}
 
 	// Qualify the fully-resolved configuration before the daemon is asked to
@@ -1226,11 +1241,7 @@ func (c *Client) CreateContainer(ctx context.Context, server *models.Server, ser
 			spec.WorldBytesKnown = true
 		}
 	}
-	if enforcement, enfErr := c.DaemonEnforcement(ctx); enfErr != nil {
-		c.log.Warn("Runtime qualification could not read Docker daemon capabilities: %v", enfErr)
-	} else {
-		spec.Daemon = &enforcement
-	}
+	spec.Daemon = enforcement
 	profile := DescribeRuntime(spec)
 	for _, issue := range profile.Issues {
 		if issue.Severity == RuntimeWarning {
