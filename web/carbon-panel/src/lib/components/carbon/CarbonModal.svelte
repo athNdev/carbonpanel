@@ -330,7 +330,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 					<button
 						type="button"
 						onclick={handleClose}
-						class="focus-ring motion-press inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-none p-2 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+						class="focus-ring motion-press inline-flex h-8 min-h-8 w-8 min-w-8 shrink-0 cursor-pointer items-center justify-center rounded-none p-2 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
 						aria-label="Close modal"
 					>
 						<X class="h-4 w-4 shrink-0" strokeWidth={1.5} aria-hidden="true" />

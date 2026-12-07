@@ -3,9 +3,10 @@
 // A renderer iframe must not be a tab stop, a collapsed accordion must not
 // extend the boundary, and a native <summary> disclosure must keep the normal
 // Tab order through the footer. The close control keeps its 32px target when
-// the global narrow-width svg rule is in play.
+// the narrow-viewport media safety net is in play.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import '../../../../test/dom-setup.mjs';
 
 const { createRawSnippet, mount, unmount } = await import('svelte');
@@ -312,9 +313,9 @@ test('a summary disclosure keeps the forward and reverse Tab order through the f
 });
 
 test('the modal close control keeps its 32px target contract', async () => {
-	// app.css applies max-width:100%; height:auto to every svg below 768px.
-	// The header close must not be a flex-shrink victim of that rule, otherwise
-	// the 32px desktop target collapses to a ~25px button with a ~9px glyph.
+	// A 32px control must not be able to shrink below its target when the header
+	// is tight at a narrow width. The icon is sized by the control, not by the
+	// narrow-viewport media safety net.
 	const host = document.createElement('div');
 	document.body.appendChild(host);
 	const instance = mount(CarbonModal as never, {
@@ -337,7 +338,9 @@ test('the modal close control keeps its 32px target contract', async () => {
 		for (const token of [
 			'inline-flex',
 			'h-8',
+			'min-h-8',
 			'w-8',
+			'min-w-8',
 			'shrink-0',
 			'items-center',
 			'justify-center'
@@ -357,4 +360,27 @@ test('the modal close control keeps its 32px target contract', async () => {
 		unmount(instance);
 		host.remove();
 	}
+});
+
+test('the narrow-viewport media safety net leaves inline SVG icons at control size', () => {
+	// The <=767px safety net must constrain replaced content (photos, video,
+	// canvas), not the inline SVG icons that controls size themselves. Including
+	// svg here made the close glyph follow a shrinking header instead of the
+	// control's own 32px target.
+	const css = readFileSync(new URL('../../../app.css', import.meta.url), 'utf8').replace(
+		/\r\n/g,
+		'\n'
+	);
+	const narrow = css.match(/@media \(max-width: 767px\) \{([\s\S]*?)\n\}/);
+	assert.ok(narrow, 'app.css keeps the narrow-viewport safety net');
+	assert.doesNotMatch(
+		narrow[1],
+		/(^|[\s,])svg(?=[\s,{])/m,
+		'inline SVG icons must not be resized by the narrow-viewport safety net'
+	);
+	assert.match(
+		narrow[1],
+		/img,\s*video,\s*canvas\s*\{/,
+		'replaced content keeps the narrow-viewport width and height guard'
+	);
 });
