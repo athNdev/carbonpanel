@@ -39,6 +39,9 @@ type fakeSource struct {
 	lastWhitelistRemove bool
 	listPlayers         []observedPlayer
 	onPardon            func()
+	// beforeWhitelist runs at the start of SetWhitelist so a test can model a
+	// slow source call that outlives the detached bookkeeping budget.
+	beforeWhitelist func()
 }
 
 func (f *fakeSource) Source() string { return f.name }
@@ -84,6 +87,9 @@ func (f *fakeSource) SetOperator(context.Context, string, int32, bool) error {
 	return nil
 }
 func (f *fakeSource) SetWhitelist(_ context.Context, name string, remove bool) error {
+	if f.beforeWhitelist != nil {
+		f.beforeWhitelist()
+	}
 	if err := f.fail(); err != nil {
 		return err
 	}
@@ -422,6 +428,195 @@ func TestBulkPartialResultsArePerTarget(t *testing.T) {
 	}
 	if successes != 2 || failures != 1 {
 		t.Fatalf("partial results = %d success / %d failure", successes, failures)
+	}
+}
+
+func TestBulkAllowlistAddSurfacesRosterAndRemoveClearsPreservingFlags(t *testing.T) {
+	svc, store, source, _ := newPlayerTestService(t)
+
+	fresh, err := store.EnsurePlayerIdentity(context.Background(), "ffffffff-ffff-ffff-ffff-ffffffffffff", "BulkFresh", "", "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	flagged, err := store.EnsurePlayerIdentity(context.Background(), "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee", "BulkFlagged", "", "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	observedAt := time.Now().UTC().Add(-time.Hour)
+	if err := store.RecordPlayerAccess(context.Background(), storage.PlayerAccessState{
+		IdentityID: flagged.ID, ServerID: "srv-1",
+		Operator: true, OpLevel: 4, Banned: true, BanReason: "grief", Mute: true,
+		Source: "rcon", Confidence: "detected", ObservedAt: observedAt,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	keys := []string{fresh.ID, flagged.ID}
+	add, err := svc.BulkPlayerAction(context.Background(), connect.NewRequest(&v1.BulkPlayerActionRequest{
+		ServerId: "srv-1", Kind: "allowlist_add", IdentityKeys: keys, RequestId: "bulk-allowlist-add-1",
+	}))
+	if err != nil {
+		t.Fatalf("bulk allowlist add: %v", err)
+	}
+	for _, result := range add.Msg.Outcome.Results {
+		if !result.Success {
+			t.Fatalf("bulk allowlist add result: %+v", result)
+		}
+	}
+	if source.allowlist != 2 || source.lastWhitelistRemove {
+		t.Fatalf("bulk add did not apply two allowlist adds: %+v", source)
+	}
+
+	// A never-joined player gets an access-state row and appears in the roster.
+	var freshState storage.PlayerAccessState
+	if err := store.DB().Where("identity_id = ? AND server_id = ?", fresh.ID, "srv-1").First(&freshState).Error; err != nil {
+		t.Fatalf("fresh access state: %v", err)
+	}
+	if !freshState.Whitelisted || freshState.Source != storage.SourceManualAllowlist {
+		t.Fatalf("bulk add did not persist allowlist access state: %+v", freshState)
+	}
+	roster, err := svc.ListPlayers(context.Background(), connect.NewRequest(&v1.ListPlayersRequest{ServerId: "srv-1"}))
+	if err != nil {
+		t.Fatalf("ListPlayers: %v", err)
+	}
+	seen := map[string]*v1.PlayerSummary{}
+	for _, player := range roster.Msg.Players {
+		seen[player.Ref.IdentityKey] = player
+	}
+	if seen[fresh.ID] == nil || !seen[fresh.ID].Whitelisted {
+		t.Fatalf("bulk-added player missing from roster or not whitelisted: %+v", seen[fresh.ID])
+	}
+	if seen[flagged.ID] == nil || !seen[flagged.ID].Whitelisted {
+		t.Fatalf("bulk-added flagged player missing from roster or not whitelisted: %+v", seen[flagged.ID])
+	}
+
+	var flaggedState storage.PlayerAccessState
+	if err := store.DB().Where("identity_id = ? AND server_id = ?", flagged.ID, "srv-1").First(&flaggedState).Error; err != nil {
+		t.Fatalf("flagged access state: %v", err)
+	}
+	if !flaggedState.Whitelisted || !flaggedState.Banned || flaggedState.BanReason != "grief" ||
+		!flaggedState.Operator || flaggedState.OpLevel != 4 || !flaggedState.Mute {
+		t.Fatalf("bulk add clobbered existing access flags: %+v", flaggedState)
+	}
+	if flaggedState.Source != "rcon" || !flaggedState.ObservedAt.Equal(observedAt) {
+		t.Fatalf("bulk add relabeled existing access provenance: %+v", flaggedState)
+	}
+
+	remove, err := svc.BulkPlayerAction(context.Background(), connect.NewRequest(&v1.BulkPlayerActionRequest{
+		ServerId: "srv-1", Kind: "allowlist_remove", IdentityKeys: keys, RequestId: "bulk-allowlist-remove-1",
+	}))
+	if err != nil {
+		t.Fatalf("bulk allowlist remove: %v", err)
+	}
+	for _, result := range remove.Msg.Outcome.Results {
+		if !result.Success {
+			t.Fatalf("bulk allowlist remove result: %+v", result)
+		}
+	}
+	if source.allowlist != 4 || !source.lastWhitelistRemove {
+		t.Fatalf("bulk remove did not apply two allowlist removes: %+v", source)
+	}
+
+	if err := store.DB().Where("identity_id = ? AND server_id = ?", fresh.ID, "srv-1").First(&freshState).Error; err != nil {
+		t.Fatalf("fresh access state after remove: %v", err)
+	}
+	if freshState.Whitelisted {
+		t.Fatalf("bulk remove left whitelisted=true: %+v", freshState)
+	}
+	if err := store.DB().Where("identity_id = ? AND server_id = ?", flagged.ID, "srv-1").First(&flaggedState).Error; err != nil {
+		t.Fatalf("flagged access state after remove: %v", err)
+	}
+	if flaggedState.Whitelisted {
+		t.Fatalf("bulk remove left whitelisted=true: %+v", flaggedState)
+	}
+	if !flaggedState.Banned || flaggedState.BanReason != "grief" ||
+		!flaggedState.Operator || flaggedState.OpLevel != 4 || !flaggedState.Mute {
+		t.Fatalf("bulk remove clobbered other access flags: %+v", flaggedState)
+	}
+}
+
+func TestBulkSlowSourceCallDoesNotStarveBookkeepingOrFinalize(t *testing.T) {
+	svc, store, source, _ := newPlayerTestService(t)
+	// The production budget is 5s; shrink it so a slow source call can outlive
+	// it without making the test sleep for the real ceiling.
+	svc.postWriteBudget = 250 * time.Millisecond
+
+	first := seedIdentity(t, store, "SlowBulkA", "abababab-abab-abab-abab-ababababab01", "srv-1", time.Now())
+	second := seedIdentity(t, store, "SlowBulkB", "abababab-abab-abab-abab-ababababab02", "srv-1", time.Now())
+
+	// Only the first target's source call is slow. On ec05fb4 the shared write
+	// context was created before the loop, so this call consumed the budget and
+	// both later access-state writes plus journal finalization failed.
+	whitelistCalls := 0
+	source.beforeWhitelist = func() {
+		whitelistCalls++
+		if whitelistCalls == 1 {
+			time.Sleep(750 * time.Millisecond)
+		}
+	}
+
+	res, err := svc.BulkPlayerAction(context.Background(), connect.NewRequest(&v1.BulkPlayerActionRequest{
+		ServerId: "srv-1", Kind: "allowlist_add",
+		IdentityKeys: []string{first.ID, second.ID}, RequestId: "bulk-slow-write-1",
+	}))
+	if err != nil {
+		t.Fatalf("bulk allowlist add: %v", err)
+	}
+	for _, result := range res.Msg.Outcome.Results {
+		if !result.Success {
+			t.Fatalf("bulk result after slow source call: %+v", result)
+		}
+	}
+
+	for _, key := range []string{first.ID, second.ID} {
+		var state storage.PlayerAccessState
+		if err := store.DB().Where("identity_id = ? AND server_id = ?", key, "srv-1").First(&state).Error; err != nil {
+			t.Fatalf("access state for %s missing after slow source call: %v", key, err)
+		}
+		if !state.Whitelisted {
+			t.Fatalf("access state for %s not whitelisted after slow source call: %+v", key, state)
+		}
+	}
+
+	var journal storage.PlayerModerationAction
+	if err := store.DB().Where("request_id = ?", "bulk-slow-write-1").First(&journal).Error; err != nil {
+		t.Fatalf("bulk journal missing: %v", err)
+	}
+	if journal.Phase != storage.PlayerActionComplete {
+		t.Fatalf("bulk journal phase = %q after slow source call, want complete", journal.Phase)
+	}
+}
+
+func TestUndoSlowSourceCallDoesNotStarveAccessStateClear(t *testing.T) {
+	svc, store, source, _ := newPlayerTestService(t)
+	svc.postWriteBudget = 250 * time.Millisecond
+
+	identity := seedIdentity(t, store, "SlowUndo", "abababab-abab-abab-abab-ababababab03", "srv-1", time.Now())
+	add, err := svc.SetWhitelistEntry(context.Background(), connect.NewRequest(&v1.SetWhitelistEntryRequest{
+		ServerId: "srv-1", IdentityKey: identity.ID, RequestId: "slow-undo-add-1",
+	}))
+	if err != nil {
+		t.Fatalf("allowlist add: %v", err)
+	}
+	var before storage.PlayerAccessState
+	if err := store.DB().Where("identity_id = ? AND server_id = ?", identity.ID, "srv-1").First(&before).Error; err != nil || !before.Whitelisted {
+		t.Fatalf("allowlist add did not persist access state: %+v, %v", before, err)
+	}
+
+	// The source call outlives the write budget; the clear must still run on a
+	// budget that starts after the call, not one created before it.
+	source.beforeWhitelist = func() { time.Sleep(750 * time.Millisecond) }
+	if _, err := svc.UndoPlayerAction(context.Background(), connect.NewRequest(&v1.UndoPlayerActionRequest{
+		ServerId: "srv-1", UndoToken: add.Msg.Outcome.Results[0].UndoToken, RequestId: "slow-undo-1",
+	})); err != nil {
+		t.Fatalf("undo: %v", err)
+	}
+	var after storage.PlayerAccessState
+	if err := store.DB().Where("identity_id = ? AND server_id = ?", identity.ID, "srv-1").First(&after).Error; err != nil {
+		t.Fatalf("access state after undo: %v", err)
+	}
+	if after.Whitelisted {
+		t.Fatalf("undo left whitelisted=true after slow source call: %+v", after)
 	}
 }
 

@@ -125,7 +125,16 @@ type PlayerService struct {
 	// Ingestion is a bounded refresh, not network I/O on every keystroke.
 	ingestMu   sync.Mutex
 	lastIngest map[string]time.Time
+
+	// postWriteBudget bounds each detached post-success bookkeeping write.
+	// Zero means detachedWriteBudget; tests shorten it so a slow source call
+	// can outlive the budget without sleeping for the production ceiling.
+	postWriteBudget time.Duration
 }
+
+// detachedWriteBudget is the production ceiling for post-success bookkeeping
+// writes and journal finalization.
+const detachedWriteBudget = 5 * time.Second
 
 // usercacheTTL bounds how long one server's parsed usercache.json is trusted.
 // It matches the roster ingestion cadence, so a player added to a server's
@@ -140,6 +149,18 @@ func NewPlayerService(store *storage.Store, log *logger.Logger, collector *metri
 		usercache:  playerskin.NewUsercacheResolver(usercacheTTL),
 		lastIngest: make(map[string]time.Time),
 	}
+}
+
+// writeContext returns a detached, bounded context for one post-success
+// bookkeeping write. It must be created per write, after the source call it
+// follows: sharing one context across a loop lets slow source calls consume
+// the budget and starve later writes and finalization.
+func (s *PlayerService) writeContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	budget := s.postWriteBudget
+	if budget <= 0 {
+		budget = detachedWriteBudget
+	}
+	return context.WithTimeout(context.WithoutCancel(ctx), budget)
 }
 
 func (s *PlayerService) shouldIngest(serverID string) bool {
@@ -220,7 +241,11 @@ func playerSourceEnum(src string) v1.PlayerDataSource {
 		return v1.PlayerDataSource_PLAYER_DATA_SOURCE_IDENTITY_SERVICE
 	case "bridge":
 		return v1.PlayerDataSource_PLAYER_DATA_SOURCE_BRIDGE
-	case "panel_db":
+	case "panel_db", storage.SourceManualAllowlist, "allowlist":
+		// A manual allowlist add is an operator action recorded in the panel
+		// DB, not a server observation; it has no dedicated wire enum. The
+		// bare "allowlist" literal is legacy provenance written before the
+		// source was renamed to manual_allowlist, so it decodes the same way.
 		return v1.PlayerDataSource_PLAYER_DATA_SOURCE_PANEL_DB
 	default:
 		return v1.PlayerDataSource_PLAYER_DATA_SOURCE_PRESENCE
@@ -1489,6 +1514,19 @@ func (s *PlayerService) SetWhitelistEntry(ctx context.Context, req *connect.Requ
 	if err != nil {
 		return nil, err
 	}
+	// A successful allowlist change must be reflected on the access-state row
+	// without creating a fake session. Adds create the row when the player has
+	// never joined; removes clear only the allowlist bit. This is post-success
+	// bookkeeping, so a client disconnect must not skip it.
+	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if msg.Remove {
+		if err := s.store.ClearPlayerAllowlistState(writeCtx, identityKey, msg.ServerId); err != nil {
+			s.log.Error("Failed to clear allowlist access state for %s on %s: %v", identityKey, msg.ServerId, err)
+		}
+	} else if err := s.store.EnsurePlayerAllowlistState(writeCtx, identityKey, msg.ServerId, storage.SourceManualAllowlist); err != nil {
+		s.log.Error("Failed to persist allowlist access state for %s on %s: %v", identityKey, msg.ServerId, err)
+	}
 	return connect.NewResponse(&v1.SetWhitelistEntryResponse{Outcome: out}), nil
 }
 
@@ -1695,14 +1733,35 @@ func (s *PlayerService) BulkPlayerAction(ctx context.Context, req *connect.Reque
 			results = append(results, &v1.PlayerActionResult{IdentityKey: key, Success: false, ErrorCode: "source_error", Message: actionErr.Error()})
 			continue
 		}
+		// Mirror the single-target allowlist bookkeeping: an add ensures the
+		// access-state row so the roster can surface a never-joined player, and
+		// a remove clears only the whitelisted bit while preserving the other
+		// observed flags. Neither path creates a session. Each write gets its
+		// own detached budget so earlier source calls cannot starve it.
+		switch msg.Kind {
+		case "allowlist_add":
+			writeCtx, cancel := s.writeContext(ctx)
+			ensureErr := s.store.EnsurePlayerAllowlistState(writeCtx, key, msg.ServerId, storage.SourceManualAllowlist)
+			cancel()
+			if ensureErr != nil {
+				s.log.Error("Failed to persist allowlist access state for %s on %s: %v", key, msg.ServerId, ensureErr)
+			}
+		case "allowlist_remove":
+			writeCtx, cancel := s.writeContext(ctx)
+			clearErr := s.store.ClearPlayerAllowlistState(writeCtx, key, msg.ServerId)
+			cancel()
+			if clearErr != nil {
+				s.log.Error("Failed to clear allowlist access state for %s on %s: %v", key, msg.ServerId, clearErr)
+			}
+		}
 		results = append(results, &v1.PlayerActionResult{IdentityKey: key, Success: true, Message: "applied via " + sourceName})
 	}
-	finalCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-	defer cancel()
 	phase := storage.PlayerActionComplete
 	if failures == len(msg.IdentityKeys) {
 		phase = storage.PlayerActionFailed
 	}
+	finalCtx, cancel := s.writeContext(ctx)
+	defer cancel()
 	if err := s.store.AdvancePlayerAction(finalCtx, row.ID, storage.PlayerActionPrepared, phase, fmt.Sprintf("%d of %d failed", failures, len(msg.IdentityKeys))); err != nil {
 		s.log.Error("Failed to finalize bulk journal %s: %v", row.ID, err)
 	}
@@ -1755,8 +1814,27 @@ func (s *PlayerService) UndoPlayerAction(ctx context.Context, req *connect.Reque
 		err = source.SetOperator(ctx, name, 4, false)
 	case "allowlist_add":
 		err = source.SetWhitelist(ctx, name, true)
+		if err == nil {
+			// The entry is gone; clear the allowlist bit so the roster cannot
+			// keep claiming an access that no longer exists. The detached
+			// budget starts after the source call, not before it.
+			writeCtx, cancel := s.writeContext(ctx)
+			clearErr := s.store.ClearPlayerAllowlistState(writeCtx, row.IdentityKey, row.ServerID)
+			cancel()
+			if clearErr != nil {
+				s.log.Error("Failed to clear allowlist access state for %s on %s: %v", row.IdentityKey, row.ServerID, clearErr)
+			}
+		}
 	case "allowlist_remove":
 		err = source.SetWhitelist(ctx, name, false)
+		if err == nil {
+			writeCtx, cancel := s.writeContext(ctx)
+			ensureErr := s.store.EnsurePlayerAllowlistState(writeCtx, row.IdentityKey, row.ServerID, storage.SourceManualAllowlist)
+			cancel()
+			if ensureErr != nil {
+				s.log.Error("Failed to persist allowlist access state for %s on %s: %v", row.IdentityKey, row.ServerID, ensureErr)
+			}
+		}
 	default:
 		err = fmt.Errorf("action %q has no supported undo", row.Action)
 	}

@@ -434,6 +434,43 @@ func (s *Store) RecordPlayerAccess(ctx context.Context, state PlayerAccessState)
 	}).Create(&state).Error
 }
 
+// EnsurePlayerAllowlistState records that a server's allowlist now includes the
+// identity. It creates the access-state row when missing, or flips whitelisted
+// on while preserving operator/ban/mute fields. It never creates a session: an
+// allowlist add is not a presence observation.
+func (s *Store) EnsurePlayerAllowlistState(ctx context.Context, identityID, serverID, source string) error {
+	if identityID == "" || serverID == "" {
+		return errors.New("player access state requires identity and server")
+	}
+	now := time.Now().UTC()
+	// An existing row's source/confidence/observed_at describe the ban/op/mute
+	// values last observed for the player. An allowlist add observed none of
+	// those, so it may only flip the bit it does describe.
+	return s.db.WithContext(ctx).Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "identity_id"}, {Name: "server_id"}},
+		DoUpdates: clause.Assignments(map[string]any{"whitelisted": true}),
+	}).Create(&PlayerAccessState{
+		IdentityID:  identityID,
+		ServerID:    serverID,
+		Whitelisted: true,
+		Source:      source,
+		Confidence:  "detected",
+		ObservedAt:  now,
+	}).Error
+}
+
+// ClearPlayerAllowlistState flips whitelisted off after a confirmed allowlist
+// removal, preserving every other observed flag. It never creates a row: a
+// removal is not a presence observation either.
+func (s *Store) ClearPlayerAllowlistState(ctx context.Context, identityID, serverID string) error {
+	if identityID == "" || serverID == "" {
+		return errors.New("player access state requires identity and server")
+	}
+	return s.db.WithContext(ctx).Model(&PlayerAccessState{}).
+		Where("identity_id = ? AND server_id = ?", identityID, serverID).
+		Update("whitelisted", false).Error
+}
+
 // ListPlayerAccess returns observed access states for one identity.
 func (s *Store) ListPlayerAccess(ctx context.Context, identityID string) ([]PlayerAccessState, error) {
 	var out []PlayerAccessState
