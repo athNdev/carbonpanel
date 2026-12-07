@@ -71,3 +71,34 @@ func TestDescribeDaemonEnforcementNonOverlayNoLayerQuota(t *testing.T) {
 		t.Fatal("WritableLayerQuotaSupported = true, want false for vfs")
 	}
 }
+
+func TestDescribeDaemonEnforcementUsernsDisqualifiesLayerQuota(t *testing.T) {
+	info := system.Info{
+		Driver: "overlay2",
+		DriverStatus: [][2]string{
+			{"Backing Filesystem", "xfs"},
+		},
+		SecurityOptions: []string{"name=userns"},
+	}
+	got := DescribeDaemonEnforcement(info)
+	if !got.UsernsRemap {
+		t.Fatal("UsernsRemap = false, want true")
+	}
+	if got.WritableLayerQuotaSupported {
+		t.Fatal("WritableLayerQuotaSupported = true, want false under userns remap")
+	}
+}
+
+func TestDescribeDaemonEnforcementRootlessDisqualifiesLayerQuota(t *testing.T) {
+	info := system.Info{
+		Driver: "overlay2",
+		DriverStatus: [][2]string{
+			{"Backing Filesystem", "xfs"},
+		},
+		SecurityOptions: []string{"name=rootless"},
+	}
+	got := DescribeDaemonEnforcement(info)
+	if got.WritableLayerQuotaSupported {
+		t.Fatal("WritableLayerQuotaSupported = true, want false for rootless")
+	}
+}

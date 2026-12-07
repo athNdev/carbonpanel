@@ -52,6 +52,12 @@ type ServerMetrics struct {
 	DiskUsage   int64 // bytes (total server data)
 	DiskTotal   int64 // bytes
 	WorldSize   int64 // bytes (world directory only); storage.world_quota_mb admits against this
+	// WorldLimitBytes is the configured storage.world_quota_mb cap in bytes
+	// (0 when no world quota is configured). WorldQuotaExceeded compares the
+	// measured bind-mounted world bytes with that configured cap, so usage is
+	// observable even though storage-opt cannot bound a bind mount.
+	WorldLimitBytes    int64
+	WorldQuotaExceeded bool
 	// Separate resource budgets (OSS-239). These are measured or explicitly
 	// unknown; they are not a hard world quota and must not be inferred from
 	// DiskUsage or WorldSize.
@@ -558,6 +564,10 @@ func (c *Collector) collectDiskUsage() {
 	}
 
 	stagingBudget := backupStagingBudget(c.config)
+	worldLimitBytes := int64(0)
+	if c.config != nil && c.config.Storage.WorldQuotaMB > 0 {
+		worldLimitBytes = c.config.Storage.WorldQuotaMB << 20
+	}
 	// One image-store query per node per pass. The result stays on
 	// ImageCacheBytes and is never added to DiskUsage or WorldSize.
 	imageBudgets := make(map[string]Budget)
@@ -598,6 +608,8 @@ func (c *Collector) collectDiskUsage() {
 			m.DiskUsage = totalSize
 			m.DiskTotal = serverDiskTotal
 			m.WorldSize = totalWorldSize
+			m.WorldLimitBytes = worldLimitBytes
+			m.WorldQuotaExceeded = worldLimitBytes > 0 && totalWorldSize > worldLimitBytes
 			m.WorldFreeInodes = inodeBudget
 			m.WorldFilesystemFreeBytes = freeBytesBudget
 			m.BackupStagingBytes = stagingBudget

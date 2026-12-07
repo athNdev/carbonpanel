@@ -1102,6 +1102,12 @@ type Node struct {
 
 	// Runtime stats (not persisted to DB)
 	AllocatedMemoryMB int64 `json:"allocated_memory_mb" gorm:"-"`
+	// AllocatedDiskMB is the disk reserved by servers already placed on this
+	// node (configured caps or measured usage, plus backup staging). MaxDiskMB
+	// is the node's disk capacity used for admission; 0 means the capacity is
+	// unknown, and a disk-reserving request is not admitted there.
+	AllocatedDiskMB   int64 `json:"allocated_disk_mb" gorm:"-"`
+	MaxDiskMB         int64 `json:"max_disk_mb" gorm:"-"`
 	ServerCount       int   `json:"server_count" gorm:"-"`
 	RunningCount      int   `json:"running_count" gorm:"-"`
 	TotalMemoryMB     int64 `json:"total_memory_mb" gorm:"-"`

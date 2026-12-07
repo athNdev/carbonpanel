@@ -9,7 +9,11 @@ package runtimeprofile
 // reports as supported. Callers compare this against the resolved container
 // request so an ignored limit is never presented as enforced.
 type DaemonEnforcement struct {
-	Rootless                    bool
+	Rootless bool
+	// UsernsRemap is true when the daemon reports a user-namespace remap.
+	// storage-opt size is not qualified under userns remapping even on
+	// overlay2+xfs, because the layer is not owned by the daemon's root user.
+	UsernsRemap                 bool
 	CgroupDriver                string
 	CgroupVersion               string
 	StorageDriver               string

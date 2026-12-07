@@ -495,7 +495,7 @@ func statusAfterContainerRecreation(previous storage.ServerStatus, wasRunning bo
 	return storage.StatusStopped
 }
 
-func (s *ServerService) selectNodeWithHostCapacity(ctx context.Context, strategy docker.PlacementStrategy, requestedMemoryMB int64) (*storage.Node, error) {
+func (s *ServerService) selectNodeWithHostCapacity(ctx context.Context, strategy docker.PlacementStrategy, req docker.PlacementRequest) (*storage.Node, error) {
 	nodes, err := s.store.ListNodesWithStats(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("failed to query Docker nodes: %w", err)
@@ -525,9 +525,15 @@ func (s *ServerService) selectNodeWithHostCapacity(ctx context.Context, strategy
 	}
 	wg.Wait()
 
-	eligible := docker.FilterEligibleNodes(nodes, requestedMemoryMB)
+	// Disk admission uses the collector's measured per-server data and the
+	// node filesystem capacity. Without a metric the node capacity stays 0,
+	// which preserves the existing unlimited semantics rather than guessing.
+	s.populateNodeDiskStats(ctx, nodes)
+
+	eligible := docker.FilterEligibleNodesForRequest(nodes, req)
 	if len(eligible) == 0 {
-		return nil, fmt.Errorf("no reachable Docker node has capacity for %d MB", requestedMemoryMB)
+		return nil, fmt.Errorf("no reachable Docker node has capacity for %d MB memory and %d MB disk (including sidecar and backup overhead)",
+			req.TotalMemoryMB(), req.TotalDiskMB())
 	}
 	switch strategy {
 	case docker.StrategyLeastServers:
@@ -537,6 +543,116 @@ func (s *ServerService) selectNodeWithHostCapacity(ctx context.Context, strategy
 	default:
 		return docker.SelectLeastMemory(eligible), nil
 	}
+}
+
+// configuredDiskLimitMB is the server's configured writable-layer plus
+// world-data cap. World data is bind-mounted, so this is the only configured
+// bound on how large the server's disk footprint may become.
+func (s *ServerService) configuredDiskLimitMB(server *storage.Server) int64 {
+	if server == nil || s.config == nil {
+		return 0
+	}
+	return int64(s.config.Storage.ContainerWritableMB) + int64(s.config.Storage.WorldQuotaMB)
+}
+
+// placementRequestFor builds the full admission reservation for a server:
+// configured memory, the configured writable-layer and world-disk caps, a
+// backup staging copy, and any module sidecar memory. World data is
+// bind-mounted, so its configured cap has to be reserved even though Docker
+// storage-opt cannot bound it.
+func (s *ServerService) placementRequestFor(ctx context.Context, server *storage.Server) docker.PlacementRequest {
+	req := docker.PlacementRequest{}
+	if server == nil {
+		return req
+	}
+	req.MemoryMB = int64(server.Memory)
+	req.DiskMB = s.configuredDiskLimitMB(server)
+	// Backups stage a full copy in the controller temp directory, so a node
+	// must have room for the data and its staging copy.
+	req.BackupDiskMB = req.DiskMB
+	if s.store != nil && server.ID != "" {
+		modules, err := s.store.ListServerModules(ctx, server.ID)
+		if err == nil {
+			for _, mod := range modules {
+				mem := mod.Memory
+				if mem <= 0 {
+					mem = 512
+				}
+				req.SidecarMemoryMB += int64(mem)
+			}
+		}
+	}
+	return req
+}
+
+// populateNodeDiskStats fills the runtime-only disk admission fields. Existing
+// servers reserve the larger of their configured writable/world cap and their
+// measured usage, doubled for backup staging, so a bind-mounted world cannot
+// grow into space already promised to another server. Node capacity comes from
+// the collector's filesystem total, or from a direct stat of the node's shared
+// storage when the node has no server metrics yet. An unmeasurable node is left
+// at zero and is therefore not admitted for a disk-reserving request.
+func (s *ServerService) populateNodeDiskStats(ctx context.Context, nodes []*storage.Node) {
+	if s.store == nil {
+		return
+	}
+	servers, err := s.store.ListServers(ctx)
+	if err != nil {
+		return
+	}
+	var live map[string]*metrics.ServerMetrics
+	if s.metricsCollector != nil {
+		live = s.metricsCollector.GetAllMetrics()
+	}
+	reservedMB := make(map[string]int64)
+	capacityBytes := make(map[string]int64)
+	for _, server := range servers {
+		reserved := s.configuredDiskLimitMB(server)
+		if m := live[server.ID]; m != nil {
+			if usage := m.DiskUsage >> 20; usage > reserved {
+				reserved = usage
+			}
+			if m.DiskTotal > capacityBytes[server.NodeID] {
+				capacityBytes[server.NodeID] = m.DiskTotal
+			}
+		}
+		// Data plus its staging copy.
+		reservedMB[server.NodeID] += reserved * 2
+	}
+	for _, node := range nodes {
+		node.AllocatedDiskMB = reservedMB[node.ID]
+		node.MaxDiskMB = capacityBytes[node.ID] >> 20
+		if node.MaxDiskMB > 0 {
+			continue
+		}
+		if root := s.nodeDiskRoot(node); root != "" {
+			if space, err := files.GetDiskSpace(root); err == nil && space > 0 {
+				node.MaxDiskMB = space >> 20
+			}
+		}
+	}
+}
+
+// nodeDiskRoot returns the controller-visible filesystem root for a node's
+// shared storage, or "" when the node's storage is not directly reachable.
+func (s *ServerService) nodeDiskRoot(node *storage.Node) string {
+	info := node.StorageInfo()
+	if info.IsLocal {
+		if info.StorageRoot != "" {
+			return info.StorageRoot
+		}
+		if s.config != nil {
+			return s.config.Storage.DataDir
+		}
+		return ""
+	}
+	if nodestorage.RequiresRemoteTransport(info) {
+		return ""
+	}
+	if info.ControllerStorageRoot != "" {
+		return info.ControllerStorageRoot
+	}
+	return info.StorageRoot
 }
 
 // SetClientPool sets the client pool on the service
@@ -1646,7 +1762,7 @@ func (s *ServerService) CreateServer(ctx context.Context, req *connect.Request[v
 		if msg.PlacementStrategy != "" {
 			strategy = docker.PlacementStrategy(strings.ToLower(msg.PlacementStrategy))
 		}
-		selectedNode, err := s.selectNodeWithHostCapacity(ctx, strategy, int64(server.Memory))
+		selectedNode, err := s.selectNodeWithHostCapacity(ctx, strategy, s.placementRequestFor(ctx, server))
 		if err != nil {
 			s.log.Error("Failed to select node using strategy %s: %v", strategy, err)
 			return nil, connect.NewError(connect.CodeResourceExhausted, fmt.Errorf("placement failed: %w", err))

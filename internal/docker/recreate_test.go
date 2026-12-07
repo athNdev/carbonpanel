@@ -7,6 +7,7 @@ package docker
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -33,6 +34,10 @@ type recreateFixture struct {
 	pullFails    bool
 	imagePresent bool
 	inspectCode  int
+	// infoJSON, when set, is served from GET /info. Empty keeps the fixture's
+	// original 404 so existing tests observe "capabilities unavailable".
+	infoJSON   string
+	createBody []byte
 }
 
 func (f *recreateFixture) record(method, path string) {
@@ -55,6 +60,13 @@ func (f *recreateFixture) handler() http.HandlerFunc {
 			w.Header().Set("Api-Version", "1.45")
 			w.Header().Set("Ostype", "linux")
 			w.WriteHeader(http.StatusOK)
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/info"):
+			if f.infoJSON == "" {
+				http.NotFound(w, r)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(f.infoJSON))
 		case r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/images/") && strings.HasSuffix(r.URL.Path, "/json"):
 			if f.imagePresent {
 				w.Header().Set("Content-Type", "application/json")
@@ -112,6 +124,10 @@ func (f *recreateFixture) handler() http.HandlerFunc {
 			}
 			w.WriteHeader(http.StatusNoContent)
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/containers/create"):
+			body, _ := io.ReadAll(r.Body)
+			f.mu.Lock()
+			f.createBody = body
+			f.mu.Unlock()
 			if f.createFails {
 				http.Error(w, `{"message":"create failed"}`, http.StatusInternalServerError)
 				return
