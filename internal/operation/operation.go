@@ -66,10 +66,12 @@ func RecoverInterrupted(ctx context.Context, store Store, observer Observer, log
 			// operation the old one may still have accepted.
 			summary.NeedsReview++
 			noteHeldWorld(ctx, store, log, op, bindingHeldDetail(op, verdict.reason))
-			if verdict.unreadable {
+			if verdict.unreadable && !stagedKind(op.Kind) {
 				// A store read failed, so the binding is not disproved.
 				// Keep the lock but let RetryReview decide once it is
-				// readable instead of holding until restart.
+				// readable instead of holding until restart. Staged
+				// kinds are re-checked by internal/staging, which owns
+				// their batch reconciliation.
 				summary.ReviewIDs = append(summary.ReviewIDs, op.ID)
 			}
 			continue

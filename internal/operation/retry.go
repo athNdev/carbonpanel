@@ -61,6 +61,12 @@ func retryOnce(ctx context.Context, store ReviewStore, observer Observer, log *l
 		if op.ActiveServer == nil {
 			continue
 		}
+		if stagedKind(op.Kind) {
+			// Staged publication and discard recovery is owned by
+			// internal/staging, which re-checks the binding gate and only
+			// releases the lock after the batch and snapshot agree.
+			continue
+		}
 		if keepsWorldLock(op.Kind) || op.Kind == "backup" {
 			if log != nil {
 				log.Warn("Interrupted %s operation %s for server %s stays locked until an operator resolves it", op.Kind, op.ID, op.ServerID)

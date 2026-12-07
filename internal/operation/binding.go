@@ -23,6 +23,14 @@ type BindingStore interface {
 	GetNode(ctx context.Context, id string) (*db.Node, error)
 }
 
+// stagedKind reports operation kinds whose recovery is owned by
+// internal/staging. Operation recovery may hold their lock, but it must never
+// release it: the staged batch and snapshot are reconciled by the staging
+// pass, which re-checks the same binding gate.
+func stagedKind(kind string) bool {
+	return kind == "apply-batch" || kind == KindDiscardBatch
+}
+
 // bindingVerdict reports why an operation no longer belongs to the server's
 // current node binding. changed means the lock must stay with no observation at
 // all: observing the new daemon could release a lock that was taken against a

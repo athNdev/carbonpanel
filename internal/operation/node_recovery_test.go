@@ -469,3 +469,61 @@ func TestRecoverInterruptedAcceptsCanonicalLocalNodeForLegacyAlias(t *testing.T)
 		t.Fatalf("observer called %d times, want 1", observer.calls)
 	}
 }
+
+// A staged publication whose binding could not be read must stay with the
+// staging recovery, which reconciles the batch before releasing the lock.
+func TestRecoverInterruptedUnreadableStagedBatchIsLeftToStaging(t *testing.T) {
+	ctx := context.Background()
+	serverID := "server-staged"
+	store := &oss545Store{
+		ops: []db.ServerOperation{{
+			ID: "op-staged", ServerID: serverID, NodeID: "default",
+			Kind: "apply-batch", Phase: db.ServerOperationExecuting, ActiveServer: &serverID,
+		}},
+		servers:         map[string]*db.Server{"server-staged": {ID: serverID, NodeID: "default"}},
+		nodes:           map[string]*db.Node{"default": {ID: "default"}},
+		failServerReads: 1,
+	}
+	observer := &oss545Observer{}
+
+	summary, err := RecoverInterrupted(ctx, store, observer, logger.New())
+	if err != nil {
+		t.Fatalf("RecoverInterrupted: %v", err)
+	}
+	if summary.NeedsReview != 1 || summary.Recovered != 0 {
+		t.Fatalf("summary = %+v, want one review and no recovery", summary)
+	}
+	if len(summary.ReviewIDs) != 0 {
+		t.Fatalf("ReviewIDs = %v, want staged recovery left to internal/staging", summary.ReviewIDs)
+	}
+	if observer.calls != 0 {
+		t.Fatalf("observer called %d times for a staged publication", observer.calls)
+	}
+}
+
+// RetryReview must never finalize a staged publication by observing its
+// container: that would release the lock without reconciling the batch.
+func TestRetryOnceNeverReleasesStagedBatch(t *testing.T) {
+	ctx := context.Background()
+	serverID := "server-staged"
+	store := &oss545Store{
+		ops: []db.ServerOperation{{
+			ID: "op-staged", ServerID: serverID, NodeID: "default",
+			Kind: "apply-batch", Phase: db.ServerOperationExecuting, ActiveServer: &serverID,
+		}},
+		servers: map[string]*db.Server{"server-staged": {ID: serverID, NodeID: "default"}},
+		nodes:   map[string]*db.Node{"default": {ID: "default"}},
+	}
+	observer := &oss545Observer{}
+
+	still := retryOnce(ctx, store, observer, logger.New(), []string{"op-staged"})
+	if len(still) != 0 {
+		t.Fatalf("retry still = %v, want the staged publication dropped from operation review", still)
+	}
+	if observer.calls != 0 {
+		t.Fatalf("observer called %d times, want the staged publication untouched", observer.calls)
+	}
+	if len(store.advances) != 0 {
+		t.Fatalf("advances = %v, want no recovery advance for a staged publication", store.advances)
+	}
+}
