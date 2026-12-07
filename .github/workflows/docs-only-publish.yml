@@ -289,6 +289,9 @@ jobs:
           echo "run_id=$(printf '%s' "$BASE" | jq -r '.run_id')" >> "$GITHUB_OUTPUT"
           echo "deployment_id=$(printf '%s' "$BASE" | jq -r '.deployment_id')" >> "$GITHUB_OUTPUT"
           echo "sha=$(printf '%s' "$BASE" | jq -r '.sha')" >> "$GITHUB_OUTPUT"
+          if [ "$(printf '%s' "$BASE" | jq -r '.degraded // false')" = "true" ]; then
+            echo "::warning::Pages baseline skipped unverified deployment(s) $(printf '%s' "$BASE" | jq -c '.degraded_from'); live bytes must still match the artifact exactly"
+          fi
       - name: Fetch and byte-verify the exact prior deployed docs
         id: prior
         if: steps.decision_record.outputs.publish == 'true'

@@ -468,7 +468,7 @@ class PagesBaselineTests(unittest.TestCase):
         self.assertFalse(baseline["artifact_verified"])
         self.assertIn("unavailable or expired", reason)
 
-    def test_unknown_jobs_and_unsuccessful_deploy_outcomes_fail_closed(self):
+    def test_failed_deploy_outcome_defers_and_no_step_job_is_a_no_op(self):
         deployments, statuses, jobs, _ = self.fixture()
         latest = jobs["136544870678"]
         latest["steps"][-1]["conclusion"] = "failure"
@@ -647,6 +647,118 @@ class PagesBaselineTests(unittest.TestCase):
         self.assertTrue(any("/deployments/8100000000/statuses" in url
                             for url in reads))
         self.assertTrue(any("page=2" in url for url in reads))
+
+    def test_unverified_page_one_record_continues_to_verified_page_two(self):
+        # The record that wedged Nightly (OSS-540) sat on the newest page while
+        # the last verified deployment was on the next one. Continuation, not
+        # same-page skipping, is what actually unblocks publication.
+        unverified = {"id": 8154395647, "environment": "github-pages",
+                      "sha": "5" * 40, "created_at": "2026-11-29T12:00:00Z"}
+        page_one = [unverified] + [
+            {"id": 8100000000 + index, "environment": "github-pages",
+             "sha": "3" * 40, "created_at": f"2026-11-29T10:{index:02d}:00Z"}
+            for index in range(19)]
+        success = {"id": 8148964970, "environment": "github-pages",
+                   "sha": self.SHA, "created_at": "2026-11-28T22:15:00Z"}
+        statuses, jobs = {}, {}
+        for record in page_one + [success]:
+            identifier = str(record["id"])
+            job_id, run_id = record["id"] + 1, record["id"] + 2
+            statuses[identifier] = [{"state": "success", "target_url":
+                "https://github.com/athNdev/carbonpanel/actions/runs/"
+                f"{run_id}/job/{job_id}"}]
+            jobs[str(job_id)] = {"id": job_id, "run_id": run_id,
+                                 "head_sha": record["sha"], "steps": []}
+        jobs[str(unverified["id"] + 1)]["steps"] = [
+            {"number": 1, "name": "Deploy the exact prior docs bytes",
+             "conclusion": "failure"}]
+        jobs[str(success["id"] + 1)]["steps"] = [
+            {"number": 1, "name": "Deploy the final canonical artifact",
+             "conclusion": "success"}]
+        reads = []
+
+        def api(url):
+            reads.append(url)
+            if "/deployments?" in url:
+                page = int(url.split("&page=")[1])
+                return json.dumps(page_one if page == 1 else
+                                  ([success] if page == 2 else []))
+            if url.endswith("/statuses?per_page=10"):
+                identifier = url.rsplit("/deployments/", 1)[1].split("/", 1)[0]
+                return json.dumps(statuses[identifier])
+            if "/actions/jobs/" in url:
+                return json.dumps(jobs[url.rsplit("/actions/jobs/", 1)[1]])
+            if "/artifacts" in url:
+                return json.dumps({"artifacts": [
+                    {"id": "601234567", "name": "github-pages",
+                     "expired": False}]})
+            raise AssertionError(f"unexpected API read: {url}")
+
+        with patch.object(gate, "github_api", return_value=(
+                api, "https://api.github.com/repos/athNdev/carbonpanel")):
+            baseline, reason = gate.pages_baseline("athNdev/carbonpanel")
+        self.assertEqual(reason, "")
+        self.assertEqual((baseline["deployment_id"], baseline["run_id"],
+                          baseline["artifact_id"], baseline["artifact_verified"]),
+                         ("8148964970", "8148964972", "601234567", True))
+        self.assertTrue(baseline["degraded"])
+        self.assertEqual(baseline["degraded_from"], ["8154395647"])
+        self.assertTrue(any("page=2" in url for url in reads))
+
+    def test_prefixed_exhaustion_reason_keeps_scanning_and_names_skipped(self):
+        unverified = {"id": 8154395647, "environment": "github-pages",
+                      "sha": "5" * 40, "created_at": "2026-11-29T12:00:00Z"}
+        pages = {
+            1: [unverified] + [
+                {"id": 8100000000 + index, "environment": "github-pages",
+                 "sha": "3" * 40, "created_at": f"2026-11-29T10:{index:02d}:00Z"}
+                for index in range(19)],
+        }
+        for page in range(2, gate.PAGES_DEPLOYMENT_MAX_PAGES + 1):
+            pages[page] = [
+                {"id": 8200000000 + page * 100 + index,
+                 "environment": "github-pages", "sha": "4" * 40,
+                 "created_at": "2026-11-20T00:00:00Z"}
+                for index in range(gate.PAGES_DEPLOYMENT_PAGE_SIZE)]
+        statuses, jobs = {}, {}
+        for batch in pages.values():
+            for record in batch:
+                identifier = str(record["id"])
+                job_id, run_id = record["id"] + 1, record["id"] + 2
+                statuses[identifier] = [{"state": "success", "target_url":
+                    "https://github.com/athNdev/carbonpanel/actions/runs/"
+                    f"{run_id}/job/{job_id}"}]
+                jobs[str(job_id)] = {"id": job_id, "run_id": run_id,
+                                     "head_sha": record["sha"], "steps": []}
+        jobs[str(unverified["id"] + 1)]["steps"] = [
+            {"number": 1, "name": "Deploy the final canonical artifact",
+             "conclusion": "failure"}]
+        reads = []
+
+        def api(url):
+            reads.append(url)
+            if "/deployments?" in url:
+                page = int(url.split("&page=")[1])
+                return json.dumps(pages.get(page, []))
+            if url.endswith("/statuses?per_page=10"):
+                identifier = url.rsplit("/deployments/", 1)[1].split("/", 1)[0]
+                return json.dumps(statuses[identifier])
+            if "/actions/jobs/" in url:
+                return json.dumps(jobs[url.rsplit("/actions/jobs/", 1)[1]])
+            raise AssertionError(f"unexpected API read: {url}")
+
+        with patch.object(gate, "github_api", return_value=(
+                api, "https://api.github.com/repos/athNdev/carbonpanel")):
+            baseline, reason = gate.pages_baseline("athNdev/carbonpanel")
+        self.assertIsNone(baseline)
+        # Still exhausts every page, and the reason names the skipped record so
+        # an operator is not left guessing why publication stayed blocked.
+        self.assertTrue(reason.startswith(gate.PAGES_DEPLOYMENT_EXHAUSTED))
+        self.assertIn("8154395647", reason)
+        page_reads = [int(url.split("&page=")[1]) for url in reads
+                      if "/deployments?" in url]
+        self.assertEqual(page_reads,
+                         list(range(1, gate.PAGES_DEPLOYMENT_MAX_PAGES + 1)))
 
     def test_bounded_scan_exhausts_pages_without_qualifying_deployment(self):
         reads = []
