@@ -98,6 +98,14 @@ test('the reflow keeps the icon/title/description column intact', () => {
 		assert.ok(content, 'the content column is the leading tile child');
 		assert.ok(content.classList.contains('min-w-0'), 'the content can still shrink and truncate');
 		assert.ok(content.classList.contains('flex-1'), 'the content keeps the desktop flex weight');
+		assert.ok(
+			content.classList.contains('basis-full'),
+			'below sm the text column claims the whole line instead of sharing it with the actions'
+		);
+		assert.ok(
+			content.classList.contains('sm:basis-0'),
+			'desktop returns to the shared flex basis so the inline row is unchanged'
+		);
 		assert.ok(content.querySelector('.truncate'), 'title/author truncation remains');
 		assert.ok(
 			content.querySelector('.line-clamp-2'),
