@@ -277,3 +277,85 @@ func TestRecoverInterruptedGenuineBindingErrorKeepsLock(t *testing.T) {
 		t.Fatalf("LastError = %q, want no raw node id persisted", got.LastError)
 	}
 }
+
+// TestRecoverInterruptedApplyBatchChangedNodeIsHeld proves a staged
+// publication recovers its batch only after the server still points at the
+// node the operation recorded. The staging branch used to run before the
+// binding review, so a moved server was reported as "container absent" and
+// the batch, staged rows and lock stayed unresolved with the wrong reason.
+func TestRecoverInterruptedApplyBatchChangedNodeIsHeld(t *testing.T) {
+	store := &oss545Store{
+		ops: []db.ServerOperation{{
+			ID: "op-apply-moved", ServerID: "server-1", NodeID: "node-old",
+			ContainerID: "container-1", Kind: "apply-batch", Phase: db.ServerOperationExecuting,
+		}},
+		servers: map[string]*db.Server{"server-1": {ID: "server-1", NodeID: "node-new"}},
+		nodes:   map[string]*db.Node{"node-new": {ID: "node-new"}},
+	}
+	observer := &oss545Observer{}
+
+	summary, err := RecoverInterrupted(context.Background(), store, observer, logger.New())
+	if err != nil {
+		t.Fatalf("RecoverInterrupted: %v", err)
+	}
+	if summary.Recovered != 0 || summary.NeedsReview != 1 {
+		t.Fatalf("summary = %+v, want one review and no recovery", summary)
+	}
+	if len(store.advances) != 0 {
+		t.Fatalf("operation was advanced: %v", store.advances)
+	}
+	if observer.calls != 0 {
+		t.Fatalf("observer called %d times for a moved staged publication", observer.calls)
+	}
+	if len(store.notes) != 1 {
+		t.Fatalf("notes = %v, want one held reason", store.notes)
+	}
+	if !strings.Contains(store.notes[0], "different node") {
+		t.Fatalf("notes = %v, want the node change named", store.notes)
+	}
+}
+
+// TestRecoverInterruptedRealStoreApplyBatchChangedNodePersistsReason proves the
+// node-change reason reaches the durable operation row, so the batch and staged
+// rows can be resolved from evidence instead of a generic container-absent
+// error repeated on every recovery attempt.
+func TestRecoverInterruptedRealStoreApplyBatchChangedNodePersistsReason(t *testing.T) {
+	ctx := context.Background()
+	store := newRealOperationStore(t)
+	if err := store.CreateNode(ctx, &db.Node{ID: "node-new", Name: "new node"}); err != nil {
+		t.Fatalf("CreateNode: %v", err)
+	}
+	if err := store.CreateServer(ctx, &db.Server{ID: "server-1", Name: "moved", NodeID: "node-new"}); err != nil {
+		t.Fatalf("CreateServer: %v", err)
+	}
+	op, _, err := store.BeginServerOperation(ctx, "server-1", "node-old", "container-1", "request-apply", "apply-batch", "digest-apply")
+	if err != nil {
+		t.Fatalf("BeginServerOperation: %v", err)
+	}
+	if err := store.AdvanceServerOperation(ctx, op.ID, db.ServerOperationPrepared, db.ServerOperationExecuting, ""); err != nil {
+		t.Fatalf("AdvanceServerOperation: %v", err)
+	}
+
+	observer := &oss545Observer{}
+	summary, err := RecoverInterrupted(ctx, store, observer, logger.New())
+	if err != nil {
+		t.Fatalf("RecoverInterrupted: %v", err)
+	}
+	if summary.Recovered != 0 || summary.NeedsReview != 1 {
+		t.Fatalf("summary = %+v, want one review and no recovery", summary)
+	}
+	if observer.calls != 0 {
+		t.Fatalf("observer called %d times for a moved staged publication", observer.calls)
+	}
+
+	got, err := store.GetServerOperation(ctx, op.ID)
+	if err != nil {
+		t.Fatalf("GetServerOperation: %v", err)
+	}
+	if got.Phase != db.ServerOperationExecuting || got.ActiveServer == nil {
+		t.Fatalf("operation = phase %q, active %v; want executing with the lock held", got.Phase, got.ActiveServer)
+	}
+	if !strings.Contains(got.LastError, "different node") {
+		t.Fatalf("LastError = %q, want the node change persisted", got.LastError)
+	}
+}
