@@ -34,6 +34,14 @@ mock.module('$app/paths', () => ({
 mock.module('$app/env', () => ({ browser: true }));
 mock.module('$app/state', () => ({ page: pageState }));
 
+// This suite pins the public-demo build contract; the production demo build
+// selects the same module through the build alias. Without the mock Bun
+// resolves the ordinary session, so the demo-only single-signal branches would
+// stay unexercised and the contract could drift unnoticed.
+mock.module('$lib/api/panel-session', () => ({
+	isPublicDemoSession: () => true
+}));
+
 type ToastCall = { message: string; description?: string };
 const errorToasts: ToastCall[] = [];
 const successToasts: ToastCall[] = [];
@@ -286,7 +294,7 @@ test(
 );
 
 test(
-	'console mclo.gs upload shows the demo refusal and never opens a URL',
+	'console mclo.gs upload keeps one demo refusal signal and never opens a URL',
 	{ timeout: 20_000 },
 	async () => {
 		resetObservations();
@@ -297,20 +305,54 @@ test(
 			containerId: 'demo-container-vanilla',
 			status: ServerStatus.RUNNING
 		});
-		const target = await mountUi(ServerConsole, { server, active: false });
 
-		const upload = target.querySelector<HTMLButtonElement>('[aria-label="Upload logs to mclo.gs"]');
-		assert.ok(upload, 'the mclo.gs upload control renders');
-		upload.click();
+		// In the demo build this call travels through the RPC interceptor, which
+		// shows the single refusal toast and tags the error before the console
+		// sees it. This suite swaps in the demo transport client directly, so run
+		// the real adapter and reproduce that interceptor boundary here: one
+		// transport toast, then the tagged refusal reaches the component.
+		const serverClient = rpcClient.server as unknown as {
+			uploadToMCLogs: (request: unknown) => Promise<unknown>;
+		};
+		const originalUpload = serverClient.uploadToMCLogs;
+		let refusal: Error | undefined;
+		serverClient.uploadToMCLogs = async function uploadWithInterceptor(request: unknown) {
+			try {
+				return await originalUpload.call(serverClient, request);
+			} catch (error) {
+				refusal = error instanceof Error ? error : new Error(String(error));
+				errorToasts.push({ message: `Failed to upload to mclo.gs: ${refusal.message}` });
+				Object.assign(refusal, { __rpcToasted: true });
+				throw refusal;
+			}
+		};
 
-		await waitFor(() => errorToasts.length > 0, 'the refusal appears');
-		assert.equal(errorToasts.length, 1, 'exactly one failure toast');
-		const expected = `Failed to upload to mclo.gs: ${MCLOGS_REFUSAL}`;
-		assertHonest(errorToasts[0], expected);
-		const alert = target.querySelector('[role="alert"]')?.textContent?.trim() ?? '';
-		assert.equal(alert, expected, 'the assertive announcement repeats the bounded message');
-		assert.equal(successToasts.length, 0, 'no false success is shown');
-		assert.deepEqual(openedUrls, [], 'no mclo.gs URL is opened');
-		assert.deepEqual(externalRequests, [], 'no external upload is made');
+		try {
+			const target = await mountUi(ServerConsole, { server, active: false });
+
+			const upload = target.querySelector<HTMLButtonElement>(
+				'[aria-label="Upload logs to mclo.gs"]'
+			);
+			assert.ok(upload, 'the mclo.gs upload control renders');
+			upload.click();
+
+			await waitFor(() => refusal !== undefined, 'the demo refusal reaches the console');
+			await flush();
+			assert.ok(
+				refusal?.message.includes(MCLOGS_REFUSAL),
+				'the real demo adapter produces the bounded refusal'
+			);
+			assert.equal(errorToasts.length, 1, 'the interceptor toast stays the only failure signal');
+			assert.equal(
+				target.querySelector('[role="alert"]')?.textContent?.trim() ?? '',
+				'',
+				'the tagged refusal is not mirrored into a second assertive announcement'
+			);
+			assert.equal(successToasts.length, 0, 'no false success is shown');
+			assert.deepEqual(openedUrls, [], 'no mclo.gs URL is opened');
+			assert.deepEqual(externalRequests, [], 'no external upload is made');
+		} finally {
+			serverClient.uploadToMCLogs = originalUpload;
+		}
 	}
 );

@@ -121,6 +121,10 @@ one at https://mozilla.org/MPL/2.0/.
 	// per-line output stays quiet for screen readers.
 	let alertMessage = $state('');
 	function reportError(message: string, error?: unknown) {
+		// Replace the previous announcement on every report, so a suppressed
+		// refusal cannot leave an older, unrelated message in role=alert for
+		// screen-reader users.
+		alertMessage = '';
 		// The RPC interceptor already toasted non-silent RPC failures; keep the
 		// assertive announcement exactly once without a second error toast.
 		if (demoMode) {

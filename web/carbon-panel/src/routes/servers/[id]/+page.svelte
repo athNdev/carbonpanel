@@ -969,7 +969,7 @@ one at https://mozilla.org/MPL/2.0/.
 					role="tabpanel"
 					aria-labelledby="server-detail-tabs-tab-overview"
 					hidden={activeTab !== 'overview'}
-					class="focus-ring motion-fade-in flex min-h-0 flex-1 flex-col overflow-hidden"
+					class="server-detail-scroll-target focus-ring motion-fade-in flex min-h-0 flex-1 flex-col overflow-hidden"
 					tabindex="0"
 				>
 					<div class="flex h-full min-h-0 flex-1 flex-col">
@@ -996,7 +996,7 @@ one at https://mozilla.org/MPL/2.0/.
 					role="tabpanel"
 					aria-labelledby="server-detail-tabs-tab-configuration"
 					hidden={activeTab !== 'configuration'}
-					class="focus-ring motion-fade-in flex min-h-0 flex-1 flex-col overflow-hidden"
+					class="server-detail-scroll-target focus-ring motion-fade-in flex min-h-0 flex-1 flex-col overflow-hidden"
 					tabindex="0"
 				>
 					<div class="flex h-full min-h-0 flex-1 flex-col">
@@ -1016,7 +1016,7 @@ one at https://mozilla.org/MPL/2.0/.
 					role="tabpanel"
 					aria-labelledby="server-detail-tabs-tab-routing"
 					hidden={activeTab !== 'routing'}
-					class="focus-ring motion-fade-in flex min-h-0 flex-1 flex-col overflow-hidden"
+					class="server-detail-scroll-target focus-ring motion-fade-in flex min-h-0 flex-1 flex-col overflow-hidden"
 					tabindex="0"
 				>
 					<div class="flex h-full min-h-0 flex-1 flex-col">
@@ -1035,7 +1035,7 @@ one at https://mozilla.org/MPL/2.0/.
 					id={`server-detail-tabs-panel-${activeTab}`}
 					role="tabpanel"
 					aria-labelledby={`server-detail-tabs-tab-${activeTab}`}
-					class="focus-ring motion-fade-in flex min-h-0 flex-1 flex-col overflow-hidden"
+					class="server-detail-scroll-target focus-ring motion-fade-in flex min-h-0 flex-1 flex-col overflow-hidden"
 					tabindex="0"
 				>
 					<!--
@@ -1246,5 +1246,16 @@ one at https://mozilla.org/MPL/2.0/.
 
 	:global(html[data-carbon-floating-bar-visible] #carbon-main) {
 		scroll-padding-bottom: calc(var(--carbon-floating-bar-clearance, 0px) + var(--carbon-space-4));
+	}
+
+	/*
+	 * The tab bar is sticky at the top of #carbon-main's scrollport. A deep link
+	 * aligns its panel with `scrollIntoView({ block: 'start' })`, so reserve the
+	 * bar's full height (one --carbon-control-md control row plus its 1px bottom
+	 * border) as scroll margin. Without it the opaque bar covers the panel
+	 * header and title at short and mobile viewport heights.
+	 */
+	.server-detail-scroll-target {
+		scroll-margin-top: calc(var(--carbon-control-md) + 1px);
 	}
 </style>

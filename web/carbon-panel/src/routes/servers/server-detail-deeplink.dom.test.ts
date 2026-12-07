@@ -163,6 +163,7 @@ afterEach(async () => {
 	target?.remove();
 	target = null;
 	scrollCalls.length = 0;
+	document.documentElement.style.removeProperty('--carbon-control-md');
 });
 
 after(() => {
@@ -179,11 +180,21 @@ after(() => {
 
 test('a ?tab deep link scrolls the activated panel into view once', async () => {
 	pageUrl = new URL('http://localhost/servers/srv-run?tab=backups');
+	// Happy DOM has no layout engine, so the sticky bar's measured height is not
+	// available here. Supply the design token the bar consumes and assert the
+	// declared offset contract: one control row plus the bar's 1px border.
+	document.documentElement.style.setProperty('--carbon-control-md', '2.5rem');
 	const root = await mountPage();
 
+	assert.ok(root.querySelector('[data-carbon-tabs]'), 'the sticky tab bar renders above the panel');
 	const panel = root.querySelector<HTMLElement>('#server-detail-tabs-panel-backups');
 	assert.ok(panel, 'the deep-linked panel renders');
 	assert.equal(panel.hasAttribute('hidden'), false, 'the deep-linked panel is active');
+	assert.equal(
+		getComputedStyle(panel).scrollMarginTop,
+		'calc(2.5rem + 1px)',
+		'the panel reserves the sticky tab bar height so its header stays visible'
+	);
 	assert.deepEqual(
 		scrollCalls.map((element) => element.id),
 		['server-detail-tabs-panel-backups'],
