@@ -22,6 +22,11 @@ import (
 // the elevated permission.
 var ErrElevatedDockerPermissionRequired = errors.New("docker overrides request privileged mode, added capabilities, or a confinement-weakening security option; this requires the servers/manage_docker_privileged permission")
 
+// ErrDockerMandatoryProtection is returned when an override tries to disable a
+// protection Carbon Panel always applies, such as no-new-privileges. The
+// override is refused instead of being silently replaced at create time.
+var ErrDockerMandatoryProtection = errors.New("docker override would disable a mandatory container protection")
+
 // dangerousSecurityOptKeys maps the "key" portion of a --security-opt value
 // (split on "=" or the legacy ":") to the value(s) that weaken or disable
 // container confinement. Any other key (e.g. "no-new-privileges", or a
@@ -37,18 +42,93 @@ var dangerousSecurityOptValues = map[string]string{
 // labeling). Docker accepts both "key=value" and the legacy "key:value"
 // separator, so both are handled here.
 func isDangerousSecurityOpt(opt string) bool {
+	key, value, found := splitSecurityOpt(opt)
+	if !found {
+		return false
+	}
+	dangerousValue, ok := dangerousSecurityOptValues[key]
+	return ok && value == dangerousValue
+}
+
+// splitSecurityOpt normalizes a --security-opt entry into its lower-case key
+// and value. Docker accepts both "key=value" and the legacy "key:value".
+func splitSecurityOpt(opt string) (key, value string, found bool) {
 	normalized := strings.ToLower(strings.TrimSpace(opt))
-	key, value, found := strings.Cut(normalized, "=")
+	key, value, found = strings.Cut(normalized, "=")
 	if !found {
 		key, value, found = strings.Cut(normalized, ":")
 	}
 	if !found {
-		return false
+		return "", "", false
 	}
-	key = strings.TrimSpace(key)
-	value = strings.TrimSpace(value)
-	dangerousValue, ok := dangerousSecurityOptValues[key]
-	return ok && value == dangerousValue
+	return strings.TrimSpace(key), strings.TrimSpace(value), true
+}
+
+// ValidateDockerSecurityOpts refuses overrides that would turn off a
+// protection the panel always applies. Carbon Panel keeps no-new-privileges on
+// every managed container, so an operator cannot downgrade it.
+func ValidateDockerSecurityOpts(opts []string) error {
+	for _, opt := range opts {
+		key, value, ok := splitSecurityOpt(opt)
+		if ok && key == "no-new-privileges" && value == "false" {
+			return fmt.Errorf("%w: security option %q; remove it, Carbon Panel always starts managed servers with no-new-privileges", ErrDockerMandatoryProtection, strings.TrimSpace(opt))
+		}
+	}
+	return nil
+}
+
+// ValidateDockerServerProtections refuses overrides that would conflict with
+// the protections applied after them, instead of letting the later default
+// silently win.
+func ValidateDockerServerProtections(overrides *v1.DockerOverrides) error {
+	if overrides == nil {
+		return nil
+	}
+	for key, value := range overrides.GetEnvironment() {
+		if !strings.EqualFold(strings.TrimSpace(key), skipNsswitchConfEnv) {
+			continue
+		}
+		switch strings.ToLower(strings.TrimSpace(value)) {
+		case "true":
+			// Canonicalized to SKIP_NSSWITCH_CONF=TRUE after overrides.
+		case "false":
+			return fmt.Errorf("%w: %s=false would let the image rewrite /etc/nsswitch.conf on the read-only root; remove it, Carbon Panel always sets %s=TRUE", ErrDockerMandatoryProtection, skipNsswitchConfEnv, skipNsswitchConfEnv)
+		default:
+			return fmt.Errorf("%w: %s must be TRUE for a read-only root; Carbon Panel always sets %s=TRUE", ErrDockerMandatoryProtection, skipNsswitchConfEnv, skipNsswitchConfEnv)
+		}
+	}
+	if overrides.GetReadOnly() && wantsWritableRootfs(overrides) {
+		return fmt.Errorf("%w: read_only=true conflicts with %s=1; choose a read-only root or a writable one, not both", ErrDockerMandatoryProtection, writableRootfsEnv)
+	}
+	return nil
+}
+
+// mergeSecurityOpts keeps the default no-new-privileges and appends supported
+// operator options such as a custom seccomp profile. The caller must validate
+// first so a conflicting no-new-privileges value is reported rather than
+// dropped.
+func mergeSecurityOpts(defaults, overrides []string) []string {
+	merged := append([]string(nil), defaults...)
+	seen := make(map[string]bool, len(defaults)+len(overrides))
+	for _, opt := range defaults {
+		if key, _, ok := splitSecurityOpt(opt); ok {
+			seen[key] = true
+		}
+	}
+	for _, opt := range overrides {
+		key, _, ok := splitSecurityOpt(opt)
+		if ok && key == "no-new-privileges" {
+			continue
+		}
+		if ok && seen[key] {
+			continue
+		}
+		merged = append(merged, opt)
+		if ok {
+			seen[key] = true
+		}
+	}
+	return merged
 }
 
 // writableRootfsEnv removes the default read-only root. It is not passed
@@ -316,6 +396,12 @@ func ValidateDockerOverridesConfinement(overrides *v1.DockerOverrides, safeRoots
 		return err
 	}
 	if err := ValidateDockerNetworkMode(overrides.GetNetworkMode()); err != nil {
+		return err
+	}
+	if err := ValidateDockerSecurityOpts(overrides.GetSecurityOpt()); err != nil {
+		return err
+	}
+	if err := ValidateDockerServerProtections(overrides); err != nil {
 		return err
 	}
 	if err := ValidateDockerVolumeOverrides(overrides.GetVolumes(), safeRoots...); err != nil {

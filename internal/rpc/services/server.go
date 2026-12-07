@@ -2853,6 +2853,9 @@ func createContainerError(err error) *connect.Error {
 	if errors.Is(err, docker.ErrRuntimeIncompatible) {
 		return connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("this server cannot start with the requested image and runtime settings: %w", err))
 	}
+	if errors.Is(err, docker.ErrDockerMandatoryProtection) {
+		return connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("this server has a stored Docker override that would disable a mandatory protection: %w", err))
+	}
 	return connect.NewError(connect.CodeInternal, fmt.Errorf("failed to create server container"))
 }
 

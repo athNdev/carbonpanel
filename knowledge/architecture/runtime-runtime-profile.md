@@ -40,7 +40,19 @@ because usermod/groupmod cannot rewrite `/etc`. Start as that numeric user
 instead, or keep 1000:1000. Extra override mounts that shadow `/etc`, `/proc`,
 `/sys`, `/dev`, or the Docker socket are fatal (`sensitive_mount_target`); a
 bind that replaces `/tmp` is a warning (`tmpfs_replaced`). The last `/data`
-mount is the effective world bind. Preflight
+mount is the effective world bind. Mount support is an explicit matrix
+(`pkg/runtimeprofile/capability_matrix.go`): `/data` and `/data/.tmp` must stay
+writable, while tmpfs is accepted only at `/tmp`, `/run`, and `/var/tmp`. A
+read-only bind below `/data` is accepted when the game does not write there; a
+read-only `/data` or `/data/.tmp` is fatal (`data_mount_read_only`,
+`work_temp_read_only`), as is a tmpfs at `/data` (`data_mount_volatile`) or an
+undeclared tmpfs path (`tmpfs_unsupported_path`). `SKIP_CHOWN=TRUE` with a
+`/data` owner that differs from the game uid is fatal
+(`skip_chown_owner_mismatch`) because the bootstrap would skip the fix.
+Operator security options extend the default `no-new-privileges` instead of
+replacing it; disabling no-new-privileges, setting `SKIP_NSSWITCH_CONF=false`,
+or combining `read_only=true` with `CARBON_WRITABLE_ROOTFS=1` is refused as a
+mandatory-protection conflict. Preflight
 must not enable privileged mode, disable no-new-privileges, or make the root
 writable to recover. Live game-readiness on an isolated daemon is OSS-247;
 the in-repo matrix still runs without that daemon.

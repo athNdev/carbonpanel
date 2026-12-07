@@ -7,6 +7,7 @@ package docker
 
 import (
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 
@@ -119,13 +120,16 @@ func ensureWorkTempMount(hostConfig *container.HostConfig) {
 		return
 	}
 	for _, m := range hostConfig.Mounts {
-		if m.Target == serverWorkTempContainerPath {
+		if path.Clean(m.Target) == serverWorkTempContainerPath {
+			// Keep an operator-provided mount (including a read-only one) so
+			// preflight can refuse it instead of silently shadowing it with a
+			// writable work-temp bind.
 			return
 		}
 	}
 	var dataSource string
 	for _, m := range hostConfig.Mounts {
-		if m.Target == "/data" && strings.TrimSpace(m.Source) != "" {
+		if path.Clean(m.Target) == "/data" && strings.TrimSpace(m.Source) != "" {
 			dataSource = m.Source
 			break
 		}
