@@ -39,6 +39,9 @@ type fakeSource struct {
 	lastWhitelistRemove bool
 	listPlayers         []observedPlayer
 	onPardon            func()
+	// beforeWhitelist runs at the start of SetWhitelist so a test can model a
+	// slow source call that outlives the detached bookkeeping budget.
+	beforeWhitelist func()
 }
 
 func (f *fakeSource) Source() string { return f.name }
@@ -84,6 +87,9 @@ func (f *fakeSource) SetOperator(context.Context, string, int32, bool) error {
 	return nil
 }
 func (f *fakeSource) SetWhitelist(_ context.Context, name string, remove bool) error {
+	if f.beforeWhitelist != nil {
+		f.beforeWhitelist()
+	}
 	if err := f.fail(); err != nil {
 		return err
 	}
@@ -526,6 +532,91 @@ func TestBulkAllowlistAddSurfacesRosterAndRemoveClearsPreservingFlags(t *testing
 	if !flaggedState.Banned || flaggedState.BanReason != "grief" ||
 		!flaggedState.Operator || flaggedState.OpLevel != 4 || !flaggedState.Mute {
 		t.Fatalf("bulk remove clobbered other access flags: %+v", flaggedState)
+	}
+}
+
+func TestBulkSlowSourceCallDoesNotStarveBookkeepingOrFinalize(t *testing.T) {
+	svc, store, source, _ := newPlayerTestService(t)
+	// The production budget is 5s; shrink it so a slow source call can outlive
+	// it without making the test sleep for the real ceiling.
+	svc.postWriteBudget = 250 * time.Millisecond
+
+	first := seedIdentity(t, store, "SlowBulkA", "abababab-abab-abab-abab-ababababab01", "srv-1", time.Now())
+	second := seedIdentity(t, store, "SlowBulkB", "abababab-abab-abab-abab-ababababab02", "srv-1", time.Now())
+
+	// Only the first target's source call is slow. On ec05fb4 the shared write
+	// context was created before the loop, so this call consumed the budget and
+	// both later access-state writes plus journal finalization failed.
+	whitelistCalls := 0
+	source.beforeWhitelist = func() {
+		whitelistCalls++
+		if whitelistCalls == 1 {
+			time.Sleep(750 * time.Millisecond)
+		}
+	}
+
+	res, err := svc.BulkPlayerAction(context.Background(), connect.NewRequest(&v1.BulkPlayerActionRequest{
+		ServerId: "srv-1", Kind: "allowlist_add",
+		IdentityKeys: []string{first.ID, second.ID}, RequestId: "bulk-slow-write-1",
+	}))
+	if err != nil {
+		t.Fatalf("bulk allowlist add: %v", err)
+	}
+	for _, result := range res.Msg.Outcome.Results {
+		if !result.Success {
+			t.Fatalf("bulk result after slow source call: %+v", result)
+		}
+	}
+
+	for _, key := range []string{first.ID, second.ID} {
+		var state storage.PlayerAccessState
+		if err := store.DB().Where("identity_id = ? AND server_id = ?", key, "srv-1").First(&state).Error; err != nil {
+			t.Fatalf("access state for %s missing after slow source call: %v", key, err)
+		}
+		if !state.Whitelisted {
+			t.Fatalf("access state for %s not whitelisted after slow source call: %+v", key, state)
+		}
+	}
+
+	var journal storage.PlayerModerationAction
+	if err := store.DB().Where("request_id = ?", "bulk-slow-write-1").First(&journal).Error; err != nil {
+		t.Fatalf("bulk journal missing: %v", err)
+	}
+	if journal.Phase != storage.PlayerActionComplete {
+		t.Fatalf("bulk journal phase = %q after slow source call, want complete", journal.Phase)
+	}
+}
+
+func TestUndoSlowSourceCallDoesNotStarveAccessStateClear(t *testing.T) {
+	svc, store, source, _ := newPlayerTestService(t)
+	svc.postWriteBudget = 250 * time.Millisecond
+
+	identity := seedIdentity(t, store, "SlowUndo", "abababab-abab-abab-abab-ababababab03", "srv-1", time.Now())
+	add, err := svc.SetWhitelistEntry(context.Background(), connect.NewRequest(&v1.SetWhitelistEntryRequest{
+		ServerId: "srv-1", IdentityKey: identity.ID, RequestId: "slow-undo-add-1",
+	}))
+	if err != nil {
+		t.Fatalf("allowlist add: %v", err)
+	}
+	var before storage.PlayerAccessState
+	if err := store.DB().Where("identity_id = ? AND server_id = ?", identity.ID, "srv-1").First(&before).Error; err != nil || !before.Whitelisted {
+		t.Fatalf("allowlist add did not persist access state: %+v, %v", before, err)
+	}
+
+	// The source call outlives the write budget; the clear must still run on a
+	// budget that starts after the call, not one created before it.
+	source.beforeWhitelist = func() { time.Sleep(750 * time.Millisecond) }
+	if _, err := svc.UndoPlayerAction(context.Background(), connect.NewRequest(&v1.UndoPlayerActionRequest{
+		ServerId: "srv-1", UndoToken: add.Msg.Outcome.Results[0].UndoToken, RequestId: "slow-undo-1",
+	})); err != nil {
+		t.Fatalf("undo: %v", err)
+	}
+	var after storage.PlayerAccessState
+	if err := store.DB().Where("identity_id = ? AND server_id = ?", identity.ID, "srv-1").First(&after).Error; err != nil {
+		t.Fatalf("access state after undo: %v", err)
+	}
+	if after.Whitelisted {
+		t.Fatalf("undo left whitelisted=true after slow source call: %+v", after)
 	}
 }
 
