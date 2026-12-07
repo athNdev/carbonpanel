@@ -21,9 +21,9 @@ one at https://mozilla.org/MPL/2.0/.
 		CarbonInlineLoading,
 		CarbonConfirm,
 		CarbonErrorState,
-		CarbonPageHeader,
-		CredentialUnavailableNotice
+		CarbonPageHeader
 	} from '$lib/components/carbon';
+	import CredentialUnavailableNotice from '$lib/components/carbon/CredentialUnavailableNotice.svelte';
 	import { toast } from 'svelte-sonner';
 	import {
 		User,
