@@ -501,7 +501,7 @@ one at https://mozilla.org/MPL/2.0/.
 							<CarbonTag type="gray" size="sm">Custom</CarbonTag>
 						{/if}
 					</td>
-					<td class="px-4 py-3">
+					<td class="relative px-4 py-3">
 						{#if role.isDefault}
 							<Check class="h-4 w-4 text-success-text" />
 							<span class="sr-only">Default</span>
