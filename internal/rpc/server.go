@@ -425,6 +425,18 @@ func (s *Server) registerServices(mux connectHandlerMux, opts []connect.HandlerO
 	// this the handlers would fail closed for every caller.
 	backupService.SetEnforcer(s.enforcer)
 	backupService.SetScheduler(s.scheduler)
+	// A restore marks its backup row "restoring" before touching server data.
+	// If the process died before the journaled operation settled, startup
+	// recovery keeps the world lock but the row would stay wedged forever.
+	// Reconcile only after the database is reachable; active restore
+	// operations are left untouched by the reconciler.
+	if err := s.dbReady(); err != nil {
+		s.log.Warn("Skipping interrupted-restore reconciliation: database is not ready: %v", err)
+	} else if n, err := backupService.ReconcileInterruptedRestores(context.Background()); err != nil {
+		s.log.Error("Interrupted-restore reconciliation failed: %v", err)
+	} else if n > 0 {
+		s.log.Warn("Reconciled %d interrupted backup restore(s); operator review is required", n)
+	}
 	userService := services.NewUserService(s.store, s.authManager, s.log)
 	userService.SetOIDCHandler(s.oidcHandler)
 	userService.SetEnforcer(s.enforcer)

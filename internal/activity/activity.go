@@ -34,9 +34,13 @@ const (
 	EventServerExport              = "server.export"
 	EventServerPrivilegedOverrides = "server.privileged_overrides"
 	EventServerOperationResolve    = "server.operation.resolve"
-	EventModInstall                = "mod.install"
-	EventModUpdate                 = "mod.update"
-	EventModRemove                 = "mod.remove"
+	// EventBackupRestoreInterrupted records startup reconciliation of a backup
+	// left in "restoring" by a crash. Properties explain the transition and
+	// request operator review; the row is terminal ("failed") afterwards.
+	EventBackupRestoreInterrupted = "backup.restore.interrupted"
+	EventModInstall               = "mod.install"
+	EventModUpdate                = "mod.update"
+	EventModRemove                = "mod.remove"
 
 	// EventServerCommand records one attempted console command, including a
 	// failed send. Properties carry only the command verb (bounded to 64
