@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 // The empty at-time input must ask for a time instead of showing an invented
 // 1970 instant. Happy DOM keeps the real native input element, so this checks
-// the placeholder and value the operator actually sees.
+// the placeholder and value the operator actually sees. The disclosure test
+// drives the real dialog's Tab boundary through its open consequences summary.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 // @ts-expect-error -- Bun supplies this test-only module; the app tsconfig omits Bun types.
@@ -46,6 +47,29 @@ function removeButton(root: ParentNode, summary: string): HTMLButtonElement {
 	);
 	assert.ok(found, `remove control for ${summary}`);
 	return found;
+}
+
+// The trap only intercepts at its boundary; in between it leaves the event to
+// the browser. This models the browser's sequential order so a test can follow
+// a Tab the dialog deliberately did not cancel.
+function pressTab(dialog: HTMLElement, shiftKey = false): boolean {
+	const event = new KeyboardEvent('keydown', {
+		key: 'Tab',
+		shiftKey,
+		bubbles: true,
+		cancelable: true
+	});
+	window.dispatchEvent(event);
+	if (!event.defaultPrevented) {
+		const stops = Array.from(
+			dialog.querySelectorAll<HTMLElement>(
+				'a[href], button, input, select, textarea, summary, [tabindex]'
+			)
+		).filter((el) => !el.hasAttribute('disabled') && el.getAttribute('tabindex') !== '-1');
+		const index = stops.indexOf(document.activeElement as HTMLElement);
+		stops[(index + (shiftKey ? -1 : 1) + stops.length) % stops.length]?.focus();
+	}
+	return event.defaultPrevented;
 }
 
 async function mountDialog(props: Record<string, unknown>) {
@@ -442,6 +466,56 @@ test('edit mode changes only the schedule window and keeps legacy batches read-o
 		assert.ok(legacy.dialog.querySelector('[aria-label="Scheduled changes under review"]'));
 	} finally {
 		legacy.cleanup();
+	}
+});
+
+test('Tab from the open consequences summary reaches the footer before wrapping', async () => {
+	const { dialog, cleanup } = await mountDialog({
+		mode: 'schedule',
+		onsubmit: async () => {}
+	});
+
+	try {
+		const summary = Array.from(dialog.querySelectorAll('summary')).find((candidate) =>
+			candidate.textContent?.includes('What happens when this runs?')
+		);
+		assert.ok(summary, 'the scheduling consequences disclosure rendered');
+		const details = summary.closest('details');
+		assert.ok(details, 'the summary belongs to a native disclosure');
+		details.open = true;
+		await flush(20);
+
+		const cancel = button(dialog, 'Cancel');
+		const schedule = button(dialog, 'Schedule changes');
+		const close = dialog.querySelector<HTMLButtonElement>('button[aria-label="Close modal"]');
+		assert.ok(cancel, 'the footer Cancel action rendered');
+		assert.ok(schedule, 'the footer scheduling action rendered');
+		assert.ok(close, 'the header close control rendered');
+
+		summary.focus();
+		assert.equal(pressTab(dialog), false, 'Tab from the summary is left to native order');
+		assert.equal(document.activeElement, cancel, 'forward Tab from the summary reaches Cancel');
+		assert.equal(pressTab(dialog), false, 'Tab from Cancel is left to native order');
+		assert.equal(
+			document.activeElement,
+			schedule,
+			'forward Tab from Cancel reaches Schedule changes'
+		);
+		assert.equal(pressTab(dialog), true, 'forward Tab from the last action is trapped');
+		assert.equal(document.activeElement, close, 'forward Tab wraps to the header close');
+
+		assert.equal(pressTab(dialog, true), true, 'Shift+Tab from the first control is trapped');
+		assert.equal(document.activeElement, schedule, 'Shift+Tab wraps to Schedule changes');
+		assert.equal(pressTab(dialog, true), false, 'Shift+Tab from the last action is native');
+		assert.equal(document.activeElement, cancel, 'Shift+Tab from Schedule changes reaches Cancel');
+		assert.equal(pressTab(dialog, true), false, 'Shift+Tab from Cancel is native');
+		assert.equal(
+			document.activeElement,
+			summary,
+			'Shift+Tab from Cancel returns to the consequences summary'
+		);
+	} finally {
+		cleanup();
 	}
 });
 
