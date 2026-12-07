@@ -155,7 +155,7 @@ export function createSeedModel(): DemoFleetModel {
 	const paper = create(ServerSchema, {
 		id: DEMO_SERVER_PAPER_ID,
 		name: 'Demo Paper',
-		description: 'A stopped Paper server prepared for plugins and a staged plugin batch.',
+		description: 'A stopped Paper server with a sample plugin installed.',
 		modLoader: ModLoader.PAPER,
 		mcVersion: '1.21.1',
 		status: ServerStatus.STOPPED,
