@@ -146,62 +146,70 @@ function buttonByText(target: HTMLElement, text: string): HTMLButtonElement | un
 	);
 }
 
-test('/profile renders no app error and states the token seam is unavailable', { timeout: 20_000 }, async () => {
-	runtime.reset();
-	restoreDemoAuth();
-	calls.length = 0;
-	errorToasts.length = 0;
+test(
+	'/profile renders no app error and states the token seam is unavailable',
+	{ timeout: 20_000 },
+	async () => {
+		runtime.reset();
+		restoreDemoAuth();
+		calls.length = 0;
+		errorToasts.length = 0;
 
-	const { default: ProfilePage } = await import('./+page.svelte');
-	const target = await mountUi(ProfilePage);
+		const { default: ProfilePage } = await import('./+page.svelte');
+		const target = await mountUi(ProfilePage);
 
-	await waitFor(
-		() => (target.textContent ?? '').includes('API tokens are not available in the public demo'),
-		'the honest empty token state renders'
-	);
+		await waitFor(
+			() => (target.textContent ?? '').includes('API tokens are not available in the public demo'),
+			'the honest empty token state renders'
+		);
 
-	const text = target.textContent ?? '';
-	assert.doesNotMatch(
-		text,
-		/Failed to load|\[unimplemented\]|unimplemented|HTTP\s*501|not implemented/i
-	);
-	assert.doesNotMatch(text, /Failed to load profile/);
-	assert.match(text, /synthetic session cannot create, list, or store API tokens/);
-	assert.match(text, /Credential changes are not available in the public demo/);
-	assert.equal(target.querySelector('[role="alert"]'), null, 'no app-error alert is rendered');
-	assert.equal(errorToasts.length, 0, 'the route does not toast a failure');
+		const text = target.textContent ?? '';
+		assert.doesNotMatch(
+			text,
+			/Failed to load|\[unimplemented\]|unimplemented|HTTP\s*501|not implemented/i
+		);
+		assert.doesNotMatch(text, /Failed to load profile/);
+		assert.match(text, /synthetic session cannot create, list, or store API tokens/);
+		assert.match(text, /Credential changes are not available in the public demo/);
+		assert.equal(target.querySelector('[role="alert"]'), null, 'no app-error alert is rendered');
+		assert.equal(errorToasts.length, 0, 'the route does not toast a failure');
 
-	assert.equal(
-		buttonByText(target, 'Create token'),
-		undefined,
-		'the demo has no dead create control'
-	);
-	assert.equal(
-		target.querySelector('button[title="Revoke token"]'),
-		null,
-		'the empty demo list exposes no revoke control'
-	);
-	assert.deepEqual(calls, ['listAPITokens'], 'the route makes only the modeled token read');
-	assert.ok(!calls.includes('createAPIToken'));
-	assert.ok(!calls.includes('deleteAPIToken'));
+		assert.equal(
+			buttonByText(target, 'Create token'),
+			undefined,
+			'the demo has no dead create control'
+		);
+		assert.equal(
+			target.querySelector('button[title="Revoke token"]'),
+			null,
+			'the empty demo list exposes no revoke control'
+		);
+		assert.deepEqual(calls, ['listAPITokens'], 'the route makes only the modeled token read');
+		assert.ok(!calls.includes('createAPIToken'));
+		assert.ok(!calls.includes('deleteAPIToken'));
 
-	const listed = await authClient.listAPITokens({});
-	assert.deepEqual(listed.apiTokens, [], 'the registered handler returns a bounded empty list');
-	assert.equal(errorToasts.length, 0);
-});
+		const listed = await authClient.listAPITokens({});
+		assert.deepEqual(listed.apiTokens, [], 'the registered handler returns a bounded empty list');
+		assert.equal(errorToasts.length, 0);
+	}
+);
 
-test('the token seam stays empty and stateless across a demo reset', { timeout: 20_000 }, async () => {
-	runtime.reset();
-	restoreDemoAuth();
+test(
+	'the token seam stays empty and stateless across a demo reset',
+	{ timeout: 20_000 },
+	async () => {
+		runtime.reset();
+		restoreDemoAuth();
 
-	const before = await authClient.listAPITokens({});
-	assert.deepEqual(before.apiTokens, []);
-	const generation = runtime.properties().generation;
+		const before = await authClient.listAPITokens({});
+		assert.deepEqual(before.apiTokens, []);
+		const generation = runtime.properties().generation;
 
-	runtime.reset();
-	restoreDemoAuth();
+		runtime.reset();
+		restoreDemoAuth();
 
-	const after = await authClient.listAPITokens({});
-	assert.deepEqual(after.apiTokens, [], 'a reset cannot introduce a synthetic token');
-	assert.equal(runtime.properties().generation, generation + 1);
-});
+		const after = await authClient.listAPITokens({});
+		assert.deepEqual(after.apiTokens, [], 'a reset cannot introduce a synthetic token');
+		assert.equal(runtime.properties().generation, generation + 1);
+	}
+);

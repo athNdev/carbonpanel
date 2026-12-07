@@ -201,120 +201,140 @@ function assertHonest(call: ToastCall, message: string) {
 	assert.doesNotMatch(message, /\[unimplemented\]|unknown config key|HTTP 5\d\d/i);
 }
 
-test('API-keys save shows the demo refusal instead of the generic toast', { timeout: 20_000 }, async () => {
-	resetObservations();
-	const { default: ApiKeysSettings } = await import('$lib/components/api-keys-settings.svelte');
-	const target = await mountUi(ApiKeysSettings);
+test(
+	'API-keys save shows the demo refusal instead of the generic toast',
+	{ timeout: 20_000 },
+	async () => {
+		resetObservations();
+		const { default: ApiKeysSettings } = await import('$lib/components/api-keys-settings.svelte');
+		const target = await mountUi(ApiKeysSettings);
 
-	const save = buttonByText(target, 'Save API keys');
-	assert.ok(save, 'the save control renders');
-	await waitFor(() => !save.disabled, 'the save control enables after loading');
-	save.click();
+		const save = buttonByText(target, 'Save API keys');
+		assert.ok(save, 'the save control renders');
+		await waitFor(() => !save.disabled, 'the save control enables after loading');
+		save.click();
 
-	await waitFor(() => errorToasts.length > 0, 'the refusal appears');
-	assert.equal(errorToasts.length, 1, 'exactly one failure toast');
-	assertHonest(errorToasts[0], API_KEY_REFUSAL);
-	assert.equal(successToasts.length, 0, 'no false success is shown');
-	assert.deepEqual(externalRequests, [], 'no external request is made');
-	assert.deepEqual(openedUrls, [], 'no popup is opened');
-});
+		await waitFor(() => errorToasts.length > 0, 'the refusal appears');
+		assert.equal(errorToasts.length, 1, 'exactly one failure toast');
+		assertHonest(errorToasts[0], API_KEY_REFUSAL);
+		assert.equal(successToasts.length, 0, 'no false success is shown');
+		assert.deepEqual(externalRequests, [], 'no external request is made');
+		assert.deepEqual(openedUrls, [], 'no popup is opened');
+	}
+);
 
-test('support bundle generation shows the demo refusal without an archive', { timeout: 20_000 }, async () => {
-	resetObservations();
-	const { default: SupportSettings } = await import('$lib/components/support-settings.svelte');
-	const target = await mountUi(SupportSettings);
+test(
+	'support bundle generation shows the demo refusal without an archive',
+	{ timeout: 20_000 },
+	async () => {
+		resetObservations();
+		const { default: SupportSettings } = await import('$lib/components/support-settings.svelte');
+		const target = await mountUi(SupportSettings);
 
-	const generate = buttonByText(target, 'Generate and download');
-	assert.ok(generate, 'the generate control renders');
-	generate.click();
+		const generate = buttonByText(target, 'Generate and download');
+		assert.ok(generate, 'the generate control renders');
+		generate.click();
 
-	await waitFor(() => errorToasts.length > 0, 'the refusal appears');
-	assert.equal(errorToasts.length, 1, 'exactly one failure toast');
-	assert.equal(errorToasts[0].message, 'Failed to generate support bundle');
-	assert.equal(errorToasts[0].description, GENERATE_REFUSAL);
-	assert.doesNotMatch(
-		`${errorToasts[0].message} ${errorToasts[0].description}`,
-		/\[unimplemented\]|unknown config key|HTTP 5\d\d/i
-	);
-	assert.equal(successToasts.length, 0, 'no false success is shown');
-	assert.equal(
-		(target.textContent ?? '').includes('Support bundle ready for download'),
-		false,
-		'no bundle is offered'
-	);
-	assert.deepEqual(externalRequests, [], 'no external request is made');
-});
+		await waitFor(() => errorToasts.length > 0, 'the refusal appears');
+		assert.equal(errorToasts.length, 1, 'exactly one failure toast');
+		assert.equal(errorToasts[0].message, 'Failed to generate support bundle');
+		assert.equal(errorToasts[0].description, GENERATE_REFUSAL);
+		assert.doesNotMatch(
+			`${errorToasts[0].message} ${errorToasts[0].description}`,
+			/\[unimplemented\]|unknown config key|HTTP 5\d\d/i
+		);
+		assert.equal(successToasts.length, 0, 'no false success is shown');
+		assert.equal(
+			(target.textContent ?? '').includes('Support bundle ready for download'),
+			false,
+			'no bundle is offered'
+		);
+		assert.deepEqual(externalRequests, [], 'no external request is made');
+	}
+);
 
-test('support bundle upload shows the demo refusal without support egress', { timeout: 20_000 }, async () => {
-	resetObservations();
-	const { default: SupportSettings } = await import('$lib/components/support-settings.svelte');
-	const target = await mountUi(SupportSettings);
+test(
+	'support bundle upload shows the demo refusal without support egress',
+	{ timeout: 20_000 },
+	async () => {
+		resetObservations();
+		const { default: SupportSettings } = await import('$lib/components/support-settings.svelte');
+		const target = await mountUi(SupportSettings);
 
-	const upload = buttonByText(target, 'Upload to support');
-	assert.ok(upload, 'the upload control renders');
-	upload.click();
+		const upload = buttonByText(target, 'Upload to support');
+		assert.ok(upload, 'the upload control renders');
+		upload.click();
 
-	await waitFor(() => errorToasts.length > 0, 'the refusal appears');
-	assert.equal(errorToasts.length, 1, 'exactly one failure toast');
-	assert.equal(errorToasts[0].message, 'Failed to upload support bundle');
-	assert.equal(errorToasts[0].description, UPLOAD_SUPPORT_REFUSAL);
-	assert.doesNotMatch(
-		`${errorToasts[0].message} ${errorToasts[0].description}`,
-		/\[unimplemented\]|unknown config key|HTTP 5\d\d/i
-	);
-	assert.equal(successToasts.length, 0, 'no false success is shown');
-	assert.equal(
-		(target.textContent ?? '').includes('Support bundle uploaded'),
-		false,
-		'no upload success is shown'
-	);
-	assert.deepEqual(externalRequests, [], 'no external request is made');
-});
+		await waitFor(() => errorToasts.length > 0, 'the refusal appears');
+		assert.equal(errorToasts.length, 1, 'exactly one failure toast');
+		assert.equal(errorToasts[0].message, 'Failed to upload support bundle');
+		assert.equal(errorToasts[0].description, UPLOAD_SUPPORT_REFUSAL);
+		assert.doesNotMatch(
+			`${errorToasts[0].message} ${errorToasts[0].description}`,
+			/\[unimplemented\]|unknown config key|HTTP 5\d\d/i
+		);
+		assert.equal(successToasts.length, 0, 'no false success is shown');
+		assert.equal(
+			(target.textContent ?? '').includes('Support bundle uploaded'),
+			false,
+			'no upload success is shown'
+		);
+		assert.deepEqual(externalRequests, [], 'no external request is made');
+	}
+);
 
-test('node auto-detect shows the demo refusal without opening a results dialog', { timeout: 20_000 }, async () => {
-	resetObservations();
-	const { default: NodeSettings } = await import('$lib/components/node-settings.svelte');
-	const target = await mountUi(NodeSettings);
+test(
+	'node auto-detect shows the demo refusal without opening a results dialog',
+	{ timeout: 20_000 },
+	async () => {
+		resetObservations();
+		const { default: NodeSettings } = await import('$lib/components/node-settings.svelte');
+		const target = await mountUi(NodeSettings);
 
-	const autoDetect = buttonByText(target, 'Auto-detect');
-	assert.ok(autoDetect, 'the auto-detect control renders');
-	await waitFor(() => !autoDetect.disabled, 'auto-detect enables after nodes load');
-	autoDetect.click();
+		const autoDetect = buttonByText(target, 'Auto-detect');
+		assert.ok(autoDetect, 'the auto-detect control renders');
+		await waitFor(() => !autoDetect.disabled, 'auto-detect enables after nodes load');
+		autoDetect.click();
 
-	await waitFor(() => errorToasts.length > 0, 'the refusal appears');
-	assert.equal(errorToasts.length, 1, 'exactly one failure toast');
-	assertHonest(errorToasts[0], `Auto-detect failed: ${SCAN_REFUSAL}`);
-	assert.equal(autoDetect.disabled, false, 'the scan control re-enables');
-	assert.equal(
-		(document.body.textContent ?? '').includes('Docker daemons detected'),
-		false,
-		'no detected-daemon dialog is offered'
-	);
-	assert.deepEqual(externalRequests, [], 'no host scan or external request is made');
-});
+		await waitFor(() => errorToasts.length > 0, 'the refusal appears');
+		assert.equal(errorToasts.length, 1, 'exactly one failure toast');
+		assertHonest(errorToasts[0], `Auto-detect failed: ${SCAN_REFUSAL}`);
+		assert.equal(autoDetect.disabled, false, 'the scan control re-enables');
+		assert.equal(
+			(document.body.textContent ?? '').includes('Docker daemons detected'),
+			false,
+			'no detected-daemon dialog is offered'
+		);
+		assert.deepEqual(externalRequests, [], 'no host scan or external request is made');
+	}
+);
 
-test('console mclo.gs upload shows the demo refusal and never opens a URL', { timeout: 20_000 }, async () => {
-	resetObservations();
-	const { default: ServerConsole } = await import('$lib/components/server-console.svelte');
-	const server = create(ServerSchema, {
-		id: 'demo-server-vanilla',
-		name: 'Demo Vanilla',
-		containerId: 'demo-container-vanilla',
-		status: ServerStatus.RUNNING
-	});
-	const target = await mountUi(ServerConsole, { server, active: false });
+test(
+	'console mclo.gs upload shows the demo refusal and never opens a URL',
+	{ timeout: 20_000 },
+	async () => {
+		resetObservations();
+		const { default: ServerConsole } = await import('$lib/components/server-console.svelte');
+		const server = create(ServerSchema, {
+			id: 'demo-server-vanilla',
+			name: 'Demo Vanilla',
+			containerId: 'demo-container-vanilla',
+			status: ServerStatus.RUNNING
+		});
+		const target = await mountUi(ServerConsole, { server, active: false });
 
-	const upload = target.querySelector<HTMLButtonElement>('[aria-label="Upload logs to mclo.gs"]');
-	assert.ok(upload, 'the mclo.gs upload control renders');
-	upload.click();
+		const upload = target.querySelector<HTMLButtonElement>('[aria-label="Upload logs to mclo.gs"]');
+		assert.ok(upload, 'the mclo.gs upload control renders');
+		upload.click();
 
-	await waitFor(() => errorToasts.length > 0, 'the refusal appears');
-	assert.equal(errorToasts.length, 1, 'exactly one failure toast');
-	const expected = `Failed to upload to mclo.gs: ${MCLOGS_REFUSAL}`;
-	assertHonest(errorToasts[0], expected);
-	const alert = target.querySelector('[role="alert"]')?.textContent?.trim() ?? '';
-	assert.equal(alert, expected, 'the assertive announcement repeats the bounded message');
-	assert.equal(successToasts.length, 0, 'no false success is shown');
-	assert.deepEqual(openedUrls, [], 'no mclo.gs URL is opened');
-	assert.deepEqual(externalRequests, [], 'no external upload is made');
-});
+		await waitFor(() => errorToasts.length > 0, 'the refusal appears');
+		assert.equal(errorToasts.length, 1, 'exactly one failure toast');
+		const expected = `Failed to upload to mclo.gs: ${MCLOGS_REFUSAL}`;
+		assertHonest(errorToasts[0], expected);
+		const alert = target.querySelector('[role="alert"]')?.textContent?.trim() ?? '';
+		assert.equal(alert, expected, 'the assertive announcement repeats the bounded message');
+		assert.equal(successToasts.length, 0, 'no false success is shown');
+		assert.deepEqual(openedUrls, [], 'no mclo.gs URL is opened');
+		assert.deepEqual(externalRequests, [], 'no external upload is made');
+	}
+);
