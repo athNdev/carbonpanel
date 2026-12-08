@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parent.parent
 PAGE = ROOT / "docs" / "design-system" / "index.html"
 CSS = ROOT / "docs" / "design-system" / "site.css"
 EXPORTS = ROOT / "web" / "carbon-panel" / "src" / "lib" / "components" / "carbon" / "index.ts"
+TOKENS = ROOT / "web" / "carbon-panel" / "src" / "lib" / "design-system" / "tokens.css"
 
 
 def component_anchor(name):
@@ -124,6 +125,45 @@ class DesignSystemPageTests(unittest.TestCase):
                          "the removed update panel mapping is still documented")
         self.assertNotIn("updateOutcomeLabel", page,
                          "the removed update outcome mapping is still documented")
+
+    def test_tokens_define_the_layer_scale_and_shake_motion(self):
+        tokens = TOKENS.read_text(encoding="utf-8")
+        for name, value in (
+            ("--carbon-z-base", "0"),
+            ("--carbon-z-raised", "10"),
+            ("--carbon-z-sticky", "20"),
+            ("--carbon-z-scrim", "30"),
+            ("--carbon-z-chrome", "40"),
+            ("--carbon-z-overlay", "50"),
+            ("--carbon-z-top", "60"),
+        ):
+            self.assertRegex(tokens, rf"{re.escape(name)}:\s*{value};", name)
+        self.assertRegex(
+            tokens, r"--carbon-motion-shake-duration:\s*var\(--motion-slow\);"
+        )
+        self.assertRegex(
+            tokens, r"--carbon-motion-shake-ease:\s*var\(--ease-in-out-standard\);"
+        )
+        self.assertRegex(tokens, r"--carbon-motion-shake-iterations:\s*2;")
+        self.assertRegex(tokens, r"--carbon-animation-shake:\s*carbon-shake")
+
+    def test_page_documents_the_layer_scale_and_shake_tokens(self):
+        page = PAGE.read_text(encoding="utf-8")
+        self.assertIn("Layer scale", page)
+        for name in (
+            "--carbon-z-base",
+            "--carbon-z-raised",
+            "--carbon-z-sticky",
+            "--carbon-z-scrim",
+            "--carbon-z-chrome",
+            "--carbon-z-overlay",
+            "--carbon-z-top",
+            "--carbon-motion-shake-duration",
+            "--carbon-motion-shake-ease",
+            "--carbon-motion-shake-iterations",
+            "--carbon-animation-shake",
+        ):
+            self.assertIn(name, page, name)
 
     def test_theme_preview_toggle_is_present(self):
         page = PAGE.read_text(encoding="utf-8")

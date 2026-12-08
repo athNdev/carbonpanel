@@ -473,7 +473,7 @@ one at https://mozilla.org/MPL/2.0/.
 }
 
 .carbon-floating-action-bar[data-shake] {
-	animation: carbon-shake var(--motion-slow) var(--ease-in-out-standard) 2;
+	animation: var(--carbon-animation-shake);
 }
 
 @layer utilities {
