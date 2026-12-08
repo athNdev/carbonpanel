@@ -11,8 +11,11 @@ import (
 	"github.com/athNdev/carbon-panel/internal/docker"
 )
 
+// recreationStore is the narrow write seam for recovery state. It must not use
+// a whole-row save: the server snapshot may predate routing/claim/config writes
+// made through another path while the start or replacement was in flight.
 type recreationStore interface {
-	UpdateServer(context.Context, *db.Server) error
+	UpdateServerFields(context.Context, string, map[string]interface{}) error
 }
 
 // ContainerRecreator preserves Docker's canonical identity, including rollback
@@ -31,15 +34,20 @@ type containerStarter interface {
 func Start(ctx context.Context, store recreationStore, client containerStarter, server *db.Server) error {
 	if err := client.StartContainer(ctx, server.ContainerID); err != nil {
 		server.Status = db.StatusError
-		return errors.Join(err, persistRecovery(ctx, store, server))
+		return errors.Join(err, persistRecovery(ctx, store, server.ID, map[string]interface{}{
+			"status": server.Status,
+		}))
 	}
 	return nil
 }
 
-func persistRecovery(ctx context.Context, store recreationStore, server *db.Server) error {
+// persistRecovery writes only the columns owned by a failed start or
+// replacement. Routing, claim and configuration columns are deliberately
+// untouched so a concurrent write through another path survives.
+func persistRecovery(ctx context.Context, store recreationStore, id string, fields map[string]interface{}) error {
 	recoveryCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	return store.UpdateServer(recoveryCtx, server)
+	return store.UpdateServerFields(recoveryCtx, id, fields)
 }
 
 // RecreationError distinguishes a failed daemon outcome from a successful
@@ -73,7 +81,10 @@ func Recreate(ctx context.Context, store recreationStore, client ContainerRecrea
 	// Docker may already have changed identity before cancellation arrived.
 	// Recording that observed outcome must survive the initiating request, but
 	// it must not hold the lifecycle owner indefinitely.
-	persistErr := persistRecovery(ctx, store, server)
+	persistErr := persistRecovery(ctx, store, server.ID, map[string]interface{}{
+		"container_id": server.ContainerID,
+		"status":       server.Status,
+	})
 	if persistErr != nil {
 		persistErr = fmt.Errorf("failed to persist container recreation recovery state: %w", persistErr)
 	}

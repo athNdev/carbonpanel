@@ -1230,6 +1230,7 @@ type stagedLifecycleStore interface {
 	GetServerConfig(ctx context.Context, serverID string) (*storage.ServerConfig, error)
 	GetGlobalSettings(ctx context.Context) (*storage.ServerConfig, bool, error)
 	UpdateServer(ctx context.Context, server *storage.Server) error
+	UpdateServerFields(ctx context.Context, id string, fields map[string]interface{}) error
 	ClearEphemeralConfigFields(ctx context.Context, serverID string) error
 	HasAppliedRuntimeEngineChange(ctx context.Context, serverID string) (bool, error)
 	ConsumeAppliedRuntimeEngineChanges(ctx context.Context, serverID string) (int64, error)
