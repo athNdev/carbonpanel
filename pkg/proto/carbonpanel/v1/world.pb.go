@@ -2547,7 +2547,8 @@ type BindWorldRequest struct {
 	ServerId   string                 `protobuf:"bytes,1,opt,name=server_id,json=serverId,proto3" json:"server_id,omitempty"`
 	LevelName  string                 `protobuf:"bytes,2,opt,name=level_name,json=levelName,proto3" json:"level_name,omitempty"`
 	RevisionId string                 `protobuf:"bytes,3,opt,name=revision_id,json=revisionId,proto3" json:"revision_id,omitempty"`
-	// now, next_restart or idle. A running server is always stopped for a swap.
+	// Only now is accepted; next_restart and idle are refused. A running server
+	// is always stopped for a swap.
 	Window        string `protobuf:"bytes,4,opt,name=window,proto3" json:"window,omitempty"`
 	RequestId     string `protobuf:"bytes,5,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields

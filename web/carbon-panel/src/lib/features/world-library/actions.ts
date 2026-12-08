@@ -38,7 +38,7 @@ export interface BindWorldInput {
 	serverId: string;
 	levelName: string;
 	revisionId: string;
-	window: 'now' | 'next_restart' | 'idle';
+	window: 'now';
 	requestId: string;
 	entryId?: string;
 }

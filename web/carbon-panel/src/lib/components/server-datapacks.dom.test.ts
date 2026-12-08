@@ -4,6 +4,7 @@
 // toasts exactly once.
 import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
+import { Code, ConnectError } from '@connectrpc/connect';
 // @ts-expect-error -- Bun supplies this test-only module; the app tsconfig omits Bun types.
 import { mock } from 'bun:test';
 import '../../../test/dom-setup.mjs';
@@ -458,6 +459,52 @@ test('a staged refusal refreshes the reviewed batch and reports once', async () 
 			['The scheduled batch changed since it was reviewed.'],
 			'the refusal is reported once'
 		);
+		assert.deepEqual(reads, ['srv-1', 'srv-1'], 'the refusal refreshes the shared batch');
+	} finally {
+		ui.unmount();
+	}
+});
+
+test('a failed-precondition refusal falls back to the live choice', async () => {
+	const reads: string[] = [];
+	stubConfigClient({
+		getUpdateBatch: async (request) => {
+			reads.push(request?.serverId ?? '');
+			return {
+				open: false,
+				batchId: '',
+				window: 0,
+				applyAtUnix: 0n,
+				idleMinutes: 0,
+				revision: 0n,
+				legacyCron: false,
+				items: []
+			};
+		}
+	});
+	stubDatapackClient({
+		uploadDatapack: async () => {
+			throw new ConnectError(
+				'The scheduled batch changed since it was reviewed.',
+				Code.FailedPrecondition
+			);
+		}
+	});
+	const ui = mountUi();
+	try {
+		await flush();
+		selectStaged(ui.target);
+		await flush();
+		selectUpload(ui.target, 'refused.zip');
+		await flush();
+		const live = ui.target.querySelector<HTMLInputElement>('input[value="now"]');
+		const staged = ui.target.querySelector<HTMLInputElement>('input[value="scheduled"]');
+		assert.ok(live && staged, 'the install timing choices remain mounted');
+		assert.equal(live.checked, true, 'the refusal returns to the live choice');
+		assert.equal(staged.checked, false);
+		const upload = ui.target.querySelector<HTMLInputElement>('input[type="file"]');
+		assert.ok(upload, 'the upload input remains mounted');
+		assert.equal(upload.disabled, false, 'the refused upload re-enables');
 		assert.deepEqual(reads, ['srv-1', 'srv-1'], 'the refusal refreshes the shared batch');
 	} finally {
 		ui.unmount();

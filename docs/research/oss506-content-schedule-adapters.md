@@ -7,7 +7,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 # OSS-506 content and world schedule adapters
 
-**Base:** `48cb01ded6c4bad2b9700876b7698eebfabea818`, current main after the
+**Base:** `48cb01deda3cb8c1b7153a6064a0f2a5b0ae9865`, current main after the
 shared scheduled-batch store, the typed install/replace content seam and the
 single-open-batch apply/undo path. **Scope:** the content surfaces named by
 OSS-506: Mods, Datapacks, Modules and Files, plus the truthful-window refusal
