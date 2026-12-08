@@ -78,6 +78,13 @@ func (s *gateCheckingStore) UpdateServer(ctx context.Context, server *db.Server)
 	return s.SleeperStore.UpdateServer(ctx, server)
 }
 
+func (s *gateCheckingStore) UpdateServerFields(ctx context.Context, id string, fields map[string]interface{}) error {
+	if !s.gate.isActive() {
+		s.bad = true
+	}
+	return s.SleeperStore.UpdateServerFields(ctx, id, fields)
+}
+
 func deepSleepAdmissionHarness() (*mockSleepController, *mockFreezerStore, *DeepSleepManager) {
 	controller, _, store := newDeepSleepHarness()
 	store.servers["srv-sleep"].Status = db.StatusDeepSleep
