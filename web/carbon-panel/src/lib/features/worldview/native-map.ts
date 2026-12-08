@@ -158,6 +158,26 @@ export function blockScale(size: MapSize, zoomStep: number): number {
 	return Math.max(1, size.width, size.height) / MAP_SPANS[zoomStep];
 }
 
+/**
+ * A pinch zooms one step once the fingers have spread or closed by this ratio.
+ * Below it, normal finger tremor leaves the zoom alone.
+ */
+export const PINCH_ZOOM_RATIO = 1.35;
+
+/**
+ * The zoom step a pinch gesture asks for, given the finger distance when the
+ * gesture started (or when the previous step fired) and the current distance.
+ * The caller applies the step and resets the reference distance, so a long
+ * pinch can move through several spans without one step per frame.
+ */
+export function pinchZoomStep(startDistance: number, currentDistance: number): -1 | 0 | 1 {
+	if (startDistance <= 0 || currentDistance <= 0) return 0;
+	const ratio = currentDistance / startDistance;
+	if (ratio >= PINCH_ZOOM_RATIO) return 1;
+	if (ratio <= 1 / PINCH_ZOOM_RATIO) return -1;
+	return 0;
+}
+
 export function visibleNativeTiles(center: MapPoint, size: MapSize, scale: number): MapPoint[] {
 	if (size.width <= 0 || size.height <= 0) return [];
 	const left = center.x - size.width / (2 * scale);
