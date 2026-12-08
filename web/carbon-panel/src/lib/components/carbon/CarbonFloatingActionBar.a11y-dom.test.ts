@@ -1364,7 +1364,11 @@ test('a delayed append keeps focus on the action and ignores repeated activation
 			'true',
 			'the refreshing action still reports aria-disabled'
 		);
-		assert.equal(refreshing.getAttribute('aria-busy'), 'true', 'the refreshing action still says it is working');
+		assert.equal(
+			refreshing.getAttribute('aria-busy'),
+			'true',
+			'the refreshing action still says it is working'
+		);
 		assert.equal(
 			document.activeElement,
 			refreshing,
