@@ -326,7 +326,8 @@ jobs:
           python3 scripts/docs_publication_gate.py fetch-prior-pages \
             --site .website-build/prior-site \
             --live-url https://carbonpanel.dev/version-index.json \
-            --repository "$GITHUB_REPOSITORY" --run-id "$RUN_ID" --artifact-id "$ARTIFACT_ID"
+            --repository "$GITHUB_REPOSITORY" --run-id "$RUN_ID" --artifact-id "$ARTIFACT_ID" \
+            --unverified-deployments "$(jq -r '(.degraded_from // []) | join(",")' .website-build/pages-baseline.json)"
           RESULT=$(python3 scripts/docs_publication_gate.py verify-prior-bytes \
             --site .website-build/prior-site --base-url https://carbonpanel.dev)
           printf '%s\n' "$RESULT"
