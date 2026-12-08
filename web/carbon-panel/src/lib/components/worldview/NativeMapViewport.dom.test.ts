@@ -551,11 +551,7 @@ test('the overworld spawn renders a labelled marker and the Nether does not', as
 		assert.equal(marker.getAttribute('aria-label'), 'Spawn marker at X 12, Z -34');
 		assert.match(marker.textContent ?? '', /\bSpawn\b/);
 		assert.ok(mapElement(ui.target).contains(marker), 'the marker sits on the map');
-		assert.equal(
-			marker.getAttribute('role'),
-			'img',
-			'the static marker is not an extra tab stop'
-		);
+		assert.equal(marker.getAttribute('role'), 'img', 'the static marker is not an extra tab stop');
 		assert.equal(
 			(marker as HTMLElement).tabIndex,
 			-1,
