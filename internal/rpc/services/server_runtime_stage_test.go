@@ -546,6 +546,41 @@ func TestUpdateServerStaleStoppedRefusesRecreateFields(t *testing.T) {
 	require.Equal(t, 1024, live.Memory)
 }
 
+func TestRuntimeChangeAdmissionUsesObservedStop(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("stored stopped but observed running refuses", func(t *testing.T) {
+		svc, _ := newRuntimeAdmissionService(t, "running")
+		server := &storage.Server{
+			ID: "runtime-observed-running", Name: "Observed Running", NodeID: "local",
+			Status: storage.StatusStopped, ContainerID: "live",
+		}
+		err := svc.confirmStoppedForRuntimeChange(ctx, server)
+		require.Error(t, err)
+		require.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
+	})
+
+	t.Run("stored running refuses even when the container is stopped", func(t *testing.T) {
+		svc, _ := newRuntimeAdmissionService(t, "exited")
+		server := &storage.Server{
+			ID: "runtime-stored-running", Name: "Stored Running", NodeID: "local",
+			Status: storage.StatusRunning, ContainerID: "live",
+		}
+		err := svc.confirmStoppedForRuntimeChange(ctx, server)
+		require.Error(t, err)
+		require.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
+	})
+
+	t.Run("stored and observed stopped admits the direct apply", func(t *testing.T) {
+		svc, _ := newRuntimeAdmissionService(t, "exited")
+		server := &storage.Server{
+			ID: "runtime-observed-stopped", Name: "Observed Stopped", NodeID: "local",
+			Status: storage.StatusStopped, ContainerID: "live",
+		}
+		require.NoError(t, svc.confirmStoppedForRuntimeChange(ctx, server))
+	})
+}
+
 func TestUpdateServerUnchangedMetadataSucceedsDespiteStaleStopped(t *testing.T) {
 	ctx := context.Background()
 	svc, store := newRuntimeAdmissionService(t, "running")

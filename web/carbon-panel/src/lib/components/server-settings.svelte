@@ -729,8 +729,8 @@ one at https://mozilla.org/MPL/2.0/.
 				The last known status of this server is not stopped; the panel re-checks with the owning
 				node before applying. Name and description save immediately.
 				{#if scheduleCapability.available}
-					Minecraft version, mod loader, loader pin, Docker image and memory can be scheduled for
-					the next restart.
+					Minecraft version, mod loader, loader pin, Docker image and memory can be scheduled only
+					for the next restart; they are not applied now.
 				{:else}
 					Minecraft version, mod loader, loader pin, Docker image and memory can be scheduled once
 					the typed schedule contract is available in this build.
@@ -1169,7 +1169,7 @@ one at https://mozilla.org/MPL/2.0/.
 				title={scheduleBlockedTitle ||
 					(pendingBatch
 						? 'Add these server settings to the reviewed scheduled batch'
-						: 'Stage these server settings for the next restart')}
+						: 'Stage these server settings; they apply only on the next restart')}
 			>
 				<CalendarClock class="h-4 w-4" />
 				{scheduleActionLabel}

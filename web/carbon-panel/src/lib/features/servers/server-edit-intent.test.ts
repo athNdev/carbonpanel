@@ -100,6 +100,7 @@ test('the explicit runtime inputs are schedulable; ports and overrides are not',
 	for (const field of SCHEDULABLE_RUNTIME_FIELDS) {
 		assert.equal(SERVER_EDIT_FIELD_RULES[field].effect, 'runtime', field);
 		assert.equal(SERVER_EDIT_FIELD_RULES[field].schedulable, true, field);
+		assert.equal(SERVER_EDIT_FIELD_RULES[field].nextRestartOnly, true, field);
 	}
 	assert.equal(SERVER_EDIT_FIELD_RULES.memory.schedulable, true, 'memory joins the typed patch');
 	for (const field of ['port', 'maxPlayers', 'additionalPorts', 'dockerOverrides']) {
@@ -111,7 +112,16 @@ test('the explicit runtime inputs are schedulable; ports and overrides are not',
 		true,
 		'the reported rename can be scheduled'
 	);
+	assert.equal(
+		SERVER_EDIT_FIELD_RULES.name.nextRestartOnly,
+		true,
+		'a scheduled name waits for the typed patch window'
+	);
 	assert.equal(SERVER_EDIT_FIELD_RULES.description.schedulable, false);
+	assert.equal(SERVER_EDIT_FIELD_RULES.description.nextRestartOnly, false);
+	for (const field of ['port', 'maxPlayers', 'additionalPorts', 'dockerOverrides'] as const) {
+		assert.equal(SERVER_EDIT_FIELD_RULES[field].nextRestartOnly, false, field);
+	}
 	for (const field of [
 		'autoStart',
 		'detached',
@@ -122,7 +132,39 @@ test('the explicit runtime inputs are schedulable; ports and overrides are not',
 		'deepSleepTimeoutMinutes'
 	] as const) {
 		assert.equal(SERVER_EDIT_FIELD_RULES[field].effect, 'metadata', field);
+		assert.equal(SERVER_EDIT_FIELD_RULES[field].nextRestartOnly, false, field);
 	}
+});
+
+test('the settings catalog carries nextRestartOnly through the plan, intent and eligibility', () => {
+	const baseline = baseForm();
+	const form = snapshotServerForm(baseline);
+	form.name = 'renamed';
+	form.memory = 2048;
+
+	const plan = planServerEdit(form, baseline, active);
+	const eligibility = serverEditEligibility(plan);
+	const intent = buildServerScheduleIntent(form, baseline, plan);
+
+	assert.equal(plan.nextRestartOnly, true);
+	assert.equal(eligibility.nextRestartOnly, true, 'the bar reads the registered decision');
+	assert.equal(intent.nextRestartOnly, true);
+	assert.deepEqual(
+		intent.changes.map((change) => [change.field, change.nextRestartOnly]),
+		[
+			['name', true],
+			['memory', true]
+		],
+		'each generated change keeps the catalog marker'
+	);
+
+	const stoppedPlan = planServerEdit(form, baseline, stopped);
+	const stoppedEligibility = serverEditEligibility(stoppedPlan);
+	const stoppedIntent = buildServerScheduleIntent(form, baseline, stoppedPlan);
+	assert.equal(stoppedPlan.nextRestartOnly, false, 'a stopped server applies directly');
+	assert.equal(stoppedEligibility.nextRestartOnly, false);
+	assert.equal(stoppedIntent.changes.length, 0);
+	assert.equal(stoppedIntent.nextRestartOnly, false);
 });
 
 test('stopped keeps the whole historical form save', () => {
@@ -247,6 +289,7 @@ test('the typed schedule intent carries presence and original values', () => {
 	assert.deepEqual(pin, {
 		field: 'loaderVersion',
 		label: 'Loader Version',
+		nextRestartOnly: true,
 		value: '',
 		original: '0.16.5'
 	});
@@ -335,7 +378,13 @@ test('memory schedules the exact MB value and refuses any non-int32 draft', () =
 	const intent = buildServerScheduleIntent(form, baseline, plan);
 
 	assert.deepEqual(intent.changes, [
-		{ field: 'memory', label: 'Memory', value: '2045', original: '4096' }
+		{
+			field: 'memory',
+			label: 'Memory',
+			nextRestartOnly: true,
+			value: '2045',
+			original: '4096'
+		}
 	]);
 	assert.equal(serverScheduleIntentError(intent), '');
 
@@ -426,7 +475,8 @@ test('a section with only a blank name has no immediate write and an exact reaso
 	assert.deepEqual(eligibility, {
 		canSave: false,
 		partial: true,
-		reason: 'Enter a server name before saving.'
+		reason: 'Enter a server name before saving.',
+		nextRestartOnly: true
 	});
 });
 

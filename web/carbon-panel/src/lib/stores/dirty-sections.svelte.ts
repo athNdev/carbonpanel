@@ -33,6 +33,12 @@ export interface DirtySectionSaveEligibility {
 	readonly canSave: boolean;
 	readonly partial: boolean;
 	readonly reason: string;
+	/**
+	 * Optional: true when this section's pending schedule carries a
+	 * next-restart-only change. The bar uses the section's registered decision
+	 * rather than owning a second field classification.
+	 */
+	readonly nextRestartOnly?: boolean;
 }
 
 export interface DirtySectionEntry {

@@ -1202,6 +1202,43 @@ test('a closed batch offers Schedule changes and stages the reviewed window once
 	}
 });
 
+test('a section nextRestartOnly eligibility marker locks the batch without a window policy', async () => {
+	setBatch(closedBatch());
+	makeSection('overview', 'Server Settings', {
+		schedulable: true,
+		eligibility: {
+			canSave: false,
+			partial: true,
+			reason: 'Schedule the remaining changes for the next restart.',
+			nextRestartOnly: true
+		}
+	});
+	const ui = mountUi(CarbonFloatingActionBar, { serverId: 'srv-1', onSelectSection: () => {} });
+	try {
+		await flush();
+		const schedule = findButton(barElement(), 'Schedule changes');
+		assert.ok(schedule, 'the registered schedule action is offered');
+		assert.match(
+			schedule.title,
+			/apply only on the next restart/i,
+			'the bar states the honest effect before opening the dialog'
+		);
+		schedule.click();
+		await flush(120);
+		const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+		assert.ok(dialog, 'the schedule dialog opens');
+		assert.ok(
+			dialog.querySelector('[data-testid="runtime-window-note"]'),
+			'the dialog is locked to the Next restart window'
+		);
+		assert.match(dialog.textContent ?? '', /next restart/i);
+	} finally {
+		dirtySections.unregister('overview');
+		ui.unmount();
+		resetScheduledBatch();
+	}
+});
+
 test('an open batch offers Add to scheduled batch and appends only eligible edits', async () => {
 	setBatch(openBatch({ batchId: 'batch-7', window: 3, idleMinutes: 12, revision: 4n }));
 	const configuration = makeSection('configuration', 'Server Configuration', { schedulable: true });
