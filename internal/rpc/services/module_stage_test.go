@@ -65,3 +65,38 @@ func TestUpdateModuleStageLeavesTheLiveModule(t *testing.T) {
 	require.Len(t, rows, 1)
 	require.Equal(t, storage.StagedKindModule, rows[0].Kind)
 }
+
+// A shared-batch refusal from StageModuleChange is a precondition failure, not
+// an internal error, so the UI can surface the same conflict reason as the
+// Configuration path.
+func TestUpdateModuleStageMapsBatchConflictToFailedPrecondition(t *testing.T) {
+	ctx := context.Background()
+	store := setupTestStore(t)
+	t.Cleanup(func() { _ = store.Close() })
+
+	server := &storage.Server{ID: "mod-stage-conflict", Name: "mod-stage-conflict", DataPath: t.TempDir(), Status: storage.StatusRunning}
+	require.NoError(t, store.CreateServer(ctx, server))
+	require.NoError(t, store.CreateModuleTemplate(ctx, &storage.ModuleTemplate{
+		ID: "tpl-conflict", Name: "Baseline", DockerImage: "alpine:latest",
+	}))
+	require.NoError(t, store.DB().Create(&storage.Module{
+		ID: "map-conflict", Name: "map", ServerID: server.ID, TemplateID: "tpl-conflict", Status: "stopped", Config: "old",
+	}).Error)
+	_, err := store.StageConfigChange(ctx, server.ID, map[string]any{"motd": "cron"}, storage.StagedApplyScheduled, "0 3 * * *")
+	require.NoError(t, err)
+
+	svc := NewModuleService(store, nil, nil, nil, nil, nil, nil, logger.New())
+	next := "new"
+	_, err = svc.UpdateModule(ctx, connect.NewRequest(&v1.UpdateModuleRequest{
+		Id:     "map-conflict",
+		Config: &next,
+		Stage:  true,
+	}))
+	require.Error(t, err)
+	require.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err),
+		"a shared-batch conflict is a precondition failure")
+
+	rows, err := store.ListStagedContent(ctx, server.ID)
+	require.NoError(t, err)
+	require.Empty(t, rows, "the refused stage added no content row")
+}

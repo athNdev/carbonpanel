@@ -92,10 +92,15 @@ func TestStageContentLeavesLiveTreeUntouched(t *testing.T) {
 			pack := zipArchiveBytes(t, map[string]string{"pack.mcmeta": `{"pack":{"pack_format":34}}`})
 			packSession := uploadSession(t, um, "my-pack.zip", pack)
 			dp := NewDatapackService(store, &config.Config{}, um, logger.New())
+			open, err := store.OpenUpdateBatch(ctx, server.ID)
+			require.NoError(t, err)
+			require.NotNil(t, open, "the staged mod opened the shared batch")
 			dpRes, err := dp.UploadDatapack(ctx, connect.NewRequest(&v1.UploadDatapackRequest{
-				ServerId:        server.ID,
-				UploadSessionId: packSession,
-				Stage:           true,
+				ServerId:              server.ID,
+				UploadSessionId:       packSession,
+				Stage:                 true,
+				ExpectedBatchId:       open.ID,
+				ExpectedBatchRevision: open.Revision,
 			}))
 			require.NoError(t, err)
 			require.True(t, dpRes.Msg.GetStaged())

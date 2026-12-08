@@ -1150,6 +1150,9 @@ func (s *ModuleService) UpdateModule(ctx context.Context, req *connect.Request[v
 			if nodestorage.IsUnavailable(err) {
 				return nil, connect.NewError(connect.CodeUnavailable, err)
 			}
+			if errors.Is(err, storage.ErrUpdateBatchConflict) {
+				return nil, connect.NewError(connect.CodeFailedPrecondition, err)
+			}
 			return nil, connect.NewError(connect.CodeInternal, err)
 		}
 		if hostExtensionApproval != "" {

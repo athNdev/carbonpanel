@@ -32,6 +32,13 @@ var maxStagedContentBytes int64 = storageworker.MaxStreamBytes
 
 var errStagedPath = errors.New("invalid staged path")
 
+// contentStageFence is the batch identity an operator reviewed before staging
+// content. A nil fence keeps the unfenced test seam.
+type contentStageFence struct {
+	batchID  string
+	revision int64
+}
+
 func safeStageTarget(rel string) (string, error) {
 	rel = strings.TrimSpace(strings.ReplaceAll(rel, "\\", "/"))
 	if rel == "" || strings.HasPrefix(rel, "/") || strings.Contains(rel, ":") {
@@ -84,6 +91,14 @@ func stageContentBytes(ctx context.Context, store *storage.Store, server *storag
 // the limit, fails mid-read or is canceled leaves no partial staged file and
 // no staged row.
 func stageContentReader(ctx context.Context, store *storage.Store, server *storage.Server, resolver *nodestorage.Resolver, kind, action, targetRel, fileName string, src io.Reader, limit int64) (*storage.StagedContentChange, error) {
+	return stageContentReaderExpectingRevision(ctx, store, server, resolver, kind, action, targetRel, fileName, src, limit, nil)
+}
+
+// stageContentReaderExpectingRevision stages a content stream only when the
+// open batch is still the identity the caller reviewed. It is the production
+// path for content staged from a reviewed screen; the fence also refuses a
+// repeated stage for the same target instead of adding an unreviewed row.
+func stageContentReaderExpectingRevision(ctx context.Context, store *storage.Store, server *storage.Server, resolver *nodestorage.Resolver, kind, action, targetRel, fileName string, src io.Reader, limit int64, fence *contentStageFence) (*storage.StagedContentChange, error) {
 	target, err := safeStageTarget(targetRel)
 	if err != nil {
 		return nil, err
@@ -107,7 +122,7 @@ func stageContentReader(ctx context.Context, store *storage.Store, server *stora
 			return nil, err
 		}
 	}
-	row, err := store.AddStagedContent(ctx, &storage.StagedContentChange{
+	staged := &storage.StagedContentChange{
 		ID:         id,
 		ServerID:   server.ID,
 		Kind:       kind,
@@ -115,7 +130,13 @@ func stageContentReader(ctx context.Context, store *storage.Store, server *stora
 		TargetPath: target,
 		StagePath:  stagePath,
 		FileName:   base,
-	})
+	}
+	var row *storage.StagedContentChange
+	if fence != nil {
+		row, err = store.AddStagedContentExpectingRevision(ctx, staged, fence.batchID, fence.revision)
+	} else {
+		row, err = store.AddStagedContent(ctx, staged)
+	}
 	if err != nil {
 		if stagePath != "" {
 			_ = acc.RemoveAll(stagedContentRoot + "/" + id)
@@ -164,6 +185,8 @@ func stageContentError(err error) error {
 		return connect.NewError(connect.CodeUnavailable, err)
 	case nodestorage.IsEscape(err), errors.Is(err, errStagedPath):
 		return connect.NewError(connect.CodeInvalidArgument, err)
+	case errors.Is(err, storage.ErrUpdateBatchConflict), errors.Is(err, storage.ErrNoOpenUpdateBatch):
+		return connect.NewError(connect.CodeFailedPrecondition, err)
 	default:
 		return connect.NewError(connect.CodeInternal, err)
 	}

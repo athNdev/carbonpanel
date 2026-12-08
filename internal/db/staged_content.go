@@ -21,7 +21,27 @@ import (
 // edit. It does not copy bytes or touch the live tree; the caller writes the
 // staged file first. A new batch uses the next-restart window and does not
 // retarget a batch that is already open.
+//
+// This is the unfenced seam: it joins whichever batch is open and keeps its
+// previous replace/refresh semantics, so staging the same live target again
+// (for example a second modpack update) adds the new row instead of being
+// refused. A caller that holds a reviewed batch identity must use
+// AddStagedContentExpectingRevision instead.
 func (s *Store) AddStagedContent(ctx context.Context, row *StagedContentChange) (*StagedContentChange, error) {
+	return s.addStagedContent(ctx, row, nil, nil)
+}
+
+// AddStagedContentExpectingRevision records a content edit only when the open
+// batch is still the one the caller reviewed. An empty expected batch id with
+// revision zero means no open batch was reviewed, so a batch that appeared
+// before the stage is refused too. A repeated stage for the same target in the
+// same batch is refused instead of creating a second unreviewed row; the
+// unfenced AddStagedContent path keeps its replace/refresh behaviour.
+func (s *Store) AddStagedContentExpectingRevision(ctx context.Context, row *StagedContentChange, expectedBatchID string, expectedRevision int64) (*StagedContentChange, error) {
+	return s.addStagedContent(ctx, row, &expectedBatchID, &expectedRevision)
+}
+
+func (s *Store) addStagedContent(ctx context.Context, row *StagedContentChange, expectedBatchID *string, expectedRevision *int64) (*StagedContentChange, error) {
 	if row == nil || row.ServerID == "" || row.Kind == "" || row.Action == "" || row.TargetPath == "" {
 		return nil, fmt.Errorf("staged content requires a server, kind, action, and target")
 	}
@@ -39,15 +59,33 @@ func (s *Store) AddStagedContent(ctx context.Context, row *StagedContentChange) 
 		return nil, fmt.Errorf("unknown staged content action %q", row.Action)
 	}
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		batch, _, err := ensureOpenBatch(tx, row.ServerID, UpdateWindowNextRestart)
+		batch, created, err := ensureOpenBatch(tx, row.ServerID, UpdateWindowNextRestart)
 		if err != nil {
 			return err
+		}
+		if expectedBatchID != nil {
+			if err := checkReviewedBatch(batch, created, *expectedBatchID, expectedRevision); err != nil {
+				return err
+			}
 		}
 		if err := requireBatchAdmission(tx, row.ServerID); err != nil {
 			return err
 		}
 		if err := requireNoBatchCronConfig(tx, batch.ID); err != nil {
 			return err
+		}
+		// Only the reviewed/fenced path refuses a repeated target. The unfenced
+		// seam keeps its historical replace/refresh behaviour: a scheduled
+		// modpack update stages the constant target "modpack" again in the same
+		// open batch instead of failing as an unreviewed duplicate.
+		if expectedBatchID != nil {
+			alreadyStaged, err := hasStagedTarget(tx, batch.ID, row.Kind, row.TargetPath)
+			if err != nil {
+				return err
+			}
+			if alreadyStaged {
+				return fmt.Errorf("%w: %s %s is already staged in batch %s; discard it before staging again", ErrUpdateBatchConflict, row.Kind, row.TargetPath, batch.ID)
+			}
 		}
 		// Legacy config-only rows used apply-mode spellings as their batch
 		// window. Once any cron row is gone, content can use the normal
@@ -427,6 +465,18 @@ func hasBatchContent(tx *gorm.DB, batchID string) (bool, error) {
 	var count int64
 	err := tx.Model(&StagedContentChange{}).
 		Where("batch_id = ? AND status = ?", batchID, StagedStatusStaged).Count(&count).Error
+	return count > 0, err
+}
+
+// hasStagedTarget reports whether the batch already carries a staged row for
+// this kind and live path. The reviewed/fenced path uses it so a second stage
+// cannot quietly add a competing row the reviewer never saw; the unfenced seam
+// intentionally keeps its replace/refresh behaviour.
+func hasStagedTarget(tx *gorm.DB, batchID, kind, targetPath string) (bool, error) {
+	var count int64
+	err := tx.Model(&StagedContentChange{}).
+		Where("batch_id = ? AND kind = ? AND target_path = ? AND status = ?", batchID, kind, targetPath, StagedStatusStaged).
+		Count(&count).Error
 	return count > 0, err
 }
 
