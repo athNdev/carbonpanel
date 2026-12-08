@@ -1204,7 +1204,7 @@ test('a closed batch offers Schedule changes and stages the reviewed window once
 
 test('a section nextRestartOnly eligibility marker locks the batch without a window policy', async () => {
 	setBatch(closedBatch());
-	const settings = makeSection('overview', 'Server Settings', {
+	makeSection('overview', 'Server Settings', {
 		schedulable: true,
 		eligibility: {
 			canSave: false,
