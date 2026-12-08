@@ -327,9 +327,24 @@ one at https://mozilla.org/MPL/2.0/.
 [data-carbon-motion='reduced'] *::before,
 [data-carbon-motion='reduced'] *::after {
 	animation-duration: 0.01ms !important;
+	/* A stagger delay outlives the collapsed duration and pins the entrance
+	   at its `from` frame (a 6px offset), so entry must drop the delay too. */
+	animation-delay: 0s !important;
 	animation-iteration-count: 1 !important;
 	transition-duration: 0.01ms !important;
 	scroll-behavior: auto !important;
+}
+/* Transform entrances are removed entirely. A collapsed 0.01ms fade still
+   starts on its `from` frame (opacity 0, and a 6px translate for rise-in), so
+   the first painted frame would carry motion the contract forbids. */
+[data-carbon-motion='reduced'] .motion-rise-in,
+[data-carbon-motion='reduced'] .motion-scale-in,
+[data-carbon-motion='reduced'] .motion-indicator-in,
+[data-carbon-motion='reduced'] .motion-stagger > *,
+[data-carbon-motion='reduced'] .motion-stagger-fade > *,
+[data-carbon-motion='reduced'] .motion-fade-in,
+[data-carbon-motion='reduced'] .motion-fade-in-only {
+	animation: none !important;
 }
 [data-carbon-density='compact'] {
 	--carbon-control-sm: 1.75rem;
@@ -789,7 +804,7 @@ one at https://mozilla.org/MPL/2.0/.
 
 /* Carbon top-of-page indeterminate loading rail */
 .carbon-progress-track {
-	position: relative;
+	position: fixed;
 	overflow: hidden;
 	background-color: var(--border);
 }
@@ -806,9 +821,21 @@ one at https://mozilla.org/MPL/2.0/.
 	*::before,
 	*::after {
 		animation-duration: 0.01ms !important;
+		/* See the stored-preference block above: the delay must also go or the
+		   stagger chain holds its 6px translate for up to 280ms. */
+		animation-delay: 0s !important;
 		animation-iteration-count: 1 !important;
 		transition-duration: 0.01ms !important;
 		scroll-behavior: auto !important;
+	}
+	.motion-rise-in,
+	.motion-scale-in,
+	.motion-indicator-in,
+	.motion-stagger > *,
+	.motion-stagger-fade > *,
+	.motion-fade-in,
+	.motion-fade-in-only {
+		animation: none !important;
 	}
 	::view-transition-old(root),
 	::view-transition-new(root) {

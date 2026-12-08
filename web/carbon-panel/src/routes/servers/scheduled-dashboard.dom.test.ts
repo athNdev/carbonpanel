@@ -408,6 +408,51 @@ test('closing the review after deleting the last change focuses the visible disc
 	);
 });
 
+test('the dashboard waits for the scheduled read so the slot never mounts at zero height', async () => {
+	let release!: () => void;
+	const readGate = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	const originalGetUpdateBatch = rpcClient.config.getUpdateBatch;
+	rpcClient.config.getUpdateBatch = async (request) => {
+		await readGate;
+		return originalGetUpdateBatch(request);
+	};
+
+	try {
+		target = document.createElement('div');
+		document.body.appendChild(target);
+		mounted = mount(ServerDetailPage, { target });
+		await flush(160);
+
+		assert.equal(
+			target.querySelector('[data-testid="showcase-server-detail"]'),
+			null,
+			'the loaded dashboard does not paint while the scheduled read is pending'
+		);
+		assert.equal(
+			target.querySelector('[data-testid="scheduled-card-slot"]'),
+			null,
+			'the card slot never mounts at zero height before its batch is known'
+		);
+
+		release();
+		await flush(160);
+
+		const loaded = target.querySelector('[data-testid="showcase-server-detail"]');
+		assert.ok(loaded, 'the dashboard paints once the scheduled read settles');
+		const slot = target.querySelector<HTMLElement>('[data-testid="scheduled-card-slot"]');
+		assert.ok(slot, 'the slot arrives with the dashboard');
+		assert.equal(slot.hidden, false);
+		assert.ok(
+			slot.querySelector('[data-schedule-card]'),
+			'the card is already in the slot on its first frame'
+		);
+	} finally {
+		rpcClient.config.getUpdateBatch = originalGetUpdateBatch;
+	}
+});
+
 test('stale player telemetry shows Unavailable without an explanatory sentence', async () => {
 	serversStore.set([
 		{

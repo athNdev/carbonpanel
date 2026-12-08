@@ -13,7 +13,7 @@ const detail = fs.readFileSync(path.resolve(import.meta.dirname, './[id]/+page.s
 test('first server load shows the Carbon spinner, not a CSS border spinner', () => {
 	assert.match(
 		detail,
-		/<CarbonSpinner\s+size="lg"\s+label="Loading server"\s+description="Connecting to server daemon\.\.\."/,
+		/<CarbonSpinner\s+size="lg"\s+label="Loading server"\s+description=\{server \? 'Reading scheduled changes\.\.\.' : 'Connecting to server daemon\.\.\.'\}/,
 		'the first-load state must use the shared CarbonSpinner component'
 	);
 	assert.ok(
