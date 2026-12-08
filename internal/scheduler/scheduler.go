@@ -1042,7 +1042,13 @@ func (s *Scheduler) executeRestartTask(ctx context.Context, server *storage.Serv
 	if !found {
 		server.ContainerID = ""
 		server.Status = storage.StatusStopped
-		s.store.UpdateServer(ctx, server)
+		// The restart owns only the identity it lost and the stopped status.
+		// A whole-row save would roll back a routing claim made while Docker
+		// was stopping the container (OSS-508).
+		_ = s.store.UpdateServerFields(ctx, server.ID, map[string]interface{}{
+			"container_id": "",
+			"status":       storage.StatusStopped,
+		})
 		return "container not found, marked as stopped", nil
 	}
 
@@ -1058,11 +1064,16 @@ func (s *Scheduler) executeRestartTask(ctx context.Context, server *storage.Serv
 		return "", fmt.Errorf("failed to start: %w", err)
 	}
 
-	// Update server status
+	// Update server status. The restart owns only the status it established and
+	// the start time; a whole-row save would roll back a routing claim made
+	// while Docker was stopping and starting the container (OSS-508).
 	server.Status = storage.StatusStarting
 	now := time.Now()
 	server.LastStarted = &now
-	if err := s.store.UpdateServer(ctx, server); err != nil {
+	if err := s.store.UpdateServerFields(ctx, server.ID, map[string]interface{}{
+		"status":       storage.StatusStarting,
+		"last_started": now,
+	}); err != nil {
 		return "", fmt.Errorf("server restarted but status could not be saved: %w", err)
 	}
 	if err := s.finishNextRestartBatch(ctx, server.ID); err != nil {
@@ -1108,10 +1119,16 @@ func (s *Scheduler) executeStartTask(ctx context.Context, server *storage.Server
 		return "", fmt.Errorf("failed to start: %w", err)
 	}
 
+	// The start owns only the status it established and the start time; a
+	// whole-row save would roll back a routing claim made while Docker was
+	// starting the container (OSS-508).
 	server.Status = storage.StatusStarting
 	now := time.Now()
 	server.LastStarted = &now
-	if err := s.store.UpdateServer(ctx, server); err != nil {
+	if err := s.store.UpdateServerFields(ctx, server.ID, map[string]interface{}{
+		"status":       storage.StatusStarting,
+		"last_started": now,
+	}); err != nil {
 		return "", fmt.Errorf("server started but status could not be saved: %w", err)
 	}
 	if err := s.finishNextRestartBatch(ctx, server.ID); err != nil {
@@ -1159,6 +1176,7 @@ func (s *Scheduler) StartServerForBoot(ctx context.Context, server *storage.Serv
 	if err != nil {
 		return fmt.Errorf("failed to inspect server container: %w", err)
 	}
+	startedContainer := false
 	if status == storage.StatusPaused {
 		if err := dockerCli.UnpauseContainer(ctx, server.ContainerID); err != nil {
 			return fmt.Errorf("failed to unpause server container: %w", err)
@@ -1173,11 +1191,26 @@ func (s *Scheduler) StartServerForBoot(ctx context.Context, server *storage.Serv
 		status = storage.StatusStarting
 		now := time.Now()
 		server.LastStarted = &now
+		startedContainer = true
+	}
+	// Boot start owns only the status it established and, when it started the
+	// container, the start time. A whole-row save would roll back a routing
+	// claim made while Docker was starting or unpausing the container
+	// (OSS-508). An already running or unhealthy container changes nothing, so
+	// skip the write entirely.
+	fields := map[string]interface{}{}
+	if status != server.Status {
+		fields["status"] = status
+	}
+	if startedContainer && server.LastStarted != nil {
+		fields["last_started"] = *server.LastStarted
+	}
+	if len(fields) > 0 {
+		if err := s.store.UpdateServerFields(ctx, server.ID, fields); err != nil {
+			return fmt.Errorf("container started but server state could not be saved: %w", err)
+		}
 	}
 	server.Status = status
-	if err := s.store.UpdateServer(ctx, server); err != nil {
-		return fmt.Errorf("container started but server state could not be saved: %w", err)
-	}
 	if err := s.finishNextRestartBatch(ctx, server.ID); err != nil {
 		return err
 	}
@@ -1470,9 +1503,16 @@ func (s *Scheduler) executeStopTask(ctx context.Context, server *storage.Server,
 	if err != nil {
 		return "", err
 	}
-	server.Status = storage.StatusStopping
-	if err := s.store.UpdateServer(ctx, server); err != nil {
-		return "", fmt.Errorf("failed to record stop: %w", err)
+	// The stop owns only the status it is about to establish. A whole-row save
+	// would roll back a routing claim made while the stop was in flight
+	// (OSS-508).
+	if server.Status != storage.StatusStopping {
+		if err := s.store.UpdateServerFields(ctx, server.ID, map[string]interface{}{
+			"status": storage.StatusStopping,
+		}); err != nil {
+			return "", fmt.Errorf("failed to record stop: %w", err)
+		}
+		server.Status = storage.StatusStopping
 	}
 	window := docker.DefaultStopWindow
 	if cfg, cfgErr := s.store.GetServerConfig(ctx, server.ID); cfgErr == nil {
@@ -1482,11 +1522,19 @@ func (s *Scheduler) executeStopTask(ctx context.Context, server *storage.Server,
 	if err != nil {
 		return "", fmt.Errorf("failed to stop: %w", err)
 	}
+	// The completed stop owns only the outcome it observed: the stopped
+	// status, and the identity it lost when the container was already gone.
+	// A whole-row save would roll back a routing claim made while Docker was
+	// stopping the container (OSS-508).
+	fields := map[string]interface{}{
+		"status": storage.StatusStopped,
+	}
 	if !found {
 		server.ContainerID = ""
+		fields["container_id"] = ""
 	}
 	server.Status = storage.StatusStopped
-	if err := s.store.UpdateServer(ctx, server); err != nil {
+	if err := s.store.UpdateServerFields(ctx, server.ID, fields); err != nil {
 		return "", fmt.Errorf("server stopped but status could not be saved: %w", err)
 	}
 	if !found {

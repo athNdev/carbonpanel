@@ -602,8 +602,13 @@ func (s *BackupService) restoreBackupNow(ctx context.Context, server *storage.Se
 			done("failed")
 			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("backup restored but restart failed: %w", err))
 		}
+		// The restore restart owns only the status it established; it never set
+		// last_started. A whole-row save would roll back a routing claim made
+		// while the archive was being restored (OSS-508).
 		server.Status = storage.StatusStarting
-		_ = s.store.UpdateServer(ctx, server)
+		_ = s.store.UpdateServerFields(ctx, server.ID, map[string]interface{}{
+			"status": storage.StatusStarting,
+		})
 	}
 
 	// Recovery evidence, not just a checksum: report how the world data was

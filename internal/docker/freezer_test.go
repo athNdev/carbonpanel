@@ -124,6 +124,39 @@ func (s *mockFreezerStore) UpdateServer(ctx context.Context, server *db.Server) 
 	return nil
 }
 
+func (s *mockFreezerStore) UpdateServerFields(ctx context.Context, id string, fields map[string]interface{}) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.updateServerErr != nil {
+		return s.updateServerErr
+	}
+	srv, ok := s.servers[id]
+	if !ok {
+		return fmt.Errorf("server not found")
+	}
+	for key, value := range fields {
+		switch key {
+		case "status":
+			if status, ok := value.(db.ServerStatus); ok {
+				srv.Status = status
+			}
+		case "last_started":
+			switch v := value.(type) {
+			case time.Time:
+				t := v
+				srv.LastStarted = &t
+			case *time.Time:
+				srv.LastStarted = v
+			}
+		case "container_id":
+			if containerID, ok := value.(string); ok {
+				srv.ContainerID = containerID
+			}
+		}
+	}
+	return nil
+}
+
 func (s *mockFreezerStore) UpdateServerStatus(ctx context.Context, id string, status db.ServerStatus) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
