@@ -286,7 +286,7 @@ function button(target: ParentNode, label: string): HTMLButtonElement | undefine
 }
 
 function dialog(): HTMLElement | undefined {
-	return document.querySelector<HTMLElement>('[role="dialog"]');
+	return document.querySelector<HTMLElement>('[role="dialog"]') ?? undefined;
 }
 
 function tab(root: HTMLElement, label: string): HTMLButtonElement {
