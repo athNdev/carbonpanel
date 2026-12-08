@@ -350,6 +350,32 @@ test('PlayerLookup discloses every unresolved state and never invents an identit
 	);
 });
 
+test('player lookup evaluates global presence independently of the listed inventory', () => {
+	const s = source('PlayerLookup.svelte');
+	const globalGrant = s.indexOf("hasPermission('players', 'presence', '*')");
+	const emptyGuard = s.indexOf('permitted.size === 0');
+	assert.ok(globalGrant !== -1, 'checks the global presence grant');
+	assert.ok(
+		globalGrant < emptyGuard,
+		'global presence is evaluated before the empty-inventory early return'
+	);
+	assert.match(
+		s,
+		/permitted\.size === 0 && !globalPresence/,
+		'an empty server inventory cannot hide a global presence grant'
+	);
+	assert.match(
+		s,
+		/!globalPresence && !permitted\.has\(session\.serverId\)/,
+		'global observations survive when the server is absent from the inventory'
+	);
+	assert.match(
+		s,
+		/serverNames\.get\(session\.serverId\) \?\? session\.serverId/,
+		'an unlisted server keeps an honest identifier instead of a blank label'
+	);
+});
+
 test('player lookup keeps its compact flat portrait contract', () => {
 	// Lookup returns a server-rendered 16x32 portrait (`kind: portrait`), not the
 	// raw 64x64 skin atlas. Reusing the full-body renderer would require widening
