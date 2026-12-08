@@ -641,7 +641,7 @@ func (s *ProxyService) UpdateServerRouting(ctx context.Context, req *connect.Req
 
 		serverruntime.PrepareConfig(ctx, s.store, nil, serverConfig)
 		previousContainerID := server.ContainerID
-		result, err := serverruntime.Recreate(ctx, routingRecreationStore{store: s.store}, dockerCli, server, serverConfig)
+		result, err := serverruntime.Recreate(ctx, s.store, dockerCli, server, serverConfig)
 		if err != nil {
 			s.log.Error("Failed to recreate container for proxy change: %v", err)
 			// A container identity that is absent or still the original is a
@@ -748,24 +748,6 @@ func routingClaimError(err error) error {
 	default:
 		return connect.NewError(connect.CodeInternal, fmt.Errorf("failed to claim server routing: %w", err))
 	}
-}
-
-// routingRecreationStore narrows serverruntime's recovery save to the two
-// columns recreation actually owns. Passing the whole Store would Save the
-// full in-memory row and could overwrite a routing edit made during the
-// replacement window.
-type routingRecreationStore struct {
-	store *storage.Store
-}
-
-func (s routingRecreationStore) UpdateServer(ctx context.Context, server *storage.Server) error {
-	if server == nil {
-		return errors.New("server is required")
-	}
-	return s.store.UpdateServerFields(ctx, server.ID, map[string]any{
-		"container_id": server.ContainerID,
-		"status":       server.Status,
-	})
 }
 
 // restoreRoutingClaim compensates a definite post-claim failure with a bounded

@@ -18,6 +18,7 @@ import (
 	"github.com/athNdev/carbon-panel/internal/config"
 	storage "github.com/athNdev/carbon-panel/internal/db"
 	"github.com/athNdev/carbon-panel/internal/docker"
+	"github.com/athNdev/carbon-panel/internal/serverruntime"
 	"github.com/athNdev/carbon-panel/pkg/logger"
 	v1 "github.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1"
 )
@@ -201,8 +202,12 @@ func TestRoutingRecreationWritesDoNotClobberLaterClaim(t *testing.T) {
 		ID: "alpha", ContainerID: "replacement-container", Status: storage.StatusError,
 		ProxyHostname: claimed.ProxyHostname, ProxyListenerID: claimed.ProxyListenerID,
 	}
-	if err := (routingRecreationStore{store: store}).UpdateServer(ctx, stale); err != nil {
-		t.Fatal(err)
+	recreateErr := errors.New("replacement failed")
+	if _, err := serverruntime.Recreate(ctx, store, configRecreatorFake{
+		result: &docker.RecreateContainerResult{NewContainerID: "replacement-container"},
+		err:    recreateErr,
+	}, stale, &storage.ServerConfig{}); !errors.Is(err, recreateErr) {
+		t.Fatalf("recreate error = %v, want %v", err, recreateErr)
 	}
 	if err := store.UpdateServerStatus(ctx, "alpha", storage.StatusRunning); err != nil {
 		t.Fatal(err)

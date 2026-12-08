@@ -63,6 +63,21 @@ func (f *fakeLifecycleStore) UpdateServer(_ context.Context, server *storage.Ser
 	return nil
 }
 
+func (f *fakeLifecycleStore) UpdateServerFields(_ context.Context, id string, fields map[string]interface{}) error {
+	if f.server == nil || f.server.ID != id {
+		f.server = &storage.Server{ID: id}
+	}
+	for key, value := range fields {
+		switch key {
+		case "container_id":
+			f.server.ContainerID, _ = value.(string)
+		case "status":
+			f.server.Status, _ = value.(storage.ServerStatus)
+		}
+	}
+	return nil
+}
+
 func (f *fakeLifecycleStore) ClearEphemeralConfigFields(context.Context, string) error { return nil }
 
 type fakeLifecycleDocker struct {
