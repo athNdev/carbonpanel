@@ -169,7 +169,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 				const time = timestampDate(session.joinedAt).getTime();
 				if (time > latestTime) {
 					latest = {
-						serverName: serverNames.get(session.serverId) ?? session.serverId,
+						serverName: serverNames.get(session.serverId),
 						joinedAt: session.joinedAt
 					};
 					latestTime = time;

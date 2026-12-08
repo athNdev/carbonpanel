@@ -371,8 +371,13 @@ test('player lookup evaluates global presence independently of the listed invent
 	);
 	assert.match(
 		s,
+		/serverNames\.get\(session\.serverId\)/,
+		'an unlisted server is labelled only from the available inventory'
+	);
+	assert.doesNotMatch(
+		s,
 		/serverNames\.get\(session\.serverId\) \?\? session\.serverId/,
-		'an unlisted server keeps an honest identifier instead of a blank label'
+		'an unlisted server never discloses its raw identifier'
 	);
 });
 
