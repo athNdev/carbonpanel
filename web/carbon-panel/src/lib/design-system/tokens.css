@@ -199,10 +199,25 @@
 	--ease-in-out-standard: cubic-bezier(0.65, 0, 0.35, 1);
 	--ease-sheet: cubic-bezier(0.32, 0.72, 0, 1);
 	--carbon-shadow-none: none;
+	/*
+	 * Layered surfaces. These match the numeric utilities already in the app:
+	 * raised content 10, sticky headers and indicators 20, scrims 30, shell
+	 * chrome 40, overlays 50, and the topmost rails/anchors 60.
+	 */
+	--carbon-z-base: 0;
+	--carbon-z-raised: 10;
+	--carbon-z-sticky: 20;
+	--carbon-z-scrim: 30;
+	--carbon-z-chrome: 40;
+	--carbon-z-overlay: 50;
+	--carbon-z-top: 60;
 	--carbon-motion-distance: 6px;
 	--carbon-motion-press-scale: 0.96;
 	--carbon-motion-pulse-duration: 1600ms;
 	--carbon-motion-shimmer-duration: 1400ms;
+	--carbon-motion-shake-duration: var(--motion-slow);
+	--carbon-motion-shake-ease: var(--ease-in-out-standard);
+	--carbon-motion-shake-iterations: 2;
 	--carbon-transition-color:
 		color var(--motion-instant) var(--ease-out-quart),
 		background-color var(--motion-instant) var(--ease-out-quart),
@@ -214,6 +229,9 @@
 		var(--ease-in-out-standard) infinite;
 	--carbon-animation-shimmer: carbon-ds-shimmer var(--carbon-motion-shimmer-duration) linear
 		infinite;
+	/* The carbon-shake keyframes live beside the floating action bar in app.css. */
+	--carbon-animation-shake: carbon-shake var(--carbon-motion-shake-duration)
+		var(--carbon-motion-shake-ease) var(--carbon-motion-shake-iterations);
 }
 
 @keyframes carbon-ds-fade-in {

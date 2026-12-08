@@ -1,6 +1,7 @@
 # Design system sync for the v2.1.1 quality pass
 
-**Status:** Research / audit complete. Implementation not started.
+**Status:** Documentation and the token slice are shipped; the remaining touch/keyboard audit items are still open.
+**Token slice:** z-index scale and shake motion implemented 2026-12-08 on `codex/oss466-design-tokens`.
 **Jira:** OSS-466 (child of epic OSS-448, "Sync the design system, its components and its page with the quality pass").
 **Baseline:** branch `feat/v2.1.1-improvements`, audited 2026-11-23.
 **Audit inputs:** `web/carbon-panel/src/lib/design-system/`, `web/carbon-panel/src/lib/components/carbon/`,
@@ -38,7 +39,7 @@ its documentation in another.
 
 ## 2. Current state
 
-### 2.1 `tokens.css` (canonical source, 254 lines)
+### 2.1 `tokens.css` (canonical source, 274 lines)
 
 - **Theme sets.** `[data-carbon-theme='light']` (lines 6–82) and the dark default on
   `:where(:root), .dark, [data-carbon-theme='dark']` (lines 88–166). The zero-specificity
@@ -65,13 +66,23 @@ its documentation in another.
   `--carbon-motion-distance` 6 px, `--carbon-motion-press-scale` 0.96, pulse 1600 ms,
   shimmer 1400 ms; shorthands `--carbon-transition-color`, `--carbon-transition-press`,
   `--carbon-animation-fade-in/rise-in/pulse/shimmer` bound to `carbon-ds-*` keyframes
-  (fade-in, rise-in, pulse, shimmer — lines 217–254).
-- **No z-index/layering tokens exist.** The effective scale is scattered literals: global-loading
-  rail `z-[60]` (`global-loading.svelte`), CarbonModal backdrop + CarbonShell header/menus `z-50`,
-  shell sidebar `z-40`, mobile scrim `z-30`, in-content sticky headers `z-10`
-  (studio tabs, file-tree), `scroll-to-top` `z-50`.
-- **No shake animation exists.** A repo-wide grep for shake/wiggle finds nothing (only protobuf
-  "Handshake" false positives).
+  (fade-in, rise-in, pulse, shimmer — lines 237–274).
+  Shake is also tokenized: duration `var(--motion-slow)`, ease `var(--ease-in-out-standard)`,
+  2 iterations, and the `--carbon-animation-shake` shorthand.
+- **Layering is now tokenized.** `tokens.css` publishes `--carbon-z-base: 0`,
+  `--carbon-z-raised: 10`, `--carbon-z-sticky: 20`, `--carbon-z-scrim: 30`,
+  `--carbon-z-chrome: 40`, `--carbon-z-overlay: 50`, `--carbon-z-top: 60`, matching the
+  literals already in use: global-loading rail `z-[60]`, CarbonModal backdrop +
+  CarbonShell header/menus `z-50`, shell sidebar `z-40`, mobile scrim `z-30`,
+  in-content sticky headers `z-10` (studio tabs, file-tree), tab indicator/page sticky
+  header `z-20`, `scroll-to-top` `z-50`. The floating action bar consumes
+  `var(--carbon-z-top)`; Tailwind `z-*` utilities still carry the numeric literal.
+- **Shake feedback exists and is tokenized.** `carbon-shake` keyframes live in
+  `app.css` (translateX 0 to -4 to 4 to -2 to 2 to 0 px). `tokens.css` owns
+  `--carbon-motion-shake-duration` (`var(--motion-slow)`), `--carbon-motion-shake-ease`
+  (`var(--ease-in-out-standard)`), `--carbon-motion-shake-iterations` (`2`) and
+  `--carbon-animation-shake`, consumed by the FAB's `[data-shake]` rule. Both
+  reduced-motion paths zero the duration.
 - **Safe-area handling exists in exactly one place:** the sonner toast overrides
   (`ui/sonner/sonner.svelte`) use `max(var(--carbon-space-3), env(safe-area-inset-*))`. The
   `scroll-to-top` fixed button does not handle safe areas.
@@ -165,16 +176,17 @@ sonner toasts (fixed, safe-area aware); sticky top headers in studio/file-tree (
 `bg-background/95 backdrop-blur`); the composition rule "anything fixed goes through a portal to
 `document.body`".
 
-What is missing:
+Status of each part:
 
-1. **Layering tokens.** No z-index scale is tokenized or documented. The bar needs a defined layer:
-   above page content and in-content sticky headers (`z-10`), below the shell header/sidebars
-   (`z-40`/`z-50`), below modals (`z-50` portaled) and below the global-loading rail (`z-[60]`).
-   Proposed: a documented layer scale in the `:root` block — `--carbon-z-sticky: 10`,
-   `--carbon-z-action-bar: 30`, `--carbon-z-scrim: 30`, `--carbon-z-sidebar: 40`,
-   `--carbon-z-header: 50`, `--carbon-z-overlay: 50`, `--carbon-z-progress-rail: 60` — plus a
-   "Layers" spec block in the Elevation section mapping each existing literal to its token. The
-   values match today's reality; nothing visual changes, the literals become tokens.
+1. **Layering tokens (shipped).** A documented scale now lives in `:root`:
+   `--carbon-z-base: 0`, `--carbon-z-raised: 10`, `--carbon-z-sticky: 20`,
+   `--carbon-z-scrim: 30`, `--carbon-z-chrome: 40`, `--carbon-z-overlay: 50`,
+   `--carbon-z-top: 60`, plus the "Layer scale" table and "Layers" rule in the page.
+   The values match today's literals; nothing visual changed. The FAB's literal `60`
+   migrated to `var(--carbon-z-top)`; other Tailwind `z-*` utilities still carry the
+   numeric literal and should move when touched. The originally proposed names
+   (`--carbon-z-action-bar`, `--carbon-z-sidebar`, `--carbon-z-header`,
+   `--carbon-z-progress-rail`) were not shipped; the scale is surface-based instead.
 2. **Safe-area positioning pattern.** Reuse the sonner `max(var(--carbon-space-N),
    env(safe-area-inset-bottom))` approach; document it as part of the fixed-surface rule so the bar
    and `scroll-to-top` do not collide with mobile browser chrome.
@@ -192,32 +204,33 @@ What is missing:
    component.
 4. **A composition rule.** New rule under `#composition`: "Review and action bars" — when a section
    has unsaved state, the bar is the single save/discard surface; it is fixed to the viewport
-   (today `z-50`; the proposed `--carbon-z-action-bar` token would formalize that layer), uses
+   (the bar uses `--carbon-z-top` (60) and modals use `--carbon-z-overlay` (50)), uses
    safe-area insets, and pages must not also render
    their own inline save rows for the same state (the existing per-tile "Save Settings" button in
    studio collapses into the bar).
 
 ### 4.2 Shake feedback for blocked state changes
 
-Nothing exists. Proposed additions:
+Shipped in `tokens.css` / `app.css`:
 
-- `tokens.css` (`:root` block): `--carbon-motion-shake-distance: 4px` and
-  `--carbon-motion-shake-duration: 400ms`; `--carbon-animation-shake: carbon-ds-shake
-  var(--carbon-motion-shake-duration) var(--ease-in-out-standard) 1;` plus the
-  `@keyframes carbon-ds-shake` (translateX oscillation bounded by
-  `±var(--carbon-motion-shake-distance)`, 3–4 cycles, ending at rest).
-- `app.css`: a `.motion-shake` utility that applies the animation and is removed on animationend
-  (so it can retrigger), mirroring how `.motion-pulse`/`.motion-press` work.
-- **Reduced-motion policy (mandatory):** under `prefers-reduced-motion: reduce` **and**
-  `[data-carbon-motion='reduced']`, the shake must be replaced by a non-motion cue — a persistent
-  border/text change (e.g. the bar's border and reason text switch to `--destructive-text`) plus
-  the live-region announcement. This follows the existing pattern where CarbonSpinner swaps rotation
-  for a pulse and route transitions snap. Assert both paths in the motion policy test.
-- Documentation: a new row in the animation contracts table in `motion-and-elevation.md` and in the
-  `#motion` section of the page ("`--carbon-animation-shake` | Horizontal ±4 px oscillation over
-  400 ms, once | A refused save or blocked state change; always paired with a text reason; never
-  loops; disabled under reduced motion"). Shake is feedback for a *specific* failure, not a
-  decoration: document "do not shake on validation errors the user has not yet triggered".
+- `tokens.css` (`:root`): `--carbon-motion-shake-duration: var(--motion-slow)`,
+  `--carbon-motion-shake-ease: var(--ease-in-out-standard)`,
+  `--carbon-motion-shake-iterations: 2`, and `--carbon-animation-shake: carbon-shake
+  var(--carbon-motion-shake-duration) var(--carbon-motion-shake-ease)
+  var(--carbon-motion-shake-iterations)`.
+- `app.css`: `@keyframes carbon-shake` (translateX 0 to -4 to 4 to -2 to 2 to 0 px) and
+  the `.carbon-floating-action-bar[data-shake]` rule consuming the shorthand. Re-firing
+  uses the existing `data-shake` attribute toggle, not a `.motion-shake` utility.
+- **Reduced-motion policy (shipped):** both `prefers-reduced-motion: reduce` and
+  `[data-carbon-motion='reduced']` zero the duration; the live-region announcement and
+  toast carry the message. The originally proposed persistent destructive border was not
+  added.
+- Documentation: the page's `#motion` section carries the shake token table and REFUSAL
+  SHAKE contract, and the `#elevation` section carries the layer scale.
+
+Still open from the original proposal: a generic `.motion-shake` utility and a
+`motion-and-elevation.md` row. Shake remains feedback for a *specific* failure, never
+decoration; do not shake on validation errors the user has not yet triggered.
 
 ### 4.3 Unified mods result card (4+ surfaces)
 
@@ -453,10 +466,12 @@ change → verify surfaces) make splitting them churn-prone. Sequencing keeps la
    components and `docs/design-system/index.html` documents them, including `c-spinner` and
    `c-floating-action-bar`; `python scripts/test_design_system_page.py` passes. Keep the export
    count and component sections in sync when the inventory changes.
-2. **Phase 1 — foundations.** tokens.css (z-scale + shake token/keyframes) + `app.css` (`.motion-shake`
-   utility) + tokens.test.ts/layout-motion-policy extensions + page `#elevation` Layers block and
-   `#motion` shake row + `motion-and-elevation.md`. Nothing consumes the new tokens yet; the docs
-   land with them per the workflow. Run `bun run test` + the Python page test.
+2. **Phase 1 — foundations (resolved 2026-12-08).** `tokens.css` publishes the z-scale and shake
+   tokens; `app.css`'s `.carbon-floating-action-bar[data-shake]` rule consumes
+   `--carbon-animation-shake`, and the FAB focus anchor consumes `--carbon-z-top`. `tokens.test.ts`,
+   `dirty-sections.contract.test.ts` and the Python page test cover them; the page `#elevation`
+   Layers block and `#motion` shake row ship with them. Still open from this phase: a generic
+   `.motion-shake` utility and a `motion-and-elevation.md` row.
 3. **Phase 2 — component.** CarbonResultCard (+ component test, a11y-dom cases) + page section +
    README inventory row + site.css demo hook; CarbonFloatingActionBar already exists and is only
    extended if its behavior changes. The every-export test forces the docs into the same commit as

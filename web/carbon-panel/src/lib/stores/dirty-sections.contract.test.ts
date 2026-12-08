@@ -15,6 +15,7 @@ const read = (path: string): string =>
 const bar = read('../components/carbon/CarbonFloatingActionBar.svelte');
 const page = read('../../routes/servers/[id]/+page.svelte');
 const css = read('../../app.css');
+const tokens = read('../../lib/design-system/tokens.css');
 const registry = read('./dirty-sections.svelte.ts');
 const settings = read('../components/server-settings.svelte');
 const configuration = read('../components/server-configuration.svelte');
@@ -25,7 +26,8 @@ test('the bar anchors to the bottom center and never overflows the viewport', ()
 	assert.match(bar, /\bfixed\b/, 'the bar floats over the content');
 	assert.match(bar, /\bbottom-0\b/, 'mobile: full-width bottom sheet');
 	assert.match(bar, /\bleft-0\b/, 'mobile: spans the content pane');
-	assert.match(bar, /\bz-50\b/, 'same stacking band as the other overlays');
+	assert.match(bar, /\bz-50\b/, 'same utility band as the other overlays');
+	assert.match(bar, /z-index: var\(--carbon-z-top\)/, 'the computed layer is the top token');
 	assert.match(bar, /\bsm:bottom-6\b/, 'desktop: lifted off the bottom edge');
 	assert.match(bar, /\bsm:left-1\/2\b/, 'desktop: centered horizontally');
 	assert.match(bar, /\bsm:-translate-x-1\/2\b/, 'desktop: centered horizontally');
@@ -34,12 +36,29 @@ test('the bar anchors to the bottom center and never overflows the viewport', ()
 	assert.match(bar, /\bmin-h-10\b/, 'touch targets stay at least 40px tall on mobile');
 });
 
+test('the layer scale is tokenized and matches the app literals', () => {
+	for (const [name, value] of [
+		['--carbon-z-base', '0'],
+		['--carbon-z-raised', '10'],
+		['--carbon-z-sticky', '20'],
+		['--carbon-z-scrim', '30'],
+		['--carbon-z-chrome', '40'],
+		['--carbon-z-overlay', '50'],
+		['--carbon-z-top', '60']
+	] as const) {
+		assert.match(tokens, new RegExp(`${name}:\\s*${value};`), name);
+	}
+});
+
 test('the shake is a token-driven keyframe that reduced motion zeroes', () => {
 	assert.match(css, /@keyframes carbon-shake \{/);
 	const rule = css.match(/\.carbon-floating-action-bar\[data-shake\] \{([^}]*)\}/);
 	assert.ok(rule, 'the bar owns a [data-shake] animation rule');
-	assert.match(rule[1], /var\(--motion-slow\)/, 'the duration comes from the motion tokens');
-	assert.match(rule[1], /\b2\s*;/, 'two cycles per refusal');
+	assert.match(rule[1], /var\(--carbon-animation-shake\)/, 'the rule consumes the token shorthand');
+	assert.match(tokens, /--carbon-motion-shake-duration:\s*var\(--motion-slow\)/);
+	assert.match(tokens, /--carbon-motion-shake-ease:\s*var\(--ease-in-out-standard\)/);
+	assert.match(tokens, /--carbon-motion-shake-iterations:\s*2\s*;/);
+	assert.match(tokens, /--carbon-animation-shake:\s*carbon-shake/);
 	assert.match(css, /transform: translateX\(-4px\)/, 'the brief translateX sequence');
 	// Exactly one carbon-floating-action-bar rule exists: the global
 	// prefers-reduced-motion and data-carbon-motion kill switches already zero

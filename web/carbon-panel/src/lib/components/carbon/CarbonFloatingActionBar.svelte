@@ -793,7 +793,7 @@
 		   without covering the page title or its actions on a narrow screen. */
 		bottom: calc(var(--carbon-floating-bar-clearance, 0px) + 0.75rem);
 		left: 0.5rem;
-		z-index: 60;
+		z-index: var(--carbon-z-top);
 		width: 1px;
 		height: 1px;
 		padding: 0;

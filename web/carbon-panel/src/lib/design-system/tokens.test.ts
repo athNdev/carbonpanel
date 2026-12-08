@@ -81,6 +81,25 @@ for (const selector of ["[data-carbon-theme='light']", "[data-carbon-theme='dark
 	});
 }
 
+test('the layer and shake scales are defined once on :root', () => {
+	const z = Object.fromEntries(
+		Array.from(css.matchAll(/--carbon-z-([\w-]+):\s*(\d+);/g), (m) => [m[1], m[2]])
+	);
+	assert.deepEqual(z, {
+		base: '0',
+		raised: '10',
+		sticky: '20',
+		scrim: '30',
+		chrome: '40',
+		overlay: '50',
+		top: '60'
+	});
+	assert.match(css, /--carbon-motion-shake-duration:\s*var\(--motion-slow\);/);
+	assert.match(css, /--carbon-motion-shake-ease:\s*var\(--ease-in-out-standard\);/);
+	assert.match(css, /--carbon-motion-shake-iterations:\s*2;/);
+	assert.match(css, /--carbon-animation-shake:\s*carbon-shake/);
+});
+
 test('button icon spacing is one logical token', () => {
 	// CarbonButton consumes this for every direct child, so call sites do not
 	// add physical mr-*/ml-* utilities or a second gap.
