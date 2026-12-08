@@ -87,7 +87,7 @@ type ServerService struct {
 	placementEngine  *docker.PlacementEngine
 	sender           *command.Sender
 	config           *config.Config
-	proxy            *proxy.Manager
+	proxy            serverRouter
 	log              *logger.Logger
 	logStreamer      *logger.LogStreamer
 	metricsCollector *metrics.Collector
@@ -392,6 +392,14 @@ func (s *ServerService) checkNodeMemoryCapacity(ctx context.Context, nodeID stri
 // SetAdmissionCoordinator supplies the shared in-process admission gate.
 func (s *ServerService) SetAdmissionCoordinator(c *serverruntime.AdmissionCoordinator) {
 	s.admission = c
+}
+
+// serverRouter is the proxy routing surface owned by the server lifecycle.
+// *proxy.Manager satisfies it; a nil seam disables route updates.
+type serverRouter interface {
+	UpdateServerRoute(server *storage.Server) error
+	RemoveServerRoute(serverID string) error
+	StopDirectKnock(serverID string)
 }
 
 // serverFreezer freezes a running server container with the cgroup freezer.
@@ -855,7 +863,6 @@ func NewServerService(
 		placementEngine:  placementEngine,
 		sender:           sender,
 		config:           config,
-		proxy:            proxy,
 		log:              log,
 		logStreamer:      logStreamer,
 		metricsCollector: metricsCollector,
@@ -871,6 +878,11 @@ func NewServerService(
 		// Avoid storing a typed nil *rbac.Enforcer in the interface: the
 		// confinement gate must see a genuinely missing authorizer.
 		svc.moduleAuthorizer = enforcer
+	}
+	if proxy != nil {
+		// Avoid storing a typed nil *proxy.Manager in the interface: lifecycle
+		// paths must see a genuinely missing router.
+		svc.proxy = proxy
 	}
 	return svc
 }
@@ -3361,8 +3373,18 @@ func (s *ServerService) StartServer(ctx context.Context, req *connect.Request[v1
 			rollbackErr := s.rollbackPausedResume(ctx, dockerCli, server)
 			return nil, connect.NewError(connect.CodeInternal, errors.Join(resumeErr, rollbackErr))
 		}
-		if s.proxy != nil && server.ProxyHostname != "" {
-			_ = s.proxy.UpdateServerRoute(server)
+		if s.proxy != nil {
+			// Reload the authoritative row: a routing claim may have landed
+			// while Docker was resuming the container, and reprogramming from
+			// the pre-unpause snapshot would restore the stale route (OSS-508).
+			routeServer, err := s.store.GetServer(ctx, server.ID)
+			if err != nil {
+				s.log.Warn("Failed to reload server %s before proxy route update: %v", server.ID, err)
+			} else if routeServer.ProxyHostname != "" {
+				if err := s.proxy.UpdateServerRoute(routeServer); err != nil {
+					s.log.Warn("Failed to update proxy route after resuming server %s: %v", routeServer.ID, err)
+				}
+			}
 		}
 		// Unpause lands on running inside this RPC, so it announces here.
 		// Create and StartServer announce from the reconciler when it records running.
