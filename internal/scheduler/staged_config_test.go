@@ -83,6 +83,8 @@ func (f *fakeLifecycleStore) ClearEphemeralConfigFields(context.Context, string)
 type fakeLifecycleDocker struct {
 	result        *docker.RecreateContainerResult
 	err           error
+	startErr      error
+	onStart       func()
 	starts        []string
 	recreateCalls int
 }
@@ -94,7 +96,10 @@ func (f *fakeLifecycleDocker) RecreateContainer(context.Context, string, *storag
 
 func (f *fakeLifecycleDocker) StartContainer(_ context.Context, id string) error {
 	f.starts = append(f.starts, id)
-	return nil
+	if f.onStart != nil {
+		f.onStart()
+	}
+	return f.startErr
 }
 
 func (f *fakeStagedStore) ListStagedConfigChanges(_ context.Context, serverID string, status storage.StagedStatus) ([]*storage.StagedConfigChange, error) {

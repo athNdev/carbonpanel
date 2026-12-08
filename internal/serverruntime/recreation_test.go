@@ -146,6 +146,53 @@ func TestFailedRecreateRecoveryPreservesRoutingClaim(t *testing.T) {
 	}
 }
 
+// TestSuccessfulRecreatePreservesStatusAndRoutingClaim covers the success path:
+// a replacement owns only the container identity, so it must not persist the
+// stale pre-replace status held by the caller's snapshot. Otherwise a status or
+// routing claim written while Docker was replacing the container is rolled back.
+func TestSuccessfulRecreatePreservesStatusAndRoutingClaim(t *testing.T) {
+	ctx := context.Background()
+	store := newRecoveryTestStore(t)
+	server := &db.Server{
+		ID: "server", Name: "Server", NodeID: "node", ModLoader: db.ModLoaderVanilla,
+		MCVersion: "1.21.1", Status: db.StatusStopped, ContainerID: "old",
+		DataPath: t.TempDir(), ProxyHostname: "old.example.com", ProxyListenerID: "primary",
+	}
+	if err := store.CreateServer(ctx, server); err != nil {
+		t.Fatal(err)
+	}
+	var claimed *db.Server
+	client := recreateFunc(func(ctx context.Context, _ string, _ *db.Server, _ *db.ServerConfig) (*docker.RecreateContainerResult, error) {
+		var err error
+		claimed, err = store.ClaimServerRouting(ctx, server.ID, "later.example.com", "secondary", "old.example.com", "primary")
+		if err != nil {
+			return nil, err
+		}
+		if err := store.UpdateServerStatus(ctx, server.ID, db.StatusRunning); err != nil {
+			return nil, err
+		}
+		return &docker.RecreateContainerResult{NewContainerID: "replacement", WasRunning: true}, nil
+	})
+	if _, err := Recreate(ctx, store, client, server, &db.ServerConfig{}); err != nil {
+		t.Fatalf("successful recreate failed: %v", err)
+	}
+
+	got, err := store.GetServer(ctx, server.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ProxyHostname != claimed.ProxyHostname || got.ProxyListenerID != claimed.ProxyListenerID {
+		t.Fatalf("successful recreate clobbered routing claim: got %q/%q, want %q/%q",
+			got.ProxyHostname, got.ProxyListenerID, claimed.ProxyHostname, claimed.ProxyListenerID)
+	}
+	if got.Status != db.StatusRunning {
+		t.Fatalf("successful recreate wrote stale status %q, want %q", got.Status, db.StatusRunning)
+	}
+	if got.ContainerID != "replacement" {
+		t.Fatalf("successful recreate container ID = %q, want replacement", got.ContainerID)
+	}
+}
+
 func TestRecreationReturnsBothDockerAndPersistenceFailures(t *testing.T) {
 	store, err := db.NewSQLiteStore(&config.Config{Database: config.DatabaseConfig{Path: ":memory:", MaxConnections: 1}})
 	if err != nil {

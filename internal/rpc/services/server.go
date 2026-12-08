@@ -3390,7 +3390,7 @@ func (s *ServerService) StartServer(ctx context.Context, req *connect.Request[v1
 		if !result.WasRunning {
 			if err := serverruntime.Start(ctx, s.store, dockerCli, server); err != nil {
 				server.Status = storage.StatusError
-				_ = s.store.UpdateServer(ctx, server)
+				_ = s.store.UpdateServerFields(ctx, server.ID, map[string]interface{}{"status": server.Status})
 				undoErr := s.rollbackStagedFiles(undoFiles, server.ID, "start")
 				for _, rec := range appliedStaged {
 					if _, rbErr := s.store.RollbackStagedConfigChange(ctx, rec.ID); rbErr != nil {
@@ -3468,7 +3468,7 @@ func (s *ServerService) StartServer(ctx context.Context, req *connect.Request[v1
 			if err != nil {
 				s.log.Error("Failed to get server config: %v", err)
 				server.Status = storage.StatusError
-				_ = s.store.UpdateServer(ctx, server)
+				_ = s.store.UpdateServerFields(ctx, server.ID, map[string]interface{}{"status": server.Status})
 				return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to get server configuration"))
 			}
 
@@ -3486,7 +3486,7 @@ func (s *ServerService) StartServer(ctx context.Context, req *connect.Request[v1
 				if startErr := serverruntime.Start(ctx, s.store, dockerCli, server); startErr != nil {
 					s.log.Error("Failed to start recreated container: %v", startErr)
 					server.Status = storage.StatusError
-					_ = s.store.UpdateServer(ctx, server)
+					_ = s.store.UpdateServerFields(ctx, server.ID, map[string]interface{}{"status": server.Status})
 					return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to start server: %w", startErr))
 				}
 			}
@@ -3948,7 +3948,7 @@ func (s *ServerService) RestartServer(ctx context.Context, req *connect.Request[
 				return serverruntime.Start(ctx, s.store, dockerCli, server)
 			}); err != nil {
 				server.Status = storage.StatusError
-				_ = s.store.UpdateServer(ctx, server)
+				_ = s.store.UpdateServerFields(ctx, server.ID, map[string]interface{}{"status": server.Status})
 				undoErr := s.rollbackStagedFiles(undoFiles, server.ID, "restart")
 				for _, rec := range appliedStaged {
 					if _, rbErr := s.store.RollbackStagedConfigChange(ctx, rec.ID); rbErr != nil {
@@ -4115,7 +4115,7 @@ func (s *ServerService) RestartServer(ctx context.Context, req *connect.Request[
 		}
 		s.log.Error("Failed to restart container: %v", err)
 		server.Status = storage.StatusError
-		_ = s.store.UpdateServer(ctx, server)
+		_ = s.store.UpdateServerFields(ctx, server.ID, map[string]interface{}{"status": server.Status})
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to restart server: %w", err))
 	}
 
@@ -4206,7 +4206,7 @@ func (s *ServerService) RecreateServer(ctx context.Context, req *connect.Request
 		if startErr := serverruntime.Start(ctx, s.store, dockerCli, server); startErr != nil {
 			s.log.Error("Failed to start recreated container: %v", startErr)
 			server.Status = storage.StatusError
-			_ = s.store.UpdateServer(ctx, server)
+			_ = s.store.UpdateServerFields(ctx, server.ID, map[string]interface{}{"status": server.Status})
 			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to start recreated container: %w", startErr))
 		}
 	}
