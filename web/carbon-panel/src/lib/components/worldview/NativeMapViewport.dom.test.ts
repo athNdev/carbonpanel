@@ -557,7 +557,7 @@ test('the overworld spawn renders a labelled marker and the Nether does not', as
 			'the static marker is not an extra tab stop'
 		);
 		assert.equal(
-			marker.tabIndex,
+			(marker as HTMLElement).tabIndex,
 			-1,
 			'the static marker is not an extra tab stop'
 		);
