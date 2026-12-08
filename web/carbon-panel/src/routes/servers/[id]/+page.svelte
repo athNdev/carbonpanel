@@ -72,6 +72,7 @@ one at https://mozilla.org/MPL/2.0/.
 	import type { GetServerRoutingResponse } from '$lib/proto/carbonpanel/v1/proxy_pb';
 
 	import { enumToString } from '$lib/utils';
+	import { trackDeepLinkPanel } from '$lib/utils/deep-link-scroll';
 	import { effectiveLoader, isModpackPlatform } from '$lib/utils/mod-loader';
 	import { copyToClipboard as copyText } from '$lib/utils/clipboard';
 	import {
@@ -198,49 +199,27 @@ one at https://mozilla.org/MPL/2.0/.
 		const panel = document.getElementById(`server-detail-tabs-panel-${deepLinkTab}`);
 		if (!panel) return;
 		deepLinkScrollSettled = true;
+		// The helper is created after a tick so the panel has mounted. Cleanup can
+		// arrive before then (tab switch or SPA navigation), so it holds a mutable
+		// stopper that is a no-op until the helper exists.
+		let disposed = false;
+		let stop: (() => void) | undefined;
 		void tick().then(() => {
-			if (activeTab !== deepLinkTab) return;
+			if (disposed || activeTab !== deepLinkTab) return;
 			// OSS-547: scroll the app's own scrollport, not the document. The shell is
 			// viewport-height, so letting scrollIntoView walk every ancestor can shift
 			// the whole shell off screen at narrow widths (the Players panel is taller
 			// than the phone viewport) and hides the first roster row entirely.
-			const scroller = document.getElementById('carbon-main');
-			const align = () => {
-				if (activeTab !== deepLinkTab) return;
-				if (scroller?.contains(panel)) {
-					const margin = Number.parseFloat(getComputedStyle(panel).scrollMarginTop) || 0;
-					const top =
-						panel.getBoundingClientRect().top -
-						scroller.getBoundingClientRect().top +
-						scroller.scrollTop -
-						margin;
-					scroller.scrollTo({ top: Math.max(0, top) });
-				} else {
-					panel.scrollIntoView({ block: 'start' });
-				}
-			};
-			align();
-			if (!scroller?.contains(panel) || typeof ResizeObserver === 'undefined') return;
-			// Tab content (the Players roster in particular) arrives after the first
-			// frame and grows the panel. Re-align while it settles so the deep link
-			// does not stop short and leave the panel's first row below the fold.
-			let settleTimer: ReturnType<typeof setTimeout> | undefined;
-			const observer = new ResizeObserver(() => {
-				align();
-				if (settleTimer) clearTimeout(settleTimer);
-				settleTimer = setTimeout(() => observer.disconnect(), 150);
+			stop = trackDeepLinkPanel({
+				panel,
+				scroller: document.getElementById('carbon-main'),
+				isActive: () => activeTab === deepLinkTab
 			});
-			observer.observe(panel);
-			const stop = () => {
-				observer.disconnect();
-				if (settleTimer) clearTimeout(settleTimer);
-				scroller.removeEventListener('wheel', stop);
-				scroller.removeEventListener('touchmove', stop);
-			};
-			// Never fight a user who starts scrolling before the content settles.
-			scroller.addEventListener('wheel', stop, { passive: true });
-			scroller.addEventListener('touchmove', stop, { passive: true });
 		});
+		return () => {
+			disposed = true;
+			stop?.();
+		};
 	});
 
 	// OSS-464: the editable sections (Overview → Server Settings, Configuration,
@@ -1316,7 +1295,10 @@ one at https://mozilla.org/MPL/2.0/.
 	}
 
 	:global(html[data-carbon-floating-bar-visible] #carbon-main) {
-		scroll-padding-bottom: calc(var(--carbon-floating-bar-clearance, 0px) + var(--carbon-space-4));
+		scroll-padding-bottom: max(
+			var(--carbon-bottom-inset, 0px),
+			calc(var(--carbon-floating-bar-clearance, 0px) + var(--carbon-space-4))
+		);
 	}
 
 	/*

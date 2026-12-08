@@ -748,7 +748,15 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		<!-- Studio Grid Layout -->
 		<div class="grid grid-cols-1 gap-6 lg:grid-cols-4">
 			<!-- Modpack Settings Sidebar Tile -->
-			<CarbonTile class="h-fit space-y-4 rounded-none border-border max-sm:space-y-3 lg:col-span-1">
+			<!--
+				OSS-547: the first-paint Loader Version helper adds a line while the
+				version list is still loading. Reserve a narrow bottom band at phone
+				widths so the in-flow Save Settings button keeps headroom above the
+				fixed demo banner, without hiding the helper or shaving field spacing.
+			-->
+			<CarbonTile
+				class="h-fit space-y-4 rounded-none border-border max-sm:-mt-3 max-sm:space-y-3 lg:col-span-1"
+			>
 				<div class="border-b border-border pb-3">
 					<h2 class="text-base font-semibold text-foreground">Modpack Settings</h2>
 					<p class="text-xs text-muted-foreground">Configure runtime parameters</p>

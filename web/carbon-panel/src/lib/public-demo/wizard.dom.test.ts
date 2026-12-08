@@ -254,9 +254,18 @@ test('the demo banner publishes a bottom inset the shell reserves', async () => 
 		'49px',
 		'the reserved band equals the measured banner occupancy'
 	);
-	assert.match(
+	assert.equal(
 		main.style.scrollPaddingBottom,
-		/var\(--carbon-bottom-inset/,
+		'',
+		'scroll padding stays in the stylesheet so the floating-bar rule can win'
+	);
+	const shellRule = Array.from(document.querySelectorAll('style'))
+		.map((style) => style.textContent ?? '')
+		.find((text) => /#carbon-main\s*\{[^}]*scroll-padding-bottom/.test(text));
+	assert.ok(shellRule, 'the shell injects a scroll-padding rule for #carbon-main');
+	assert.match(
+		shellRule,
+		/#carbon-main\s*\{[^}]*scroll-padding-bottom:\s*var\(--carbon-bottom-inset, 0px\)/s,
 		'scroll padding tracks the shared banner band'
 	);
 

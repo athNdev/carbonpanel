@@ -471,7 +471,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		<main
 			id="carbon-main"
 			tabindex="-1"
-			style="margin-bottom: var(--carbon-bottom-inset, 0px); scroll-padding-bottom: var(--carbon-bottom-inset, 0px)"
+			style="margin-bottom: var(--carbon-bottom-inset, 0px)"
 			class="scrollbar-stable ml-0 flex min-h-0 flex-1 flex-col overflow-y-auto p-4 transition-[margin] duration-(--motion-fast) ease-[var(--ease-out-quart)] md:p-6 {sideNavExpanded
 				? 'md:ml-64'
 				: 'md:ml-12'}"
@@ -607,3 +607,16 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 	<PreferencesDialog bind:open={prefsOpen} onclose={() => void restoreProfileFocus()} />
 </div>
+
+<style>
+	/*
+	 * OSS-547: the public-demo banner publishes its fixed band as
+	 * --carbon-bottom-inset. Keep the reservation in the stylesheet rather than
+	 * an inline style so the server page's floating-save-bar rule can raise it
+	 * while that bar is mounted. Ordinary builds leave the token unset, so this
+	 * computes to 0px and adds no scroll padding.
+	 */
+	:global(#carbon-main) {
+		scroll-padding-bottom: var(--carbon-bottom-inset, 0px);
+	}
+</style>

@@ -141,7 +141,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	 * header and toolbar can consume all of it before the first row. Let the
 	 * narrow panel size to its content so the page scroll reaches every row.
 	 */
-	@media (max-width: 47.99rem) {
+	@media (width < 48rem) {
 		.server-tab-panel[data-narrow-natural] {
 			flex: none;
 			height: auto;
