@@ -22,6 +22,7 @@
 	import { cubicOut } from 'svelte/easing';
 	import { CalendarClock, Loader2, Save, Undo2 } from '@lucide/svelte';
 	import { toast } from 'svelte-sonner';
+	import { isPublicDemoSession } from '$lib/api/panel-session';
 	import { motionDuration } from '../../motion';
 	import { wasRpcErrorToasted } from '$lib/api/rpc-client';
 	import {
@@ -58,6 +59,7 @@
 	}
 
 	let { serverId, onSelectSection, restoreFocusTo = null }: Props = $props();
+	const demoMode = isPublicDemoSession();
 
 	/** Two carbon-shake cycles at --motion-slow (300ms each). */
 	const shakeMs = 600;
@@ -612,7 +614,9 @@
 	bind:this={focusAnchor}
 	tabindex="-1"
 	class="schedule-focus-anchor"
-	data-schedule-focus-anchor="bar">Unsaved changes</span
+	aria-label={dirtyCount > 0 ? 'Unsaved changes' : undefined}
+	data-schedule-focus-anchor="bar"
+	>{#if !demoMode || dirtyCount > 0}Unsaved changes{/if}</span
 >
 
 {#if dirtyCount > 0}

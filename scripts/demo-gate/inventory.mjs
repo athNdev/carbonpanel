@@ -1,0 +1,417 @@
+// SPDX-License-Identifier: MPL-2.0
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+// The public demo coverage matrix is generated from the same two sources the
+// product compiles: the SvelteKit route tree and the generated service
+// contracts under proto/. A successful regeneration is the drift check: adding
+// or renaming a route or RPC without updating this matrix fails the gate.
+//
+// Hand-maintained fields (artifact hooks and per-method dispositions) live in
+// the committed matrix.json and are preserved across regeneration.
+
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { join, relative, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { ARTIFACT_METADATA_FILES, DEMO_MANIFEST_FILE } from './artifact.mjs';
+import {
+  declarationRegistrationIssues,
+  handlerName,
+  scanRegistrations,
+} from './registrations.mjs';
+
+export const DESIGN_BASELINE = '40bc3a0e09675299195bda5a9083c84289c3cfac';
+export const MATRIX_PATH = fileURLToPath(new URL('./matrix.json', import.meta.url));
+export const MATRIX_DOC_PATH = fileURLToPath(new URL('./matrix.md', import.meta.url));
+
+// The surfaces a demo handler serves. These are documentation, not routing:
+// the gate drives real routes and records which generated service belongs to
+// the screen a visitor is inspecting.
+export const SERVICE_SURFACES = Object.freeze({
+  ActivityService: ['/'],
+  AuthService: ['/login', '/profile'],
+  BackupService: ['/servers/:id'],
+  BlueprintService: ['/library'],
+  ConfigService: ['/servers/:id', '/settings'],
+  DatapackService: ['/servers/:id', '/worlds'],
+  FileService: ['/servers/:id', '/library'],
+  MinecraftService: ['/servers/new', '/servers/:id'],
+  ModService: ['/servers/:id'],
+  ModBrowseService: ['/servers/:id'],
+  ModpackService: ['/modpacks', '/modpacks/studio', '/modpacks/studio/:id'],
+  ModuleService: ['/modules'],
+  NodeControlService: ['/settings'],
+  NodeService: ['/', '/settings'],
+  OperationService: ['/'],
+  PackwizService: ['/modpacks/studio/:id'],
+  PlayerService: ['/players', '/players/:key', '/servers/:id'],
+  ProxyService: ['/servers/:id'],
+  RoleService: ['/profile', '/settings'],
+  ServerService: ['/', '/servers', '/servers/new', '/servers/:id'],
+  StagedConfigService: ['/servers/:id'],
+  SubuserService: ['/servers/:id'],
+  SupportService: ['/', '/docs/api'],
+  TaskService: ['/servers/:id'],
+  UploadService: ['/servers/:id', '/library'],
+  UserService: ['/settings', '/profile'],
+  WorldService: ['/worlds', '/worlds/:server/:world', '/library'],
+  WorldViewService: ['/worlds/:server/:world', '/servers/:id', '/library/:id'],
+});
+
+// Stable content hooks a visitor can point at. Routes without a probe still
+// get the generic shell/error assertions; a probe makes the deep-link check
+// say "this specific view rendered", not "some shell appeared". Selectors and
+// attribute values are stable contracts; do not use copy text here. The Studio
+// probe deliberately requires the pack heading, which only exists once a seeded
+// pack has loaded, not merely the workspace shell that also wraps an app error.
+const ROUTE_PROBES = Object.freeze({
+  '/': '[data-testid="showcase-dashboard-content"]',
+  '/docs/api': '[data-testid="public-demo-api-notice"]',
+  '/library': '[data-testid="showcase-library-content"]',
+  '/library/:id': '[data-testid="showcase-library-detail-content"]',
+  '/modpacks': '[data-testid="showcase-modpacks-content"]',
+  '/modpacks/studio': '[data-testid="showcase-studio-content"]',
+  '/modpacks/studio/:id': '[data-testid="showcase-studio-workspace"] h1',
+  '/modules': '[data-testid="showcase-modules-content"]',
+  '/players': '[data-testid="showcase-players-content"]',
+  '/players/:key': '[data-testid="showcase-player-detail-content"]',
+  '/profile': '[data-testid="showcase-profile-content"]',
+  '/servers': '[data-testid="showcase-servers-content"]',
+  '/servers/:id': '[data-testid="showcase-server-detail"]',
+  '/settings': '[data-testid="showcase-settings-content"]',
+  '/worlds': '[data-testid="showcase-worlds-content"]',
+  '/worlds/:server/:world':
+    '[data-testid="showcase-world-map-content"][data-demo-world-state="ready"]',
+});
+
+export const METHOD_STATUSES = Object.freeze(['pending', 'modeled', 'unavailable']);
+
+// A non-pending method names the concrete handler or fail-closed guard it relies
+// on. The evidence starts with a repo-relative path so drift (a moved or deleted
+// handler) fails validation instead of surviving as prose.
+const EVIDENCE_PATH = /^([A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)+)/;
+
+export function declarationEvidencePath(evidence) {
+  if (typeof evidence !== 'string') return null;
+  const match = EVIDENCE_PATH.exec(evidence.trim());
+  return match ? match[1] : null;
+}
+
+/**
+ * The handler token in evidence such as `path#handler` or
+ * `path#factory.handler`. A modeled declaration must name the exact generated
+ * method's handler, so a stale anchor cannot stand in for registration.
+ */
+export function declarationHandlerToken(evidence) {
+  if (typeof evidence !== 'string') return null;
+  const match = /#([A-Za-z0-9_$.[\]]+)/.exec(evidence);
+  return match ? match[1] : null;
+}
+
+function walkRoutes(directory) {
+  const files = [];
+  for (const entry of readdirSync(directory).sort()) {
+    const absolute = join(directory, entry);
+    if (statSync(absolute).isDirectory()) files.push(...walkRoutes(absolute));
+    else if (entry === '+page.svelte') files.push(absolute);
+  }
+  return files;
+}
+
+function routePath(file, routesDir) {
+  const segments = relative(routesDir, file)
+    .split(sep)
+    .slice(0, -1)
+    .filter((segment) => segment.length > 0 && !/^\(.+\)$/.test(segment))
+    .map((segment) => {
+      const rest = /^\[\.\.\.(.+)\]$/.exec(segment);
+      if (rest) return `*${rest[1]}`;
+      const optional = /^\[\[(.+)\]\]$/.exec(segment);
+      if (optional) return `:${optional[1]}?`;
+      const dynamic = /^\[(.+)\]$/.exec(segment);
+      if (dynamic) return `:${dynamic[1]}`;
+      return segment;
+    });
+  return segments.length === 0 ? '/' : `/${segments.join('/')}`;
+}
+
+/** Every navigable route in the compiled SvelteKit tree. */
+export function scanRoutes(root) {
+  const routesDir = join(root, 'web', 'carbon-panel', 'src', 'routes');
+  return walkRoutes(routesDir)
+    .map((file) => {
+      const path = routePath(file, routesDir);
+      const segments = path.split('/').filter(Boolean);
+      const firstDynamic = segments.findIndex(
+        (segment) => segment.startsWith(':') || segment.startsWith('*'),
+      );
+      const dynamic = firstDynamic >= 0;
+      const staticPrefix =
+        firstDynamic < 0 ? null : `/${segments.slice(0, firstDynamic).join('/')}/`;
+      return {
+        path,
+        dynamic,
+        linkPrefix: dynamic ? staticPrefix : null,
+        stage: 'artifact',
+        probe: ROUTE_PROBES[path] ?? null,
+        evidence: 'artifact.deep-link',
+      };
+    })
+    .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+}
+
+function serviceBlocks(source) {
+  const blocks = [];
+  const marker = /\bservice\s+(\w+)\s*\{/g;
+  let match;
+  while ((match = marker.exec(source)) !== null) {
+    let depth = 1;
+    let index = marker.lastIndex;
+    while (index < source.length && depth > 0) {
+      if (source[index] === '{') depth++;
+      else if (source[index] === '}') depth--;
+      index++;
+    }
+    blocks.push({ name: match[1], body: source.slice(marker.lastIndex, index - 1) });
+    marker.lastIndex = index;
+  }
+  return blocks;
+}
+
+function streamKind(request, response) {
+  if (request && response) return 'bidi';
+  if (request) return 'client';
+  if (response) return 'server';
+  return 'unary';
+}
+
+/** Every generated service method declared by the compiled protobuf contracts. */
+export function scanProto(root) {
+  const protoDir = join(root, 'proto', 'carbonpanel', 'v1');
+  const services = [];
+  const methods = [];
+  for (const file of readdirSync(protoDir).filter((name) => name.endsWith('.proto')).sort()) {
+    const source = readFileSync(join(protoDir, file), 'utf8');
+    for (const block of serviceBlocks(source)) {
+      services.push({ name: block.name, proto: file });
+      const rpc = /\brpc\s+(\w+)\s*\(\s*(stream\s+)?[\w.]+\s*\)\s*returns\s*\(\s*(stream\s+)?[\w.]+\s*\)/g;
+      let match;
+      while ((match = rpc.exec(block.body)) !== null) {
+        methods.push({
+          key: `${block.name}.${match[1]}`,
+          service: block.name,
+          method: match[1],
+          proto: file,
+          stream: streamKind(Boolean(match[2]), Boolean(match[3])),
+        });
+      }
+    }
+  }
+  services.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  methods.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+  return { services, methods };
+}
+
+export function defaultArtifactConfig() {
+  return {
+    buildProfiles: ['demo', 'public-demo', 'nightly-demo'],
+    manifestFile: DEMO_MANIFEST_FILE,
+    // Identity files excluded from the artifact digest. A raw demo build has
+    // only the first; a packaged root has both. Any other file stays hashed.
+    manifestFiles: [...ARTIFACT_METADATA_FILES],
+    badge: { selector: '[data-demo-badge]', text: ['Demo'] },
+    reset: { selector: '[data-demo-reset]' },
+    routeSamples: {},
+    mutation: {
+      name: 'start a seeded stopped server',
+      path: '/servers',
+      click: 'button[title="Start"]',
+      startSelector: 'button[title="Start"]',
+      stopSelector: 'button[title="Stop"]',
+      settleMs: 30000,
+    },
+    viewports: [
+      { name: 'desktop', width: 1440, height: 900 },
+      { name: 'narrow', width: 390, height: 844 },
+    ],
+    themes: ['light', 'dark'],
+  };
+}
+
+export function readMatrix(path = MATRIX_PATH) {
+  return JSON.parse(readFileSync(path, 'utf8'));
+}
+
+/**
+ * Build the matrix from source. Generated fields are replaced; the
+ * hand-maintained `artifact` and `declarations` blocks are preserved.
+ */
+export function buildMatrix({ root, existing }) {
+  const routes = scanRoutes(root);
+  const { services, methods } = scanProto(root);
+  const declarations = existing?.declarations ?? {};
+  const decorated = methods.map((method) => {
+    const declaration = declarations[method.key];
+    return {
+      ...method,
+      status: declaration?.status ?? 'pending',
+      evidence: declaration?.evidence ?? '',
+    };
+  });
+  return {
+    schemaVersion: 1,
+    designBaseline: DESIGN_BASELINE,
+    routes,
+    services: services.map((service) => ({
+      ...service,
+      surfaces: SERVICE_SURFACES[service.name] ?? [],
+    })),
+    methods: decorated,
+    declarations,
+    artifact: existing?.artifact ?? defaultArtifactConfig(),
+  };
+}
+
+/**
+ * Structural problems with a matrix. Empty means it is safe to gate on.
+ * Pass `root` to also require each non-pending evidence path to exist.
+ */
+export function validateMatrix(matrix, { root = null } = {}) {
+  const issues = [];
+  if (matrix?.schemaVersion !== 1) issues.push('matrix schemaVersion must be 1');
+  if (matrix?.designBaseline !== DESIGN_BASELINE) {
+    issues.push(`designBaseline must be ${DESIGN_BASELINE}`);
+  }
+  const routes = matrix?.routes ?? [];
+  const routePaths = new Set();
+  for (const route of routes) {
+    if (routePaths.has(route.path)) issues.push(`duplicate route ${route.path}`);
+    routePaths.add(route.path);
+    if (!route.path.startsWith('/')) issues.push(`route does not start with /: ${route.path}`);
+    if (route.stage !== 'artifact') issues.push(`route ${route.path} has unknown stage ${route.stage}`);
+  }
+  const methods = matrix?.methods ?? [];
+  const declarations = matrix?.declarations ?? {};
+  const methodKeys = new Set();
+  for (const method of methods) {
+    if (methodKeys.has(method.key)) issues.push(`duplicate method ${method.key}`);
+    methodKeys.add(method.key);
+    if (!METHOD_STATUSES.includes(method.status)) {
+      issues.push(`method ${method.key} has unknown status ${method.status}`);
+    }
+    const declaration = declarations[method.key];
+    if (!declaration) {
+      // A newly generated method starts pending until a disposition is added.
+      if (method.status !== 'pending') {
+        issues.push(`method ${method.key} is ${method.status} but has no declaration`);
+      }
+    } else {
+      if (declaration.status !== method.status) {
+        issues.push(
+          `method ${method.key} status ${method.status} does not match declaration status ${declaration.status}`,
+        );
+      }
+      if ((declaration.evidence ?? '') !== (method.evidence ?? '')) {
+        issues.push(`method ${method.key} evidence does not match its declaration`);
+      }
+    }
+    if (method.status !== 'pending') {
+      if (!method.evidence) {
+        issues.push(`method ${method.key} is ${method.status} without evidence`);
+      } else {
+        const evidencePath = declarationEvidencePath(method.evidence);
+        if (!evidencePath) {
+          issues.push(`method ${method.key} evidence does not name a repo path: ${method.evidence}`);
+        } else if (root && !existsSync(join(root, evidencePath))) {
+          issues.push(`method ${method.key} evidence path does not exist: ${evidencePath}`);
+        }
+      }
+      if (method.status === 'modeled') {
+        const token = declarationHandlerToken(method.evidence);
+        if (!token) {
+          issues.push(`modeled method ${method.key} evidence has no handler token`);
+        } else if (token.split('.').at(-1) !== handlerName(method.method)) {
+          issues.push(
+            `modeled method ${method.key} evidence token ${token} does not name handler ${handlerName(method.method)}`,
+          );
+        }
+      }
+    }
+  }
+  for (const key of Object.keys(declarations)) {
+    if (!methodKeys.has(key)) issues.push(`declaration ${key} does not match a generated method`);
+  }
+  for (const argument of ['artifact', 'declarations']) {
+    if (!matrix?.[argument]) issues.push(`matrix is missing ${argument}`);
+  }
+  if (root) {
+    const knownServices = new Set([
+      ...(matrix?.services ?? []).map((service) => service.name),
+      ...methods.map((method) => method.service),
+    ]);
+    const registration = scanRegistrations(root, { knownServices });
+    issues.push(...registration.issues);
+    issues.push(...declarationRegistrationIssues(matrix, registration.services));
+  }
+  return issues;
+}
+
+/** Methods that still need an explicit modeled/unavailable decision. */
+export function pendingMethods(matrix) {
+  return (matrix?.methods ?? []).filter((method) => method.status === 'pending');
+}
+
+export function renderMatrixMarkdown(matrix) {
+  const counts = { modeled: 0, unavailable: 0, pending: 0 };
+  for (const method of matrix.methods) counts[method.status]++;
+  const lines = [
+    '# Public demo coverage matrix',
+    '',
+    'Generated from `proto/carbonpanel/v1` and `web/carbon-panel/src/routes` by',
+    '`node scripts/demo-gate/run.mjs --update-matrix`. Do not edit by hand.',
+    '',
+    `Design baseline: \`${matrix.designBaseline}\``,
+    '',
+    `- Routes: ${matrix.routes.length}`,
+    `- Services: ${matrix.services.length}`,
+    `- Generated methods: ${matrix.methods.length} (${counts.modeled} modeled, ${counts.unavailable} unavailable, ${counts.pending} pending)`,
+    '',
+    '## Stages',
+    '',
+    '| Stage | Meaning |',
+    '| --- | --- |',
+    '| baseline | Disposable static origin, request allowlist, violation fixtures and matrix drift run without a demo build. |',
+    '| artifact | The real production demo build loads anonymously, badges itself, serves deep links, isolates two contexts, resets and survives desktop/narrow and both themes. |',
+    '| public | The artifact checks pass, every generated method has a modeled or explicitly unavailable disposition, and the manifest source commit matches the head under promotion. |',
+    '',
+    '## Navigable routes',
+    '',
+    '| Route | Kind | Stage | Check | Content probe |',
+    '| --- | --- | --- | --- | --- |',
+    ...matrix.routes.map(
+      (route) =>
+        `| \`${route.path}\` | ${route.dynamic ? 'dynamic' : 'static'} | ${route.stage} | ${route.evidence} | ${route.probe ?? ''} |`,
+    ),
+    '',
+    '## Services',
+    '',
+    '| Service | Proto | Surfaces |',
+    '| --- | --- | --- |',
+    ...matrix.services.map(
+      (service) => `| ${service.name} | ${service.proto} | ${service.surfaces.join(', ')} |`,
+    ),
+    '',
+    '## Generated methods',
+    '',
+    '| Method | Stream | Status | Evidence |',
+    '| --- | --- | --- | --- |',
+    ...matrix.methods.map(
+      (method) =>
+        `| \`${method.key}\` | ${method.stream} | ${method.status} | ${method.evidence} |`,
+    ),
+    '',
+  ];
+  return `${lines.join('\n')}\n`;
+}
