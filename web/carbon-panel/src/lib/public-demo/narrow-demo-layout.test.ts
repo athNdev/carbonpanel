@@ -132,7 +132,12 @@ test('deep links scroll the shell scrollport instead of the document', () => {
 	assert.match(helper, /else \{\s*panel\.scrollIntoView\(\{ block: 'start' \}\);/);
 	assert.match(
 		serverPage,
-		/return \(\) => \{\s*disposed = true;\s*stop\?\.\(\);\s*\};/,
+		/if \(deepLinkScrollSettled\) \{[\s\S]*?Keep that helper alive[\s\S]*?return;/,
+		'data loading does not tear down a helper that is still settling'
+	);
+	assert.match(
+		serverPage,
+		/onDestroy\(\(\) => \{\s*deepLinkDisposed = true;\s*deepLinkStop\?\.\(\);\s*\}\);/,
 		'component teardown stops the observer and listeners'
 	);
 });

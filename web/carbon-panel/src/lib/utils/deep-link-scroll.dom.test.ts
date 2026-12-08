@@ -46,22 +46,45 @@ interface Fixture {
 	cleanup: () => void;
 }
 
-function mountFixture(): Fixture {
+interface FixtureOptions {
+	/** Lets a test grow the scrollport's content above the panel. */
+	scrollHeight?: () => number;
+	pollMs?: number;
+	settleMs?: number;
+	minTrackMs?: number;
+	maxTrackMs?: number;
+}
+
+function mountFixture(options: FixtureOptions = {}): Fixture {
 	const scroller = document.createElement('div');
 	const panel = document.createElement('div');
 	scroller.appendChild(panel);
 	document.body.appendChild(scroller);
+	if (options.scrollHeight) {
+		Object.defineProperty(scroller, 'scrollHeight', {
+			configurable: true,
+			get: options.scrollHeight
+		});
+	}
 
 	const added: string[] = [];
 	const removed: string[] = [];
 	const scrolls: number[] = [];
 	const nativeAdd = scroller.addEventListener.bind(scroller);
 	const nativeRemove = scroller.removeEventListener.bind(scroller);
-	scroller.addEventListener = ((type: string, listener: EventListenerOrEventListenerObject, options?: AddEventListenerOptions) => {
+	scroller.addEventListener = ((
+		type: string,
+		listener: EventListenerOrEventListenerObject,
+		options?: AddEventListenerOptions
+	) => {
 		added.push(type);
 		nativeAdd(type, listener, options);
 	}) as typeof scroller.addEventListener;
-	scroller.removeEventListener = ((type: string, listener: EventListenerOrEventListenerObject, options?: EventListenerOptions) => {
+	scroller.removeEventListener = ((
+		type: string,
+		listener: EventListenerOrEventListenerObject,
+		options?: EventListenerOptions
+	) => {
 		removed.push(type);
 		nativeRemove(type, listener, options);
 	}) as typeof scroller.removeEventListener;
@@ -74,7 +97,11 @@ function mountFixture(): Fixture {
 		panel,
 		scroller,
 		isActive: () => true,
-		resizeObserver: FakeResizeObserver as unknown as typeof ResizeObserver
+		resizeObserver: FakeResizeObserver as unknown as typeof ResizeObserver,
+		pollMs: options.pollMs ?? 100,
+		settleMs: options.settleMs ?? 150,
+		minTrackMs: options.minTrackMs ?? 1000,
+		maxTrackMs: options.maxTrackMs ?? 4000
 	});
 
 	const observer = FakeResizeObserver.instances[0];
@@ -117,6 +144,55 @@ test('aligning the shell scrollport leaves the document scroll position alone', 
 	} finally {
 		window.scrollTo = originalScrollTo;
 		fixture.cleanup();
+		fixture.scroller.remove();
+	}
+});
+
+test('content growing above the panel re-aligns the scrollport after the first frame', async () => {
+	let scrollHeight = 600;
+	const fixture = mountFixture({
+		scrollHeight: () => scrollHeight,
+		pollMs: 5,
+		settleMs: 15,
+		minTrackMs: 10,
+		maxTrackMs: 500
+	});
+	try {
+		const initial = fixture.scrolls.length;
+
+		// Async content above the panel grows the scrollport without resizing the
+		// panel itself; the observer alone never sees this.
+		scrollHeight = 1400;
+		await new Promise((resolve) => setTimeout(resolve, 40));
+
+		assert.ok(
+			fixture.scrolls.length > initial,
+			'the helper re-aligns when the scrollport geometry changes'
+		);
+	} finally {
+		fixture.cleanup();
+		fixture.scroller.remove();
+	}
+});
+
+test('teardown clears the geometry watcher', async () => {
+	let scrollHeight = 600;
+	const fixture = mountFixture({
+		scrollHeight: () => scrollHeight,
+		pollMs: 5,
+		settleMs: 15,
+		minTrackMs: 10,
+		maxTrackMs: 500
+	});
+	try {
+		fixture.cleanup();
+		const afterTeardown = fixture.scrolls.length;
+
+		scrollHeight = 1400;
+		await new Promise((resolve) => setTimeout(resolve, 40));
+
+		assert.equal(fixture.scrolls.length, afterTeardown, 'the geometry watcher stops with teardown');
+	} finally {
 		fixture.scroller.remove();
 	}
 });

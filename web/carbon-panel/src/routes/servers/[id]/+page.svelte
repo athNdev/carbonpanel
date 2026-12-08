@@ -13,7 +13,7 @@ one at https://mozilla.org/MPL/2.0/.
 	import { displayPreferences } from '$lib/display-preferences.svelte';
 
 	const { metricsExpanded } = displayPreferences;
-	import { onMount, tick, untrack } from 'svelte';
+	import { onDestroy, onMount, tick, untrack } from 'svelte';
 	import { SvelteURL } from 'svelte/reactivity';
 	import { rpcClient, wasRpcErrorToasted } from '$lib/api/rpc-client';
 	import { triggerStreamDownload } from '$lib/api/stream-download';
@@ -189,8 +189,22 @@ one at https://mozilla.org/MPL/2.0/.
 			: null;
 	})();
 	let deepLinkScrollSettled = deepLinkTab === null;
+	let deepLinkStop: (() => void) | undefined;
+	let deepLinkDisposed = false;
+	onDestroy(() => {
+		deepLinkDisposed = true;
+		deepLinkStop?.();
+	});
 	$effect(() => {
-		if (deepLinkScrollSettled) return;
+		if (deepLinkScrollSettled) {
+			// Data loading can re-run this effect while the helper is still settling
+			// the panel. Keep that helper alive; only a tab switch or teardown ends it.
+			if (activeTab !== deepLinkTab) {
+				deepLinkStop?.();
+				deepLinkStop = undefined;
+			}
+			return;
+		}
 		if (activeTab !== deepLinkTab) {
 			deepLinkScrollSettled = true;
 			return;
@@ -199,27 +213,20 @@ one at https://mozilla.org/MPL/2.0/.
 		const panel = document.getElementById(`server-detail-tabs-panel-${deepLinkTab}`);
 		if (!panel) return;
 		deepLinkScrollSettled = true;
-		// The helper is created after a tick so the panel has mounted. Cleanup can
-		// arrive before then (tab switch or SPA navigation), so it holds a mutable
-		// stopper that is a no-op until the helper exists.
-		let disposed = false;
-		let stop: (() => void) | undefined;
+		// Teardown can arrive before the tick resolves (tab switch or SPA
+		// navigation), so the callback checks the component and tab first.
 		void tick().then(() => {
-			if (disposed || activeTab !== deepLinkTab) return;
+			if (deepLinkDisposed || activeTab !== deepLinkTab) return;
 			// OSS-547: scroll the app's own scrollport, not the document. The shell is
 			// viewport-height, so letting scrollIntoView walk every ancestor can shift
 			// the whole shell off screen at narrow widths (the Players panel is taller
 			// than the phone viewport) and hides the first roster row entirely.
-			stop = trackDeepLinkPanel({
+			deepLinkStop = trackDeepLinkPanel({
 				panel,
 				scroller: document.getElementById('carbon-main'),
 				isActive: () => activeTab === deepLinkTab
 			});
 		});
-		return () => {
-			disposed = true;
-			stop?.();
-		};
 	});
 
 	// OSS-464: the editable sections (Overview → Server Settings, Configuration,
