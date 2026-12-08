@@ -210,22 +210,31 @@ one at https://mozilla.org/MPL/2.0/.
 			return;
 		}
 		if (loading || !server) return;
-		const panel = document.getElementById(`server-detail-tabs-panel-${deepLinkTab}`);
-		if (!panel) return;
 		deepLinkScrollSettled = true;
 		// Teardown can arrive before the tick resolves (tab switch or SPA
-		// navigation), so the callback checks the component and tab first.
+		// navigation), so the callback checks the component and tab first. The
+		// lookup also waits for the commit: the active tab's panel is not in the
+		// DOM yet on the effect pass that flips loading to false.
 		void tick().then(() => {
-			if (deepLinkDisposed || activeTab !== deepLinkTab) return;
-			// OSS-547: scroll the app's own scrollport, not the document. The shell is
-			// viewport-height, so letting scrollIntoView walk every ancestor can shift
-			// the whole shell off screen at narrow widths (the Players panel is taller
-			// than the phone viewport) and hides the first roster row entirely.
-			deepLinkStop = trackDeepLinkPanel({
-				panel,
-				scroller: document.getElementById('carbon-main'),
-				isActive: () => activeTab === deepLinkTab
-			});
+			const startedAt = performance.now();
+			const startWhenReady = () => {
+				if (deepLinkDisposed || activeTab !== deepLinkTab) return;
+				const panel = document.getElementById(`server-detail-tabs-panel-${deepLinkTab}`);
+				if (!panel) {
+					if (performance.now() - startedAt < 1000) requestAnimationFrame(startWhenReady);
+					return;
+				}
+				// OSS-547: scroll the app's own scrollport, not the document. The shell is
+				// viewport-height, so letting scrollIntoView walk every ancestor can shift
+				// the whole shell off screen at narrow widths (the Players panel is taller
+				// than the phone viewport) and hides the first roster row entirely.
+				deepLinkStop = trackDeepLinkPanel({
+					panel,
+					scroller: document.getElementById('carbon-main'),
+					isActive: () => activeTab === deepLinkTab
+				});
+			};
+			startWhenReady();
 		});
 	});
 
