@@ -95,7 +95,6 @@ SPDX-License-Identifier: MPL-2.0
 	let compatBusy = $state(false);
 	let compatError = $state<unknown>(null);
 	let bindLevelName = $state('world');
-	let bindWindow = $state<'now' | 'next_restart' | 'idle'>('now');
 	let confirmOpen = $state(false);
 	let bindBusy = $state(false);
 	let pendingOperation = $state<{
@@ -426,7 +425,7 @@ SPDX-License-Identifier: MPL-2.0
 				serverId: captured.serverId,
 				levelName: captured.levelName,
 				revisionId: captured.revisionId,
-				window: bindWindow,
+				window: 'now',
 				requestId: newWorldRequestId('bind'),
 				entryId
 			});
@@ -878,13 +877,6 @@ SPDX-License-Identifier: MPL-2.0
 								disabled={bindBusy}
 							/>
 						</div>
-						<div class="min-w-0">
-							<CarbonSelect label="Change window" bind:value={bindWindow}>
-								<option value="now">Now (stops the server)</option>
-								<option value="next_restart">Next restart</option>
-								<option value="idle">When idle</option>
-							</CarbonSelect>
-						</div>
 						<CarbonButton
 							kind="secondary"
 							size="sm"
@@ -1010,7 +1002,7 @@ SPDX-License-Identifier: MPL-2.0
 				From: {description.binding ? shortId(description.binding.revisionId) : 'no library binding'}
 			</p>
 			<p>To: {shortId(selectedRevisionId)} ({selectedRevision?.mcVersion || 'version unknown'})</p>
-			<p>Window: {bindWindow}</p>
+			<p>Window: now (stops the server)</p>
 			<p class="pt-1">
 				Library revisions are immutable and are never overwritten. The server receives its own
 				writable clone; existing level bytes are preserved. An uncertain outcome is journaled for

@@ -334,6 +334,27 @@ func TestBinderRevalidatesConfiguredLevelUnderAdmission(t *testing.T) {
 	}
 }
 
+func TestBindRefusesUnscheduledWindows(t *testing.T) {
+	ctx := context.Background()
+	var binder Binder
+	for _, window := range []string{"next_restart", "idle"} {
+		_, err := binder.Bind(ctx, BindRequest{
+			ServerID: "srv-1", RevisionID: "wld_1", Window: window,
+		})
+		if !errors.Is(err, ErrUnsupported) {
+			t.Fatalf("window %q error = %v, want ErrUnsupported", window, err)
+		}
+		if !strings.Contains(err.Error(), "publishes immediately") {
+			t.Fatalf("window %q error = %v, want immediate-publish refusal", window, err)
+		}
+	}
+	if _, err := binder.Bind(ctx, BindRequest{
+		ServerID: "srv-1", RevisionID: "wld_1", Window: "later",
+	}); err == nil || !strings.Contains(err.Error(), "unknown bind window") {
+		t.Fatalf("unknown window error = %v, want unknown bind window", err)
+	}
+}
+
 func TestBindStagesPublishesAndRestarts(t *testing.T) {
 	ctx := context.Background()
 	store := newWorldTestStore(t)
