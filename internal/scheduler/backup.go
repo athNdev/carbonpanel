@@ -765,8 +765,16 @@ func (s *Scheduler) startServerAfterBackup(ctx context.Context, server *storage.
 	if err := dockerCli.StartContainer(ctx, server.ContainerID); err != nil {
 		return err
 	}
+	// The restart after an archive owns only the status it established and the
+	// start time. A whole-row save would roll back a routing claim made while
+	// the archive was being written (OSS-508).
 	server.Status = storage.StatusStarting
-	return s.store.UpdateServer(ctx, server)
+	now := time.Now()
+	server.LastStarted = &now
+	return s.store.UpdateServerFields(ctx, server.ID, map[string]interface{}{
+		"status":       storage.StatusStarting,
+		"last_started": now,
+	})
 }
 
 // sha256File returns the hex SHA256 of a file.

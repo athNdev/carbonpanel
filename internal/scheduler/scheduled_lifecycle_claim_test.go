@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/athNdev/carbon-panel/internal/db"
 	"github.com/athNdev/carbon-panel/internal/docker"
@@ -24,9 +25,11 @@ import (
 // exactly the window in which another actor can claim the server's routing.
 type lifecycleClaimAPI struct {
 	inspectRunning bool
+	inspectPaused  bool
 	stopNotFound   bool
 	onStart        func()
 	onStop         func()
+	onUnpause      func()
 }
 
 func (api *lifecycleClaimAPI) handler() http.Handler {
@@ -39,9 +42,12 @@ func (api *lifecycleClaimAPI) handler() http.Handler {
 		case strings.HasSuffix(r.URL.Path, "/info"):
 			_, _ = w.Write([]byte(`{"MemTotal":4294967296}`))
 		case strings.HasSuffix(r.URL.Path, "/json"):
-			if api.inspectRunning {
+			switch {
+			case api.inspectRunning:
 				_, _ = w.Write([]byte(`{"Id":"container","State":{"Running":true,"Status":"running"}}`))
-			} else {
+			case api.inspectPaused:
+				_, _ = w.Write([]byte(`{"Id":"container","State":{"Running":false,"Status":"paused"}}`))
+			default:
 				_, _ = w.Write([]byte(`{"Id":"container","State":{"Running":false,"Status":"exited"}}`))
 			}
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/stop"):
@@ -57,6 +63,14 @@ func (api *lifecycleClaimAPI) handler() http.Handler {
 			if api.onStart != nil {
 				api.onStart()
 			}
+			api.inspectRunning = true
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/unpause"):
+			if api.onUnpause != nil {
+				api.onUnpause()
+			}
+			api.inspectPaused = false
+			api.inspectRunning = true
 			w.WriteHeader(http.StatusNoContent)
 		default:
 			http.NotFound(w, r)
@@ -182,6 +196,10 @@ func TestBootStartPreservesRoutingClaim(t *testing.T) {
 	api := &lifecycleClaimAPI{}
 	s, store := newLifecycleClaimScheduler(t, api)
 	server := newLifecycleClaimServer(t, store, "boot-start")
+	oldStart := time.Now().Add(-time.Hour).Truncate(time.Second)
+	require.NoError(t, store.UpdateServerFields(ctx, server.ID, map[string]interface{}{
+		"last_started": oldStart,
+	}))
 
 	var claimed *db.Server
 	var claimErr error
@@ -196,4 +214,5 @@ func TestBootStartPreservesRoutingClaim(t *testing.T) {
 	require.Equal(t, db.StatusStarting, got.Status)
 	require.Equal(t, "original", got.ContainerID)
 	require.NotNil(t, got.LastStarted)
+	require.True(t, got.LastStarted.After(oldStart), "boot start did not record the start time it established")
 }

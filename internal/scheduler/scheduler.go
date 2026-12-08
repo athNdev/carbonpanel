@@ -1503,9 +1503,16 @@ func (s *Scheduler) executeStopTask(ctx context.Context, server *storage.Server,
 	if err != nil {
 		return "", err
 	}
-	server.Status = storage.StatusStopping
-	if err := s.store.UpdateServer(ctx, server); err != nil {
-		return "", fmt.Errorf("failed to record stop: %w", err)
+	// The stop owns only the status it is about to establish. A whole-row save
+	// would roll back a routing claim made while the stop was in flight
+	// (OSS-508).
+	if server.Status != storage.StatusStopping {
+		if err := s.store.UpdateServerFields(ctx, server.ID, map[string]interface{}{
+			"status": storage.StatusStopping,
+		}); err != nil {
+			return "", fmt.Errorf("failed to record stop: %w", err)
+		}
+		server.Status = storage.StatusStopping
 	}
 	window := docker.DefaultStopWindow
 	if cfg, cfgErr := s.store.GetServerConfig(ctx, server.ID); cfgErr == nil {
@@ -1515,11 +1522,19 @@ func (s *Scheduler) executeStopTask(ctx context.Context, server *storage.Server,
 	if err != nil {
 		return "", fmt.Errorf("failed to stop: %w", err)
 	}
+	// The completed stop owns only the outcome it observed: the stopped
+	// status, and the identity it lost when the container was already gone.
+	// A whole-row save would roll back a routing claim made while Docker was
+	// stopping the container (OSS-508).
+	fields := map[string]interface{}{
+		"status": storage.StatusStopped,
+	}
 	if !found {
 		server.ContainerID = ""
+		fields["container_id"] = ""
 	}
 	server.Status = storage.StatusStopped
-	if err := s.store.UpdateServer(ctx, server); err != nil {
+	if err := s.store.UpdateServerFields(ctx, server.ID, fields); err != nil {
 		return "", fmt.Errorf("server stopped but status could not be saved: %w", err)
 	}
 	if !found {

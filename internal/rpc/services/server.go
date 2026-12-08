@@ -3354,9 +3354,6 @@ func (s *ServerService) StartServer(ctx context.Context, req *connect.Request[v1
 		// Unpause owns only the status it established. A whole-row save of the
 		// pre-unpause snapshot would roll back a routing claim made while Docker
 		// was resuming the container (OSS-508).
-		// Unpause owns only the status it established. A whole-row save of the
-		// pre-unpause snapshot would roll back a routing claim made while Docker
-		// was resuming the container (OSS-508).
 		if err := s.store.UpdateServerFields(ctx, server.ID, map[string]interface{}{
 			"status": storage.StatusRunning,
 		}); err != nil {
@@ -3643,17 +3640,22 @@ func (s *ServerService) StopServer(ctx context.Context, req *connect.Request[v1.
 	}
 
 	if server.ContainerID == "" {
-		// If there's no container, server is already stopped
-		server.Status = storage.StatusStopped
-		if err := s.store.UpdateServer(ctx, server); err != nil {
-			s.log.Error("Failed to update server status: %v", err)
-			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("server stopped but status could not be saved: %w", err))
+		// If there's no container, server is already stopped. The stop owns
+		// only the stopped status; a whole-row save would roll back a routing
+		// claim made while the request was in flight (OSS-508).
+		if server.Status != storage.StatusStopped {
+			if err := s.store.UpdateServerFields(ctx, server.ID, map[string]interface{}{
+				"status": storage.StatusStopped,
+			}); err != nil {
+				s.log.Error("Failed to update server status: %v", err)
+				return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("server stopped but status could not be saved: %w", err))
+			}
+			server.Status = storage.StatusStopped
 		}
 		return connect.NewResponse(&v1.StopServerResponse{
 			Status: "stopped",
 		}), nil
 	}
-
 	if server.Status == storage.StatusDeepSleep {
 		// DEEPSLEEP containers are already exited: skip DockerStop, record the
 		// journaled no-op, clear the wake listener, and park as STOPPED.
@@ -3670,10 +3672,17 @@ func (s *ServerService) StopServer(ctx context.Context, req *connect.Request[v1.
 			s.log.Error("Failed to stop container: %v", stopErr)
 			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to stop server"))
 		}
-		server.Status = storage.StatusStopped
-		if err := s.store.UpdateServer(ctx, server); err != nil {
-			s.log.Error("Failed to update server status: %v", err)
-			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("server stopped but status could not be saved: %w", err))
+		// Deep-sleep stop owns only the stopped status. A whole-row save would
+		// roll back a routing claim made while the request was in flight
+		// (OSS-508).
+		if server.Status != storage.StatusStopped {
+			if err := s.store.UpdateServerFields(ctx, server.ID, map[string]interface{}{
+				"status": storage.StatusStopped,
+			}); err != nil {
+				s.log.Error("Failed to update server status: %v", err)
+				return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("server stopped but status could not be saved: %w", err))
+			}
+			server.Status = storage.StatusStopped
 		}
 		if s.bus != nil {
 			s.bus.Emit(ctx, events.Event{
@@ -3707,11 +3716,17 @@ func (s *ServerService) StopServer(ctx context.Context, req *connect.Request[v1.
 	window := s.interactiveStopWindow(ctx, server)
 
 	// Persist stopping before the save window so a panel restart resumes the
-	// stop instead of starting the JVM again.
-	server.Status = storage.StatusStopping
-	if err := s.store.UpdateServer(ctx, server); err != nil {
-		s.log.Error("Failed to persist stopping status: %v", err)
-		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to record stop: %w", err))
+	// stop instead of starting the JVM again. The stop owns only that status; a
+	// whole-row save would roll back a routing claim made while the stop is in
+	// flight (OSS-508).
+	if server.Status != storage.StatusStopping {
+		if err := s.store.UpdateServerFields(ctx, server.ID, map[string]interface{}{
+			"status": storage.StatusStopping,
+		}); err != nil {
+			s.log.Error("Failed to persist stopping status: %v", err)
+			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to record stop: %w", err))
+		}
+		server.Status = storage.StatusStopping
 	}
 
 	// Drop the player route before the save wait so the proxy is not held open.
@@ -3741,14 +3756,22 @@ func (s *ServerService) StopServer(ctx context.Context, req *connect.Request[v1.
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to stop server"))
 	}
 
+	// The completed stop owns only the outcome it observed: the stopped
+	// status, and the identity it lost when the container was already gone. A
+	// whole-row save would roll back a routing claim made while Docker was
+	// stopping the container (OSS-508).
+	fields := map[string]interface{}{
+		"status": storage.StatusStopped,
+	}
 	// If container wasn't found, clean up stale reference
 	if !found {
 		s.log.Warn("Container %s not found, cleaning up stale reference", server.ContainerID)
 		server.ContainerID = ""
+		fields["container_id"] = ""
 	}
 	server.Status = storage.StatusStopped
 
-	if err := s.store.UpdateServer(ctx, server); err != nil {
+	if err := s.store.UpdateServerFields(ctx, server.ID, fields); err != nil {
 		s.log.Error("Failed to update server status: %v", err)
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("server stopped but status could not be saved: %w", err))
 	}
