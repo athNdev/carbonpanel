@@ -44,7 +44,7 @@ test('the layer scale is tokenized and matches the app literals', () => {
 		['--carbon-z-scrim', '30'],
 		['--carbon-z-chrome', '40'],
 		['--carbon-z-overlay', '50'],
-		['--carbon-z-top', '60'],
+		['--carbon-z-top', '60']
 	] as const) {
 		assert.match(tokens, new RegExp(`${name}:\\s*${value};`), name);
 	}
