@@ -229,6 +229,7 @@ func applyBatch(ctx context.Context, store *storage.Store, log *logger.Logger, s
 		}
 		plan := PlanFor(server.Status, len(applied) > 0 || runtimeEngineChanged || routingRecreate)
 		plan.ModuleIDs = moduleIDs
+		plan.RoutingChanged = len(routingApplied) > 0
 		// A retry after publication succeeded but finalization failed finds no
 		// staged rows left to publish. PlanFor still describes a running server
 		// as needing a restart, so gate it on work this attempt actually did:

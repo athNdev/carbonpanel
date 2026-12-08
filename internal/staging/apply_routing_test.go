@@ -80,6 +80,32 @@ func TestCommitNextRestartAppliesStagedRouting(t *testing.T) {
 
 // A direct edit after staging moves the base. The restart commit must refuse
 // instead of overwriting it, and the batch stays staged for review.
+func TestApplyBatchMarksRoutingChangedBeforePublish(t *testing.T) {
+	ctx := context.Background()
+	store, _ := newStageStore(t)
+	createStageListener(t, store, "primary", 25565)
+	server := newRoutingStageServer(t, store, "routing-plan", "old.example.com", "primary")
+	server.Status = storage.StatusRunning
+	require.NoError(t, store.DB().Model(&storage.Server{}).Where("id = ?", server.ID).Update("status", server.Status).Error)
+
+	batchID := openBatch(t, store, server.ID, storage.UpdateWindowNextRestart, nil, 0)
+	_, err := store.StageServerRoutingUpdateExpectingRevision(ctx, server.ID, map[string]any{
+		"proxy_hostname":    "new.example.com",
+		"proxy_listener_id": "primary",
+	}, storage.UpdateWindowNextRestart, nil, 0, batchID, 0)
+	require.NoError(t, err)
+	batch, err := store.GetUpdateBatch(ctx, batchID)
+	require.NoError(t, err)
+
+	var plan Plan
+	require.NoError(t, ApplyBatch(ctx, store, nil, server, *batch, func(_ context.Context, _ *storage.Server, got Plan) error {
+		plan = got
+		return nil
+	}))
+	assert.True(t, plan.RoutingChanged, "the publisher needs to refresh the listener")
+	assert.True(t, plan.Restart)
+}
+
 func TestCommitNextRestartRefusesMovedStagedRouting(t *testing.T) {
 	ctx := context.Background()
 	store, _ := newStageStore(t)
