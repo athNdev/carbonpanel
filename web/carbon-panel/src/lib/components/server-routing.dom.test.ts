@@ -43,11 +43,15 @@ const { create } = await import('@bufbuild/protobuf');
 const { rpcClient } = await import('$lib/api/rpc-client');
 const { ServerSchema, ServerStatus } = await import('$lib/proto/carbonpanel/v1/common_pb');
 const { dirtySectionEntries } = await import('$lib/stores/dirty-sections.svelte');
+const { loadScheduledBatch, resetScheduledBatch } = await import('$lib/stores/scheduled-batch');
 const { default: ServerRouting } = await import('./server-routing.svelte');
 
 const originalProxyClient = rpcClient.proxy;
+const originalConfigClient = rpcClient.config;
 afterEach(() => {
 	(rpcClient as unknown as { proxy: typeof originalProxyClient }).proxy = originalProxyClient;
+	(rpcClient as unknown as { config: typeof originalConfigClient }).config = originalConfigClient;
+	resetScheduledBatch();
 	toasts.length = 0;
 	successToasts.length = 0;
 });
@@ -101,23 +105,71 @@ function routingInfo(hostname: string, listenerId = 'primary') {
 
 type UpdateRequest = { serverId: string; proxyHostname: string; requireStopped?: boolean };
 
+type StageRequest = {
+	serverId: string;
+	proxyHostname: string;
+	proxyListenerId: string;
+	expectedBatchId: string;
+	expectedBatchRevision: bigint;
+};
+
 function installProxy(options: {
 	hostname?: string;
+	listenerId?: string;
 	routes?: Array<{ hostname: string; serverId: string; active: boolean }>;
 	update?: () => Promise<void>;
+	stage?: (request: StageRequest) => Promise<void>;
 }) {
 	let current = options.hostname ?? '';
 	const requests: UpdateRequest[] = [];
+	const stageRequests: StageRequest[] = [];
 	(rpcClient as unknown as { proxy: Record<string, unknown> }).proxy = {
-		getServerRouting: async () => routingInfo(current),
+		getServerRouting: async () => routingInfo(current, options.listenerId),
 		getProxyRoutes: async () => ({ routes: options.routes ?? [] }),
 		updateServerRouting: async (request: UpdateRequest) => {
 			requests.push({ ...request });
 			await options.update?.();
 			current = request.proxyHostname;
+		},
+		stageServerRouting: async (request: StageRequest) => {
+			stageRequests.push({ ...request });
+			await options.stage?.(request);
 		}
 	};
-	return { requests };
+	return { requests, stageRequests };
+}
+
+type ScheduledBatchRead = {
+	open: boolean;
+	batchId: string;
+	revision: bigint;
+	window: unknown;
+	applyAtUnix: bigint;
+	idleMinutes: number;
+	legacyCron: boolean;
+	items: Array<{ id: string; kind: string; action: string; summary: string }>;
+};
+
+function installScheduledBatch(overrides: Partial<ScheduledBatchRead> = {}) {
+	const reads: ScheduledBatchRead[] = [];
+	const batch: ScheduledBatchRead = {
+		open: true,
+		batchId: 'batch-1',
+		revision: 7n,
+		window: undefined,
+		applyAtUnix: 0n,
+		idleMinutes: 0,
+		legacyCron: false,
+		items: [{ id: 'item-runtime', kind: 'runtime', action: 'update', summary: 'Runtime memory' }],
+		...overrides
+	};
+	(rpcClient as unknown as { config: Record<string, unknown> }).config = {
+		getUpdateBatch: async () => {
+			reads.push(batch);
+			return batch;
+		}
+	};
+	return { reads };
 }
 
 function mountUi(serverProp = server) {
@@ -478,7 +530,8 @@ test('a proxy-mode switch stays a draft with a reason while the server runs', as
 		assert.deepEqual(routing.saveEligibility?.(), {
 			canSave: false,
 			partial: true,
-			reason: 'Stop the server before saving: it recreates the container.'
+			reason:
+				'Stop the server before saving: it recreates the container. Add another change to the scheduled batch to schedule this routing change instead.'
 		});
 		assert.match(view.target.textContent ?? '', /Stop the server before saving/);
 		assert.equal(routing.schedule, undefined, 'routing offers no fictitious scheduling control');
@@ -1135,6 +1188,123 @@ test('a conflict refusal for the current draft stays on the field with focus', a
 		}
 	} finally {
 		update.resolve();
+		view.destroy();
+	}
+});
+
+test('a restart-only routing change schedules into the open batch without claiming a live save', async () => {
+	const proxy = installProxy({ hostname: 'alpha.example.com', listenerId: '' });
+	const scheduled = installScheduledBatch();
+	await loadScheduledBatch('srv-1');
+	const view = mountUi(runningServer);
+
+	try {
+		await flush();
+		const input = hostnameInput(view.target);
+		typeInto(input, 'beta.example.com');
+		await flush(10);
+		const scheduleButtons = buttonsNamed(view.target, 'Schedule for Next Restart');
+		assert.equal(
+			scheduleButtons.length,
+			2,
+			'both the header and card actions offer the scheduled path'
+		);
+		assert.equal(
+			buttonsNamed(view.target, 'Save Changes').length,
+			0,
+			'the live save is not offered before the listener exists'
+		);
+
+		scheduleButtons[0].click();
+		await flush();
+
+		assert.equal(proxy.requests.length, 0, 'no live update is attempted');
+		assert.equal(proxy.stageRequests.length, 1, 'the change is staged once');
+		assert.equal(proxy.stageRequests[0].serverId, 'srv-1');
+		assert.equal(proxy.stageRequests[0].proxyHostname, 'beta.example.com');
+		assert.equal(proxy.stageRequests[0].proxyListenerId, '');
+		assert.equal(proxy.stageRequests[0].expectedBatchId, 'batch-1', 'the reviewed batch is pinned');
+		assert.equal(proxy.stageRequests[0].expectedBatchRevision, 7n, 'the revision is pinned');
+		assert.ok(scheduled.reads.length >= 2, 'the batch is reloaded after staging');
+		assert.ok(
+			successToasts.some((message) => message.includes('live route is unchanged')),
+			'the confirmation says the live route did not change'
+		);
+		assert.equal(
+			input.value,
+			'alpha.example.com',
+			'the field returns to the live baseline until the restart applies'
+		);
+	} finally {
+		view.destroy();
+	}
+});
+
+test('a staging conflict refusal stays on the hostname field and reports failure', async () => {
+	const proxy = installProxy({
+		hostname: 'alpha.example.com',
+		listenerId: '',
+		stage: async () => {
+			throw new Error('[already_exists] hostname "taken.example.com" is already in use');
+		}
+	});
+	installScheduledBatch();
+	await loadScheduledBatch('srv-1');
+	const view = mountUi(runningServer);
+
+	try {
+		await flush();
+		const input = hostnameInput(view.target);
+		typeInto(input, 'taken.example.com');
+		await flush(10);
+		buttonsNamed(view.target, 'Schedule for Next Restart')[0].click();
+		await flush();
+
+		assert.equal(proxy.stageRequests.length, 1);
+		assert.equal(proxy.requests.length, 0, 'a refused schedule never becomes a live save');
+		assert.equal(input.getAttribute('aria-invalid'), 'true');
+		assert.equal(
+			view.target.querySelector('#routing-save-reason')?.textContent?.trim(),
+			'Hostname already in use by another server'
+		);
+		assert.equal(
+			input.value,
+			'taken.example.com',
+			'the refused draft stays in the field for correction'
+		);
+		assert.equal(successToasts.length, 0, 'a refusal is never reported as success');
+	} finally {
+		view.destroy();
+	}
+});
+
+test('a live save whose listener did not change reports that failure instead of success', async () => {
+	const listenerFailure = new Error(
+		'proxy listener did not report a route for "beta.example.com" on listener primary'
+	);
+	installProxy({
+		hostname: 'alpha.example.com',
+		update: async () => {
+			throw listenerFailure;
+		}
+	});
+	const view = mountUi();
+
+	try {
+		await flush();
+		const input = hostnameInput(view.target);
+		typeInto(input, 'beta.example.com');
+		await flush(10);
+		saveButton(view.target).click();
+		await flush();
+
+		assert.ok(
+			toasts.some((message) => message === listenerFailure.message),
+			'the listener refusal is shown verbatim'
+		);
+		assert.equal(successToasts.length, 0, 'the route change is not claimed as saved');
+		assert.equal(input.value, 'beta.example.com', 'the unapplied draft remains for retry');
+	} finally {
 		view.destroy();
 	}
 });
