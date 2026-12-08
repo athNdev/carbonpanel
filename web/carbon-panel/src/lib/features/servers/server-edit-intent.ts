@@ -68,35 +68,95 @@ export interface ServerEditFieldRule {
 	readonly effect: ServerEditEffect;
 	/** True when the field can join a typed Server patch batch. */
 	readonly schedulable: boolean;
+	/**
+	 * True when a scheduled change to this field takes effect only on the next
+	 * restart. The generated settings catalog must carry this marker so the
+	 * section, the shared bar and the schedule intent cannot drift into an
+	 * immediate apply. Every schedulable field uses the typed Server patch,
+	 * whose contract admits only Next restart.
+	 */
+	readonly nextRestartOnly: boolean;
 }
 
 export const SERVER_EDIT_FIELD_RULES: Readonly<Record<ServerEditField, ServerEditFieldRule>> = {
-	name: { label: 'Server Name', effect: 'metadata', schedulable: true },
-	description: { label: 'Description', effect: 'metadata', schedulable: false },
-	port: { label: 'Port', effect: 'stopped-only', schedulable: false },
-	maxPlayers: { label: 'Max Players', effect: 'stopped-only', schedulable: false },
-	memory: { label: 'Memory', effect: 'runtime', schedulable: true },
-	modLoader: { label: 'Mod Loader', effect: 'runtime', schedulable: true },
-	mcVersion: { label: 'Minecraft Version', effect: 'runtime', schedulable: true },
-	loaderVersion: { label: 'Loader Version', effect: 'runtime', schedulable: true },
-	dockerImage: { label: 'Docker Image', effect: 'runtime', schedulable: true },
-	detached: { label: 'Detached Mode', effect: 'metadata', schedulable: false },
-	autoStart: { label: 'Auto Start', effect: 'metadata', schedulable: false },
-	tpsCommand: { label: 'TPS Command', effect: 'metadata', schedulable: false },
-	autoHibernate: { label: 'Freeze on Idle', effect: 'metadata', schedulable: false },
+	name: { label: 'Server Name', effect: 'metadata', schedulable: true, nextRestartOnly: true },
+	description: {
+		label: 'Description',
+		effect: 'metadata',
+		schedulable: false,
+		nextRestartOnly: false
+	},
+	port: { label: 'Port', effect: 'stopped-only', schedulable: false, nextRestartOnly: false },
+	maxPlayers: {
+		label: 'Max Players',
+		effect: 'stopped-only',
+		schedulable: false,
+		nextRestartOnly: false
+	},
+	memory: { label: 'Memory', effect: 'runtime', schedulable: true, nextRestartOnly: true },
+	modLoader: { label: 'Mod Loader', effect: 'runtime', schedulable: true, nextRestartOnly: true },
+	mcVersion: {
+		label: 'Minecraft Version',
+		effect: 'runtime',
+		schedulable: true,
+		nextRestartOnly: true
+	},
+	loaderVersion: {
+		label: 'Loader Version',
+		effect: 'runtime',
+		schedulable: true,
+		nextRestartOnly: true
+	},
+	dockerImage: { label: 'Docker Image', effect: 'runtime', schedulable: true, nextRestartOnly: true },
+	detached: {
+		label: 'Detached Mode',
+		effect: 'metadata',
+		schedulable: false,
+		nextRestartOnly: false
+	},
+	autoStart: { label: 'Auto Start', effect: 'metadata', schedulable: false, nextRestartOnly: false },
+	tpsCommand: {
+		label: 'TPS Command',
+		effect: 'metadata',
+		schedulable: false,
+		nextRestartOnly: false
+	},
+	autoHibernate: {
+		label: 'Freeze on Idle',
+		effect: 'metadata',
+		schedulable: false,
+		nextRestartOnly: false
+	},
 	idleTimeoutMinutes: {
 		label: 'Idle minutes before freeze',
 		effect: 'metadata',
-		schedulable: false
+		schedulable: false,
+		nextRestartOnly: false
 	},
-	autoDeepSleep: { label: 'Deep Sleep on Idle', effect: 'metadata', schedulable: false },
+	autoDeepSleep: {
+		label: 'Deep Sleep on Idle',
+		effect: 'metadata',
+		schedulable: false,
+		nextRestartOnly: false
+	},
 	deepSleepTimeoutMinutes: {
 		label: 'Idle minutes before deep sleep',
 		effect: 'metadata',
-		schedulable: false
+		schedulable: false,
+		nextRestartOnly: false
 	},
-	additionalPorts: { label: 'Additional Ports', effect: 'stopped-only', schedulable: false },
-	dockerOverrides: { label: 'Docker Overrides', effect: 'stopped-only', schedulable: false }
+	additionalPorts: {
+		label: 'Additional Ports',
+		effect: 'stopped-only',
+		schedulable: false,
+		nextRestartOnly: false
+	},
+	dockerOverrides: {
+		label: 'Docker Overrides',
+		effect: 'stopped-only',
+		schedulable: false,
+		nextRestartOnly: false
+	}
 };
 
 /** The explicit stop-only runtime inputs from the Stable 2.2 design. */
@@ -183,6 +243,13 @@ export interface ServerEditEligibility {
 	readonly canSave: boolean;
 	readonly partial: boolean;
 	readonly reason: string;
+	/**
+	 * True when this section's pending schedule contains a field that applies
+	 * only on the next restart. The shared bar reads this registered decision
+	 * instead of re-classifying fields itself, and an open batch on another
+	 * window must refuse the append.
+	 */
+	readonly nextRestartOnly: boolean;
 }
 
 function sameSerialized(left: unknown, right: unknown): boolean {
@@ -396,9 +463,12 @@ export function planServerEdit(
 		leftovers: changed.filter((field) => !immediate.includes(field)),
 		canSaveImmediately: immediate.length > 0,
 		canSchedule: schedulable.length > 0,
-		// Every schedulable Overview field (name included) uses the typed Server
-		// patch, whose admission accepts only Next restart.
-		nextRestartOnly: schedulable.length > 0,
+		// Read the marker from the field catalog rather than assuming it from
+		// schedulability: a future schedulable field with a different window
+		// must not inherit the Next-restart lock by accident.
+		nextRestartOnly: schedulable.some(
+			(field) => SERVER_EDIT_FIELD_RULES[field].nextRestartOnly
+		),
 		includesRuntime
 	};
 }
@@ -473,7 +543,8 @@ export function serverEditEligibility(
 	return {
 		canSave: plan.canSaveImmediately,
 		partial: plan.leftovers.length > 0,
-		reason: serverEditRemainingMessage(plan, form, options)
+		reason: serverEditRemainingMessage(plan, form, options),
+		nextRestartOnly: plan.nextRestartOnly
 	};
 }
 
@@ -577,6 +648,11 @@ export function buildImmediateRequest(
 export interface ScheduledServerFieldChange {
 	readonly field: SchedulableServerField;
 	readonly label: string;
+	/**
+	 * Copied from the settings catalog for this field. A change marked here
+	 * must never be sent through an immediate save.
+	 */
+	readonly nextRestartOnly: boolean;
 	/** The value to publish. An empty string is a deliberate clear. */
 	readonly value: string;
 	/** The loaded value the operator reviewed; sent for compare-and-set. */
@@ -594,6 +670,8 @@ export interface ServerScheduleIntent {
 	readonly changes: readonly ScheduledServerFieldChange[];
 	readonly includesName: boolean;
 	readonly includesRuntime: boolean;
+	/** True when any reviewed change applies only on the next restart. */
+	readonly nextRestartOnly: boolean;
 }
 
 export function buildServerScheduleIntent(
@@ -609,9 +687,11 @@ export function buildServerScheduleIntent(
 		) {
 			continue;
 		}
+		const rule = SERVER_EDIT_FIELD_RULES[field];
 		changes.push({
 			field: field as SchedulableServerField,
-			label: SERVER_EDIT_FIELD_RULES[field].label,
+			label: rule.label,
+			nextRestartOnly: rule.nextRestartOnly,
 			value: String(form[field] ?? ''),
 			original: String(baseline[field] ?? '')
 		});
@@ -622,7 +702,8 @@ export function buildServerScheduleIntent(
 		includesName: changes.some((change) => change.field === 'name'),
 		includesRuntime: changes.some(
 			(change) => SERVER_EDIT_FIELD_RULES[change.field].effect === 'runtime'
-		)
+		),
+		nextRestartOnly: changes.some((change) => change.nextRestartOnly)
 	};
 }
 

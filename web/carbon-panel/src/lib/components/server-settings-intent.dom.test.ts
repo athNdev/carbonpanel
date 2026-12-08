@@ -343,6 +343,7 @@ test('an active runtime edit schedules Next restart through the typed fixture', 
 			{
 				field: 'mcVersion',
 				label: 'Minecraft Version',
+				nextRestartOnly: true,
 				value: '1.20.6',
 				original: '1.21.1'
 			}
@@ -401,12 +402,14 @@ test('a loader family change schedules an explicit pin clear through the typed f
 			{
 				field: 'modLoader',
 				label: 'Mod Loader',
+				nextRestartOnly: true,
 				value: 'forge',
 				original: 'fabric'
 			},
 			{
 				field: 'loaderVersion',
 				label: 'Loader Version',
+				nextRestartOnly: true,
 				value: '',
 				original: '0.16.5'
 			}
@@ -462,7 +465,13 @@ test('a name-only schedule is locked to Next restart because it uses the typed p
 		assert.equal(stages[0].intent.includesName, true);
 		assert.equal(stages[0].intent.includesRuntime, false);
 		assert.deepEqual(stages[0].intent.changes, [
-			{ field: 'name', label: 'Server Name', value: 'renamed', original: 'alpha' }
+			{
+				field: 'name',
+				label: 'Server Name',
+				nextRestartOnly: true,
+				value: 'renamed',
+				original: 'alpha'
+			}
 		]);
 	} finally {
 		ui.destroy();
@@ -523,7 +532,7 @@ test('the Overview floating bar schedules 2045 MB from a running 2048 MB server 
 		assert.equal(schedule.disabled, false);
 		assert.match(
 			ui.settingsTarget.textContent ?? '',
-			/memory can be scheduled for\s+the next restart/,
+			/memory can be scheduled only\s+for the next restart/,
 			'the active notice names memory as schedulable'
 		);
 		assert.doesNotMatch(ui.settingsTarget.textContent ?? '', /Ports, memory and max players/);
@@ -544,6 +553,7 @@ test('the Overview floating bar schedules 2045 MB from a running 2048 MB server 
 			{
 				field: 'memory',
 				label: 'Memory',
+				nextRestartOnly: true,
 				value: '2045',
 				original: '2048'
 			}
@@ -712,6 +722,7 @@ test('a compatible Next restart append stages the footer draft through the bar',
 			{
 				field: 'mcVersion',
 				label: 'Minecraft Version',
+				nextRestartOnly: true,
 				value: '1.20.6',
 				original: '1.21.1'
 			}
@@ -908,12 +919,14 @@ test('switching a pinned fabric server to vanilla schedules an explicit pin clea
 			{
 				field: 'modLoader',
 				label: 'Mod Loader',
+				nextRestartOnly: true,
 				value: 'vanilla',
 				original: 'fabric'
 			},
 			{
 				field: 'loaderVersion',
 				label: 'Loader Version',
+				nextRestartOnly: true,
 				value: '',
 				original: '0.16.5'
 			}

@@ -70,7 +70,7 @@
 	function saveEligibilityOf(entry: DirtySectionEntry): DirtySectionSaveEligibility {
 		if (entry.saveEligibility) return entry.saveEligibility();
 		const ready = entry.saveReady?.() !== false;
-		return { canSave: ready, partial: !ready, reason: '' };
+		return { canSave: ready, partial: !ready, reason: '', nextRestartOnly: false };
 	}
 
 	function hasPendingDraft(entry: DirtySectionEntry): boolean {
@@ -134,7 +134,11 @@
 	 * existing window.
 	 */
 	const scheduleNextRestartOnly = $derived(
-		schedulable.some((entry) => entry.scheduleWindowPolicy?.() === 'next_restart')
+		schedulable.some(
+			(entry) =>
+				entry.scheduleWindowPolicy?.() === 'next_restart' ||
+				saveEligibilityOf(entry).nextRestartOnly === true
+		)
 	);
 	/** A first batch can be started only after a settled, closed read. */
 	const canSchedule = $derived(
@@ -689,7 +693,9 @@
 							type="button"
 							class="focus-ring inline-flex min-h-10 w-full cursor-pointer items-center justify-center gap-[var(--carbon-button-icon-gap)] border border-border bg-card px-3 font-sans text-xs whitespace-nowrap text-foreground transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-8 sm:w-auto"
 							disabled={savingAll || anySaving || addingToBatch}
-							title="Stage these changes and choose when they apply"
+							title={scheduleNextRestartOnly
+								? 'Stage these changes; they apply only on the next restart'
+								: 'Stage these changes and choose when they apply'}
 							onclick={() => (scheduleOpen = true)}
 						>
 							<CalendarClock class="h-3.5 w-3.5" aria-hidden="true" />

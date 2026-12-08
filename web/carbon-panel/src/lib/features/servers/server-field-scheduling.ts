@@ -198,6 +198,14 @@ const defaultAdapter: ServerFieldSchedulingAdapter = {
 		if (intent.changes.length === 0) {
 			throw new ServerFieldStageError('No server settings changes can be scheduled.');
 		}
+		if (intent.nextRestartOnly && options.window.choice !== 'next_restart') {
+			// The catalog marks these changes next-restart-only. Refuse before
+			// touching the RPC; never downgrade the review to another window and
+			// never fall back to an immediate apply.
+			throw new ServerFieldStageError(
+				'These server changes apply only on the next restart. Choose Next restart to schedule them. Your draft was kept and nothing was staged.'
+			);
+		}
 		const window = runtimeWindow(options.window);
 		const request = create(StageServerRuntimeUpdateRequestSchema, {
 			serverId: intent.serverId,

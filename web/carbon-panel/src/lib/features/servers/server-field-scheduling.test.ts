@@ -96,20 +96,23 @@ function installServerStub(
 }
 
 function intent(
-	changes: Array<{ field: string; value: string; original?: string }>,
+	changes: Array<{ field: string; value: string; original?: string; nextRestartOnly?: boolean }>,
 	includesName = false,
-	includesRuntime = false
+	includesRuntime = false,
+	nextRestartOnly = true
 ): ServerScheduleIntent {
 	return {
 		serverId: 'srv-1',
 		changes: changes.map((change) => ({
 			field: change.field as ServerScheduleIntent['changes'][number]['field'],
 			label: change.field,
+			nextRestartOnly: change.nextRestartOnly ?? nextRestartOnly,
 			value: change.value,
 			original: change.original ?? ''
 		})),
 		includesName,
-		includesRuntime
+		includesRuntime,
+		nextRestartOnly
 	};
 }
 
@@ -210,6 +213,45 @@ test('a deliberate loader pin clear is sent as a present empty value', async () 
 	);
 	assert.equal(calls.request.expectedBatchId, '', 'no reviewed batch is an explicit empty id');
 	assert.equal(calls.request.expectedBatchRevision, 0n);
+});
+
+test('the catalog next-restart marker refuses a timed window before any RPC', async () => {
+	const calls = installServerStub();
+	await assert.rejects(
+		() =>
+			serverFieldScheduling().stage(
+				intent([{ field: 'name', value: 'renamed', original: 'alpha' }], true, false),
+				{
+					window: { choice: 'at_time', applyAtUnix: 1_700_000_000, idleMinutes: 0 },
+					expectedBatchId: 'batch-7',
+					expectedRevision: 5
+				}
+			),
+		(error: Error) =>
+			/apply only on the next restart/i.test(error.message) &&
+			/draft was kept/i.test(error.message)
+	);
+	assert.equal(calls.request.serverId, undefined, 'the marker refusal happens before the RPC');
+	assert.equal(calls.immediateCalls, 0, 'a refusal never falls back to an immediate apply');
+});
+
+test('a second stage reuses the reviewed batch id and revision fence', async () => {
+	const calls = installServerStub({ staged: true, batch: { batchId: 'batch-7', revision: 6n } });
+	const reviewed = nextRestart('batch-7', 5);
+
+	await serverFieldScheduling().stage(
+		intent([{ field: 'mcVersion', value: '1.20.6' }], false, true),
+		reviewed
+	);
+	assert.equal(calls.request.expectedBatchId, 'batch-7');
+	assert.equal(calls.request.expectedBatchRevision, 5n);
+
+	await serverFieldScheduling().stage(
+		intent([{ field: 'memory', value: '2048', original: '4096' }], false, true),
+		{ ...reviewed, expectedRevision: 6 }
+	);
+	assert.equal(calls.request.expectedBatchId, 'batch-7', 'the same open batch is joined');
+	assert.equal(calls.request.expectedBatchRevision, 6n, 'the refreshed revision is the next fence');
 });
 
 test('a timed or idle runtime window is refused before any RPC', async () => {
