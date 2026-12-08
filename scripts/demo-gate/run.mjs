@@ -11,7 +11,7 @@
 //   fixtures, two-context isolation and matrix drift check fail closed.
 //
 // Artifact (a real production demo build):
-//   node scripts/demo-gate/run.mjs --artifact <dir> [--head <sha>] [--target artifact]
+//   node scripts/demo-gate/run.mjs --artifact <dir> --head <sha> [--target artifact]
 //   Serves the build from the same disposable origin and drives first visit,
 //   badge, deep links, a representative write, two independent visitors,
 //   reset, reserved-path refusal, desktop/narrow and light/dark.
@@ -71,12 +71,15 @@ const LIMITS = [
   'Modelled bytes, provider content and real Minecraft behavior are outside this gate.',
 ];
 
-function parseArgs(argv) {
+const ALLOWED_OPTIONS = new Set(['self-test', 'update-matrix', 'artifact', 'out', 'head', 'target']);
+
+export function parseArgs(argv) {
   const args = {};
   for (let i = 0; i < argv.length; i++) {
     const key = argv[i];
     if (!key.startsWith('--')) throw new Error(`unexpected argument ${key}`);
     const name = key.slice(2);
+    if (!ALLOWED_OPTIONS.has(name)) throw new Error(`unknown option --${name}`);
     const next = argv[i + 1];
     if (next === undefined || next.startsWith('--')) args[name] = true;
     else {
@@ -85,6 +88,16 @@ function parseArgs(argv) {
     }
   }
   return args;
+}
+
+export function assertManifestHead(manifest, head) {
+  assert(head, 'artifact eligibility needs --head <sha>');
+  assert(/^[0-9a-f]{40}$/.test(head), '--head must be a 40-character lowercase commit SHA');
+  assert(
+    manifest?.sourceCommit === head,
+    `manifest sourceCommit ${manifest?.sourceCommit ?? 'missing'} does not match head ${head}`,
+  );
+  return `manifest names head ${head}`;
 }
 
 async function record(checks, id, stage, fn) {
@@ -437,7 +450,18 @@ export async function runArtifactGate({
     return `sourceCommit ${read.manifest.sourceCommit}, profile ${read.manifest.buildProfile}, digest ${digest}`;
   });
 
-  if (manifestIssues.length > 0) {
+  const headIssues = [];
+  try {
+    assertManifestHead(read.manifest, head);
+  } catch (error) {
+    headIssues.push(error instanceof Error ? error.message : String(error));
+  }
+  await record(checks, 'artifact.manifest-head', 'artifact', async () => {
+    assert(headIssues.length === 0, headIssues.join('; '));
+    return `manifest names head ${head}`;
+  });
+
+  if (manifestIssues.length > 0 || headIssues.length > 0) {
     // Do not spend a full browser journey on an artifact whose identity is
     // already invalid: report the refusal, keep every artifact check
     // unpassed, and let the same atomic predicate reject the stage.
@@ -445,7 +469,7 @@ export async function runArtifactGate({
       id: 'artifact.exercise',
       stage: 'artifact',
       status: 'skipped',
-      detail: 'artifact identity invalid; browser exercise skipped',
+      detail: 'artifact identity or head invalid; browser exercise skipped',
     });
     return {
       checks: checks.map((check) =>
@@ -831,7 +855,7 @@ async function main() {
     return;
   }
   throw new Error(
-    'usage: node scripts/demo-gate/run.mjs --self-test | --artifact <dir> [--head <sha>] [--target artifact|public] | --update-matrix',
+    'usage: node scripts/demo-gate/run.mjs --self-test | --artifact <dir> --head <sha> [--target artifact|public] | --update-matrix',
   );
 }
 

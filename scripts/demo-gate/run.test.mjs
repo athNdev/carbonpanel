@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { assertNoErrorPage } from './run.mjs';
+import { assertManifestHead, assertNoErrorPage, parseArgs } from './run.mjs';
 
 function fakePage({ headings = [], alerts = [] } = {}) {
   const groups = new Map([
@@ -60,4 +60,33 @@ test('assertNoErrorPage rejects the Studio refusal message on its own', async ()
     ),
     /route rendered an app error state/,
   );
+});
+
+const HEAD = 'a'.repeat(40);
+
+test('assertManifestHead binds the manifest source to the supplied head', () => {
+  assert.equal(assertManifestHead({ sourceCommit: HEAD }, HEAD), `manifest names head ${HEAD}`);
+});
+
+test('assertManifestHead rejects a missing, malformed or mismatched head', () => {
+  assert.throws(
+    () => assertManifestHead({ sourceCommit: HEAD }, null),
+    /artifact eligibility needs --head/,
+  );
+  assert.throws(
+    () => assertManifestHead({ sourceCommit: HEAD }, 'not-a-sha'),
+    /40-character lowercase commit SHA/,
+  );
+  assert.throws(
+    () => assertManifestHead({ sourceCommit: HEAD }, 'b'.repeat(40)),
+    /does not match head/,
+  );
+});
+
+test('parseArgs rejects an unknown option instead of silently ignoring it', () => {
+  assert.deepEqual(parseArgs(['--artifact', 'tmp/demo-build', '--head', HEAD]), {
+    artifact: 'tmp/demo-build',
+    head: HEAD,
+  });
+  assert.throws(() => parseArgs(['--headles', HEAD]), /unknown option --headles/);
 });

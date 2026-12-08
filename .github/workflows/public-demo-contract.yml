@@ -130,6 +130,7 @@ jobs:
         run: |
           node scripts/demo-gate/run.mjs \
             --artifact web/carbon-panel/demo-build \
+            --head "$(git rev-parse HEAD)" \
             --target artifact \
             --out tmp/demo-gate-output
 
