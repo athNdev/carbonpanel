@@ -42,9 +42,10 @@ is disconnected or unfocusable (the last removal hides the card, or a read error
 swaps in the error branch), the visible telemetry heading takes focus. A removal
 in flight blocks Escape, the backdrop and the close button. The floating bar
 keeps its persistent anchor, and a refused append returns focus to its Add
-action. That action stays focusable with `aria-disabled`/`aria-busy`; its guard
-rejects a second activation, success lands on the anchor, and an unrelated save
-stays natively disabled.
+action. That action stays mounted and focusable with `aria-disabled`/`aria-busy`
+through its own request and the follow-up batch read; its guard rejects a second
+activation, success lands on the anchor, and an unrelated save stays natively
+disabled.
 
 # Consequences
 

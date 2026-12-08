@@ -1273,6 +1273,10 @@ test('a delayed append keeps focus on the action and ignores repeated activation
 	const gate = new Promise<void>((resolve) => {
 		release = resolve;
 	});
+	let releaseRefresh: () => void = () => {};
+	const refreshGate = new Promise<void>((resolve) => {
+		releaseRefresh = resolve;
+	});
 	// Mirror the real section: staging flips saving true, which makes
 	// scheduleReady false before the section becomes clean.
 	function publishInFlight() {
@@ -1307,6 +1311,12 @@ test('a delayed append keeps focus on the action and ignores repeated activation
 	const ui = mountUi(CarbonFloatingActionBar, { serverId: 'srv-1', onSelectSection: () => {} });
 	try {
 		await flush();
+		// Gate the follow-up authoritative read so the test can inspect the
+		// handoff window that used to unmount the busy action.
+		batchRead = async () => {
+			await refreshGate;
+			return openBatch({ batchId: 'batch-9', revision: 2n });
+		};
 		const addButton = findButton(barElement(), 'Add to scheduled batch');
 		assert.ok(addButton, 'the open batch offers the append action');
 		addButton.focus();
@@ -1344,6 +1354,24 @@ test('a delayed append keeps focus on the action and ignores repeated activation
 		);
 
 		release();
+		await flush(40);
+
+		const refreshing = findButton(barElement(), 'Add to scheduled batch');
+		assert.ok(refreshing, 'the action stays mounted through the follow-up batch read');
+		assert.equal(refreshing.disabled, false, 'the refreshing action stays focusable');
+		assert.equal(
+			refreshing.getAttribute('aria-disabled'),
+			'true',
+			'the refreshing action still reports aria-disabled'
+		);
+		assert.equal(refreshing.getAttribute('aria-busy'), 'true', 'the refreshing action still says it is working');
+		assert.equal(
+			document.activeElement,
+			refreshing,
+			'a delayed append keeps focus on the action through the batch refresh instead of document.body'
+		);
+
+		releaseRefresh();
 		await flush(150);
 
 		const restored = findButton(barElement(), 'Add to scheduled batch');
@@ -1356,6 +1384,7 @@ test('a delayed append keeps focus on the action and ignores repeated activation
 		assert.equal(configuration.flags.dirty, true, 'the refused edits stay dirty');
 		assert.deepEqual(toasts.errors, ['The scheduled batch changed since it was reviewed.']);
 	} finally {
+		releaseRefresh();
 		console.error = originalConsoleError;
 		toasts.restore();
 		dirtySections.unregister('configuration');
