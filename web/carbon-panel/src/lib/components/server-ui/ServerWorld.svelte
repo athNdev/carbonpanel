@@ -542,6 +542,7 @@ SPDX-License-Identifier: MPL-2.0
 			<CarbonButton
 				kind="primary"
 				size="sm"
+				disabled={loading && canReadWorlds}
 				onclick={() => onopenmap(activeMapKey)}
 				class="justify-center"
 			>

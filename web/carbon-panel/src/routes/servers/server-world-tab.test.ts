@@ -39,6 +39,8 @@ test('world tab opens the server map dialog with an opaque world key', () => {
 	assert.match(component, /WorldRef_Kind\.LIBRARY_BINDING/);
 	assert.match(component, /WorldRef_Kind\.SERVER_LOCAL/);
 	assert.match(component, /onopenmap\(activeMapKey\)/);
+	assert.doesNotMatch(component, /if\s*\(activeMapKey\)/);
+	assert.match(component, /disabled=\{loading && canReadWorlds\}/);
 	assert.match(detail, /url.searchParams.set\('map', worldKey\)/);
 	assert.match(detail, /presentation="dialog"/);
 	assert.match(component, /resolve\('\/library'\)/);
