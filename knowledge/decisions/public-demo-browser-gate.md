@@ -34,27 +34,27 @@ and therefore modeled with evidence saying it refuses. Non-pending evidence
 names a repo path and exact handler anchor; a missing path, wrong anchor or
 stale registration fails. No checked-in method may remain `pending`.
 
-Eligibility is atomic per stage. `baseline` needs only harness and matrix
-evidence. `artifact` adds first visit, badge, deep links with probes, write
-read-back, two independent visitors, reset, reserved-path refusal, storage and
-responsive/theme checks. Every route must end with zero external requests and
-zero socket attempts, including late font loads. Dynamic samples must resolve to
-seeded content, including the opaque `w1.` world key; the host serves that dot-bearing
-key and extensionless routes (even under a dotted parent) as the SPA shell, while
-missing assets, dot-bearing final segments, traversal and reserved prefixes stay JSON
-refusals. Probes require loaded content and reject app-level errors, and `public` adds
-manifest/head identity and zero pending methods; any missing, failed or skipped check blocks the stage.
+Eligibility is atomic per stage: `baseline` needs harness/matrix evidence, while
+`artifact` adds first visit, badge, deep links, keyboard create, write read-back,
+two visitors, reset-by-name, reserved-path refusal, storage and responsive
+checks. Identity requires present, non-empty, equal `demo.json`/`version.json`
+versions (and `demo-manifest.json` when set) plus rendered `[data-demo-banner]`
+provenance `Source <head12>` at desktop width, so restamped JSON cannot pass
+while the SPA shows another revision. Routes end with zero external requests and
+socket attempts; dynamic samples resolve seeded content, including the opaque
+`w1.` key, and the host serves it and extensionless routes as the SPA shell while
+missing assets, traversal and reserved prefixes stay JSON refusals. Probes reject
+app-level errors; `public` adds manifest/head identity and zero pending methods,
+and missing, failed or skipped checks block the stage.
 
 # Alternatives
 
-Embedding demo handlers would make the gate validate its own fixture. A
-hand-maintained route/RPC list would drift silently. A live controller would make
-the gate non-disposable and unable to run before the demo exists. A
-service-worker-only check would miss first-load and native-socket attempts.
+Embedding handlers would validate our own fixture; a hand-maintained route/RPC list
+would drift; a live controller would make the gate non-disposable and unable to
+run before the demo exists. A service-worker-only check would miss first-load and native-socket attempts.
 
 # Consequence
 
-The demo build must expose a manifest, a visible demo badge, a reset control,
-seeded start/stop actions and theme attributes; these are observable hooks, not
-an implementation prescription. Publishing belongs to the artifact and promotion
-workflow. Baseline evidence never substitutes for artifact or live acceptance.
+The demo build must expose a manifest, visible demo badge, reset control, seeded
+start/stop actions and theme attributes (observable hooks, not an implementation).
+Publishing belongs to artifact/promotion; baseline evidence never substitutes for artifact or live acceptance.

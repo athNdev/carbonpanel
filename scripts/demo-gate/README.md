@@ -55,7 +55,7 @@ overrides the directory. Exit code is `0` when the requested stage is eligible,
 | Stage | Required evidence |
 | --- | --- |
 | `baseline` | Static-origin contract, request allowlist, every seeded violation rejected (including a request that arrives after initial idle), two-context isolation, no credentials, generated matrix exactly in sync with routes and protobuf contracts, and every modeled/unavailable declaration matching a resolved service registration. |
-| `artifact` | Baseline plus: anonymous first visit, visible demo badge, every route direct-loads and shows its content probe, a representative write reads back, two visitors stay independent across reload, reset restores the seed, reserved paths fail closed, no cookies or token storage, desktop/narrow and light/dark render without overflow, and every navigated route has a settled network window with zero external requests and zero socket attempts. |
+| `artifact` | Baseline plus: anonymous first visit, visible demo badge, the rendered banner provenance paragraph `Source <head12>` matching the compiled bytes, every route direct-loads and shows its content probe, a real create journey submitted from the keyboard (focus `Previous`, `Tab` to the `Create Server` submit, `Enter`) with detail and inventory read-back, a representative write reads back, two visitors stay independent across reload and a fresh context never sees the created server, reset by name removes the created server and restores the seed, reserved paths fail closed, no cookies or token storage, desktop/narrow and light/dark render without overflow, and every navigated route has a settled network window with zero external requests and zero socket attempts. |
 | `public` | Artifact plus: every generated method has a modeled or explicitly unavailable disposition and the manifest source commit still matches the head under promotion. |
 
 Eligibility is atomic: every check required by the target stage must be present
@@ -103,6 +103,10 @@ skipped check makes the whole target ineligible; there is no partial pass. See
 
 ## Demo build contract
 
+Artifact mode serves prebuilt bytes: `--artifact` points at a directory that was
+already compiled and stamped, and the gate never rebuilds, restamps or otherwise
+changes it. What the gate reads is what a host would serve.
+
 The gate drives the real artifact and supplies no handlers, data or mock
 transport. A build that wants artifact-stage coverage must provide:
 
@@ -117,6 +121,18 @@ transport. A build that wants artifact-stage coverage must provide:
   extra, reordered or duplicated entry fails the gate.
   `scripts/web-demo-build.sh` stamps this file through
   `scripts/demo-gate/write-manifest.mjs`.
+- `demo.json` at the artifact root repeating the source commit
+  (`sourceRevision`, a 40-character SHA), the build profile and a non-empty
+  `version`; `version.json` at the root carrying the same non-empty `version`.
+  Both versions must be present and agree with each other, and both must agree
+  with `demo-manifest.json:version` when that field exists. A missing or empty
+  version is an explicit failure, never a skipped comparison.
+- `[data-demo-banner]` visible on every route with a provenance paragraph
+  reading `Source <first 12 characters of sourceCommit>` at widths of at least
+  640px. The gate asserts the rendered text, so JSON agreement alone is not
+  enough: an artifact whose compiled bytes show a different revision than
+  `--head` fails even when `demo.json`, `version.json` and `demo-manifest.json`
+  were restamped to agree.
 - `[data-demo-badge]` containing the configured text (`Demo`), always visible.
 - `[data-demo-reset]` which cancels pending demo work and restores the seed.
 - On `/servers`, seeded stopped servers expose `button[title="Start"]` and

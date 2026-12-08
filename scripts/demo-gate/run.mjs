@@ -563,6 +563,55 @@ export async function runArtifactGate({
       return `visible badge: ${text}`;
     });
 
+    // The badge text cannot prove the build published the source commit the
+    // gate verified: the banner renders a compile-time constant, so a restamped
+    // demo.json/version.json pair can pass JSON identity while the SPA shows a
+    // different revision. Read the provenance paragraph the user actually sees
+    // at the desktop viewport and bind it to --head.
+    await record(checks, 'artifact.demo-stamp.rendered', 'artifact', async () => {
+      const expected = `Source ${head.slice(0, 12)}`;
+      const banner = page.locator('[data-demo-banner]').first();
+      await banner.waitFor({ state: 'visible', timeout: 20000 });
+      const provenance = await page.evaluate(() => {
+        const root = document.querySelector('[data-demo-banner]');
+        if (!root) return { found: false, visible: false, text: '' };
+        const paragraph = [...root.querySelectorAll('p')].find((node) =>
+          (node.textContent ?? '').trim().startsWith('Source '),
+        );
+        if (!paragraph) {
+          return {
+            found: false,
+            visible: false,
+            text: (root.textContent ?? '').replace(/\s+/g, ' ').trim(),
+          };
+        }
+        const style = getComputedStyle(paragraph);
+        const rect = paragraph.getBoundingClientRect();
+        return {
+          found: true,
+          visible:
+            style.display !== 'none' &&
+            style.visibility !== 'hidden' &&
+            rect.width > 0 &&
+            rect.height > 0,
+          text: (paragraph.textContent ?? '').replace(/\s+/g, ' ').trim(),
+        };
+      });
+      assert(
+        provenance.found,
+        `[data-demo-banner] has no provenance paragraph; rendered banner text ${JSON.stringify(provenance.text)}`,
+      );
+      assert(
+        provenance.visible,
+        `[data-demo-banner] provenance paragraph is hidden at the primary viewport (width must be at least 640); expected ${JSON.stringify(expected)} but the rendered source is not observable (${JSON.stringify(provenance.text)})`,
+      );
+      assert(
+        provenance.text === expected,
+        `[data-demo-banner] provenance ${JSON.stringify(provenance.text)} does not match expected ${JSON.stringify(expected)}`,
+      );
+      return `rendered banner shows ${JSON.stringify(provenance.text)}`;
+    });
+
     const staticPaths = new Set(matrix.routes.filter((route) => !route.dynamic).map((route) => route.path));
     for (const route of matrix.routes) {
       let routeCapture = null;

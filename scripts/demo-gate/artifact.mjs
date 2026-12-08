@@ -183,15 +183,58 @@ export function readDemoStamp(root, { manifest = null, head = null } = {}) {
         `demo.json.profile ${JSON.stringify(profile)} does not match demo-manifest.json buildProfile ${JSON.stringify(manifestProfile)}`,
       );
     }
+  }
 
-    if (version && stamp.version !== version.version) {
+  // Version binding is non-vacuous: both surfaces must carry a non-empty
+  // version string, must agree with each other, and must agree with
+  // demo-manifest.json when that manifest records a version. A missing version
+  // is an explicit failure, never a silently skipped comparison.
+  const stampVersion = stamp?.version;
+  const versionVersion = version?.version;
+  if (stamp && !isNonEmptyString(stampVersion)) {
+    issues.push(
+      `demo.json.version ${JSON.stringify(stampVersion ?? null)} is missing or not a non-empty string`,
+    );
+  }
+  if (version && !isNonEmptyString(versionVersion)) {
+    issues.push(
+      `version.json.version ${JSON.stringify(versionVersion ?? null)} is missing or not a non-empty string`,
+    );
+  }
+  if (
+    isNonEmptyString(stampVersion) &&
+    isNonEmptyString(versionVersion) &&
+    stampVersion !== versionVersion
+  ) {
+    issues.push(
+      `demo.json.version ${JSON.stringify(stampVersion)} does not match version.json.version ${JSON.stringify(versionVersion)}`,
+    );
+  }
+  if (manifest && Object.prototype.hasOwnProperty.call(manifest, 'version')) {
+    const manifestVersion = manifest.version;
+    if (!isNonEmptyString(manifestVersion)) {
       issues.push(
-        `demo.json.version ${JSON.stringify(stamp.version ?? null)} does not match version.json.version ${JSON.stringify(version.version ?? null)}`,
+        `demo-manifest.json version ${JSON.stringify(manifestVersion ?? null)} is present but is not a non-empty string`,
       );
+    } else {
+      for (const [surface, value] of [
+        ['demo.json.version', stampVersion],
+        ['version.json.version', versionVersion],
+      ]) {
+        if (isNonEmptyString(value) && value !== manifestVersion) {
+          issues.push(
+            `${surface} ${JSON.stringify(value)} does not match demo-manifest.json version ${JSON.stringify(manifestVersion)}`,
+          );
+        }
+      }
     }
   }
 
   return { stamp, version, issues };
+}
+
+function isNonEmptyString(value) {
+  return typeof value === 'string' && value.trim() !== '';
 }
 
 /**

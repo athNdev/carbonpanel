@@ -337,6 +337,66 @@ test('demo-stamp rejects missing demo.json, revision drift, version drift and pr
   }
 });
 
+test('demo-stamp requires a non-empty version on both identity surfaces', () => {
+  const temporary = mkdtempSync(join(tmpdir(), 'demo-gate-version-missing-'));
+  const manifest = { buildProfile: PROFILE };
+  try {
+    writeDemoBuild(temporary);
+    restamp(temporary, (stamp) => {
+      delete stamp.version;
+    });
+    const missingStamp = readDemoStamp(temporary, { manifest, head: COMMIT });
+    const missingStampText = missingStamp.issues.join('; ');
+    assert.match(missingStampText, /demo\.json\.version/);
+    assert.match(missingStampText, /missing or not a non-empty string/, missingStampText);
+
+    writeDemoBuild(temporary);
+    writeFileSync(join(temporary, 'version.json'), `${JSON.stringify({})}\n`);
+    restamp(temporary, () => {});
+    const missingVersion = readDemoStamp(temporary, { manifest, head: COMMIT });
+    const missingVersionText = missingVersion.issues.join('; ');
+    assert.match(missingVersionText, /version\.json\.version/);
+    assert.match(missingVersionText, /missing or not a non-empty string/, missingVersionText);
+    assert.doesNotMatch(missingVersionText, /does not match version\.json/);
+
+    writeFileSync(join(temporary, 'version.json'), `${JSON.stringify({ version: '   ' })}\n`);
+    restamp(temporary, () => {});
+    const emptyVersion = readDemoStamp(temporary, { manifest, head: COMMIT });
+    assert.match(emptyVersion.issues.join('; '), /version\.json\.version "   " is missing or not a non-empty string/);
+  } finally {
+    rmSync(temporary, { recursive: true, force: true });
+  }
+});
+
+test('demo-stamp compares the version to demo-manifest.json when that field exists', () => {
+  const temporary = mkdtempSync(join(tmpdir(), 'demo-gate-version-manifest-'));
+  try {
+    writeDemoBuild(temporary);
+    const matches = readDemoStamp(temporary, {
+      manifest: { buildProfile: PROFILE, version: VERSION },
+      head: COMMIT,
+    });
+    assert.deepEqual(matches.issues, []);
+
+    const drift = readDemoStamp(temporary, {
+      manifest: { buildProfile: PROFILE, version: 'public-demo-other' },
+      head: COMMIT,
+    });
+    const driftText = drift.issues.join('; ');
+    assert.match(driftText, /demo\.json\.version/);
+    assert.ok(driftText.includes(VERSION), driftText);
+    assert.ok(driftText.includes('public-demo-other'), driftText);
+
+    const empty = readDemoStamp(temporary, {
+      manifest: { buildProfile: PROFILE, version: '' },
+      head: COMMIT,
+    });
+    assert.match(empty.issues.join('; '), /demo-manifest\.json version "" is present but is not a non-empty string/);
+  } finally {
+    rmSync(temporary, { recursive: true, force: true });
+  }
+});
+
 test('a demo-stamp mismatch joins the identity predicate and skips the browser exercise', async () => {
   const artifact = mkdtempSync(join(tmpdir(), 'demo-gate-stamp-skip-'));
   try {
