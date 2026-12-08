@@ -2,7 +2,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { join, resolve } from 'node:path';
-import { assertManifestHead, assertNoErrorPage, demoJourneyName, parseArgs, renderReport } from './run.mjs';
+import {
+  assertManifestHead,
+  assertNoErrorPage,
+  assertTargetCompatible,
+  demoJourneyName,
+  parseArgs,
+  renderReport,
+} from './run.mjs';
 import { evaluateEligibility } from './eligibility.mjs';
 
 function fakePage({ headings = [], alerts = [] } = {}) {
@@ -91,6 +98,24 @@ test('parseArgs rejects an unknown option instead of silently ignoring it', () =
     head: HEAD,
   });
   assert.throws(() => parseArgs(['--headles', HEAD]), /unknown option --headles/);
+});
+
+test('artifact runs target artifact and reject an explicit baseline or public target', () => {
+  assert.equal(assertTargetCompatible({ artifactDir: 'tmp/demo-build' }), 'artifact');
+  assert.equal(assertTargetCompatible({ target: 'artifact', artifactDir: 'tmp/demo-build' }), 'artifact');
+  assert.equal(assertTargetCompatible({ target: 'baseline' }), 'baseline');
+  assert.equal(assertTargetCompatible({ target: 'public' }), 'public');
+  assert.equal(assertTargetCompatible(), 'baseline');
+  const expected = (target) =>
+    `--artifact is incompatible with --target ${target}; an artifact run always evaluates stage artifact`;
+  assert.throws(
+    () => assertTargetCompatible({ target: 'baseline', artifactDir: 'tmp/demo-build' }),
+    { message: expected('baseline') },
+  );
+  assert.throws(
+    () => assertTargetCompatible({ target: 'public', artifactDir: 'tmp/demo-build' }),
+    { message: expected('public') },
+  );
 });
 
 test('demoJourneyName keeps a unique, inventory-safe suffix', () => {

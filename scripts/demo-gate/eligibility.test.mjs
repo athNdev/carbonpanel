@@ -115,6 +115,34 @@ test('the committed matrix does not block public eligibility on pending disposit
   assert.ok(!result.blockers.some((blocker) => /pending disposition/.test(blocker)));
 });
 
+test('counts only include checks considered by the target stage', () => {
+  const checks = [
+    { id: 'baseline.one', stage: 'baseline', status: 'passed' },
+    { id: 'artifact.one', stage: 'artifact', status: 'failed', artifactDigest: DIGEST },
+    { id: 'artifact.two', stage: 'artifact', status: 'skipped' },
+    { id: 'public.one', stage: 'public', status: 'failed' },
+  ];
+
+  const baselineResult = evaluateEligibility({ target: 'baseline', checks });
+  assert.equal(baselineResult.eligible, true, baselineResult.blockers.join('; '));
+  assert.deepEqual(baselineResult.counts, { passed: 1, failed: 0, skipped: 0 });
+  assert.ok(formatEligibility(baselineResult).includes('Checks: 1 passed, 0 failed, 0 skipped'));
+
+  const blockedBaseline = evaluateEligibility({
+    target: 'baseline',
+    checks: [checks[0], { id: 'baseline.two', stage: 'baseline', status: 'failed' }, checks[1]],
+  });
+  assert.equal(blockedBaseline.eligible, false);
+  assert.deepEqual(blockedBaseline.counts, { passed: 1, failed: 1, skipped: 0 });
+
+  const artifactResult = evaluateEligibility({ target: 'artifact', checks });
+  assert.equal(artifactResult.eligible, false);
+  assert.deepEqual(artifactResult.counts, { passed: 1, failed: 1, skipped: 1 });
+
+  const publicResult = evaluateEligibility({ target: 'public', checks });
+  assert.deepEqual(publicResult.counts, { passed: 1, failed: 2, skipped: 1 });
+});
+
 test('a skipped or missing required stage blocks the whole target', () => {
   const skipped = evaluateEligibility({
     target: 'artifact',

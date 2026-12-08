@@ -94,8 +94,15 @@ export function evaluateEligibility({
     }
   }
 
+  // Count only the checks this target actually considers. A baseline verdict
+  // must never sit above failed or skipped artifact-stage rows: those rows were
+  // not part of the decision and are reported in the table for context.
   const counts = { passed: 0, failed: 0, skipped: 0 };
-  for (const check of checks) counts[check.status] = (counts[check.status] ?? 0) + 1;
+  for (const check of checks) {
+    const index = stageIndex(check.stage);
+    if (index < 0 || index > targetIndex) continue;
+    counts[check.status] = (counts[check.status] ?? 0) + 1;
+  }
   return { eligible: blockers.length === 0, target, blockers, counts };
 }
 

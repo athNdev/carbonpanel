@@ -79,6 +79,12 @@ test('an artifact without a valid manifest is refused before a browser journey',
     assert.ok(ids.includes('artifact.manifest'));
     assert.ok(ids.includes('artifact.exercise'));
     assert.match(gate.eligibility.blockers.join(' '), /manifest/);
+    const report = readFileSync(join(out, 'report.md'), 'utf8');
+    assert.ok(report.includes('**INELIGIBLE for stage artifact**'), report);
+    assert.ok(report.includes('| artifact.exercise | artifact | skipped |'), report);
+    assert.ok(!/\| artifact\.exercise \| artifact \| fail \|/.test(report), report);
+    assert.ok(report.includes('Checks: 1 passed, 3 failed, 1 skipped'), report);
+    assert.ok(report.includes('- none (browser exercise skipped)'), report);
   } finally {
     rmSync(out, { recursive: true, force: true });
     rmSync(artifact, { recursive: true, force: true });

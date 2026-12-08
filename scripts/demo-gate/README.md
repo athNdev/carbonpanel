@@ -22,9 +22,9 @@ node scripts/demo-gate/run.mjs --self-test
 node scripts/demo-gate/run.mjs --artifact tmp/demo-build \
   --head "$(git rev-parse HEAD)" --target artifact
 
-# Public: additionally requires manifest head identity and no pending methods.
-node scripts/demo-gate/run.mjs --artifact tmp/demo-build \
-  --head "$(git rev-parse HEAD)" --target public
+# `--artifact` always evaluates stage `artifact`. Pairing it with another
+# explicit target is a usage error (exit 2) before any browser work.
+# `--target baseline` and `--target public` are only valid without `--artifact`.
 
 # Unit and browser tests for the gate itself.
 node --test scripts/demo-gate/
@@ -47,8 +47,8 @@ The browser driver is the locked Playwright package already used by
 Evidence is written to `tmp/demo-gate-output/<timestamp>/` (`gate.json`,
 `report.md`, `browser.json` when a browser ran, and screenshots). `--out`
 overrides the directory. Exit code is `0` when the requested stage is eligible,
-`1` when it is not, `2` on a setup error (for example no artifact directory or
-`index.html`).
+`1` when it is not, `2` on a setup error (for example no artifact directory,
+`index.html` missing, or `--artifact` combined with a non-artifact target).
 
 ## Stages and atomic eligibility
 

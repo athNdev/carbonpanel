@@ -105,6 +105,22 @@ export function assertManifestHead(manifest, head) {
 }
 
 /**
+ * Resolve the target stage for a run and reject contradictory CLI
+ * combinations. An artifact run evaluates only the artifact stage, so pairing
+ * `--artifact` with an explicit baseline or public target would print a
+ * verdict for a different stage than the one the rows describe.
+ */
+export function assertTargetCompatible({ target, artifactDir } = {}) {
+  const resolved = target ?? (artifactDir ? 'artifact' : 'baseline');
+  if (artifactDir && resolved !== 'artifact') {
+    throw new Error(
+      `--artifact is incompatible with --target ${resolved}; an artifact run always evaluates stage artifact`,
+    );
+  }
+  return resolved;
+}
+
+/**
  * Build a deterministic, unique server name for the create journey. Only
  * characters the inventory can render unambiguously survive; the suffix is
  * bounded so the name stays readable in a table row and a detail heading.
@@ -1008,6 +1024,9 @@ function evidencePaths(shots, outDir) {
 export function renderReport(result, { target, head, eligibility }) {
   const checks = result.checks ?? [];
   const screenshots = evidencePaths(result.shots ?? [], result.outDir);
+  const exerciseSkipped = checks.some(
+    (check) => check.id === 'artifact.exercise' && check.status === 'skipped',
+  );
   const [verdict, ...eligibilityDetail] = formatEligibility(eligibility).split('\n');
   const lines = [
     '# Public demo browser gate',
@@ -1037,7 +1056,11 @@ export function renderReport(result, { target, head, eligibility }) {
     '',
     'All paths are relative to this report\'s output directory.',
     '',
-    screenshots.length ? screenshots.map((shot) => `- \`${shot}\``).join('\n') : '- none in this stage',
+    screenshots.length
+      ? screenshots.map((shot) => `- \`${shot}\``).join('\n')
+      : exerciseSkipped
+        ? '- none (browser exercise skipped)'
+        : '- none in this stage',
     '',
     '## Limits',
     '',
@@ -1100,7 +1123,12 @@ async function main() {
     return;
   }
   if (typeof args.artifact === 'string') {
-    const target = typeof args.target === 'string' ? args.target : 'artifact';
+    // Validate before runArtifactGate: a contradictory target must be a usage
+    // error, never a browser run with a mislabelled verdict.
+    const target = assertTargetCompatible({
+      target: typeof args.target === 'string' ? args.target : undefined,
+      artifactDir: args.artifact,
+    });
     const result = await runArtifactGate({
       artifactDir: args.artifact,
       outDir,
@@ -1115,7 +1143,7 @@ async function main() {
     return;
   }
   throw new Error(
-    'usage: node scripts/demo-gate/run.mjs --self-test | --artifact <dir> --head <sha> [--target artifact|public] | --update-matrix',
+    'usage: node scripts/demo-gate/run.mjs --self-test | --artifact <dir> --head <sha> [--target artifact] | --update-matrix',
   );
 }
 
