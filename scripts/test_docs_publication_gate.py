@@ -828,6 +828,67 @@ class PagesBaselineTests(unittest.TestCase):
                 gate.fetch_prior_pages(
                     destination, artifacts, download, live, artifact_id="missing")
 
+    def test_no_match_error_names_live_candidate_and_skipped_deployment_facts(self):
+        live = b'{"schema_version":3}'
+        artifacts = [
+            {"id": self.ARTIFACT, "name": "github-pages", "expired": False,
+             "workflow_run": {"id": int(self.RUN), "head_sha": self.SHA}},
+            {"id": "999", "name": "github-pages", "expired": False,
+             "workflow_run": {"id": 44809544673, "head_sha": "8" * 40}},
+        ]
+
+        def bundle(content):
+            buffer = io.BytesIO()
+            with zipfile.ZipFile(buffer, "w") as archive:
+                archive.writestr("version-index.json", content)
+            return buffer.getvalue()
+
+        def download(artifact):
+            return bundle(b"stale" if artifact["id"] == self.ARTIFACT else b"older")
+
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaises(ValueError) as raised:
+                gate.fetch_prior_pages(
+                    Path(directory) / "prior", artifacts, download, live,
+                    run_id=self.RUN, unverified_deployments=["7951625248"])
+        message = str(raised.exception)
+        self.assertTrue(message.startswith(
+            "No Pages artifact matches the live version-index.json"))
+        self.assertIn("sha256:" + gate.sha256_bytes(live), message)
+        self.assertIn(f"artifact {self.ARTIFACT} (run {self.RUN}): "
+                      f"sha256:{gate.sha256_bytes(b'stale')}", message)
+        self.assertIn(f"artifact 999 (run 44809544673): "
+                      f"sha256:{gate.sha256_bytes(b'older')}", message)
+        self.assertIn("Deployment(s) skipped as unverified: 7951625248", message)
+        self.assertIn("explicit artifact id", message)
+
+    def test_verified_prior_identity_is_recorded_in_the_serialized_plan(self):
+        live = b'{"schema_version":3}'
+        artifacts = [
+            {"id": self.ARTIFACT, "name": "github-pages", "expired": False,
+             "workflow_run": {"id": int(self.RUN), "head_sha": self.SHA}},
+        ]
+
+        def download(artifact):
+            buffer = io.BytesIO()
+            with zipfile.ZipFile(buffer, "w") as archive:
+                archive.writestr("version-index.json", live)
+            return buffer.getvalue()
+
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(gate, "verify_prior_bytes", return_value=(True, [])):
+                evidence = gate.fetch_prior_pages(
+                    Path(directory) / "prior", artifacts, download, live,
+                    artifact_id=self.ARTIFACT, run_id=self.RUN)
+        # nightly_recovery serializes this evidence as plan["pages_baseline"], so a
+        # later recovery can restore the artifact without re-matching live bytes.
+        plan = json.loads(json.dumps({"pages_baseline": evidence}, sort_keys=True))
+        recorded = plan["pages_baseline"]
+        self.assertEqual((recorded["artifact_id"], recorded["run_id"],
+                          recorded["index_digest"]),
+                         (self.ARTIFACT, self.RUN,
+                          "sha256:" + gate.sha256_bytes(live)))
+
 
 class PagesBaselineProvenanceTests(unittest.TestCase):
     """A rollback's deployment SHA is not its live-byte source."""
