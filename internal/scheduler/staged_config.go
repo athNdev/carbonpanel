@@ -8,6 +8,7 @@ package scheduler
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"time"
@@ -107,7 +108,7 @@ func (s *Scheduler) publishStagedBatch(ctx context.Context, server *storage.Serv
 		recreated++
 	}
 	if server.ContainerID == "" || !plan.TouchesContainer() {
-		return nil
+		return s.refreshStagedRouting(ctx, server.ID, plan, false)
 	}
 	if plan.SaveAll && s.sender != nil {
 		if _, err := s.sender.SendCommand(ctx, server.ID, "save-all"); err != nil && s.log != nil {
@@ -140,7 +141,7 @@ func (s *Scheduler) publishStagedBatch(ctx context.Context, server *storage.Serv
 				return staging.UncertainPublishError(err)
 			}
 		}
-		return nil
+		return s.refreshStagedRouting(ctx, server.ID, plan, true)
 	}
 	if plan.Restart {
 		if _, err := dockerClient.StopContainer(ctx, server.ContainerID); err != nil {
@@ -152,6 +153,31 @@ func (s *Scheduler) publishStagedBatch(ctx context.Context, server *storage.Serv
 				return staging.UncertainPublishError(err)
 			}
 		}
+	}
+	return s.refreshStagedRouting(ctx, server.ID, plan, plan.TouchesContainer())
+}
+
+// refreshStagedRouting publishes a claimed route to the live proxy listener.
+// A failure before container mutation lets the batch compensate normally; after
+// mutation the batch is retained as uncertain so success is never reported
+// while the listener still serves the old route.
+func (s *Scheduler) refreshStagedRouting(ctx context.Context, serverID string, plan staging.Plan, postMutation bool) error {
+	if !plan.RoutingChanged {
+		return nil
+	}
+	if s.refreshRoute == nil {
+		err := fmt.Errorf("routing refresh is not configured for %s", serverID)
+		if postMutation {
+			return staging.UncertainPublishError(err)
+		}
+		return err
+	}
+	if err := s.refreshRoute(ctx, serverID); err != nil {
+		refreshErr := fmt.Errorf("refresh routing listener for %s: %w", serverID, err)
+		if postMutation {
+			return staging.UncertainPublishError(refreshErr)
+		}
+		return refreshErr
 	}
 	return nil
 }

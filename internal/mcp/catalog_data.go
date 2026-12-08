@@ -4,7 +4,7 @@
 
 package mcp
 
-const descriptorFingerprint = "43a7673d63acc241ba36ba245b58180cb57209d618fc067358d767a5534fb442"
+const descriptorFingerprint = "d2d42a03c0881825c84c42fa877812d6c2cceeef4cefc8589f9f716056798952"
 
 var rawCatalogEntries = []CatalogEntry{
 	{Procedure: "/carbonpanel.v1.ActivityService/ListActivityLogs", Service: "carbonpanel.v1.ActivityService", Method: "ListActivityLogs", Client: "NewActivityServiceClient", Scope: "activity/read[server_id]", Class: ClassExclude, Build: PanelBuildStableV140},
@@ -159,6 +159,7 @@ var rawCatalogEntries = []CatalogEntry{
 	{Procedure: "/carbonpanel.v1.ProxyService/GetServerRouting", Service: "carbonpanel.v1.ProxyService", Method: "GetServerRouting", Client: "NewProxyServiceClient", Scope: "proxy/read[server_id]", Class: ClassExclude, Build: PanelBuildStableV140},
 	{Procedure: "/carbonpanel.v1.ProxyService/GetVelocitySecret", Service: "carbonpanel.v1.ProxyService", Method: "GetVelocitySecret", Client: "NewProxyServiceClient", Scope: "settings/read", Class: ClassExclude, Build: PanelBuildStableV140},
 	{Procedure: "/carbonpanel.v1.ProxyService/RotateVelocitySecret", Service: "carbonpanel.v1.ProxyService", Method: "RotateVelocitySecret", Client: "NewProxyServiceClient", Scope: "proxy/update", Class: ClassExclude, Build: PanelBuildStableV140},
+	{Procedure: "/carbonpanel.v1.ProxyService/StageServerRouting", Service: "carbonpanel.v1.ProxyService", Method: "StageServerRouting", Client: "NewProxyServiceClient", Scope: "proxy/update[server_id]", Class: ClassExclude, Build: PanelBuildStableV140},
 	{Procedure: "/carbonpanel.v1.ProxyService/SyncVelocitySecretToServer", Service: "carbonpanel.v1.ProxyService", Method: "SyncVelocitySecretToServer", Client: "NewProxyServiceClient", Scope: "proxy/update[server_id]", Class: ClassExclude, Build: PanelBuildStableV140},
 	{Procedure: "/carbonpanel.v1.ProxyService/UpdateProxyConfig", Service: "carbonpanel.v1.ProxyService", Method: "UpdateProxyConfig", Client: "NewProxyServiceClient", Scope: "proxy/update", Class: ClassExclude, Build: PanelBuildStableV140},
 	{Procedure: "/carbonpanel.v1.ProxyService/UpdateProxyListener", Service: "carbonpanel.v1.ProxyService", Method: "UpdateProxyListener", Client: "NewProxyServiceClient", Scope: "proxy/update[id]", Class: ClassExclude, Build: PanelBuildStableV140},

@@ -116,6 +116,10 @@ type Scheduler struct {
 	// Nil means that part of a batch cannot be published.
 	recreateModule func(ctx context.Context, moduleID string) error
 
+	// refreshRoute republishes a server's routing row to the proxy listener.
+	// Nil means a routing-only change cannot be reported as applied.
+	refreshRoute func(ctx context.Context, serverID string) error
+
 	// admission is the shared in-process start gate, injected at composition
 	// root so scheduled and RPC starts contend on the same node key. Nil fails
 	// closed at the acquire helper.
@@ -228,6 +232,15 @@ func (s *Scheduler) SetModuleRecreator(recreate func(ctx context.Context, module
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.recreateModule = recreate
+}
+
+// SetRouteRefresher installs the live proxy-route update run after a staged
+// batch that claimed routing. The batch is not reported as applied when this
+// callback fails.
+func (s *Scheduler) SetRouteRefresher(refresh func(ctx context.Context, serverID string) error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.refreshRoute = refresh
 }
 
 func (s *Scheduler) dockerForNode(nodeID string) (*docker.Client, error) {

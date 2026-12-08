@@ -67,6 +67,9 @@ type Plan struct {
 	Recreate   bool
 	StartAfter bool
 	ModuleIDs  []string
+	// RoutingChanged means the batch claimed a routing row. The publisher must
+	// refresh the live listener before the batch is reported as applied.
+	RoutingChanged bool
 }
 
 // PlanFor chooses the container action for a server status. configChanged

@@ -22,9 +22,19 @@ one at https://mozilla.org/MPL/2.0/.
 		CardTitle
 	} from '$lib/components/ui/card';
 	import { Badge } from '$lib/components/ui/badge';
-	import { Loader2, Globe, Save, Copy, AlertCircle, CheckCircle2, XCircle } from '@lucide/svelte';
+	import {
+		Loader2,
+		Globe,
+		Save,
+		Copy,
+		AlertCircle,
+		CheckCircle2,
+		XCircle,
+		CalendarClock
+	} from '@lucide/svelte';
 	import { copyToClipboard as copyText } from '$lib/utils/clipboard';
 	import { dirtySections } from '$lib/stores/dirty-sections.svelte';
+	import { refreshScheduledBatch, scheduledBatch } from '$lib/stores/scheduled-batch';
 	import { revealAboveFloatingBar } from '$lib/features/servers/floating-bar-clearance';
 	import type { Server } from '$lib/proto/carbonpanel/v1/common_pb';
 	import { ServerStatus } from '$lib/proto/carbonpanel/v1/common_pb';
@@ -71,9 +81,14 @@ one at https://mozilla.org/MPL/2.0/.
 				hostname === '' ||
 				(hostname !== '' && !routingInfo?.proxyListenerId))
 	);
+	let stagedBatchOpen = $derived($scheduledBatch.serverId === server.id && $scheduledBatch.open);
+	let scheduleRequired = $derived(recreatesContainer && !confirmedStopped && stagedBatchOpen);
+	let stagedRoutingItem = $derived(
+		stagedBatchOpen ? $scheduledBatch.items.find((item) => item.kind === 'routing') : undefined
+	);
 	let modeSaveBlockedReason = $derived(
-		recreatesContainer && !confirmedStopped
-			? 'Stop the server before saving: it recreates the container.'
+		recreatesContainer && !confirmedStopped && !stagedBatchOpen
+			? 'Stop the server before saving: it recreates the container. Add another change to the scheduled batch to schedule this routing change instead.'
 			: ''
 	);
 	let hostnameInvalid = $derived(hostnameValidationError !== '');
@@ -190,7 +205,69 @@ one at https://mozilla.org/MPL/2.0/.
 	 * including a failed validation — while the buttons keep swallowing them.
 	 * On any failure `originalHostname` never moves, so the section stays dirty.
 	 */
+	/**
+	 * Stage a routing change that needs a container replacement into the open
+	 * next-restart batch. The live route is not claimed here: the response only
+	 * reports what the restart will apply. A refusal is shown as the backend
+	 * stated it instead of a generic failure.
+	 */
+	async function scheduleRouting(rethrow = false): Promise<void> {
+		if (!validateHostname(hostname)) {
+			if (rethrow) throw new Error(hostnameError || 'Invalid hostname');
+			return;
+		}
+		const batch = $scheduledBatch;
+		if (!batch.open || batch.serverId !== server.id) {
+			const reason =
+				'No scheduled next-restart batch is open. Add another change to the scheduled batch first, then schedule this routing change.';
+			hostnameServerError = reason;
+			if (!rethrow) toast.error(reason);
+			if (rethrow) throw new Error(reason);
+			return;
+		}
+
+		const sent = hostname;
+		const savedServerId = server.id;
+		const attempt = ++saveAttempt;
+		saving = true;
+		try {
+			await rpcClient.proxy.stageServerRouting({
+				serverId: savedServerId,
+				proxyHostname: sent,
+				proxyListenerId: routingInfo?.proxyListenerId ?? '',
+				expectedBatchId: batch.batchId,
+				expectedBatchRevision: BigInt(batch.revision || 0)
+			});
+			await refreshScheduledBatch(savedServerId);
+			if (server.id !== savedServerId) return;
+			toast.success(
+				'Routing change scheduled for the next restart. The live route is unchanged until then.'
+			);
+			// The live baseline did not move, so the draft returns to it. The
+			// scheduled item is what carries the proposed hostname.
+			hostname = originalHostname;
+			hostnameServerError = '';
+		} catch (error: unknown) {
+			if (server.id !== savedServerId) return;
+			const message = inlineRpcMessage(error, 'Failed to schedule the routing change');
+			if (message.includes('Conflict') || message.includes('already in use')) {
+				hostnameServerError = 'Hostname already in use by another server';
+			} else if (!rethrow && !wasRpcErrorToasted(error)) {
+				// The backend names the refusal (no open batch, stale batch, or
+				// a listener it cannot bind); repeating that reason is the honest
+				// report, not a made-up success.
+				toast.error(message);
+			}
+			if (rethrow) throw error instanceof Error ? error : new Error(message);
+		} finally {
+			if (attempt === saveAttempt) saving = false;
+		}
+	}
+
 	async function saveRouting(rethrow = false): Promise<void> {
+		if (scheduleRequired) {
+			return scheduleRouting(rethrow);
+		}
 		if (!validateHostname(hostname)) {
 			if (rethrow) throw new Error(hostnameError || 'Invalid hostname');
 			return;
@@ -246,7 +323,9 @@ one at https://mozilla.org/MPL/2.0/.
 				// when the bar rethrows, its aggregate message is the single
 				// report instead of a section copy plus the bar copy.
 				toast.error(
-					message.includes('confirmed stop') || message.includes('recreate the container')
+					message.includes('confirmed stop') ||
+						message.includes('recreate the container') ||
+						message.includes('proxy listener')
 						? message
 						: 'Failed to save routing configuration'
 				);
@@ -394,15 +473,18 @@ one at https://mozilla.org/MPL/2.0/.
 			<CarbonButton
 				kind="primary"
 				size="sm"
-				onclick={() => saveRouting(false)}
+				onclick={() => (scheduleRequired ? scheduleRouting(false) : saveRouting(false))}
 				disabled={!saveReady || saving}
+				data-routing-schedule={scheduleRequired ? '' : undefined}
 			>
 				{#if saving}
 					<Loader2 class="h-4 w-4 animate-spin" />
+				{:else if scheduleRequired}
+					<CalendarClock class="h-4 w-4" />
 				{:else}
 					<Save class="h-4 w-4" />
 				{/if}
-				Save Changes
+				{scheduleRequired ? 'Schedule for Next Restart' : 'Save Changes'}
 			</CarbonButton>
 		{/if}
 		{#if saveBlockedReason}
@@ -507,6 +589,18 @@ one at https://mozilla.org/MPL/2.0/.
 						</CardDescription>
 					</CardHeader>
 					<CardContent class="space-y-4">
+						{#if stagedRoutingItem}
+							<Alert data-routing-scheduled>
+								<CalendarClock class="h-4 w-4" />
+								<AlertDescription>
+									<p class="font-medium">Routing change scheduled</p>
+									<p class="text-sm">
+										{stagedRoutingItem.summary}. The live route stays unchanged until the next
+										restart applies the scheduled batch.
+									</p>
+								</AlertDescription>
+							</Alert>
+						{/if}
 						<div class="space-y-2">
 							<CarbonTextInput
 								id="hostname"
@@ -562,15 +656,18 @@ one at https://mozilla.org/MPL/2.0/.
 							<CarbonButton
 								kind="primary"
 								size="md"
-								onclick={() => saveRouting(false)}
+								onclick={() => (scheduleRequired ? scheduleRouting(false) : saveRouting(false))}
 								disabled={!saveReady || saving}
+								data-routing-schedule={scheduleRequired ? '' : undefined}
 							>
 								{#if saving}
 									<Loader2 class="h-4 w-4 animate-spin" />
+								{:else if scheduleRequired}
+									<CalendarClock class="h-4 w-4" />
 								{:else}
 									<Save class="h-4 w-4" />
 								{/if}
-								Save Changes
+								{scheduleRequired ? 'Schedule for Next Restart' : 'Save Changes'}
 							</CarbonButton>
 						</div>
 					</CardContent>

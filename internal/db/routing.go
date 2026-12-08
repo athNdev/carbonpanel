@@ -41,6 +41,23 @@ var (
 // The claimed hostname is trimmed and lower-cased here, matching the direct
 // path's normalization, so a mixed-case caller cannot store a distinct value.
 func (s *Store) ClaimServerRouting(ctx context.Context, serverID, hostname, listenerID, expectedHostname, expectedListenerID string) (*Server, error) {
+	var claimed *Server
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var claimErr error
+		claimed, claimErr = claimServerRoutingTx(tx, serverID, hostname, listenerID, expectedHostname, expectedListenerID)
+		return claimErr
+	})
+	if err != nil {
+		return nil, err
+	}
+	return claimed, nil
+}
+
+// claimServerRoutingTx is ClaimServerRouting inside a caller-owned
+// transaction. A staged publisher needs the routing write to commit together
+// with the staged row's applied marker, so it uses this form instead of nesting
+// a second transaction.
+func claimServerRoutingTx(tx *gorm.DB, serverID, hostname, listenerID, expectedHostname, expectedListenerID string) (*Server, error) {
 	if strings.TrimSpace(serverID) == "" {
 		return nil, errors.New("server id is required")
 	}
@@ -52,92 +69,83 @@ func (s *Store) ClaimServerRouting(ctx context.Context, serverID, hostname, list
 		return nil, errors.New("proxy hostname and listener must be set or cleared together")
 	}
 
-	var claimed *Server
-	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var current Server
-		if err := tx.First(&current, "id = ?", serverID).Error; err != nil {
+	var current Server
+	if err := tx.First(&current, "id = ?", serverID).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrServerNotFound
+		}
+		return nil, err
+	}
+	if current.ProxyHostname != expectedHostname || current.ProxyListenerID != expectedListenerID {
+		return nil, fmt.Errorf("%w: expected %q/%q, found %q/%q",
+			ErrRoutingClaimMoved, expectedHostname, expectedListenerID,
+			current.ProxyHostname, current.ProxyListenerID)
+	}
+	if current.ProxyHostname == hostname && current.ProxyListenerID == listenerID {
+		return &current, nil
+	}
+	if hostname != "" {
+		var owned int64
+		if err := tx.Model(&Server{}).
+			Where("id <> ? AND LOWER(proxy_hostname) = ?", serverID, hostname).
+			Count(&owned).Error; err != nil {
+			return nil, err
+		}
+		if owned > 0 {
+			return nil, fmt.Errorf("%w: %s", ErrRoutingHostnameConflict, hostname)
+		}
+	}
+
+	query := tx.Model(&Server{}).
+		Where("id = ? AND proxy_hostname = ? AND proxy_listener_id = ?",
+			serverID, expectedHostname, expectedListenerID)
+	if hostname != "" {
+		// Re-check the global claim inside the write itself. SQLite
+		// serializes writers, so the subquery sees the winning claim.
+		query = query.Where(
+			"NOT EXISTS (SELECT 1 FROM servers WHERE servers.id <> ? AND LOWER(servers.proxy_hostname) = ?)",
+			serverID, hostname)
+	}
+	result := query.Updates(map[string]any{
+		"proxy_hostname":    hostname,
+		"proxy_listener_id": listenerID,
+		"updated_at":        time.Now(),
+	})
+	if result.Error != nil {
+		return nil, result.Error
+	}
+	if result.RowsAffected != 1 {
+		// The write lost either the baseline or the claim. Classify from a
+		// fresh read so the caller gets a retryable conflict, not a silent
+		// success.
+		var now Server
+		if err := tx.First(&now, "id = ?", serverID).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return ErrServerNotFound
+				return nil, ErrServerNotFound
 			}
-			return err
-		}
-		if current.ProxyHostname != expectedHostname || current.ProxyListenerID != expectedListenerID {
-			return fmt.Errorf("%w: expected %q/%q, found %q/%q",
-				ErrRoutingClaimMoved, expectedHostname, expectedListenerID,
-				current.ProxyHostname, current.ProxyListenerID)
-		}
-		if current.ProxyHostname == hostname && current.ProxyListenerID == listenerID {
-			claimed = &current
-			return nil
+			return nil, err
 		}
 		if hostname != "" {
 			var owned int64
 			if err := tx.Model(&Server{}).
 				Where("id <> ? AND LOWER(proxy_hostname) = ?", serverID, hostname).
 				Count(&owned).Error; err != nil {
-				return err
+				return nil, err
 			}
 			if owned > 0 {
-				return fmt.Errorf("%w: %s", ErrRoutingHostnameConflict, hostname)
+				return nil, fmt.Errorf("%w: %s", ErrRoutingHostnameConflict, hostname)
 			}
 		}
+		return nil, fmt.Errorf("%w: expected %q/%q, found %q/%q",
+			ErrRoutingClaimMoved, expectedHostname, expectedListenerID,
+			now.ProxyHostname, now.ProxyListenerID)
+	}
 
-		query := tx.Model(&Server{}).
-			Where("id = ? AND proxy_hostname = ? AND proxy_listener_id = ?",
-				serverID, expectedHostname, expectedListenerID)
-		if hostname != "" {
-			// Re-check the global claim inside the write itself. SQLite
-			// serializes writers, so the subquery sees the winning claim.
-			query = query.Where(
-				"NOT EXISTS (SELECT 1 FROM servers WHERE servers.id <> ? AND LOWER(servers.proxy_hostname) = ?)",
-				serverID, hostname)
-		}
-		result := query.Updates(map[string]any{
-			"proxy_hostname":    hostname,
-			"proxy_listener_id": listenerID,
-			"updated_at":        time.Now(),
-		})
-		if result.Error != nil {
-			return result.Error
-		}
-		if result.RowsAffected != 1 {
-			// The write lost either the baseline or the claim. Classify from a
-			// fresh read so the caller gets a retryable conflict, not a silent
-			// success.
-			var now Server
-			if err := tx.First(&now, "id = ?", serverID).Error; err != nil {
-				if errors.Is(err, gorm.ErrRecordNotFound) {
-					return ErrServerNotFound
-				}
-				return err
-			}
-			if hostname != "" {
-				var owned int64
-				if err := tx.Model(&Server{}).
-					Where("id <> ? AND LOWER(proxy_hostname) = ?", serverID, hostname).
-					Count(&owned).Error; err != nil {
-					return err
-				}
-				if owned > 0 {
-					return fmt.Errorf("%w: %s", ErrRoutingHostnameConflict, hostname)
-				}
-			}
-			return fmt.Errorf("%w: expected %q/%q, found %q/%q",
-				ErrRoutingClaimMoved, expectedHostname, expectedListenerID,
-				now.ProxyHostname, now.ProxyListenerID)
-		}
-
-		var updated Server
-		if err := tx.First(&updated, "id = ?", serverID).Error; err != nil {
-			return err
-		}
-		claimed = &updated
-		return nil
-	})
-	if err != nil {
+	var updated Server
+	if err := tx.First(&updated, "id = ?", serverID).Error; err != nil {
 		return nil, err
 	}
-	return claimed, nil
+	return &updated, nil
 }
 
 // RestoreServerRouting puts back the reviewed pre-claim routing after a definite

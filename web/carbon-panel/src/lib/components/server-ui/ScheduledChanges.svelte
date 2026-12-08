@@ -40,6 +40,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		datapack: 'Datapack',
 		file: 'File',
 		modpack: 'Modpack',
+		routing: 'Routing',
 		module: 'Module',
 		// OSS-510 stages ServerRuntimePatch fields (name and engine values) as
 		// one typed runtime item; only Next restart can publish it.
@@ -57,7 +58,9 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	 * fields) can only publish on Next restart. Lock its window editor so a
 	 * review cannot retarget it to idle/at_time.
 	 */
-	let nextRestartOnly = $derived(items.some((item) => item.kind === 'runtime'));
+	let nextRestartOnly = $derived(
+		items.some((item) => item.kind === 'runtime' || item.kind === 'routing')
+	);
 	let reviewItems = $derived(
 		items.map((item) => ({
 			id: item.id,
@@ -138,7 +141,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			// Defense in depth: the dialog hides the other choices, but a runtime
 			// batch must never be retargeted even if a caller submits one.
 			if (nextRestartOnly && window.choice !== 'next_restart') {
-				throw new Error('Runtime changes can only apply on the next restart.');
+				throw new Error('Runtime and routing changes can only apply on the next restart.');
 			}
 			await rescheduleScheduledBatch(serverId, window, batch.batchId, batch.revision);
 			toast.success('Schedule updated');

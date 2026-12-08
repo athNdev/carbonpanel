@@ -549,6 +549,16 @@ func main() {
 	}
 	defer func() { _ = proxyManager.Stop() }()
 
+	// A scheduled batch that claimed routing must update the live listener
+	// before the scheduler reports the batch as applied.
+	taskScheduler.SetRouteRefresher(func(refreshCtx context.Context, serverID string) error {
+		srv, err := store.GetServer(refreshCtx, serverID)
+		if err != nil {
+			return err
+		}
+		return proxyManager.UpdateServerRoute(srv)
+	})
+
 	deepSleepCtx, deepSleepCancel := context.WithCancel(ctx)
 	defer deepSleepCancel()
 	deepSleepMgr.Start(deepSleepCtx, 60*time.Second)

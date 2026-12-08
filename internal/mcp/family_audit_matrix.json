@@ -3,8 +3,8 @@
   "issue": "OSS-375",
   "head": "7e6b12162ea891c6b5654981c932dd8e298517da",
   "sourceOfTruth": {
-    "proto": "proto/carbonpanel/v1/*.proto (28 services / 256 RPC methods)",
-    "mounts": "internal/rpc/server.go and internal/rpc/registered_services.go (27 services / 246 mounted RPCs)",
+    "proto": "proto/carbonpanel/v1/*.proto (28 services / 257 RPC methods)",
+    "mounts": "internal/rpc/server.go and internal/rpc/registered_services.go (27 services / 247 mounted RPCs)",
     "scopes": "internal/rbac/mapping.go PublicProcedures/AuthenticatedOnlyProcedures/ProcedurePermissions",
     "catalog": "internal/mcp/catalog_data.go (generated); internal/mcp/catalog.go (MountedServices, exposedTools)",
     "fixtures": "internal/mcp/integration_invocation_test.go and the scoped transfer fixtures",
@@ -12,12 +12,12 @@
   },
   "policy": "IN SCOPE = ordinary supported authenticated administration and data management, mapped to a typed ACL-scoped tool or a bounded composed workflow (upload/download). EXCLUDED = genuine private protocol mechanics, monitoring scrapes, unmounted contracts, unauthenticated bootstrap, credential/secret dumps, free-form command, sensitive-location disclosure, third-party egress, and intentionally operator-only maintenance; each exclusion names a supported equivalent flow where one exists.",
   "counts": {
-    "declared_rpcs": 256,
-    "mounted_reachable": 246,
+    "declared_rpcs": 257,
+    "mounted_reachable": 247,
     "listed_in_tool_catalog": 238,
     "reachable_by_tool_or_composed": 36,
     "verified_by_fixture": 36,
-    "excluded_by_reason": 77,
+    "excluded_by_reason": 78,
     "supported_operations": 207,
     "unmounted_rpcs": 10,
     "non_rpc_surfaces": 28,
@@ -27,7 +27,7 @@
     "reachable_surfaces": 4,
     "verified_rpcs": 33,
     "verified_surfaces": 3,
-    "excluded_rpcs": 51,
+    "excluded_rpcs": 52,
     "excluded_surfaces": 26,
     "supported_rpcs": 205,
     "supported_surfaces": 2
@@ -3295,6 +3295,29 @@
       "suggestedTool": "proxy_service_update_server_routing",
       "coverage": {
         "listed": true,
+        "reachable": false,
+        "verified": false
+      }
+    },
+    {
+      "id": "rpc:/carbonpanel.v1.ProxyService/StageServerRouting",
+      "kind": "rpc",
+      "procedure": "/carbonpanel.v1.ProxyService/StageServerRouting",
+      "service": "carbonpanel.v1.ProxyService",
+      "method": "StageServerRouting",
+      "client": "NewProxyServiceClient",
+      "scope": "proxy/update[server_id]",
+      "declared": true,
+      "mounted": true,
+      "support": "excluded",
+      "class": "review",
+      "reason": "EXCLUDED: staged routing changes are a panel-side operation inside the shared update batch. The branch stores the requested hostname/listener in the batch and applies it through the same runtime-domain review as other staged writes, but exposes no standalone MCP tool.",
+      "reasonRef": "proto/carbonpanel/v1/proxy.proto:39 (rpc declaration); internal/rbac/mapping.go (scope proxy/update[server_id]); internal/mcp/catalog_data.go (ClassExclude)",
+      "equivalentFlow": "Use the panel's server routing dialog with staged changes and apply the batch, or update_server_routing for an immediate routing change.",
+      "composedBy": "",
+      "suggestedTool": "",
+      "coverage": {
+        "listed": false,
         "reachable": false,
         "verified": false
       }

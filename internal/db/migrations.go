@@ -48,6 +48,7 @@ func allModels() []any {
 		&ServerSnapshot{},
 		&StagedConfigChange{},
 		&StagedRuntimeChange{},
+		&StagedRoutingChange{},
 		&ServerUpdateBatch{},
 		&StagedContentChange{},
 		&BackendPortLease{},

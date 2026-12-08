@@ -18,6 +18,7 @@ import (
 	storage "github.com/athNdev/carbon-panel/internal/db"
 	"github.com/athNdev/carbon-panel/internal/operation"
 	"github.com/athNdev/carbon-panel/internal/rbac"
+	"github.com/athNdev/carbon-panel/internal/routingpatch"
 	"github.com/athNdev/carbon-panel/internal/staging"
 	v1 "github.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1"
 	"gorm.io/gorm"
@@ -242,7 +243,11 @@ func batchItems(ctx context.Context, store *storage.Store, batchID string) ([]*v
 	if err != nil {
 		return nil, err
 	}
-	items := make([]*v1.StagedUpdateItem, 0, len(configs)+len(content)+len(runtimes))
+	routings, err := store.ListBatchRouting(ctx, batchID)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]*v1.StagedUpdateItem, 0, len(configs)+len(content)+len(runtimes)+len(routings))
 	for _, cfg := range configs {
 		items = append(items, &v1.StagedUpdateItem{
 			Id:      cfg.ID,
@@ -257,6 +262,14 @@ func batchItems(ctx context.Context, store *storage.Store, batchID string) ([]*v
 			Kind:    "runtime",
 			Action:  "update",
 			Summary: storage.RuntimePatchSummary(runtimeRow.Payload),
+		})
+	}
+	for _, routingRow := range routings {
+		items = append(items, &v1.StagedUpdateItem{
+			Id:      routingRow.ID,
+			Kind:    routingpatch.BatchKind,
+			Action:  "update",
+			Summary: routingpatch.Summary(routingRow.Payload),
 		})
 	}
 	for _, row := range content {

@@ -3,7 +3,6 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-
 package proxy
 
 import (
@@ -185,6 +184,105 @@ func TestManager_UpdateServerRoute_StatusErrorRemovesRoute(t *testing.T) {
 
 	if len(fake.GetRoutes()) != 0 {
 		t.Fatalf("expected route to be removed on StatusError, got %+v", fake.GetRoutes())
+	}
+}
+
+func TestManager_UpdateServerRoute_ConvergesStagedRouting(t *testing.T) {
+	ctx := context.Background()
+	cfg := config.ProxyConfig{Enabled: true}
+	m, store := newManagerUnitTest(t, cfg)
+	m.serverHostnames = make(map[string]string)
+
+	remote := &storage.Node{
+		ID:           "node-converge",
+		Name:         "converge-node",
+		Host:         "tcp://10.0.0.5:2376",
+		AdvertisedIP: "10.0.0.5",
+		Enabled:      true,
+		Status:       storage.NodeStatusOnline,
+	}
+	if err := store.CreateNode(ctx, remote); err != nil {
+		t.Fatalf("failed to create node: %v", err)
+	}
+	listenerA := &storage.ProxyListener{ID: "plist-converge-a", Port: 25565, Enabled: true}
+	listenerB := &storage.ProxyListener{ID: "plist-converge-b", Port: 25566, Enabled: true}
+	for _, listener := range []*storage.ProxyListener{listenerA, listenerB} {
+		if err := store.CreateProxyListener(ctx, listener); err != nil {
+			t.Fatalf("failed to create listener: %v", err)
+		}
+	}
+	proxyA := &testRouteProxier{routes: make(map[string]*Route)}
+	proxyB := &testRouteProxier{routes: make(map[string]*Route)}
+	m.proxies[listenerA.Port] = proxyA
+	m.proxies[listenerB.Port] = proxyB
+
+	const oldHostname = "old.mc.example.com"
+	const newHostname = "new.mc.example.com"
+	server := &storage.Server{
+		ID:              "srv-converge",
+		Name:            "Converge",
+		NodeID:          remote.ID,
+		Status:          storage.StatusRunning,
+		Port:            25572,
+		ProxyHostname:   oldHostname,
+		ProxyListenerID: listenerA.ID,
+	}
+	if err := store.CreateServer(ctx, server); err != nil {
+		t.Fatalf("failed to create server: %v", err)
+	}
+	// The live listener still serves the route the staged batch is about to
+	// replace; the store row is the only place a rename starts from.
+	proxyA.AddRoute(server.ID, oldHostname, "10.0.0.5", 25572)
+
+	// Staged apply of a hostname change claims the new row before publishing.
+	renamed, err := store.ClaimServerRouting(ctx, server.ID, newHostname, listenerA.ID, oldHostname, listenerA.ID)
+	if err != nil {
+		t.Fatalf("claim renamed routing: %v", err)
+	}
+	if err := m.UpdateServerRoute(renamed); err != nil {
+		t.Fatalf("UpdateServerRoute(renamed) failed: %v", err)
+	}
+	if _, ok := proxyA.GetRoutes()[oldHostname]; ok {
+		t.Errorf("old hostname %q is still served after the rename", oldHostname)
+	}
+	if route := proxyA.GetRoutes()[newHostname]; route == nil || route.ServerID != server.ID {
+		t.Errorf("new hostname %q is not served on listener A: %+v", newHostname, proxyA.GetRoutes())
+	}
+
+	// A staged listener move keeps the hostname but must reprogram the listener.
+	moved, err := store.ClaimServerRouting(ctx, server.ID, newHostname, listenerB.ID, newHostname, listenerA.ID)
+	if err != nil {
+		t.Fatalf("claim moved routing: %v", err)
+	}
+	if err := m.UpdateServerRoute(moved); err != nil {
+		t.Fatalf("UpdateServerRoute(moved) failed: %v", err)
+	}
+	if _, ok := proxyA.GetRoutes()[newHostname]; ok {
+		t.Errorf("hostname %q is still served on the old listener", newHostname)
+	}
+	if route := proxyB.GetRoutes()[newHostname]; route == nil || route.ServerID != server.ID {
+		t.Errorf("hostname %q is not served on the moved listener: %+v", newHostname, proxyB.GetRoutes())
+	}
+
+	// A staged disable clears hostname and listener together; every route the
+	// server owns must stop proxying.
+	disabled, err := store.ClaimServerRouting(ctx, server.ID, "", "", newHostname, listenerB.ID)
+	if err != nil {
+		t.Fatalf("claim disabled routing: %v", err)
+	}
+	if err := m.UpdateServerRoute(disabled); err != nil {
+		t.Fatalf("UpdateServerRoute(disabled) failed: %v", err)
+	}
+	if routes := proxyA.GetRoutes(); len(routes) != 0 {
+		t.Errorf("listener A still serves routes after disable: %+v", routes)
+	}
+	if routes := proxyB.GetRoutes(); len(routes) != 0 {
+		t.Errorf("listener B still serves routes after disable: %+v", routes)
+	}
+
+	// Replaying the same applied row is a no-op, not an error.
+	if err := m.UpdateServerRoute(disabled); err != nil {
+		t.Fatalf("replayed disable failed: %v", err)
 	}
 }
 

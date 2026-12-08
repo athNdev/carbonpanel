@@ -28,21 +28,21 @@ import (
 
 // Manager handles the lifecycle of the proxy and manages routes
 type Manager struct {
-	proxies          map[int]Proxier // Map of port -> Proxy instance (TCP or UDP)
-	directKnocks     *DirectKnockManager
-	store            *db.Store
-	config           *config.ProxyConfig
-	logger           *logger.Logger
-	mu               sync.Mutex
-	networkName      string
-	dockerClient     DockerInspector
-	ownsDockerClient bool
-	wakeHandler      WakeHandler
-	activityHandler  ActivityHandler
-	sleepWakeHandler WakeHandler
-	valkeySync       *ValkeySyncManager
-	serverHostnames  map[string]string
-	listeners        ListenerFactory
+	proxies           map[int]Proxier // Map of port -> Proxy instance (TCP or UDP)
+	directKnocks      *DirectKnockManager
+	store             *db.Store
+	config            *config.ProxyConfig
+	logger            *logger.Logger
+	mu                sync.Mutex
+	networkName       string
+	dockerClient      DockerInspector
+	ownsDockerClient  bool
+	wakeHandler       WakeHandler
+	activityHandler   ActivityHandler
+	sleepWakeHandler  WakeHandler
+	valkeySync        *ValkeySyncManager
+	serverHostnames   map[string]string
+	listeners         ListenerFactory
 	trustedProxyCIDRs []*net.IPNet
 }
 
@@ -247,9 +247,9 @@ func (m *Manager) Start() error {
 
 		listenAddr := m.listenAddress(listener.Port)
 		proxy := NewMinecraftProxy(&Config{
-			Listeners:        m.listeners,
-			ListenAddr:       listenAddr,
-			Logger:           m.logger,
+			Listeners:         m.listeners,
+			ListenAddr:        listenAddr,
+			Logger:            m.logger,
 			ProxyProtocol:     listener.ProxyProtocol,
 			TrustedProxyCIDRs: m.trustedProxyCIDRs,
 			WakeHandler:       m.wakeHandler,
@@ -452,14 +452,29 @@ func (m *Manager) applyLocked(ctx context.Context, plan RoutePlan) error {
 	}
 
 	proxy, hasProxy := m.proxies[plan.ListenerPort]
-	if plan.ListenerPort != 0 && plan.Hostname != "" && hasProxy {
+
+	// The row is the authority for this server's route. A staged apply claims
+	// the new hostname/listener before publication, so the previous target
+	// cannot be recovered from the store; any live route the server still owns
+	// that the plan no longer names is stale and must stop proxying.
+	desired := routeHostname(plan.Hostname)
+	if plan.Server != nil {
+		desired = routeHostname(plan.Server.ProxyHostname)
+	}
+	if plan.ListenerPort != 0 && desired != "" && hasProxy {
 		if m.serverHostnames == nil {
 			m.serverHostnames = make(map[string]string)
 		}
-		m.serverHostnames[plan.ServerID] = plan.Hostname
+		m.serverHostnames[plan.ServerID] = desired
 	}
-
 	if plan.Action == PlanNone {
+		// Clearing the hostname reports no action, but the listener still
+		// serves the previous route until it is removed here. The row no
+		// longer names a listener either, so the stale route is found by
+		// ownership across every live listener.
+		if desired == "" && m.config != nil && m.config.Enabled && len(m.proxies) > 0 {
+			m.removeStaleRoutesLocked(plan.ServerID, 0, desired)
+		}
 		return nil
 	}
 	if !hasProxy {
@@ -497,7 +512,45 @@ func (m *Manager) applyLocked(ctx context.Context, plan RoutePlan) error {
 			}
 		}
 	}
+	// Only after the planned route is live (or the row says there is none) do
+	// we retire the previous one: a failed add keeps the old route serving
+	// instead of leaving the server unreachable.
+	m.removeStaleRoutesLocked(plan.ServerID, plan.ListenerPort, desired)
 	return nil
+}
+
+// removeStaleRoutesLocked removes every route this server owns that is not the
+// planned hostname on the planned listener. It runs under the manager lock
+// after the plan has been validated, so a failed apply never strips the route a
+// still-valid row depends on. Route ownership comes from the live table rather
+// than a cached previous hostname, so it also covers a listener move and a
+// concurrent process that started from the same row.
+func (m *Manager) removeStaleRoutesLocked(serverID string, listenerPort int, hostname string) {
+	if serverID == "" {
+		return
+	}
+	if hostname == "" && m.serverHostnames != nil {
+		delete(m.serverHostnames, serverID)
+	}
+	for port, proxy := range m.proxies {
+		if proxy == nil {
+			continue
+		}
+		routes := proxy.GetRoutes()
+		for routeHostname, route := range routes {
+			if route == nil || route.ServerID != serverID {
+				continue
+			}
+			if port == listenerPort && routeHostname == hostname {
+				continue
+			}
+			proxy.RemoveRoute(routeHostname)
+			if m.logger != nil {
+				m.logger.Info("Removed stale route for server %s: %s on port %d (target %q on port %d)",
+					serverID, routeHostname, port, hostname, listenerPort)
+			}
+		}
+	}
 }
 
 // ensureDownRoute retains a route for a deeply-asleep server whose backend
@@ -638,6 +691,13 @@ func (m *Manager) RemoveRouteByHostname(hostname string, listenerID string) erro
 	return nil
 }
 
+// routeHostname normalizes a configured hostname the same way the proxy route
+// table keys it, so convergence comparisons cannot miss on case or a port
+// suffix.
+func routeHostname(hostname string) string {
+	return strings.ToLower(strings.Split(strings.TrimSpace(hostname), ":")[0])
+}
+
 // generateHostname generates the hostname for a server
 func (m *Manager) generateHostname(server *db.Server) string {
 	// Use custom hostname if set
@@ -716,16 +776,16 @@ func (m *Manager) AddListener(listener *db.ProxyListener) error {
 	// Create new proxy instance
 	listenAddr := m.listenAddress(listener.Port)
 	proxy := NewMinecraftProxy(&Config{
-		Listeners:        m.listeners,
-		ListenAddr:       listenAddr,
-		Logger:           m.logger,
+		Listeners:         m.listeners,
+		ListenAddr:        listenAddr,
+		Logger:            m.logger,
 		ProxyProtocol:     listener.ProxyProtocol,
 		TrustedProxyCIDRs: m.trustedProxyCIDRs,
 		WakeHandler:       m.wakeHandler,
 		ActivityHandler:   m.activityHandler,
 		SleepWakeHandler:  m.sleepWakeHandler,
-		AcceptsTransfers: m.acceptsTransfers(),
-		LoginRateLimit:   m.loginRateLimit(),
+		AcceptsTransfers:  m.acceptsTransfers(),
+		LoginRateLimit:    m.loginRateLimit(),
 	})
 
 	// Start the proxy
