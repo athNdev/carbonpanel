@@ -1433,7 +1433,7 @@ one at https://mozilla.org/MPL/2.0/.
 	}
 </script>
 
-<div class="bg-background font-sans text-foreground">
+<div class="bg-background font-sans text-foreground" data-testid="server-new-page">
 	<div class="space-y-6">
 		<CarbonPageHeader
 			title={createdServer ? createdServer.name : 'Create New Server'}

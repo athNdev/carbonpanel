@@ -22,13 +22,13 @@ Design baseline: `40bc3a0e09675299195bda5a9083c84289c3cfac`
 | Route | Kind | Stage | Check | Content probe |
 | --- | --- | --- | --- | --- |
 | `/` | static | artifact | artifact.deep-link | [data-testid="showcase-dashboard-content"] |
-| `/changelog` | static | artifact | artifact.deep-link |  |
+| `/changelog` | static | artifact | artifact.deep-link | [data-testid="changelog-page"] |
 | `/docs/api` | static | artifact | artifact.deep-link | [data-testid="public-demo-api-notice"] |
 | `/library` | static | artifact | artifact.deep-link | [data-testid="showcase-library-content"] |
 | `/library/:id` | dynamic | artifact | artifact.deep-link | [data-testid="showcase-library-detail-content"] |
-| `/library/import` | static | artifact | artifact.deep-link |  |
-| `/library/new` | static | artifact | artifact.deep-link |  |
-| `/login` | static | artifact | artifact.deep-link |  |
+| `/library/import` | static | artifact | artifact.deep-link | [data-testid="library-import-page"] |
+| `/library/new` | static | artifact | artifact.deep-link | [data-testid="library-new-page"] |
+| `/login` | static | artifact | artifact.deep-link | [data-testid="login-page"] |
 | `/modpacks` | static | artifact | artifact.deep-link | [data-testid="showcase-modpacks-content"] |
 | `/modpacks/studio` | static | artifact | artifact.deep-link | [data-testid="showcase-studio-content"] |
 | `/modpacks/studio/:id` | dynamic | artifact | artifact.deep-link | [data-testid="showcase-studio-workspace"] h1 |
@@ -38,7 +38,7 @@ Design baseline: `40bc3a0e09675299195bda5a9083c84289c3cfac`
 | `/profile` | static | artifact | artifact.deep-link | [data-testid="showcase-profile-content"] |
 | `/servers` | static | artifact | artifact.deep-link | [data-testid="showcase-servers-content"] |
 | `/servers/:id` | dynamic | artifact | artifact.deep-link | [data-testid="showcase-server-detail"] |
-| `/servers/new` | static | artifact | artifact.deep-link |  |
+| `/servers/new` | static | artifact | artifact.deep-link | [data-testid="server-new-page"] |
 | `/settings` | static | artifact | artifact.deep-link | [data-testid="showcase-settings-content"] |
 | `/worlds` | static | artifact | artifact.deep-link | [data-testid="showcase-worlds-content"] |
 | `/worlds/:server/:world` | dynamic | artifact | artifact.deep-link | [data-testid="showcase-world-map-content"][data-demo-world-state="ready"] |

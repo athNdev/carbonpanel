@@ -60,17 +60,21 @@ export const SERVICE_SURFACES = Object.freeze({
   WorldViewService: ['/worlds/:server/:world', '/servers/:id', '/library/:id'],
 });
 
-// Stable content hooks a visitor can point at. Routes without a probe still
-// get the generic shell/error assertions; a probe makes the deep-link check
-// say "this specific view rendered", not "some shell appeared". Selectors and
-// attribute values are stable contracts; do not use copy text here. The Studio
+// Stable content hooks a visitor can point at. Every route must name one: a
+// probe makes the deep-link check say "this specific view rendered", not "some
+// shell appeared". Selectors and attribute values are stable contracts; do not
+// use copy text here. The Studio
 // probe deliberately requires the pack heading, which only exists once a seeded
 // pack has loaded, not merely the workspace shell that also wraps an app error.
 const ROUTE_PROBES = Object.freeze({
   '/': '[data-testid="showcase-dashboard-content"]',
+  '/changelog': '[data-testid="changelog-page"]',
   '/docs/api': '[data-testid="public-demo-api-notice"]',
   '/library': '[data-testid="showcase-library-content"]',
   '/library/:id': '[data-testid="showcase-library-detail-content"]',
+  '/library/import': '[data-testid="library-import-page"]',
+  '/library/new': '[data-testid="library-new-page"]',
+  '/login': '[data-testid="login-page"]',
   '/modpacks': '[data-testid="showcase-modpacks-content"]',
   '/modpacks/studio': '[data-testid="showcase-studio-content"]',
   '/modpacks/studio/:id': '[data-testid="showcase-studio-workspace"] h1',
@@ -80,6 +84,7 @@ const ROUTE_PROBES = Object.freeze({
   '/profile': '[data-testid="showcase-profile-content"]',
   '/servers': '[data-testid="showcase-servers-content"]',
   '/servers/:id': '[data-testid="showcase-server-detail"]',
+  '/servers/new': '[data-testid="server-new-page"]',
   '/settings': '[data-testid="showcase-settings-content"]',
   '/worlds': '[data-testid="showcase-worlds-content"]',
   '/worlds/:server/:world':
@@ -291,6 +296,9 @@ export function validateMatrix(matrix, { root = null } = {}) {
     routePaths.add(route.path);
     if (!route.path.startsWith('/')) issues.push(`route does not start with /: ${route.path}`);
     if (route.stage !== 'artifact') issues.push(`route ${route.path} has unknown stage ${route.stage}`);
+    if (typeof route.probe !== 'string' || route.probe.trim() === '') {
+      issues.push(`route ${route.path} has no probe`);
+    }
   }
   const methods = matrix?.methods ?? [];
   const declarations = matrix?.declarations ?? {};

@@ -294,6 +294,7 @@ one at https://mozilla.org/MPL/2.0/.
 </svelte:head>
 
 <main
+	data-testid="login-page"
 	class="flex min-h-screen items-center justify-center rounded-none bg-background p-4 font-sans text-foreground"
 >
 	<div

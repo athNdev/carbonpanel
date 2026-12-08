@@ -15,7 +15,7 @@
       "dynamic": false,
       "linkPrefix": null,
       "stage": "artifact",
-      "probe": null,
+      "probe": "[data-testid=\"changelog-page\"]",
       "evidence": "artifact.deep-link"
     },
     {
@@ -47,7 +47,7 @@
       "dynamic": false,
       "linkPrefix": null,
       "stage": "artifact",
-      "probe": null,
+      "probe": "[data-testid=\"library-import-page\"]",
       "evidence": "artifact.deep-link"
     },
     {
@@ -55,7 +55,7 @@
       "dynamic": false,
       "linkPrefix": null,
       "stage": "artifact",
-      "probe": null,
+      "probe": "[data-testid=\"library-new-page\"]",
       "evidence": "artifact.deep-link"
     },
     {
@@ -63,7 +63,7 @@
       "dynamic": false,
       "linkPrefix": null,
       "stage": "artifact",
-      "probe": null,
+      "probe": "[data-testid=\"login-page\"]",
       "evidence": "artifact.deep-link"
     },
     {
@@ -143,7 +143,7 @@
       "dynamic": false,
       "linkPrefix": null,
       "stage": "artifact",
-      "probe": null,
+      "probe": "[data-testid=\"server-new-page\"]",
       "evidence": "artifact.deep-link"
     },
     {

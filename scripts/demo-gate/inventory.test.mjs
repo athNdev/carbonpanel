@@ -130,6 +130,41 @@ test('deep-link probes are stable selectors and cover the routes the shell used 
   }
 });
 
+test('static routes that used to have no probe now name a data hook', () => {
+  const probes = new Map(readMatrix().routes.map((route) => [route.path, route.probe]));
+  const expected = {
+    '/changelog': '[data-testid="changelog-page"]',
+    '/library/import': '[data-testid="library-import-page"]',
+    '/library/new': '[data-testid="library-new-page"]',
+    '/login': '[data-testid="login-page"]',
+    '/servers/new': '[data-testid="server-new-page"]',
+  };
+  for (const [path, probe] of Object.entries(expected)) {
+    assert.equal(probes.get(path), probe, `${path} probe`);
+  }
+});
+
+test('every route must name a non-empty string probe', () => {
+  const matrix = readMatrix();
+  assert.deepEqual(
+    matrix.routes
+      .filter((route) => typeof route.probe !== 'string' || route.probe.trim() === '')
+      .map((route) => route.path),
+    [],
+  );
+  for (const probe of [null, undefined, '   ']) {
+    const copy = structuredClone(matrix);
+    const path = copy.routes[0].path;
+    if (probe === undefined) delete copy.routes[0].probe;
+    else copy.routes[0].probe = probe;
+    const issues = validateMatrix(copy);
+    assert.ok(
+      issues.includes(`route ${path} has no probe`),
+      `${String(probe)} probe should be rejected: ${issues.join('; ')}`,
+    );
+  }
+});
+
 test('dynamic deep-link samples point at real fixtures, including an opaque world key', () => {
   const samples = readMatrix().artifact.routeSamples;
   const world = samples['/worlds/:server/:world'];
