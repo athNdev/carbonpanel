@@ -635,6 +635,25 @@ type StagedRuntimeChange struct {
 	Server              *Server      `json:"-" gorm:"foreignKey:ServerID;constraint:OnDelete:CASCADE"`
 }
 
+// StagedRoutingChange records a typed Server routing patch waiting in the
+// server's one open update batch. Payload is a JSON object of routingpatch
+// hostname/listener keys. BasePayload captures the live routing values at stage
+// time, so publication can refuse a value that moved underneath it. Routing
+// rows are deliberately separate from StagedRuntimeChange: runtime publication
+// must never see or recreate a container for a routing-only item.
+type StagedRoutingChange struct {
+	ID              string       `json:"id" gorm:"primaryKey"`
+	ServerID        string       `json:"server_id" gorm:"not null;index;column:server_id"`
+	BatchID         string       `json:"batch_id" gorm:"not null;index;column:batch_id"`
+	Payload         string       `json:"payload" gorm:"type:text;column:payload"`
+	BasePayload     string       `json:"base_payload,omitempty" gorm:"type:text;column:base_payload"`
+	PreviousPayload string       `json:"previous_payload,omitempty" gorm:"type:text;column:previous_payload"`
+	Status          StagedStatus `json:"status" gorm:"not null;default:staged;index"`
+	CreatedAt       time.Time    `json:"created_at" gorm:"autoCreateTime;index"`
+	AppliedAt       *time.Time   `json:"applied_at,omitempty" gorm:"column:applied_at"`
+	Server          *Server      `json:"-" gorm:"foreignKey:ServerID;constraint:OnDelete:CASCADE"`
+}
+
 // ServerUpdateBatch is the one open set of staged updates for a server.
 // OpenKey is the server id while the batch is open and nil afterward, so two
 // open batches for the same server cannot be inserted.

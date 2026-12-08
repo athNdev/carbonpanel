@@ -412,9 +412,16 @@ func (s *Store) stageConfigChange(ctx context.Context, serverID string, changes 
 		if err != nil {
 			return err
 		}
+		routingPending, err := hasPendingBatchRouting(tx, batch.ID)
+		if err != nil {
+			return err
+		}
 		if mode == StagedApplyScheduled {
 			if runtimePending {
 				return fmt.Errorf("%w: open batch %s has a staged or applied runtime engine change; runtime changes can only wait for the next restart and cannot join a cron config", ErrUpdateBatchConflict, batch.ID)
+			}
+			if routingPending {
+				return fmt.Errorf("%w: open batch %s has a staged routing change; routing changes can only wait for the next restart and cannot join a cron config", ErrUpdateBatchConflict, batch.ID)
 			}
 			if content {
 				return fmt.Errorf("%w: open batch %s has staged content; apply or discard that content before staging cron config", ErrUpdateBatchConflict, batch.ID)
@@ -449,7 +456,7 @@ func (s *Store) stageConfigChange(ctx context.Context, serverID string, changes 
 				if opts.JoinOnly && !created {
 					return batchWindowConflict(batch, window, opts.ApplyAt, opts.IdleMinutes)
 				}
-				if content {
+				if content || routingPending {
 					return batchWindowConflict(batch, window, opts.ApplyAt, opts.IdleMinutes)
 				}
 				if !opts.SetBatchWindow {

@@ -18,6 +18,7 @@ import (
 	"github.com/athNdev/carbon-panel/internal/module"
 	"github.com/athNdev/carbon-panel/internal/nodestorage"
 	"github.com/athNdev/carbon-panel/internal/operation"
+	"github.com/athNdev/carbon-panel/internal/routingpatch"
 	"github.com/athNdev/carbon-panel/pkg/logger"
 )
 
@@ -144,7 +145,14 @@ func applyBatch(ctx context.Context, store *storage.Store, log *logger.Logger, s
 		if err != nil {
 			return false, err
 		}
+		routings, err := store.ListBatchRouting(ctx, batch.ID)
+		if err != nil {
+			return false, err
+		}
 		if err := stagedRuntimeConflict(ctx, store, server, runtimes); err != nil {
+			return false, err
+		}
+		if err := stagedRoutingConflict(ctx, store, server, routings); err != nil {
 			return false, err
 		}
 		if err := stagedModuleConflict(ctx, store, server, content, resolver); err != nil {
@@ -182,7 +190,7 @@ func applyBatch(ctx context.Context, store *storage.Store, log *logger.Logger, s
 		for _, cfg := range configs {
 			rec, applyErr := store.ApplyStagedConfigChange(ctx, cfg.ID)
 			if applyErr != nil {
-				return false, errors.Join(applyErr, undoApply(ctx, store, restore, applied, nil, nil))
+				return false, errors.Join(applyErr, undoApply(ctx, store, restore, applied, nil, nil, nil))
 			}
 			applied = append(applied, rec)
 		}
@@ -191,7 +199,7 @@ func applyBatch(ctx context.Context, store *storage.Store, log *logger.Logger, s
 		for _, runtimeRow := range runtimes {
 			rec, updated, applyErr := store.ApplyStagedRuntimeChange(ctx, runtimeRow.ID)
 			if applyErr != nil {
-				return false, errors.Join(applyErr, undoApply(ctx, store, restore, applied, runtimeApplied, nil))
+				return false, errors.Join(applyErr, undoApply(ctx, store, restore, applied, runtimeApplied, nil, nil))
 			}
 			*server = *updated
 			runtimeApplied = append(runtimeApplied, rec)
@@ -201,21 +209,35 @@ func applyBatch(ctx context.Context, store *storage.Store, log *logger.Logger, s
 				runtimeEngineChanged = true
 			}
 		}
+		oldHostname, oldListener := server.ProxyHostname, server.ProxyListenerID
+		routingApplied := make([]*storage.StagedRoutingChange, 0, len(routings))
+		routingRecreate := false
+		for _, routingRow := range routings {
+			rec, updated, applyErr := store.ApplyStagedRoutingChange(ctx, routingRow.ID)
+			if applyErr != nil {
+				return false, errors.Join(applyErr, undoApply(ctx, store, restore, applied, runtimeApplied, nil, routingApplied))
+			}
+			*server = *updated
+			routingApplied = append(routingApplied, rec)
+		}
+		if len(routingApplied) > 0 {
+			routingRecreate = routingpatch.PlanFor(oldHostname, oldListener, server.ProxyHostname, server.ProxyListenerID).NeedsRecreation
+		}
 		moduleIDs, undoModules, modErr := applyStagedModules(ctx, store, server, content, resolver)
 		if modErr != nil {
-			return false, errors.Join(modErr, undoApply(ctx, store, restore, applied, runtimeApplied, nil))
+			return false, errors.Join(modErr, undoApply(ctx, store, restore, applied, runtimeApplied, nil, routingApplied))
 		}
-		plan := PlanFor(server.Status, len(applied) > 0 || runtimeEngineChanged)
+		plan := PlanFor(server.Status, len(applied) > 0 || runtimeEngineChanged || routingRecreate)
 		plan.ModuleIDs = moduleIDs
 		// A retry after publication succeeded but finalization failed finds no
 		// staged rows left to publish. PlanFor still describes a running server
 		// as needing a restart, so gate it on work this attempt actually did:
 		// otherwise the retry would restart (or recreate) the container again
 		// and discard the original publication's plan.
-		pendingWork := len(applied) > 0 || len(runtimeApplied) > 0 || len(content) > 0 || len(moduleIDs) > 0
+		pendingWork := len(applied) > 0 || len(runtimeApplied) > 0 || len(routingApplied) > 0 || len(content) > 0 || len(moduleIDs) > 0
 		if pendingWork && plan.NeedsPublish() {
 			if publish == nil {
-				return false, errors.Join(errors.New("staged batch needs a container publish"), undoApply(ctx, store, moduleRestore(undoModules, restore), applied, runtimeApplied, nil))
+				return false, errors.Join(errors.New("staged batch needs a container publish"), undoApply(ctx, store, moduleRestore(undoModules, restore), applied, runtimeApplied, nil, routingApplied))
 			}
 			if pubErr := publish(ctx, server, plan); pubErr != nil {
 				if IsUncertainPublish(pubErr) {
@@ -228,7 +250,7 @@ func applyBatch(ctx context.Context, store *storage.Store, log *logger.Logger, s
 					}
 					return true, pubErr
 				}
-				return false, errors.Join(pubErr, undoApply(ctx, store, moduleRestore(undoModules, restore), applied, runtimeApplied, nil))
+				return false, errors.Join(pubErr, undoApply(ctx, store, moduleRestore(undoModules, restore), applied, runtimeApplied, nil, routingApplied))
 			}
 		}
 		for i := range content {
@@ -278,10 +300,17 @@ func CommitNextRestartFiles(ctx context.Context, store *storage.Store, server *s
 	if err != nil {
 		return nil, err
 	}
-	if len(content) == 0 && len(runtimes) == 0 {
+	routings, err := store.ListBatchRouting(ctx, batch.ID)
+	if err != nil {
+		return nil, err
+	}
+	if len(content) == 0 && len(runtimes) == 0 && len(routings) == 0 {
 		return nil, nil
 	}
 	if err := stagedRuntimeConflict(ctx, store, server, runtimes); err != nil {
+		return nil, err
+	}
+	if err := stagedRoutingConflict(ctx, store, server, routings); err != nil {
 		return nil, err
 	}
 
@@ -353,10 +382,25 @@ func CommitNextRestartFiles(ctx context.Context, store *storage.Store, server *s
 		contentReady = true
 	}
 
+	oldHostname, oldListener := server.ProxyHostname, server.ProxyListenerID
+	routingApplied := make([]*storage.StagedRoutingChange, 0, len(routings))
+	routingRecreate := false
+	for _, row := range routings {
+		rec, updated, applyErr := store.ApplyStagedRoutingChange(ctx, row.ID)
+		if applyErr != nil {
+			return nil, errors.Join(applyErr, undoApply(ctx, store, moduleRestore(undoModules, restoreFilesNow), nil, runtimeApplied, nil, routingApplied))
+		}
+		*server = *updated
+		routingApplied = append(routingApplied, rec)
+	}
+	if len(routingApplied) > 0 {
+		routingRecreate = routingpatch.PlanFor(oldHostname, oldListener, server.ProxyHostname, server.ProxyListenerID).NeedsRecreation
+	}
+
 	for _, row := range runtimes {
 		rec, updated, applyErr := store.ApplyStagedRuntimeChange(ctx, row.ID)
 		if applyErr != nil {
-			publicationErr = errors.Join(applyErr, undoApply(ctx, store, moduleRestore(undoModules, restoreFilesNow), nil, runtimeApplied, nil))
+			publicationErr = errors.Join(applyErr, undoApply(ctx, store, moduleRestore(undoModules, restoreFilesNow), nil, runtimeApplied, nil, routingApplied))
 			break
 		}
 		*server = *updated
@@ -374,16 +418,17 @@ func CommitNextRestartFiles(ctx context.Context, store *storage.Store, server *s
 	applied := make([]string, 0, len(content))
 	for i := range content {
 		if markErr := store.MarkStagedContentApplied(ctx, content[i].ID); markErr != nil {
-			return nil, errors.Join(markErr, undoApply(ctx, store, moduleRestore(undoModules, restoreFilesNow), nil, runtimeApplied, applied))
+			return nil, errors.Join(markErr, undoApply(ctx, store, moduleRestore(undoModules, restoreFilesNow), nil, runtimeApplied, applied, routingApplied))
 		}
 		applied = append(applied, content[i].ID)
 	}
 	return &NextRestartUndo{
 		serverID:        server.ID,
-		runtimeRecreate: runtimeRecreate,
+		runtimeRecreate: runtimeRecreate || routingRecreate,
 		contentReady:    contentReady,
+		routing:         routingApplied,
 		undo: func() error {
-			return undoApply(ctx, store, moduleRestore(undoModules, restoreFilesNow), nil, runtimeApplied, applied)
+			return undoApply(ctx, store, moduleRestore(undoModules, restoreFilesNow), nil, runtimeApplied, applied, routingApplied)
 		},
 	}, nil
 }
@@ -399,6 +444,7 @@ type NextRestartUndo struct {
 	serverID        string
 	runtimeRecreate bool
 	contentReady    bool
+	routing         []*storage.StagedRoutingChange
 	undo            func() error
 
 	mu       sync.Mutex
@@ -475,7 +521,11 @@ func FinishNextRestartBatch(ctx context.Context, store *storage.Store, serverID 
 	if err != nil {
 		return err
 	}
-	if len(content) > 0 || len(configs) > 0 || len(runtimes) > 0 {
+	routings, err := store.ListBatchRouting(ctx, batch.ID)
+	if err != nil {
+		return err
+	}
+	if len(content) > 0 || len(configs) > 0 || len(runtimes) > 0 || len(routings) > 0 {
 		return nil
 	}
 	// An applied engine row is the crash-window marker and must survive until a
@@ -517,6 +567,36 @@ func stagedRuntimeConflict(ctx context.Context, store *storage.Store, server *st
 		}
 		if err := storage.ValidateRuntimePatch(patch); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+// stagedRoutingConflict checks every staged routing item against the live
+// Server row before publication. A claim that moved after the operator
+// reviewed the batch, or a listener that disappeared or was disabled, refuses
+// the whole publish and leaves the batch retryable.
+func stagedRoutingConflict(ctx context.Context, store *storage.Store, server *storage.Server, rows []storage.StagedRoutingChange) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	for _, row := range rows {
+		if err := routingpatch.BaseStillMatches(server, row.BasePayload); err != nil {
+			return err
+		}
+		patch, err := routingpatch.FromMap(row.Payload)
+		if err != nil {
+			return fmt.Errorf("staged routing payload is corrupt: %w", err)
+		}
+		if patch.ListenerID == nil || *patch.ListenerID == "" {
+			continue
+		}
+		listener, err := store.GetProxyListener(ctx, *patch.ListenerID)
+		if err != nil {
+			return fmt.Errorf("staged routing listener %s is unavailable: %w", *patch.ListenerID, err)
+		}
+		if !listener.Enabled {
+			return fmt.Errorf("staged routing listener %s is disabled", listener.ID)
 		}
 	}
 	return nil
@@ -569,7 +649,7 @@ func stagedModuleConflict(ctx context.Context, store *storage.Store, server *sto
 	return nil
 }
 
-func undoApply(ctx context.Context, store *storage.Store, restore func() error, configs []*storage.StagedConfigChange, runtimes []*storage.StagedRuntimeChange, contentIDs []string) error {
+func undoApply(ctx context.Context, store *storage.Store, restore func() error, configs []*storage.StagedConfigChange, runtimes []*storage.StagedRuntimeChange, contentIDs []string, routings []*storage.StagedRoutingChange) error {
 	var failed error
 	if restore != nil {
 		failed = restore()
@@ -581,6 +661,11 @@ func undoApply(ctx context.Context, store *storage.Store, restore func() error, 
 	}
 	for _, runtimeRow := range runtimes {
 		if _, err := store.RevertStagedRuntimeApplyToStaged(ctx, runtimeRow.ID); err != nil {
+			failed = errors.Join(failed, err)
+		}
+	}
+	for _, routingRow := range routings {
+		if _, err := store.RevertStagedRoutingApplyToStaged(ctx, routingRow.ID); err != nil {
 			failed = errors.Join(failed, err)
 		}
 	}

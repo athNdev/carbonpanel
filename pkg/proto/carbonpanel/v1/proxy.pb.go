@@ -12,7 +12,6 @@
 // If a copy of the MPL was not distributed with this file, You can obtain
 // one at https://mozilla.org/MPL/2.0/.
 
-
 package carbonpanelv1
 
 import (
@@ -1282,6 +1281,171 @@ func (x *UpdateServerRoutingResponse) GetProxyListenerId() string {
 	return ""
 }
 
+// Routing change to hold until the server's next restart. The request names
+// the batch and revision the operator reviewed; a replacement batch is refused
+// instead of silently receiving the change. Both routing fields are sent so a
+// stale draft cannot leave a hostname paired with the wrong listener.
+type StageServerRoutingRequest struct {
+	state                 protoimpl.MessageState `protogen:"open.v1"`
+	ServerId              string                 `protobuf:"bytes,1,opt,name=server_id,json=serverId,proto3" json:"server_id,omitempty"`
+	ProxyHostname         string                 `protobuf:"bytes,2,opt,name=proxy_hostname,json=proxyHostname,proto3" json:"proxy_hostname,omitempty"`
+	ProxyListenerId       string                 `protobuf:"bytes,3,opt,name=proxy_listener_id,json=proxyListenerId,proto3" json:"proxy_listener_id,omitempty"`
+	ExpectedBatchId       string                 `protobuf:"bytes,4,opt,name=expected_batch_id,json=expectedBatchId,proto3" json:"expected_batch_id,omitempty"`
+	ExpectedBatchRevision int64                  `protobuf:"varint,5,opt,name=expected_batch_revision,json=expectedBatchRevision,proto3" json:"expected_batch_revision,omitempty"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
+}
+
+func (x *StageServerRoutingRequest) Reset() {
+	*x = StageServerRoutingRequest{}
+	mi := &file_carbonpanel_v1_proxy_proto_msgTypes[21]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StageServerRoutingRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StageServerRoutingRequest) ProtoMessage() {}
+
+func (x *StageServerRoutingRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_carbonpanel_v1_proxy_proto_msgTypes[21]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StageServerRoutingRequest.ProtoReflect.Descriptor instead.
+func (*StageServerRoutingRequest) Descriptor() ([]byte, []int) {
+	return file_carbonpanel_v1_proxy_proto_rawDescGZIP(), []int{21}
+}
+
+func (x *StageServerRoutingRequest) GetServerId() string {
+	if x != nil {
+		return x.ServerId
+	}
+	return ""
+}
+
+func (x *StageServerRoutingRequest) GetProxyHostname() string {
+	if x != nil {
+		return x.ProxyHostname
+	}
+	return ""
+}
+
+func (x *StageServerRoutingRequest) GetProxyListenerId() string {
+	if x != nil {
+		return x.ProxyListenerId
+	}
+	return ""
+}
+
+func (x *StageServerRoutingRequest) GetExpectedBatchId() string {
+	if x != nil {
+		return x.ExpectedBatchId
+	}
+	return ""
+}
+
+func (x *StageServerRoutingRequest) GetExpectedBatchRevision() int64 {
+	if x != nil {
+		return x.ExpectedBatchRevision
+	}
+	return 0
+}
+
+// Staged routing result. A staged item has not touched the live route yet.
+type StageServerRoutingResponse struct {
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	Status          string                 `protobuf:"bytes,1,opt,name=status,proto3" json:"status,omitempty"`
+	BatchId         string                 `protobuf:"bytes,2,opt,name=batch_id,json=batchId,proto3" json:"batch_id,omitempty"`
+	Revision        int64                  `protobuf:"varint,3,opt,name=revision,proto3" json:"revision,omitempty"`
+	ItemId          string                 `protobuf:"bytes,4,opt,name=item_id,json=itemId,proto3" json:"item_id,omitempty"`
+	Hostname        string                 `protobuf:"bytes,5,opt,name=hostname,proto3" json:"hostname,omitempty"`
+	ProxyListenerId string                 `protobuf:"bytes,6,opt,name=proxy_listener_id,json=proxyListenerId,proto3" json:"proxy_listener_id,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *StageServerRoutingResponse) Reset() {
+	*x = StageServerRoutingResponse{}
+	mi := &file_carbonpanel_v1_proxy_proto_msgTypes[22]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StageServerRoutingResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StageServerRoutingResponse) ProtoMessage() {}
+
+func (x *StageServerRoutingResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_carbonpanel_v1_proxy_proto_msgTypes[22]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StageServerRoutingResponse.ProtoReflect.Descriptor instead.
+func (*StageServerRoutingResponse) Descriptor() ([]byte, []int) {
+	return file_carbonpanel_v1_proxy_proto_rawDescGZIP(), []int{22}
+}
+
+func (x *StageServerRoutingResponse) GetStatus() string {
+	if x != nil {
+		return x.Status
+	}
+	return ""
+}
+
+func (x *StageServerRoutingResponse) GetBatchId() string {
+	if x != nil {
+		return x.BatchId
+	}
+	return ""
+}
+
+func (x *StageServerRoutingResponse) GetRevision() int64 {
+	if x != nil {
+		return x.Revision
+	}
+	return 0
+}
+
+func (x *StageServerRoutingResponse) GetItemId() string {
+	if x != nil {
+		return x.ItemId
+	}
+	return ""
+}
+
+func (x *StageServerRoutingResponse) GetHostname() string {
+	if x != nil {
+		return x.Hostname
+	}
+	return ""
+}
+
+func (x *StageServerRoutingResponse) GetProxyListenerId() string {
+	if x != nil {
+		return x.ProxyListenerId
+	}
+	return ""
+}
+
 // Request to retrieve the current Velocity forwarding secret
 type GetVelocitySecretRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -1291,7 +1455,7 @@ type GetVelocitySecretRequest struct {
 
 func (x *GetVelocitySecretRequest) Reset() {
 	*x = GetVelocitySecretRequest{}
-	mi := &file_carbonpanel_v1_proxy_proto_msgTypes[21]
+	mi := &file_carbonpanel_v1_proxy_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1303,7 +1467,7 @@ func (x *GetVelocitySecretRequest) String() string {
 func (*GetVelocitySecretRequest) ProtoMessage() {}
 
 func (x *GetVelocitySecretRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_carbonpanel_v1_proxy_proto_msgTypes[21]
+	mi := &file_carbonpanel_v1_proxy_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1316,7 +1480,7 @@ func (x *GetVelocitySecretRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetVelocitySecretRequest.ProtoReflect.Descriptor instead.
 func (*GetVelocitySecretRequest) Descriptor() ([]byte, []int) {
-	return file_carbonpanel_v1_proxy_proto_rawDescGZIP(), []int{21}
+	return file_carbonpanel_v1_proxy_proto_rawDescGZIP(), []int{23}
 }
 
 // Response containing current Velocity forwarding secret
@@ -1331,7 +1495,7 @@ type GetVelocitySecretResponse struct {
 
 func (x *GetVelocitySecretResponse) Reset() {
 	*x = GetVelocitySecretResponse{}
-	mi := &file_carbonpanel_v1_proxy_proto_msgTypes[22]
+	mi := &file_carbonpanel_v1_proxy_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1343,7 +1507,7 @@ func (x *GetVelocitySecretResponse) String() string {
 func (*GetVelocitySecretResponse) ProtoMessage() {}
 
 func (x *GetVelocitySecretResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_carbonpanel_v1_proxy_proto_msgTypes[22]
+	mi := &file_carbonpanel_v1_proxy_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1356,7 +1520,7 @@ func (x *GetVelocitySecretResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetVelocitySecretResponse.ProtoReflect.Descriptor instead.
 func (*GetVelocitySecretResponse) Descriptor() ([]byte, []int) {
-	return file_carbonpanel_v1_proxy_proto_rawDescGZIP(), []int{22}
+	return file_carbonpanel_v1_proxy_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *GetVelocitySecretResponse) GetSecret() string {
@@ -1391,7 +1555,7 @@ type RotateVelocitySecretRequest struct {
 
 func (x *RotateVelocitySecretRequest) Reset() {
 	*x = RotateVelocitySecretRequest{}
-	mi := &file_carbonpanel_v1_proxy_proto_msgTypes[23]
+	mi := &file_carbonpanel_v1_proxy_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1403,7 +1567,7 @@ func (x *RotateVelocitySecretRequest) String() string {
 func (*RotateVelocitySecretRequest) ProtoMessage() {}
 
 func (x *RotateVelocitySecretRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_carbonpanel_v1_proxy_proto_msgTypes[23]
+	mi := &file_carbonpanel_v1_proxy_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1416,7 +1580,7 @@ func (x *RotateVelocitySecretRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RotateVelocitySecretRequest.ProtoReflect.Descriptor instead.
 func (*RotateVelocitySecretRequest) Descriptor() ([]byte, []int) {
-	return file_carbonpanel_v1_proxy_proto_rawDescGZIP(), []int{23}
+	return file_carbonpanel_v1_proxy_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *RotateVelocitySecretRequest) GetCustomSecret() string {
@@ -1446,7 +1610,7 @@ type RotateVelocitySecretResponse struct {
 
 func (x *RotateVelocitySecretResponse) Reset() {
 	*x = RotateVelocitySecretResponse{}
-	mi := &file_carbonpanel_v1_proxy_proto_msgTypes[24]
+	mi := &file_carbonpanel_v1_proxy_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1458,7 +1622,7 @@ func (x *RotateVelocitySecretResponse) String() string {
 func (*RotateVelocitySecretResponse) ProtoMessage() {}
 
 func (x *RotateVelocitySecretResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_carbonpanel_v1_proxy_proto_msgTypes[24]
+	mi := &file_carbonpanel_v1_proxy_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1471,7 +1635,7 @@ func (x *RotateVelocitySecretResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RotateVelocitySecretResponse.ProtoReflect.Descriptor instead.
 func (*RotateVelocitySecretResponse) Descriptor() ([]byte, []int) {
-	return file_carbonpanel_v1_proxy_proto_rawDescGZIP(), []int{24}
+	return file_carbonpanel_v1_proxy_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *RotateVelocitySecretResponse) GetNewSecret() string {
@@ -1512,7 +1676,7 @@ type SyncVelocitySecretToServerRequest struct {
 
 func (x *SyncVelocitySecretToServerRequest) Reset() {
 	*x = SyncVelocitySecretToServerRequest{}
-	mi := &file_carbonpanel_v1_proxy_proto_msgTypes[25]
+	mi := &file_carbonpanel_v1_proxy_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1524,7 +1688,7 @@ func (x *SyncVelocitySecretToServerRequest) String() string {
 func (*SyncVelocitySecretToServerRequest) ProtoMessage() {}
 
 func (x *SyncVelocitySecretToServerRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_carbonpanel_v1_proxy_proto_msgTypes[25]
+	mi := &file_carbonpanel_v1_proxy_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1537,7 +1701,7 @@ func (x *SyncVelocitySecretToServerRequest) ProtoReflect() protoreflect.Message 
 
 // Deprecated: Use SyncVelocitySecretToServerRequest.ProtoReflect.Descriptor instead.
 func (*SyncVelocitySecretToServerRequest) Descriptor() ([]byte, []int) {
-	return file_carbonpanel_v1_proxy_proto_rawDescGZIP(), []int{25}
+	return file_carbonpanel_v1_proxy_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *SyncVelocitySecretToServerRequest) GetServerId() string {
@@ -1560,7 +1724,7 @@ type SyncVelocitySecretToServerResponse struct {
 
 func (x *SyncVelocitySecretToServerResponse) Reset() {
 	*x = SyncVelocitySecretToServerResponse{}
-	mi := &file_carbonpanel_v1_proxy_proto_msgTypes[26]
+	mi := &file_carbonpanel_v1_proxy_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1572,7 +1736,7 @@ func (x *SyncVelocitySecretToServerResponse) String() string {
 func (*SyncVelocitySecretToServerResponse) ProtoMessage() {}
 
 func (x *SyncVelocitySecretToServerResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_carbonpanel_v1_proxy_proto_msgTypes[26]
+	mi := &file_carbonpanel_v1_proxy_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1585,7 +1749,7 @@ func (x *SyncVelocitySecretToServerResponse) ProtoReflect() protoreflect.Message
 
 // Deprecated: Use SyncVelocitySecretToServerResponse.ProtoReflect.Descriptor instead.
 func (*SyncVelocitySecretToServerResponse) Descriptor() ([]byte, []int) {
-	return file_carbonpanel_v1_proxy_proto_rawDescGZIP(), []int{26}
+	return file_carbonpanel_v1_proxy_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *SyncVelocitySecretToServerResponse) GetServerId() string {
@@ -1708,7 +1872,20 @@ const file_carbonpanel_v1_proxy_proto_rawDesc = "" +
 	"\x1bUpdateServerRoutingResponse\x12\x16\n" +
 	"\x06status\x18\x01 \x01(\tR\x06status\x12\x1a\n" +
 	"\bhostname\x18\x02 \x01(\tR\bhostname\x12*\n" +
-	"\x11proxy_listener_id\x18\x03 \x01(\tR\x0fproxyListenerId\"\x1a\n" +
+	"\x11proxy_listener_id\x18\x03 \x01(\tR\x0fproxyListenerId\"\xef\x01\n" +
+	"\x19StageServerRoutingRequest\x12\x1b\n" +
+	"\tserver_id\x18\x01 \x01(\tR\bserverId\x12%\n" +
+	"\x0eproxy_hostname\x18\x02 \x01(\tR\rproxyHostname\x12*\n" +
+	"\x11proxy_listener_id\x18\x03 \x01(\tR\x0fproxyListenerId\x12*\n" +
+	"\x11expected_batch_id\x18\x04 \x01(\tR\x0fexpectedBatchId\x126\n" +
+	"\x17expected_batch_revision\x18\x05 \x01(\x03R\x15expectedBatchRevision\"\xcc\x01\n" +
+	"\x1aStageServerRoutingResponse\x12\x16\n" +
+	"\x06status\x18\x01 \x01(\tR\x06status\x12\x19\n" +
+	"\bbatch_id\x18\x02 \x01(\tR\abatchId\x12\x1a\n" +
+	"\brevision\x18\x03 \x01(\x03R\brevision\x12\x17\n" +
+	"\aitem_id\x18\x04 \x01(\tR\x06itemId\x12\x1a\n" +
+	"\bhostname\x18\x05 \x01(\tR\bhostname\x12*\n" +
+	"\x11proxy_listener_id\x18\x06 \x01(\tR\x0fproxyListenerId\"\x1a\n" +
 	"\x18GetVelocitySecretRequest\"\x8c\x01\n" +
 	"\x19GetVelocitySecretResponse\x12\x16\n" +
 	"\x06secret\x18\x01 \x01(\tR\x06secret\x12%\n" +
@@ -1730,8 +1907,7 @@ const file_carbonpanel_v1_proxy_proto_rawDesc = "" +
 	"\tserver_id\x18\x01 \x01(\tR\bserverId\x12\x18\n" +
 	"\asuccess\x18\x02 \x01(\bR\asuccess\x12!\n" +
 	"\fupdated_file\x18\x03 \x01(\tR\vupdatedFile\x12\x18\n" +
-	"\amessage\x18\x04 \x01(\tR\amessage2\xae\n" +
-	"\n" +
+	"\amessage\x18\x04 \x01(\tR\amessage2\x9b\v\n" +
 	"\fProxyService\x12_\n" +
 	"\x0eGetProxyRoutes\x12%.carbonpanel.v1.GetProxyRoutesRequest\x1a&.carbonpanel.v1.GetProxyRoutesResponse\x12_\n" +
 	"\x0eGetProxyStatus\x12%.carbonpanel.v1.GetProxyStatusRequest\x1a&.carbonpanel.v1.GetProxyStatusResponse\x12h\n" +
@@ -1741,7 +1917,8 @@ const file_carbonpanel_v1_proxy_proto_rawDesc = "" +
 	"\x13UpdateProxyListener\x12*.carbonpanel.v1.UpdateProxyListenerRequest\x1a+.carbonpanel.v1.UpdateProxyListenerResponse\x12n\n" +
 	"\x13DeleteProxyListener\x12*.carbonpanel.v1.DeleteProxyListenerRequest\x1a+.carbonpanel.v1.DeleteProxyListenerResponse\x12e\n" +
 	"\x10GetServerRouting\x12'.carbonpanel.v1.GetServerRoutingRequest\x1a(.carbonpanel.v1.GetServerRoutingResponse\x12n\n" +
-	"\x13UpdateServerRouting\x12*.carbonpanel.v1.UpdateServerRoutingRequest\x1a+.carbonpanel.v1.UpdateServerRoutingResponse\x12h\n" +
+	"\x13UpdateServerRouting\x12*.carbonpanel.v1.UpdateServerRoutingRequest\x1a+.carbonpanel.v1.UpdateServerRoutingResponse\x12k\n" +
+	"\x12StageServerRouting\x12).carbonpanel.v1.StageServerRoutingRequest\x1a*.carbonpanel.v1.StageServerRoutingResponse\x12h\n" +
 	"\x11GetVelocitySecret\x12(.carbonpanel.v1.GetVelocitySecretRequest\x1a).carbonpanel.v1.GetVelocitySecretResponse\x12q\n" +
 	"\x14RotateVelocitySecret\x12+.carbonpanel.v1.RotateVelocitySecretRequest\x1a,.carbonpanel.v1.RotateVelocitySecretResponse\x12\x83\x01\n" +
 	"\x1aSyncVelocitySecretToServer\x121.carbonpanel.v1.SyncVelocitySecretToServerRequest\x1a2.carbonpanel.v1.SyncVelocitySecretToServerResponseBHZFgithub.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1;carbonpanelv1b\x06proto3"
@@ -1758,7 +1935,7 @@ func file_carbonpanel_v1_proxy_proto_rawDescGZIP() []byte {
 	return file_carbonpanel_v1_proxy_proto_rawDescData
 }
 
-var file_carbonpanel_v1_proxy_proto_msgTypes = make([]protoimpl.MessageInfo, 27)
+var file_carbonpanel_v1_proxy_proto_msgTypes = make([]protoimpl.MessageInfo, 29)
 var file_carbonpanel_v1_proxy_proto_goTypes = []any{
 	(*ProxyRoute)(nil),                         // 0: carbonpanel.v1.ProxyRoute
 	(*GetProxyRoutesRequest)(nil),              // 1: carbonpanel.v1.GetProxyRoutesRequest
@@ -1781,22 +1958,24 @@ var file_carbonpanel_v1_proxy_proto_goTypes = []any{
 	(*GetServerRoutingResponse)(nil),           // 18: carbonpanel.v1.GetServerRoutingResponse
 	(*UpdateServerRoutingRequest)(nil),         // 19: carbonpanel.v1.UpdateServerRoutingRequest
 	(*UpdateServerRoutingResponse)(nil),        // 20: carbonpanel.v1.UpdateServerRoutingResponse
-	(*GetVelocitySecretRequest)(nil),           // 21: carbonpanel.v1.GetVelocitySecretRequest
-	(*GetVelocitySecretResponse)(nil),          // 22: carbonpanel.v1.GetVelocitySecretResponse
-	(*RotateVelocitySecretRequest)(nil),        // 23: carbonpanel.v1.RotateVelocitySecretRequest
-	(*RotateVelocitySecretResponse)(nil),       // 24: carbonpanel.v1.RotateVelocitySecretResponse
-	(*SyncVelocitySecretToServerRequest)(nil),  // 25: carbonpanel.v1.SyncVelocitySecretToServerRequest
-	(*SyncVelocitySecretToServerResponse)(nil), // 26: carbonpanel.v1.SyncVelocitySecretToServerResponse
-	(*ProxyListener)(nil),                      // 27: carbonpanel.v1.ProxyListener
+	(*StageServerRoutingRequest)(nil),          // 21: carbonpanel.v1.StageServerRoutingRequest
+	(*StageServerRoutingResponse)(nil),         // 22: carbonpanel.v1.StageServerRoutingResponse
+	(*GetVelocitySecretRequest)(nil),           // 23: carbonpanel.v1.GetVelocitySecretRequest
+	(*GetVelocitySecretResponse)(nil),          // 24: carbonpanel.v1.GetVelocitySecretResponse
+	(*RotateVelocitySecretRequest)(nil),        // 25: carbonpanel.v1.RotateVelocitySecretRequest
+	(*RotateVelocitySecretResponse)(nil),       // 26: carbonpanel.v1.RotateVelocitySecretResponse
+	(*SyncVelocitySecretToServerRequest)(nil),  // 27: carbonpanel.v1.SyncVelocitySecretToServerRequest
+	(*SyncVelocitySecretToServerResponse)(nil), // 28: carbonpanel.v1.SyncVelocitySecretToServerResponse
+	(*ProxyListener)(nil),                      // 29: carbonpanel.v1.ProxyListener
 }
 var file_carbonpanel_v1_proxy_proto_depIdxs = []int32{
 	0,  // 0: carbonpanel.v1.GetProxyRoutesResponse.routes:type_name -> carbonpanel.v1.ProxyRoute
-	27, // 1: carbonpanel.v1.GetProxyStatusResponse.listeners:type_name -> carbonpanel.v1.ProxyListener
-	27, // 2: carbonpanel.v1.UpdateProxyConfigResponse.listeners:type_name -> carbonpanel.v1.ProxyListener
-	27, // 3: carbonpanel.v1.ProxyListenerWithCount.listener:type_name -> carbonpanel.v1.ProxyListener
+	29, // 1: carbonpanel.v1.GetProxyStatusResponse.listeners:type_name -> carbonpanel.v1.ProxyListener
+	29, // 2: carbonpanel.v1.UpdateProxyConfigResponse.listeners:type_name -> carbonpanel.v1.ProxyListener
+	29, // 3: carbonpanel.v1.ProxyListenerWithCount.listener:type_name -> carbonpanel.v1.ProxyListener
 	8,  // 4: carbonpanel.v1.GetProxyListenersResponse.listeners:type_name -> carbonpanel.v1.ProxyListenerWithCount
-	27, // 5: carbonpanel.v1.CreateProxyListenerResponse.listener:type_name -> carbonpanel.v1.ProxyListener
-	27, // 6: carbonpanel.v1.UpdateProxyListenerResponse.listener:type_name -> carbonpanel.v1.ProxyListener
+	29, // 5: carbonpanel.v1.CreateProxyListenerResponse.listener:type_name -> carbonpanel.v1.ProxyListener
+	29, // 6: carbonpanel.v1.UpdateProxyListenerResponse.listener:type_name -> carbonpanel.v1.ProxyListener
 	17, // 7: carbonpanel.v1.GetServerRoutingResponse.current_route:type_name -> carbonpanel.v1.ServerRoute
 	1,  // 8: carbonpanel.v1.ProxyService.GetProxyRoutes:input_type -> carbonpanel.v1.GetProxyRoutesRequest
 	3,  // 9: carbonpanel.v1.ProxyService.GetProxyStatus:input_type -> carbonpanel.v1.GetProxyStatusRequest
@@ -1807,23 +1986,25 @@ var file_carbonpanel_v1_proxy_proto_depIdxs = []int32{
 	14, // 14: carbonpanel.v1.ProxyService.DeleteProxyListener:input_type -> carbonpanel.v1.DeleteProxyListenerRequest
 	16, // 15: carbonpanel.v1.ProxyService.GetServerRouting:input_type -> carbonpanel.v1.GetServerRoutingRequest
 	19, // 16: carbonpanel.v1.ProxyService.UpdateServerRouting:input_type -> carbonpanel.v1.UpdateServerRoutingRequest
-	21, // 17: carbonpanel.v1.ProxyService.GetVelocitySecret:input_type -> carbonpanel.v1.GetVelocitySecretRequest
-	23, // 18: carbonpanel.v1.ProxyService.RotateVelocitySecret:input_type -> carbonpanel.v1.RotateVelocitySecretRequest
-	25, // 19: carbonpanel.v1.ProxyService.SyncVelocitySecretToServer:input_type -> carbonpanel.v1.SyncVelocitySecretToServerRequest
-	2,  // 20: carbonpanel.v1.ProxyService.GetProxyRoutes:output_type -> carbonpanel.v1.GetProxyRoutesResponse
-	4,  // 21: carbonpanel.v1.ProxyService.GetProxyStatus:output_type -> carbonpanel.v1.GetProxyStatusResponse
-	6,  // 22: carbonpanel.v1.ProxyService.UpdateProxyConfig:output_type -> carbonpanel.v1.UpdateProxyConfigResponse
-	9,  // 23: carbonpanel.v1.ProxyService.GetProxyListeners:output_type -> carbonpanel.v1.GetProxyListenersResponse
-	11, // 24: carbonpanel.v1.ProxyService.CreateProxyListener:output_type -> carbonpanel.v1.CreateProxyListenerResponse
-	13, // 25: carbonpanel.v1.ProxyService.UpdateProxyListener:output_type -> carbonpanel.v1.UpdateProxyListenerResponse
-	15, // 26: carbonpanel.v1.ProxyService.DeleteProxyListener:output_type -> carbonpanel.v1.DeleteProxyListenerResponse
-	18, // 27: carbonpanel.v1.ProxyService.GetServerRouting:output_type -> carbonpanel.v1.GetServerRoutingResponse
-	20, // 28: carbonpanel.v1.ProxyService.UpdateServerRouting:output_type -> carbonpanel.v1.UpdateServerRoutingResponse
-	22, // 29: carbonpanel.v1.ProxyService.GetVelocitySecret:output_type -> carbonpanel.v1.GetVelocitySecretResponse
-	24, // 30: carbonpanel.v1.ProxyService.RotateVelocitySecret:output_type -> carbonpanel.v1.RotateVelocitySecretResponse
-	26, // 31: carbonpanel.v1.ProxyService.SyncVelocitySecretToServer:output_type -> carbonpanel.v1.SyncVelocitySecretToServerResponse
-	20, // [20:32] is the sub-list for method output_type
-	8,  // [8:20] is the sub-list for method input_type
+	21, // 17: carbonpanel.v1.ProxyService.StageServerRouting:input_type -> carbonpanel.v1.StageServerRoutingRequest
+	23, // 18: carbonpanel.v1.ProxyService.GetVelocitySecret:input_type -> carbonpanel.v1.GetVelocitySecretRequest
+	25, // 19: carbonpanel.v1.ProxyService.RotateVelocitySecret:input_type -> carbonpanel.v1.RotateVelocitySecretRequest
+	27, // 20: carbonpanel.v1.ProxyService.SyncVelocitySecretToServer:input_type -> carbonpanel.v1.SyncVelocitySecretToServerRequest
+	2,  // 21: carbonpanel.v1.ProxyService.GetProxyRoutes:output_type -> carbonpanel.v1.GetProxyRoutesResponse
+	4,  // 22: carbonpanel.v1.ProxyService.GetProxyStatus:output_type -> carbonpanel.v1.GetProxyStatusResponse
+	6,  // 23: carbonpanel.v1.ProxyService.UpdateProxyConfig:output_type -> carbonpanel.v1.UpdateProxyConfigResponse
+	9,  // 24: carbonpanel.v1.ProxyService.GetProxyListeners:output_type -> carbonpanel.v1.GetProxyListenersResponse
+	11, // 25: carbonpanel.v1.ProxyService.CreateProxyListener:output_type -> carbonpanel.v1.CreateProxyListenerResponse
+	13, // 26: carbonpanel.v1.ProxyService.UpdateProxyListener:output_type -> carbonpanel.v1.UpdateProxyListenerResponse
+	15, // 27: carbonpanel.v1.ProxyService.DeleteProxyListener:output_type -> carbonpanel.v1.DeleteProxyListenerResponse
+	18, // 28: carbonpanel.v1.ProxyService.GetServerRouting:output_type -> carbonpanel.v1.GetServerRoutingResponse
+	20, // 29: carbonpanel.v1.ProxyService.UpdateServerRouting:output_type -> carbonpanel.v1.UpdateServerRoutingResponse
+	22, // 30: carbonpanel.v1.ProxyService.StageServerRouting:output_type -> carbonpanel.v1.StageServerRoutingResponse
+	24, // 31: carbonpanel.v1.ProxyService.GetVelocitySecret:output_type -> carbonpanel.v1.GetVelocitySecretResponse
+	26, // 32: carbonpanel.v1.ProxyService.RotateVelocitySecret:output_type -> carbonpanel.v1.RotateVelocitySecretResponse
+	28, // 33: carbonpanel.v1.ProxyService.SyncVelocitySecretToServer:output_type -> carbonpanel.v1.SyncVelocitySecretToServerResponse
+	21, // [21:34] is the sub-list for method output_type
+	8,  // [8:21] is the sub-list for method input_type
 	8,  // [8:8] is the sub-list for extension type_name
 	8,  // [8:8] is the sub-list for extension extendee
 	0,  // [0:8] is the sub-list for field type_name
@@ -1837,14 +2018,14 @@ func file_carbonpanel_v1_proxy_proto_init() {
 	file_carbonpanel_v1_common_proto_init()
 	file_carbonpanel_v1_proxy_proto_msgTypes[12].OneofWrappers = []any{}
 	file_carbonpanel_v1_proxy_proto_msgTypes[18].OneofWrappers = []any{}
-	file_carbonpanel_v1_proxy_proto_msgTypes[23].OneofWrappers = []any{}
+	file_carbonpanel_v1_proxy_proto_msgTypes[25].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_carbonpanel_v1_proxy_proto_rawDesc), len(file_carbonpanel_v1_proxy_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   27,
+			NumMessages:   29,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

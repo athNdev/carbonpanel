@@ -21,6 +21,7 @@ import (
 	"github.com/athNdev/carbon-panel/internal/docker"
 	"github.com/athNdev/carbon-panel/internal/minecraft"
 	"github.com/athNdev/carbon-panel/internal/proxy"
+	"github.com/athNdev/carbon-panel/internal/routingpatch"
 	"github.com/athNdev/carbon-panel/internal/serverruntime"
 	"github.com/athNdev/carbon-panel/pkg/logger"
 	v1 "github.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1"
@@ -497,60 +498,12 @@ func (s *ProxyService) UpdateServerRouting(ctx context.Context, req *connect.Req
 	oldProxyHostname := server.ProxyHostname
 	oldProxyListenerID := server.ProxyListenerID
 
-	// Validate and normalize hostname
-	hostname := strings.TrimSpace(strings.ToLower(msg.ProxyHostname))
-	if hostname != "" {
-		if strings.Contains(hostname, " ") || strings.Contains(hostname, "://") {
-			return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("invalid hostname format"))
-		}
-
-		// Check for conflicts with other servers
-		servers, err := s.store.ListServers(ctx)
-		if err != nil {
-			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to check hostname conflicts"))
-		}
-		for _, srv := range servers {
-			if srv.ID != server.ID && srv.ProxyHostname == hostname {
-				return nil, connect.NewError(connect.CodeAlreadyExists, fmt.Errorf("hostname already in use by another server"))
-			}
-		}
-	}
-
-	// Determine new listener ID
-	listenerID := msg.ProxyListenerId
-	if listenerID == "" && hostname != "" {
-		// If enabling proxy but no listener specified, use existing or get default
-		if oldProxyListenerID != "" {
-			listenerID = oldProxyListenerID
-		} else {
-			// Find default listener
-			listeners, err := s.store.GetProxyListeners(ctx)
-			if err == nil {
-				for _, l := range listeners {
-					if l.IsDefault && l.Enabled {
-						listenerID = l.ID
-						break
-					}
-				}
-				// If no default, use first enabled listener
-				if listenerID == "" {
-					for _, l := range listeners {
-						if l.Enabled {
-							listenerID = l.ID
-							break
-						}
-					}
-				}
-			}
-		}
-		if listenerID == "" && hostname != "" {
-			return nil, connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("no proxy listener available"))
-		}
-	}
-
-	// Clear listener if disabling proxy
-	if hostname == "" {
-		listenerID = ""
+	// Validate and normalize the requested target. The same helper is used by
+	// the staged path so a schedule cannot accept a hostname or listener the
+	// live save would refuse.
+	hostname, listenerID, err := s.resolveRoutingTarget(ctx, server, msg.ProxyHostname, msg.ProxyListenerId)
+	if err != nil {
+		return nil, err
 	}
 
 	// Detect what changed
@@ -678,10 +631,29 @@ func (s *ProxyService) UpdateServerRouting(ctx context.Context, req *connect.Req
 		}
 	}
 
-	// Add/update new route if proxy is enabled
+	// Add/update new route if proxy is enabled. A route the listener did not
+	// accept is a failure, not a success message: the stored row already names
+	// the new target, so report the mismatch and let the editor retry instead
+	// of claiming the routing took effect.
 	if hostname != "" && s.proxyManager != nil {
 		if err := s.proxyManager.UpdateServerRoute(server); err != nil {
-			s.log.Error("Failed to update proxy route: %v", err)
+			cause := fmt.Errorf("proxy listener did not apply routing %q on listener %s: %w", hostname, listenerID, err)
+			if !needsRecreation && !recreated {
+				return nil, connect.NewError(connect.CodeUnavailable,
+					s.restoreRoutingClaim(ctx, server.ID, hostname, listenerID, oldProxyHostname, oldProxyListenerID, cause))
+			}
+			return nil, connect.NewError(connect.CodeUnavailable, cause)
+		}
+		if s.config.Proxy.Enabled {
+			route, ok := s.proxyManager.GetRoutes()[hostname]
+			if !ok || route == nil || route.ServerID != server.ID {
+				cause := fmt.Errorf("proxy listener did not report a route for %q on listener %s", hostname, listenerID)
+				if !needsRecreation && !recreated {
+					return nil, connect.NewError(connect.CodeUnavailable,
+						s.restoreRoutingClaim(ctx, server.ID, hostname, listenerID, oldProxyHostname, oldProxyListenerID, cause))
+				}
+				return nil, connect.NewError(connect.CodeUnavailable, cause)
+			}
 		}
 	}
 
@@ -690,6 +662,135 @@ func (s *ProxyService) UpdateServerRouting(ctx context.Context, req *connect.Req
 		Hostname:        hostname,
 		ProxyListenerId: listenerID,
 	}), nil
+}
+
+// resolveRoutingTarget performs the hostname shape check, global claim
+// pre-check and default-listener resolution shared by the immediate and staged
+// routing paths. It does not write; the caller still claims.
+func (s *ProxyService) resolveRoutingTarget(ctx context.Context, server *storage.Server, rawHostname, rawListenerID string) (string, string, error) {
+	hostname := strings.TrimSpace(strings.ToLower(rawHostname))
+	if hostname != "" {
+		if strings.Contains(hostname, " ") || strings.Contains(hostname, "://") {
+			return "", "", connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("invalid hostname format"))
+		}
+
+		servers, err := s.store.ListServers(ctx)
+		if err != nil {
+			return "", "", connect.NewError(connect.CodeInternal, fmt.Errorf("failed to check hostname conflicts"))
+		}
+		for _, srv := range servers {
+			if srv.ID != server.ID && srv.ProxyHostname == hostname {
+				return "", "", connect.NewError(connect.CodeAlreadyExists, fmt.Errorf("hostname already in use by another server"))
+			}
+		}
+	}
+
+	listenerID := strings.TrimSpace(rawListenerID)
+	if listenerID == "" && hostname != "" {
+		if server.ProxyListenerID != "" {
+			listenerID = server.ProxyListenerID
+		} else {
+			listeners, err := s.store.GetProxyListeners(ctx)
+			if err == nil {
+				for _, l := range listeners {
+					if l.IsDefault && l.Enabled {
+						listenerID = l.ID
+						break
+					}
+				}
+				if listenerID == "" {
+					for _, l := range listeners {
+						if l.Enabled {
+							listenerID = l.ID
+							break
+						}
+					}
+				}
+			}
+		}
+		if listenerID == "" {
+			return "", "", connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("no proxy listener available"))
+		}
+	}
+
+	if hostname == "" {
+		listenerID = ""
+	}
+	return hostname, listenerID, nil
+}
+
+// StageServerRouting holds a routing transition that needs a container
+// replacement in the server's existing next-restart batch. Nothing here
+// touches the live route or claim: publication performs that atomically.
+func (s *ProxyService) StageServerRouting(ctx context.Context, req *connect.Request[v1.StageServerRoutingRequest]) (*connect.Response[v1.StageServerRoutingResponse], error) {
+	msg := req.Msg
+	server, err := s.store.GetServer(ctx, msg.ServerId)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("server not found"))
+	}
+	hostname, listenerID, err := s.resolveRoutingTarget(ctx, server, msg.ProxyHostname, msg.ProxyListenerId)
+	if err != nil {
+		return nil, err
+	}
+	plan := routingpatch.PlanFor(server.ProxyHostname, server.ProxyListenerID, hostname, listenerID)
+	if !plan.HostnameChanged && !plan.ListenerChanged {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("routing already matches the requested hostname and listener"))
+	}
+	if !plan.NeedsRecreation {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("this routing change can take effect live; save it instead of scheduling a restart"))
+	}
+
+	batch, err := s.store.OpenUpdateBatch(ctx, msg.ServerId)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to read the scheduled batch: %w", err))
+	}
+	if batch == nil {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("no scheduled next-restart batch is open; add another scheduled change first"))
+	}
+	if msg.ExpectedBatchId != "" && msg.ExpectedBatchId != batch.ID {
+		return nil, connect.NewError(connect.CodeAborted, fmt.Errorf("the scheduled batch changed since it was reviewed; reload before scheduling routing"))
+	}
+	if msg.ExpectedBatchRevision != 0 && msg.ExpectedBatchRevision != batch.Revision {
+		return nil, connect.NewError(connect.CodeAborted, fmt.Errorf("the scheduled batch changed since it was reviewed; reload before scheduling routing"))
+	}
+
+	patch := map[string]any{
+		routingpatch.FieldHostname:   hostname,
+		routingpatch.FieldListenerID: listenerID,
+	}
+	row, receipt, stageErr := s.store.StageServerRoutingUpdateExpectingRevisionReceipt(
+		ctx, server.ID, patch, storage.UpdateWindowNextRestart, nil, 0, batch.ID, batch.Revision,
+	)
+	if stageErr != nil {
+		switch {
+		case errors.Is(stageErr, storage.ErrRoutingHostnameConflict):
+			return nil, connect.NewError(connect.CodeAlreadyExists, fmt.Errorf("hostname already in use by another server"))
+		case errors.Is(stageErr, storage.ErrRoutingClaimMoved):
+			return nil, connect.NewError(connect.CodeAborted, fmt.Errorf("routing changed since it was reviewed: %w", stageErr))
+		case errors.Is(stageErr, storage.ErrUpdateBatchConflict):
+			return nil, connect.NewError(connect.CodeAborted, fmt.Errorf("%w: reload the scheduled batch before scheduling routing", stageErr))
+		case errors.Is(stageErr, storage.ErrRoutingNoChanges):
+			return nil, connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("routing already matches the live hostname and listener"))
+		case errors.Is(stageErr, storage.ErrRoutingWindowUnsupported):
+			return nil, connect.NewError(connect.CodeFailedPrecondition, stageErr)
+		default:
+			return nil, connect.NewError(connect.CodeInvalidArgument, stageErr)
+		}
+	}
+
+	response := &v1.StageServerRoutingResponse{
+		Status:          "Routing change scheduled for the next restart; the live route is unchanged",
+		BatchId:         receipt.BatchID,
+		Revision:        receipt.Revision,
+		Hostname:        hostname,
+		ProxyListenerId: listenerID,
+	}
+	if row != nil {
+		response.ItemId = row.ID
+	} else {
+		response.Status = "Routing change removed from the scheduled batch because it matches live routing"
+	}
+	return connect.NewResponse(response), nil
 }
 
 // confirmStoppedForRoutingRecreation mirrors the immediate Configuration

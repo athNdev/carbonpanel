@@ -188,6 +188,11 @@ func discardUpdateBatchStateTx(tx *gorm.DB, batchID string) error {
 		Update("status", StagedStatusDiscarded).Error; err != nil {
 		return err
 	}
+	if err := tx.Model(&StagedRoutingChange{}).
+		Where("batch_id = ? AND status IN ?", batchID, []StagedStatus{StagedStatusStaged, StagedStatusApplied}).
+		Update("status", StagedStatusDiscarded).Error; err != nil {
+		return err
+	}
 	return tx.Model(&ServerUpdateBatch{}).
 		Where("id = ? AND status = ?", batchID, UpdateBatchOpen).
 		Updates(map[string]any{"status": UpdateBatchDiscarded, "open_key": nil}).Error
@@ -277,39 +282,59 @@ func (s *Store) DiscardBatchItemExpecting(ctx context.Context, serverID, batchID
 			} else if errors.Is(err, gorm.ErrRecordNotFound) {
 				var runtime StagedRuntimeChange
 				err = tx.Where("id = ?", itemID).First(&runtime).Error
-				if err != nil {
-					if errors.Is(err, gorm.ErrRecordNotFound) {
+				switch {
+				case err == nil:
+					if runtime.ServerID != serverID || runtime.BatchID != batchID {
 						return ErrStagedItemNotFound
 					}
-					return err
-				}
-				if runtime.ServerID != serverID || runtime.BatchID != batchID {
-					return ErrStagedItemNotFound
-				}
-				switch runtime.Status {
-				case StagedStatusStaged:
-					if err := tx.Model(&StagedRuntimeChange{}).
-						Where("id = ? AND status = ?", itemID, StagedStatusStaged).
-						Update("status", StagedStatusDiscarded).Error; err != nil {
+					switch runtime.Status {
+					case StagedStatusStaged:
+						if err := tx.Model(&StagedRuntimeChange{}).
+							Where("id = ? AND status = ?", itemID, StagedStatusStaged).
+							Update("status", StagedStatusDiscarded).Error; err != nil {
+							return err
+						}
+					case StagedStatusApplied:
+						engine, err := runtimePayloadEngineChanged(runtime.Payload)
+						if err != nil {
+							return err
+						}
+						if engine {
+							return fmt.Errorf("%w: runtime item %s was already applied; recreate the container (start, restart, or manual recreate) before discarding it", ErrUpdateBatchConflict, itemID)
+						}
+						// A name-only applied row has no container spec mismatch, so it
+						// can be discarded like a staged item.
+						if err := tx.Model(&StagedRuntimeChange{}).
+							Where("id = ? AND status = ?", itemID, StagedStatusApplied).
+							Update("status", StagedStatusDiscarded).Error; err != nil {
+							return err
+						}
+					default:
+						return ErrStagedItemNotFound
+					}
+				case errors.Is(err, gorm.ErrRecordNotFound):
+					var routing StagedRoutingChange
+					if err := tx.Where("id = ?", itemID).First(&routing).Error; err != nil {
+						if errors.Is(err, gorm.ErrRecordNotFound) {
+							return ErrStagedItemNotFound
+						}
 						return err
 					}
-				case StagedStatusApplied:
-					engine, err := runtimePayloadEngineChanged(runtime.Payload)
-					if err != nil {
-						return err
+					if routing.ServerID != serverID || routing.BatchID != batchID {
+						return ErrStagedItemNotFound
 					}
-					if engine {
-						return fmt.Errorf("%w: runtime item %s was already applied; recreate the container (start, restart, or manual recreate) before discarding it", ErrUpdateBatchConflict, itemID)
-					}
-					// A name-only applied row has no container spec mismatch, so it
-					// can be discarded like a staged item.
-					if err := tx.Model(&StagedRuntimeChange{}).
-						Where("id = ? AND status = ?", itemID, StagedStatusApplied).
-						Update("status", StagedStatusDiscarded).Error; err != nil {
-						return err
+					switch routing.Status {
+					case StagedStatusStaged, StagedStatusApplied:
+						if err := tx.Model(&StagedRoutingChange{}).
+							Where("id = ? AND status IN ?", itemID, []StagedStatus{StagedStatusStaged, StagedStatusApplied}).
+							Update("status", StagedStatusDiscarded).Error; err != nil {
+							return err
+						}
+					default:
+						return ErrStagedItemNotFound
 					}
 				default:
-					return ErrStagedItemNotFound
+					return err
 				}
 			} else {
 				return err
@@ -330,7 +355,11 @@ func (s *Store) DiscardBatchItemExpecting(ctx context.Context, serverID, batchID
 		if err != nil {
 			return err
 		}
-		if !contentLeft && !configLeft && !runtimeLeft {
+		routingLeft, err := hasPendingBatchRouting(tx, batchID)
+		if err != nil {
+			return err
+		}
+		if !contentLeft && !configLeft && !runtimeLeft && !routingLeft {
 			return tx.Model(&ServerUpdateBatch{}).
 				Where("id = ? AND status = ?", batchID, UpdateBatchOpen).
 				Updates(map[string]any{"status": UpdateBatchDiscarded, "open_key": nil}).Error
@@ -504,7 +533,11 @@ func closeBatchIfNoPendingWork(tx *gorm.DB, batchID string) error {
 	if err != nil {
 		return err
 	}
-	if content || config || runtime {
+	routing, err := hasPendingBatchRouting(tx, batchID)
+	if err != nil {
+		return err
+	}
+	if content || config || runtime || routing {
 		return nil
 	}
 	return tx.Model(&ServerUpdateBatch{}).
