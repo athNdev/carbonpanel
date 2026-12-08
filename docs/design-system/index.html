@@ -1175,6 +1175,27 @@
               </tbody>
             </table>
           </div>
+          <h3>Layer scale</h3>
+          <div class="table-wrap compact">
+            <table class="doc-table">
+              <thead>
+                <tr>
+                  <th scope="col">Token</th>
+                  <th scope="col">Value</th>
+                  <th scope="col">Surface</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr><td><code>--carbon-z-base</code></td><td><code>0</code></td><td>Page content and local stacking contexts.</td></tr>
+                <tr><td><code>--carbon-z-raised</code></td><td><code>10</code></td><td>In-content sticky headers, in-place overlays and map markers.</td></tr>
+                <tr><td><code>--carbon-z-sticky</code></td><td><code>20</code></td><td>Page sticky headers and the tab indicator above its buttons.</td></tr>
+                <tr><td><code>--carbon-z-scrim</code></td><td><code>30</code></td><td>Shell mobile navigation scrim.</td></tr>
+                <tr><td><code>--carbon-z-chrome</code></td><td><code>40</code></td><td>Shell sidebar and profile-menu scrim.</td></tr>
+                <tr><td><code>--carbon-z-overlay</code></td><td><code>50</code></td><td>Shell header and menus, modals, popovers, floating action bar and scroll-to-top.</td></tr>
+                <tr><td><code>--carbon-z-top</code></td><td><code>60</code></td><td>Global progress rail, skip link and focus anchors.</td></tr>
+              </tbody>
+            </table>
+          </div>
           <p class="annotation">
             Do not stack shadows to fake a higher level, and do not add a shadow
             to a bordered surface that stays in flow. A layer that clips its
@@ -1275,6 +1296,23 @@
               </tbody>
             </table>
           </div>
+          <div class="table-wrap compact">
+            <table class="doc-table">
+              <thead>
+                <tr>
+                  <th scope="col">Token</th>
+                  <th scope="col">Value</th>
+                  <th scope="col">Used for</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr><td><code>--carbon-motion-shake-duration</code></td><td><code>var(--motion-slow)</code></td><td>One refusal shake cycle (300 ms).</td></tr>
+                <tr><td><code>--carbon-motion-shake-ease</code></td><td><code>var(--ease-in-out-standard)</code></td><td>Refusal shake easing.</td></tr>
+                <tr><td><code>--carbon-motion-shake-iterations</code></td><td><code>2</code></td><td>Two cycles per refusal, then rest.</td></tr>
+                <tr><td><code>--carbon-animation-shake</code></td><td><code>carbon-shake var(--carbon-motion-shake-duration) var(--carbon-motion-shake-ease) var(--carbon-motion-shake-iterations)</code></td><td>Shorthand consumed by the floating action bar.</td></tr>
+              </tbody>
+            </table>
+          </div>
           <div class="spec-grid">
             <div>
               <span class="spec-label">TRANSITIONS</span
@@ -1296,16 +1334,22 @@
             </div>
             <div>
               <span class="spec-label">REFUSAL SHAKE</span
-              ><code>carbon-shake</code>
+              ><code>--carbon-animation-shake</code>
               <p>
-                An <code>app.css</code> keyframe — translateX ±4 px decaying to
-                ±2 px, run for two <code>--motion-slow</code> cycles — applied
-                to the floating action bar when a gated action is refused. It is
-                defined beside the component, not in <code>tokens.css</code>,
-                and has no shorthand token. Reserved for that refusal, never
-                decoration; always paired with a live-region announcement and a
-                toast naming the blocked action. Both reduced-motion paths zero
-                the duration, so the pairing carries the message.
+                The <code>carbon-shake</code> keyframes stay in
+                <code>app.css</code> beside the floating action bar: translateX
+                ±4 px decaying to ±2 px. <code>tokens.css</code> owns the
+                shorthand and its parts:
+                <code>--carbon-motion-shake-duration</code>
+                (<code>--motion-slow</code>),
+                <code>--carbon-motion-shake-ease</code>
+                (<code>--ease-in-out-standard</code>) and
+                <code>--carbon-motion-shake-iterations</code> (2). The bar's
+                <code>[data-shake]</code> rule consumes the shorthand. Reserved
+                for a refused action, never decoration; always paired with a
+                live-region announcement and a toast naming the blocked action.
+                Both reduced-motion paths zero the duration, so the pairing
+                carries the message.
               </p>
             </div>
             <div>
@@ -3600,15 +3644,22 @@
               <span>07</span>
               <h3>Layers</h3>
               <p>
-                Fixed surfaces share one scale — today as literals, not tokens:
-                in-content sticky headers <code>z-10</code>, the shell mobile
-                scrim <code>z-30</code>, the shell sidebar and the profile-menu
-                scrim <code>z-40</code>, the shell header, its menus, modals,
-                the floating action bar and scroll-to-top <code>z-50</code>, and
-                the global progress rail <code>z-[60]</code>. Join the lowest
-                layer that satisfies the task, never outrank the progress rail,
-                and keep the portal rule: anything fixed renders through
-                <code>document.body</code>.
+                Fixed surfaces share one scale, now published as
+                <code>--carbon-z-*</code> tokens in <code>tokens.css</code>:
+                in-content sticky headers <code>--carbon-z-raised</code>
+                (<code>z-10</code>), the tab indicator and page sticky header
+                <code>--carbon-z-sticky</code> (<code>z-20</code>), the shell
+                mobile scrim <code>--carbon-z-scrim</code> (<code>z-30</code>),
+                the shell sidebar and the profile-menu scrim
+                <code>--carbon-z-chrome</code> (<code>z-40</code>), the shell
+                header, its menus, modals, the floating action bar and
+                scroll-to-top <code>--carbon-z-overlay</code> (<code>z-50</code>),
+                and the global progress rail <code>--carbon-z-top</code>
+                (<code>z-[60]</code>). Existing Tailwind utilities still carry
+                the numeric literal; new fixed surfaces should consume the
+                token. Join the lowest layer that satisfies the task, never
+                outrank the progress rail, and keep the portal rule: anything
+                fixed renders through <code>document.body</code>.
               </p>
             </article>
           </div>
