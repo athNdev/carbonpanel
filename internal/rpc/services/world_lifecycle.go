@@ -239,11 +239,10 @@ func (a *worldLifecycleAdapter) StartServer(ctx context.Context, serverID string
 	}); err != nil {
 		return err
 	}
-	if a.servers.proxy != nil && server.ProxyHostname != "" {
-		if err := a.servers.proxy.UpdateServerRoute(server); err != nil {
-			a.servers.log.Warn("world bind: cannot restore proxy route for %s: %v", server.ID, err)
-		}
-	}
+	// Reload the authoritative row: a routing claim may have landed while the
+	// bind was restarting the container, and reprogramming from the
+	// pre-restart snapshot would restore the stale route (OSS-508).
+	a.servers.refreshProxyRouteAfterLifecycle(ctx, server, "world bind")
 	a.servers.auditPower(ctx, "", activity.EventServerStart, server.ID, "")
 	return nil
 }

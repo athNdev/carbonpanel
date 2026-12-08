@@ -87,7 +87,7 @@ type ServerService struct {
 	placementEngine  *docker.PlacementEngine
 	sender           *command.Sender
 	config           *config.Config
-	proxy            *proxy.Manager
+	proxy            serverRouter
 	log              *logger.Logger
 	logStreamer      *logger.LogStreamer
 	metricsCollector *metrics.Collector
@@ -392,6 +392,38 @@ func (s *ServerService) checkNodeMemoryCapacity(ctx context.Context, nodeID stri
 // SetAdmissionCoordinator supplies the shared in-process admission gate.
 func (s *ServerService) SetAdmissionCoordinator(c *serverruntime.AdmissionCoordinator) {
 	s.admission = c
+}
+
+// serverRouter is the proxy routing surface owned by the server lifecycle.
+// *proxy.Manager satisfies it; a nil seam disables route updates.
+type serverRouter interface {
+	UpdateServerRoute(server *storage.Server) error
+	RemoveServerRoute(serverID string) error
+	StopDirectKnock(serverID string)
+}
+
+// refreshProxyRouteAfterLifecycle reprograms the proxy route for a server that
+// just started, resumed, restarted or was recreated. It reloads the
+// authoritative row instead of trusting the pre-operation snapshot: a routing
+// claim may have rewritten the hostname, listener or status while the
+// container was being manipulated, and replaying the stale snapshot would
+// restore the old route until a later re-read (OSS-508). Reload failures only
+// warn; the reconciler re-programs routes on the next status pass.
+func (s *ServerService) refreshProxyRouteAfterLifecycle(ctx context.Context, server *storage.Server, operation string) {
+	if s.proxy == nil {
+		return
+	}
+	routeServer, err := s.store.GetServer(ctx, server.ID)
+	if err != nil {
+		s.log.Warn("Failed to reload server %s before proxy route update after %s: %v", server.ID, operation, err)
+		return
+	}
+	if routeServer.ProxyHostname == "" {
+		return
+	}
+	if err := s.proxy.UpdateServerRoute(routeServer); err != nil {
+		s.log.Warn("Failed to update proxy route after %s for server %s: %v", operation, server.ID, err)
+	}
 }
 
 // serverFreezer freezes a running server container with the cgroup freezer.
@@ -855,7 +887,6 @@ func NewServerService(
 		placementEngine:  placementEngine,
 		sender:           sender,
 		config:           config,
-		proxy:            proxy,
 		log:              log,
 		logStreamer:      logStreamer,
 		metricsCollector: metricsCollector,
@@ -871,6 +902,11 @@ func NewServerService(
 		// Avoid storing a typed nil *rbac.Enforcer in the interface: the
 		// confinement gate must see a genuinely missing authorizer.
 		svc.moduleAuthorizer = enforcer
+	}
+	if proxy != nil {
+		// Avoid storing a typed nil *proxy.Manager in the interface: lifecycle
+		// paths must see a genuinely missing router.
+		svc.proxy = proxy
 	}
 	return svc
 }
@@ -2098,11 +2134,7 @@ func (s *ServerService) CreateServer(ctx context.Context, req *connect.Request[v
 				s.log.Error("Failed to update server status: %v", err)
 			}
 			// Update proxy route if enabled
-			if s.proxy != nil && server.ProxyHostname != "" {
-				if err := s.proxy.UpdateServerRoute(server); err != nil {
-					s.log.Error("Failed to update proxy route for newly created server: %v", err)
-				}
-			}
+			s.refreshProxyRouteAfterLifecycle(bgCtx, server, "create")
 		} else {
 			// Update status to stopped once container is ready
 			server.Status = storage.StatusStopped
@@ -3361,9 +3393,10 @@ func (s *ServerService) StartServer(ctx context.Context, req *connect.Request[v1
 			rollbackErr := s.rollbackPausedResume(ctx, dockerCli, server)
 			return nil, connect.NewError(connect.CodeInternal, errors.Join(resumeErr, rollbackErr))
 		}
-		if s.proxy != nil && server.ProxyHostname != "" {
-			_ = s.proxy.UpdateServerRoute(server)
-		}
+		// Reload the authoritative row: a routing claim may have landed while
+		// Docker was resuming the container, and reprogramming from the
+		// pre-unpause snapshot would restore the stale route (OSS-508).
+		s.refreshProxyRouteAfterLifecycle(ctx, server, "unpause")
 		// Unpause lands on running inside this RPC, so it announces here.
 		// Create and StartServer announce from the reconciler when it records running.
 		if s.bus != nil {
@@ -3555,11 +3588,7 @@ func (s *ServerService) StartServer(ctx context.Context, req *connect.Request[v1
 	}
 
 	// Update proxy route if enabled
-	if s.proxy != nil && server.ProxyHostname != "" {
-		if err := s.proxy.UpdateServerRoute(server); err != nil {
-			s.log.Error("Failed to update proxy route: %v", err)
-		}
-	}
+	s.refreshProxyRouteAfterLifecycle(ctx, server, "start")
 
 	// Clear ephemeral configuration fields
 	if err := s.store.ClearEphemeralConfigFields(ctx, server.ID); err != nil {
@@ -4122,11 +4151,7 @@ func (s *ServerService) RestartServer(ctx context.Context, req *connect.Request[
 		}
 
 		// Update proxy route if enabled
-		if s.proxy != nil && server.ProxyHostname != "" {
-			if err := s.proxy.UpdateServerRoute(server); err != nil {
-				s.log.Error("Failed to update proxy route on restart: %v", err)
-			}
-		}
+		s.refreshProxyRouteAfterLifecycle(ctx, server, "restart")
 
 		undoFiles.Finish()
 		return connect.NewResponse(&v1.RestartServerResponse{
@@ -4174,11 +4199,7 @@ func (s *ServerService) RestartServer(ctx context.Context, req *connect.Request[
 						ServerID: server.ID,
 					})
 				}
-				if s.proxy != nil && server.ProxyHostname != "" {
-					if err := s.proxy.UpdateServerRoute(server); err != nil {
-						s.log.Error("Failed to update proxy route on restart: %v", err)
-					}
-				}
+				s.refreshProxyRouteAfterLifecycle(ctx, server, "restart")
 				undoFiles.Finish()
 				return connect.NewResponse(&v1.RestartServerResponse{
 					Status: "starting",
@@ -4218,11 +4239,7 @@ func (s *ServerService) RestartServer(ctx context.Context, req *connect.Request[
 	}
 
 	// Update proxy route if enabled
-	if s.proxy != nil && server.ProxyHostname != "" {
-		if err := s.proxy.UpdateServerRoute(server); err != nil {
-			s.log.Error("Failed to update proxy route on restart: %v", err)
-		}
-	}
+	s.refreshProxyRouteAfterLifecycle(ctx, server, "restart")
 
 	s.auditPower(ctx, req.Peer().Addr, activity.EventServerRestart, server.ID, requestID)
 
@@ -4297,11 +4314,7 @@ func (s *ServerService) RecreateServer(ctx context.Context, req *connect.Request
 	}
 
 	// Update proxy route if enabled
-	if s.proxy != nil && server.ProxyHostname != "" {
-		if err := s.proxy.UpdateServerRoute(server); err != nil {
-			s.log.Error("Failed to update proxy route: %v", err)
-		}
-	}
+	s.refreshProxyRouteAfterLifecycle(ctx, server, "recreate")
 
 	// Clear ephemeral configuration fields
 	if err := s.store.ClearEphemeralConfigFields(ctx, server.ID); err != nil {
