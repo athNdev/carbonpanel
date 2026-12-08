@@ -228,8 +228,7 @@ test('the catalog next-restart marker refuses a timed window before any RPC', as
 				}
 			),
 		(error: Error) =>
-			/apply only on the next restart/i.test(error.message) &&
-			/draft was kept/i.test(error.message)
+			/apply only on the next restart/i.test(error.message) && /draft was kept/i.test(error.message)
 	);
 	assert.equal(calls.request.serverId, undefined, 'the marker refusal happens before the RPC');
 	assert.equal(calls.immediateCalls, 0, 'a refusal never falls back to an immediate apply');

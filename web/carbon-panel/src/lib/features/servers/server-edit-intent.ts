@@ -107,14 +107,24 @@ export const SERVER_EDIT_FIELD_RULES: Readonly<Record<ServerEditField, ServerEdi
 		schedulable: true,
 		nextRestartOnly: true
 	},
-	dockerImage: { label: 'Docker Image', effect: 'runtime', schedulable: true, nextRestartOnly: true },
+	dockerImage: {
+		label: 'Docker Image',
+		effect: 'runtime',
+		schedulable: true,
+		nextRestartOnly: true
+	},
 	detached: {
 		label: 'Detached Mode',
 		effect: 'metadata',
 		schedulable: false,
 		nextRestartOnly: false
 	},
-	autoStart: { label: 'Auto Start', effect: 'metadata', schedulable: false, nextRestartOnly: false },
+	autoStart: {
+		label: 'Auto Start',
+		effect: 'metadata',
+		schedulable: false,
+		nextRestartOnly: false
+	},
 	tpsCommand: {
 		label: 'TPS Command',
 		effect: 'metadata',
@@ -466,9 +476,7 @@ export function planServerEdit(
 		// Read the marker from the field catalog rather than assuming it from
 		// schedulability: a future schedulable field with a different window
 		// must not inherit the Next-restart lock by accident.
-		nextRestartOnly: schedulable.some(
-			(field) => SERVER_EDIT_FIELD_RULES[field].nextRestartOnly
-		),
+		nextRestartOnly: schedulable.some((field) => SERVER_EDIT_FIELD_RULES[field].nextRestartOnly),
 		includesRuntime
 	};
 }
