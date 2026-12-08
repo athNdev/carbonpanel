@@ -816,10 +816,9 @@
 			</div>
 			{#if spawn && spawnMarker}
 				{#if spawnMarker.left >= 0 && spawnMarker.left <= size.width && spawnMarker.top >= 0 && spawnMarker.top <= size.height}
-					<button
-						type="button"
-						disabled
-						class="spawn-marker pointer-events-none absolute z-10 inline-flex -translate-x-1 -translate-y-1/2 items-center gap-1.5 border-0 bg-transparent p-0 text-foreground"
+					<div
+						role="img"
+						class="spawn-marker pointer-events-none absolute z-10 inline-flex -translate-x-1 -translate-y-1/2 select-none items-center gap-1.5 border-0 bg-transparent p-0 text-foreground"
 						style:left={spawnMarker.left + 'px'}
 						style:top={spawnMarker.top + 'px'}
 						aria-label={'Spawn marker at X ' + spawn.x + ', Z ' + spawn.z}
@@ -828,7 +827,7 @@
 					>
 						<span class="spawn-marker-dot" aria-hidden="true"></span>
 						<span class="spawn-marker-label">Spawn</span>
-					</button>
+					</div>
 				{/if}
 			{/if}
 			{#each visiblePins as { marker, left, top } (marker.id)}
