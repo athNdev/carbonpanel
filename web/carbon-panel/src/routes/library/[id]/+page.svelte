@@ -69,7 +69,7 @@ SPDX-License-Identifier: MPL-2.0
 	let bindOpen = $state(false);
 	let bindServerId = $state('');
 	let bindLevelName = $state('world');
-	let bindWindow = $state<'now' | 'next_restart' | 'idle'>('now');
+	let bindWindow = $state<'now'>('now');
 	let bindBusy = $state(false);
 
 	let pendingUnbind = $state<WorldBindingView | null>(null);
@@ -971,12 +971,10 @@ SPDX-License-Identifier: MPL-2.0
 				<select
 					id="bind-window"
 					bind:value={bindWindow}
-					disabled={bindBusy}
+					disabled
 					class="focus-ring mt-1 h-10 w-full border border-input bg-background px-3 text-sm text-foreground"
 				>
 					<option value="now">Now (server is stopped for the swap)</option>
-					<option value="next_restart">Next restart</option>
-					<option value="idle">When idle</option>
 				</select>
 			</div>
 			<p class="font-mono text-xs break-all text-muted-foreground">
