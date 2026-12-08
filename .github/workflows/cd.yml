@@ -947,7 +947,24 @@ jobs:
           CARBONPANEL_EXPECT_NIGHTLY_REVISION: ${{ steps.pinned.outputs.sha }}
           CARBONPANEL_EXPECT_NIGHTLY_DIGEST: ${{ steps.stage.outputs.digest }}
           CARBONPANEL_EXPECT_PROMOTION_STATE: final
-        run: python3 scripts/browser_version_check.py --base-url https://carbonpanel.dev
+        run: |
+          # Pages can keep serving the previous deployment for a few seconds
+          # after deploy-pages reports success (OSS-538: QA failed 4.3s after
+          # success while /docs/nightly still served the prior revision). Retry
+          # the exact served-pair assertion within a bounded window so a
+          # propagation race does not trigger a false rollback.
+          for attempt in 1 2 3 4 5 6; do
+            if python3 scripts/browser_version_check.py --base-url https://carbonpanel.dev; then
+              echo "live QA observed the expected revision/digest on attempt $attempt"
+              exit 0
+            fi
+            if [ "$attempt" -eq 6 ]; then
+              echo "::error::live HTTPS banner never served ${CARBONPANEL_EXPECT_NIGHTLY_REVISION} / ${CARBONPANEL_EXPECT_NIGHTLY_DIGEST} after 6 attempts (~60s); not waiting further"
+              exit 1
+            fi
+            echo "::warning::live QA attempt $attempt did not observe the expected revision/digest; retrying in 10s (Pages propagation)"
+            sleep 10
+          done
       - name: Confirm final alias and canonical docs agreement
         id: final_verify
         if: steps.live_browser.outcome == 'success'
@@ -1019,9 +1036,32 @@ jobs:
           name: github-pages-prior
           path: .website-build/prior-site
           include-hidden-files: true
+      - name: Wait until the prior docs artifact is visible to the artifacts API
+        id: rollback_artifact_wait
+        if: always() && steps.rollback_docs.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # deploy-pages resolves artifact_name against the run's artifact list.
+          # Immediately after finalize that list can still be stale and the
+          # action fails with "No artifacts named ... were found" (OSS-538:
+          # 0.47s after finalize). Poll the API until the artifact is listed.
+          for attempt in 1 2 3 4 5 6; do
+            COUNT=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts?name=github-pages-prior" --jq .total_count)
+            if [ "$COUNT" -eq 1 ]; then
+              echo "github-pages-prior is visible to the artifacts API (attempt $attempt)"
+              exit 0
+            fi
+            if [ "$attempt" -eq 6 ]; then
+              echo "::error::artifact github-pages-prior was not visible to the artifacts API after 6 attempts (~60s); refusing to call deploy-pages against a stale artifact list"
+              exit 1
+            fi
+            echo "::warning::github-pages-prior not yet listed (total_count=${COUNT}); retrying in 10s"
+            sleep 10
+          done
       - name: Deploy the exact prior docs bytes
         id: rollback_deploy
-        if: always() && steps.rollback_docs.outcome == 'success'
+        if: always() && steps.rollback_artifact_wait.outcome == 'success'
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
         with:
           artifact_name: github-pages-prior
