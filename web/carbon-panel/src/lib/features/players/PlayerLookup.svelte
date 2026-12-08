@@ -136,9 +136,12 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 				permitted.add(objectId);
 			}
 		}
-		if (permitted.size === 0) return;
-
+		// A global presence grant is authority on its own. Do not let an empty
+		// explicit server inventory hide global observations of servers the
+		// caller has never seen listed.
 		const globalPresence = authStore.hasPermission('players', 'presence', '*');
+		if (permitted.size === 0 && !globalPresence) return;
+
 		const scopes = globalPresence ? [''] : [...permitted];
 		const results = await Promise.allSettled(
 			scopes.map((serverId) =>
@@ -157,7 +160,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			const scope = scopes[index];
 			for (const session of result.value.sessions) {
 				if (
-					!permitted.has(session.serverId) ||
+					(!globalPresence && !permitted.has(session.serverId)) ||
 					(scope && session.serverId !== scope) ||
 					session.estimate ||
 					!session.joinedAt
@@ -165,7 +168,10 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 					continue;
 				const time = timestampDate(session.joinedAt).getTime();
 				if (time > latestTime) {
-					latest = { serverName: serverNames.get(session.serverId), joinedAt: session.joinedAt };
+					latest = {
+						serverName: serverNames.get(session.serverId),
+						joinedAt: session.joinedAt
+					};
 					latestTime = time;
 				}
 			}
