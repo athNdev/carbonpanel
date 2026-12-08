@@ -147,16 +147,19 @@
 	/**
 	 * An existing batch can take eligible edits; never offer a second batch.
 	 * While an append is in flight the sections report saving (and may stop
-	 * reporting schedule-ready), so keep the action mounted in its busy state
-	 * until the run settles instead of dropping focus with the button.
+	 * reporting schedule-ready), and the follow-up batch read sets loading.
+	 * Keep the action mounted in its busy state through both so focus never
+	 * falls to the document body before the success/refusal handoff. A server
+	 * change still drops it with the run.
 	 */
 	const canAddToBatch = $derived(
-		batchLoaded &&
-			!batchLoading &&
-			!batchError &&
-			pendingBatch &&
-			!batchLegacy &&
-			(schedulable.length > 0 || addingToBatch)
+		(addingToBatch && batch.serverId === serverId) ||
+			(batchLoaded &&
+				!batchLoading &&
+				!batchError &&
+				pendingBatch &&
+				!batchLegacy &&
+				schedulable.length > 0)
 	);
 
 	/**

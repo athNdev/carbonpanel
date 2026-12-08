@@ -42,19 +42,19 @@ is disconnected or unfocusable (the last removal hides the card, or a read error
 swaps in the error branch), the visible telemetry heading takes focus. A removal
 in flight blocks Escape, the backdrop and the close button. The floating bar
 keeps its persistent anchor, and a refused append returns focus to its Add
-action. That action stays focusable with `aria-disabled`/`aria-busy`; its guard
-rejects a second activation, success lands on the anchor, and an unrelated save
-stays natively disabled.
+action. That action stays mounted and focusable with `aria-disabled`/`aria-busy`
+through its own request and the follow-up batch read; its guard rejects a second
+activation, success lands on the anchor, and an unrelated save stays natively
+disabled.
 
 # Consequences
 
 A just-saved or just-scheduled batch survives a slower pre-save read. A read for
 one server cannot paint another server's state, and a closed read removes the
 stale window instead of offering it again. The fence covers server changes,
-retries, and concurrent schedule edits without changing what is staged or when
-the scheduler publishes. First-edit, add-to-batch, edit-window, delete,
+retries, and concurrent edits without changing what is staged or published. First-edit, add-to-batch, edit-window, delete,
 pending-state, and theme behavior is covered by
 `scheduling-flow.dom.test.ts` against fake RPC; `scheduling-ui.contract.test.ts`
 only pins component source and CSS wrapping, so narrow-view layout and overflow
-still belong to the manual browser review harness. This is component-level
+still belong to the manual browser review harness; this is component-level
 coverage, not live acceptance.
