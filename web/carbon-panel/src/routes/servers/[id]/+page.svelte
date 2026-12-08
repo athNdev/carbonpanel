@@ -1307,8 +1307,15 @@ one at https://mozilla.org/MPL/2.0/.
 	 * bar's full height (one --carbon-control-md control row plus its 1px bottom
 	 * border) as scroll margin. Without it the opaque bar covers the panel
 	 * header and title at short and mobile viewport heights.
+	 *
+	 * The panel is also the containing block for its absolutely positioned
+	 * descendants, notably the Players tab's `sr-only` live region. Every
+	 * ancestor is otherwise static, so that 1x1 node would resolve against the
+	 * initial containing block, escape #carbon-main's overflow clipping and add
+	 * its off-screen position to the document's scroll height (OSS-547).
 	 */
 	.server-detail-scroll-target {
+		position: relative;
 		scroll-margin-top: calc(var(--carbon-control-md) + 1px);
 	}
 </style>

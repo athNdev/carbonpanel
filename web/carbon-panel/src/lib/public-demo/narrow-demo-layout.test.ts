@@ -97,6 +97,21 @@ test('the players tab releases every flex and overflow ancestor at narrow widths
 	);
 });
 
+test('tab panels contain their absolutely positioned descendants', () => {
+	// The Players panel's `sr-only` live region is position:absolute. Without a
+	// positioned ancestor it resolves against the initial containing block,
+	// escapes #carbon-main's overflow clipping, and its off-screen 1x1 box
+	// extends the document's scroll height (OSS-547: 1469px vs an 844px
+	// viewport at 390x844). The shared scroll-target class is applied to the
+	// persistent and dynamic tab panels, so making it the containing block
+	// keeps every such node inside main's scrollport.
+	assert.match(
+		serverPage,
+		/\.server-detail-scroll-target\s*\{\s*position:\s*relative;\s*scroll-margin-top:/,
+		'the tab panel is the containing block for its absolutely positioned descendants'
+	);
+});
+
 test('deep links scroll the shell scrollport instead of the document', () => {
 	const helper = source('../utils/deep-link-scroll.ts');
 	assert.match(
