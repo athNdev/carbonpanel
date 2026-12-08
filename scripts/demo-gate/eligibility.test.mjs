@@ -143,6 +143,38 @@ test('counts only include checks considered by the target stage', () => {
   assert.deepEqual(publicResult.counts, { passed: 1, failed: 2, skipped: 1 });
 });
 
+test('artifact and public targets consider 61 and 63 checks across a full run', () => {
+  const checks = [
+    { id: 'baseline.one', stage: 'baseline', status: 'passed' },
+    ...Array.from({ length: 60 }, (_, index) => ({
+      id: `artifact.${index}`,
+      stage: 'artifact',
+      status: 'passed',
+      artifactDigest: DIGEST,
+    })),
+    { id: 'public.manifest-head', stage: 'public', status: 'failed' },
+    { id: 'public.method-declarations', stage: 'public', status: 'passed' },
+  ];
+  const artifactResult = evaluateEligibility({
+    target: 'artifact',
+    checks,
+    artifact: { digest: DIGEST, manifest, buildProfiles: ['public-demo'] },
+  });
+  assert.equal(artifactResult.eligible, true, artifactResult.blockers.join('; '));
+  assert.deepEqual(artifactResult.counts, { passed: 61, failed: 0, skipped: 0 });
+
+  const publicResult = evaluateEligibility({
+    target: 'public',
+    checks,
+    artifact: { digest: DIGEST, manifest, buildProfiles: ['public-demo'] },
+    head: COMMIT,
+    matrix,
+  });
+  assert.equal(publicResult.eligible, false);
+  assert.deepEqual(publicResult.counts, { passed: 62, failed: 1, skipped: 0 });
+  assert.match(publicResult.blockers.join(' '), /public\.manifest-head is failed/);
+});
+
 test('a skipped or missing required stage blocks the whole target', () => {
   const skipped = evaluateEligibility({
     target: 'artifact',

@@ -22,9 +22,14 @@ node scripts/demo-gate/run.mjs --self-test
 node scripts/demo-gate/run.mjs --artifact tmp/demo-build \
   --head "$(git rev-parse HEAD)" --target artifact
 
-# `--artifact` always evaluates stage `artifact`. Pairing it with another
-# explicit target is a usage error (exit 2) before any browser work.
-# `--target baseline` and `--target public` are only valid without `--artifact`.
+# Promotion: the same artifact evaluated for the public stage (head and
+# coverage matrix included).
+node scripts/demo-gate/run.mjs --artifact tmp/demo-build \
+  --head "$(git rev-parse HEAD)" --target public
+
+# `--artifact` is required for a run. `--target` defaults to `artifact`;
+# `--target artifact` and `--target public` both require it. `baseline` is not
+# a runnable target: baseline evidence comes from `--self-test`.
 
 # Unit and browser tests for the gate itself.
 node --test scripts/demo-gate/
@@ -38,9 +43,10 @@ contracts or the artifact lane. It runs the Python artifact tests and the
 non-browser `node --test` unit suites (everything except the browser-backed
 `gate-browser.test.mjs`), builds `web/carbon-panel/demo-build` with
 `CARBONPANEL_BUILD_PROFILE=demo`, installs the pinned Chromium harness, runs
-`run.mjs --target artifact --head "$(git rev-parse HEAD)"`, and uploads
-`tmp/demo-gate-output/` as evidence.
-The lane is read-only and never deploys or publishes.
+`run.mjs --artifact web/carbon-panel/demo-build --target artifact --head
+"$(git rev-parse HEAD)"`, and uploads
+`tmp/demo-gate-output/` as evidence. The lane is read-only and never deploys or
+publishes.
 
 The browser driver is the locked Playwright package already used by
 `scripts/review`; install it with `node scripts/review/setup-browser.mjs`.
@@ -48,7 +54,7 @@ Evidence is written to `tmp/demo-gate-output/<timestamp>/` (`gate.json`,
 `report.md`, `browser.json` when a browser ran, and screenshots). `--out`
 overrides the directory. Exit code is `0` when the requested stage is eligible,
 `1` when it is not, `2` on a setup error (for example no artifact directory,
-`index.html` missing, or `--artifact` combined with a non-artifact target).
+`index.html` missing, or `--artifact` combined with `--target baseline`).
 
 ## Stages and atomic eligibility
 

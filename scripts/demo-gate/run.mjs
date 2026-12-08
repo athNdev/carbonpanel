@@ -35,7 +35,7 @@ import {
   openObservedContext,
   settleNetwork,
 } from './capture.mjs';
-import { evaluateEligibility, formatEligibility } from './eligibility.mjs';
+import { evaluateEligibility, formatEligibility, stageIndex } from './eligibility.mjs';
 import {
   buildMatrix,
   MATRIX_DOC_PATH,
@@ -106,13 +106,18 @@ export function assertManifestHead(manifest, head) {
 
 /**
  * Resolve the target stage for a run and reject contradictory CLI
- * combinations. An artifact run evaluates only the artifact stage, so pairing
- * `--artifact` with an explicit baseline or public target would print a
- * verdict for a different stage than the one the rows describe.
+ * combinations. An artifact run can evaluate the artifact stage or, for
+ * promotion, the public stage; both require the artifact. Baseline evidence
+ * comes from `--self-test`, so pairing `--artifact` with that target is a
+ * usage error.
  */
 export function assertTargetCompatible({ target, artifactDir } = {}) {
-  const resolved = target ?? (artifactDir ? 'artifact' : 'baseline');
-  if (artifactDir && resolved !== 'artifact') {
+  if (artifactDir === '') {
+    throw new Error('--artifact requires a non-empty directory path');
+  }
+  const hasArtifact = artifactDir !== undefined;
+  const resolved = target ?? (hasArtifact ? 'artifact' : 'baseline');
+  if (hasArtifact && resolved !== 'artifact' && resolved !== 'public') {
     throw new Error(
       `--artifact is incompatible with --target ${resolved}; an artifact run always evaluates stage artifact`,
     );
@@ -1047,6 +1052,16 @@ export function renderReport(result, { target, head, eligibility }) {
         `| ${check.id} | ${check.stage} | ${formatCheckResult(check.status)} | ${(check.detail ?? '').replace(/\|/g, '\\|')} |`,
     ),
   ].filter((line) => line !== null);
+  const targetIndex = stageIndex(target);
+  const outOfTarget = checks.filter(
+    (check) => stageIndex(check.stage) > targetIndex && check.status !== 'passed',
+  );
+  if (outOfTarget.length > 0) {
+    lines.push(
+      '',
+      `Rows beyond ${target} are recorded for context and do not affect this target's verdict.`,
+    );
+  }
   if ((result.observations ?? []).length > 0) {
     lines.push('', '## Observed violations', '', '```', ...result.observations.map((item) => JSON.stringify(item)), '```');
   }
@@ -1109,10 +1124,10 @@ async function main() {
   const args = parseArgs(process.argv.slice(2));
   if (args['update-matrix']) return updateMatrix();
   const outDir = resolve(args.out ?? DEFAULT_OUT);
-  mkdirSync(outDir, { recursive: true });
   const head = typeof args.head === 'string' ? args.head : null;
 
   if (args['self-test']) {
+    mkdirSync(outDir, { recursive: true });
     const result = await runSelfTest({ outDir });
     const eligibility = writeReports(result, {
       target: 'baseline',
@@ -1129,6 +1144,9 @@ async function main() {
       target: typeof args.target === 'string' ? args.target : undefined,
       artifactDir: args.artifact,
     });
+    // A rejected invocation must not leave an empty directory behind, so the
+    // output directory is created only after the target guard has passed.
+    mkdirSync(outDir, { recursive: true });
     const result = await runArtifactGate({
       artifactDir: args.artifact,
       outDir,
@@ -1143,7 +1161,7 @@ async function main() {
     return;
   }
   throw new Error(
-    'usage: node scripts/demo-gate/run.mjs --self-test | --artifact <dir> --head <sha> [--target artifact] | --update-matrix',
+    'usage: node scripts/demo-gate/run.mjs --self-test | --artifact <dir> --head <sha> [--target artifact|public] | --update-matrix',
   );
 }
 

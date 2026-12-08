@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: MPL-2.0
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   assertManifestHead,
   assertNoErrorPage,
@@ -11,6 +15,9 @@ import {
   renderReport,
 } from './run.mjs';
 import { evaluateEligibility } from './eligibility.mjs';
+
+const ROOT = fileURLToPath(new URL('../../', import.meta.url));
+const RUN = resolve(ROOT, 'scripts', 'demo-gate', 'run.mjs');
 
 function fakePage({ headings = [], alerts = [] } = {}) {
   const groups = new Map([
@@ -100,9 +107,10 @@ test('parseArgs rejects an unknown option instead of silently ignoring it', () =
   assert.throws(() => parseArgs(['--headles', HEAD]), /unknown option --headles/);
 });
 
-test('artifact runs target artifact and reject an explicit baseline or public target', () => {
+test('artifact runs target artifact by default and allow the public promotion target', () => {
   assert.equal(assertTargetCompatible({ artifactDir: 'tmp/demo-build' }), 'artifact');
   assert.equal(assertTargetCompatible({ target: 'artifact', artifactDir: 'tmp/demo-build' }), 'artifact');
+  assert.equal(assertTargetCompatible({ target: 'public', artifactDir: 'tmp/demo-build' }), 'public');
   assert.equal(assertTargetCompatible({ target: 'baseline' }), 'baseline');
   assert.equal(assertTargetCompatible({ target: 'public' }), 'public');
   assert.equal(assertTargetCompatible(), 'baseline');
@@ -113,8 +121,12 @@ test('artifact runs target artifact and reject an explicit baseline or public ta
     { message: expected('baseline') },
   );
   assert.throws(
-    () => assertTargetCompatible({ target: 'public', artifactDir: 'tmp/demo-build' }),
-    { message: expected('public') },
+    () => assertTargetCompatible({ target: 'nightly', artifactDir: 'tmp/demo-build' }),
+    { message: expected('nightly') },
+  );
+  assert.throws(
+    () => assertTargetCompatible({ artifactDir: '' }),
+    { message: '--artifact requires a non-empty directory path' },
   );
 });
 
@@ -136,7 +148,7 @@ function syntheticCheck(id, status) {
   return { id, stage: 'baseline', status, detail: `${status} detail` };
 }
 
-function renderSynthetic(checks, outDir) {
+function renderSynthetic(checks, outDir, target = 'baseline') {
   const result = {
     outDir,
     checks,
@@ -146,8 +158,8 @@ function renderSynthetic(checks, outDir) {
     limits: ['synthetic limit'],
     driver: null,
   };
-  const eligibility = evaluateEligibility({ target: 'baseline', checks });
-  const text = renderReport(result, { target: 'baseline', head: null, eligibility });
+  const eligibility = evaluateEligibility({ target, checks });
+  const text = renderReport(result, { target, head: null, eligibility });
   return { text, eligibility };
 }
 
@@ -197,6 +209,75 @@ test('report renders all-pass, skip, fail and skip+fail as distinct outcomes', (
     assert.equal((text.match(/\*\*INELIGIBLE for stage/g) ?? []).length, item.eligible ? 0 : 1, item.name);
     assert.ok(!text.includes('**skipped'), item.name);
     assert.ok(!text.includes('**fail**'), item.name);
+  }
+});
+
+test('report notes out-of-target rows only when one is not passed', () => {
+  const outDir = resolve('tmp', 'demo-gate-output', 'synthetic-note');
+  const baseline = { id: 'baseline.one', stage: 'baseline', status: 'passed' };
+  const artifact = { id: 'artifact.one', stage: 'artifact', status: 'passed' };
+  const publicFail = { id: 'public.one', stage: 'public', status: 'failed' };
+  const publicPass = { id: 'public.two', stage: 'public', status: 'passed' };
+  const note = "Rows beyond artifact are recorded for context and do not affect this target's verdict.";
+
+  const failedPublic = renderSynthetic([baseline, artifact, publicFail, publicPass], outDir, 'artifact');
+  assert.ok(failedPublic.text.includes(note), failedPublic.text);
+  assert.equal(failedPublic.text.split(note).length - 1, 1, 'note must appear once');
+
+  const passedPublic = renderSynthetic([baseline, artifact, publicPass], outDir, 'artifact');
+  assert.ok(!passedPublic.text.includes(note), passedPublic.text);
+
+  const publicTarget = renderSynthetic([baseline, artifact, publicFail], outDir, 'public');
+  assert.ok(!publicTarget.text.includes(note), publicTarget.text);
+
+  const baselineTarget = renderSynthetic([baseline, { ...artifact, status: 'failed' }], outDir, 'baseline');
+  assert.ok(
+    baselineTarget.text.includes(
+      "Rows beyond baseline are recorded for context and do not affect this target's verdict.",
+    ),
+    baselineTarget.text,
+  );
+});
+
+test('rejected CLI invocations exit 2 without creating the output directory', () => {
+  const root = mkdtempSync(join(tmpdir(), 'demo-gate-cli-'));
+  const artifact = join(root, 'empty-artifact');
+  mkdirSync(artifact);
+  const cases = [
+    {
+      name: 'artifact+baseline',
+      args: ['--artifact', artifact, '--target', 'baseline'],
+      message: /--artifact is incompatible with --target baseline/,
+      createsNothing: true,
+    },
+    {
+      name: 'empty-artifact',
+      args: ['--artifact', ''],
+      message: /--artifact requires a non-empty directory path/,
+      createsNothing: true,
+    },
+    {
+      name: 'default-target-hermetic',
+      args: ['--artifact', artifact],
+      message: /no index\.html/,
+      createsNothing: false,
+    },
+  ];
+  try {
+    for (const item of cases) {
+      const out = join(root, `out-${item.name}`);
+      const result = spawnSync(process.execPath, [RUN, ...item.args, '--out', out], {
+        cwd: ROOT,
+        encoding: 'utf8',
+      });
+      assert.equal(result.status, 2, `${item.name}: ${result.stdout}\n${result.stderr}`);
+      assert.match(result.stderr, item.message, item.name);
+      if (item.createsNothing) {
+        assert.equal(existsSync(out), false, `${item.name} created ${out}`);
+      }
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 });
 
