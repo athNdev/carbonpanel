@@ -209,7 +209,13 @@ one at https://mozilla.org/MPL/2.0/.
 			deepLinkScrollSettled = true;
 			return;
 		}
-		if (loading || !server) return;
+		// The tab panel is only mounted once the scheduled-batch read settles
+		// (see the `scheduledBatchReady` gate below). If a slow RPC keeps that
+		// gate closed, starting the tracker now would burn its 1s mount retry
+		// and give up before the panel exists. Reading the derived here makes
+		// this effect re-run when the batch flips ready; the settled flag still
+		// guarantees a single tracker.
+		if (loading || !server || !scheduledBatchReady) return;
 		deepLinkScrollSettled = true;
 		// Teardown can arrive before the tick resolves (tab switch or SPA
 		// navigation), so the callback checks the component and tab first. The
