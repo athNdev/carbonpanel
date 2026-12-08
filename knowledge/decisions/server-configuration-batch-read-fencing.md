@@ -52,10 +52,9 @@ disabled.
 A just-saved or just-scheduled batch survives a slower pre-save read. A read for
 one server cannot paint another server's state, and a closed read removes the
 stale window instead of offering it again. The fence covers server changes,
-retries, and concurrent schedule edits without changing what is staged or when
-the scheduler publishes. First-edit, add-to-batch, edit-window, delete,
+retries, and concurrent edits without changing what is staged or published. First-edit, add-to-batch, edit-window, delete,
 pending-state, and theme behavior is covered by
 `scheduling-flow.dom.test.ts` against fake RPC; `scheduling-ui.contract.test.ts`
 only pins component source and CSS wrapping, so narrow-view layout and overflow
-still belong to the manual browser review harness. This is component-level
+still belong to the manual browser review harness; this is component-level
 coverage, not live acceptance.
