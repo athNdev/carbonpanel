@@ -1378,7 +1378,10 @@ func recreateForPendingStagedConfig(ctx context.Context, store stagedLifecycleSt
 		server.Status = storage.StatusStarting
 		now := time.Now()
 		server.LastStarted = &now
-		if err := store.UpdateServer(ctx, server); err != nil {
+		if err := store.UpdateServerFields(ctx, server.ID, map[string]interface{}{
+			"status":       server.Status,
+			"last_started": now,
+		}); err != nil {
 			return true, fmt.Errorf("server restarted but status could not be saved: %w", err)
 		}
 	}

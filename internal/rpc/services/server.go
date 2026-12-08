@@ -495,6 +495,22 @@ func statusAfterContainerRecreation(previous storage.ServerStatus, wasRunning bo
 	return storage.StatusStopped
 }
 
+// replacementSuccessFields returns only the columns a successful container
+// replacement owns: identity, the status the caller actually established, and
+// optionally the start timestamp. It deliberately omits routing and every
+// other column so a ClaimServerRouting that raced the replacement is not
+// rolled back to the pre-operation snapshot.
+func replacementSuccessFields(server *storage.Server, includeLastStarted bool) map[string]interface{} {
+	fields := map[string]interface{}{
+		"container_id": server.ContainerID,
+		"status":       server.Status,
+	}
+	if includeLastStarted && server.LastStarted != nil {
+		fields["last_started"] = *server.LastStarted
+	}
+	return fields
+}
+
 func (s *ServerService) selectNodeWithHostCapacity(ctx context.Context, strategy docker.PlacementStrategy, req docker.PlacementRequest) (*storage.Node, error) {
 	nodes, err := s.store.ListNodesWithStats(ctx)
 	if err != nil {
@@ -2564,7 +2580,7 @@ func (s *ServerService) UpdateServer(ctx context.Context, req *connect.Request[v
 		if err != nil {
 			s.log.Error("Docker node %q unavailable for recreation: %v", server.NodeID, err)
 			server.Status = storage.StatusError
-			_ = s.store.UpdateServer(ctx, server)
+			_ = s.store.UpdateServerFields(ctx, server.ID, map[string]interface{}{"status": server.Status})
 			return nil, connect.NewError(connect.CodeUnavailable, fmt.Errorf("docker node %q unavailable: %w", server.NodeID, err))
 		}
 		s.prepareServerConfig(ctx, server, serverConfig)
@@ -2582,7 +2598,12 @@ func (s *ServerService) UpdateServer(ctx context.Context, req *connect.Request[v
 			}
 		}
 
-		if err := s.store.UpdateServer(ctx, server); err != nil {
+		fields := replacementSuccessFields(server, false)
+		if imageApplied {
+			fields["applied_image_id"] = server.AppliedImageID
+			fields["applied_repo_digest"] = server.AppliedRepoDigest
+		}
+		if err := s.store.UpdateServerFields(ctx, server.ID, fields); err != nil {
 			s.log.Error("Failed to update server after container recreation: %v", err)
 			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("container was recreated but server state could not be saved: %w", err))
 		}
@@ -3254,7 +3275,7 @@ func (s *ServerService) StartServer(ctx context.Context, req *connect.Request[v1
 	dockerCli, err := s.getDockerClientStrict(server.NodeID)
 	if err != nil {
 		server.Status = storage.StatusError
-		_ = s.store.UpdateServer(ctx, server)
+		_ = s.store.UpdateServerFields(ctx, server.ID, map[string]interface{}{"status": server.Status})
 		return nil, connect.NewError(connect.CodeUnavailable, fmt.Errorf("docker node %q is unavailable: %w", server.NodeID, err))
 	}
 	release, err := s.acquireNodeAdmission(ctx, server)
@@ -3358,7 +3379,12 @@ func (s *ServerService) StartServer(ctx context.Context, req *connect.Request[v1
 		if resolved, resolveErr := dockerCli.ResolveContainer(ctx, server.ID); resolveErr == nil && resolved != nil {
 			s.log.Info("Recovered untracked container %s for server %s via label/name resolution", resolved.ID, server.ID)
 			server.ContainerID = resolved.ID
-			if err := s.store.UpdateServer(ctx, server); err != nil {
+			// The resolved identity is the only column this recovery owns. A
+			// whole-row save would roll back a routing claim made while the
+			// lookup was in flight (OSS-508).
+			if err := s.store.UpdateServerFields(ctx, server.ID, map[string]interface{}{
+				"container_id": server.ContainerID,
+			}); err != nil {
 				s.log.Error("Failed to update server with resolved container ID: %v", err)
 				return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to update server"))
 			}
@@ -3411,7 +3437,12 @@ func (s *ServerService) StartServer(ctx context.Context, req *connect.Request[v1
 		if resolved, resolveErr := dockerCli.ResolveContainer(ctx, server.ID); resolveErr == nil && resolved != nil {
 			s.log.Info("Recovered untracked container %s for server %s via label/name resolution", resolved.ID, server.ID)
 			server.ContainerID = resolved.ID
-			if err := s.store.UpdateServer(ctx, server); err != nil {
+			// The resolved identity is the only column this recovery owns. A
+			// whole-row save would roll back a routing claim made while the
+			// lookup was in flight (OSS-508).
+			if err := s.store.UpdateServerFields(ctx, server.ID, map[string]interface{}{
+				"container_id": server.ContainerID,
+			}); err != nil {
 				s.log.Error("Failed to update server with resolved container ID: %v", err)
 				return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to update server"))
 			}
@@ -3440,7 +3471,12 @@ func (s *ServerService) StartServer(ctx context.Context, req *connect.Request[v1
 			server.AppliedImageID = imageID
 			server.AppliedRepoDigest = repoDigest
 		}
-		if err := s.store.UpdateServer(ctx, server); err != nil {
+		fields := map[string]interface{}{"container_id": server.ContainerID}
+		if server.AppliedImageID != "" {
+			fields["applied_image_id"] = server.AppliedImageID
+			fields["applied_repo_digest"] = server.AppliedRepoDigest
+		}
+		if err := s.store.UpdateServerFields(ctx, server.ID, fields); err != nil {
 			s.log.Error("Failed to update server with container ID: %v", err)
 			_ = dockerCli.RemoveContainer(ctx, containerID)
 			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to update server"))
@@ -3491,8 +3527,11 @@ func (s *ServerService) StartServer(ctx context.Context, req *connect.Request[v1
 				}
 			}
 
-			// Update server with new container ID
-			if err := s.store.UpdateServer(ctx, server); err != nil {
+			// Record the replacement identity without saving the pre-operation
+			// snapshot back over concurrent routing claims.
+			if err := s.store.UpdateServerFields(ctx, server.ID, map[string]interface{}{
+				"container_id": server.ContainerID,
+			}); err != nil {
 				s.log.Error("Failed to update server after container recreation: %v", err)
 				return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to update server after container recreation"))
 			}
@@ -3505,7 +3544,7 @@ func (s *ServerService) StartServer(ctx context.Context, req *connect.Request[v1
 	server.Status = storage.StatusStarting
 	server.LastStarted = &now
 
-	if err := s.store.UpdateServer(ctx, server); err != nil {
+	if err := s.store.UpdateServerFields(ctx, server.ID, replacementSuccessFields(server, true)); err != nil {
 		s.log.Error("Failed to update server status: %v", err)
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("server started but status could not be saved: %w", err))
 	}
@@ -3568,7 +3607,7 @@ func (s *ServerService) rollbackPausedResume(ctx context.Context, dockerCli *doc
 	}
 
 	server.Status = storage.StatusError
-	persistErr := s.store.UpdateServer(rollbackCtx, server)
+	persistErr := s.store.UpdateServerFields(rollbackCtx, server.ID, map[string]interface{}{"status": server.Status})
 	if persistErr != nil && s.log != nil {
 		s.log.Error("Failed to persist error state after paused-server resume rollback failed: %v", persistErr)
 	}
@@ -3963,7 +4002,7 @@ func (s *ServerService) RestartServer(ctx context.Context, req *connect.Request[
 		now := time.Now()
 		server.Status = storage.StatusStarting
 		server.LastStarted = &now
-		if err := s.store.UpdateServer(ctx, server); err != nil {
+		if err := s.store.UpdateServerFields(ctx, server.ID, replacementSuccessFields(server, true)); err != nil {
 			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("server recreated but status could not be saved: %w", err))
 		}
 		if err := s.store.ClearEphemeralConfigFields(ctx, server.ID); err != nil {
@@ -4007,7 +4046,12 @@ func (s *ServerService) RestartServer(ctx context.Context, req *connect.Request[
 			server.AppliedImageID = imageID
 			server.AppliedRepoDigest = repoDigest
 		}
-		if err := s.store.UpdateServer(ctx, server); err != nil {
+		fields := map[string]interface{}{"container_id": server.ContainerID}
+		if server.AppliedImageID != "" {
+			fields["applied_image_id"] = server.AppliedImageID
+			fields["applied_repo_digest"] = server.AppliedRepoDigest
+		}
+		if err := s.store.UpdateServerFields(ctx, server.ID, fields); err != nil {
 			s.log.Error("Failed to update server with container ID: %v", err)
 			_ = dockerCli.RemoveContainer(ctx, containerID)
 			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to update server"))
@@ -4027,7 +4071,7 @@ func (s *ServerService) RestartServer(ctx context.Context, req *connect.Request[
 		server.Status = storage.StatusStarting
 		server.LastStarted = &now
 
-		if err := s.store.UpdateServer(ctx, server); err != nil {
+		if err := s.store.UpdateServerFields(ctx, server.ID, replacementSuccessFields(server, true)); err != nil {
 			s.log.Error("Failed to update server status: %v", err)
 			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("server restarted but status could not be saved: %w", err))
 		}
@@ -4087,7 +4131,7 @@ func (s *ServerService) RestartServer(ctx context.Context, req *connect.Request[
 				now := time.Now()
 				server.Status = storage.StatusStarting
 				server.LastStarted = &now
-				if saveErr := s.store.UpdateServer(ctx, server); saveErr != nil {
+				if saveErr := s.store.UpdateServerFields(ctx, server.ID, replacementSuccessFields(server, true)); saveErr != nil {
 					return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("server restarted but status could not be saved: %w", saveErr))
 				}
 				if clearErr := s.store.ClearEphemeralConfigFields(ctx, server.ID); clearErr != nil {
@@ -4123,7 +4167,7 @@ func (s *ServerService) RestartServer(ctx context.Context, req *connect.Request[
 	now := time.Now()
 	server.Status = storage.StatusStarting
 	server.LastStarted = &now
-	if err := s.store.UpdateServer(ctx, server); err != nil {
+	if err := s.store.UpdateServerFields(ctx, server.ID, replacementSuccessFields(server, true)); err != nil {
 		s.log.Error("Failed to update server status: %v", err)
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("server restarted but status could not be saved: %w", err))
 	}
@@ -4216,7 +4260,7 @@ func (s *ServerService) RecreateServer(ctx context.Context, req *connect.Request
 	server.Status = storage.StatusStarting
 	server.LastStarted = &now
 
-	if err := s.store.UpdateServer(ctx, server); err != nil {
+	if err := s.store.UpdateServerFields(ctx, server.ID, replacementSuccessFields(server, true)); err != nil {
 		s.log.Error("Failed to update server: %v", err)
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to update server"))
 	}
