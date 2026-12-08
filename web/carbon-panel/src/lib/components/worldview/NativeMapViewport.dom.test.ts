@@ -7,6 +7,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import '../../../../test/dom-setup.mjs';
+import { pinchZoomStep } from '../../features/worldview/native-map';
 
 const session = '/api/v1/worldview/map/session_test/';
 const originalFetch = globalThis.fetch;
@@ -106,6 +107,25 @@ async function chooseDimension(target: HTMLElement, value: string) {
 	select.value = value;
 	select.dispatchEvent(new Event('change', { bubbles: true }));
 	await flush(30);
+}
+
+function mapElement(target: HTMLElement): HTMLElement {
+	const map = target.querySelector<HTMLElement>('[role="application"]');
+	assert.ok(map, 'the map application renders');
+	return map;
+}
+
+function spanSelect(target: HTMLElement): HTMLSelectElement {
+	const select = [...target.querySelectorAll('select')].find((element) =>
+		[...element.options].some((option) => option.value === 'auto')
+	);
+	assert.ok(select, 'the map span selector renders');
+	return select;
+}
+
+function selectedSpan(target: HTMLElement): string {
+	const select = spanSelect(target);
+	return select.options[select.selectedIndex]?.text?.trim() ?? '';
 }
 
 async function pan(target: HTMLElement, x: number, z: number) {
@@ -437,6 +457,113 @@ test('a manual pan cancels a pending unavailable End link', async () => {
 			'a deferred jump never moves a user who has taken control'
 		);
 		assert.match(ui.target.textContent ?? '', /The End · Saved terrain/);
+	} finally {
+		ui.close();
+		globalThis.fetch = originalFetch;
+	}
+});
+
+test('the wheel zooms one span step and consumes the page scroll', async () => {
+	const ui = await open(['overworld']);
+	try {
+		const map = mapElement(ui.target);
+		assert.equal(selectedSpan(ui.target), 'Auto (256 blocks)');
+
+		const zoomIn = new WheelEvent('wheel', { deltaY: -120, bubbles: true, cancelable: true });
+		assert.equal(map.dispatchEvent(zoomIn), false, 'the map cancels the wheel default');
+		assert.equal(zoomIn.defaultPrevented, true);
+		await flush(20);
+		assert.equal(selectedSpan(ui.target), '128 blocks');
+
+		const zoomOut = new WheelEvent('wheel', { deltaY: 120, bubbles: true, cancelable: true });
+		map.dispatchEvent(zoomOut);
+		assert.equal(zoomOut.defaultPrevented, true);
+		await flush(20);
+		assert.equal(selectedSpan(ui.target), '256 blocks');
+	} finally {
+		ui.close();
+		globalThis.fetch = originalFetch;
+	}
+});
+
+test('pinch arithmetic steps only past the distance ratio threshold', () => {
+	assert.equal(pinchZoomStep(100, 100), 0, 'no movement leaves the zoom alone');
+	assert.equal(pinchZoomStep(100, 120), 0, 'finger tremor does not zoom');
+	assert.equal(pinchZoomStep(100, 140), 1, 'spreading fingers zooms in');
+	assert.equal(pinchZoomStep(100, 70), -1, 'closing fingers zooms out');
+	assert.equal(pinchZoomStep(100, 0), 0, 'a collapsed gesture is ignored');
+	assert.equal(pinchZoomStep(0, 100), 0, 'a missing reference distance is ignored');
+});
+
+test('a two-finger pinch changes the map span while a single finger pans', async () => {
+	const ui = await open(['overworld']);
+	try {
+		const map = mapElement(ui.target);
+		const dispatch = (type: string, pointerId: number, x: number, y: number) =>
+			map.dispatchEvent(
+				new PointerEvent(type, {
+					bubbles: true,
+					cancelable: true,
+					pointerId,
+					pointerType: 'touch',
+					isPrimary: pointerId === 1,
+					button: 0,
+					buttons: type === 'pointerup' ? 0 : 1,
+					clientX: x,
+					clientY: y
+				})
+			);
+
+		dispatch('pointerdown', 1, 100, 100);
+		dispatch('pointerdown', 2, 200, 100);
+		assert.equal(
+			selectedSpan(ui.target),
+			'Auto (256 blocks)',
+			'the pinch starts from the current span'
+		);
+
+		// 100 px apart -> 180 px apart is past the ratio threshold.
+		dispatch('pointermove', 2, 280, 100);
+		await flush(20);
+		assert.equal(selectedSpan(ui.target), '128 blocks', 'spreading two pointers zooms in');
+
+		dispatch('pointerup', 2, 280, 100);
+		dispatch('pointerup', 1, 100, 100);
+		await flush(20);
+
+		const beforePan = coordinates(ui.target);
+		dispatch('pointerdown', 3, 100, 100);
+		dispatch('pointermove', 3, 150, 100);
+		await flush(20);
+		assert.notEqual(coordinates(ui.target), beforePan, 'a single finger still pans');
+		dispatch('pointerup', 3, 150, 100);
+	} finally {
+		ui.close();
+		globalThis.fetch = originalFetch;
+	}
+});
+
+test('the overworld spawn renders a labelled marker and the Nether does not', async () => {
+	const ui = await open(['overworld', 'nether']);
+	try {
+		const marker = ui.target.querySelector('[data-testid="native-map-spawn-marker"]');
+		assert.ok(marker, 'the spawn marker renders');
+		assert.equal(marker.getAttribute('aria-label'), 'Spawn marker at X 12, Z -34');
+		assert.match(marker.textContent ?? '', /\bSpawn\b/);
+		assert.ok(mapElement(ui.target).contains(marker), 'the marker sits on the map');
+		assert.equal(marker.getAttribute('role'), 'img', 'the static marker is not an extra tab stop');
+		assert.equal(
+			(marker as HTMLElement).tabIndex,
+			-1,
+			'the static marker is not an extra tab stop'
+		);
+
+		await chooseDimension(ui.target, 'nether');
+		assert.equal(
+			ui.target.querySelector('[data-testid="native-map-spawn-marker"]'),
+			null,
+			'the Nether has no spawn marker'
+		);
 	} finally {
 		ui.close();
 		globalThis.fetch = originalFetch;

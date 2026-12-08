@@ -22,6 +22,7 @@ type SleeperStore interface {
 	GetServer(ctx context.Context, id string) (*db.Server, error)
 	ListServers(ctx context.Context) ([]*db.Server, error)
 	UpdateServer(ctx context.Context, server *db.Server) error
+	UpdateServerFields(ctx context.Context, id string, fields map[string]interface{}) error
 	UpdateServerStatus(ctx context.Context, id string, status db.ServerStatus) error
 }
 
@@ -605,7 +606,13 @@ func (m *DeepSleepManager) WakeServer(ctx context.Context, serverID string) erro
 	srv.Status = db.StatusRunning
 	now := time.Now()
 	srv.LastStarted = &now
-	if err := m.store.UpdateServer(ctx, srv); err != nil {
+	// The wake owns only the status it established and the start time. A
+	// whole-row save would roll back a routing claim made while the container
+	// was starting (OSS-508).
+	if err := m.store.UpdateServerFields(ctx, serverID, map[string]interface{}{
+		"status":       db.StatusRunning,
+		"last_started": now,
+	}); err != nil {
 		persistErr := fmt.Errorf("failed to update server status to running: %w", err)
 		rollbackErr := m.rollbackWakePersistenceFailure(ctx, ctrl, serverID, srv.ContainerID)
 		return errors.Join(persistErr, rollbackErr)

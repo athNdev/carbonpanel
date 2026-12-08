@@ -1038,8 +1038,26 @@ func (s *Store) ApplyStagedRuntimeChange(ctx context.Context, id string) (*Stage
 		if err := ApplyRuntimePatchToServer(&server, diff); err != nil {
 			return err
 		}
-		if err := tx.Save(&server).Error; err != nil {
-			return fmt.Errorf("failed to save runtime server fields: %w", err)
+		// Persist only the staged columns. A whole-row save here would replay
+		// every other column as read at :1012, so a routing claim committing in
+		// between would be reverted (OSS-508).
+		appliedFields := RuntimePatchFromServer(&server)
+		updates := make(map[string]interface{}, len(diff)+1)
+		for key := range diff {
+			value, ok := appliedFields[key]
+			if !ok {
+				return fmt.Errorf("unsupported runtime field %q", key)
+			}
+			updates[key] = value
+		}
+		if _, reloaded := diff[RuntimeFieldModLoader]; reloaded {
+			// The loader change derives the TPS command; keep them in step.
+			updates["tps_command"] = server.TPSCommand
+		}
+		if len(updates) > 0 {
+			if err := tx.Model(&Server{}).Where("id = ?", server.ID).Updates(updates).Error; err != nil {
+				return fmt.Errorf("failed to save runtime server fields: %w", err)
+			}
 		}
 		configMirrorPayload := ""
 		if _, ok := diff[RuntimeFieldMemory]; ok {

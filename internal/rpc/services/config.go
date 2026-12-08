@@ -550,16 +550,21 @@ func recreateServerContainerWithClient(ctx context.Context, store *storage.Store
 	}
 
 	server.ContainerID = result.NewContainerID
+	fields := map[string]interface{}{
+		"container_id": server.ContainerID,
+	}
 	if result.WasRunning {
 		server.Status = storage.StatusStarting
 		now := time.Now()
 		server.LastStarted = &now
+		fields["last_started"] = now
 	} else {
 		// Recreating a paused container unpauses its replacement; status helper
 		// records it as stopped while preserving an intentional deep-sleep state.
 		server.Status = statusAfterContainerRecreation(server.Status, false)
 	}
-	if err := store.UpdateServer(ctx, server); err != nil {
+	fields["status"] = server.Status
+	if err := store.UpdateServerFields(ctx, server.ID, fields); err != nil {
 		return fmt.Errorf("container recreated but server state could not be saved: %w", err)
 	}
 	if log != nil {

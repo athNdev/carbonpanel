@@ -22,7 +22,11 @@ one at https://mozilla.org/MPL/2.0/.
 		serverStatusTone as getStatusTagType
 	} from '$lib/features/servers/presentation';
 	import { serversStore, serverInventory, serverActions } from '$lib/stores/servers';
-	import { scheduledBatch } from '$lib/stores/scheduled-batch';
+	import {
+		loadScheduledBatch,
+		resetScheduledBatch,
+		scheduledBatch
+	} from '$lib/stores/scheduled-batch';
 	import { reportServerActionFailure } from '$lib/features/servers/action-failure';
 	import { dirtySections, dirtySectionLabels } from '$lib/stores/dirty-sections.svelte';
 	import { goto } from '$app/navigation';
@@ -119,6 +123,17 @@ one at https://mozilla.org/MPL/2.0/.
 	let scheduledCardVisible = $derived(
 		$scheduledBatch.serverId === serverId &&
 			($scheduledBatch.open || ($scheduledBatch.loaded && !!$scheduledBatch.error))
+	);
+	/**
+	 * OSS-455: the scheduled card lives at the top of the server view, so it
+	 * must reach its final height in the same frame the dashboard paints.
+	 * Gate the loaded view on the batch read settling instead of mounting the
+	 * slot at zero height and growing it once data arrives (a 227-257px CLS
+	 * that pushed Engine specs and the tab bar down). A closed batch then
+	 * paints the dashboard without the slot from the start.
+	 */
+	let scheduledBatchReady = $derived(
+		$scheduledBatch.serverId === serverId && $scheduledBatch.loaded
 	);
 	// OSS-468: name the lifecycle action that is in flight so the disabled
 	// controls still explain themselves to sighted and assistive-technology users.
@@ -304,6 +319,11 @@ one at https://mozilla.org/MPL/2.0/.
 		untrack(() => {
 			loading = true;
 			loadError = null;
+			// Load the scheduled batch alongside the server so the dashboard
+			// paints its slot at final height on the first frame (OSS-455).
+			// Cleared first so a previous server's batch never seeds this view.
+			resetScheduledBatch(id);
+			void loadScheduledBatch(id);
 			void loadServer(true);
 		});
 		return serverInventory.watch({ id });
@@ -504,9 +524,13 @@ one at https://mozilla.org/MPL/2.0/.
 	</div>
 {/snippet}
 
-{#if loading && !server}
+{#if (loading && !server) || (server && !scheduledBatchReady)}
 	<div class="flex h-96 flex-col items-center justify-center gap-6 bg-background">
-		<CarbonSpinner size="lg" label="Loading server" description="Connecting to server daemon..." />
+		<CarbonSpinner
+			size="lg"
+			label="Loading server"
+			description={server ? 'Reading scheduled changes...' : 'Connecting to server daemon...'}
+		/>
 		<!-- Skeleton tiles mirror the runtime tile grid below so it does not pop in. -->
 		<div
 			class="grid w-full grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]"

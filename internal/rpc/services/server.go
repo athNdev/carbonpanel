@@ -87,7 +87,7 @@ type ServerService struct {
 	placementEngine  *docker.PlacementEngine
 	sender           *command.Sender
 	config           *config.Config
-	proxy            *proxy.Manager
+	proxy            serverRouter
 	log              *logger.Logger
 	logStreamer      *logger.LogStreamer
 	metricsCollector *metrics.Collector
@@ -394,6 +394,38 @@ func (s *ServerService) SetAdmissionCoordinator(c *serverruntime.AdmissionCoordi
 	s.admission = c
 }
 
+// serverRouter is the proxy routing surface owned by the server lifecycle.
+// *proxy.Manager satisfies it; a nil seam disables route updates.
+type serverRouter interface {
+	UpdateServerRoute(server *storage.Server) error
+	RemoveServerRoute(serverID string) error
+	StopDirectKnock(serverID string)
+}
+
+// refreshProxyRouteAfterLifecycle reprograms the proxy route for a server that
+// just started, resumed, restarted or was recreated. It reloads the
+// authoritative row instead of trusting the pre-operation snapshot: a routing
+// claim may have rewritten the hostname, listener or status while the
+// container was being manipulated, and replaying the stale snapshot would
+// restore the old route until a later re-read (OSS-508). Reload failures only
+// warn; the reconciler re-programs routes on the next status pass.
+func (s *ServerService) refreshProxyRouteAfterLifecycle(ctx context.Context, server *storage.Server, operation string) {
+	if s.proxy == nil {
+		return
+	}
+	routeServer, err := s.store.GetServer(ctx, server.ID)
+	if err != nil {
+		s.log.Warn("Failed to reload server %s before proxy route update after %s: %v", server.ID, operation, err)
+		return
+	}
+	if routeServer.ProxyHostname == "" {
+		return
+	}
+	if err := s.proxy.UpdateServerRoute(routeServer); err != nil {
+		s.log.Warn("Failed to update proxy route after %s for server %s: %v", operation, server.ID, err)
+	}
+}
+
 // serverFreezer freezes a running server container with the cgroup freezer.
 // The hibernation manager satisfies it.
 type serverFreezer interface {
@@ -493,6 +525,22 @@ func statusAfterContainerRecreation(previous storage.ServerStatus, wasRunning bo
 		return storage.StatusDeepSleep
 	}
 	return storage.StatusStopped
+}
+
+// replacementSuccessFields returns only the columns a successful container
+// replacement owns: identity, the status the caller actually established, and
+// optionally the start timestamp. It deliberately omits routing and every
+// other column so a ClaimServerRouting that raced the replacement is not
+// rolled back to the pre-operation snapshot.
+func replacementSuccessFields(server *storage.Server, includeLastStarted bool) map[string]interface{} {
+	fields := map[string]interface{}{
+		"container_id": server.ContainerID,
+		"status":       server.Status,
+	}
+	if includeLastStarted && server.LastStarted != nil {
+		fields["last_started"] = *server.LastStarted
+	}
+	return fields
 }
 
 func (s *ServerService) selectNodeWithHostCapacity(ctx context.Context, strategy docker.PlacementStrategy, req docker.PlacementRequest) (*storage.Node, error) {
@@ -839,7 +887,6 @@ func NewServerService(
 		placementEngine:  placementEngine,
 		sender:           sender,
 		config:           config,
-		proxy:            proxy,
 		log:              log,
 		logStreamer:      logStreamer,
 		metricsCollector: metricsCollector,
@@ -855,6 +902,11 @@ func NewServerService(
 		// Avoid storing a typed nil *rbac.Enforcer in the interface: the
 		// confinement gate must see a genuinely missing authorizer.
 		svc.moduleAuthorizer = enforcer
+	}
+	if proxy != nil {
+		// Avoid storing a typed nil *proxy.Manager in the interface: lifecycle
+		// paths must see a genuinely missing router.
+		svc.proxy = proxy
 	}
 	return svc
 }
@@ -2082,11 +2134,7 @@ func (s *ServerService) CreateServer(ctx context.Context, req *connect.Request[v
 				s.log.Error("Failed to update server status: %v", err)
 			}
 			// Update proxy route if enabled
-			if s.proxy != nil && server.ProxyHostname != "" {
-				if err := s.proxy.UpdateServerRoute(server); err != nil {
-					s.log.Error("Failed to update proxy route for newly created server: %v", err)
-				}
-			}
+			s.refreshProxyRouteAfterLifecycle(bgCtx, server, "create")
 		} else {
 			// Update status to stopped once container is ready
 			server.Status = storage.StatusStopped
@@ -2564,7 +2612,7 @@ func (s *ServerService) UpdateServer(ctx context.Context, req *connect.Request[v
 		if err != nil {
 			s.log.Error("Docker node %q unavailable for recreation: %v", server.NodeID, err)
 			server.Status = storage.StatusError
-			_ = s.store.UpdateServer(ctx, server)
+			_ = s.store.UpdateServerFields(ctx, server.ID, map[string]interface{}{"status": server.Status})
 			return nil, connect.NewError(connect.CodeUnavailable, fmt.Errorf("docker node %q unavailable: %w", server.NodeID, err))
 		}
 		s.prepareServerConfig(ctx, server, serverConfig)
@@ -2582,7 +2630,12 @@ func (s *ServerService) UpdateServer(ctx context.Context, req *connect.Request[v
 			}
 		}
 
-		if err := s.store.UpdateServer(ctx, server); err != nil {
+		fields := replacementSuccessFields(server, false)
+		if imageApplied {
+			fields["applied_image_id"] = server.AppliedImageID
+			fields["applied_repo_digest"] = server.AppliedRepoDigest
+		}
+		if err := s.store.UpdateServerFields(ctx, server.ID, fields); err != nil {
 			s.log.Error("Failed to update server after container recreation: %v", err)
 			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("container was recreated but server state could not be saved: %w", err))
 		}
@@ -3254,7 +3307,7 @@ func (s *ServerService) StartServer(ctx context.Context, req *connect.Request[v1
 	dockerCli, err := s.getDockerClientStrict(server.NodeID)
 	if err != nil {
 		server.Status = storage.StatusError
-		_ = s.store.UpdateServer(ctx, server)
+		_ = s.store.UpdateServerFields(ctx, server.ID, map[string]interface{}{"status": server.Status})
 		return nil, connect.NewError(connect.CodeUnavailable, fmt.Errorf("docker node %q is unavailable: %w", server.NodeID, err))
 	}
 	release, err := s.acquireNodeAdmission(ctx, server)
@@ -3330,14 +3383,20 @@ func (s *ServerService) StartServer(ctx context.Context, req *connect.Request[v1
 			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to resume server: %w", err))
 		}
 		server.Status = storage.StatusRunning
-		if err := s.store.UpdateServer(ctx, server); err != nil {
+		// Unpause owns only the status it established. A whole-row save of the
+		// pre-unpause snapshot would roll back a routing claim made while Docker
+		// was resuming the container (OSS-508).
+		if err := s.store.UpdateServerFields(ctx, server.ID, map[string]interface{}{
+			"status": storage.StatusRunning,
+		}); err != nil {
 			resumeErr := fmt.Errorf("server resumed but status could not be saved: %w", err)
 			rollbackErr := s.rollbackPausedResume(ctx, dockerCli, server)
 			return nil, connect.NewError(connect.CodeInternal, errors.Join(resumeErr, rollbackErr))
 		}
-		if s.proxy != nil && server.ProxyHostname != "" {
-			_ = s.proxy.UpdateServerRoute(server)
-		}
+		// Reload the authoritative row: a routing claim may have landed while
+		// Docker was resuming the container, and reprogramming from the
+		// pre-unpause snapshot would restore the stale route (OSS-508).
+		s.refreshProxyRouteAfterLifecycle(ctx, server, "unpause")
 		// Unpause lands on running inside this RPC, so it announces here.
 		// Create and StartServer announce from the reconciler when it records running.
 		if s.bus != nil {
@@ -3358,7 +3417,12 @@ func (s *ServerService) StartServer(ctx context.Context, req *connect.Request[v1
 		if resolved, resolveErr := dockerCli.ResolveContainer(ctx, server.ID); resolveErr == nil && resolved != nil {
 			s.log.Info("Recovered untracked container %s for server %s via label/name resolution", resolved.ID, server.ID)
 			server.ContainerID = resolved.ID
-			if err := s.store.UpdateServer(ctx, server); err != nil {
+			// The resolved identity is the only column this recovery owns. A
+			// whole-row save would roll back a routing claim made while the
+			// lookup was in flight (OSS-508).
+			if err := s.store.UpdateServerFields(ctx, server.ID, map[string]interface{}{
+				"container_id": server.ContainerID,
+			}); err != nil {
 				s.log.Error("Failed to update server with resolved container ID: %v", err)
 				return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to update server"))
 			}
@@ -3390,7 +3454,7 @@ func (s *ServerService) StartServer(ctx context.Context, req *connect.Request[v1
 		if !result.WasRunning {
 			if err := serverruntime.Start(ctx, s.store, dockerCli, server); err != nil {
 				server.Status = storage.StatusError
-				_ = s.store.UpdateServer(ctx, server)
+				_ = s.store.UpdateServerFields(ctx, server.ID, map[string]interface{}{"status": server.Status})
 				undoErr := s.rollbackStagedFiles(undoFiles, server.ID, "start")
 				for _, rec := range appliedStaged {
 					if _, rbErr := s.store.RollbackStagedConfigChange(ctx, rec.ID); rbErr != nil {
@@ -3411,7 +3475,12 @@ func (s *ServerService) StartServer(ctx context.Context, req *connect.Request[v1
 		if resolved, resolveErr := dockerCli.ResolveContainer(ctx, server.ID); resolveErr == nil && resolved != nil {
 			s.log.Info("Recovered untracked container %s for server %s via label/name resolution", resolved.ID, server.ID)
 			server.ContainerID = resolved.ID
-			if err := s.store.UpdateServer(ctx, server); err != nil {
+			// The resolved identity is the only column this recovery owns. A
+			// whole-row save would roll back a routing claim made while the
+			// lookup was in flight (OSS-508).
+			if err := s.store.UpdateServerFields(ctx, server.ID, map[string]interface{}{
+				"container_id": server.ContainerID,
+			}); err != nil {
 				s.log.Error("Failed to update server with resolved container ID: %v", err)
 				return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to update server"))
 			}
@@ -3440,7 +3509,12 @@ func (s *ServerService) StartServer(ctx context.Context, req *connect.Request[v1
 			server.AppliedImageID = imageID
 			server.AppliedRepoDigest = repoDigest
 		}
-		if err := s.store.UpdateServer(ctx, server); err != nil {
+		fields := map[string]interface{}{"container_id": server.ContainerID}
+		if server.AppliedImageID != "" {
+			fields["applied_image_id"] = server.AppliedImageID
+			fields["applied_repo_digest"] = server.AppliedRepoDigest
+		}
+		if err := s.store.UpdateServerFields(ctx, server.ID, fields); err != nil {
 			s.log.Error("Failed to update server with container ID: %v", err)
 			_ = dockerCli.RemoveContainer(ctx, containerID)
 			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to update server"))
@@ -3468,7 +3542,7 @@ func (s *ServerService) StartServer(ctx context.Context, req *connect.Request[v1
 			if err != nil {
 				s.log.Error("Failed to get server config: %v", err)
 				server.Status = storage.StatusError
-				_ = s.store.UpdateServer(ctx, server)
+				_ = s.store.UpdateServerFields(ctx, server.ID, map[string]interface{}{"status": server.Status})
 				return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to get server configuration"))
 			}
 
@@ -3486,13 +3560,16 @@ func (s *ServerService) StartServer(ctx context.Context, req *connect.Request[v1
 				if startErr := serverruntime.Start(ctx, s.store, dockerCli, server); startErr != nil {
 					s.log.Error("Failed to start recreated container: %v", startErr)
 					server.Status = storage.StatusError
-					_ = s.store.UpdateServer(ctx, server)
+					_ = s.store.UpdateServerFields(ctx, server.ID, map[string]interface{}{"status": server.Status})
 					return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to start server: %w", startErr))
 				}
 			}
 
-			// Update server with new container ID
-			if err := s.store.UpdateServer(ctx, server); err != nil {
+			// Record the replacement identity without saving the pre-operation
+			// snapshot back over concurrent routing claims.
+			if err := s.store.UpdateServerFields(ctx, server.ID, map[string]interface{}{
+				"container_id": server.ContainerID,
+			}); err != nil {
 				s.log.Error("Failed to update server after container recreation: %v", err)
 				return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to update server after container recreation"))
 			}
@@ -3505,17 +3582,13 @@ func (s *ServerService) StartServer(ctx context.Context, req *connect.Request[v1
 	server.Status = storage.StatusStarting
 	server.LastStarted = &now
 
-	if err := s.store.UpdateServer(ctx, server); err != nil {
+	if err := s.store.UpdateServerFields(ctx, server.ID, replacementSuccessFields(server, true)); err != nil {
 		s.log.Error("Failed to update server status: %v", err)
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("server started but status could not be saved: %w", err))
 	}
 
 	// Update proxy route if enabled
-	if s.proxy != nil && server.ProxyHostname != "" {
-		if err := s.proxy.UpdateServerRoute(server); err != nil {
-			s.log.Error("Failed to update proxy route: %v", err)
-		}
-	}
+	s.refreshProxyRouteAfterLifecycle(ctx, server, "start")
 
 	// Clear ephemeral configuration fields
 	if err := s.store.ClearEphemeralConfigFields(ctx, server.ID); err != nil {
@@ -3568,7 +3641,7 @@ func (s *ServerService) rollbackPausedResume(ctx context.Context, dockerCli *doc
 	}
 
 	server.Status = storage.StatusError
-	persistErr := s.store.UpdateServer(rollbackCtx, server)
+	persistErr := s.store.UpdateServerFields(rollbackCtx, server.ID, map[string]interface{}{"status": server.Status})
 	if persistErr != nil && s.log != nil {
 		s.log.Error("Failed to persist error state after paused-server resume rollback failed: %v", persistErr)
 	}
@@ -3596,17 +3669,22 @@ func (s *ServerService) StopServer(ctx context.Context, req *connect.Request[v1.
 	}
 
 	if server.ContainerID == "" {
-		// If there's no container, server is already stopped
-		server.Status = storage.StatusStopped
-		if err := s.store.UpdateServer(ctx, server); err != nil {
-			s.log.Error("Failed to update server status: %v", err)
-			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("server stopped but status could not be saved: %w", err))
+		// If there's no container, server is already stopped. The stop owns
+		// only the stopped status; a whole-row save would roll back a routing
+		// claim made while the request was in flight (OSS-508).
+		if server.Status != storage.StatusStopped {
+			if err := s.store.UpdateServerFields(ctx, server.ID, map[string]interface{}{
+				"status": storage.StatusStopped,
+			}); err != nil {
+				s.log.Error("Failed to update server status: %v", err)
+				return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("server stopped but status could not be saved: %w", err))
+			}
+			server.Status = storage.StatusStopped
 		}
 		return connect.NewResponse(&v1.StopServerResponse{
 			Status: "stopped",
 		}), nil
 	}
-
 	if server.Status == storage.StatusDeepSleep {
 		// DEEPSLEEP containers are already exited: skip DockerStop, record the
 		// journaled no-op, clear the wake listener, and park as STOPPED.
@@ -3623,10 +3701,17 @@ func (s *ServerService) StopServer(ctx context.Context, req *connect.Request[v1.
 			s.log.Error("Failed to stop container: %v", stopErr)
 			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to stop server"))
 		}
-		server.Status = storage.StatusStopped
-		if err := s.store.UpdateServer(ctx, server); err != nil {
-			s.log.Error("Failed to update server status: %v", err)
-			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("server stopped but status could not be saved: %w", err))
+		// Deep-sleep stop owns only the stopped status. A whole-row save would
+		// roll back a routing claim made while the request was in flight
+		// (OSS-508).
+		if server.Status != storage.StatusStopped {
+			if err := s.store.UpdateServerFields(ctx, server.ID, map[string]interface{}{
+				"status": storage.StatusStopped,
+			}); err != nil {
+				s.log.Error("Failed to update server status: %v", err)
+				return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("server stopped but status could not be saved: %w", err))
+			}
+			server.Status = storage.StatusStopped
 		}
 		if s.bus != nil {
 			s.bus.Emit(ctx, events.Event{
@@ -3660,11 +3745,17 @@ func (s *ServerService) StopServer(ctx context.Context, req *connect.Request[v1.
 	window := s.interactiveStopWindow(ctx, server)
 
 	// Persist stopping before the save window so a panel restart resumes the
-	// stop instead of starting the JVM again.
-	server.Status = storage.StatusStopping
-	if err := s.store.UpdateServer(ctx, server); err != nil {
-		s.log.Error("Failed to persist stopping status: %v", err)
-		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to record stop: %w", err))
+	// stop instead of starting the JVM again. The stop owns only that status; a
+	// whole-row save would roll back a routing claim made while the stop is in
+	// flight (OSS-508).
+	if server.Status != storage.StatusStopping {
+		if err := s.store.UpdateServerFields(ctx, server.ID, map[string]interface{}{
+			"status": storage.StatusStopping,
+		}); err != nil {
+			s.log.Error("Failed to persist stopping status: %v", err)
+			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to record stop: %w", err))
+		}
+		server.Status = storage.StatusStopping
 	}
 
 	// Drop the player route before the save wait so the proxy is not held open.
@@ -3694,14 +3785,22 @@ func (s *ServerService) StopServer(ctx context.Context, req *connect.Request[v1.
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to stop server"))
 	}
 
+	// The completed stop owns only the outcome it observed: the stopped
+	// status, and the identity it lost when the container was already gone. A
+	// whole-row save would roll back a routing claim made while Docker was
+	// stopping the container (OSS-508).
+	fields := map[string]interface{}{
+		"status": storage.StatusStopped,
+	}
 	// If container wasn't found, clean up stale reference
 	if !found {
 		s.log.Warn("Container %s not found, cleaning up stale reference", server.ContainerID)
 		server.ContainerID = ""
+		fields["container_id"] = ""
 	}
 	server.Status = storage.StatusStopped
 
-	if err := s.store.UpdateServer(ctx, server); err != nil {
+	if err := s.store.UpdateServerFields(ctx, server.ID, fields); err != nil {
 		s.log.Error("Failed to update server status: %v", err)
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("server stopped but status could not be saved: %w", err))
 	}
@@ -3948,7 +4047,7 @@ func (s *ServerService) RestartServer(ctx context.Context, req *connect.Request[
 				return serverruntime.Start(ctx, s.store, dockerCli, server)
 			}); err != nil {
 				server.Status = storage.StatusError
-				_ = s.store.UpdateServer(ctx, server)
+				_ = s.store.UpdateServerFields(ctx, server.ID, map[string]interface{}{"status": server.Status})
 				undoErr := s.rollbackStagedFiles(undoFiles, server.ID, "restart")
 				for _, rec := range appliedStaged {
 					if _, rbErr := s.store.RollbackStagedConfigChange(ctx, rec.ID); rbErr != nil {
@@ -3963,7 +4062,7 @@ func (s *ServerService) RestartServer(ctx context.Context, req *connect.Request[
 		now := time.Now()
 		server.Status = storage.StatusStarting
 		server.LastStarted = &now
-		if err := s.store.UpdateServer(ctx, server); err != nil {
+		if err := s.store.UpdateServerFields(ctx, server.ID, replacementSuccessFields(server, true)); err != nil {
 			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("server recreated but status could not be saved: %w", err))
 		}
 		if err := s.store.ClearEphemeralConfigFields(ctx, server.ID); err != nil {
@@ -4007,7 +4106,12 @@ func (s *ServerService) RestartServer(ctx context.Context, req *connect.Request[
 			server.AppliedImageID = imageID
 			server.AppliedRepoDigest = repoDigest
 		}
-		if err := s.store.UpdateServer(ctx, server); err != nil {
+		fields := map[string]interface{}{"container_id": server.ContainerID}
+		if server.AppliedImageID != "" {
+			fields["applied_image_id"] = server.AppliedImageID
+			fields["applied_repo_digest"] = server.AppliedRepoDigest
+		}
+		if err := s.store.UpdateServerFields(ctx, server.ID, fields); err != nil {
 			s.log.Error("Failed to update server with container ID: %v", err)
 			_ = dockerCli.RemoveContainer(ctx, containerID)
 			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to update server"))
@@ -4027,7 +4131,7 @@ func (s *ServerService) RestartServer(ctx context.Context, req *connect.Request[
 		server.Status = storage.StatusStarting
 		server.LastStarted = &now
 
-		if err := s.store.UpdateServer(ctx, server); err != nil {
+		if err := s.store.UpdateServerFields(ctx, server.ID, replacementSuccessFields(server, true)); err != nil {
 			s.log.Error("Failed to update server status: %v", err)
 			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("server restarted but status could not be saved: %w", err))
 		}
@@ -4047,11 +4151,7 @@ func (s *ServerService) RestartServer(ctx context.Context, req *connect.Request[
 		}
 
 		// Update proxy route if enabled
-		if s.proxy != nil && server.ProxyHostname != "" {
-			if err := s.proxy.UpdateServerRoute(server); err != nil {
-				s.log.Error("Failed to update proxy route on restart: %v", err)
-			}
-		}
+		s.refreshProxyRouteAfterLifecycle(ctx, server, "restart")
 
 		undoFiles.Finish()
 		return connect.NewResponse(&v1.RestartServerResponse{
@@ -4087,7 +4187,7 @@ func (s *ServerService) RestartServer(ctx context.Context, req *connect.Request[
 				now := time.Now()
 				server.Status = storage.StatusStarting
 				server.LastStarted = &now
-				if saveErr := s.store.UpdateServer(ctx, server); saveErr != nil {
+				if saveErr := s.store.UpdateServerFields(ctx, server.ID, replacementSuccessFields(server, true)); saveErr != nil {
 					return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("server restarted but status could not be saved: %w", saveErr))
 				}
 				if clearErr := s.store.ClearEphemeralConfigFields(ctx, server.ID); clearErr != nil {
@@ -4099,11 +4199,7 @@ func (s *ServerService) RestartServer(ctx context.Context, req *connect.Request[
 						ServerID: server.ID,
 					})
 				}
-				if s.proxy != nil && server.ProxyHostname != "" {
-					if err := s.proxy.UpdateServerRoute(server); err != nil {
-						s.log.Error("Failed to update proxy route on restart: %v", err)
-					}
-				}
+				s.refreshProxyRouteAfterLifecycle(ctx, server, "restart")
 				undoFiles.Finish()
 				return connect.NewResponse(&v1.RestartServerResponse{
 					Status: "starting",
@@ -4115,7 +4211,7 @@ func (s *ServerService) RestartServer(ctx context.Context, req *connect.Request[
 		}
 		s.log.Error("Failed to restart container: %v", err)
 		server.Status = storage.StatusError
-		_ = s.store.UpdateServer(ctx, server)
+		_ = s.store.UpdateServerFields(ctx, server.ID, map[string]interface{}{"status": server.Status})
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to restart server: %w", err))
 	}
 
@@ -4123,7 +4219,7 @@ func (s *ServerService) RestartServer(ctx context.Context, req *connect.Request[
 	now := time.Now()
 	server.Status = storage.StatusStarting
 	server.LastStarted = &now
-	if err := s.store.UpdateServer(ctx, server); err != nil {
+	if err := s.store.UpdateServerFields(ctx, server.ID, replacementSuccessFields(server, true)); err != nil {
 		s.log.Error("Failed to update server status: %v", err)
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("server restarted but status could not be saved: %w", err))
 	}
@@ -4143,11 +4239,7 @@ func (s *ServerService) RestartServer(ctx context.Context, req *connect.Request[
 	}
 
 	// Update proxy route if enabled
-	if s.proxy != nil && server.ProxyHostname != "" {
-		if err := s.proxy.UpdateServerRoute(server); err != nil {
-			s.log.Error("Failed to update proxy route on restart: %v", err)
-		}
-	}
+	s.refreshProxyRouteAfterLifecycle(ctx, server, "restart")
 
 	s.auditPower(ctx, req.Peer().Addr, activity.EventServerRestart, server.ID, requestID)
 
@@ -4206,7 +4298,7 @@ func (s *ServerService) RecreateServer(ctx context.Context, req *connect.Request
 		if startErr := serverruntime.Start(ctx, s.store, dockerCli, server); startErr != nil {
 			s.log.Error("Failed to start recreated container: %v", startErr)
 			server.Status = storage.StatusError
-			_ = s.store.UpdateServer(ctx, server)
+			_ = s.store.UpdateServerFields(ctx, server.ID, map[string]interface{}{"status": server.Status})
 			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to start recreated container: %w", startErr))
 		}
 	}
@@ -4216,17 +4308,13 @@ func (s *ServerService) RecreateServer(ctx context.Context, req *connect.Request
 	server.Status = storage.StatusStarting
 	server.LastStarted = &now
 
-	if err := s.store.UpdateServer(ctx, server); err != nil {
+	if err := s.store.UpdateServerFields(ctx, server.ID, replacementSuccessFields(server, true)); err != nil {
 		s.log.Error("Failed to update server: %v", err)
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to update server"))
 	}
 
 	// Update proxy route if enabled
-	if s.proxy != nil && server.ProxyHostname != "" {
-		if err := s.proxy.UpdateServerRoute(server); err != nil {
-			s.log.Error("Failed to update proxy route: %v", err)
-		}
-	}
+	s.refreshProxyRouteAfterLifecycle(ctx, server, "recreate")
 
 	// Clear ephemeral configuration fields
 	if err := s.store.ClearEphemeralConfigFields(ctx, server.ID); err != nil {

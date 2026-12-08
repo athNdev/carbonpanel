@@ -75,16 +75,20 @@ func Recreate(ctx context.Context, store recreationStore, client ContainerRecrea
 	if recreateErr == nil && server.ContainerID == "" {
 		recreateErr = errors.New("container recreation returned no container ID")
 	}
+	// Only a failed recreation owns the status column here. On success the
+	// caller owns status: writing the stale pre-replace value would roll back
+	// a concurrent routing claim (OSS-508).
+	fields := map[string]interface{}{
+		"container_id": server.ContainerID,
+	}
 	if recreateErr != nil {
 		server.Status = db.StatusError
+		fields["status"] = server.Status
 	}
 	// Docker may already have changed identity before cancellation arrived.
 	// Recording that observed outcome must survive the initiating request, but
 	// it must not hold the lifecycle owner indefinitely.
-	persistErr := persistRecovery(ctx, store, server.ID, map[string]interface{}{
-		"container_id": server.ContainerID,
-		"status":       server.Status,
-	})
+	persistErr := persistRecovery(ctx, store, server.ID, fields)
 	if persistErr != nil {
 		persistErr = fmt.Errorf("failed to persist container recreation recovery state: %w", persistErr)
 	}

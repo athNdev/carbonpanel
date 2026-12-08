@@ -320,7 +320,12 @@ func recordObservedIdentity(ctx context.Context, store *storage.Store, server *s
 	server.ContainerID = containerID
 	identityCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	if err := store.UpdateServer(identityCtx, server); err != nil {
+	// Recovery owns only the container identity it observed. A whole-row save
+	// would roll back a routing claim made while recovery was inspecting the
+	// container (OSS-508).
+	if err := store.UpdateServerFields(identityCtx, server.ID, map[string]interface{}{
+		"container_id": containerID,
+	}); err != nil {
 		return fmt.Errorf("record observed container identity: %w", err)
 	}
 	return nil
