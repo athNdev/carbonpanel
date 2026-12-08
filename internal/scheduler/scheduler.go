@@ -1167,7 +1167,7 @@ func (s *Scheduler) StartServerForBoot(ctx context.Context, server *storage.Serv
 	} else if status != storage.StatusRunning && status != storage.StatusUnhealthy {
 		if err := dockerCli.StartContainer(ctx, server.ContainerID); err != nil {
 			server.Status = storage.StatusError
-			_ = s.store.UpdateServer(ctx, server)
+			_ = s.store.UpdateServerFields(ctx, server.ID, map[string]interface{}{"status": server.Status})
 			return fmt.Errorf("failed to start server container: %w", err)
 		}
 		status = storage.StatusStarting
@@ -1349,7 +1349,7 @@ func recreateForPendingStagedConfig(ctx context.Context, store stagedLifecycleSt
 	if startReplacement && !result.WasRunning {
 		if err := serverruntime.Start(ctx, store, dockerClient, server); err != nil {
 			server.Status = storage.StatusError
-			_ = store.UpdateServer(ctx, server)
+			_ = store.UpdateServerFields(ctx, server.ID, map[string]interface{}{"status": server.Status})
 			undoErr := rollback(undoFiles.Undo())
 			for _, rec := range appliedRecords {
 				if _, rbErr := store.RollbackStagedConfigChange(ctx, rec.ID); rbErr != nil && log != nil {
