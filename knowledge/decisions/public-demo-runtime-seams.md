@@ -4,7 +4,7 @@ title: Public demo runtime seams
 description: Non-RPC guard policies, canonical fixture IDs and typed refusals keep the public demo navigable but unable to reach a real origin.
 status: draft
 owners: [oss-runtime]
-code_refs: [web/carbon-panel/src/lib/public-demo/guard.ts, web/carbon-panel/src/lib/public-demo/ids.ts, web/carbon-panel/src/lib/public-demo/boot.ts, web/carbon-panel/src/lib/public-demo/content, web/carbon-panel/src/lib/public-demo/fleet, web/carbon-panel/src/lib/public-demo/proxy, web/carbon-panel/src/lib/public-demo/settings, web/carbon-panel/src/lib/public-demo/players, web/carbon-panel/src/lib/public-demo/studio, web/carbon-panel/src/lib/api/auth-persistence.ts, web/carbon-panel/src/routes/docs/api/+page.svelte, scripts/demo-gate/matrix.json]
+code_refs: [web/carbon-panel/src/lib/public-demo/guard.ts, web/carbon-panel/src/lib/public-demo/ids.ts, web/carbon-panel/src/lib/public-demo/boot.ts, web/carbon-panel/src/lib/public-demo/content, web/carbon-panel/src/lib/public-demo/fleet, web/carbon-panel/src/lib/public-demo/proxy, web/carbon-panel/src/lib/public-demo/settings, web/carbon-panel/src/lib/public-demo/players, web/carbon-panel/src/lib/public-demo/studio, web/carbon-panel/src/lib/api/auth-persistence.ts, web/carbon-panel/src/lib/components/carbon/CarbonShell.svelte, web/carbon-panel/src/lib/components/server-ui/ServerTabPanel.svelte, web/carbon-panel/src/routes/docs/api/+page.svelte, scripts/demo-gate/matrix.json]
 ---
 
 # Choice
@@ -14,8 +14,8 @@ Navigation is separate: same-origin UI routes reach SvelteKit; reserved prefixes
 Native form writes, actionless forms, `sendBeacon` and detached anchor clicks are classified and recorded, including a submitter's `formaction`/`formmethod` override; the Navigation API cancels direct `location.assign`/`replace` to reserved paths.
 Synthetic downloads use Blob URLs, and the demo session persists no credentials (`PERSIST_BROWSER_SESSION = false`).
 
-The fixed banner publishes its height plus bottom gap as `--carbon-bottom-inset`; the shell reserves that band so wizard actions stay pointer-reachable.
-Ordinary builds set no inset.
+The fixed banner publishes its height plus bottom gap as `--carbon-bottom-inset`; the shell applies it as both `margin-bottom` and `scroll-padding-bottom` on `#carbon-main`, so in-flow bottom-edge controls scroll clear of the banner instead of being clipped below the scrollport.
+Narrow tab panels opt out of viewport-height inner scrolling, so a deep-linked Players roster shows its first row without an inner scroll while the page still scrolls through `#carbon-main`; ordinary builds set no inset.
 
 Fleet, settings and content share the OSS-516 canonical IDs (`demo-server-vanilla|paper|modded`, `demo-node-local|edge`), and boot handlers read the registered fleet instead of a second seed.
 Settings resolve wizard-created IDs through that fleet, so they get the same default config categories, tasks and closed batch; reset drops them and unknown IDs stay `NotFound`. By-id task, execution and scheduler reads re-check fleet existence, so a deleted server's task, execution or next run stops resolving instead of surviving until reset.

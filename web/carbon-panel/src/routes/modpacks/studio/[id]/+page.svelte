@@ -656,7 +656,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 </svelte:head>
 
 <div
-	class="h-full flex-1 space-y-6 rounded-none font-sans text-foreground"
+	class="h-full flex-1 space-y-6 rounded-none font-sans text-foreground max-sm:space-y-4"
 	data-testid="showcase-studio-workspace"
 >
 	{#if loadError}
@@ -668,7 +668,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	{/if}
 	<!-- Top Header Bar -->
 	<div
-		class="flex flex-col justify-between gap-4 rounded-none border-b border-border pb-5 sm:flex-row sm:items-center"
+		class="flex flex-col justify-between gap-4 rounded-none border-b border-border pb-5 max-sm:pb-4 sm:flex-row sm:items-center"
 	>
 		<div class="flex items-center gap-4">
 			<CarbonButton
@@ -748,7 +748,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		<!-- Studio Grid Layout -->
 		<div class="grid grid-cols-1 gap-6 lg:grid-cols-4">
 			<!-- Modpack Settings Sidebar Tile -->
-			<CarbonTile class="h-fit space-y-4 rounded-none border-border lg:col-span-1">
+			<CarbonTile class="h-fit space-y-4 rounded-none border-border max-sm:space-y-3 lg:col-span-1">
 				<div class="border-b border-border pb-3">
 					<h2 class="text-base font-semibold text-foreground">Modpack Settings</h2>
 					<p class="text-xs text-muted-foreground">Configure runtime parameters</p>
@@ -759,7 +759,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 					{/if}
 				</div>
 
-				<div class="space-y-3">
+				<div class="space-y-3 max-sm:space-y-2">
 					<CarbonTextInput label="Pack Name" bind:value={pack.name} />
 
 					<CarbonTextInput label="Author" bind:value={pack.author} />

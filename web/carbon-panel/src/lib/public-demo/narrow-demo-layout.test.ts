@@ -1,0 +1,108 @@
+// SPDX-License-Identifier: MPL-2.0
+//
+// OSS-547 regression contracts for the narrow public-demo layout. The banner is
+// fixed above the page, so two things must stay true at phone widths:
+//
+//  - the Studio settings column is compact enough that its in-flow Save
+//    Settings control clears the reserved banner band on first paint, and the
+//    shared shell keeps scroll padding in step with that band;
+//  - the Players tab releases its nested fill/scroll chain and sizes to its
+//    content, so the first roster row is reachable by scrolling the page
+//    instead of an inner 264px scroller.
+//
+// Source contracts are intentional here: happy-dom cannot perform layout, and
+// the browser-facing proof lives in the demo gate and the served-artifact
+// probe recorded on the PR.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
+
+const here = dirname(fileURLToPath(import.meta.url));
+
+function source(rel: string): string {
+	return readFileSync(join(here, rel), 'utf8').replace(/\r\n/g, '\n');
+}
+
+const shell = source('../components/carbon/CarbonShell.svelte');
+const studio = source('../../routes/modpacks/studio/[id]/+page.svelte');
+const serverPage = source('../../routes/servers/[id]/+page.svelte');
+const players = source('../components/server-players.svelte');
+const tabPanel = source('../components/server-ui/ServerTabPanel.svelte');
+
+test('the shell reserves the banner band for both layout and scroll padding', () => {
+	assert.match(
+		shell,
+		/style="margin-bottom: var\(--carbon-bottom-inset, 0px\); scroll-padding-bottom: var\(--carbon-bottom-inset, 0px\)"/
+	);
+});
+
+test('the studio settings column clears the banner band at phone widths', () => {
+	// The narrow settings tile tightens its section, header and field gaps.
+	// Without that, the Save Settings button's lower edge lands under the
+	// fixed banner at 390x844 (OSS-547 M1).
+	assert.match(studio, /font-sans text-foreground max-sm:space-y-4/);
+	assert.match(studio, /border-border pb-5 max-sm:pb-4 sm:flex-row/);
+	assert.match(studio, /space-y-4 rounded-none border-border max-sm:space-y-3/);
+	assert.match(studio, /<div class="space-y-3 max-sm:space-y-2">/);
+});
+
+test('the players panel opts out of the narrow fill scrollport', () => {
+	assert.match(
+		players,
+		/<ServerTabPanel[\s\S]*?narrowNatural[\s\S]*?>/,
+		'Players asks ServerTabPanel for natural height at narrow widths'
+	);
+	assert.match(
+		players,
+		/overflow-auto p-3 max-md:flex-none max-md:overflow-visible sm:p-4/,
+		'the roster wrapper stops being the narrow scroll owner'
+	);
+});
+
+test('the players tab releases every flex and overflow ancestor at narrow widths', () => {
+	assert.match(
+		serverPage,
+		/activeTab === 'players' \? 'max-md:min-h-0 max-md:flex-none' : ''/,
+		'the tab body floor no longer squeezes the players panel'
+	);
+	assert.match(
+		serverPage,
+		/activeTab ===\n?\s*'players'\n?\s*\? 'max-md:flex-none max-md:overflow-visible'/,
+		'the transient tab panel stops clipping the players panel'
+	);
+	assert.match(
+		serverPage,
+		/activeTab === 'players'\n?\s*\? 'max-md:h-auto max-md:flex-none'/,
+		'the inner flex column sizes to its content'
+	);
+});
+
+test('deep links scroll the shell scrollport instead of the document', () => {
+	assert.match(
+		serverPage,
+		/const scroller = document\.getElementById\('carbon-main'\)/,
+		'the Players deep link targets the app scrollport'
+	);
+	assert.match(
+		serverPage,
+		/scroller\.scrollTo\(\{ top: Math\.max\(0, top\) \}\)/,
+		'only #carbon-main scrolls, so the viewport-height shell stays put'
+	);
+	assert.match(
+		serverPage,
+		/new ResizeObserver\(\(\) => \{\s*align\(\);/,
+		'the deep link re-aligns when async tab content grows the panel'
+	);
+	assert.match(serverPage, /else \{\s*panel\.scrollIntoView\(\{ block: 'start' \}\);/);
+});
+
+test('the narrow-natural panel styles cancel the shared fill policy', () => {
+	assert.match(tabPanel, /data-narrow-natural=\{narrowNatural \? 'true' : undefined\}/);
+	assert.match(
+		tabPanel,
+		/@media \(max-width: 47\.99rem\) \{[\s\S]*?\.server-tab-panel\[data-narrow-natural\] \{\s*flex: none;\s*height: auto;[\s\S]*?\.server-tab-panel\[data-narrow-natural\] \.server-tab-body \{\s*flex: none;\s*overflow: visible;/,
+		'both the panel and its body leave the fill scrollport below md'
+	);
+});

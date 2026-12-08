@@ -199,7 +199,47 @@ one at https://mozilla.org/MPL/2.0/.
 		if (!panel) return;
 		deepLinkScrollSettled = true;
 		void tick().then(() => {
-			if (activeTab === deepLinkTab) panel.scrollIntoView({ block: 'start' });
+			if (activeTab !== deepLinkTab) return;
+			// OSS-547: scroll the app's own scrollport, not the document. The shell is
+			// viewport-height, so letting scrollIntoView walk every ancestor can shift
+			// the whole shell off screen at narrow widths (the Players panel is taller
+			// than the phone viewport) and hides the first roster row entirely.
+			const scroller = document.getElementById('carbon-main');
+			const align = () => {
+				if (activeTab !== deepLinkTab) return;
+				if (scroller?.contains(panel)) {
+					const margin = Number.parseFloat(getComputedStyle(panel).scrollMarginTop) || 0;
+					const top =
+						panel.getBoundingClientRect().top -
+						scroller.getBoundingClientRect().top +
+						scroller.scrollTop -
+						margin;
+					scroller.scrollTo({ top: Math.max(0, top) });
+				} else {
+					panel.scrollIntoView({ block: 'start' });
+				}
+			};
+			align();
+			if (!scroller?.contains(panel) || typeof ResizeObserver === 'undefined') return;
+			// Tab content (the Players roster in particular) arrives after the first
+			// frame and grows the panel. Re-align while it settles so the deep link
+			// does not stop short and leave the panel's first row below the fold.
+			let settleTimer: ReturnType<typeof setTimeout> | undefined;
+			const observer = new ResizeObserver(() => {
+				align();
+				if (settleTimer) clearTimeout(settleTimer);
+				settleTimer = setTimeout(() => observer.disconnect(), 150);
+			});
+			observer.observe(panel);
+			const stop = () => {
+				observer.disconnect();
+				if (settleTimer) clearTimeout(settleTimer);
+				scroller.removeEventListener('wheel', stop);
+				scroller.removeEventListener('touchmove', stop);
+			};
+			// Never fight a user who starts scrolling before the content settles.
+			scroller.addEventListener('wheel', stop, { passive: true });
+			scroller.addEventListener('touchmove', stop, { passive: true });
 		});
 	});
 
@@ -928,7 +968,7 @@ one at https://mozilla.org/MPL/2.0/.
 		<div
 			class="flex min-h-[28rem] flex-1 flex-col gap-4 {activeTab === 'mods'
 				? 'max-sm:min-h-[35rem]'
-				: ''}"
+				: ''} {activeTab === 'players' ? 'max-md:min-h-0 max-md:flex-none' : ''}"
 		>
 			<!-- Tab Bar -->
 			<CarbonTabs
@@ -1059,7 +1099,10 @@ one at https://mozilla.org/MPL/2.0/.
 					id={`server-detail-tabs-panel-${activeTab}`}
 					role="tabpanel"
 					aria-labelledby={`server-detail-tabs-tab-${activeTab}`}
-					class="server-detail-scroll-target focus-ring motion-fade-in flex min-h-0 flex-1 flex-col overflow-hidden"
+					class="server-detail-scroll-target focus-ring motion-fade-in flex min-h-0 flex-1 flex-col overflow-hidden {activeTab ===
+					'players'
+						? 'max-md:flex-none max-md:overflow-visible'
+						: ''}"
 					tabindex="0"
 				>
 					<!--
@@ -1074,7 +1117,11 @@ one at https://mozilla.org/MPL/2.0/.
 							`svelte:boundary` contains the failure to this panel, keeps the rest
 							of the page interactive, and offers a retry instead of a dead tab.
 						-->
-					<div class="flex h-full min-h-0 flex-1 flex-col">
+					<div
+						class="flex h-full min-h-0 flex-1 flex-col {activeTab === 'players'
+							? 'max-md:h-auto max-md:flex-none'
+							: ''}"
+					>
 						<svelte:boundary>
 							{#if activeTab === 'console'}
 								<ServerConsole {server} active={activeTab === 'console'} />

@@ -241,6 +241,25 @@ test('the demo banner publishes a bottom inset the shell reserves', async () => 
 	);
 	assert.ok(bannerElement.isConnected, 'the banner is not unmounted or hidden to make room');
 
+	// The banner is fixed, so its box is painted over the scrollport. Mock the
+	// measured box at a narrow viewport: the published band must be the banner
+	// height (plus any gap below it), not the conservative initial guess. This
+	// is the value the shell reserves and uses as scroll padding.
+	bannerElement.getBoundingClientRect = () => new DOMRect(0, 795, 380, 49);
+	Object.defineProperty(window, 'innerHeight', { configurable: true, value: 844 });
+	window.dispatchEvent(new Event('resize'));
+	await flush(20);
+	assert.equal(
+		document.documentElement.style.getPropertyValue('--carbon-bottom-inset'),
+		'49px',
+		'the reserved band equals the measured banner occupancy'
+	);
+	assert.match(
+		main.style.scrollPaddingBottom,
+		/var\(--carbon-bottom-inset/,
+		'scroll padding tracks the shared banner band'
+	);
+
 	unmount(shell);
 	shellTarget.remove();
 	unmount(banner);
