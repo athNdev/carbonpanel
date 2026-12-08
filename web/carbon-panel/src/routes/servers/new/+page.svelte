@@ -700,7 +700,7 @@ one at https://mozilla.org/MPL/2.0/.
 				rpcClient.server.getNextAvailablePort({}),
 				rpcClient.proxy.getProxyListeners({}),
 				rpcClient.node.listNodes({}),
-				rpcClient.blueprint.listBlueprints({})
+				rpcClient.blueprint.listBlueprints({}, silentCallOptions)
 			]);
 
 			if (versionsData.status === 'fulfilled') {
