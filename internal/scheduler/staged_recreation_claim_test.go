@@ -112,3 +112,33 @@ func TestSuccessfulStagedReplacementPreservesRoutingClaim(t *testing.T) {
 	require.Equal(t, "replacement", got.ContainerID)
 	require.NotNil(t, got.LastStarted)
 }
+
+// TestDeepSleepWakeContainerIdentityPreservesRoutingClaim proves the deep-sleep
+// wake path, which resolves or creates a container outside the normal start
+// flow, records only the container identity. A routing claim made while the
+// wake was resolving the container must survive.
+func TestDeepSleepWakeContainerIdentityPreservesRoutingClaim(t *testing.T) {
+	ctx := context.Background()
+	store := setupTestStore(t)
+	t.Cleanup(func() { _ = store.Close() })
+	server := &db.Server{
+		ID: "deep-sleep-wake", Name: "Deep Sleep Wake", NodeID: "local",
+		DataPath: t.TempDir(), ContainerID: "", Status: db.StatusStopped,
+		ProxyHostname: "old.example.com", ProxyListenerID: "primary",
+	}
+	require.NoError(t, store.CreateServer(ctx, server))
+
+	claimed, claimErr := store.ClaimServerRouting(ctx, server.ID, "later.example.com", "secondary", "old.example.com", "primary")
+	require.NoError(t, claimErr)
+	require.NotNil(t, claimed)
+
+	server.ContainerID = "wake-container"
+	s := &Scheduler{store: store}
+	require.NoError(t, s.persistContainerIdentity(ctx, server))
+
+	got, err := store.GetServer(ctx, server.ID)
+	require.NoError(t, err)
+	require.Equal(t, "wake-container", got.ContainerID)
+	require.Equal(t, claimed.ProxyHostname, got.ProxyHostname, "container identity save clobbered the routing hostname")
+	require.Equal(t, claimed.ProxyListenerID, got.ProxyListenerID, "container identity save clobbered the routing listener")
+}

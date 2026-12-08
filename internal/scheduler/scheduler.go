@@ -1393,6 +1393,13 @@ func recreateForPendingStagedConfig(ctx context.Context, store stagedLifecycleSt
 	return true, nil
 }
 
+// persistContainerIdentity records only the resolved or created container ID of
+// a deep-sleep wake, so a routing claim made in the meantime is not rolled back
+// to the caller's pre-wake snapshot.
+func (s *Scheduler) persistContainerIdentity(ctx context.Context, server *storage.Server) error {
+	return s.store.UpdateServerFields(ctx, server.ID, map[string]interface{}{"container_id": server.ContainerID})
+}
+
 // PrepareDeepSleepWake applies restart-only staged changes and replaces the
 // stopped container before DeepSleepManager starts it. The manager records
 // LastStarted only after Docker reports the replacement running.
@@ -1421,7 +1428,7 @@ func (s *Scheduler) PrepareDeepSleepWake(ctx context.Context, server *storage.Se
 		if needsCreate {
 			if resolved, resolveErr := dockerCli.ResolveContainer(ctx, server.ID); resolveErr == nil && resolved != nil && resolved.ID != "" {
 				server.ContainerID = resolved.ID
-				if err := s.store.UpdateServer(ctx, server); err != nil {
+				if err := s.persistContainerIdentity(ctx, server); err != nil {
 					return fmt.Errorf("resolved container for deep-sleep wake but ID could not be saved: %w", err)
 				}
 			} else {
@@ -1434,7 +1441,7 @@ func (s *Scheduler) PrepareDeepSleepWake(ctx context.Context, server *storage.Se
 					return fmt.Errorf("failed to create missing container during deep-sleep wake: %w", createErr)
 				}
 				server.ContainerID = containerID
-				if err := s.store.UpdateServer(ctx, server); err != nil {
+				if err := s.persistContainerIdentity(ctx, server); err != nil {
 					return fmt.Errorf("created container for deep-sleep wake but ID could not be saved: %w", err)
 				}
 			}
