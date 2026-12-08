@@ -579,10 +579,21 @@ export async function runArtifactGate({
       return `seed ${seedStop}; visitor A ${firstStop}; visitor A reload ${reloaded}; visitor B ${secondStop}`;
     });
 
+    let beforeReset = 0;
     let resetStop = 0;
     await record(checks, 'artifact.reset', 'artifact', async () => {
+      // The preceding reload already restored the seed, so clicking reset there
+      // would pass even if it did nothing. Mutate this visitor first and require
+      // reset to undo that write.
       const reset = page.locator(config.reset.selector).first();
       await reset.waitFor({ timeout: 20000 });
+      await page.locator(config.mutation.startSelector).first().click();
+      await waitForCount(page, 'Stop', seedStop + 1, config.mutation.settleMs);
+      beforeReset = await countButtons(page, 'Stop');
+      assert(
+        beforeReset === seedStop + 1,
+        `visitor A shows ${beforeReset} running servers before reset, want a write at ${seedStop + 1}`,
+      );
       await reset.click();
       await page.waitForFunction(
         (target) => document.querySelectorAll('button[title="Stop"]').length === target,
@@ -594,7 +605,7 @@ export async function runArtifactGate({
       await page.locator(config.badge.selector).first().waitFor({ timeout: 10000 });
       shots.push(join(outDir, 'reset.png'));
       await screenshot(page, shots.at(-1));
-      return `reset restored ${seedStop} seeded running servers`;
+      return `visitor A showed ${beforeReset} running servers before reset; reset restored ${resetStop}, want seed ${seedStop}`;
     });
 
     await record(checks, 'artifact.reserved-paths', 'artifact', async () => {
