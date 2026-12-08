@@ -3351,7 +3351,15 @@ func (s *ServerService) StartServer(ctx context.Context, req *connect.Request[v1
 			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to resume server: %w", err))
 		}
 		server.Status = storage.StatusRunning
-		if err := s.store.UpdateServer(ctx, server); err != nil {
+		// Unpause owns only the status it established. A whole-row save of the
+		// pre-unpause snapshot would roll back a routing claim made while Docker
+		// was resuming the container (OSS-508).
+		// Unpause owns only the status it established. A whole-row save of the
+		// pre-unpause snapshot would roll back a routing claim made while Docker
+		// was resuming the container (OSS-508).
+		if err := s.store.UpdateServerFields(ctx, server.ID, map[string]interface{}{
+			"status": storage.StatusRunning,
+		}); err != nil {
 			resumeErr := fmt.Errorf("server resumed but status could not be saved: %w", err)
 			rollbackErr := s.rollbackPausedResume(ctx, dockerCli, server)
 			return nil, connect.NewError(connect.CodeInternal, errors.Join(resumeErr, rollbackErr))
