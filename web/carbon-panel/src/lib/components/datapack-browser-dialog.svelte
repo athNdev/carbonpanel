@@ -16,12 +16,15 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	import { CarbonButton } from '$lib/components/carbon';
 	import { Download, Loader2, Package } from '@lucide/svelte';
 	import { toast } from 'svelte-sonner';
+	import { wasRpcErrorToasted } from '$lib/api/rpc-client';
 	import DatapackSearch from '$lib/components/datapack-search.svelte';
 
 	interface Props {
 		open: boolean;
 		gameVersion?: string;
 		description?: string;
+		/** The install goes into the shared update batch instead of the live world. */
+		staged?: boolean;
 		/** Installs a datapack by index id. Injected so the dialog works for
 		 * servers (world datapacks/) and studio packs (override datapacks/). */
 		install: (datapackId: string, gameVersion: string, indexer: string) => Promise<void>;
@@ -32,6 +35,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		open = $bindable(false),
 		gameVersion = '',
 		description = "Search and install datapacks into the world's datapacks/ folder. Datapacks run on Vanilla servers with no mod loader.",
+		staged = false,
 		install,
 		onInstalled
 	}: Props = $props();
@@ -42,10 +46,16 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		installing = { ...installing, [id]: true };
 		try {
 			await install(id, gameVersion, indexer);
-			toast.success(`Installed datapack ${name}`);
+			toast.success(
+				staged
+					? `Staged datapack ${name}. Find it in the Scheduled update card above the tabs.`
+					: `Installed datapack ${name}`
+			);
 			onInstalled?.();
 		} catch (e) {
-			toast.error(e instanceof Error ? e.message : 'Install failed');
+			if (!wasRpcErrorToasted(e)) {
+				toast.error(e instanceof Error ? e.message : 'Install failed');
+			}
 		} finally {
 			installing = { ...installing, [id]: false };
 		}
@@ -61,6 +71,16 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			<DialogDescription class="text-muted-foreground">{description}</DialogDescription>
 		</DialogHeader>
 
+		{#if staged}
+			<p
+				class="border-l-2 border-accent-text bg-card px-3 py-2 text-xs leading-relaxed text-muted-foreground"
+				role="note"
+			>
+				Staged installs wait for the server's apply window. The live world is not changed; review
+				them in the Scheduled update card above the tabs.
+			</p>
+		{/if}
+
 		<DatapackSearch {gameVersion} emptyHint="Search for datapacks to install into this world.">
 			{#snippet actions(d)}
 				<CarbonButton
@@ -71,7 +91,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 					{#if installing[d.id]}<Loader2 class="h-4 w-4 animate-spin" />{:else}<Download
 							class="h-4 w-4"
 						/>{/if}
-					Install
+					{staged ? 'Stage' : 'Install'}
 				</CarbonButton>
 			{/snippet}
 		</DatapackSearch>

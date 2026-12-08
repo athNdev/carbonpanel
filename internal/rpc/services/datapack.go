@@ -330,7 +330,10 @@ func (s *DatapackService) InstallDatapack(ctx context.Context, req *connect.Requ
 			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("stat datapack: %w", statErr))
 		}
 		target := minecraft.DefaultLevelName + "/datapacks/" + filename
-		_, stageErr := stageContentReader(ctx, s.store, server, s.storageResolver, storage.StagedKindDatapack, storage.StagedActionInstall, target, filename, source, maxStagedContentBytes)
+		_, stageErr := stageContentReaderExpectingRevision(ctx, s.store, server, s.storageResolver, storage.StagedKindDatapack, storage.StagedActionInstall, target, filename, source, maxStagedContentBytes, &contentStageFence{
+			batchID:  msg.GetExpectedBatchId(),
+			revision: msg.GetExpectedBatchRevision(),
+		})
 		_ = source.Close()
 		if stageErr != nil {
 			_ = os.Remove(destPath)
@@ -417,7 +420,10 @@ func (s *DatapackService) UploadDatapack(ctx context.Context, req *connect.Reque
 			return fail(connect.NewError(connect.CodeInternal, fmt.Errorf("stat uploaded datapack: %w", statErr)))
 		}
 		target := minecraft.DefaultLevelName + "/datapacks/" + filename
-		_, stageErr := stageContentReader(ctx, s.store, server, s.storageResolver, storage.StagedKindDatapack, storage.StagedActionInstall, target, filename, source, maxStagedContentBytes)
+		_, stageErr := stageContentReaderExpectingRevision(ctx, s.store, server, s.storageResolver, storage.StagedKindDatapack, storage.StagedActionInstall, target, filename, source, maxStagedContentBytes, &contentStageFence{
+			batchID:  msg.GetExpectedBatchId(),
+			revision: msg.GetExpectedBatchRevision(),
+		})
 		_ = source.Close()
 		if stageErr != nil {
 			return fail(stageContentError(stageErr))

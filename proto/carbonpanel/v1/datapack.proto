@@ -83,6 +83,11 @@ message InstallDatapackRequest {
   string indexer = 5;   // provider that resolved datapack_id (empty: try all)
   // stage keeps the archive out of the world until the batch applies.
   bool stage = 6;
+  // expected_batch_id and expected_batch_revision are the batch identity the
+  // operator reviewed. An empty id with revision zero means no open batch was
+  // reviewed, so a batch that appeared before the stage is refused.
+  string expected_batch_id = 7;
+  int64 expected_batch_revision = 8;
 }
 
 // InstallDatapackResponse reports the installed datapack.
@@ -98,6 +103,11 @@ message UploadDatapackRequest {
   string file_name = 3; // optional override for the stored filename
   // stage keeps the archive out of the world until the batch applies.
   bool stage = 4;
+  // expected_batch_id and expected_batch_revision are the batch identity the
+  // operator reviewed. An empty id with revision zero means no open batch was
+  // reviewed, so a batch that appeared before the stage is refused.
+  string expected_batch_id = 5;
+  int64 expected_batch_revision = 6;
 }
 
 // UploadDatapackResponse reports the imported datapack.

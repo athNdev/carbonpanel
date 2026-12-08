@@ -194,7 +194,15 @@ func (b *Binder) Bind(ctx context.Context, req BindRequest) (*BindResult, error)
 		return nil, errors.New("bind requires a server and revision")
 	}
 	req.LevelName = strings.TrimSpace(req.LevelName)
-	if req.Window != "" && req.Window != "now" && req.Window != "next_restart" && req.Window != "idle" {
+	if req.Window == "next_restart" || req.Window == "idle" {
+		// Binding publishes immediately and has no durable deferral, so accepting
+		// a scheduled window would silently swap the live world now. Refuse it
+		// instead; a real deferred bind needs its own staged operation contract.
+		return nil, fmt.Errorf(
+			"%w: bind window %q is not scheduled; world binding publishes immediately, so retry with window \"now\"",
+			ErrUnsupported, req.Window)
+	}
+	if req.Window != "" && req.Window != "now" {
 		return nil, fmt.Errorf("unknown bind window %q", req.Window)
 	}
 	if req.RequestID == "" {
@@ -335,16 +343,6 @@ func (b *Binder) Bind(ctx context.Context, req BindRequest) (*BindResult, error)
 		acc = b.accessorDecorator(acc)
 	}
 	defer func() { _ = acc.Close() }()
-
-	if b.lifecycle != nil {
-		running, err := b.lifecycle.IsRunning(ctx, req.ServerID)
-		if err != nil {
-			return nil, err
-		}
-		if running && req.Window == "next_restart" {
-			return nil, fmt.Errorf("server is running; next_restart window requires an operator-chosen stop")
-		}
-	}
 
 	// Compatibility and disk-budget preflight happen before the journal and
 	// before any byte is written. Dry-run never mutates a world.
