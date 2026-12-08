@@ -13,8 +13,11 @@
 // Artifact (a real production demo build):
 //   node scripts/demo-gate/run.mjs --artifact <dir> --head <sha> [--target artifact]
 //   Serves the build from the same disposable origin and drives first visit,
-//   badge, deep links, a representative write, two independent visitors,
-//   reset, reserved-path refusal, desktop/narrow and light/dark.
+//   badge, deep links, a real create journey (keyboard submit plus inventory,
+//   detail and second-visitor isolation), a representative write, two
+//   independent visitors, reset, reserved-path refusal, desktop/narrow and
+//   light/dark. The artifact identity group binds the manifest and demo.json
+//   stamp to --head before any browser journey.
 //
 //   node scripts/demo-gate/run.mjs --update-matrix
 //
@@ -45,6 +48,7 @@ import {
 import {
   hashArtifact,
   readArtifactManifest,
+  readDemoStamp,
   validateManifest,
   validateManifestFiles,
 } from './artifact.mjs';
@@ -98,6 +102,21 @@ export function assertManifestHead(manifest, head) {
     `manifest sourceCommit ${manifest?.sourceCommit ?? 'missing'} does not match head ${head}`,
   );
   return `manifest names head ${head}`;
+}
+
+/**
+ * Build a deterministic, unique server name for the create journey. Only
+ * characters the inventory can render unambiguously survive; the suffix is
+ * bounded so the name stays readable in a table row and a detail heading.
+ */
+export function demoJourneyName(runId) {
+  const suffix =
+    String(runId ?? '')
+      .trim()
+      .replace(/[^a-zA-Z0-9._-]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(-24) || 'local';
+  return `Gate Created ${suffix}`;
 }
 
 async function record(checks, id, stage, fn) {
@@ -394,6 +413,19 @@ function countButtons(page, title) {
   return page.locator(`button[title="${title}"]`).count();
 }
 
+const SERVER_TABLE_ROWS = 'div[aria-label="Server inventory table"] tbody tr';
+
+async function focusedControl(page) {
+  return page.evaluate(() => {
+    const element = document.activeElement;
+    return {
+      tag: element?.tagName ?? '',
+      text: (element?.textContent ?? '').replace(/\s+/g, ' ').trim(),
+      type: element?.getAttribute('type') ?? '',
+    };
+  });
+}
+
 async function waitForCount(page, title, target, timeout) {
   await page.waitForFunction(
     ({ title, target }) => document.querySelectorAll(`button[title="${title}"]`).length >= target,
@@ -461,7 +493,13 @@ export async function runArtifactGate({
     return `manifest names head ${head}`;
   });
 
-  if (manifestIssues.length > 0 || headIssues.length > 0) {
+  const demoStamp = readDemoStamp(root, { manifest: read.manifest, head });
+  await record(checks, 'artifact.demo-stamp', 'artifact', async () => {
+    assert(demoStamp.issues.length === 0, demoStamp.issues.join('; '));
+    return `demo.json sourceRevision ${demoStamp.stamp.sourceRevision}, profile ${demoStamp.stamp.profile}, version ${demoStamp.stamp.version} matches head, manifest and version.json`;
+  });
+
+  if (manifestIssues.length > 0 || headIssues.length > 0 || demoStamp.issues.length > 0) {
     // Do not spend a full browser journey on an artifact whose identity is
     // already invalid: report the refusal, keep every artifact check
     // unpassed, and let the same atomic predicate reject the stage.
@@ -469,7 +507,13 @@ export async function runArtifactGate({
       id: 'artifact.exercise',
       stage: 'artifact',
       status: 'skipped',
-      detail: 'artifact identity or head invalid; browser exercise skipped',
+      detail: `artifact identity or head invalid; browser exercise skipped: ${[
+        ...manifestIssues,
+        ...headIssues,
+        ...demoStamp.issues,
+      ]
+        .slice(0, 3)
+        .join('; ')}`,
     });
     return {
       checks: checks.map((check) =>
@@ -603,6 +647,128 @@ export async function runArtifactGate({
       return `seed ${seedStop}; visitor A ${firstStop}; visitor A reload ${reloaded}; visitor B ${secondStop}`;
     });
 
+    let createdServerName = '';
+    let seedServerRows = 0;
+    await record(checks, 'artifact.journey.create', 'artifact', async () => {
+      seedServerRows = await page.locator(SERVER_TABLE_ROWS).count();
+      assert(
+        seedServerRows > 0,
+        `seed inventory shows ${seedServerRows} rows, want at least one before the create journey`,
+      );
+      createdServerName = demoJourneyName(new Date().toISOString());
+
+      const visit = await navigateObserved(page, state, origin, '/servers/new');
+      assertRouteNetwork(visit.capture, '/servers/new');
+      await page.locator('#name').waitFor({ timeout: 20000 });
+      await page.locator('#name').fill(createdServerName);
+      for (let step = 1; step <= 4; step++) {
+        await page.getByRole('button', { name: 'Next Step', exact: true }).click();
+        await page.waitForFunction(
+          (label) => (document.body.innerText ?? '').includes(label),
+          `Step ${step + 1}:`,
+          { timeout: 20000 },
+        );
+      }
+
+      const submit = page.getByRole('button', { name: 'Create Server', exact: true });
+      await submit.waitFor({ state: 'visible', timeout: 20000 });
+      await page.waitForFunction(
+        () =>
+          [...document.querySelectorAll('button')].some(
+            (button) => (button.textContent ?? '').includes('Create Server') && !button.disabled,
+          ),
+        undefined,
+        { timeout: 30000 },
+      );
+
+      // Keyboard path: the footer Previous button is the documented landmark
+      // immediately before the submit in DOM order. Tab once, require focus on
+      // the submit, then activate it with Enter rather than a mouse click.
+      const landmark = page.getByRole('button', { name: 'Previous', exact: true });
+      await landmark.focus();
+      const landmarkFocus = await focusedControl(page);
+      assert(
+        landmarkFocus.text.includes('Previous'),
+        `landmark focus landed on ${JSON.stringify(landmarkFocus.text || landmarkFocus.tag)}`,
+      );
+      await page.keyboard.press('Tab');
+      const submitFocus = await focusedControl(page);
+      assert(
+        submitFocus.text === 'Create Server' && submitFocus.type === 'submit',
+        `Tab from Previous focused ${JSON.stringify(submitFocus.text)} (${submitFocus.tag}${submitFocus.type ? ` type=${submitFocus.type}` : ''}), not the Create Server submit button`,
+      );
+      await page.keyboard.press('Enter');
+
+      await page.waitForURL(
+        (url) => /^\/servers\/demo-server-created-\d+$/.test(url.pathname),
+        { timeout: 30000 },
+      );
+      await page
+        .locator('h1')
+        .filter({ hasText: createdServerName })
+        .first()
+        .waitFor({ timeout: 20000 });
+      await assertNoErrorPage(page);
+      shots.push(join(outDir, 'journey-created-detail.png'));
+      await screenshot(page, shots.at(-1));
+
+      const back = page.getByRole('link', { name: 'Back to servers' }).first();
+      await back.waitFor({ timeout: 20000 });
+      await back.click();
+      await page.waitForURL((url) => url.pathname === '/servers', { timeout: 20000 });
+      await page.locator(SERVER_TABLE_ROWS).first().waitFor({ timeout: 20000 });
+
+      const createdRow = page.locator(SERVER_TABLE_ROWS).filter({ hasText: createdServerName }).first();
+      await createdRow.waitFor({ timeout: 20000 });
+      const rowText = (await createdRow.innerText()).replace(/\s+/g, ' ').trim();
+      assert(
+        /STOPPED/i.test(rowText),
+        `created row for ${createdServerName} lacks a STOPPED status indicator: ${rowText}`,
+      );
+      const listedRows = await page.locator(SERVER_TABLE_ROWS).count();
+      assert(
+        listedRows === seedServerRows + 1,
+        `primary inventory shows ${listedRows} rows after create, want ${seedServerRows + 1}`,
+      );
+      await assertNoErrorPage(page);
+      shots.push(join(outDir, 'journey-created-list.png'));
+      await screenshot(page, shots.at(-1));
+
+      const visitor = await openObservedContext(browser, { origin });
+      let secondRows = 0;
+      try {
+        const secondVisit = await navigateObserved(visitor.page, visitor.state, origin, '/servers');
+        assertRouteNetwork(secondVisit.capture, `journey visitor B /servers`);
+        await visitor.page.locator(SERVER_TABLE_ROWS).first().waitFor({ timeout: 20000 });
+        secondRows = await visitor.page.locator(SERVER_TABLE_ROWS).count();
+        assert(
+          secondRows === seedServerRows,
+          `fresh context shows ${secondRows} servers, want seed ${seedServerRows}`,
+        );
+        assert(
+          (await visitor.page.getByText(createdServerName, { exact: true }).count()) === 0,
+          `fresh context shows the created server ${createdServerName}`,
+        );
+        assert(
+          (await page.getByText(createdServerName, { exact: true }).count()) > 0,
+          `primary context lost the created server ${createdServerName} after visitor B visited`,
+        );
+        for (const [name, ctx] of [
+          ['primary', context],
+          ['journey-second', visitor.context],
+        ]) {
+          const cookies = await ctx.cookies();
+          assert(cookies.length === 0, `${name} context stored cookies`);
+        }
+        shots.push(join(outDir, 'journey-second-context.png'));
+        await screenshot(visitor.page, shots.at(-1));
+      } finally {
+        await visitor.context.close();
+      }
+
+      return `created ${createdServerName} through #name, Next Step x4, focus Previous -> Tab -> Enter on Create Server (type=submit); detail h1 rendered; /servers row shows STOPPED and ${listedRows} rows; fresh context ${secondRows} rows without the name; no cookies`;
+    });
+
     let beforeReset = 0;
     let resetStop = 0;
     await record(checks, 'artifact.reset', 'artifact', async () => {
@@ -626,6 +792,24 @@ export async function runArtifactGate({
       );
       resetStop = await countButtons(page, 'Stop');
       assert(resetStop === seedStop, `reset left ${resetStop} running servers, want ${seedStop}`);
+      if (createdServerName) {
+        // Reset may land on the dashboard; read the inventory explicitly so the
+        // created row cannot hide outside the current view.
+        const restoredVisit = await navigateObserved(page, state, origin, '/servers');
+        assertRouteNetwork(restoredVisit.capture, '/servers after reset');
+        await page.locator(SERVER_TABLE_ROWS).first().waitFor({ timeout: 20000 });
+        assert(
+          (await page.getByText(createdServerName, { exact: true }).count()) === 0,
+          `reset left the created server ${createdServerName} in the inventory`,
+        );
+        if (seedServerRows > 0) {
+          const restoredRows = await page.locator(SERVER_TABLE_ROWS).count();
+          assert(
+            restoredRows === seedServerRows,
+            `reset left ${restoredRows} server rows, want seed ${seedServerRows}`,
+          );
+        }
+      }
       await page.locator(config.badge.selector).first().waitFor({ timeout: 10000 });
       shots.push(join(outDir, 'reset.png'));
       await screenshot(page, shots.at(-1));

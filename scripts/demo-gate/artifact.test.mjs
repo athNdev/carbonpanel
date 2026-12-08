@@ -19,6 +19,7 @@ import {
   PUBLICATION_MANIFEST_FILE,
   hashArtifact,
   readArtifactManifest,
+  readDemoStamp,
   validateManifest,
   validateManifestFiles,
 } from './artifact.mjs';
@@ -61,6 +62,18 @@ function writeDemoBuild(root) {
     buildProfile: PROFILE,
     assetDigest,
   };
+  writeFileSync(join(root, DEMO_MANIFEST_FILE), `${JSON.stringify(gate, null, 2)}\n`);
+  return gate;
+}
+
+// demo.json and version.json are content files, so changing either one must
+// also refresh the manifest digest or the fixture fails for the wrong reason.
+function restamp(root, mutate) {
+  const stamp = JSON.parse(readFileSync(join(root, 'demo.json'), 'utf8'));
+  mutate(stamp);
+  writeFileSync(join(root, 'demo.json'), `${JSON.stringify(stamp)}\n`);
+  const gate = JSON.parse(readFileSync(join(root, DEMO_MANIFEST_FILE), 'utf8'));
+  gate.assetDigest = hashArtifact(root);
   writeFileSync(join(root, DEMO_MANIFEST_FILE), `${JSON.stringify(gate, null, 2)}\n`);
   return gate;
 }
@@ -255,5 +268,98 @@ test('a packaged root recomputes the declared digest and still rejects other dri
     assert.ok(missing.issues.some((issue) => issue.includes('does not match artifact')));
   } finally {
     rmSync(temporary, { recursive: true, force: true });
+  }
+});
+
+test('demo.json binds to the head, manifest profile and version.json', () => {
+  const temporary = mkdtempSync(join(tmpdir(), 'demo-gate-stamp-pass-'));
+  try {
+    writeDemoBuild(temporary);
+    const result = readDemoStamp(temporary, {
+      manifest: { buildProfile: PROFILE },
+      head: COMMIT,
+    });
+    assert.deepEqual(result.issues, []);
+    assert.equal(result.stamp.sourceRevision, COMMIT);
+    assert.equal(result.stamp.profile, PROFILE);
+    assert.equal(result.stamp.version, VERSION);
+    assert.equal(result.version.version, VERSION);
+  } finally {
+    rmSync(temporary, { recursive: true, force: true });
+  }
+});
+
+test('demo-stamp rejects missing demo.json, revision drift, version drift and profile drift', () => {
+  const temporary = mkdtempSync(join(tmpdir(), 'demo-gate-stamp-fail-'));
+  const manifest = { buildProfile: PROFILE };
+  try {
+    writeDemoBuild(temporary);
+    rmSync(join(temporary, 'demo.json'));
+    const missingStamp = {
+      ...JSON.parse(readFileSync(join(temporary, DEMO_MANIFEST_FILE), 'utf8')),
+      assetDigest: hashArtifact(temporary),
+    };
+    writeFileSync(join(temporary, DEMO_MANIFEST_FILE), `${JSON.stringify(missingStamp, null, 2)}\n`);
+    const missing = readDemoStamp(temporary, { manifest, head: COMMIT });
+    assert.ok(
+      missing.issues.some((issue) => /demo\.json not found/.test(issue)),
+      missing.issues.join('; '),
+    );
+
+    writeDemoBuild(temporary);
+    restamp(temporary, (stamp) => {
+      stamp.sourceRevision = 'b'.repeat(40);
+    });
+    const revision = readDemoStamp(temporary, { manifest, head: COMMIT });
+    const revisionText = revision.issues.join('; ');
+    assert.match(revisionText, /demo\.json\.sourceRevision/);
+    assert.ok(revisionText.includes('b'.repeat(40)), revisionText);
+    assert.ok(revisionText.includes(COMMIT), revisionText);
+
+    writeFileSync(join(temporary, 'version.json'), `${JSON.stringify({ version: 'public-demo-other' })}\n`);
+    restamp(temporary, () => {});
+    const version = readDemoStamp(temporary, { manifest, head: COMMIT });
+    const versionText = version.issues.join('; ');
+    assert.match(versionText, /demo\.json\.version/);
+    assert.ok(versionText.includes(VERSION), versionText);
+    assert.ok(versionText.includes('public-demo-other'), versionText);
+
+    restamp(temporary, (stamp) => {
+      stamp.profile = 'staging';
+    });
+    const profile = readDemoStamp(temporary, { manifest, head: COMMIT });
+    const profileText = profile.issues.join('; ');
+    assert.match(profileText, /demo\.json\.profile/);
+    assert.ok(profileText.includes('staging'), profileText);
+    assert.ok(profileText.includes(PROFILE), profileText);
+  } finally {
+    rmSync(temporary, { recursive: true, force: true });
+  }
+});
+
+test('a demo-stamp mismatch joins the identity predicate and skips the browser exercise', async () => {
+  const artifact = mkdtempSync(join(tmpdir(), 'demo-gate-stamp-skip-'));
+  try {
+    writeDemoBuild(artifact);
+    restamp(artifact, (stamp) => {
+      stamp.sourceRevision = 'c'.repeat(40);
+    });
+    const result = await runArtifactGate({
+      artifactDir: artifact,
+      outDir: artifact,
+      head: COMMIT,
+    });
+    const checks = new Map(result.checks.map((check) => [check.id, check]));
+    const stampCheck = checks.get('artifact.demo-stamp');
+    assert.equal(stampCheck?.status, 'failed', JSON.stringify(stampCheck));
+    assert.ok(stampCheck.detail.includes('c'.repeat(40)), stampCheck.detail);
+    const exercise = checks.get('artifact.exercise');
+    assert.equal(exercise?.status, 'skipped', JSON.stringify(exercise));
+    assert.match(exercise.detail, /browser exercise skipped/);
+    assert.ok(exercise.detail.includes('c'.repeat(40)), exercise.detail);
+    assert.equal(result.driver, null, 'the gate launched a browser for an invalid identity');
+    assert.deepEqual(result.shots, []);
+  } finally {
+    rmSync(artifact, { recursive: true, force: true });
   }
 });

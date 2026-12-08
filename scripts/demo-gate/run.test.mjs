@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { assertManifestHead, assertNoErrorPage, parseArgs } from './run.mjs';
+import { assertManifestHead, assertNoErrorPage, demoJourneyName, parseArgs } from './run.mjs';
 
 function fakePage({ headings = [], alerts = [] } = {}) {
   const groups = new Map([
@@ -89,4 +89,18 @@ test('parseArgs rejects an unknown option instead of silently ignoring it', () =
     head: HEAD,
   });
   assert.throws(() => parseArgs(['--headles', HEAD]), /unknown option --headles/);
+});
+
+test('demoJourneyName keeps a unique, inventory-safe suffix', () => {
+  assert.equal(
+    demoJourneyName('2026-12-08T20:00:00.000Z'),
+    'Gate Created 2026-12-08T20-00-00.000Z',
+  );
+  assert.equal(demoJourneyName('run 42/alpha'), 'Gate Created run-42-alpha');
+  assert.equal(demoJourneyName(''), 'Gate Created local');
+  assert.equal(demoJourneyName(undefined), 'Gate Created local');
+  const long = demoJourneyName(`prefix-${'x'.repeat(40)}`);
+  assert.ok(long.startsWith('Gate Created '), long);
+  assert.ok(long.length <= 'Gate Created '.length + 24, long);
+  assert.match(long, /^Gate Created [a-zA-Z0-9._-]+$/);
 });

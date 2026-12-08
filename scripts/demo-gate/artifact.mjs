@@ -15,6 +15,8 @@ import { join, relative, sep } from 'node:path';
 
 export const DEMO_MANIFEST_FILE = 'demo-manifest.json';
 export const PUBLICATION_MANIFEST_FILE = 'public-demo-manifest.json';
+export const DEMO_STAMP_FILE = 'demo.json';
+export const DEMO_VERSION_FILE = 'version.json';
 
 // The build stamps demo-manifest.json; packaging adds public-demo-manifest.json
 // beside the same compiled bytes. Both carry identity, neither is content.
@@ -125,6 +127,72 @@ export function readArtifactManifest(root, { manifestFile = DEMO_MANIFEST_FILE }
 
 const COMMIT = /^[0-9a-f]{40}$/;
 const DIGEST = /^[0-9a-f]{64}$/;
+
+function readIdentityJson(root, name) {
+  const path = join(root, name);
+  if (!existsSync(path)) return { path, value: null, error: `${name} not found: ${path}` };
+  try {
+    const value = JSON.parse(readFileSync(path, 'utf8'));
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+      return { path, value: null, error: `${name} is not an object` };
+    }
+    return { path, value, error: null };
+  } catch (error) {
+    return { path, value: null, error: `${name} is not valid JSON: ${error.message}` };
+  }
+}
+
+/**
+ * Bind the build stamp `demo.json` to the other identity surfaces. The manifest
+ * records the commit and profile of the compiled bytes; demo.json is read by
+ * the running app, so a stamp that disagrees with the manifest, the supplied
+ * head or version.json would let the app publish an identity the gate never
+ * verified. Every issue names the offending value so the failure is actionable.
+ */
+export function readDemoStamp(root, { manifest = null, head = null } = {}) {
+  const stampRead = readIdentityJson(root, DEMO_STAMP_FILE);
+  const versionRead = readIdentityJson(root, DEMO_VERSION_FILE);
+  const issues = [];
+  if (stampRead.error) issues.push(stampRead.error);
+  if (versionRead.error) issues.push(versionRead.error);
+
+  const stamp = stampRead.value;
+  const version = versionRead.value;
+  if (stamp) {
+    const revision = stamp.sourceRevision ?? '';
+    if (!COMMIT.test(revision)) {
+      issues.push(
+        `demo.json.sourceRevision ${JSON.stringify(revision)} is not a 40-character lowercase git SHA`,
+      );
+    } else if (typeof head !== 'string' || !COMMIT.test(head)) {
+      issues.push(
+        `demo.json.sourceRevision ${revision} cannot be compared: --head is missing or not a 40-character lowercase git SHA`,
+      );
+    } else if (revision !== head) {
+      issues.push(`demo.json.sourceRevision ${revision} does not match --head ${head}`);
+    }
+
+    const profile = stamp.profile ?? '';
+    const manifestProfile = manifest?.buildProfile;
+    if (typeof manifestProfile !== 'string' || manifestProfile === '') {
+      issues.push(
+        `demo.json.profile ${JSON.stringify(profile)} cannot be compared: demo-manifest.json buildProfile is missing`,
+      );
+    } else if (profile !== manifestProfile) {
+      issues.push(
+        `demo.json.profile ${JSON.stringify(profile)} does not match demo-manifest.json buildProfile ${JSON.stringify(manifestProfile)}`,
+      );
+    }
+
+    if (version && stamp.version !== version.version) {
+      issues.push(
+        `demo.json.version ${JSON.stringify(stamp.version ?? null)} does not match version.json.version ${JSON.stringify(version.version ?? null)}`,
+      );
+    }
+  }
+
+  return { stamp, version, issues };
+}
 
 /**
  * Validate the fields the gate needs. It intentionally ignores extra fields a
