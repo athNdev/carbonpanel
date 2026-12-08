@@ -29,6 +29,7 @@
 		NATIVE_FAILURE_MESSAGE,
 		nativeDimensionLabel,
 		parseNativeCoordinate,
+		pinchZoomStep,
 		resolveNativeDimension,
 		savedAgeLabel,
 		TILE_BLOCKS,
@@ -144,6 +145,13 @@
 	let now = $state(Date.now());
 	let positionedPath: string | undefined;
 	let drag: { pointer: number; x: number; y: number; center: MapPoint } | undefined;
+	// Touch pointers are tracked separately from the pan candidate: a second
+	// finger turns the gesture into a pinch, and a wheel notch accumulates
+	// until it is clearly deliberate.
+	let touchPointers: Array<{ id: number; x: number; y: number }> = [];
+	let pinch: { distance: number } | undefined;
+	let wheelDelta = 0;
+	const wheelStepThreshold = 40;
 	const emptyTiles = new Map<string, TileResult>();
 
 	let result = $derived(
@@ -178,6 +186,10 @@
 					)
 			: []
 	);
+	// The spawn is a static landmark, not an overlay marker: it is projected
+	// from the manifest every time the camera or zoom changes and only drawn
+	// while its point is inside the viewport.
+	let spawnMarker = $derived(spawn ? projectNativeMapPoint(spawn, center, size, scale) : null);
 
 	// Follow an external deep-link change (history, editor link, parent state).
 	// A local selection is left alone until the request value itself changes,
@@ -529,16 +541,77 @@
 		event.preventDefault();
 	}
 
+	function setTouchPointer(event: PointerEvent) {
+		const point = { id: event.pointerId, x: event.clientX, y: event.clientY };
+		touchPointers = [...touchPointers.filter((entry) => entry.id !== event.pointerId), point];
+	}
+
+	function pinchDistance(): number {
+		if (touchPointers.length < 2) return 0;
+		const [first, second] = touchPointers;
+		return Math.hypot(first.x - second.x, first.y - second.y);
+	}
+
+	function wheelZoom(event: WheelEvent) {
+		if (event.deltaY === 0) return;
+		// Keep the page still whenever the wheel is over the map, including at
+		// a zoom limit; only interactive content inside the map opts out.
+		event.preventDefault();
+		if (
+			event.target instanceof Element &&
+			event.target.closest('button, a, input, select, textarea')
+		)
+			return;
+		const direction = event.deltaY < 0 ? 1 : -1;
+		if (wheelDelta !== 0 && Math.sign(wheelDelta) !== direction) wheelDelta = 0;
+		wheelDelta += event.deltaY;
+		if (Math.abs(wheelDelta) < wheelStepThreshold) return;
+		wheelDelta = 0;
+		changeZoom(direction);
+	}
+
 	function startPan(event: PointerEvent) {
-		if (drag || event.button !== 0) return;
+		if (event.button !== 0) return;
 		if (event.target instanceof Element && event.target.closest('button')) return;
+		if (event.pointerType === 'touch') {
+			setTouchPointer(event);
+			if (touchPointers.length >= 2) {
+				// A second finger turns the gesture into a pinch. The first finger
+				// may already have panned this far; stop that and measure from here.
+				drag = undefined;
+				dragging = false;
+				pinch = { distance: pinchDistance() };
+				return;
+			}
+		}
+		if (drag) return;
 		const element = event.currentTarget as HTMLElement;
-		element.setPointerCapture(event.pointerId);
+		try {
+			element.setPointerCapture(event.pointerId);
+		} catch {
+			// Pointer capture is unavailable in the DOM test harness; the pointer
+			// still targets the viewport for the gesture.
+		}
 		drag = { pointer: event.pointerId, x: event.clientX, y: event.clientY, center: { ...center } };
 		dragging = true;
 	}
 
 	function continuePan(event: PointerEvent) {
+		if (
+			event.pointerType === 'touch' &&
+			touchPointers.some((entry) => entry.id === event.pointerId)
+		) {
+			setTouchPointer(event);
+		}
+		if (pinch) {
+			const distance = pinchDistance();
+			const step = pinchZoomStep(pinch.distance, distance);
+			if (step !== 0) {
+				changeZoom(step);
+				pinch.distance = distance;
+			}
+			return;
+		}
 		if (drag?.pointer !== event.pointerId) return;
 		userMoveTo(
 			drag.center.x - (event.clientX - drag.x) / scale,
@@ -547,6 +620,8 @@
 	}
 
 	function endPan(event: PointerEvent) {
+		touchPointers = touchPointers.filter((entry) => entry.id !== event.pointerId);
+		if (pinch && touchPointers.length < 2) pinch = undefined;
 		if (drag?.pointer !== event.pointerId) return;
 		drag = undefined;
 		dragging = false;
@@ -705,6 +780,7 @@
 			bind:clientWidth={size.width}
 			bind:clientHeight={size.height}
 			onkeydown={keyPan}
+			onwheel={wheelZoom}
 			onpointerdown={startPan}
 			onpointermove={continuePan}
 			onpointerup={endPan}
@@ -738,6 +814,22 @@
 					</div>
 				{/if}
 			</div>
+			{#if spawn && spawnMarker}
+				{#if spawnMarker.left >= 0 && spawnMarker.left <= size.width && spawnMarker.top >= 0 && spawnMarker.top <= size.height}
+					<div
+						role="img"
+						class="spawn-marker pointer-events-none absolute z-10 inline-flex -translate-x-1 -translate-y-1/2 items-center gap-1.5 border-0 bg-transparent p-0 text-foreground select-none"
+						style:left={spawnMarker.left + 'px'}
+						style:top={spawnMarker.top + 'px'}
+						aria-label={'Spawn marker at X ' + spawn.x + ', Z ' + spawn.z}
+						title={'World spawn: X ' + spawn.x + ', Z ' + spawn.z}
+						data-testid="native-map-spawn-marker"
+					>
+						<span class="spawn-marker-dot" aria-hidden="true"></span>
+						<span class="spawn-marker-label">Spawn</span>
+					</div>
+				{/if}
+			{/if}
 			{#each visiblePins as { marker, left, top } (marker.id)}
 				<button
 					type="button"
@@ -829,7 +921,7 @@
 			</div>
 
 			<p id={id + '-controls'} class="text-xs text-muted-foreground">
-				Drag or use the arrow keys to pan. Use + and − to zoom.
+				Drag or use the arrow keys to pan. Use + and − or scroll to zoom.
 			</p>
 			<div class="flex min-w-0 flex-wrap items-end justify-between gap-3">
 				<div class="flex min-w-0 flex-wrap items-center gap-2">
@@ -920,4 +1012,25 @@
 		color: var(--foreground);
 		filter: drop-shadow(0 0 2px var(--background));
 	}
+	.spawn-marker-dot {
+		display: block;
+		inline-size: 0.625rem;
+		block-size: 0.625rem;
+		border: 2px solid var(--card);
+		border-radius: 9999px;
+		background: var(--primary);
+		box-shadow: 0 0 0 1px var(--border);
+	}
+	.spawn-marker-label {
+		border: 1px solid var(--border);
+		background: var(--card);
+		padding: 0.0625rem 0.375rem;
+		color: var(--foreground);
+		font-size: 0.6875rem;
+		line-height: 1.4;
+		white-space: nowrap;
+		box-shadow: 0 1px 2px rgb(0 0 0 / 0.18);
+	}
+	/* Zoom, pan and resize all reposition the marker directly; there is no
+	   transition, so reduced-motion users see exactly the same static label. */
 </style>
