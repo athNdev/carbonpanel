@@ -81,6 +81,21 @@ func TestProductionRPCDescriptorInventoryHasRBACCoverage(t *testing.T) {
 	t.Logf("verified %d panel RPC procedures across %d registered services (%d explicit descriptor exceptions)", procedures, inventoryServices, exceptedServices)
 }
 
+// TestStageServerRoutingMappingRequiresProxyUpdate pins the staged routing
+// write to the same per-server proxy update grant as the immediate route save.
+// Staging writes proxy fields, so a read-only or config-only grant must not
+// become sufficient just because the change waits for the shared batch apply.
+func TestStageServerRoutingMappingRequiresProxyUpdate(t *testing.T) {
+	const procedure = "/carbonpanel.v1.ProxyService/StageServerRouting"
+	permission, ok := ProcedurePermissions[procedure]
+	if !ok {
+		t.Fatalf("%s is not mapped; the fail-closed interceptor would deny it", procedure)
+	}
+	if permission.Resource != ResourceProxy || permission.Action != ActionUpdate || permission.ObjectIDField != "server_id" {
+		t.Fatalf("%s maps to %+v, want proxy/update scoped by server_id", procedure, permission)
+	}
+}
+
 // TestRBACMapsReferenceKnownGeneratedProcedures ensures policy maps do not
 // contain stale or duplicate entries. Every mapped procedure must exist in the
 // generated carbonpanel.v1 descriptor inventory and each procedure may appear

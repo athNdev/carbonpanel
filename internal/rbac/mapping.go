@@ -233,6 +233,11 @@ var ProcedurePermissions = map[string]ProcedurePermission{
 	"/carbonpanel.v1.ProxyService/DeleteProxyListener": {Resource: ResourceProxy, Action: ActionDelete, ObjectIDField: "id"},
 	"/carbonpanel.v1.ProxyService/GetServerRouting":    {Resource: ResourceProxy, Action: ActionRead, ObjectIDField: "server_id"},
 	"/carbonpanel.v1.ProxyService/UpdateServerRouting": {Resource: ResourceProxy, Action: ActionUpdate, ObjectIDField: "server_id"},
+	// Staging a routing change writes a proxy-domain field on the same server,
+	// so it needs the same per-server proxy update grant as the live save. The
+	// shared batch review/apply endpoints keep their own config permission; a
+	// proxy-only grant must not reach them through this item.
+	"/carbonpanel.v1.ProxyService/StageServerRouting": {Resource: ResourceProxy, Action: ActionUpdate, ObjectIDField: "server_id"},
 	// GetVelocitySecret returns credential material (the modern-forwarding
 	// secret). It is deliberately gated on settings rather than proxy read:
 	// the default "user" and "anonymous" roles hold proxy read, and must not
