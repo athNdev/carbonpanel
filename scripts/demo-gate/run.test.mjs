@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { assertManifestHead, assertNoErrorPage, demoJourneyName, parseArgs } from './run.mjs';
+import { join, resolve } from 'node:path';
+import { assertManifestHead, assertNoErrorPage, demoJourneyName, parseArgs, renderReport } from './run.mjs';
+import { evaluateEligibility } from './eligibility.mjs';
 
 function fakePage({ headings = [], alerts = [] } = {}) {
   const groups = new Map([
@@ -104,3 +106,81 @@ test('demoJourneyName keeps a unique, inventory-safe suffix', () => {
   assert.ok(long.length <= 'Gate Created '.length + 24, long);
   assert.match(long, /^Gate Created [a-zA-Z0-9._-]+$/);
 });
+
+function syntheticCheck(id, status) {
+  return { id, stage: 'baseline', status, detail: `${status} detail` };
+}
+
+function renderSynthetic(checks, outDir) {
+  const result = {
+    outDir,
+    checks,
+    artifacts: null,
+    observations: [],
+    shots: [join(outDir, 'first-visit.png')],
+    limits: ['synthetic limit'],
+    driver: null,
+  };
+  const eligibility = evaluateEligibility({ target: 'baseline', checks });
+  const text = renderReport(result, { target: 'baseline', head: null, eligibility });
+  return { text, eligibility };
+}
+
+test('report renders all-pass, skip, fail and skip+fail as distinct outcomes', () => {
+  const outDir = resolve('tmp', 'demo-gate-output', 'synthetic-report');
+  const cases = [
+    {
+      name: 'all-pass',
+      checks: [syntheticCheck('baseline.one', 'passed'), syntheticCheck('baseline.two', 'passed')],
+      eligible: true,
+      counts: '2 passed, 0 failed, 0 skipped',
+      labels: ['| pass |', '| pass |'],
+    },
+    {
+      name: 'one-skip',
+      checks: [syntheticCheck('baseline.one', 'passed'), syntheticCheck('baseline.two', 'skipped')],
+      eligible: false,
+      counts: '1 passed, 0 failed, 1 skipped',
+      labels: ['| pass |', '| skipped |'],
+    },
+    {
+      name: 'one-fail',
+      checks: [syntheticCheck('baseline.one', 'passed'), syntheticCheck('baseline.two', 'failed')],
+      eligible: false,
+      counts: '1 passed, 1 failed, 0 skipped',
+      labels: ['| pass |', '| fail |'],
+    },
+    {
+      name: 'skip+fail',
+      checks: [
+        syntheticCheck('baseline.one', 'passed'),
+        syntheticCheck('baseline.two', 'skipped'),
+        syntheticCheck('baseline.three', 'failed'),
+      ],
+      eligible: false,
+      counts: '1 passed, 1 failed, 1 skipped',
+      labels: ['| pass |', '| skipped |', '| fail |'],
+    },
+  ];
+
+  for (const item of cases) {
+    const { text, eligibility } = renderSynthetic(item.checks, outDir);
+    assert.equal(eligibility.eligible, item.eligible, item.name);
+    assert.ok(text.includes(`**${item.eligible ? 'ELIGIBLE' : 'INELIGIBLE'} for stage baseline**`), item.name);
+    assert.ok(text.includes(`Checks: ${item.counts}`), `${item.name}: ${text}`);
+    for (const label of item.labels) assert.ok(text.includes(label), `${item.name}: missing ${label}\n${text}`);
+    assert.equal((text.match(/\*\*INELIGIBLE for stage/g) ?? []).length, item.eligible ? 0 : 1, item.name);
+    assert.ok(!text.includes('**skipped'), item.name);
+    assert.ok(!text.includes('**fail**'), item.name);
+  }
+});
+
+test('report shows evidence paths relative to the output directory, never absolute', () => {
+  const outDir = resolve('tmp', 'demo-gate-output', 'synthetic-paths');
+  const { text } = renderSynthetic([syntheticCheck('baseline.one', 'passed')], outDir);
+  assert.ok(text.includes("- `first-visit.png`"), text);
+  assert.ok(text.includes("All paths are relative to this report's output directory."), text);
+  assert.ok(!text.includes(outDir), text);
+  assert.doesNotMatch(text, /[A-Za-z]:[\\/]/);
+});
+

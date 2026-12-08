@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { evaluateEligibility } from './eligibility.mjs';
+import { evaluateEligibility, formatEligibility } from './eligibility.mjs';
 import { readMatrix } from './inventory.mjs';
 
 const DIGEST = 'a'.repeat(64);
@@ -136,3 +136,62 @@ test('a skipped or missing required stage blocks the whole target', () => {
 test('unknown targets are rejected instead of silently passing', () => {
   assert.equal(evaluateEligibility({ target: 'nightly', checks: baseline }).eligible, false);
 });
+
+function baselineCheck(id, status) {
+  return { id, stage: 'baseline', status, detail: `${status} detail` };
+}
+
+test('formatted summary labels all-pass, skip, fail and skip+fail distinctly', () => {
+  const cases = [
+    {
+      name: 'all-pass',
+      checks: [baselineCheck('baseline.one', 'passed'), baselineCheck('baseline.two', 'passed')],
+      eligible: true,
+      counts: '2 passed, 0 failed, 0 skipped',
+    },
+    {
+      name: 'one-skip',
+      checks: [baselineCheck('baseline.one', 'passed'), baselineCheck('baseline.two', 'skipped')],
+      eligible: false,
+      counts: '1 passed, 0 failed, 1 skipped',
+    },
+    {
+      name: 'one-fail',
+      checks: [baselineCheck('baseline.one', 'passed'), baselineCheck('baseline.two', 'failed')],
+      eligible: false,
+      counts: '1 passed, 1 failed, 0 skipped',
+    },
+    {
+      name: 'skip+fail',
+      checks: [
+        baselineCheck('baseline.one', 'passed'),
+        baselineCheck('baseline.two', 'skipped'),
+        baselineCheck('baseline.three', 'failed'),
+      ],
+      eligible: false,
+      counts: '1 passed, 1 failed, 1 skipped',
+    },
+  ];
+
+  for (const item of cases) {
+    const result = evaluateEligibility({ target: 'baseline', checks: item.checks });
+    assert.equal(result.eligible, item.eligible, item.name);
+    assert.deepEqual(result.counts, {
+      passed: item.checks.filter((check) => check.status === 'passed').length,
+      failed: item.checks.filter((check) => check.status === 'failed').length,
+      skipped: item.checks.filter((check) => check.status === 'skipped').length,
+    });
+    const output = formatEligibility(result);
+    assert.match(output, new RegExp(`^${item.eligible ? 'ELIGIBLE' : 'INELIGIBLE'} for stage baseline$`, 'm'));
+    assert.ok(output.includes(`Checks: ${item.counts}`), `${item.name}: ${output}`);
+    for (const check of item.checks) {
+      if (check.status === 'passed') continue;
+      const label = check.status === 'skipped' ? 'is skipped' : 'is failed';
+      assert.ok(output.includes(`${check.id} ${label}`), `${item.name}: ${output}`);
+      if (check.status === 'skipped') {
+        assert.ok(!output.includes(`${check.id} is failed`), `${item.name}: skipped must not print as failed`);
+      }
+    }
+  }
+});
+

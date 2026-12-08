@@ -25,7 +25,7 @@
 // environment. It records its own evidence under tmp/demo-gate-output/.
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { launchReviewBrowser } from '../review/browser.mjs';
@@ -990,6 +990,63 @@ export async function runArtifactGate({
   };
 }
 
+export function formatCheckResult(status) {
+  if (status === 'passed') return 'pass';
+  if (status === 'failed') return 'fail';
+  if (status === 'skipped') return 'skipped';
+  return status;
+}
+
+function evidencePaths(shots, outDir) {
+  return shots.map((shot) => relative(outDir, shot).split(sep).join('/'));
+}
+
+/**
+ * Render the human report from a gate result. Evidence paths are shown relative
+ * to the output directory so the report never leaks an absolute temp path.
+ */
+export function renderReport(result, { target, head, eligibility }) {
+  const checks = result.checks ?? [];
+  const screenshots = evidencePaths(result.shots ?? [], result.outDir);
+  const [verdict, ...eligibilityDetail] = formatEligibility(eligibility).split('\n');
+  const lines = [
+    '# Public demo browser gate',
+    '',
+    `Target stage: \`${target}\``,
+    result.artifacts ? `Artifact: \`${result.artifacts.root}\`` : 'Artifact: none (baseline self-test)',
+    result.artifacts ? `Digest: \`${result.artifacts.digest}\`` : null,
+    head ? `Head: \`${head}\`` : null,
+    '',
+    `**${verdict}**`,
+    '',
+    ...eligibilityDetail,
+    '',
+    '| Check | Stage | Result | Detail |',
+    '| --- | --- | --- | --- |',
+    ...checks.map(
+      (check) =>
+        `| ${check.id} | ${check.stage} | ${formatCheckResult(check.status)} | ${(check.detail ?? '').replace(/\|/g, '\\|')} |`,
+    ),
+  ].filter((line) => line !== null);
+  if ((result.observations ?? []).length > 0) {
+    lines.push('', '## Observed violations', '', '```', ...result.observations.map((item) => JSON.stringify(item)), '```');
+  }
+  lines.push(
+    '',
+    '## Screenshots',
+    '',
+    'All paths are relative to this report\'s output directory.',
+    '',
+    screenshots.length ? screenshots.map((shot) => `- \`${shot}\``).join('\n') : '- none in this stage',
+    '',
+    '## Limits',
+    '',
+    (result.limits ?? LIMITS).map((limit) => `- ${limit}`).join('\n'),
+    '',
+  );
+  return lines.join('\n');
+}
+
 function writeReports(result, { target, head, extra = {} }) {
   const { outDir } = result;
   mkdirSync(outDir, { recursive: true });
@@ -1010,7 +1067,7 @@ function writeReports(result, { target, head, extra = {} }) {
     artifact: result.artifacts ?? null,
     checks: result.checks,
     observations: result.observations ?? [],
-    screenshots: result.shots ?? [],
+    screenshots: evidencePaths(result.shots ?? [], outDir),
     eligibility,
     limits: result.limits ?? LIMITS,
   };
@@ -1019,39 +1076,9 @@ function writeReports(result, { target, head, extra = {} }) {
     writeFileSync(join(outDir, 'browser.json'), `${JSON.stringify(result.driver, null, 2)}\n`, 'utf8');
   }
 
-  const lines = [
-    '# Public demo browser gate',
-    '',
-    `Target stage: \`${target}\``,
-    result.artifacts ? `Artifact: \`${result.artifacts.root}\`` : 'Artifact: none (baseline self-test)',
-    result.artifacts ? `Digest: \`${result.artifacts.digest}\`` : null,
-    head ? `Head: \`${head}\`` : null,
-    '',
-    `**${formatEligibility(eligibility)}**`,
-    '',
-    '| Check | Stage | Result | Detail |',
-    '| --- | --- | --- | --- |',
-    ...result.checks.map(
-      (check) =>
-        `| ${check.id} | ${check.stage} | ${check.status === 'passed' ? 'pass' : '**fail**'} | ${check.detail.replace(/\|/g, '\\|')} |`,
-    ),
-  ].filter((line) => line !== null);
-  if ((result.observations ?? []).length > 0) {
-    lines.push('', '## Observed violations', '', '```', ...result.observations.map((item) => JSON.stringify(item)), '```');
-  }
-  lines.push(
-    '',
-    '## Screenshots',
-    '',
-    (result.shots ?? []).length ? (result.shots ?? []).map((shot) => `- \`${shot}\``).join('\n') : '- none in this stage',
-    '',
-    '## Limits',
-    '',
-    (result.limits ?? LIMITS).map((limit) => `- ${limit}`).join('\n'),
-    '',
-  );
-  writeFileSync(join(outDir, 'report.md'), `${lines.join('\n')}\n`, 'utf8');
-  process.stdout.write(`${lines.join('\n')}\n`);
+  const output = renderReport(result, { target, head, eligibility });
+  writeFileSync(join(outDir, 'report.md'), `${output}\n`, 'utf8');
+  process.stdout.write(`${output}\n`);
   return eligibility;
 }
 

@@ -101,7 +101,9 @@ export function evaluateEligibility({
 
 export function formatEligibility(result) {
   const verdict = result.eligible ? 'ELIGIBLE' : 'INELIGIBLE';
-  const lines = [`${verdict} for stage ${result.target}`];
+  const counts = result.counts ?? {};
+  const summary = `${counts.passed ?? 0} passed, ${counts.failed ?? 0} failed, ${counts.skipped ?? 0} skipped`;
+  const lines = [`${verdict} for stage ${result.target}`, `Checks: ${summary}`];
   for (const blocker of result.blockers) lines.push(`- ${blocker}`);
   if (result.blockers.length === 0) lines.push('- every required check passed in this run');
   return lines.join('\n');
