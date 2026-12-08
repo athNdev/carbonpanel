@@ -845,7 +845,8 @@ def _extract_pages_artifact(archive, destination):
 
 
 def fetch_prior_pages(destination, artifacts, download, live_bytes,
-                      artifact_id=None, run_id=None, live_url=LIVE_INDEX_URL):
+                      artifact_id=None, run_id=None, live_url=LIVE_INDEX_URL,
+                      unverified_deployments=()):
     """Install the exact resolved artifact only when its bytes equal live."""
     live_hash = sha256_bytes(live_bytes)
     if artifact_id is not None:
@@ -859,13 +860,21 @@ def fetch_prior_pages(destination, artifacts, download, live_bytes,
         candidates = [item for item in artifacts
                       if not item.get("expired")
                       and item.get("name") in PAGES_ARTIFACT_NAMES]
+    considered = []
     for artifact in candidates:
+        workflow_run = artifact.get("workflow_run") or {}
+        artifact_run = str(workflow_run.get("id") or run_id or "")
         with tempfile.TemporaryDirectory(prefix="carbon-prior-pages-") as temporary:
             staging = Path(temporary) / "artifact"
             staging.mkdir()
             site = _extract_pages_artifact(download(artifact), staging)
             index = site / "version-index.json"
-            if not index.is_file() or sha256_bytes(index.read_bytes()) != live_hash:
+            content = index.read_bytes() if index.is_file() else None
+            index_digest = ("sha256:" + sha256_bytes(content)) if content is not None else "missing"
+            considered.append({"artifact_id": str(artifact.get("id", "")),
+                               "run_id": artifact_run,
+                               "index_digest": index_digest})
+            if content is None or sha256_bytes(content) != live_hash:
                 continue
             target = Path(destination)
             if target.exists():
@@ -877,15 +886,27 @@ def fetch_prior_pages(destination, artifacts, download, live_bytes,
             ok, _ = verify_prior_bytes(target, base_url)
             if not ok:
                 continue
-            workflow_run = artifact.get("workflow_run") or {}
+            # The artifact's own index digest is recorded so a later recovery
+            # can restore and verify these bytes without re-matching live.
             return {"verified": True,
                     "hash": "sha256:" + sha256_bytes((target / "version-index.json").read_bytes()),
                     "artifact_id": str(artifact.get("id", "")),
                     "artifact_commit": workflow_run.get("head_sha", ""),
-                    "run_id": str(workflow_run.get("id") or run_id or ""),
+                    "run_id": artifact_run,
+                    "index_digest": index_digest,
                     "live_hash": "sha256:" + live_hash}
-    raise ValueError("No Pages artifact matches the live version-index.json; "
-                     "the exact prior bytes cannot be verified or restored")
+    skipped = ", ".join(str(item) for item in unverified_deployments) or "none recorded"
+    observed = "; ".join(
+        f"artifact {entry['artifact_id']} (run {entry['run_id']}): {entry['index_digest']}"
+        for entry in considered) or "none"
+    raise ValueError(
+        "No Pages artifact matches the live version-index.json; "
+        "the exact prior bytes cannot be verified or restored. "
+        f"Live version-index.json: sha256:{live_hash}. "
+        f"Candidate artifact(s) considered: {observed}. "
+        f"Deployment(s) skipped as unverified: {skipped}. "
+        "Next step: restore the recorded prior bytes for the deployment above, or "
+        f"re-run with an explicit artifact id whose version-index.json is sha256:{live_hash}.")
 
 
 def _http_get(base_url):
@@ -1499,6 +1520,7 @@ def build_parser():
     prior.add_argument("--repository", required=True)
     prior.add_argument("--artifact-id", default="")
     prior.add_argument("--run-id", default="")
+    prior.add_argument("--unverified-deployments", default="")
     return parser
 
 
@@ -1655,7 +1677,10 @@ def main():
             args.site, listing.get("artifacts") or [],
             lambda artifact: api(artifact["archive_download_url"]), live,
             artifact_id=args.artifact_id or None, run_id=args.run_id or None,
-            live_url=args.live_url)
+            live_url=args.live_url,
+            unverified_deployments=[item.strip() for item
+                                    in args.unverified_deployments.split(",")
+                                    if item.strip()])
         emit(result)
 
 
