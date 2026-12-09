@@ -238,10 +238,7 @@ func (s *ModService) ListMods(ctx context.Context, req *connect.Request[v1.ListM
 			if err != nil && !errors.Is(err, storage.ErrServerConfigNotFound) {
 				return nil, connect.NewError(connect.CodeInternal, errors.New("failed to load provider settings"))
 			}
-			lookup := s.updateLookup
-			if lookup == nil {
-				lookup = modUpdateProvider(settings)
-			}
+			lookup := modUpdateProvider(settings)
 			if err := previewServerModUpdates(ctx, root, modsDir, server, mods, lookup); err != nil {
 				return nil, err
 			}
