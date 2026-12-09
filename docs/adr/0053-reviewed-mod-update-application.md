@@ -48,9 +48,9 @@ request.
    operator approved (provider, project, version and exact candidate filename)
    together with its SHA-512, only after the bytes written to the stage
    directory have been verified against that digest. Apply validation requires
-   that durable identity and digest to match the staged payload and file name;
-   it does not select a version or project from a mutable sidecar. Staging uses
-   the effective Docker `ServerConfig` type and version, not the panel `Server`
+   the durable approved digest to match the staged payload; the durable release
+   identity is recorded for audit and is not re-derived from a mutable sidecar.
+   Staging uses the effective Docker `ServerConfig` type and version, not the panel `Server`
    projection, which can lag a config-only edit. Rolling a runtime config change
    back is itself a type/version change and is refused while a reviewed
    candidate is still staged. Rows staged

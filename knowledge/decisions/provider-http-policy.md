@@ -28,8 +28,9 @@ host or port changes. The original client and supplied header map are not mutate
 
 Fabric optimization metadata and jar downloads use the same
 connection-guarded, credential-protecting client as reviewed-mod fetches and
-World Library imports. A provider URL is statically checked before any request
-or write, and the jar is written to a temporary file before an atomic replace.
+World Library imports. A provider URL is statically checked before any provider
+request or jar write, and the jar is written to a temporary file before an
+atomic replace.
 
 # Consequences
 

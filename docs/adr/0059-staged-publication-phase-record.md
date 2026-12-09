@@ -40,8 +40,8 @@ not safe evidence:
    outcome. `server_update_batches` keeps `published_at` as the acknowledgement
    timestamp used by existing queries.
 2. Phases are explicit: `preparing`, `prepared`, `applying`, `dispatched`,
-   `verified`, `cleaned`, `abandoned`. `preparing` is the only phase that proves
-   no live write began. `applying` is persisted before the first live write.
+   `verified`, `cleaned`, `abandoned`. `preparing` and `prepared` both prove no
+   live write began; `applying` is persisted before the first live write.
    `dispatched` is persisted before the Docker call. `verified` and `cleaned`
    are written only after a positive observation.
 3. Recovery reads only the DB snapshot. Before mutating, it proves every entry's
