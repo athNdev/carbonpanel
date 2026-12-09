@@ -237,6 +237,29 @@ func TestModpackUpdate_StageIntoBatchLeavesLiveTree(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
 	assert.Equal(t, storage.StagedKindModpack, rows[0].Kind)
+
+	// A later pack commit must refresh the pack already staged in the same open
+	// batch. The constant "modpack" target is unfenced, so the repeated-target
+	// rule must not turn this scheduled refresh into a task error.
+	require.NoError(t, os.WriteFile(filepath.Join(remoteRepo, "config", "modpack.json"), []byte(`{"version": "1.2.0"}`), 0o644))
+	commit := exec.Command("git", "add", ".")
+	commit.Dir = remoteRepo
+	require.NoError(t, commit.Run())
+	commit = exec.Command("git", "commit", "-m", "Bump modpack version to 1.2.0")
+	commit.Dir = remoteRepo
+	commit.Env = append(os.Environ(),
+		"GIT_AUTHOR_NAME=Test", "GIT_AUTHOR_EMAIL=test@test.com",
+		"GIT_COMMITTER_NAME=Test", "GIT_COMMITTER_EMAIL=test@test.com",
+	)
+	require.NoError(t, commit.Run())
+
+	out, err = s.executeModpackUpdateTask(ctx, server, task)
+	require.NoError(t, err, "a second staged pack update must refresh the already-staged pack")
+	assert.Contains(t, out, "staged into the open batch")
+	rows, err = store.ListBatchContent(ctx, batch.ID)
+	require.NoError(t, err)
+	require.Len(t, rows, 2, "both unfenced modpack stages stay in the open batch")
+	assert.Equal(t, storage.StagedKindModpack, rows[1].Kind)
 }
 
 func TestModpackUpdate_MaintenanceWindow(t *testing.T) {

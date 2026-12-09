@@ -9,6 +9,9 @@
 - [Architecture decisions — Decision records](adrs-decision-records.md) — / ADR / Decision / Governs /
 - [Architecture decisions — Decision records (part 2)](adrs-decision-records-2.md) — ADR index continuation from 0048 onward.
 - [Architecture decisions — Rule](adrs-rule.md) — The ADR is authoritative for rationale. This index exists so an agent can find
+- [Archive destination preflight authorization](archive-destination-preflight.md) — Archive preview returns enabled destination IDs and names under servers/create instead of requiring nodes/read.
+- [Archived gameplay settings seed the initial server config](server-archive-gameplay-precedence.md) — Valid archived gameplay values beat panel defaults but never replace destination identity, credentials or network settings.
+- [Backup policy batch destination](backup-policy-batch-destination.md) — The merged typed runtime batch cannot carry a Backup policy edit, so retention and archive policy stay on the immediate task editor until a task-config destination exists.
 - [Blueprint create qualification](blueprint-create-qualification.md) — Create-path blueprints are Java/tag seeds whose resolved image, env and protocol are tested; a Bedrock full-image seed is labeled unsupported, not a native edition.
 - [Bounded modpack import extraction](bounded-import-extraction.md) — All modpack imports use the shared bounded extractor in a staging directory; unsafe entries are rejected, never silently skipped.
 - [Channel changelog is generated presentation, not pinned prose](channel-changelog-presentation.md) — The public changelog is rendered from the one version contract plus hash-attested GitHub release notes, with a separate channel-presentation fingerprint for docs-only publication.
@@ -20,16 +23,23 @@
 - [Dashboard telemetry coverage](dashboard-telemetry-coverage.md) — Dashboard player and RAM totals describe running servers that reported telemetry.
 - [Development process ownership](development-process-ownership.md) — Windows development commands enter native jobs before execution, while POSIX commands use owned process groups.
 - [Docker Hub description ownership](dockerhub-description-ownership.md) — A dedicated main and scheduled workflow derives a byte-bounded Docker-focused body from README and the published version contract; image publication never writes it.
+- [Durable server archive import ownership and recovery](server-archive-import-recovery.md) — An archive submission records its chosen destination before placing data, and a retry removes only a directory whose durable marker proves this request created it.
+- [Explicit clear presence for description and additional ports](server-update-explicit-clear.md) — UpdateServer distinguishes an omitted empty value from a deliberate clear with additive presence flags, and a last-port clear keeps its lease until recreation is authoritative.
 - [Explicit phase-result gate for every publication write](publication-phase-gate.md) — Every release side-effect phase checks direct results and verification outputs, and a terminal job fails an explicit publish when a required phase was skipped.
+- [Floating bar content clearance](floating-bar-content-clearance.md) — Form scrollports reserve the floating save/undo bar's published height so focused fields and in-header refusal reasons stay above it.
+- [Floating bar toast clearance](floating-bar-toast-clearance.md) — The toast viewport lifts above the floating save/undo bar at every width while the bar is mounted.
 - [Frontend accessibility coverage](frontend-a11y-coverage.md) — Component and real application-route accessibility are tested in a real DOM and a real Chromium journey, not by matching source text.
 - [Frontend server inventory ownership](server-inventory.md) — Server reads, lifecycle requests and status presentation share generation guards and account-scoped state.
 - [Geyser safe bind default](geyser-safe-bind.md) — A standalone Geyser entrypoint defaults to a loopback Bedrock bind; an explicit BEDROCK_ADDRESS is the opt-in to wider exposure.
+- [Homepage entry paths and channel-neutral metadata](homepage-entry-paths.md) — Keep Install and the hosted live demo as the hero's two ways in, with samples subordinate and no version claim.
 - [Homepage UI fragments](homepage-fragments.md) — Render real panel feature components as isolated, browser-local homepage examples.
 - [Homepage UI fragments — Decision](homepage-fragments-decision.md) — The homepage reuses feature components consumed by the installed panel. It
 - [Homepage UI fragments — Decision (part 2)](homepage-fragments-decision-2.md) — Prerendered declarative shadow roots contain the actual component HTML and
 - [Image digest provenance](image-digest-provenance.md) — Resolved registry digests are recorded for every image; strict pinning is an opt-in runtime preflight, never a default.
+- [Immediate save eligibility and partial actions](immediate-save-eligibility.md) — The shared Unsaved changes bar saves only changed fields whose value is a valid immediate write, labels partial saves, and explains each excluded field.
 - [Instance owned proxy test sockets](test-listeners.md) — Proxy tests inject instance-owned socket factories and reject non-loopback binds before reaching the operating system.
 - [Library adoption fencing](library-adoption-fencing.md) — Compatibility approval is tuple-bound, binding outcomes keep their reported label, and an unmanaged target is never guessed from a folder name.
+- [Loader build pins clear on a loader family change](loader-pin-family-change.md) — A loader pin belongs to the loader family that produced it; a family change clears an omitted pin, applies an explicit destination pin, and never restores a historical pin.
 - [Maintained guide publication — Decision](maintained-guide-publication.md) — Automatic docs-only publication of release-independent operational guides
 - [MCP capability qualification](mcp-capability-qualification.md) — A stable MCP tool catalog reports old-controller RPC gaps as structured capability errors instead of hiding tools or switching channels.
 - [MCP controller stream session semantics](mcp-controller-stream-sessions.md) — Bounded controller-owned stream sessions use service-owned deadlines, exact server binding, idempotent frames and terminal partial reads to avoid lost bytes and leaked handles.
@@ -39,23 +49,30 @@
 - [MCP staged-download byte transport](mcp-download-byte-transport.md) — Download sessions reach the MCP gateway as bounded controller frames over typed RPCs, not through a gateway REST client or gateway filesystem.
 - [MCP upload/commit family seam](mcp-upload-commit-family.md) — Upload and commit operations are exposed as lane-owned typed tools and a composed bounded-stream path whose descriptors are handed to the integration owner, never wired directly into shared catalog files.
 - [MCP upload/commit family seam — Choice + Alternatives rejected + Consequence + Verification + Read next](mcp-upload-commit-family-choice.md) — The upload/commit operations (SaveUploadedFile, InitUpload, UploadChunk
+- [Mod browser dependency planning guards](mod-update-panel-safety.md) — Dependency plans and browser context checks preserve the operator's install intent and refuse stale targets.
 - [Modpack content kinds](modpack-content-kinds.md) — Datapacks, resource packs and shader packs share one packwiz contract in Modpack Studio; a server bake installs only server-side content.
 - [Modpack display loader](modpack-display-loader.md) — A modpack server keeps its provisioning platform in ModLoader and names the real game loader in ModpackLoader for display.
 - [Modrinth dedicated server support](modpack-server-support.md) — Indexed Modrinth projects that explicitly declare dedicated servers unsupported cannot be deployed or attached to a server.
+- [Mods browser target context](mods-browser-target-context.md) — Opening the mods browser uses the same loader, Minecraft version and compatible-side context as later searches; providers without sides omit the side filter.
 - [Module form conversions](module-form-codecs.md) — Module instance and template forms share pure row conversions while preserving separate request fields, staging policy, and explicit malformed-JSON reporting.
 - [Module form conversions — Choice](module-form-codecs-choice.md) — Environment keys, metadata keys and volume paths trim whitespace; blank keys
 - [Module form conversions — Choice (part 2)](module-form-codecs-choice-2.md) — Malformed persisted JSON is now reported explicitly rather than silently
 - [Module sidecar confinement parity](module-confinement-parity.md) — Module sidecars inherit the game-container HostConfig baseline; one named, permission-gated profile is the only relaxation.
+- [Multi-section schedule stage identity](multi-section-schedule-stage-identity.md) — Overview and Configuration stages in one run continue on the batch id and revision the previous successful staging mutation acknowledged, never on a later read.
 - [Named egress classes](egress-class-policy.md) — Provider, webhook and archive outbound requests use class-specific policy objects; loopback is a test-only opt-in and remote saves are staged.
 - [Named egress classes — Choice + Alternatives](egress-class-policy-choice.md) — pkg/utils exposes three immutable EgressPolicy values, one per outbound
 - [Named egress classes — Consequence](egress-class-policy-consequence.md) — New outbound families must construct a named policy rather than pass a bare
 - [Native map assets use scoped World View sessions](native-worldview-transport.md) — Native terrain uses the existing authenticated World View session with a server-validated world binding.
-- [Native terrain reads saved Java surfaces](native-terrain-core.md) — A module-free reader renders bounded Java Overworld tiles from saved heightmaps and block palettes.
+- [Native terrain reads saved Java surfaces](native-terrain-core.md) — A module-free reader renders bounded Java Overworld, Nether and End tiles from saved heightmaps and block palettes.
 - [Node enrollment state](node-enrollment-state.md) — Preserve enrollment and revocation across controller restart with a signer-bound SQLite compare-and-swap.
+- [Overview server-edit field intent](server-edit-field-intent.md) — Overview classifies changed fields as immediately safe, schedulable runtime or stopped-only; footer and bar share one plan.
 - [Packwiz batch mutations report per-entry outcomes](packwiz-batch-entry-results.md) — BatchMods returns one result per requested slug; count is the number of successes, and per-entry failures stay visible on both transports.
+- [Per-instance routing joins the shared staged batch as a typed patch](routing-staging-adapter.md) — Routing hostname and listener changes use a presence-aware patch, a global hostname claim and proxy-domain authorization instead of a second schedule queue.
+- [Plugin indexer seam](plugin-indexers.md) — Hangar and Modrinth plugin discovery behind a PluginIndexer registry, gated by one loader-capability predicate.
+- [Policy and schedule adapter boundaries](policy-schedule-adapter-boundaries.md) — Task definitions, backup policies and player access actions stay on their own surfaces until a typed planner has a durable destination, domain grant, concurrency key and inverse.
 - [Product integration gate re-baseline (OSS-365)](product-integration-gate.md) — The three product epics are accepted against current main, with merged-vs-qualified evidence kept distinct and unmeasurable renderer claims recorded as blockers rather than promotions.
 - [Provider HTTP credentials](provider-http-policy.md) — Provider credentials stay with the configured origin and never accompany keyless fallback or cross-origin redirects.
-- [Public runtime profile contract](public-runtime-profile.md) — Effective Docker runtime and storage checks are a public package so Panel and Cloud share one implementation.
+- [Public runtime profile contract](public-runtime-profile.md) — Effective Docker runtime and storage checks are a public package so callers share one implementation.
 - [Publication gates run from the trusted dispatch revision](publication-gate-provenance.md) — Privileged release gates use trusted code with explicit candidate paths, and registry platform evidence has one strict validator.
 - [README artwork and product captures](product-readme.md) — Separate the README's decorative brand artwork from accurate, focused captures of the current application.
 - [Release qualification uses the retained OCI archive](release-staging-artifact-contract.md) — The Compose upgrade matrix uses the original verified OCI digest from a trusted Stable staging run and supports older raw build contexts.
@@ -63,16 +80,24 @@
 - [Review browser driver](review-browser-driver.md) — Both review profiles use the same locked driver and an owned browser cache.
 - [Review browser driver — Choice + Evidence](review-browser-driver-choice.md) — Both browser review profiles load the exact Playwright version locked in the
 - [Review stack data ownership](review-data-ownership.md) — Review stack cleanup requires a scoped session path, matching marker and matching container label.
+- [Routing browser saves require a confirmed shutdown before recreation](routing-save-stop-guard.md) — A hostname-only routing rename stays immediately savable, but a browser save whose effective update recreates the container requires the owning node to confirm the server is stopped.
 - [Runtime artifact format support](runtime-artifact-formats.md) — Publish only runtime bundles whose exact manifest has reviewed deployment evidence.
 - [Runtime artifact format support — Alternatives + Consequence](runtime-artifact-formats-alternatives.md) — Publishing converted VHDX/VMDK/VDI images from qemu-img output would claim
 - [Runtime artifact format support — Decision](runtime-artifact-formats-decision.md) — Candidate artifact kinds and the evidence required before publication.
 - [Runtime artifact format support — Decision (part 2)](runtime-artifact-formats-decision-2.md) — A filename suffix or byte count is never a deployable-artifact claim.
+- [Scheduled memory changes](staged-memory-scheduling.md) — Memory is a typed next-restart runtime field with owning-node capacity admission, publication revalidation, and exact-MB review.
+- [Scheduled update dashboard card](scheduled-update-dashboard-card.md) — The open staged batch appears as one compact card at the top of the server view, reviewed through the same dialog used to create it, while telemetry stays in the runtime grid.
 - [Scoped local dev-nightly updater](dev-nightly-local-updater.md) — Digest identity, scope and rollback rules for the local WSL Compose updater.
+- [Server configuration batch-read fencing](server-configuration-batch-read-fencing.md) — The Configuration screen applies only the newest staging-window read for the displayed panel and clears a previous panel's applied window on a switch.
+- [Server Configuration is schedule-only while active](server-configuration-active-schedule-only.md) — An immediate Configuration save requires a node-confirmed stop; an active instance can only stage its changed environment values on the one shared batch.
 - [Server work temp is on the data volume](server-work-temp.md) — Modpack downloads, extracts, and native libraries use /data/.tmp, not the 64 MiB noexec /tmp tmpfs.
+- [SERVER_HEALTHY event ownership](server-healthy-event-ownership.md) — The collector announces an ordinary boot health transition while the reconciler announces recovery from an observed unhealthy state.
 - [Shared lazy editor runtime](editor-runtime.md) — Both Monaco views share a cached lazy bootstrap while owning their editor models and pending-load lifetime.
 - [Shared provider request adapters](provider-adapters.md) — Modrinth and CurseForge request construction is shared while browse and Packwiz retain their presentation and version-selection policies.
 - [Split Nightly recovery](nightly-recovery.md) — Recover a Hub-only Nightly alias and separate docs baseline with digest-bound compensation and durable phase replay.
+- [Staged discard journal target and row-first ordering](staged-discard-recovery.md) — A staged discard records its batch or item target and replaces rows before deleting bytes; startup finishes that target and sweeps a discarded row's recorded stage_path after discard reconciliation, holding no server lock.
 - [Staged proto generation](proto-generation.md) — Generate and format proto outputs before replacing owned trees, and keep dependency installation frozen.
+- [Typed runtime patches in the one staged batch](staged-runtime-patch.md) — Server-owned runtime fields use a typed, next-restart-only staged item with the same batch, revision, base-value compare and recovery path as config.
 - [Website and documentation publication](website-docs.md) — Publish the homepage and commit-pinned application documentation as one Pages artifact with independent presentation.
 - [Website and documentation publication — Decision](website-docs-decision.md) — The homepage and documentation share one artifact. Only the website deployment
 - [Website and documentation publication — Decision (part 2)](website-docs-decision-2.md) — reserve artwork space with viewport-relative percentage padding on that

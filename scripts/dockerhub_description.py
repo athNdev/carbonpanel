@@ -50,8 +50,16 @@ HEADER = """\
 Self-hosted Minecraft server and modpack management with Docker. Build modpacks,
 look after your servers, and keep every block on your own terms.
 
-**Current Stable:** `{version}` (`{tag}`, commit `{commit_short}`, digest `{digest_short}`).
-Install the pinned image: `docker pull {repository}:{version}`.
+## Current Stable
+
+[{version}](https://github.com/{github_repository}/releases/tag/{tag})
+<!-- stable-proof version={version} tag={tag} commit={commit} digest={digest} -->
+
+```sh
+docker pull {repository}:stable
+```
+
+`latest` follows Stable. Use a version tag such as `{version}` to pin an exact release.
 
 [Full README](https://github.com/{github_repository}/blob/{ref}/README.md) · [Showcase captures](https://github.com/{github_repository}/tree/{showcase_ref}/assets/showcase) · [Documentation](https://carbonpanel.dev/docs/) · [MCP guide]({mcp_guide_url}) · [Docker image](https://hub.docker.com/r/{repository})
 
@@ -72,7 +80,7 @@ STALE_STABLE_RE = re.compile(
     re.DOTALL,
 )
 STALE_STABLE_REPLACEMENT = (
-    "Prereleases never move `latest` or a minor alias. "
+    "Prereleases never move `stable`. "
     "See the Current Stable marker above for the published version."
 )
 VERSION_IN_BODY_RE = re.compile(r"\b\d+\.\d+\.\d+\b")
@@ -263,7 +271,7 @@ def prove_stable_publication(stable, releases_json=None, observations=None, mani
     A published docs index alone is not sufficient: Stable deploys the candidate
     index before aliases move and the GitHub release is exposed. Require a
     public, non-prerelease release record whose manifest matches, plus identical
-    verified `:latest` digest/revision in Docker Hub and GHCR. On any mismatch
+    verified `:stable` digest/revision in Docker Hub and GHCR. On any mismatch
     or unavailable provider, refuse so the last published body is preserved.
 
     `releases_json`, `observations` and `manifest` are offline opt-in fixtures;
@@ -292,7 +300,7 @@ def prove_stable_publication(stable, releases_json=None, observations=None, mani
         return False, "release provenance: " + reason, {"manifest": resolved_manifest}
     if observations is None:
         try:
-            observations = release_contract.channel_observe("latest")
+            observations = release_contract.channel_observe("stable")
         except (OSError, ValueError, TypeError) as error:
             return False, "registry observation unavailable: " + str(error), {}
     parity_ok, parity_reason = release_contract.channel_oci_parity(
@@ -454,8 +462,8 @@ def build_body(config, readme_text, stable):
     parts = [HEADER.format(
         version=stable["version"],
         tag=stable["tag"],
-        commit_short=stable["commit"][:12],
-        digest_short=stable["digest"][:19] + "…",
+        commit=stable["commit"],
+        digest=stable["digest"],
         repository=config["repository"],
         github_repository=config["github_repository"],
         ref=config["ref"],
@@ -582,12 +590,18 @@ def read_back_with_retry(expected, repository, opener=None, attempts=10, delay=6
     return data, False, explanation, attempts - 1
 
 
-def require_credentials():
-    """Fail closed when a write is needed, without printing any secret value."""
+def docker_hub_credentials():
+    """Return Docker Hub credentials from the environment without printing them."""
     user = os.environ.get("DOCKER_HUB_USERNAME") or os.environ.get("DOCKERHUB_USERNAME")
     password = (os.environ.get("DOCKER_HUB_PASSWORD")
                 or os.environ.get("DOCKERHUB_TOKEN")
                 or os.environ.get("DOCKER_HUB_TOKEN"))
+    return user, password
+
+
+def require_credentials():
+    """Fail closed when a write is needed, without printing any secret value."""
+    user, password = docker_hub_credentials()
     problems = []
     if not user:
         problems.append("DOCKER_HUB_USERNAME (or DOCKERHUB_USERNAME)")
@@ -596,6 +610,7 @@ def require_credentials():
     if problems:
         raise DescriptionError("Docker Hub write requires missing secret(s): "
                                + ", ".join(problems))
+    return user, password
 
 
 def emit_outputs(values):

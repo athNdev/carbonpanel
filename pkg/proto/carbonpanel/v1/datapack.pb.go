@@ -310,11 +310,15 @@ func (x *SearchDatapacksRequest) GetLimit() int32 {
 
 // SearchDatapacksResponse is a page of datapack search results.
 type SearchDatapacksResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Datapacks     []*Datapack            `protobuf:"bytes,1,rep,name=datapacks,proto3" json:"datapacks,omitempty"`
-	TotalCount    int32                  `protobuf:"varint,2,opt,name=total_count,json=totalCount,proto3" json:"total_count,omitempty"`
-	PageSize      int32                  `protobuf:"varint,3,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
-	Offset        int32                  `protobuf:"varint,4,opt,name=offset,proto3" json:"offset,omitempty"`
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	Datapacks  []*Datapack            `protobuf:"bytes,1,rep,name=datapacks,proto3" json:"datapacks,omitempty"`
+	TotalCount int32                  `protobuf:"varint,2,opt,name=total_count,json=totalCount,proto3" json:"total_count,omitempty"`
+	PageSize   int32                  `protobuf:"varint,3,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
+	Offset     int32                  `protobuf:"varint,4,opt,name=offset,proto3" json:"offset,omitempty"`
+	// Providers that failed while other providers still answered. Empty means
+	// every configured provider responded; a non-empty list means the results
+	// above are partial coverage, not an empty catalog.
+	Warnings      []string `protobuf:"bytes,5,rep,name=warnings,proto3" json:"warnings,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -377,6 +381,13 @@ func (x *SearchDatapacksResponse) GetOffset() int32 {
 	return 0
 }
 
+func (x *SearchDatapacksResponse) GetWarnings() []string {
+	if x != nil {
+		return x.Warnings
+	}
+	return nil
+}
+
 // InstallDatapackRequest installs a datapack from an index into the world.
 type InstallDatapackRequest struct {
 	state       protoimpl.MessageState `protogen:"open.v1"`
@@ -386,9 +397,14 @@ type InstallDatapackRequest struct {
 	FileName    string                 `protobuf:"bytes,4,opt,name=file_name,json=fileName,proto3" json:"file_name,omitempty"` // optional override for the stored filename
 	Indexer     string                 `protobuf:"bytes,5,opt,name=indexer,proto3" json:"indexer,omitempty"`                   // provider that resolved datapack_id (empty: try all)
 	// stage keeps the archive out of the world until the batch applies.
-	Stage         bool `protobuf:"varint,6,opt,name=stage,proto3" json:"stage,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Stage bool `protobuf:"varint,6,opt,name=stage,proto3" json:"stage,omitempty"`
+	// expected_batch_id and expected_batch_revision are the batch identity the
+	// operator reviewed. An empty id with revision zero means no open batch was
+	// reviewed, so a batch that appeared before the stage is refused.
+	ExpectedBatchId       string `protobuf:"bytes,7,opt,name=expected_batch_id,json=expectedBatchId,proto3" json:"expected_batch_id,omitempty"`
+	ExpectedBatchRevision int64  `protobuf:"varint,8,opt,name=expected_batch_revision,json=expectedBatchRevision,proto3" json:"expected_batch_revision,omitempty"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
 }
 
 func (x *InstallDatapackRequest) Reset() {
@@ -463,6 +479,20 @@ func (x *InstallDatapackRequest) GetStage() bool {
 	return false
 }
 
+func (x *InstallDatapackRequest) GetExpectedBatchId() string {
+	if x != nil {
+		return x.ExpectedBatchId
+	}
+	return ""
+}
+
+func (x *InstallDatapackRequest) GetExpectedBatchRevision() int64 {
+	if x != nil {
+		return x.ExpectedBatchRevision
+	}
+	return 0
+}
+
 // InstallDatapackResponse reports the installed datapack.
 type InstallDatapackResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -523,9 +553,14 @@ type UploadDatapackRequest struct {
 	UploadSessionId string                 `protobuf:"bytes,2,opt,name=upload_session_id,json=uploadSessionId,proto3" json:"upload_session_id,omitempty"`
 	FileName        string                 `protobuf:"bytes,3,opt,name=file_name,json=fileName,proto3" json:"file_name,omitempty"` // optional override for the stored filename
 	// stage keeps the archive out of the world until the batch applies.
-	Stage         bool `protobuf:"varint,4,opt,name=stage,proto3" json:"stage,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Stage bool `protobuf:"varint,4,opt,name=stage,proto3" json:"stage,omitempty"`
+	// expected_batch_id and expected_batch_revision are the batch identity the
+	// operator reviewed. An empty id with revision zero means no open batch was
+	// reviewed, so a batch that appeared before the stage is refused.
+	ExpectedBatchId       string `protobuf:"bytes,5,opt,name=expected_batch_id,json=expectedBatchId,proto3" json:"expected_batch_id,omitempty"`
+	ExpectedBatchRevision int64  `protobuf:"varint,6,opt,name=expected_batch_revision,json=expectedBatchRevision,proto3" json:"expected_batch_revision,omitempty"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
 }
 
 func (x *UploadDatapackRequest) Reset() {
@@ -584,6 +619,20 @@ func (x *UploadDatapackRequest) GetStage() bool {
 		return x.Stage
 	}
 	return false
+}
+
+func (x *UploadDatapackRequest) GetExpectedBatchId() string {
+	if x != nil {
+		return x.ExpectedBatchId
+	}
+	return ""
+}
+
+func (x *UploadDatapackRequest) GetExpectedBatchRevision() int64 {
+	if x != nil {
+		return x.ExpectedBatchRevision
+	}
+	return 0
 }
 
 // UploadDatapackResponse reports the imported datapack.
@@ -858,13 +907,14 @@ const file_carbonpanel_v1_datapack_proto_rawDesc = "" +
 	"\fgame_version\x18\x02 \x01(\tR\vgameVersion\x12\x18\n" +
 	"\aindexer\x18\x03 \x01(\tR\aindexer\x12\x16\n" +
 	"\x06offset\x18\x04 \x01(\x05R\x06offset\x12\x14\n" +
-	"\x05limit\x18\x05 \x01(\x05R\x05limit\"\xa7\x01\n" +
+	"\x05limit\x18\x05 \x01(\x05R\x05limit\"\xc3\x01\n" +
 	"\x17SearchDatapacksResponse\x126\n" +
 	"\tdatapacks\x18\x01 \x03(\v2\x18.carbonpanel.v1.DatapackR\tdatapacks\x12\x1f\n" +
 	"\vtotal_count\x18\x02 \x01(\x05R\n" +
 	"totalCount\x12\x1b\n" +
 	"\tpage_size\x18\x03 \x01(\x05R\bpageSize\x12\x16\n" +
-	"\x06offset\x18\x04 \x01(\x05R\x06offset\"\xc6\x01\n" +
+	"\x06offset\x18\x04 \x01(\x05R\x06offset\x12\x1a\n" +
+	"\bwarnings\x18\x05 \x03(\tR\bwarnings\"\xaa\x02\n" +
 	"\x16InstallDatapackRequest\x12\x1b\n" +
 	"\tserver_id\x18\x01 \x01(\tR\bserverId\x12\x1f\n" +
 	"\vdatapack_id\x18\x02 \x01(\tR\n" +
@@ -872,15 +922,19 @@ const file_carbonpanel_v1_datapack_proto_rawDesc = "" +
 	"\fgame_version\x18\x03 \x01(\tR\vgameVersion\x12\x1b\n" +
 	"\tfile_name\x18\x04 \x01(\tR\bfileName\x12\x18\n" +
 	"\aindexer\x18\x05 \x01(\tR\aindexer\x12\x14\n" +
-	"\x05stage\x18\x06 \x01(\bR\x05stage\"p\n" +
+	"\x05stage\x18\x06 \x01(\bR\x05stage\x12*\n" +
+	"\x11expected_batch_id\x18\a \x01(\tR\x0fexpectedBatchId\x126\n" +
+	"\x17expected_batch_revision\x18\b \x01(\x03R\x15expectedBatchRevision\"p\n" +
 	"\x17InstallDatapackResponse\x12=\n" +
 	"\bdatapack\x18\x01 \x01(\v2!.carbonpanel.v1.InstalledDatapackR\bdatapack\x12\x16\n" +
-	"\x06staged\x18\x02 \x01(\bR\x06staged\"\x93\x01\n" +
+	"\x06staged\x18\x02 \x01(\bR\x06staged\"\xf7\x01\n" +
 	"\x15UploadDatapackRequest\x12\x1b\n" +
 	"\tserver_id\x18\x01 \x01(\tR\bserverId\x12*\n" +
 	"\x11upload_session_id\x18\x02 \x01(\tR\x0fuploadSessionId\x12\x1b\n" +
 	"\tfile_name\x18\x03 \x01(\tR\bfileName\x12\x14\n" +
-	"\x05stage\x18\x04 \x01(\bR\x05stage\"\x89\x01\n" +
+	"\x05stage\x18\x04 \x01(\bR\x05stage\x12*\n" +
+	"\x11expected_batch_id\x18\x05 \x01(\tR\x0fexpectedBatchId\x126\n" +
+	"\x17expected_batch_revision\x18\x06 \x01(\x03R\x15expectedBatchRevision\"\x89\x01\n" +
 	"\x16UploadDatapackResponse\x12=\n" +
 	"\bdatapack\x18\x01 \x01(\v2!.carbonpanel.v1.InstalledDatapackR\bdatapack\x12\x18\n" +
 	"\amessage\x18\x02 \x01(\tR\amessage\x12\x16\n" +

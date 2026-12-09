@@ -172,10 +172,10 @@ func TestRuntimeQualificationMatrix(t *testing.T) {
 			mustHave:  []RuntimeIssueCode{RuntimeIssuePrivilegedMode},
 		},
 		{
-			name:      "operator_replaced_security_opt_drops_nnp",
+			name:      "operator_custom_seccomp_keeps_nnp",
 			overrides: &v1.DockerOverrides{SecurityOpt: []string{"seccomp=unconfined"}},
 			wantFatal: false,
-			mustHave:  []RuntimeIssueCode{RuntimeIssueNoNewPrivilegesDisabled},
+			mustNot:   []RuntimeIssueCode{RuntimeIssueNoNewPrivilegesDisabled},
 		},
 		{
 			name:          "existing_data_matching_uid_skips_recursive_chown",

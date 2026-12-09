@@ -11,29 +11,32 @@ sources:
 # Current gaps
 
 - A bind-mounted world is not quota-limited by Docker. `storage.container_writable_mb`
-  caps only the container writable layer, and it applies only when the root is
-  writable. `storage.world_quota_mb` is portable panel admission: when set,
-  StartServer/create fails closed if measured world bytes meet or exceed it.
-  That is not an xfs/project or volume quota and must not be reported as
-  `WorldDiskEnforced`. World growth is still unbounded at the filesystem until
-  a node filesystem or volume quota is present. The metrics collector
-  reports separate budgets beside world bytes: free inodes on the world
-  filesystem (or explicitly unknown, for example on Windows), and backup
-  staging bytes under `storage.temp_dir` when configured (unknown when unset).
-  The collector measures the node's Docker image store (deduplicated
-  TotalSize) when a client or pool is configured. A missing client stays
-  explicitly unknown. A daemon or lookup failure stays explicitly unknown.
-  Image-cache bytes are not a world quota and are not added to world bytes.
-  None of these is a hard world quota. Free bytes on the world filesystem are
-  reported separately from total capacity; neither substitutes for xfs/project
-  or volume quotas when a hard kernel world cap is required.
+  caps only the container writable layer when the root is writable.
+  `storage.world_quota_mb` is portable panel admission: when set, create/recreate
+  fails closed at the configured cap. Bytes are measured at
+  the controller-visible server data path (or the controller mount of a node's
+  shared storage), never at the daemon bind source. An unreadable root is
+  unmeasured and refuses; an empty readable root can admit as zero. This is not
+  an xfs/project or volume quota and is not `WorldDiskEnforced`. World growth
+  stays unbounded at the node filesystem until a filesystem or volume quota
+  exists. The collector also reports free inodes, backup staging and image-cache
+  bytes as separate budgets; none is a hard world quota. It exposes
+  `WorldLimitBytes` and `WorldQuotaExceeded` so the configured cap is comparable.
+  Placement reserves configured writable/world caps plus a backup staging copy
+  (and module sidecar memory) against measured node capacity, and refuses a
+  disk-reserving request on an unmeasured node. That prevents panel over-commit,
+  not filesystem growth.
 
 - Daemon `/info` qualification warns when cgroup or storage-opt limits may be
   ignored (for example rootless on cgroup v1) and zeros the matching effective
-  limit fields. In-repo tests map `/info` payloads to those outcomes. Live
-  confirmation that a target rootless or Desktop daemon actually honors or
-  ignores cgroup and storage-opt flags remains OSS-247; the panel does not
-  claim kernel enforcement from `/info` flags alone.
+  limit fields. A configured `storage.container_writable_mb` on the real
+  container-create path now fails closed with a named capability reason when
+  `/info` is unavailable, the daemon is rootless or userns-remapped, the storage
+  driver is not overlay2, or the backing filesystem is not xfs; a read-only root
+  needs no writable-layer cap. In-repo tests map `/info` payloads to those
+  outcomes. Live confirmation that a target rootless or Desktop daemon actually
+  honors or ignores cgroup and storage-opt flags remains OSS-247; the panel does
+  not claim kernel enforcement from `/info` flags alone.
 
 - `internal/docker/freezer.go` takes a `ContainerFreezer` seam, but
   `cmd/carbon-panel` wires it to the local client unconditionally.

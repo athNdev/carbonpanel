@@ -15,6 +15,7 @@ import (
 	"github.com/athNdev/carbon-panel/internal/docker"
 	"github.com/athNdev/carbon-panel/internal/staging"
 	"github.com/athNdev/carbon-panel/pkg/logger"
+	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
 
@@ -41,7 +42,7 @@ func TestPendingStagedRecreationKeepsAppliedConfigWhenIdentitySaveFails(t *testi
 		t.Fatal(err)
 	}
 	client := &fakeLifecycleDocker{result: &docker.RecreateContainerResult{NewContainerID: "replacement"}}
-	handled, err := recreateForPendingStagedConfig(ctx, store, client, nil, server, true, true, nil)
+	handled, err := recreateForPendingStagedConfig(ctx, store, client, nil, server, true, true, nil, nil)
 	if !handled || !errors.Is(err, persistErr) || len(client.starts) != 0 {
 		t.Fatalf("handled=%v error=%v starts=%v", handled, err, client.starts)
 	}
@@ -137,4 +138,68 @@ func TestStagedPublishPersistsRecreationRecoveryIdentity(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestRecreateForPendingStagedConfigRecreatesAppliedRuntimeEngine(t *testing.T) {
+	ctx := context.Background()
+	store := setupTestStore(t)
+	t.Cleanup(func() { _ = store.Close() })
+	server := &db.Server{ID: "runtime-crash-engine", Name: "Runtime Crash", NodeID: "local", DataPath: t.TempDir(), ContainerID: "original", Status: db.StatusStopped}
+	require.NoError(t, store.CreateServer(ctx, server))
+	require.NoError(t, store.SaveServerConfig(ctx, store.CreateDefaultServerConfig(server.ID)))
+
+	row, err := store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, map[string]any{
+		db.RuntimeFieldMCVersion: "1.20.6",
+	}, db.UpdateWindowNextRestart, nil, 0, "", 0)
+	require.NoError(t, err)
+	_, _, err = store.ApplyStagedRuntimeChange(ctx, row.ID)
+	require.NoError(t, err)
+	// Simulate the crash window: the runtime row is applied but the process died
+	// before the caller recreated the container. The open batch is the marker.
+	batch, err := store.OpenUpdateBatch(ctx, server.ID)
+	require.NoError(t, err)
+	require.NotNil(t, batch)
+
+	client := &fakeLifecycleDocker{result: &docker.RecreateContainerResult{NewContainerID: "replacement", WasRunning: true}}
+	handled, err := recreateForPendingStagedConfig(ctx, store, client, nil, server, true, true, nil, nil)
+	require.NoError(t, err)
+	require.True(t, handled, "an applied engine runtime row must force a recreate on the next start")
+	require.Equal(t, "replacement", server.ContainerID)
+	require.NotNil(t, server.LastStarted)
+
+	open, err := store.OpenUpdateBatch(ctx, server.ID)
+	require.NoError(t, err)
+	require.Nil(t, open, "the batch closes only after the recreate is resolved")
+	pending, err := store.HasAppliedRuntimeEngineChange(ctx, server.ID)
+	require.NoError(t, err)
+	require.False(t, pending, "the successful recreate consumes the marker")
+	consumed, err := store.GetStagedRuntimeChange(ctx, row.ID)
+	require.NoError(t, err)
+	require.Equal(t, db.StagedStatusConsumed, consumed.Status)
+}
+
+func TestRecreateForPendingStagedConfigIgnoresAppliedRuntimeNameOnly(t *testing.T) {
+	ctx := context.Background()
+	store := setupTestStore(t)
+	t.Cleanup(func() { _ = store.Close() })
+	server := &db.Server{ID: "runtime-crash-name", Name: "Runtime Name", NodeID: "local", DataPath: t.TempDir(), ContainerID: "original", Status: db.StatusStopped}
+	require.NoError(t, store.CreateServer(ctx, server))
+	require.NoError(t, store.SaveServerConfig(ctx, store.CreateDefaultServerConfig(server.ID)))
+
+	row, err := store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, map[string]any{
+		db.RuntimeFieldName: "Renamed",
+	}, db.UpdateWindowNextRestart, nil, 0, "", 0)
+	require.NoError(t, err)
+	_, _, err = store.ApplyStagedRuntimeChange(ctx, row.ID)
+	require.NoError(t, err)
+
+	client := &fakeLifecycleDocker{result: &docker.RecreateContainerResult{NewContainerID: "replacement", WasRunning: true}}
+	handled, err := recreateForPendingStagedConfig(ctx, store, client, nil, server, true, true, nil, nil)
+	require.NoError(t, err)
+	require.False(t, handled, "a name-only applied row must not request a recreate")
+	require.Equal(t, "original", server.ContainerID)
+	require.NoError(t, staging.FinishNextRestartBatch(ctx, store, server.ID))
+	open, err := store.OpenUpdateBatch(ctx, server.ID)
+	require.NoError(t, err)
+	require.Nil(t, open)
 }

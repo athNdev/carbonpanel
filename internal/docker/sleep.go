@@ -22,6 +22,7 @@ type SleeperStore interface {
 	GetServer(ctx context.Context, id string) (*db.Server, error)
 	ListServers(ctx context.Context) ([]*db.Server, error)
 	UpdateServer(ctx context.Context, server *db.Server) error
+	UpdateServerFields(ctx context.Context, id string, fields map[string]interface{}) error
 	UpdateServerStatus(ctx context.Context, id string, status db.ServerStatus) error
 }
 
@@ -354,7 +355,20 @@ func (m *DeepSleepManager) SleepServer(ctx context.Context, serverID string) err
 		return fmt.Errorf("sleep already in flight for server %s", serverID)
 	}
 	defer m.endTransition(serverID)
+	return m.sleepServer(ctx, serverID)
+}
 
+// SleepServerHeld is like SleepServer but assumes the caller already holds the
+// process-wide lifecycle transition for serverID. Manual RPC requests use this
+// to avoid claiming the same transition twice.
+func (m *DeepSleepManager) SleepServerHeld(ctx context.Context, serverID string) error {
+	if m.store == nil {
+		return fmt.Errorf("store is nil")
+	}
+	return m.sleepServer(ctx, serverID)
+}
+
+func (m *DeepSleepManager) sleepServer(ctx context.Context, serverID string) error {
 	srv, err := m.store.GetServer(ctx, serverID)
 	if err != nil {
 		return fmt.Errorf("server %s not found: %w", serverID, err)
@@ -592,7 +606,13 @@ func (m *DeepSleepManager) WakeServer(ctx context.Context, serverID string) erro
 	srv.Status = db.StatusRunning
 	now := time.Now()
 	srv.LastStarted = &now
-	if err := m.store.UpdateServer(ctx, srv); err != nil {
+	// The wake owns only the status it established and the start time. A
+	// whole-row save would roll back a routing claim made while the container
+	// was starting (OSS-508).
+	if err := m.store.UpdateServerFields(ctx, serverID, map[string]interface{}{
+		"status":       db.StatusRunning,
+		"last_started": now,
+	}); err != nil {
 		persistErr := fmt.Errorf("failed to update server status to running: %w", err)
 		rollbackErr := m.rollbackWakePersistenceFailure(ctx, ctrl, serverID, srv.ContainerID)
 		return errors.Join(persistErr, rollbackErr)

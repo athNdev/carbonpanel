@@ -28,8 +28,11 @@ LANE = ROOT / "packaging" / "proxmox-controller-ct"
 MANIFEST = LANE / "manifest.json"
 PACKAGES = LANE / "docker-packages.json"
 FIRSTBOOT = LANE / "firstboot"
+APPROVED_PINS = LANE / "approved-pins"
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
 VERSION = re.compile(r"^controller-ct-v\d+\.\d+\.\d+$")
+PRODUCT_VERSION = re.compile(r"^\d+\.\d+\.\d+$")
+PRODUCT_COMMIT = re.compile(r"^[0-9a-f]{40}$")
 PLACEHOLDER = re.compile(r"^(changeme|todo|placeholder|xxx+|0{8,})$", re.I)
 # Exact path/basename patterns only. Substring matching wrongly rejected
 # legitimate shipped assets such as systemd.environment-generator.7.gz.
@@ -89,26 +92,111 @@ def load_manifest(path=None):
         raise CtError("controller image digest is not 64-hex")
     if digest != m["controller"]["ghcr_digest"].removeprefix("sha256:"):
         raise CtError("Docker Hub and GHCR digests disagree")
+    if SHA256.fullmatch(m["controller"].get("amd64_manifest_digest", "").removeprefix("sha256:")) is None:
+        raise CtError("amd64 manifest digest is not a full 64-hex digest")
     if m["runtime"]["apt_key_fingerprint"].replace(" ", "").upper() != "9DC858229FC7DD38854AE2D88D81803C0EBFCD88":
         raise CtError("unexpected Docker signing key fingerprint")
+    approved_pin = m.get("approved_pin")
+    if approved_pin is not None:
+        if not isinstance(approved_pin, str) or not approved_pin.strip():
+            raise CtError("approved_pin must be a non-empty repo-relative path")
+        if Path(approved_pin).is_absolute() or ".." in Path(approved_pin).parts:
+            raise CtError("approved_pin must be a safe repo-relative path")
     return m
 
 
+def load_approved_pin(version, path=None):
+    """Load an explicitly versioned, auditable approved Stable pin."""
+    if PRODUCT_VERSION.fullmatch(version or "") is None:
+        raise CtError("approved pin version must be MAJOR.MINOR.PATCH")
+    p = Path(path) if path else (APPROVED_PINS / ("%s.json" % version))
+    if not p.is_file():
+        raise CtError("approved pin file is missing for version " + version)
+    pin = json.loads(p.read_text(encoding="utf-8"))
+    if pin.get("schema") != "carbonpanel.proxmox-controller-ct.approved-pin/v1":
+        raise CtError("unexpected approved pin schema")
+    if pin.get("artifact_version") != "controller-ct-v" + version:
+        raise CtError("approved pin artifact_version mismatch")
+    product = pin.get("product") or {}
+    image = pin.get("image") or {}
+    proof = pin.get("proof") or {}
+    for key in ("version", "commit", "tag", "stage_run", "stage_tag", "stage_digest"):
+        if not str(product.get(key, "")).strip():
+            raise CtError("approved pin product.%s is required" % key)
+    if product["version"] != version:
+        raise CtError("approved pin product.version mismatch")
+    if PRODUCT_COMMIT.fullmatch(product["commit"]) is None:
+        raise CtError("approved pin product.commit must be a full 40-hex SHA")
+    if product["tag"] != "carbonpanel-v" + version:
+        raise CtError("approved pin product.tag mismatch")
+    if product["stage_tag"] != product["tag"]:
+        raise CtError("approved pin stage_tag mismatch")
+    if not str(product.get("stage_run", "")).isdigit():
+        raise CtError("approved pin stage_run must be numeric")
+    for key in ("distribution_digest", "ghcr_digest", "amd64_manifest_digest"):
+        value = image.get(key, "")
+        if SHA256.fullmatch(str(value).removeprefix("sha256:")) is None:
+            raise CtError("approved pin image.%s must be a full sha256 digest" % key)
+    if image["distribution_digest"] != product["stage_digest"]:
+        raise CtError("approved pin stage digest disagrees with image distribution digest")
+    if image["ghcr_digest"] != image["distribution_digest"]:
+        raise CtError("approved pin GHCR digest disagrees with distribution digest")
+    if image.get("name") != "atharvnaphade/carbonpanel":
+        raise CtError("approved pin image.name mismatch")
+    if proof.get("kind") != "official-approved-stable-pin":
+        raise CtError("approved pin proof.kind must be official-approved-stable-pin")
+    if proof.get("immutable_distribution_digest_required") is not True:
+        raise CtError("approved pin must require immutable distribution digest proof")
+    if proof.get("live_canonical_stable_required_for_publish") is not True:
+        raise CtError("approved pin must require live canonical Stable proof before publish")
+    return pin
+
+
+def verify_manifest_against_approved_pin(manifest, approved_pin):
+    """Fail closed unless the manifest is exactly the approved versioned pin."""
+    c = manifest["controller"]
+    product = approved_pin["product"]
+    image = approved_pin["image"]
+    if c["version"] != product["version"]:
+        raise CtError("controller version disagrees with approved pin")
+    if c["commit"] != product["commit"]:
+        raise CtError("controller commit disagrees with approved pin")
+    expected_image = image["name"] + "@" + image["distribution_digest"]
+    if c["image"] != expected_image:
+        raise CtError("controller image disagrees with approved pin")
+    if c["ghcr_digest"] != image["ghcr_digest"]:
+        raise CtError("controller GHCR digest disagrees with approved pin")
+    if c["amd64_manifest_digest"] != image["amd64_manifest_digest"]:
+        raise CtError("controller amd64 manifest digest disagrees with approved pin")
+    if approved_pin.get("artifact_version") != "controller-ct-v" + c["version"]:
+        raise CtError("approved pin artifact_version disagrees with manifest")
+    approved_pin_ref = manifest.get("approved_pin") or str(
+        (APPROVED_PINS / (c["version"] + ".json")).relative_to(ROOT)).replace("\\", "/")
+    return {
+        "status": "PASS",
+        "mode": "approved-pin",
+        "controller_version": c["version"],
+        "controller_commit": c["commit"],
+        "controller_digest": image["distribution_digest"],
+        "amd64_manifest_digest": image["amd64_manifest_digest"],
+        "approved_pin": approved_pin_ref,
+        "stage_run": product["stage_run"],
+        "live_canonical_stable_required_for_publish": True,
+    }
+
+
 def verify_manifest_against_repo(manifest=None):
-    """Fail closed unless the manifest agrees with checked-in trusted sources."""
+    """Fail closed unless the manifest agrees with checked-in trusted sources.
+
+    Legacy path: manifest matches the checked-in canonical Stable renderer index
+    (docs/version-index.json). Approved-pin path: manifest matches an explicit
+    versioned approved pin for a Stable publication that is not yet reflected in
+    the legacy index; publish remains gated on live canonical Stable proof.
+    """
     m = manifest or load_manifest()
     versions = json.loads((ROOT / "docs" / "version-index.json").read_text(encoding="utf-8"))
     stable = versions["stable"]
     c = m["controller"]
-    for key in ("version", "commit"):
-        if c[key] != stable[key]:
-            raise CtError("controller %s disagrees with version-index.json" % key)
-    if stable["digest"].removeprefix("sha256:") not in c["image"]:
-        raise CtError("controller digest disagrees with version-index.json")
-    if c["ghcr_digest"] != stable["digest"]:
-        raise CtError("GHCR digest disagrees with canonical Stable contract")
-    if SHA256.fullmatch(c["amd64_manifest_digest"].removeprefix("sha256:")) is None:
-        raise CtError("amd64 manifest digest is not a full 64-hex digest")
     base = m["base"]
     if base["distro"] != "debian" or base["suite"] != "trixie" or base["arch"] != "amd64":
         raise CtError("base must be the signed Debian 13 amd64 trixie archive")
@@ -116,14 +204,36 @@ def verify_manifest_against_repo(manifest=None):
         raise CtError("base archive must be signature-verified by debootstrap")
     if m["runtime"]["apt_repo"] != "https://download.docker.com/linux/debian" or m["runtime"]["apt_suite"] != "trixie":
         raise CtError("Docker upstream repo must match the Debian base suite")
-    return {
-        "status": "PASS",
-        "controller_version": c["version"],
-        "controller_commit": c["commit"],
-        "controller_digest": stable["digest"],
-        "base_suite": base["suite"],
-        "base_sig_verification": base["sig_verification"],
-    }
+
+    legacy_errors = []
+    for key in ("version", "commit"):
+        if c[key] != stable.get(key):
+            legacy_errors.append("controller %s disagrees with version-index.json" % key)
+    if stable.get("digest", "").removeprefix("sha256:") not in c["image"]:
+        legacy_errors.append("controller digest disagrees with version-index.json")
+    if c["ghcr_digest"] != stable.get("digest"):
+        legacy_errors.append("GHCR digest disagrees with canonical Stable contract")
+    if not legacy_errors:
+        return {
+            "status": "PASS",
+            "mode": "legacy-stable-index",
+            "controller_version": c["version"],
+            "controller_commit": c["commit"],
+            "controller_digest": stable["digest"],
+            "base_suite": base["suite"],
+            "base_sig_verification": base["sig_verification"],
+        }
+
+    approved_pin_ref = m.get("approved_pin")
+    if not approved_pin_ref:
+        raise CtError("; ".join(legacy_errors))
+    pin = load_approved_pin(c["version"], path=ROOT / approved_pin_ref)
+    result = verify_manifest_against_approved_pin(m, pin)
+    result["legacy_index_version"] = stable.get("version", "")
+    result["legacy_index_commit"] = stable.get("commit", "")
+    result["base_suite"] = base["suite"]
+    result["base_sig_verification"] = base["sig_verification"]
+    return result
 
 
 # --- zstd via libzstd (no installs, no external tool dependency) -------------
@@ -707,7 +817,7 @@ def run_firstboot_fixture(firstboot_source, installer_source, image):
         if refused.returncode == 0:
             raise CtError("missing docker CLI was accepted")
         # refusal: moving image tag
-        (share / "controller-image.txt").write_text("atharvnaphade/carbonpanel:latest\n", encoding="utf-8")
+        (share / "controller-image.txt").write_text("atharvnaphade/carbonpanel:stable\n", encoding="utf-8")
         (state / "firstboot.done").unlink(missing_ok=True)
         shutil.rmtree(install)
         install.mkdir()
@@ -717,8 +827,14 @@ def run_firstboot_fixture(firstboot_source, installer_source, image):
         return {"status": "PASS", "checks": ["failed-pull", "retry", "sticky-success", "no-docker-refusal", "moving-tag-refusal"]}
 
 
+def _digest_hex(value):
+    return str(value or "").removeprefix("sha256:")
+
+
 def publication_gate(event, ref, trusted_sha, version, artifact_sha256, identity,
-                     publish, main_sha=None, ci_success=None):
+                     publish, main_sha=None, ci_success=None,
+                     live_stable_version=None, live_stable_commit=None,
+                     live_stable_digest=None, live_stable_amd64_digest=None):
     reasons = []
     if event != "workflow_dispatch":
         reasons.append("only explicit workflow_dispatch can publish")
@@ -738,11 +854,49 @@ def publication_gate(event, ref, trusted_sha, version, artifact_sha256, identity
     for token in (version or "", (trusted_sha or "")[:12], (artifact_sha256 or "")[:12], "oss-runtime"):
         if token not in identity:
             reasons.append("identity assertion is not bound to " + (token[:12] or "a required field"))
+
+    # Official publication requires live current canonical Stable and immutable
+    # platform digest proof. The approved pin is the exact versioned pin; live
+    # stable proof must match it before any publish.
+    if publish is True:
+        if VERSION.fullmatch(version or ""):
+            product_version = version.removeprefix("controller-ct-v")
+            try:
+                pin = load_approved_pin(product_version)
+            except CtError as exc:
+                pin = None
+                reasons.append("approved pin unavailable: " + str(exc))
+            if pin is not None:
+                product = pin["product"]
+                image = pin["image"]
+                if live_stable_version != product["version"]:
+                    reasons.append("live canonical Stable version does not match approved pin")
+                if live_stable_commit != product["commit"]:
+                    reasons.append("live canonical Stable commit does not match approved pin")
+                if _digest_hex(live_stable_digest) != _digest_hex(image["distribution_digest"]):
+                    reasons.append("live canonical Stable digest does not match approved pin")
+                if _digest_hex(live_stable_amd64_digest) != _digest_hex(image["amd64_manifest_digest"]):
+                    reasons.append("live canonical Stable amd64 manifest digest does not match approved pin")
+                if SHA256.fullmatch(_digest_hex(live_stable_digest)) is None:
+                    reasons.append("live canonical Stable digest must be immutable sha256")
+                if SHA256.fullmatch(_digest_hex(live_stable_amd64_digest)) is None:
+                    reasons.append("live canonical Stable amd64 manifest digest must be immutable sha256")
+        else:
+            for name, value in (
+                ("live_stable_version", live_stable_version),
+                ("live_stable_commit", live_stable_commit),
+                ("live_stable_digest", live_stable_digest),
+                ("live_stable_amd64_digest", live_stable_amd64_digest),
+            ):
+                if not value:
+                    reasons.append("missing " + name)
+
     allowed = not reasons and publish is True
     return {
         "allowed": allowed,
         "reason": "" if allowed else ("publication opt-in false" if not reasons else "; ".join(reasons)),
         "stage_only": not reasons and publish is not True,
+        "live_canonical_stable_required": True,
     }
 
 
@@ -776,6 +930,10 @@ def build_parser():
     g.add_argument("--publish", action="store_true")
     g.add_argument("--main-sha")
     g.add_argument("--ci-success", action="store_true")
+    g.add_argument("--live-stable-version")
+    g.add_argument("--live-stable-commit")
+    g.add_argument("--live-stable-digest")
+    g.add_argument("--live-stable-amd64-digest")
     return p
 
 
@@ -805,7 +963,11 @@ def main(argv=None):
             print(json.dumps(publication_gate(
                 args.event, args.ref, args.trusted_sha, args.version,
                 args.artifact_sha256, args.identity, args.publish,
-                main_sha=args.main_sha, ci_success=args.ci_success), sort_keys=True))
+                main_sha=args.main_sha, ci_success=args.ci_success,
+                live_stable_version=args.live_stable_version,
+                live_stable_commit=args.live_stable_commit,
+                live_stable_digest=args.live_stable_digest,
+                live_stable_amd64_digest=args.live_stable_amd64_digest), sort_keys=True))
     except (CtError, ValueError, KeyError, OSError) as exc:
         print("error: " + str(exc), file=sys.stderr)
         return 1

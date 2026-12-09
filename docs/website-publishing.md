@@ -8,6 +8,16 @@ automatic docs-only deploys, channel promotions and recovery all use the
 non-cancelling `pages-deploy` queue. Each publisher qualifies the live source
 under the shared lock before replacing the canonical site.
 
+The same artifact serves Carbon Desktop's [terms](/desktop/terms/) and
+[privacy statement](/desktop/privacy/) from reviewed Desktop sources. The Entra
+publisher-domain proof lives at `/.well-known/microsoft-identity-association.json`.
+Keep existing application associations when updating the proof. Pages uploads
+include the verification directory, and the website build excludes other hidden
+paths from the generated artifact.
+Stable promotion compares the candidate artifact's Desktop files with
+the trusted dispatch revision before upload. An older target that would remove
+or revert those files cannot publish the shared site.
+
 ## Source contract
 
 `docs/website-source.json` is the SINGLE machine-readable build contract.
@@ -273,12 +283,13 @@ pin and generated API schema.
 ## Interactive homepage fragments
 
 The homepage build compiles three focused Svelte islands from
-`web/carbon-panel/demo/`. Their feature components are also consumed by the
-installed panel: server lifecycle actions, the Studio mod table, and the update
-batch. Each island has independent sample state and a reset. It cannot import
-application API clients, stores, SvelteKit routes or Monaco; the Vite build
-enforces this boundary. Browser actions simulate changes in memory and never
-connect to a server or mod provider.
+`web/carbon-panel/demo/`. The server and Studio examples share their lifecycle
+actions and mod table with the installed panel. The scheduling example shares
+the panel’s apply-window model and uses a dialog contained in its shadow root.
+Each island has independent sample state and a reset.
+It cannot import application API clients, stores, SvelteKit routes or Monaco;
+the Vite build enforces this boundary. Browser actions simulate changes in memory
+and never connect to a server or mod provider.
 The Studio island uses Carbon tabs, search, tiles and buttons around its shared
 mod table. Its sample catalog demonstrates adding a required dependency and
 curating a pack. Twelve catalog entries and six seeded mods support filtering,
@@ -289,18 +300,18 @@ and a downloadable JSON sample manifest (`playable: false`). It includes no mod
 binaries, provider IDs or download URLs and is not a playable launcher archive.
 Pack or option changes invalidate the previous export preview.
 
-The staging island collects sample edits from six supported staging areas into
-the shared update-batch inventory. It shows before/after values, individual
-removal, a batch-wide apply window, review and staged states, and an expandable
-live sample. Eight edits cover six supported areas, with four edits seeded.
-Stage captures a snapshot; visitors simulate the chosen restart, idle stretch
-or timestamp, and only the remaining staged items publish. Player joins reset
-the simulated idle wait. The completion receipt exposes the exact before/after
-result. Reset cancels any in-progress demonstration. There is no real scheduler,
-server restart or automatic interception of
-edits elsewhere on the homepage. The installed panel supplies its existing
-batch summaries, kinds and actions to the same inventory; demo-specific
-before/after values and review actions are optional presentation inputs.
+The scheduling island mirrors the current one-field settings flow: it edits a
+single configuration value, view distance, into Unsaved changes, schedules it
+through the apply-window dialog and shows the pending change in a Scheduled
+update card. The dialog offers only the windows the scheduler publishes: next
+restart, after enough idle minutes, or at a chosen local time. Review can change
+that window or remove the pending change without touching the live fixture.
+Visitors explicitly simulate the restart, the idle stretch or the chosen
+timestamp; only the reviewed snapshot publishes and the result shows the applied
+before/after value and window. Reset cancels any in-progress demonstration. This
+is a local demonstration of the scheduling surface, not an automatic interception
+of edits elsewhere on the homepage, and it does not model multi-item batches,
+provider requests or a production apply path.
 
 The builder prerenders the real components into declarative shadow roots,
 which isolate the panel's tokens and utilities from the marketing CSS. It
@@ -322,18 +333,27 @@ python3 -m http.server 18766 --bind 127.0.0.1 --directory .website-build/landing
 
 Documentation links require the combined website preview. Generated bundles
 and the UI revision/fixture manifest stay under `.website-build/`; commit the
-sources, not those outputs. Keep component changes in the website CI path
-filters. The marketing site self-hosts IBM Plex; the fragments retain the
-panel's current Inter and JetBrains Mono font roles. Font licences are included
-alongside the vendored files. See [artwork provenance](homepage-artwork.md).
+sources, not those outputs. The homepage build appends cache keys derived from
+the built stylesheet and script bytes, so identical inputs keep identical URLs
+and a change invalidates only the asset that changed. The key helper requires
+exactly one clean reference per asset and rejects any manual query (`?v=`,
+`?version=`, or otherwise) on the same path, even when a clean reference also
+exists, and it rejects duplicated manual references. Do not hand-maintain
+`?v=` queries for those files in `landing/index.html`. Keep component changes
+in the website CI path filters. The marketing site self-hosts IBM Plex; the
+fragments retain the panel's current Inter and JetBrains Mono font roles. Font
+licences are included alongside the vendored files. See
+[artwork provenance](homepage-artwork.md).
 
 The browser-console expression in
 `scripts/manual-review/homepage-demo-check.js` exercises the built, hydrated
-islands through their actual controls, including filtered bulk selection,
-download contents, each apply window and reset during pending work. Run it
-against a local preview, then check desktop/mobile layout, keyboard controls,
-reduced motion and forced colors. Decorative state events only illuminate the
-homepage artwork; each fixture retains its independent data and text feedback.
+islands through their actual controls, including keyboard focus, each apply
+window, inline review/edit/delete and reset during pending work. It also checks
+that scheduling makes no panel API request and leaves the other fixtures
+untouched. Run it against a local preview, then check desktop/mobile layout,
+keyboard controls, reduced motion and forced colors. Decorative state events only
+illuminate the homepage artwork; each fixture retains its independent data and
+text feedback.
 
 ## Social previews
 

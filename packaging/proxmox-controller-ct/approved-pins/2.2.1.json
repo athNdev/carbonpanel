@@ -1,0 +1,25 @@
+{
+  "schema": "carbonpanel.proxmox-controller-ct.approved-pin/v1",
+  "artifact_version": "controller-ct-v2.2.1",
+  "product": {
+    "version": "2.2.1",
+    "tag": "carbonpanel-v2.2.1",
+    "commit": "50867b0f8776c3b724abae1a0b7b80c9e273d69d",
+    "stage_run": "47486286371",
+    "stage_tag": "carbonpanel-v2.2.1",
+    "stage_digest": "sha256:cb8b7d76ec318bbaf0c290795863fe34c0c82200c1ec12753ec1c6617f952174",
+    "packaged_compose_run": "47486961015",
+    "packaged_compose_attempt": 2
+  },
+  "image": {
+    "name": "atharvnaphade/carbonpanel",
+    "distribution_digest": "sha256:cb8b7d76ec318bbaf0c290795863fe34c0c82200c1ec12753ec1c6617f952174",
+    "ghcr_digest": "sha256:cb8b7d76ec318bbaf0c290795863fe34c0c82200c1ec12753ec1c6617f952174",
+    "amd64_manifest_digest": "sha256:f0c7417d8cb0ffa8fbe7923f2765765bf6afce50db1ce3e709660d59d109f5b6"
+  },
+  "proof": {
+    "kind": "official-approved-stable-pin",
+    "immutable_distribution_digest_required": true,
+    "live_canonical_stable_required_for_publish": true
+  }
+}

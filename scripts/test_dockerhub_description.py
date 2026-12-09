@@ -50,8 +50,8 @@ def stable_index(tag, version, commit, digest):
     for stable in (index["stable"], index["channels"]["stable"]):
         stable.update({"tag": tag, "version": version, "commit": commit, "digest": digest})
     image = index["channels"]["stable"]["image"]
-    image.update({"digest": digest, "revision": commit, "tag": "latest",
-                  "docker_hub": "atharvnaphade/carbonpanel:latest"})
+    image.update({"digest": digest, "revision": commit, "tag": "stable",
+                  "docker_hub": "atharvnaphade/carbonpanel:stable"})
     return index
 
 
@@ -92,7 +92,7 @@ class DockerHubDescriptionTests(unittest.TestCase):
         # must not require editing these assertions.
         self.assertRegex(stable["version"], r"^\d+\.\d+\.\d+")
         self.assertRegex(stable["commit"], r"^[0-9a-f]{40}$")
-        self.assertEqual(stable["image_tag"], "latest")
+        self.assertEqual(stable["image_tag"], "stable")
         self.assertEqual(description.release_contract.version_from_release_tag(
             stable["tag"]), "v" + stable["version"])
         with tempfile.TemporaryDirectory() as folder:
@@ -101,9 +101,18 @@ class DockerHubDescriptionTests(unittest.TestCase):
             self.assertEqual(summary["stable_version"], stable["version"])
             self.assertEqual(summary["stable_commit"], stable["commit"])
             text = body.read_text(encoding="utf-8")
-            self.assertIn("`" + stable["version"] + "` (`" + stable["tag"] + "`", text)
-            self.assertIn("docker pull atharvnaphade/carbonpanel:"
-                          + stable["version"], text)
+            # Visible Stable marker: heading, dynamic release link, copyable pull block.
+            self.assertIn("## Current Stable", text)
+            self.assertIn("[" + stable["version"] + "](https://github.com/athNdev/carbonpanel/releases/tag/"
+                          + stable["tag"] + ")", text)
+            self.assertIn("```sh\ndocker pull atharvnaphade/carbonpanel:stable\n```", text)
+            self.assertIn("`latest` follows Stable.", text)
+            self.assertIn("Use a version tag such as `" + stable["version"] + "` to pin an exact release.", text)
+            # Machine-readable proof metadata remains in the body.
+            self.assertIn("<!-- stable-proof version=" + stable["version"]
+                          + " tag=" + stable["tag"]
+                          + " commit=" + stable["commit"]
+                          + " digest=" + stable["digest"] + " -->", text)
 
     def test_generated_body_has_absolute_links_and_both_channel_explanations(self):
         config = json.loads(CONFIG.read_text(encoding="utf-8"))
@@ -122,8 +131,8 @@ class DockerHubDescriptionTests(unittest.TestCase):
             self.assertIn("https://hub.docker.com/r/atharvnaphade/carbonpanel", body)
             self.assertIn("https://github.com/athNdev/carbonpanel/blob/main/docs/releases.md", body)
             self.assertIn("## Release channels", body)
-            self.assertIn("`:latest` follows tested releases", body)
-            self.assertIn("`:nightly` follows qualified main builds as a preview", body)
+            self.assertIn("`:stable` follows tested releases", body)
+            self.assertIn("`:nightly` and `:latest` follow qualified main builds", body)
             self.assertIn("contain changes ahead of Stable", body)
             self.assertNotIn("there is no `:stable` tag", body)
             self.assertNotIn("## AI assistant integration (MCP)", body)
@@ -137,7 +146,7 @@ class DockerHubDescriptionTests(unittest.TestCase):
         self.assertNotIn("The verified stable is", readme)
         self.assertNotIn("development snapshot", readme)
         self.assertNotIn("1.0.40", readme)
-        self.assertIn("Prereleases never move `latest` or a minor alias", readme)
+        self.assertIn("Prereleases never move `stable`", readme)
         with tempfile.TemporaryDirectory() as folder:
             target = Path(folder) / "body.md"
             generate_to(target)
@@ -257,10 +266,15 @@ class DockerHubDescriptionTests(unittest.TestCase):
             text = body.read_text(encoding="utf-8")
             self.assertEqual(summary["stable_version"], "2.0.1")
             self.assertEqual(summary["stable_commit"], "1" * 40)
-            self.assertIn("`2.0.1` (`carbonpanel-v2.0.1`", text)
-            self.assertIn("docker pull atharvnaphade/carbonpanel:2.0.1", text)
+            self.assertIn("## Current Stable", text)
+            self.assertIn("[2.0.1](https://github.com/athNdev/carbonpanel/releases/tag/carbonpanel-v2.0.1)", text)
+            self.assertIn("```sh\ndocker pull atharvnaphade/carbonpanel:stable\n```", text)
+            self.assertIn("latest` follows Stable", text)
+            # Machine-readable proof metadata stays present for the promoted identity.
+            self.assertIn("<!-- stable-proof version=2.0.1 tag=carbonpanel-v2.0.1 commit=" + "1" * 40
+                          + " digest=sha256:" + "2" * 64 + " -->", text)
             self.assertIn("sha256:" + "2" * 12, text)
-            self.assertNotIn("`" + LEGACY_VERSION + "`", text)
+            self.assertNotIn(LEGACY_VERSION, text)
             self.assertNotIn("The verified stable is", text)
             self.assertLessEqual(summary["bytes"], 25000)
 
@@ -276,8 +290,8 @@ class DockerHubDescriptionTests(unittest.TestCase):
             text = body.read_text(encoding="utf-8")
             self.assertEqual(summary["stable_source"], "live published version index")
             self.assertEqual(summary["stable_version"], "2.0.1")
-            self.assertIn("`2.0.1` (`carbonpanel-v2.0.1`", text)
-            self.assertNotIn("`" + LEGACY_VERSION + "`", text)
+            self.assertIn("[2.0.1](https://github.com/athNdev/carbonpanel/releases/tag/carbonpanel-v2.0.1)", text)
+            self.assertNotIn(LEGACY_VERSION, text)
             # A lagging live index must not silently move the body backwards.
             stale = Path(folder) / "stale.json"
             stale.write_text(json.dumps(legacy_index()), encoding="utf-8")
@@ -322,8 +336,9 @@ class DockerHubDescriptionTests(unittest.TestCase):
             summary = json.loads(generate_to(body, index=index).stdout)
             text = body.read_text(encoding="utf-8")
             self.assertEqual(summary["stable_version"], "3.0.0")
-            self.assertIn("`3.0.0` (`carbonpanel-v3.0.0`", text)
-            self.assertNotIn("`" + LEGACY_VERSION + "`", text)
+            self.assertIn("[3.0.0](https://github.com/athNdev/carbonpanel/releases/tag/carbonpanel-v3.0.0)", text)
+            self.assertIn("<!-- stable-proof version=3.0.0 tag=carbonpanel-v3.0.0 commit=" + "3" * 40, text)
+            self.assertNotIn(LEGACY_VERSION, text)
             self.assertLessEqual(summary["bytes"], 25000)
 
     def test_legacy_and_product_tags_share_release_contract_parsing(self):

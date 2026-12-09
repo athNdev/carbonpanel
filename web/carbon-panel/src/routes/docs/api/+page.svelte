@@ -181,7 +181,7 @@ one at https://mozilla.org/MPL/2.0/.
 		{
 			method: 'GET',
 			path: '/api/v1/packwiz/loaders/{loader}/versions',
-			blurb: 'Loader + game-version matrix'
+			blurb: 'Loader and Minecraft version matrix'
 		},
 		{
 			method: 'GET',
@@ -191,12 +191,12 @@ one at https://mozilla.org/MPL/2.0/.
 		{
 			method: 'GET',
 			path: '/api/v1/servers/{id}/mods/search',
-			blurb: 'Online mod search (Modrinth / CurseForge)'
+			blurb: 'Search Modrinth and CurseForge'
 		},
 		{
 			method: 'POST',
 			path: '/api/v1/servers/{id}/mods/install',
-			blurb: 'One-click mod install to a server'
+			blurb: 'Install a mod on a server'
 		},
 		{ method: 'GET', path: '/api/v1/upload/{session}', blurb: 'Streaming file upload session' },
 		{ method: 'GET', path: '/api/v1/download/{session}', blurb: 'Streaming file download session' },
@@ -221,10 +221,7 @@ one at https://mozilla.org/MPL/2.0/.
 	<CarbonBreadcrumbs items={[{ label: 'Docs' }, { label: 'API Reference' }]} />
 
 	<!-- Carbon Page Header -->
-	<CarbonPageHeader
-		title="API Reference"
-		description="Live ConnectRPC + OpenAPI reference. Spec served from /api/v1/openapi.yaml (regenerated via make gen)"
-	>
+	<CarbonPageHeader title="API Reference" description="Generated from the service OpenAPI spec.">
 		{#snippet tag()}
 			<CarbonTag type="blue" size="sm">ConnectRPC</CarbonTag>
 			<CarbonTag type="gray" size="sm">15 services · 155 methods</CarbonTag>
@@ -246,7 +243,7 @@ one at https://mozilla.org/MPL/2.0/.
 		<div class="flex items-center justify-between border-b border-border bg-card p-4">
 			<div>
 				<h2 class="font-sans text-sm font-semibold tracking-wider text-foreground uppercase">
-					Interactive Reference
+					Interactive reference
 				</h2>
 				<p class="mt-0.5 font-sans text-xs text-muted-foreground">
 					Scalar viewer · servers, modpacks, nodes, migration, Packwiz
@@ -269,7 +266,7 @@ one at https://mozilla.org/MPL/2.0/.
 				<div class="absolute inset-0 z-10 flex items-center justify-center bg-background">
 					<div class="w-full max-w-md px-8">
 						<div class="mb-4 text-center">
-							<p class="mono-label">Loading API Documentation...</p>
+							<p class="mono-label">Loading API reference…</p>
 						</div>
 						<div class="h-1.5 w-full overflow-hidden bg-secondary">
 							<div
@@ -283,7 +280,7 @@ one at https://mozilla.org/MPL/2.0/.
 			<iframe
 				bind:this={iframeElement}
 				id="openapispecs"
-				title="API Documentation"
+				title="API reference"
 				class="absolute inset-0 h-full w-full border-0 {isLoading ? 'invisible' : ''}"
 				style="background: var(--background);"
 				referrerpolicy="same-origin"
@@ -296,16 +293,16 @@ one at https://mozilla.org/MPL/2.0/.
 	<div class="flex flex-col border border-border bg-card">
 		<div class="border-b border-border bg-card p-4">
 			<h2 class="font-sans text-sm font-semibold tracking-wider text-foreground uppercase">
-				Service Catalog
+				Service catalog
 			</h2>
 			<p class="mt-0.5 font-sans text-xs text-muted-foreground">
 				All ConnectRPC services in the live spec · procedure root
-				<span class="font-mono text-muted-foreground"
-					>/carbonpanel.v1.&lt;Service&gt;/&lt;Method&gt;</span
-				>
+				<span class="font-mono text-muted-foreground">
+					/carbonpanel.v1.&lt;Service&gt;/&lt;Method&gt;
+				</span>
 			</p>
 		</div>
-		<div class="motion-stagger grid gap-px bg-secondary sm:grid-cols-2 lg:grid-cols-3">
+		<div class="motion-stagger-fade grid gap-px bg-secondary sm:grid-cols-2 lg:grid-cols-3">
 			{#each connectServices as service (service.name)}
 				<div class="bg-card p-4 transition-colors hover:bg-accent">
 					<div class="flex items-center justify-between gap-2">
@@ -325,7 +322,7 @@ one at https://mozilla.org/MPL/2.0/.
 	<div class="flex flex-col border border-border bg-card">
 		<div class="border-b border-border bg-card p-4">
 			<h2 class="font-sans text-sm font-semibold tracking-wider text-foreground uppercase">
-				Additional REST Endpoints
+				Additional REST endpoints
 			</h2>
 			<p class="mt-0.5 font-sans text-xs text-muted-foreground">
 				Packwiz Studio, mod search, streaming transfers — served outside ConnectRPC, not in the
@@ -336,28 +333,28 @@ one at https://mozilla.org/MPL/2.0/.
 			<table class="w-full border-collapse text-left font-sans text-sm">
 				<thead class="border-b border-border bg-secondary text-foreground">
 					<tr>
-						<th scope="col" class="px-4 py-2.5 text-xs font-semibold tracking-wider uppercase"
-							>Method</th
-						>
-						<th scope="col" class="px-4 py-2.5 text-xs font-semibold tracking-wider uppercase"
-							>Path</th
-						>
-						<th scope="col" class="px-4 py-2.5 text-xs font-semibold tracking-wider uppercase"
-							>Description</th
-						>
+						<th scope="col" class="px-4 py-2.5 text-xs font-semibold tracking-wider uppercase">
+							Method
+						</th>
+						<th scope="col" class="px-4 py-2.5 text-xs font-semibold tracking-wider uppercase">
+							Path
+						</th>
+						<th scope="col" class="px-4 py-2.5 text-xs font-semibold tracking-wider uppercase">
+							Description
+						</th>
 					</tr>
 				</thead>
 				<tbody class="divide-y divide-border bg-card text-foreground">
 					{#each restEndpoints as endpoint (endpoint.method + endpoint.path)}
 						<tr class="transition-colors hover:bg-accent">
 							<td class="px-4 py-3 align-middle">
-								<CarbonTag type={restTagType(endpoint.method)} size="sm"
-									>{endpoint.method}</CarbonTag
-								>
+								<CarbonTag type={restTagType(endpoint.method)} size="sm">
+									{endpoint.method}
+								</CarbonTag>
 							</td>
-							<td class="px-4 py-3 align-middle font-mono text-xs text-muted-foreground"
-								>{endpoint.path}</td
-							>
+							<td class="px-4 py-3 align-middle font-mono text-xs text-muted-foreground">
+								{endpoint.path}
+							</td>
 							<td class="px-4 py-3 align-middle text-xs text-muted-foreground">{endpoint.blurb}</td>
 						</tr>
 					{/each}

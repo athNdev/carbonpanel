@@ -9,17 +9,39 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // AddStagedContent joins the server's one open batch and records a content
 // edit. It does not copy bytes or touch the live tree; the caller writes the
 // staged file first. A new batch uses the next-restart window and does not
 // retarget a batch that is already open.
+//
+// This is the unfenced seam: it joins whichever batch is open and keeps its
+// previous replace/refresh semantics, so staging the same live target again
+// (for example a second modpack update) adds the new row instead of being
+// refused. A caller that holds a reviewed batch identity must use
+// AddStagedContentExpectingRevision instead.
 func (s *Store) AddStagedContent(ctx context.Context, row *StagedContentChange) (*StagedContentChange, error) {
+	return s.addStagedContent(ctx, row, nil, nil)
+}
+
+// AddStagedContentExpectingRevision records a content edit only when the open
+// batch is still the one the caller reviewed. An empty expected batch id with
+// revision zero means no open batch was reviewed, so a batch that appeared
+// before the stage is refused too. A repeated stage for the same target in the
+// same batch is refused instead of creating a second unreviewed row; the
+// unfenced AddStagedContent path keeps its replace/refresh behaviour.
+func (s *Store) AddStagedContentExpectingRevision(ctx context.Context, row *StagedContentChange, expectedBatchID string, expectedRevision int64) (*StagedContentChange, error) {
+	return s.addStagedContent(ctx, row, &expectedBatchID, &expectedRevision)
+}
+
+func (s *Store) addStagedContent(ctx context.Context, row *StagedContentChange, expectedBatchID *string, expectedRevision *int64) (*StagedContentChange, error) {
 	if row == nil || row.ServerID == "" || row.Kind == "" || row.Action == "" || row.TargetPath == "" {
 		return nil, fmt.Errorf("staged content requires a server, kind, action, and target")
 	}
@@ -36,16 +58,51 @@ func (s *Store) AddStagedContent(ctx context.Context, row *StagedContentChange) 
 	default:
 		return nil, fmt.Errorf("unknown staged content action %q", row.Action)
 	}
-	batch, err := s.ensureOpenBatch(ctx, row.ServerID, string(UpdateWindowNextRestart))
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		batch, created, err := ensureOpenBatch(tx, row.ServerID, UpdateWindowNextRestart)
+		if err != nil {
+			return err
+		}
+		if expectedBatchID != nil {
+			if err := checkReviewedBatch(batch, created, *expectedBatchID, expectedRevision); err != nil {
+				return err
+			}
+		}
+		if err := requireBatchAdmission(tx, row.ServerID); err != nil {
+			return err
+		}
+		if err := requireNoBatchCronConfig(tx, batch.ID); err != nil {
+			return err
+		}
+		// Only the reviewed/fenced path refuses a repeated target. The unfenced
+		// seam keeps its historical replace/refresh behaviour: a scheduled
+		// modpack update stages the constant target "modpack" again in the same
+		// open batch instead of failing as an unreviewed duplicate.
+		if expectedBatchID != nil {
+			alreadyStaged, err := hasStagedTarget(tx, batch.ID, row.Kind, row.TargetPath)
+			if err != nil {
+				return err
+			}
+			if alreadyStaged {
+				return fmt.Errorf("%w: %s %s is already staged in batch %s; discard it before staging again", ErrUpdateBatchConflict, row.Kind, row.TargetPath, batch.ID)
+			}
+		}
+		// Legacy config-only rows used apply-mode spellings as their batch
+		// window. Once any cron row is gone, content can use the normal
+		// next-restart batch path alongside compatible config.
+		if batch.Window != string(UpdateWindowNextRestart) && batchWindowMatches(batch, UpdateWindowNextRestart, nil, 0) {
+			if err := setBatchWindow(tx, batch, UpdateWindowNextRestart, StagedApplyOnRestart, nil, 0); err != nil {
+				return err
+			}
+		}
+		if row.ID == "" {
+			row.ID = uuid.New().String()
+		}
+		row.BatchID = batch.ID
+		row.Status = StagedStatusStaged
+		return tx.Create(row).Error
+	})
 	if err != nil {
-		return nil, err
-	}
-	if row.ID == "" {
-		row.ID = uuid.New().String()
-	}
-	row.BatchID = batch.ID
-	row.Status = StagedStatusStaged
-	if err := s.db.WithContext(ctx).Create(row).Error; err != nil {
 		return nil, err
 	}
 	return row, nil
@@ -70,13 +127,18 @@ func (s *Store) ListStagedContent(ctx context.Context, serverID string) ([]Stage
 	return rows, err
 }
 
-// DiscardStagedContent marks a staged row discarded. The caller removes any
-// staged bytes first; this does not touch the filesystem.
+// DiscardStagedContent marks a staged row discarded. It is idempotent for a row
+// that is already discarded, so startup reconciliation can repeat it. The
+// caller removes any staged bytes after this returns; this does not touch the
+// filesystem.
 func (s *Store) DiscardStagedContent(ctx context.Context, id string) (*StagedContentChange, error) {
 	var row StagedContentChange
 	err := s.db.WithContext(ctx).Where("id = ?", id).First(&row).Error
 	if err != nil {
 		return nil, err
+	}
+	if row.Status == StagedStatusDiscarded {
+		return &row, nil
 	}
 	if row.Status != StagedStatusStaged {
 		return nil, fmt.Errorf("staged content %s is %s", id, row.Status)
@@ -88,6 +150,267 @@ func (s *Store) DiscardStagedContent(ctx context.Context, id string) (*StagedCon
 	return &row, nil
 }
 
+// DiscardUpdateBatchState replaces every staged content and config row in one
+// batch with discarded and closes the batch in a single transaction. Recovery
+// repeats this, so it is idempotent. Callers remove staged bytes afterwards.
+// Replacing the rows before deleting any byte means a crash can leave only
+// unreferenced staged bytes, never a staged DELETE row that a later apply would
+// publish onto the live tree.
+func (s *Store) DiscardUpdateBatchState(ctx context.Context, batchID string) error {
+	if batchID == "" {
+		return errors.New("batch id is required")
+	}
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		return discardUpdateBatchStateTx(tx, batchID)
+	})
+}
+
+func discardUpdateBatchStateTx(tx *gorm.DB, batchID string) error {
+	applied, err := batchHasAppliedRuntimeEngineChange(tx, batchID)
+	if err != nil {
+		return err
+	}
+	if applied {
+		return fmt.Errorf("%w: batch %s carries an applied runtime engine change; recreate the container (start, restart, or manual recreate) before discarding the batch", ErrUpdateBatchConflict, batchID)
+	}
+	if err := tx.Model(&StagedContentChange{}).
+		Where("batch_id = ? AND status = ?", batchID, StagedStatusStaged).
+		Update("status", StagedStatusDiscarded).Error; err != nil {
+		return err
+	}
+	if err := tx.Model(&StagedConfigChange{}).
+		Where("batch_id = ? AND status = ?", batchID, StagedStatusStaged).
+		Update("status", StagedStatusDiscarded).Error; err != nil {
+		return err
+	}
+	if err := tx.Model(&StagedRuntimeChange{}).
+		Where("batch_id = ? AND status = ?", batchID, StagedStatusStaged).
+		Update("status", StagedStatusDiscarded).Error; err != nil {
+		return err
+	}
+	if err := tx.Model(&StagedRoutingChange{}).
+		Where("batch_id = ? AND status IN ?", batchID, []StagedStatus{StagedStatusStaged, StagedStatusApplied}).
+		Update("status", StagedStatusDiscarded).Error; err != nil {
+		return err
+	}
+	return tx.Model(&ServerUpdateBatch{}).
+		Where("id = ? AND status = ?", batchID, UpdateBatchOpen).
+		Updates(map[string]any{"status": UpdateBatchDiscarded, "open_key": nil}).Error
+}
+
+// DiscardOpenUpdateBatchExpecting drops the whole reviewed batch only when it
+// is still the server's open batch at the reviewed revision. The identity check
+// and the row replacement share one transaction, so a replacement batch cannot
+// be deleted by a stale Overview.
+func (s *Store) DiscardOpenUpdateBatchExpecting(ctx context.Context, serverID, batchID string, expectedRevision int64) error {
+	batchID = strings.TrimSpace(batchID)
+	if batchID == "" {
+		return fmt.Errorf("%w: a batch id is required", ErrUpdateBatchConflict)
+	}
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		batch, err := openUpdateBatch(tx, serverID)
+		if err != nil {
+			return err
+		}
+		if batch == nil {
+			return fmt.Errorf("%w: server %s has no open batch", ErrUpdateBatchConflict, serverID)
+		}
+		if batch.ID != batchID {
+			return fmt.Errorf("%w: batch %s is not the reviewed batch %s", ErrUpdateBatchConflict, batch.ID, batchID)
+		}
+		if batch.Revision != expectedRevision {
+			return fmt.Errorf("%w: batch %s changed since it was reviewed", ErrUpdateBatchConflict, batch.ID)
+		}
+		return discardUpdateBatchStateTx(tx, batchID)
+	})
+}
+
+// ErrStagedItemNotFound reports a discard whose reviewed item is missing from
+// the expected batch.
+var ErrStagedItemNotFound = errors.New("staged item not found")
+
+// DiscardBatchItemExpecting drops one reviewed item and closes the batch when
+// it becomes empty. The batch identity/revision check, the item replacement and
+// the empty-batch close share one transaction. A non-nil return carries the
+// discarded content row whose staged bytes are removed after the commit.
+func (s *Store) DiscardBatchItemExpecting(ctx context.Context, serverID, batchID, itemID string, expectedRevision int64) (*StagedContentChange, error) {
+	batchID = strings.TrimSpace(batchID)
+	if batchID == "" {
+		return nil, fmt.Errorf("%w: a batch id is required", ErrUpdateBatchConflict)
+	}
+	var removed *StagedContentChange
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		batch, err := openUpdateBatch(tx, serverID)
+		if err != nil {
+			return err
+		}
+		if batch == nil {
+			return fmt.Errorf("%w: server %s has no open batch", ErrUpdateBatchConflict, serverID)
+		}
+		if batch.ID != batchID {
+			return fmt.Errorf("%w: batch %s is not the reviewed batch %s", ErrUpdateBatchConflict, batch.ID, batchID)
+		}
+		if batch.Revision != expectedRevision {
+			return fmt.Errorf("%w: batch %s changed since it was reviewed", ErrUpdateBatchConflict, batch.ID)
+		}
+
+		var content StagedContentChange
+		err = tx.Where("id = ?", itemID).First(&content).Error
+		switch {
+		case err == nil:
+			if content.ServerID != serverID || content.BatchID != batchID || content.Status != StagedStatusStaged {
+				return ErrStagedItemNotFound
+			}
+			if err := tx.Model(&StagedContentChange{}).
+				Where("id = ? AND status = ?", itemID, StagedStatusStaged).
+				Update("status", StagedStatusDiscarded).Error; err != nil {
+				return err
+			}
+			removed = &content
+		case errors.Is(err, gorm.ErrRecordNotFound):
+			var config StagedConfigChange
+			err = tx.Where("id = ?", itemID).First(&config).Error
+			if err == nil {
+				if config.ServerID != serverID || config.BatchID != batchID || config.Status != StagedStatusStaged {
+					return ErrStagedItemNotFound
+				}
+				if err := tx.Model(&StagedConfigChange{}).
+					Where("id = ? AND status = ?", itemID, StagedStatusStaged).
+					Update("status", StagedStatusDiscarded).Error; err != nil {
+					return err
+				}
+			} else if errors.Is(err, gorm.ErrRecordNotFound) {
+				var runtime StagedRuntimeChange
+				err = tx.Where("id = ?", itemID).First(&runtime).Error
+				switch {
+				case err == nil:
+					if runtime.ServerID != serverID || runtime.BatchID != batchID {
+						return ErrStagedItemNotFound
+					}
+					switch runtime.Status {
+					case StagedStatusStaged:
+						if err := tx.Model(&StagedRuntimeChange{}).
+							Where("id = ? AND status = ?", itemID, StagedStatusStaged).
+							Update("status", StagedStatusDiscarded).Error; err != nil {
+							return err
+						}
+					case StagedStatusApplied:
+						engine, err := runtimePayloadEngineChanged(runtime.Payload)
+						if err != nil {
+							return err
+						}
+						if engine {
+							return fmt.Errorf("%w: runtime item %s was already applied; recreate the container (start, restart, or manual recreate) before discarding it", ErrUpdateBatchConflict, itemID)
+						}
+						// A name-only applied row has no container spec mismatch, so it
+						// can be discarded like a staged item.
+						if err := tx.Model(&StagedRuntimeChange{}).
+							Where("id = ? AND status = ?", itemID, StagedStatusApplied).
+							Update("status", StagedStatusDiscarded).Error; err != nil {
+							return err
+						}
+					default:
+						return ErrStagedItemNotFound
+					}
+				case errors.Is(err, gorm.ErrRecordNotFound):
+					var routing StagedRoutingChange
+					if err := tx.Where("id = ?", itemID).First(&routing).Error; err != nil {
+						if errors.Is(err, gorm.ErrRecordNotFound) {
+							return ErrStagedItemNotFound
+						}
+						return err
+					}
+					if routing.ServerID != serverID || routing.BatchID != batchID {
+						return ErrStagedItemNotFound
+					}
+					switch routing.Status {
+					case StagedStatusStaged, StagedStatusApplied:
+						if err := tx.Model(&StagedRoutingChange{}).
+							Where("id = ? AND status IN ?", itemID, []StagedStatus{StagedStatusStaged, StagedStatusApplied}).
+							Update("status", StagedStatusDiscarded).Error; err != nil {
+							return err
+						}
+					default:
+						return ErrStagedItemNotFound
+					}
+				default:
+					return err
+				}
+			} else {
+				return err
+			}
+		default:
+			return err
+		}
+
+		contentLeft, err := hasBatchContent(tx, batchID)
+		if err != nil {
+			return err
+		}
+		configLeft, err := hasBatchConfig(tx, batchID)
+		if err != nil {
+			return err
+		}
+		runtimeLeft, err := hasPendingBatchRuntime(tx, batchID)
+		if err != nil {
+			return err
+		}
+		routingLeft, err := hasPendingBatchRouting(tx, batchID)
+		if err != nil {
+			return err
+		}
+		if !contentLeft && !configLeft && !runtimeLeft && !routingLeft {
+			return tx.Model(&ServerUpdateBatch{}).
+				Where("id = ? AND status = ?", batchID, UpdateBatchOpen).
+				Updates(map[string]any{"status": UpdateBatchDiscarded, "open_key": nil}).Error
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return removed, nil
+}
+
+// ListDiscardedBatchContent returns discarded content rows in one batch that
+// still record staged bytes, so recovery can remove what a crash left behind.
+func (s *Store) ListDiscardedBatchContent(ctx context.Context, batchID string) ([]StagedContentChange, error) {
+	var rows []StagedContentChange
+	err := s.db.WithContext(ctx).
+		Where("batch_id = ? AND status = ? AND stage_path <> ''", batchID, StagedStatusDiscarded).
+		Order("created_at asc").
+		Find(&rows).Error
+	return rows, err
+}
+
+// ListDiscardedContentWithStagePath returns every discarded content row that
+// still records staged bytes, across all batches and servers. A failed byte
+// removal leaves this row as the durable cleanup marker; startup sweeps it so
+// the removal does not depend on a journal row still existing. Ordering is
+// deterministic so a bounded sweep starts at the same place after a restart.
+func (s *Store) ListDiscardedContentWithStagePath(ctx context.Context) ([]StagedContentChange, error) {
+	var rows []StagedContentChange
+	err := s.db.WithContext(ctx).
+		Where("status = ? AND stage_path <> ''", StagedStatusDiscarded).
+		Order("server_id asc").
+		Order("created_at asc").
+		Order("id asc").
+		Find(&rows).Error
+	return rows, err
+}
+
+// ClearStagedContentStagePath forgets the staged bytes path of a discarded row
+// after they were removed, so later startups do not rescan it. It does not
+// change the row status.
+func (s *Store) ClearStagedContentStagePath(ctx context.Context, id string) error {
+	if id == "" {
+		return errors.New("staged content id is required")
+	}
+	return s.db.WithContext(ctx).Model(&StagedContentChange{}).
+		Where("id = ? AND status = ?", id, StagedStatusDiscarded).
+		Update("stage_path", "").Error
+}
+
 // ListOpenUpdateBatches returns every batch that can still receive or apply updates.
 func (s *Store) ListOpenUpdateBatches(ctx context.Context) ([]ServerUpdateBatch, error) {
 	var rows []ServerUpdateBatch
@@ -95,10 +418,41 @@ func (s *Store) ListOpenUpdateBatches(ctx context.Context) ([]ServerUpdateBatch,
 	return rows, err
 }
 
+// GetUpdateBatch loads one batch record, including a closed one, so a caller can
+// verify which server owns an id before mutating it.
+func (s *Store) GetUpdateBatch(ctx context.Context, id string) (*ServerUpdateBatch, error) {
+	var batch ServerUpdateBatch
+	if err := s.db.WithContext(ctx).Where("id = ?", id).First(&batch).Error; err != nil {
+		return nil, err
+	}
+	return &batch, nil
+}
+
 // OpenUpdateBatch returns the server's open batch, or nil when there is none.
 func (s *Store) OpenUpdateBatch(ctx context.Context, serverID string) (*ServerUpdateBatch, error) {
+	return openUpdateBatch(s.db.WithContext(ctx), serverID)
+}
+
+// HasPendingStagedBatch reports whether the server's open update batch still
+// holds staged config or runtime work. A backup restore replaces the server's
+// data outside that batch, so callers must refuse while this is true instead of
+// silently invalidating reviewed work.
+func (s *Store) HasPendingStagedBatch(ctx context.Context, serverID string) (bool, error) {
+	tx := s.db.WithContext(ctx)
+	batch, err := openUpdateBatch(tx, serverID)
+	if err != nil || batch == nil {
+		return false, err
+	}
+	config, err := hasBatchConfig(tx, batch.ID)
+	if err != nil || config {
+		return config, err
+	}
+	return hasPendingBatchRuntime(tx, batch.ID)
+}
+
+func openUpdateBatch(tx *gorm.DB, serverID string) (*ServerUpdateBatch, error) {
 	var batch ServerUpdateBatch
-	err := s.db.WithContext(ctx).Where("open_key = ?", serverID).First(&batch).Error
+	err := tx.Where("open_key = ? AND status = ?", serverID, UpdateBatchOpen).First(&batch).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, nil
 	}
@@ -108,10 +462,255 @@ func (s *Store) OpenUpdateBatch(ctx context.Context, serverID string) (*ServerUp
 	return &batch, nil
 }
 
+// ErrUpdateBatchConflict signals a batch cannot admit the requested stage.
+var ErrUpdateBatchConflict = errors.New("staged update batch conflict")
+
+// ErrNoOpenUpdateBatch reports a schedule edit when the server has no staged
+// batch left to retarget.
+var ErrNoOpenUpdateBatch = errors.New("no open update batch")
+
+// ensureOpenBatch starts with a write so admission reads and subsequent writes
+// share the same SQLite writer transaction, even when the batch already exists.
+// created reports whether this call inserted the batch, so a join can tell a
+// brand-new batch (whose full window is about to be set) from an existing one.
+func ensureOpenBatch(tx *gorm.DB, serverID string, window UpdateWindow) (*ServerUpdateBatch, bool, error) {
+	batch := ServerUpdateBatch{
+		ID: uuid.NewString(), ServerID: serverID, OpenKey: &serverID,
+		Window: string(window), Status: UpdateBatchOpen,
+	}
+	res := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "open_key"}}, DoNothing: true}).Create(&batch)
+	if res.Error != nil {
+		return nil, false, res.Error
+	}
+	open, err := openUpdateBatch(tx, serverID)
+	if err != nil {
+		return nil, false, err
+	}
+	if open == nil {
+		return nil, false, fmt.Errorf("%w: could not find the open batch for server %s", ErrUpdateBatchConflict, serverID)
+	}
+	return open, res.RowsAffected == 1, nil
+}
+
+// requireBatchAdmission runs after the transaction's first write, so checking
+// ownership and inserting cannot straddle a publish or discard snapshot.
+func requireBatchAdmission(tx *gorm.DB, serverID string) error {
+	var active int64
+	if err := tx.Model(&ServerOperation{}).
+		Where("active_server = ? AND kind IN ?", serverID, []string{"apply-batch", "discard-update-batch"}).
+		Count(&active).Error; err != nil {
+		return err
+	}
+	if active != 0 {
+		return fmt.Errorf("%w: the batch is being published or discarded; retry after it finishes", ErrUpdateBatchConflict)
+	}
+	return nil
+}
+
+func hasBatchContent(tx *gorm.DB, batchID string) (bool, error) {
+	var count int64
+	err := tx.Model(&StagedContentChange{}).
+		Where("batch_id = ? AND status = ?", batchID, StagedStatusStaged).Count(&count).Error
+	return count > 0, err
+}
+
+// hasStagedTarget reports whether the batch already carries a staged row for
+// this kind and live path. The reviewed/fenced path uses it so a second stage
+// cannot quietly add a competing row the reviewer never saw; the unfenced seam
+// intentionally keeps its replace/refresh behaviour.
+func hasStagedTarget(tx *gorm.DB, batchID, kind, targetPath string) (bool, error) {
+	var count int64
+	err := tx.Model(&StagedContentChange{}).
+		Where("batch_id = ? AND kind = ? AND target_path = ? AND status = ?", batchID, kind, targetPath, StagedStatusStaged).
+		Count(&count).Error
+	return count > 0, err
+}
+
+func hasBatchConfig(tx *gorm.DB, batchID string) (bool, error) {
+	var count int64
+	err := tx.Model(&StagedConfigChange{}).
+		Where("batch_id = ? AND status = ?", batchID, StagedStatusStaged).Count(&count).Error
+	return count > 0, err
+}
+
+// closeBatchIfNoPendingWork closes the batch once no staged item remains and
+// no applied engine row still owes a replacement. A full runtime revert uses
+// the same outcome as discarding the last item instead of leaving an empty open
+// batch behind.
+func closeBatchIfNoPendingWork(tx *gorm.DB, batchID string) error {
+	content, err := hasBatchContent(tx, batchID)
+	if err != nil {
+		return err
+	}
+	config, err := hasBatchConfig(tx, batchID)
+	if err != nil {
+		return err
+	}
+	runtime, err := hasPendingBatchRuntime(tx, batchID)
+	if err != nil {
+		return err
+	}
+	routing, err := hasPendingBatchRouting(tx, batchID)
+	if err != nil {
+		return err
+	}
+	if content || config || runtime || routing {
+		return nil
+	}
+	return tx.Model(&ServerUpdateBatch{}).
+		Where("id = ? AND status = ?", batchID, UpdateBatchOpen).
+		Updates(map[string]any{"status": UpdateBatchDiscarded, "open_key": nil}).Error
+}
+
+// HasBatchCronConfig reports whether a legacy independently scheduled cron
+// row still owns the batch. The UI must not present it as a normal window.
+func (s *Store) HasBatchCronConfig(ctx context.Context, batchID string) (bool, error) {
+	return hasBatchCronConfig(s.db.WithContext(ctx), batchID)
+}
+
+func hasBatchCronConfig(tx *gorm.DB, batchID string) (bool, error) {
+	var count int64
+	err := tx.Model(&StagedConfigChange{}).
+		Where("batch_id = ? AND status = ? AND apply_mode = ?", batchID, StagedStatusStaged, StagedApplyScheduled).Count(&count).Error
+	return count > 0, err
+}
+
+func requireNoBatchCronConfig(tx *gorm.DB, batchID string) error {
+	cron, err := hasBatchCronConfig(tx, batchID)
+	if err != nil {
+		return err
+	}
+	if cron {
+		return fmt.Errorf("%w: open batch %s has an independently scheduled config row; apply or discard that config before staging content", ErrUpdateBatchConflict, batchID)
+	}
+	return nil
+}
+
+func sameApplyInstant(a, b *time.Time) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.Equal(*b)
+}
+
+func batchWindowMatches(batch *ServerUpdateBatch, window UpdateWindow, applyAt *time.Time, idleMinutes int) bool {
+	stored := UpdateWindow(batch.Window)
+	switch stored {
+	case UpdateWindow(StagedApplyOnRestart), UpdateWindow(StagedApplyScheduled):
+		// Older config-only batches used the first row's apply mode as the
+		// window. A cron row has its own trigger; it defines no timed window.
+		stored = UpdateWindowNextRestart
+	}
+	return stored == window && batch.IdleMinutes == idleMinutes && sameApplyInstant(batch.ApplyAt, applyAt)
+}
+
+func batchWindowConflict(batch *ServerUpdateBatch, window UpdateWindow, applyAt *time.Time, idleMinutes int) error {
+	return fmt.Errorf("%w: open batch %s has window %q (at %v, idle %d) with reviewed changes; refusing conflicting window %q (at %v, idle %d)",
+		ErrUpdateBatchConflict, batch.ID, batch.Window, batch.ApplyAt, batch.IdleMinutes, window, applyAt, idleMinutes)
+}
+
 // SetBatchIdleSince records when the current idle stretch started.
 // A nil value clears it, which is what a player joining does.
 func (s *Store) SetBatchIdleSince(ctx context.Context, id string, since *time.Time) error {
 	return s.db.WithContext(ctx).Model(&ServerUpdateBatch{}).Where("id = ?", id).Update("idle_since", since).Error
+}
+
+func setBatchWindow(tx *gorm.DB, batch *ServerUpdateBatch, window UpdateWindow, mode StagedApplyMode, applyAt *time.Time, idleMinutes int) error {
+	changed := !batchWindowMatches(batch, window, applyAt, idleMinutes)
+	if batch.Window != string(window) || changed {
+		updates := map[string]any{
+			"window": string(window), "apply_at": applyAt, "idle_minutes": idleMinutes,
+			"revision":   gorm.Expr("revision + 1"),
+			"updated_at": time.Now(),
+		}
+		if changed {
+			updates["idle_since"] = nil
+		}
+		if err := tx.Model(batch).Updates(updates).Error; err != nil {
+			return err
+		}
+		batch.Window, batch.ApplyAt, batch.IdleMinutes = string(window), applyAt, idleMinutes
+		batch.Revision++
+	}
+	// Repair older non-cron rows with a different tuple, leaving matching
+	// rows and independent cron schedules untouched.
+	var configs []StagedConfigChange
+	if err := tx.Where("batch_id = ? AND status = ? AND apply_mode <> ?", batch.ID, StagedStatusStaged, StagedApplyScheduled).
+		Find(&configs).Error; err != nil {
+		return err
+	}
+	var stale []string
+	for _, config := range configs {
+		if config.ApplyMode != mode || config.IdleMinutes != idleMinutes || !sameApplyInstant(config.ApplyAt, applyAt) {
+			stale = append(stale, config.ID)
+		}
+	}
+	if len(stale) == 0 {
+		return nil
+	}
+	return tx.Model(&StagedConfigChange{}).Where("id IN ?", stale).Updates(map[string]any{
+		"apply_mode": string(mode), "apply_at": applyAt, "idle_minutes": idleMinutes,
+	}).Error
+}
+
+// UpdateOpenBatchWindow changes the one open batch's apply window without
+// applying, discarding, or adding a config diff. The caller's batch id and
+// revision are always enforced, including zero for a legacy batch, so the first
+// optimistic window edit cannot overwrite a concurrent change or a replacement
+// batch. A legacy cron row owns its own trigger, so retargeting that batch is
+// refused.
+func (s *Store) UpdateOpenBatchWindow(ctx context.Context, serverID, expectedBatchID string, window UpdateWindow, applyAt *time.Time, idleMinutes int, expectedRevision int64) (*ServerUpdateBatch, error) {
+	mode, err := modeForWindow(window, applyAt, idleMinutes)
+	if err != nil {
+		return nil, err
+	}
+	expectedBatchID = strings.TrimSpace(expectedBatchID)
+	if expectedBatchID == "" {
+		return nil, fmt.Errorf("%w: a batch id is required", ErrUpdateBatchConflict)
+	}
+	var out ServerUpdateBatch
+	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		batch, err := openUpdateBatch(tx, serverID)
+		if err != nil {
+			return err
+		}
+		if batch == nil {
+			return fmt.Errorf("%w: server %s", ErrNoOpenUpdateBatch, serverID)
+		}
+		if err := requireBatchAdmission(tx, serverID); err != nil {
+			return err
+		}
+		if batch.ID != expectedBatchID {
+			return fmt.Errorf("%w: batch %s is not the reviewed batch %s", ErrUpdateBatchConflict, batch.ID, expectedBatchID)
+		}
+		if batch.Revision != expectedRevision {
+			return fmt.Errorf("%w: batch %s changed since it was reviewed", ErrUpdateBatchConflict, batch.ID)
+		}
+		cron, err := hasBatchCronConfig(tx, batch.ID)
+		if err != nil {
+			return err
+		}
+		if cron {
+			return fmt.Errorf("%w: batch %s has an independently scheduled legacy config row; apply or discard it before changing the window", ErrUpdateBatchConflict, batch.ID)
+		}
+		if window != UpdateWindowNextRestart {
+			runtimePending, err := hasPendingBatchRuntime(tx, batch.ID)
+			if err != nil {
+				return err
+			}
+			if runtimePending {
+				return fmt.Errorf("%w: batch %s carries a staged or applied runtime engine change; runtime changes can only wait for the next restart", ErrUpdateBatchConflict, batch.ID)
+			}
+		}
+		if err := setBatchWindow(tx, batch, window, mode, applyAt, idleMinutes); err != nil {
+			return err
+		}
+		return tx.Where("id = ?", batch.ID).First(&out).Error
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &out, nil
 }
 
 // CloseUpdateBatch finishes the open batch so another one can be recorded.

@@ -146,9 +146,16 @@ func (a *worldLifecycleAdapter) StopServer(ctx context.Context, serverID string)
 	}
 	stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), window+15*time.Second)
 	defer cancel()
-	server.Status = storage.StatusStopping
-	if err := a.store.UpdateServer(stopCtx, server); err != nil {
-		return err
+	// The world stop owns only the status it is about to establish. A
+	// whole-row save would roll back a routing claim made while the bind was
+	// stopping the container (OSS-508).
+	if server.Status != storage.StatusStopping {
+		if err := a.store.UpdateServerFields(stopCtx, server.ID, map[string]interface{}{
+			"status": storage.StatusStopping,
+		}); err != nil {
+			return err
+		}
+		server.Status = storage.StatusStopping
 	}
 	if a.servers.proxy != nil {
 		if server.ProxyHostname != "" {
@@ -174,9 +181,15 @@ func (a *worldLifecycleAdapter) StopServer(ctx context.Context, serverID string)
 		return fmt.Errorf("container is %s after the world stop", observed.Status)
 	}
 
-	server.Status = storage.StatusStopped
-	if err := a.store.UpdateServer(stopCtx, server); err != nil {
-		return err
+	// The completed world stop owns only the stopped status; it clears no
+	// identity because a missing container aborts above (OSS-508).
+	if server.Status != storage.StatusStopped {
+		if err := a.store.UpdateServerFields(stopCtx, server.ID, map[string]interface{}{
+			"status": storage.StatusStopped,
+		}); err != nil {
+			return err
+		}
+		server.Status = storage.StatusStopped
 	}
 	if a.servers.bus != nil {
 		a.servers.bus.Emit(stopCtx, events.Event{
@@ -214,17 +227,22 @@ func (a *worldLifecycleAdapter) StartServer(ctx context.Context, serverID string
 		(observed.Status != storage.StatusRunning && observed.Status != storage.StatusStarting) {
 		return fmt.Errorf("container is %s after world restart", observed.Status)
 	}
+	// The world restart owns only the status it established and the start
+	// time. A whole-row save would roll back a routing claim made while the
+	// bind was restarting the container (OSS-508).
 	now := time.Now()
 	server.Status = storage.StatusStarting
 	server.LastStarted = &now
-	if err := a.store.UpdateServer(ctx, server); err != nil {
+	if err := a.store.UpdateServerFields(ctx, server.ID, map[string]interface{}{
+		"status":       storage.StatusStarting,
+		"last_started": now,
+	}); err != nil {
 		return err
 	}
-	if a.servers.proxy != nil && server.ProxyHostname != "" {
-		if err := a.servers.proxy.UpdateServerRoute(server); err != nil {
-			a.servers.log.Warn("world bind: cannot restore proxy route for %s: %v", server.ID, err)
-		}
-	}
+	// Reload the authoritative row: a routing claim may have landed while the
+	// bind was restarting the container, and reprogramming from the
+	// pre-restart snapshot would restore the stale route (OSS-508).
+	a.servers.refreshProxyRouteAfterLifecycle(ctx, server, "world bind")
 	a.servers.auditPower(ctx, "", activity.EventServerStart, server.ID, "")
 	return nil
 }

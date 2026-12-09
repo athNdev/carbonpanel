@@ -1,0 +1,160 @@
+// SPDX-License-Identifier: MPL-2.0
+
+/**
+ * One reactive view of a server's open staged batch for the whole server view.
+ *
+ * The configuration form, the floating action bar and Overview all read this
+ * store instead of keeping private copies. A stage, discard or schedule edit
+ * refreshes it once, so the bar can stop offering "Schedule changes" as soon
+ * as the batch exists and Overview can show the same items.
+ */
+
+import { writable } from 'svelte/store';
+import { rpcClient, silentCallOptions } from '$lib/api/rpc-client';
+import { ConfigApplyWindow } from '$lib/proto/carbonpanel/v1/config_pb';
+import type { ScheduleWindowDraft } from '$lib/features/servers/schedule-window';
+
+export interface ScheduledBatchItem {
+	id: string;
+	kind: string;
+	action: string;
+	summary: string;
+}
+
+export interface ScheduledBatchState {
+	serverId: string;
+	loaded: boolean;
+	loading: boolean;
+	open: boolean;
+	batchId: string;
+	window: 'next_restart' | 'at_time' | 'idle';
+	applyAtUnix: number;
+	idleMinutes: number;
+	revision: number;
+	legacyCron: boolean;
+	items: ScheduledBatchItem[];
+	error: string | null;
+}
+
+const emptyState = (serverId = ''): ScheduledBatchState => ({
+	serverId,
+	loaded: false,
+	loading: false,
+	open: false,
+	batchId: '',
+	window: 'next_restart',
+	applyAtUnix: 0,
+	idleMinutes: 0,
+	revision: 0,
+	legacyCron: false,
+	items: [],
+	error: null
+});
+
+const state = writable<ScheduledBatchState>(emptyState());
+let generation = 0;
+
+export const scheduledBatch = {
+	subscribe: state.subscribe
+};
+
+function protoWindow(window: ConfigApplyWindow): 'next_restart' | 'at_time' | 'idle' {
+	if (window === ConfigApplyWindow.AT_TIME) return 'at_time';
+	if (window === ConfigApplyWindow.IDLE) return 'idle';
+	return 'next_restart';
+}
+
+function protoWindowFor(draft: ScheduleWindowDraft): ConfigApplyWindow {
+	if (draft.choice === 'at_time') return ConfigApplyWindow.AT_TIME;
+	if (draft.choice === 'idle') return ConfigApplyWindow.IDLE;
+	return ConfigApplyWindow.NEXT_RESTART;
+}
+
+/** Clear any previous server's view before its replacement read settles. */
+export function resetScheduledBatch(serverId = ''): void {
+	generation += 1;
+	state.set(emptyState(serverId));
+}
+
+export async function loadScheduledBatch(serverId: string): Promise<void> {
+	if (!serverId) {
+		resetScheduledBatch();
+		return;
+	}
+	const read = ++generation;
+	state.update((current) =>
+		current.serverId === serverId
+			? { ...current, loading: true, error: null }
+			: { ...emptyState(serverId), loading: true }
+	);
+	try {
+		const batch = await rpcClient.config.getUpdateBatch({ serverId });
+		if (read !== generation) return;
+		state.set({
+			serverId,
+			loaded: true,
+			loading: false,
+			open: batch.open,
+			batchId: batch.batchId ?? '',
+			window: protoWindow(batch.window),
+			applyAtUnix: Number(batch.applyAtUnix ?? 0n),
+			idleMinutes: batch.idleMinutes ?? 0,
+			revision: Number(batch.revision ?? 0n),
+			legacyCron: batch.legacyCron ?? false,
+			items: (batch.items ?? []).map((item) => ({
+				id: item.id,
+				kind: item.kind,
+				action: item.action,
+				summary: item.summary
+			})),
+			error: null
+		});
+	} catch (error) {
+		if (read !== generation) return;
+		console.error(error);
+		state.update((current) => ({
+			...current,
+			serverId,
+			loaded: true,
+			loading: false,
+			error: error instanceof Error ? error.message : 'Failed to read scheduled changes'
+		}));
+	}
+}
+
+export function refreshScheduledBatch(serverId: string): Promise<void> {
+	return loadScheduledBatch(serverId);
+}
+
+/**
+ * Change the apply window of the open batch. The expected batch id and revision
+ * come from the read that the operator reviewed; a stale one is refused by the
+ * backend instead of silently overwriting or retargeting a replacement batch.
+ */
+export async function rescheduleScheduledBatch(
+	serverId: string,
+	draft: ScheduleWindowDraft,
+	expectedBatchId: string,
+	expectedRevision: number
+): Promise<void> {
+	try {
+		await rpcClient.config.updateServerConfig(
+			{
+				serverId,
+				updates: {},
+				updateBatchWindow: true,
+				window: protoWindowFor(draft),
+				applyAtUnix: draft.choice === 'at_time' ? BigInt(draft.applyAtUnix) : 0n,
+				idleMinutes: draft.choice === 'idle' ? draft.idleMinutes : 0,
+				expectedBatchId,
+				expectedBatchRevision: BigInt(expectedRevision || 0)
+			},
+			// The edit dialog shows the refusal inline; a silent RPC would
+			// otherwise duplicate the same message as a toast.
+			silentCallOptions
+		);
+	} finally {
+		// A refusal must leave the authoritative window on screen too.
+		await refreshScheduledBatch(serverId).catch(() => {});
+	}
+}

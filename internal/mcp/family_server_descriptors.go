@@ -15,7 +15,7 @@ package mcp
 // FamilyServerToolCount is the number of executable coverage-gap tools. It is
 // pinned by TestFamilyServerDescriptorInventory so the exported list cannot
 // drift silently.
-const FamilyServerToolCount = 51
+const FamilyServerToolCount = 55
 
 // FamilyServerExcludedRPCCount is the single mounted RPC in these families that
 // stays out of the tool set: automatic Docker daemon discovery. Its exact
@@ -99,6 +99,14 @@ type FamilyServerToolDescriptor struct {
 // compact declaration so the exported list stays mechanically consistent.
 func famDesc(service, name, method, scope string, class Class, mutation, confirm bool, description string, args ...FamilyServerArg) FamilyServerToolDescriptor {
 	build := PanelBuildStableV140
+	if service == "ServerService" {
+		switch method {
+		case "ExportServerArchive", "PreviewServerArchive":
+			build = PanelBuildServerPortability
+		case "PauseServer", "DeepSleepServer":
+			build = PanelBuildServerModes
+		}
+	}
 	return FamilyServerToolDescriptor{
 		Name: name, Procedure: "/carbonpanel.v1." + service + "/" + method,
 		Service: "carbonpanel.v1." + service, Method: method,
@@ -159,6 +167,13 @@ func buildFamilyServerDescriptors() []FamilyServerToolDescriptor {
 			famIDArg("id", "exact server id"), famBoolArg("confirm", "must be true to clear logs")),
 		famDesc("ServerService", "get_next_available_port", "GetNextAvailablePort", "servers/read", ClassSafe, false, false,
 			"Report the next free host port and current port usage. Read-only."),
+		famDesc("ServerService", "export_server_archive", "ExportServerArchive", "files/read[server_id]", ClassReview, false, false,
+			"Prepare a verified ZIP or tar.gz export of one stopped server. Returns a scoped download session.",
+			famIDArg("server_id", "exact stopped server id"),
+			FamilyServerArg{Name: "format", Kind: FamilyArgEnum, Required: true, Allowed: []string{"zip", "tar.gz"}}),
+		famDesc("ServerService", "preview_server_archive", "PreviewServerArchive", "servers/create", ClassSafe, false, false,
+			"Validate one caller-owned server archive and report destination requirements.",
+			famIDArg("upload_id", "caller-owned completed archive upload"), famOptIDArg("node_id", "known destination node")),
 		famDesc("ServerService", "create_server", "CreateServer", "servers/create", ClassReview, true, true,
 			"Create one server from bounded scalar options. Requires confirm=true and a request_id.",
 			famTextArg("name", maxIDLen, true, "exact server name"),
@@ -168,7 +183,8 @@ func buildFamilyServerDescriptors() []FamilyServerToolDescriptor {
 			famIntArg("max_players", 1, 200, false, 0, "player cap"),
 			famIntArg("memory", 256, 65536, false, 0, "memory in MiB"),
 			famOptIDArg("node_id", "known configured node id only; no discovery"),
-			famOptIDArg("request_id", "idempotency key"),
+			famOptIDArg("request_id", "idempotency key, required with archive_upload_id"),
+			famOptIDArg("archive_upload_id", "caller-owned completed archive upload"),
 			famBoolArg("start_immediately", "start after creation"),
 			famBoolArg("confirm", "must be true to create a server")),
 		famDesc("ServerService", "update_server", "UpdateServer", "servers/update[id]", ClassReview, true, true,
@@ -184,6 +200,14 @@ func buildFamilyServerDescriptors() []FamilyServerToolDescriptor {
 		famDesc("ServerService", "recreate_server", "RecreateServer", "servers/restart[id]", ClassReview, true, true,
 			"Destroy and recreate one server container from its retained data. Requires confirm=true.",
 			famIDArg("id", "exact server id"), famBoolArg("confirm", "must be true to recreate a container")),
+		famDesc("ServerService", "pause_server", "PauseServer", "servers/stop[id]", ClassReview, true, true,
+			"Freeze one running server with the cgroup freezer while retaining its container and world. Requires confirm=true.",
+			famIDArg("id", "exact server id"), famOptIDArg("request_id", "idempotency key"),
+			famBoolArg("confirm", "must be true to freeze a server")),
+		famDesc("ServerService", "deep_sleep_server", "DeepSleepServer", "servers/stop[id]", ClassReview, true, true,
+			"Park one running server into deep sleep while retaining its world and proxy route. Requires confirm=true.",
+			famIDArg("id", "exact server id"), famOptIDArg("request_id", "idempotency key"),
+			famBoolArg("confirm", "must be true to put a server into deep sleep")),
 		famDesc("ServerService", "list_server_players", "ListServerPlayers", "servers/read[server_id]", ClassSafe, false, false,
 			"Read the live online player list for one server. Read-only metrics; no health endpoint.",
 			famIDArg("server_id", "exact server id")),
@@ -216,10 +240,13 @@ func buildFamilyServerDescriptors() []FamilyServerToolDescriptor {
 			"Read one server's categorized config. password-typed and secret-named values are redacted.",
 			famIDArg("server_id", "exact server id")),
 		famDesc("ConfigService", "update_server_config", "UpdateServerConfig", "server_config/update[server_id]", ClassReview, true, true,
-			"Apply bounded config updates to one server; prefer stage=true. Requires confirm=true.",
+			"Apply bounded config updates to one server. An immediate apply requires a confirmed stop; stage=true is the path while the instance is active and joins the batch id, revision and window read at call time, or the reviewed id and revision when supplied. Requires confirm=true.",
 			famIDArg("server_id", "exact server id"),
 			famMapArg("updates", 16, maxIDLen, 1024, "bounded key/value updates"),
 			famBoolArg("stage", "record the diff without recreating the container"),
+			famOptIDArg("expected_batch_id", "reviewed open-batch id; required with expected_batch_revision"),
+			FamilyServerArg{Name: "expected_batch_revision", Kind: FamilyArgInt, Min: 0,
+				Description: "reviewed open-batch revision; omit to join the batch as read"},
 			famBoolArg("confirm", "must be true to change config")),
 		famDesc("ConfigService", "get_update_batch", "GetUpdateBatch", "server_config/read[server_id]", ClassSafe, false, false,
 			"Read one server's open staged batch. Read-only.", famIDArg("server_id", "exact server id")),
@@ -410,14 +437,18 @@ var familyServerSources = map[string]string{
 	"/carbonpanel.v1.ServerService/GetServerLogs":               "internal/rbac/mapping.go:52; proto/carbonpanel/v1/server.proto:26",
 	"/carbonpanel.v1.ServerService/ClearServerLogs":             "internal/rbac/mapping.go:53; proto/carbonpanel/v1/server.proto:28",
 	"/carbonpanel.v1.ServerService/GetNextAvailablePort":        "internal/rbac/mapping.go:54; proto/carbonpanel/v1/server.proto:30",
+	"/carbonpanel.v1.ServerService/ExportServerArchive":         "internal/rbac/mapping.go:67; proto/carbonpanel/v1/server.proto:34",
+	"/carbonpanel.v1.ServerService/PreviewServerArchive":        "internal/rbac/mapping.go:68; proto/carbonpanel/v1/server.proto:36",
 	"/carbonpanel.v1.ServerService/CreateServer":                "internal/rbac/mapping.go:55; proto/carbonpanel/v1/server.proto:32",
 	"/carbonpanel.v1.ServerService/UpdateServer":                "internal/rbac/mapping.go:56; proto/carbonpanel/v1/server.proto:34",
 	"/carbonpanel.v1.ServerService/DeleteServer":                "internal/rbac/mapping.go:57; proto/carbonpanel/v1/server.proto:36",
-	"/carbonpanel.v1.ServerService/RecreateServer":              "internal/rbac/mapping.go:61; proto/carbonpanel/v1/server.proto:44",
-	"/carbonpanel.v1.ServerService/SendCommand":                 "internal/rbac/mapping.go:62; proto/carbonpanel/v1/server.proto:46",
-	"/carbonpanel.v1.ServerService/UploadToMCLogs":              "internal/rbac/mapping.go:63; proto/carbonpanel/v1/server.proto:48",
-	"/carbonpanel.v1.ServerService/MigrateServer":               "internal/rbac/mapping.go:64; proto/carbonpanel/v1/server.proto:50",
-	"/carbonpanel.v1.ServerService/ListServerPlayers":           "internal/rbac/mapping.go:65; proto/carbonpanel/v1/server.proto:52",
+	"/carbonpanel.v1.ServerService/RecreateServer":              "internal/rbac/mapping.go:63; proto/carbonpanel/v1/server.proto:48",
+	"/carbonpanel.v1.ServerService/PauseServer":                 "internal/rbac/mapping.go:60; proto/carbonpanel/v1/server.proto:42",
+	"/carbonpanel.v1.ServerService/DeepSleepServer":             "internal/rbac/mapping.go:61; proto/carbonpanel/v1/server.proto:44",
+	"/carbonpanel.v1.ServerService/SendCommand":                 "internal/rbac/mapping.go:64; proto/carbonpanel/v1/server.proto:50",
+	"/carbonpanel.v1.ServerService/UploadToMCLogs":              "internal/rbac/mapping.go:65; proto/carbonpanel/v1/server.proto:52",
+	"/carbonpanel.v1.ServerService/MigrateServer":               "internal/rbac/mapping.go:66; proto/carbonpanel/v1/server.proto:54",
+	"/carbonpanel.v1.ServerService/ListServerPlayers":           "internal/rbac/mapping.go:67; proto/carbonpanel/v1/server.proto:56",
 	"/carbonpanel.v1.ConfigService/GetServerConfig":             "internal/rbac/mapping.go:76; proto/carbonpanel/v1/config.proto:19",
 	"/carbonpanel.v1.ConfigService/UpdateServerConfig":          "internal/rbac/mapping.go:77; proto/carbonpanel/v1/config.proto:21",
 	"/carbonpanel.v1.ConfigService/GetUpdateBatch":              "internal/rbac/mapping.go:78; proto/carbonpanel/v1/config.proto:23",
@@ -547,7 +578,7 @@ var FamilyServerExcludedSurfaces = []FamilyServerExcludedSurface{
 	},
 	{Surface: "/ws", Service: "WebSocket hub", Reason: ExcludeBrowserHandshake, Source: "internal/rpc/server.go:278", Equivalent: "none (browser private handshake)", Detail: "Browser console/log/event hub."},
 	{Surface: "/api/v1/auth/oidc/login, /callback, /exchange", Service: "AuthService", Reason: ExcludeBrowserHandshake, Source: "internal/rpc/server.go:287-294; internal/auth/oidc.go:596-627", Equivalent: "none (browser session bootstrap)", Detail: "IdP handshake; exchange redeems a one-time code for a session token."},
-	{Surface: "/healthz, /readyz, /health/detail", Service: "platform", Reason: ExcludeNoTypedClient, Source: "internal/rpc/server.go:282-284", Equivalent: "none (public probes)", Detail: "Public read-only liveness probes; deliberately no health-endpoint tool."},
+	{Surface: "/healthz, /readyz, /readyz/detail, /health/detail", Service: "platform", Reason: ExcludeNoTypedClient, Source: "internal/rpc/server.go:280-286", Equivalent: "none (public probes)", Detail: "Public read-only liveness probes; deliberately no health-endpoint tool."},
 	{Surface: "gRPC reflection v1/v1alpha", Service: "platform", Reason: ExcludePrivateProtocol, Source: "internal/rpc/server.go:252-274", Equivalent: "tools/list for MCP tool discovery", Detail: "Reflection enumerates the registered Connect services."},
 	{Surface: "CLI maintenance (list/ports/release-port/resolve)", Service: "platform", Reason: ExcludeMaintenance, Source: "cmd/carbon-panel/operations.go:19-30", Equivalent: "resolve_operation (mounted RPC)", Detail: "Operator-only maintenance path; the UI-facing RPC equivalent is listed above."},
 	{Surface: "/api/v1/upload/, /api/v1/download/", Service: "UploadService/FileService", Scope: "uploads/*, files/*", Reason: ExcludeNoTypedClient, Source: "internal/rpc/server.go:296-300", Equivalent: "none in this family (byte transport primitives owned by other families)", Detail: "Streaming byte transport, out of family scope."},

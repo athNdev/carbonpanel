@@ -36,6 +36,17 @@ opt-out clears it. The wake runs on a bounded background budget; the gate is
 released inside the single `WakeServer` call, never held by an unbounded detached
 owner.
 
+# Manual operator modes
+
+`PauseServer` and `DeepSleepServer` use the same managers as idle policy:
+`PauseServer` freezes a running container (`HibernateServer`);
+`DeepSleepServer` parks it (`SleepServer`). Both refuse a server that is not
+running or has another journaled lifecycle operation, and fail closed with
+`UNAVAILABLE` without a manager. Both are `servers/stop` scoped to the server
+id; `StartServer` unwakes a frozen or deeply asleep server. A recovered health
+probe clears `Unhealthy` back to `Running`, so a brief pause/resume blip does
+not leave the manual modes refusing.
+
 # Known gap
 
 Hibernation and deep sleep share `internal/docker/idle.go`. Each manager still

@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"net"
 	"net/http"
@@ -227,6 +228,80 @@ func relativeBindSource(serverDataPath, source string) (string, bool) {
 	return rel, serverDataPath != "" && source != "" && err == nil && filepath.IsLocal(rel)
 }
 
+// prepareServerDataDirs creates the server data directory and its work temp on
+// a filesystem this process can actually see.
+//
+// A local node and a remote node with no declared storage layout use the panel
+// path directly (the historical behavior). A remote node on shared storage is
+// visible through the controller's mount of that storage, so the mapped
+// controller-side path is the one to create — creating the node-side path
+// would only put an unrelated directory on the panel host. Storage that lives
+// only on the node has no controller-visible path; the container mount creates
+// the tree there, and creation is skipped rather than guessed.
+func (c *Client) prepareServerDataDirs(serverDataPath string) error {
+	if c.nodeStorage.IsLocal || c.nodeStorage.StorageRoot == "" {
+		// A remote daemon does not share this process's filesystem. Creating
+		// the panel-side path would only make an unrelated directory and
+		// would also make a data root look measurable when the controller
+		// cannot actually see the daemon's world. Docker's CreateMountpoint
+		// owns the bind source on that node.
+		if c.IsRemote() {
+			return nil
+		}
+		if err := os.MkdirAll(serverDataPath, 0755); err != nil {
+			return fmt.Errorf("failed to create server data directory: %w", err)
+		}
+		if err := ensureServerWorkTemp(serverDataPath); err != nil {
+			return fmt.Errorf("failed to create server work temp directory: %w", err)
+		}
+		return nil
+	}
+
+	visiblePath, err := nodestorage.EnsureDataRoot(c.nodeStorage, serverDataPath)
+	if err != nil {
+		// The storage is reachable only from the node (or the controller mount
+		// is absent). Docker creates the bind source and work temp when the
+		// container is created.
+		return nil
+	}
+	if err := ensureServerWorkTemp(visiblePath); err != nil {
+		// The mount is visible but not writable by this process (for example a
+		// read-only controller mount). Leave creation to the container mount
+		// rather than failing the create for a directory the daemon can make.
+		return nil
+	}
+	return nil
+}
+
+// worldQuotaRoot returns the controller-visible directory whose measured bytes
+// are compared with storage.world_quota_mb. The daemon bind source is not
+// necessarily visible to this process (a containerised panel sees the volume
+// mount, not the host path; a remote node sees its own storage root), so
+// measuring the bind source returns zero and silently disables admission.
+// Local, legacy and identical-path clients measure the server data path as
+// this process sees it; only a node with its own storage layout (a non-empty
+// StorageRoot, as in bindSource) is mapped through the controller's mount. A
+// root that is not visible is reported as unknown so the quota fails closed
+// instead of admitting a world it did not measure.
+func (c *Client) worldQuotaRoot(server *models.Server) (string, bool) {
+	if c == nil || server == nil || strings.TrimSpace(server.DataPath) == "" {
+		return "", false
+	}
+	root := server.DataPath
+	if node := c.nodeStorage; node.Name != "" && !node.IsLocal && node.StorageRoot != "" {
+		mapped, err := nodestorage.MapDataPath(node, server.DataPath)
+		if err != nil {
+			return "", false
+		}
+		root = mapped
+	}
+	info, err := os.Stat(root)
+	if err != nil || !info.IsDir() {
+		return "", false
+	}
+	return root, true
+}
+
 // Fetches the docker images manifest from itzg
 func fetchDockerImages() ([]DockerImageTag, error) {
 	// Check cache first
@@ -238,9 +313,11 @@ func fetchDockerImages() ([]DockerImageTag, error) {
 	}
 	dockerCache.mu.RUnlock()
 
-	// Fetch new manifest
+	// Fetch new manifest. Resolve the host with address-family fallback so a
+	// resolved but unreachable IPv6 address cannot block a working IPv4 route.
 	client := &http.Client{
-		Timeout: 10 * time.Second,
+		Timeout:   10 * time.Second,
+		Transport: utils.NewFamilyFallbackTransport(),
 	}
 
 	resp, err := client.Get(dockerImagesURL)
@@ -713,7 +790,10 @@ func ApplyOverrides(overrides *v1.DockerOverrides, config *container.Config, hos
 		hostConfig.ReadonlyRootfs = true
 	}
 	if len(overrides.GetSecurityOpt()) > 0 {
-		hostConfig.SecurityOpt = overrides.GetSecurityOpt()
+		// Merge instead of replace so no-new-privileges survives a custom
+		// seccomp or AppArmor profile. ValidateDockerSecurityOpts refuses a
+		// conflicting value before this runs.
+		hostConfig.SecurityOpt = mergeSecurityOpts(hostConfig.SecurityOpt, overrides.GetSecurityOpt())
 	}
 
 	// Apply PIDs limit (fork bomb guard)
@@ -784,11 +864,9 @@ func applyServerRootfs(hostConfig *container.HostConfig, config *container.Confi
 	}
 	config.Env = append(filteredEnv, skipNsswitchConfEnv+"=TRUE")
 	applyServerWorkTemp(config, hostConfig)
-	for i := range hostConfig.Mounts {
-		if hostConfig.Mounts[i].Target == "/data" {
-			hostConfig.Mounts[i].ReadOnly = false
-		}
-	}
+	// The base /data bind is writable. A read-only /data override is left in
+	// place so runtimeprofile refuses it before create instead of silently
+	// widening the mount and letting the bootstrap fail later.
 }
 
 // validateServerPorts rejects out-of-range container-side ports before any
@@ -1026,17 +1104,12 @@ func (c *Client) CreateContainer(ctx context.Context, server *models.Server, ser
 	// A remote daemon owns the bind source path. Creating it in the panel
 	// process would only create an unrelated local directory with the same
 	// name; CreateMountpoint asks Docker to create it on the target node.
-	// Work temp is a subdirectory of this bind. A local panel creates it
-	// with the sticky mode the game user can write. A remote daemon creates
-	// the same directory from the container mount, on the node that holds
-	// the world.
-	if !c.IsRemote() {
-		if err := os.MkdirAll(dataPath, 0755); err != nil {
-			return "", fmt.Errorf("failed to create server data directory: %w", err)
-		}
-		if err := ensureServerWorkTemp(dataPath); err != nil {
-			return "", fmt.Errorf("failed to create server work temp directory: %w", err)
-		}
+	// Work temp is a subdirectory of this bind. A panel whose filesystem can
+	// see the server data (same host, a translated mapping, or a controller
+	// mount of the node's shared storage) pre-creates the directory with the
+	// sticky mode the game user can write, using the controller-side path.
+	if err := c.prepareServerDataDirs(server.DataPath); err != nil {
+		return "", err
 	}
 
 	config := &container.Config{
@@ -1125,12 +1198,27 @@ func (c *Client) CreateContainer(ctx context.Context, server *models.Server, ser
 	ApplyOverrides(server.DockerOverrides, config, hostConfig)
 	applyServerRootfs(hostConfig, config, server.DockerOverrides)
 
+	// Qualify daemon capabilities once, before the create path decides whether
+	// the configured writable-layer cap can actually be enforced. The same
+	// snapshot feeds the runtime profile below.
+	var enforcement *DaemonEnforcement
+	if e, enfErr := c.DaemonEnforcement(ctx); enfErr != nil {
+		c.log.Warn("Runtime qualification could not read Docker daemon capabilities: %v", enfErr)
+	} else {
+		enforcement = &e
+	}
+
 	// A writable-layer cap only applies to a writable root. A read-only root
 	// cannot grow, and the world is a bind mount either way, so setting
 	// storage-opt on a read-only container would advertise a limit that can
 	// never take effect.
-	if !hostConfig.ReadonlyRootfs {
-		ApplyDiskQuota(hostConfig, c.config.ContainerWritableMB)
+	quota, quotaErr := ApplyDiskQuotaIfSupported(hostConfig, c.config.ContainerWritableMB, !hostConfig.ReadonlyRootfs, enforcement)
+	if quotaErr != nil {
+		return "", fmt.Errorf("server %s: %w", server.ID, quotaErr)
+	}
+	if quota.RequestedMB > 0 {
+		c.log.Debug("Writable-layer disk quota for server %s: supported=%t applied=%t reason=%s",
+			server.ID, quota.Supported, quota.Applied, quota.Reason)
 	}
 
 	// Qualify the fully-resolved configuration before the daemon is asked to
@@ -1144,19 +1232,16 @@ func (c *Client) CreateContainer(ctx context.Context, server *models.Server, ser
 	spec.WritableLayerMB = c.config.ContainerWritableMB
 	spec.WorldQuotaMB = c.config.WorldQuotaMB
 	if spec.WorldQuotaMB > 0 {
-		n, worldErr := files.WorldBytes(dataPath)
-		if worldErr != nil {
+		if root, ok := c.worldQuotaRoot(server); !ok {
+			c.log.Warn("World quota measurement failed for server %s: world data is not visible to the controller", server.ID)
+		} else if n, worldErr := files.WorldBytes(root); worldErr != nil {
 			c.log.Warn("World quota measurement failed for server %s: %v", server.ID, worldErr)
 		} else {
 			spec.WorldBytes = n
 			spec.WorldBytesKnown = true
 		}
 	}
-	if enforcement, enfErr := c.DaemonEnforcement(ctx); enfErr != nil {
-		c.log.Warn("Runtime qualification could not read Docker daemon capabilities: %v", enfErr)
-	} else {
-		spec.Daemon = &enforcement
-	}
+	spec.Daemon = enforcement
 	profile := DescribeRuntime(spec)
 	for _, issue := range profile.Issues {
 		if issue.Severity == RuntimeWarning {
@@ -1493,6 +1578,41 @@ func (c *Client) ResolveModuleContainerPreferring(ctx context.Context, moduleID,
 	}
 
 	return inspectToSummary(inspectResult.Container), nil
+}
+
+// ListModuleContainers returns every container that carries this module's
+// label within the current installation, matching the label and installation
+// scope used by ResolveModuleContainerPreferring. Unlike identity resolution it
+// is not trying to pick one container: it returns all matches, including a
+// retained replacement, so a full delete can remove every sidecar the module
+// owns without touching a foreign installation.
+func (c *Client) ListModuleContainers(ctx context.Context, moduleID string) ([]string, error) {
+	if strings.TrimSpace(moduleID) == "" {
+		return nil, fmt.Errorf("list module containers: module id is empty")
+	}
+
+	ctx, cancel := boundedCall(ctx)
+	defer cancel()
+
+	filterArgs := make(client.Filters)
+	filterArgs.Add("label", fmt.Sprintf("carbon-panel.module.id=%s", moduleID))
+	filterArgs = c.filterByInstallation(filterArgs)
+
+	listResult, err := c.docker.ContainerList(ctx, client.ContainerListOptions{
+		All:     true,
+		Filters: filterArgs,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list module containers: label lookup failed: %w", err)
+	}
+
+	ids := make([]string, 0, len(listResult.Items))
+	for _, item := range listResult.Items {
+		if item.ID != "" {
+			ids = append(ids, item.ID)
+		}
+	}
+	return ids, nil
 }
 
 // pickModuleContainer chooses the sidecar that should be adopted when more
@@ -2049,6 +2169,29 @@ func (c *Client) GetContainerStats(ctx context.Context, containerID string) (*Co
 	}, nil
 }
 
+// demuxExecStream copies the multiplexed output of a hijacked exec attach
+// stream into out. The copy runs in its own goroutine so a stream that stalls
+// after the exec has been created cannot pin the caller: cancellation closes
+// the attach connection through closeStream, which unblocks the pending read,
+// then waits for the copy to finish before returning ctx.Err(). A nil result
+// means the stream reached EOF; the caller still inspects the exit code.
+func demuxExecStream(ctx context.Context, src io.Reader, closeStream func(), out io.Writer) error {
+	copied := make(chan error, 1)
+	go func() {
+		_, err := stdcopy.StdCopy(out, out, src)
+		copied <- err
+	}()
+
+	select {
+	case err := <-copied:
+		return err
+	case <-ctx.Done():
+		closeStream()
+		<-copied
+		return ctx.Err()
+	}
+}
+
 // Runs shell command, script, or executable inside the container and returns the output
 func (c *Client) Exec(ctx context.Context, containerID string, execCmd []string) (string, error) {
 	// Create exec configuration
@@ -2071,12 +2214,19 @@ func (c *Client) Exec(ctx context.Context, containerID string, execCmd []string)
 	if err != nil {
 		return "", fmt.Errorf("failed to attach to exec: %w", err)
 	}
-	defer attachResp.Close()
+	// The deferred close and the cancellation path in demuxExecStream share
+	// this guard so the hijacked connection is never closed twice.
+	var closeAttachOnce sync.Once
+	closeAttach := func() {
+		closeAttachOnce.Do(attachResp.Close)
+	}
+	defer closeAttach()
 
-	// Read output using stdcopy to demultiplex the stream
+	// Read output using stdcopy to demultiplex the stream. A stalled attach
+	// stream is released on context cancellation instead of leaking the exec
+	// connection past the caller's deadline.
 	var outputBuf bytes.Buffer
-	_, err = stdcopy.StdCopy(&outputBuf, &outputBuf, attachResp.Reader)
-	if err != nil {
+	if err := demuxExecStream(ctx, attachResp.Reader, closeAttach, &outputBuf); err != nil {
 		return "", fmt.Errorf("failed to read exec output: %w", err)
 	}
 
@@ -2315,6 +2465,12 @@ func loaderVersionEnv(server *models.Server) []string {
 		return nil
 	}
 	return []string{fmt.Sprintf("%s=%s", key, version)}
+}
+
+// BuildEnvFromConfig exposes the environment handed to the managed image so
+// restore tests can assert effective startup values without starting Docker.
+func BuildEnvFromConfig(config *models.ServerConfig) []string {
+	return buildEnvFromConfig(config)
 }
 
 func buildEnvFromConfig(config *models.ServerConfig) []string {

@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/athNdev/carbon-panel/internal/config"
 	storage "github.com/athNdev/carbon-panel/internal/db"
 	"github.com/athNdev/carbon-panel/internal/docker"
 	"github.com/athNdev/carbon-panel/pkg/logger"
@@ -31,8 +32,21 @@ type fakeStagedStore struct {
 
 type fakeLifecycleStore struct {
 	*fakeStagedStore
-	serverConfig *storage.ServerConfig
-	server       *storage.Server
+	serverConfig         *storage.ServerConfig
+	server               *storage.Server
+	runtimeEnginePending bool
+}
+
+func (f *fakeLifecycleStore) HasAppliedRuntimeEngineChange(context.Context, string) (bool, error) {
+	return f.runtimeEnginePending, nil
+}
+
+func (f *fakeLifecycleStore) ConsumeAppliedRuntimeEngineChanges(context.Context, string) (int64, error) {
+	if !f.runtimeEnginePending {
+		return 0, nil
+	}
+	f.runtimeEnginePending = false
+	return 1, nil
 }
 
 func (f *fakeLifecycleStore) GetServerConfig(context.Context, string) (*storage.ServerConfig, error) {
@@ -49,21 +63,43 @@ func (f *fakeLifecycleStore) UpdateServer(_ context.Context, server *storage.Ser
 	return nil
 }
 
+func (f *fakeLifecycleStore) UpdateServerFields(_ context.Context, id string, fields map[string]interface{}) error {
+	if f.server == nil || f.server.ID != id {
+		f.server = &storage.Server{ID: id}
+	}
+	for key, value := range fields {
+		switch key {
+		case "container_id":
+			f.server.ContainerID, _ = value.(string)
+		case "status":
+			f.server.Status, _ = value.(storage.ServerStatus)
+		}
+	}
+	return nil
+}
+
 func (f *fakeLifecycleStore) ClearEphemeralConfigFields(context.Context, string) error { return nil }
 
 type fakeLifecycleDocker struct {
-	result *docker.RecreateContainerResult
-	err    error
-	starts []string
+	result        *docker.RecreateContainerResult
+	err           error
+	startErr      error
+	onStart       func()
+	starts        []string
+	recreateCalls int
 }
 
 func (f *fakeLifecycleDocker) RecreateContainer(context.Context, string, *storage.Server, *storage.ServerConfig) (*docker.RecreateContainerResult, error) {
+	f.recreateCalls++
 	return f.result, f.err
 }
 
 func (f *fakeLifecycleDocker) StartContainer(_ context.Context, id string) error {
 	f.starts = append(f.starts, id)
-	return nil
+	if f.onStart != nil {
+		f.onStart()
+	}
+	return f.startErr
 }
 
 func (f *fakeStagedStore) ListStagedConfigChanges(_ context.Context, serverID string, status storage.StagedStatus) ([]*storage.StagedConfigChange, error) {
@@ -172,7 +208,7 @@ func TestRecreateForPendingStagedConfigPersistsPartialContainerID(t *testing.T) 
 	}
 	server := &storage.Server{ID: "srv-1", ContainerID: "old-id", Status: storage.StatusRunning}
 
-	handled, err := recreateForPendingStagedConfig(ctx, store, client, nil, server, true, true, nil)
+	handled, err := recreateForPendingStagedConfig(ctx, store, client, nil, server, true, true, nil, nil)
 	require.True(t, handled)
 	require.Error(t, err)
 	require.NotNil(t, store.server)
@@ -194,7 +230,7 @@ func TestPrepareDeepSleepWakeRecreatesWithoutStartingOrAdvancingLastStarted(t *t
 	client := &fakeLifecycleDocker{result: &docker.RecreateContainerResult{NewContainerID: "replacement-id"}}
 	server := &storage.Server{ID: "srv-1", ContainerID: "old-id", Status: storage.StatusDeepSleep}
 
-	handled, err := recreateForPendingStagedConfig(ctx, store, client, nil, server, false, false, nil)
+	handled, err := recreateForPendingStagedConfig(ctx, store, client, nil, server, false, false, nil, nil)
 	require.NoError(t, err)
 	require.True(t, handled)
 	assert.Equal(t, "replacement-id", server.ContainerID)
@@ -265,7 +301,7 @@ func TestRecreateForPendingStagedConfigRollbackOnStartFailure(t *testing.T) {
 	failClient := &failingStartDocker{fakeLifecycleDocker: client, failOn: "replacement-id-2"}
 	server := &storage.Server{ID: "srv-1", ContainerID: "old-id", Status: storage.StatusStopped}
 
-	handled, err := recreateForPendingStagedConfig(ctx, store, failClient, nil, server, true, true, nil)
+	handled, err := recreateForPendingStagedConfig(ctx, store, failClient, nil, server, true, true, nil, nil)
 	require.True(t, handled)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to start recreated server")
@@ -282,4 +318,49 @@ func (f *failingStartDocker) StartContainer(ctx context.Context, id string) erro
 		return fmt.Errorf("start failed for container %s", id)
 	}
 	return f.fakeLifecycleDocker.StartContainer(ctx, id)
+}
+
+// TestRecreateForPendingStagedConfigRevalidatesMemoryCapacity proves the
+// scheduler publication path rechecks the owning node after a staged memory
+// value reaches the live row and compensates before touching the container.
+func TestRecreateForPendingStagedConfigRevalidatesMemoryCapacity(t *testing.T) {
+	ctx := context.Background()
+	dbName := strings.NewReplacer("/", "_", " ", "_").Replace(t.Name())
+	store, err := storage.NewSQLiteStore(&config.Config{
+		Database: config.DatabaseConfig{
+			Path:           fmt.Sprintf("file:%s?mode=memory&cache=shared", dbName),
+			AutoMigrate:    true,
+			MaxConnections: 5,
+		},
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+	require.NoError(t, store.Migrate())
+
+	server := &storage.Server{
+		ID: "scheduler-memory", Name: "Scheduler Memory", NodeID: "local",
+		Memory: 2048, Status: storage.StatusStopped, ContainerID: "old-container",
+		DataPath: t.TempDir(), MCVersion: "1.21.1", ModLoader: storage.ModLoaderFabric, DockerImage: "java21",
+	}
+	require.NoError(t, store.CreateServer(ctx, server))
+	require.NoError(t, store.SaveServerConfig(ctx, store.CreateDefaultServerConfig(server.ID)))
+	_, err = store.StageServerRuntimeUpdateExpectingRevision(ctx, server.ID, map[string]any{
+		storage.RuntimeFieldMemory: 4096,
+	}, storage.UpdateWindowNextRestart, nil, 0, "", 0)
+	require.NoError(t, err)
+
+	client := &fakeLifecycleDocker{result: &docker.RecreateContainerResult{NewContainerID: "replacement"}}
+	capacityErr := fmt.Errorf("node local lacks memory capacity for 4096 MB")
+	handled, err := recreateForPendingStagedConfig(ctx, store, client, logger.New(), server, true, true, nil,
+		func(context.Context, *storage.Server) error { return capacityErr }, nil)
+	require.True(t, handled)
+	require.ErrorIs(t, err, capacityErr)
+	require.Zero(t, client.recreateCalls, "a capacity refusal must stop before recreating the container")
+
+	live, getErr := store.GetServer(ctx, server.ID)
+	require.NoError(t, getErr)
+	require.Equal(t, 2048, live.Memory, "compensation restores the reviewed live memory")
+	rows, listErr := store.ListStagedRuntimeChanges(ctx, server.ID, storage.StagedStatusStaged)
+	require.NoError(t, listErr)
+	require.Len(t, rows, 1, "the memory change remains staged for a later retry")
 }

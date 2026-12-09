@@ -43,13 +43,16 @@ import (
 	"github.com/athNdev/carbon-panel/internal/scheduler"
 	"github.com/athNdev/carbon-panel/internal/serverruntime"
 	"github.com/athNdev/carbon-panel/internal/staging"
+	"github.com/athNdev/carbon-panel/pkg/download"
 	"github.com/athNdev/carbon-panel/pkg/files"
 	"github.com/athNdev/carbon-panel/pkg/logger"
 	v1 "github.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1"
 	"github.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1/carbonpanelv1connect"
+	"github.com/athNdev/carbon-panel/pkg/upload"
 	"github.com/athNdev/carbon-panel/pkg/utils"
 	"github.com/containerd/errdefs"
 	"github.com/google/uuid"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -73,6 +76,8 @@ type ServerService struct {
 	store            *storage.Store
 	docker           *docker.Client
 	storageResolver  *nodestorage.Resolver
+	archiveDownloads *download.Manager
+	archiveUploads   *upload.Manager
 	hostMemoryMB     func(context.Context, string) (int64, error)
 	hostPortBound    func(int) bool
 	removeData       func(string) error
@@ -82,7 +87,7 @@ type ServerService struct {
 	placementEngine  *docker.PlacementEngine
 	sender           *command.Sender
 	config           *config.Config
-	proxy            *proxy.Manager
+	proxy            serverRouter
 	log              *logger.Logger
 	logStreamer      *logger.LogStreamer
 	metricsCollector *metrics.Collector
@@ -90,13 +95,35 @@ type ServerService struct {
 	bus              *events.Bus
 	enforcer         *rbac.Enforcer
 
+	// moduleAuthorizer is the named-profile RBAC seam for a staged module
+	// recreate. It is normally the same enforcer; nil fails closed.
+	moduleAuthorizer ModuleAuthorizer
+
 	// admission is the shared in-process start gate. It is supplied by the
 	// composition root and serializes same-node starts across RPC and scheduler
 	// entrypoints. Nil fails closed at the acquire helper.
 	admission *serverruntime.AdmissionCoordinator
 
+	// hibernation and deepSleep are the managers that own the freeze and the
+	// stop-to-zero lifecycles. They are supplied by the composition root so an
+	// operator can move a running server into either mode on demand. Nil fails
+	// closed: the RPC reports that the mode is not configured.
+	hibernation serverFreezer
+	deepSleep   serverSleeper
+
 	daemonInfoMu sync.Mutex
 	daemonInfo   map[string]daemonEnforcementCache
+
+	// inspectArchiveContainer is the stopped-export observation seam. It
+	// returns the live container status and effective bind mounts from the
+	// owning node; tests replace it so archive verification never needs a real
+	// Docker daemon.
+	inspectArchiveContainer func(ctx context.Context, nodeID, containerID string) (archiveContainerObservation, error)
+
+	// archiveSubmissionMu serializes same-request archive submissions in this
+	// controller so two retries cannot both reclaim and re-place one durable
+	// destination.
+	archiveSubmissionMu keyedMutex
 }
 
 // beginServerLifecycleTransition claims the lifecycle transition for a server
@@ -127,7 +154,36 @@ func (s *ServerService) recreateStagedModule(ctx context.Context, moduleID strin
 	if s.moduleManager == nil {
 		return errors.New("module recreate is not configured")
 	}
+	// A staged change is applied from the same request that starts or restarts
+	// the server, so the named-profile decision must match the module service.
+	if err := s.checkStagedModuleConfinement(ctx, moduleID); err != nil {
+		return err
+	}
+	// This callback only runs from a user StartServer/RestartServer request
+	// after the preflight grant above. The manager may therefore provision the
+	// module even if its persisted marker is stale; background restart paths
+	// never set this context grant and must present a valid marker.
+	ctx = module.WithHostExtensionProvisioningGrant(ctx)
 	return s.moduleManager.RecreateModule(ctx, moduleID)
+}
+
+// checkStagedModuleConfinement is the preflight form of recreateStagedModule:
+// it resolves the stored module and template and demands the named-profile
+// grant without touching a container. StartServer and RestartServer run it
+// across the batch before CommitNextRestartFiles mutates any live row or file,
+// so a denial never depends on an undo running after that mutation.
+func (s *ServerService) checkStagedModuleConfinement(ctx context.Context, moduleID string) error {
+	return requireStoredModuleConfinement(ctx, s.store, s.moduleAuthorizer, moduleID)
+}
+
+// stagedContentError preserves an authorization refusal raised by the staged
+// module recreate callback. Other staged-content failures stay internal.
+func stagedContentError(err error) error {
+	var connectErr *connect.Error
+	if errors.As(err, &connectErr) {
+		return connectErr
+	}
+	return connect.NewError(connect.CodeInternal, fmt.Errorf("failed to apply staged content: %w", err))
 }
 
 func (s *ServerService) getDockerClientStrict(nodeID string) (*docker.Client, error) {
@@ -193,6 +249,69 @@ func hostPorts(ports []*v1.AdditionalPort, proxied bool) []storage.HostPort {
 		})
 	}
 	return out
+}
+
+// additionalPortRuntimeChanged compares the fields that change the container's
+// published ports. A label-only edit is still persisted, but it does not need
+// a Docker check, lease replacement or recreation.
+func additionalPortRuntimeChanged(current, requested []*v1.AdditionalPort) bool {
+	return !slices.Equal(additionalPortRuntimeKeys(current), additionalPortRuntimeKeys(requested))
+}
+
+func additionalPortRuntimeKeys(ports []*v1.AdditionalPort) []string {
+	keys := make([]string, 0, len(ports))
+	for _, port := range ports {
+		if port == nil {
+			continue
+		}
+		protocol := strings.ToLower(strings.TrimSpace(port.GetProtocol()))
+		if protocol == "" {
+			protocol = "tcp"
+		}
+		keys = append(keys, fmt.Sprintf("%d/%d/%s/%t", port.GetContainerPort(), port.GetHostPort(), protocol, port.GetExposePublic()))
+	}
+	slices.Sort(keys)
+	return keys
+}
+
+// dockerOverridesEqual treats absent and empty overrides as the same effective
+// container spec. A whole-form client can therefore echo either shape without
+// forcing a recreation.
+func dockerOverridesEqual(current, requested *v1.DockerOverrides) bool {
+	if current == nil {
+		current = &v1.DockerOverrides{}
+	}
+	if requested == nil {
+		requested = &v1.DockerOverrides{}
+	}
+	return proto.Equal(current, requested)
+}
+
+// recreationRetryRequired reports whether an update must re-attempt a failed
+// recreation even though the stored row already matches the request. UpdateServer
+// persists the requested runtime values before Docker replaces the container, so
+// a failed recreation leaves the desired state ahead of the running container. An
+// operator retry of the same request must therefore try the replacement again
+// instead of treating those values as unchanged.
+func recreationRetryRequired(server *storage.Server, msg *v1.UpdateServerRequest) bool {
+	if server == nil || msg == nil || server.Status != storage.StatusError {
+		return false
+	}
+	clearNeedsRetry := msg.GetClearAdditionalPorts() && len(server.AdditionalPorts) > 0
+	// Every field that takes part in container recreation must keep the
+	// recreation pending. Omitting one (Memory, port, runtime versions or the
+	// image) lets a whole-form retry match the already-persisted desired row
+	// and report a saved update against the unreplaced container.
+	return msg.GetMaxPlayers() > 0 ||
+		msg.GetMemory() > 0 ||
+		msg.Port != nil ||
+		msg.GetMcVersion() != "" ||
+		msg.GetModLoader() != "" ||
+		msg.LoaderVersion != nil ||
+		msg.GetDockerImage() != "" ||
+		clearNeedsRetry ||
+		len(msg.GetAdditionalPorts()) > 0 ||
+		msg.GetDockerOverrides() != nil
 }
 
 func (s *ServerService) checkAdditionalHostPorts(ctx context.Context, nodeID string, ports []*v1.AdditionalPort) error {
@@ -275,6 +394,74 @@ func (s *ServerService) SetAdmissionCoordinator(c *serverruntime.AdmissionCoordi
 	s.admission = c
 }
 
+// serverRouter is the proxy routing surface owned by the server lifecycle.
+// *proxy.Manager satisfies it; a nil seam disables route updates.
+type serverRouter interface {
+	UpdateServerRoute(server *storage.Server) error
+	RemoveServerRoute(serverID string) error
+	StopDirectKnock(serverID string)
+}
+
+// refreshProxyRouteAfterLifecycle reprograms the proxy route for a server that
+// just started, resumed, restarted or was recreated. It reloads the
+// authoritative row instead of trusting the pre-operation snapshot: a routing
+// claim may have rewritten the hostname, listener or status while the
+// container was being manipulated, and replaying the stale snapshot would
+// restore the old route until a later re-read (OSS-508). Reload failures only
+// warn; the reconciler re-programs routes on the next status pass.
+func (s *ServerService) refreshProxyRouteAfterLifecycle(ctx context.Context, server *storage.Server, operation string) {
+	if s.proxy == nil {
+		return
+	}
+	routeServer, err := s.store.GetServer(ctx, server.ID)
+	if err != nil {
+		s.log.Warn("Failed to reload server %s before proxy route update after %s: %v", server.ID, operation, err)
+		return
+	}
+	if routeServer.ProxyHostname == "" {
+		return
+	}
+	if err := s.proxy.UpdateServerRoute(routeServer); err != nil {
+		s.log.Warn("Failed to update proxy route after %s for server %s: %v", operation, server.ID, err)
+	}
+}
+
+// serverFreezer freezes a running server container with the cgroup freezer.
+// The hibernation manager satisfies it.
+type serverFreezer interface {
+	HibernateServer(ctx context.Context, serverID string) error
+}
+
+// serverSleeper parks a running server container into deep sleep. The deep
+// sleep manager satisfies it.
+type serverSleeper interface {
+	SleepServer(ctx context.Context, serverID string) error
+}
+
+// SetHibernationManager supplies the manager that freezes a container with the
+// cgroup freezer so an operator can freeze a running server on demand. A nil
+// manager clears the seam: the RPC then fails closed instead of calling a nil
+// receiver.
+func (s *ServerService) SetHibernationManager(m *docker.HibernationManager) {
+	if m == nil {
+		s.hibernation = nil
+		return
+	}
+	s.hibernation = m
+}
+
+// SetDeepSleepManager supplies the manager that stops a container into deep
+// sleep so an operator can park a running server on demand. A nil manager
+// clears the seam: the RPC then fails closed instead of calling a nil
+// receiver.
+func (s *ServerService) SetDeepSleepManager(m *docker.DeepSleepManager) {
+	if m == nil {
+		s.deepSleep = nil
+		return
+	}
+	s.deepSleep = m
+}
+
 // acquireNodeAdmission claims the per-node gate before a capacity check. The
 // caller must defer the returned release at function scope so the gate is held
 // through runtime mutation and status persistence. A refusal or cancellation
@@ -340,7 +527,23 @@ func statusAfterContainerRecreation(previous storage.ServerStatus, wasRunning bo
 	return storage.StatusStopped
 }
 
-func (s *ServerService) selectNodeWithHostCapacity(ctx context.Context, strategy docker.PlacementStrategy, requestedMemoryMB int64) (*storage.Node, error) {
+// replacementSuccessFields returns only the columns a successful container
+// replacement owns: identity, the status the caller actually established, and
+// optionally the start timestamp. It deliberately omits routing and every
+// other column so a ClaimServerRouting that raced the replacement is not
+// rolled back to the pre-operation snapshot.
+func replacementSuccessFields(server *storage.Server, includeLastStarted bool) map[string]interface{} {
+	fields := map[string]interface{}{
+		"container_id": server.ContainerID,
+		"status":       server.Status,
+	}
+	if includeLastStarted && server.LastStarted != nil {
+		fields["last_started"] = *server.LastStarted
+	}
+	return fields
+}
+
+func (s *ServerService) selectNodeWithHostCapacity(ctx context.Context, strategy docker.PlacementStrategy, req docker.PlacementRequest) (*storage.Node, error) {
 	nodes, err := s.store.ListNodesWithStats(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("failed to query Docker nodes: %w", err)
@@ -370,9 +573,16 @@ func (s *ServerService) selectNodeWithHostCapacity(ctx context.Context, strategy
 	}
 	wg.Wait()
 
-	eligible := docker.FilterEligibleNodes(nodes, requestedMemoryMB)
+	// Disk admission uses the collector's measured per-server data and the
+	// node filesystem capacity. Without a metric the node capacity stays 0 and
+	// disk-reserving requests exclude that node (fail-closed); requests with no
+	// disk requirement are unaffected.
+	s.populateNodeDiskStats(ctx, nodes)
+
+	eligible := docker.FilterEligibleNodesForRequest(nodes, req)
 	if len(eligible) == 0 {
-		return nil, fmt.Errorf("no reachable Docker node has capacity for %d MB", requestedMemoryMB)
+		return nil, fmt.Errorf("no reachable Docker node has capacity for %d MB memory and %d MB disk (including sidecar and backup overhead)",
+			req.TotalMemoryMB(), req.TotalDiskMB())
 	}
 	switch strategy {
 	case docker.StrategyLeastServers:
@@ -382,6 +592,116 @@ func (s *ServerService) selectNodeWithHostCapacity(ctx context.Context, strategy
 	default:
 		return docker.SelectLeastMemory(eligible), nil
 	}
+}
+
+// configuredDiskLimitMB is the server's configured writable-layer plus
+// world-data cap. World data is bind-mounted, so this is the only configured
+// bound on how large the server's disk footprint may become.
+func (s *ServerService) configuredDiskLimitMB(server *storage.Server) int64 {
+	if server == nil || s.config == nil {
+		return 0
+	}
+	return int64(s.config.Storage.ContainerWritableMB) + int64(s.config.Storage.WorldQuotaMB)
+}
+
+// placementRequestFor builds the full admission reservation for a server:
+// configured memory, the configured writable-layer and world-disk caps, a
+// backup staging copy, and any module sidecar memory. World data is
+// bind-mounted, so its configured cap has to be reserved even though Docker
+// storage-opt cannot bound it.
+func (s *ServerService) placementRequestFor(ctx context.Context, server *storage.Server) docker.PlacementRequest {
+	req := docker.PlacementRequest{}
+	if server == nil {
+		return req
+	}
+	req.MemoryMB = int64(server.Memory)
+	req.DiskMB = s.configuredDiskLimitMB(server)
+	// Backups stage a full copy in the controller temp directory, so a node
+	// must have room for the data and its staging copy.
+	req.BackupDiskMB = req.DiskMB
+	if s.store != nil && server.ID != "" {
+		modules, err := s.store.ListServerModules(ctx, server.ID)
+		if err == nil {
+			for _, mod := range modules {
+				mem := mod.Memory
+				if mem <= 0 {
+					mem = 512
+				}
+				req.SidecarMemoryMB += int64(mem)
+			}
+		}
+	}
+	return req
+}
+
+// populateNodeDiskStats fills the runtime-only disk admission fields. Existing
+// servers reserve the larger of their configured writable/world cap and their
+// measured usage, doubled for backup staging, so a bind-mounted world cannot
+// grow into space already promised to another server. Node capacity comes from
+// the collector's filesystem total, or from a direct stat of the node's shared
+// storage when the node has no server metrics yet. An unmeasurable node is left
+// at zero and is therefore not admitted for a disk-reserving request.
+func (s *ServerService) populateNodeDiskStats(ctx context.Context, nodes []*storage.Node) {
+	if s.store == nil {
+		return
+	}
+	servers, err := s.store.ListServers(ctx)
+	if err != nil {
+		return
+	}
+	var live map[string]*metrics.ServerMetrics
+	if s.metricsCollector != nil {
+		live = s.metricsCollector.GetAllMetrics()
+	}
+	reservedMB := make(map[string]int64)
+	capacityBytes := make(map[string]int64)
+	for _, server := range servers {
+		reserved := s.configuredDiskLimitMB(server)
+		if m := live[server.ID]; m != nil {
+			if usage := m.DiskUsage >> 20; usage > reserved {
+				reserved = usage
+			}
+			if m.DiskTotal > capacityBytes[server.NodeID] {
+				capacityBytes[server.NodeID] = m.DiskTotal
+			}
+		}
+		// Data plus its staging copy.
+		reservedMB[server.NodeID] += reserved * 2
+	}
+	for _, node := range nodes {
+		node.AllocatedDiskMB = reservedMB[node.ID]
+		node.MaxDiskMB = capacityBytes[node.ID] >> 20
+		if node.MaxDiskMB > 0 {
+			continue
+		}
+		if root := s.nodeDiskRoot(node); root != "" {
+			if space, err := files.GetDiskSpace(root); err == nil && space > 0 {
+				node.MaxDiskMB = space >> 20
+			}
+		}
+	}
+}
+
+// nodeDiskRoot returns the controller-visible filesystem root for a node's
+// shared storage, or "" when the node's storage is not directly reachable.
+func (s *ServerService) nodeDiskRoot(node *storage.Node) string {
+	info := node.StorageInfo()
+	if info.IsLocal {
+		if info.StorageRoot != "" {
+			return info.StorageRoot
+		}
+		if s.config != nil {
+			return s.config.Storage.DataDir
+		}
+		return ""
+	}
+	if nodestorage.RequiresRemoteTransport(info) {
+		return ""
+	}
+	if info.ControllerStorageRoot != "" {
+		return info.ControllerStorageRoot
+	}
+	return info.StorageRoot
 }
 
 // SetClientPool sets the client pool on the service
@@ -436,21 +756,37 @@ func (s *ServerService) auditServerDelete(ctx context.Context, ip string, server
 }
 
 func (s *ServerService) auditServerLifecycle(ctx context.Context, ip, event, serverID, requestID string) {
-	actorID, actorName := "", ""
-	if u := auth.GetUserFromContext(ctx); u != nil {
-		actorID, actorName = u.ID, u.Username
-	}
-	if err := activity.Log(s.store.DB(), activity.Entry{
-		ActorID:    actorID,
-		ActorName:  actorName,
+	s.audit(ctx, auditFields{
 		IP:         ip,
 		Event:      event,
 		SubjectTyp: "server",
 		SubjectID:  serverID,
-		RequestID:  strings.TrimSpace(requestID),
-	}); err != nil {
-		s.log.Error("Audit log failed for %s: %v", event, err)
+		RequestID:  requestID,
+	}, nil)
+}
+
+// auditServerCommand records one attempted console command. It is called only
+// after the request passed lookup, running-state and argument validation, and
+// covers both a successful and a failed send. Only the command verb and its
+// original byte length are stored: arguments can contain credentials and the
+// feed is readable with the scoped activity:read permission.
+func (s *ServerService) auditServerCommand(ctx context.Context, ip, serverID, command string, silent, success bool, sendErr error) {
+	properties := map[string]any{
+		"command":        commandVerb(command),
+		"command_length": len(command),
+		"silent":         silent,
+		"success":        success,
 	}
+	if sendErr != nil {
+		properties["error"] = sendErr.Error()
+	}
+	s.audit(ctx, auditFields{
+		IP:         ip,
+		Event:      activity.EventServerCommand,
+		SubjectTyp: "server",
+		SubjectID:  serverID,
+		ServerID:   serverID,
+	}, properties)
 }
 
 // auditPrivilegedOverrides records an immutable audit log entry whenever privileged
@@ -459,26 +795,15 @@ func (s *ServerService) auditPrivilegedOverrides(ctx context.Context, ip, server
 	if !docker.IsPrivilegedDockerOverride(overrides) {
 		return
 	}
-	actorID, actorName := "", ""
-	if u := auth.GetUserFromContext(ctx); u != nil {
-		actorID, actorName = u.ID, u.Username
-	}
-	fields := docker.PrivilegedOverrideFields(overrides)
-	propsJSON, _ := json.Marshal(map[string]any{
-		"action":          "grant_docker_privileged_overrides",
-		"override_fields": fields,
-	})
-	if err := activity.Log(s.store.DB(), activity.Entry{
-		ActorID:    actorID,
-		ActorName:  actorName,
+	s.audit(ctx, auditFields{
 		IP:         ip,
 		Event:      activity.EventServerPrivilegedOverrides,
 		SubjectTyp: "server",
 		SubjectID:  serverID,
-		Properties: string(propsJSON),
-	}); err != nil {
-		s.log.Error("Audit log failed for %s: %v", activity.EventServerPrivilegedOverrides, err)
-	}
+	}, map[string]any{
+		"action":          "grant_docker_privileged_overrides",
+		"override_fields": docker.PrivilegedOverrideFields(overrides),
+	})
 }
 
 // auditServerImage records a requested image change and whether the daemon
@@ -555,14 +880,13 @@ func NewServerService(
 	if placementEngine == nil && store != nil {
 		placementEngine = docker.NewPlacementEngine(store)
 	}
-	return &ServerService{
+	svc := &ServerService{
 		store:            store,
 		docker:           dockerCli,
 		pool:             pool,
 		placementEngine:  placementEngine,
 		sender:           sender,
 		config:           config,
-		proxy:            proxy,
 		log:              log,
 		logStreamer:      logStreamer,
 		metricsCollector: metricsCollector,
@@ -574,6 +898,17 @@ func NewServerService(
 		admission:  serverruntime.NewAdmissionCoordinator(),
 		daemonInfo: make(map[string]daemonEnforcementCache),
 	}
+	if enforcer != nil {
+		// Avoid storing a typed nil *rbac.Enforcer in the interface: the
+		// confinement gate must see a genuinely missing authorizer.
+		svc.moduleAuthorizer = enforcer
+	}
+	if proxy != nil {
+		// Avoid storing a typed nil *proxy.Manager in the interface: lifecycle
+		// paths must see a genuinely missing router.
+		svc.proxy = proxy
+	}
+	return svc
 }
 
 // checkDockerPrivilegedOverrides enforces that only callers holding the
@@ -730,6 +1065,8 @@ func dbModLoaderToProto(loader storage.ModLoader) v1.ModLoader {
 		return v1.ModLoader_MOD_LOADER_BUKKIT
 	case storage.ModLoaderPurpur:
 		return v1.ModLoader_MOD_LOADER_PURPUR
+	case storage.ModLoaderPufferfish:
+		return v1.ModLoader_MOD_LOADER_PUFFERFISH
 	case storage.ModLoaderSpongeVanilla:
 		return v1.ModLoader_MOD_LOADER_SPONGE_VANILLA
 	case storage.ModLoaderMohist:
@@ -770,6 +1107,8 @@ func protoModLoaderToDB(loader v1.ModLoader) storage.ModLoader {
 		return storage.ModLoaderBukkit
 	case v1.ModLoader_MOD_LOADER_PURPUR:
 		return storage.ModLoaderPurpur
+	case v1.ModLoader_MOD_LOADER_PUFFERFISH:
+		return storage.ModLoaderPufferfish
 	case v1.ModLoader_MOD_LOADER_SPONGE_VANILLA:
 		return storage.ModLoaderSpongeVanilla
 	case v1.ModLoader_MOD_LOADER_MOHIST:
@@ -1031,6 +1370,152 @@ func validateModpackServerSupport(pack *storage.IndexedModpack) error {
 func (s *ServerService) CreateServer(ctx context.Context, req *connect.Request[v1.CreateServerRequest]) (*connect.Response[v1.CreateServerResponse], error) {
 	msg := req.Msg
 
+	serverUUID := uuid.New().String()
+	var imported *archiveImport
+	var archiveIntent *storage.ArchiveImport
+	var archiveCleanup func() error
+	var archiveRelease func()
+	var archiveCleanupNeeded bool
+	var archiveCommitted bool
+	var archivePath string
+	if msg.GetArchiveUploadId() != "" {
+		archiveCtx, cancel := s.beginArchiveRequest(ctx)
+		defer cancel()
+		ctx = archiveCtx
+		// Defaults derived from an archive belong to this invocation.
+		msg = proto.CloneOf(msg)
+		releaseSubmission := s.archiveSubmissionMu.Lock(uploadOwnerID(ctx) + "\x00" + strings.TrimSpace(msg.GetRequestId()))
+		defer releaseSubmission()
+
+		var prior *storage.Server
+		var err error
+		imported, prior, err = s.prepareArchiveImport(ctx, msg)
+		if err != nil {
+			return nil, err
+		}
+		if prior != nil {
+			return connect.NewResponse(&v1.CreateServerResponse{Server: s.toProtoServer(ctx, prior)}), nil
+		}
+		defer func() {
+			if imported.file != nil {
+				_ = imported.file.Close()
+			}
+		}()
+
+		if imported.claim == nil {
+			// New submission: record the destination and the verified content
+			// identity in the same transaction as the idempotency claim.
+			archivePath = s.archiveDataPath(msg.Name, serverUUID)
+			intent, claimed, err := s.store.ClaimArchiveImport(ctx, imported.replayKey, imported.replayKind, serverUUID, archivePath, imported.digest, imported.uploadID)
+			if err != nil {
+				if errors.Is(err, storage.ErrArchiveImportUnproven) {
+					return nil, connect.NewError(connect.CodeFailedPrecondition,
+						errors.New("an earlier submission was interrupted before its destination was recorded; use a new request id and inspect the destination node's server storage"))
+				}
+				return nil, archiveReplayError(err)
+			}
+			if claimed {
+				archiveIntent = intent
+				imported.claim = intent
+			} else {
+				// Another attempt won the claim between the read-only prepare
+				// and this transaction. Adopt its durable intent and validate
+				// the current upload against the recorded content identity.
+				serverUUID = intent.ServerID
+				archiveIntent = intent
+				imported.claim = intent
+			}
+		} else {
+			serverUUID = imported.claim.ServerID
+			archiveIntent = imported.claim
+		}
+
+		// A committed server always wins: answer idempotently before requiring
+		// the upload that may already have expired.
+		committed, exists, getErr := s.committedArchiveServer(ctx, archiveIntent.ServerID)
+		if getErr != nil {
+			return nil, connect.NewError(connect.CodeInternal, errors.New("could not verify the archive destination state"))
+		}
+		if exists {
+			if err := s.verifyCommittedArchiveReplay(ctx, msg.GetArchiveUploadId(), committed.ID, imported.replayKey, imported.replayKind, ""); err != nil {
+				return nil, err
+			}
+			s.settleCommittedArchiveImport(ctx, imported.replayKey)
+			return connect.NewResponse(&v1.CreateServerResponse{Server: s.toProtoServer(ctx, committed)}), nil
+		}
+		// Validate the supplied upload against the durable content identity
+		// before any destination is reclaimed. A restart may use a fresh upload
+		// id only for identical verified content.
+		if imported.file == nil {
+			resumed, err := s.openServerArchive(ctx, msg.GetArchiveUploadId())
+			if err != nil {
+				return nil, err
+			}
+			imported.file = resumed.file
+			imported.verified = resumed.verified
+			imported.digest = resumed.digest
+			imported.uploadID = resumed.uploadID
+		}
+		if err := verifyArchiveClaimIdentity(imported, archiveIntent); err != nil {
+			return nil, err
+		}
+		if err := applyArchiveDefaults(msg, imported.verified.Manifest.Runtime); err != nil {
+			return nil, err
+		}
+		// Only now reclaim the destination this durable intent proves this
+		// submission created.
+		archiveCleanupNeeded = true
+		if err := s.recoverArchiveImport(ctx, archiveIntent); err != nil {
+			return nil, err
+		}
+		archiveCleanupNeeded = false
+		committed, exists, getErr = s.committedArchiveServer(ctx, archiveIntent.ServerID)
+		if getErr != nil {
+			return nil, connect.NewError(connect.CodeInternal, errors.New("could not verify the archive destination state"))
+		}
+		if exists {
+			if err := s.verifyCommittedArchiveReplay(ctx, msg.GetArchiveUploadId(), committed.ID, imported.replayKey, imported.replayKind, ""); err != nil {
+				return nil, err
+			}
+			s.settleCommittedArchiveImport(ctx, imported.replayKey)
+			return connect.NewResponse(&v1.CreateServerResponse{Server: s.toProtoServer(ctx, committed)}), nil
+		}
+		// A failed attempt releases the request claim only after its own
+		// destination is gone. If cleanup cannot prove and remove it, the
+		// durable claim and intent stay so the next retry can recover them.
+		defer func() {
+			// The exact allocation opened for this request is always closed,
+			// whether the request committed or is rolling back.
+			if archiveRelease != nil {
+				defer archiveRelease()
+			}
+			if archiveCommitted {
+				return
+			}
+			if archiveCleanupNeeded {
+				if archiveCleanup == nil {
+					return
+				}
+				if err := archiveCleanup(); err != nil {
+					s.log.Error("Cleanup interrupted archive import %s: %v", serverUUID, err)
+					return
+				}
+			}
+			// Release the durable claim and intent atomically, and only while
+			// this attempt still owns the recorded intent.
+			if archiveIntent == nil {
+				return
+			}
+			if _, err := s.store.ReleaseArchiveImportClaim(context.WithoutCancel(ctx),
+				imported.replayKey, imported.replayKind, archiveIntent.ClaimToken); err != nil {
+				s.log.Error("Release interrupted archive import %s: %v", serverUUID, err)
+			}
+		}()
+		if err := s.store.CheckArchiveServerName(ctx, msg.Name); err != nil {
+			return nil, archiveNameError(err)
+		}
+	}
+
 	if err := s.checkDockerPrivilegedOverrides(ctx, msg.DockerOverrides); err != nil {
 		return nil, err
 	}
@@ -1252,10 +1737,23 @@ func (s *ServerService) CreateServer(ctx context.Context, req *connect.Request[v
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
 	}
 
-	serverUUID := uuid.New().String()
-	serverDataDir := fmt.Sprintf("%s_%s", files.SanitizePathName(msg.Name), serverUUID)
-	serverDataPath := filepath.Join(s.config.Storage.DataDir, "servers", serverDataDir)
+	serverDataPath := archivePath
+	if archiveIntent != nil {
+		serverDataPath = archiveIntent.DataPath
+	}
+	if serverDataPath == "" {
+		serverDataDir := fmt.Sprintf("%s_%s", files.SanitizePathName(msg.Name), serverUUID)
+		serverDataPath = filepath.Join(s.config.Storage.DataDir, "servers", serverDataDir)
+	}
 
+	// Persist the requested provisioning intent with publication. A server
+	// that was explicitly created stopped must be recorded stopped, so a crash
+	// before the asynchronous container provision cannot make the reconciler
+	// recreate and start it behind the operator's back.
+	initialStatus := storage.StatusCreating
+	if !msg.StartImmediately {
+		initialStatus = storage.StatusStopped
+	}
 	server := &storage.Server{
 		ID:              serverUUID,
 		Name:            msg.Name,
@@ -1264,7 +1762,7 @@ func (s *ServerService) CreateServer(ctx context.Context, req *connect.Request[v
 		ModpackLoader:   modpackLoader,
 		MCVersion:       msg.McVersion,
 		LoaderVersion:   loaderVersion,
-		Status:          storage.StatusCreating,
+		Status:          initialStatus,
 		Port:            port,
 		ProxyHostname:   proxyHostname,
 		ProxyListenerID: proxyListenerID,
@@ -1317,7 +1815,7 @@ func (s *ServerService) CreateServer(ctx context.Context, req *connect.Request[v
 		if msg.PlacementStrategy != "" {
 			strategy = docker.PlacementStrategy(strings.ToLower(msg.PlacementStrategy))
 		}
-		selectedNode, err := s.selectNodeWithHostCapacity(ctx, strategy, int64(server.Memory))
+		selectedNode, err := s.selectNodeWithHostCapacity(ctx, strategy, s.placementRequestFor(ctx, server))
 		if err != nil {
 			s.log.Error("Failed to select node using strategy %s: %v", strategy, err)
 			return nil, connect.NewError(connect.CodeResourceExhausted, fmt.Errorf("placement failed: %w", err))
@@ -1344,7 +1842,7 @@ func (s *ServerService) CreateServer(ctx context.Context, req *connect.Request[v
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
 	}
 	releaseClaim := false
-	if requestID != "" {
+	if requestID != "" && imported == nil {
 		owner, claimed, claimErr := s.store.ClaimIdempotencyKey(ctx, requestID, server.ID, "create")
 		if claimErr != nil {
 			code := connect.CodeInternal
@@ -1432,6 +1930,16 @@ func (s *ServerService) CreateServer(ctx context.Context, req *connect.Request[v
 		}
 	}()
 
+	if imported != nil {
+		cleanup, release, err := s.placeArchive(ctx, imported, server)
+		archiveCleanup = cleanup
+		archiveRelease = release
+		archiveCleanupNeeded = cleanup != nil
+		if err != nil {
+			return nil, err
+		}
+	}
+
 	// Serialize capacity check and DB reservation so concurrent create
 	// requests cannot both observe the same free memory and overcommit a node.
 	s.capacityMu.Lock()
@@ -1443,13 +1951,15 @@ func (s *ServerService) CreateServer(ctx context.Context, req *connect.Request[v
 	// Create the world on the node's storage. A remote node with no reachable
 	// mount is refused before a controller-local directory can be mistaken for
 	// the world the remote daemon will use.
-	if _, err := dataRootFor(ctx, s.store, server, true, s.storageResolver); err != nil {
-		s.capacityMu.Unlock()
-		if nodestorage.IsUnavailable(err) {
-			return nil, connect.NewError(connect.CodeUnavailable, err)
+	if imported == nil {
+		if _, err := dataRootFor(ctx, s.store, server, true, s.storageResolver); err != nil {
+			s.capacityMu.Unlock()
+			if nodestorage.IsUnavailable(err) {
+				return nil, connect.NewError(connect.CodeUnavailable, err)
+			}
+			s.log.Error("Failed to create data directory: %v", err)
+			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to create server directory"))
 		}
-		s.log.Error("Failed to create data directory: %v", err)
-		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to create server directory"))
 	}
 
 	// A manual server pack is written through ForNode before the row is kept,
@@ -1469,14 +1979,30 @@ func (s *ServerService) CreateServer(ctx context.Context, req *connect.Request[v
 	}
 
 	// Save to database
-	if err := s.store.CreateServer(ctx, server); err != nil {
+	createRecord := s.store.CreateServer
+	if imported != nil {
+		createRecord = func(ctx context.Context, server *storage.Server) error {
+			return s.store.CreateArchiveServer(ctx, server, archiveGameplaySeed(imported.verified.Gameplay),
+				archiveIntent.RequestKey, imported.digest, imported.uploadID)
+		}
+	}
+	if err := createRecord(ctx, server); err != nil {
 		s.capacityMu.Unlock()
+		if imported != nil {
+			return nil, archiveNameError(err)
+		}
 		s.log.Error("Failed to create server: %v", err)
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to create server"))
+	}
+	if imported != nil {
+		archiveCommitted = true
 	}
 	keepLease = true
 	releaseClaim = false
 	s.capacityMu.Unlock()
+	if imported != nil {
+		s.finishArchiveImport(ctx, archiveIntent)
+	}
 
 	// Get the server config
 	serverConfig, err := s.store.GetServerConfig(ctx, server.ID)
@@ -1608,11 +2134,7 @@ func (s *ServerService) CreateServer(ctx context.Context, req *connect.Request[v
 				s.log.Error("Failed to update server status: %v", err)
 			}
 			// Update proxy route if enabled
-			if s.proxy != nil && server.ProxyHostname != "" {
-				if err := s.proxy.UpdateServerRoute(server); err != nil {
-					s.log.Error("Failed to update proxy route for newly created server: %v", err)
-				}
-			}
+			s.refreshProxyRouteAfterLifecycle(bgCtx, server, "create")
 		} else {
 			// Update status to stopped once container is ready
 			server.Status = storage.StatusStopped
@@ -1630,7 +2152,8 @@ func (s *ServerService) CreateServer(ctx context.Context, req *connect.Request[v
 		s.auditPrivilegedOverrides(ctx, peerIP, server.ID, msg.DockerOverrides)
 	}
 
-	// Return immediately with the server in "creating" state
+	// Return immediately with the server in its recorded provisioning state:
+	// creating when a start was requested, otherwise the safe stopped state.
 	return connect.NewResponse(&v1.CreateServerResponse{
 		Server: s.toProtoServer(ctx, server),
 	}), nil
@@ -1661,16 +2184,57 @@ func (s *ServerService) UpdateServer(ctx context.Context, req *connect.Request[v
 
 	// Check if container recreation is needed
 	needsRecreation := false
+	originalContainerID := server.ContainerID
 	originalMemory := server.Memory
 	originalModLoader := server.ModLoader
+	destinationModLoader := originalModLoader
+	if msg.ModLoader != "" {
+		destinationModLoader = parseModLoaderString(msg.ModLoader)
+	}
 	originalMCVersion := server.MCVersion
 	originalDockerImage := server.DockerImage
+
+	// Pre-flight compatibility gate: refuse a Minecraft version change that
+	// installed content declares incompatible BEFORE any mutation, so a
+	// failed recreation can never leave the new version behind in the
+	// database (the row is persisted before recreation is attempted). When
+	// the loader changes too, scan the content the destination loader will
+	// load without mutating the stored server.
+	if msg.McVersion != "" && msg.McVersion != originalMCVersion {
+		effectiveServer := server
+		if destinationModLoader != originalModLoader {
+			effective := *server
+			effective.ModLoader = destinationModLoader
+			effectiveServer = &effective
+		}
+		if err := s.refuseVersionIncompatibleContent(ctx, effectiveServer, msg.McVersion); err != nil {
+			return nil, err
+		}
+	}
+
 	if msg.DockerImage != "" && msg.DockerImage != originalDockerImage {
 		canonical, imageErr := docker.CanonicalServerImage(msg.DockerImage)
 		if imageErr != nil {
 			return nil, connect.NewError(connect.CodeInvalidArgument, imageErr)
 		}
 		msg.DockerImage = canonical
+	}
+	// Restart-bound runtime values are only applied immediately to a server the
+	// owning node confirms is stopped. An active instance must use the typed
+	// next-restart schedule instead of silently restarting or replacing it.
+	if changed := changedStopOnlyFields(server, msg); len(changed) > 0 {
+		if err := s.confirmStoppedForRuntimeChange(ctx, server); err != nil {
+			return nil, err
+		}
+	}
+	// A failed recreation leaves the requested values already stored and the
+	// row in StatusError. The retry has no changed field for the normal
+	// admission gate above, so re-confirm the stopped window here before any
+	// write. A container that started in the meantime refuses the retry.
+	if recreationRetryRequired(server, msg) {
+		if err := s.confirmPendingRecreationCanProceed(ctx, server); err != nil {
+			return nil, err
+		}
 	}
 	capacityLockHeld := false
 	defer func() {
@@ -1679,11 +2243,23 @@ func (s *ServerService) UpdateServer(ctx context.Context, req *connect.Request[v
 		}
 	}()
 
+	// A contradictory clear carries two mutually exclusive intents. Refuse it
+	// before any mutation (including the memory config write below), while
+	// keeping the running-server admission refusal above authoritative.
+	if msg.ClearDescription && msg.Description != "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("clear_description cannot be combined with a non-empty description"))
+	}
+	if msg.ClearAdditionalPorts && len(msg.AdditionalPorts) > 0 {
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("clear_additional_ports cannot be combined with additional_ports"))
+	}
+
 	// Update fields
 	if msg.Name != "" {
 		server.Name = msg.Name
 	}
-	if msg.Description != "" {
+	if msg.ClearDescription {
+		server.Description = ""
+	} else if msg.Description != "" {
 		server.Description = msg.Description
 	}
 	if msg.Port != nil && int(*msg.Port) != server.Port {
@@ -1717,7 +2293,7 @@ func (s *ServerService) UpdateServer(ctx context.Context, req *connect.Request[v
 		server.Port = newPort
 		needsRecreation = true
 	}
-	if msg.MaxPlayers > 0 {
+	if msg.MaxPlayers > 0 && int(msg.MaxPlayers) != server.MaxPlayers {
 		server.MaxPlayers = int(msg.MaxPlayers)
 		needsRecreation = true
 	}
@@ -1735,20 +2311,21 @@ func (s *ServerService) UpdateServer(ctx context.Context, req *connect.Request[v
 			s.log.Error("Failed to update server config memory: %v", err)
 		}
 	}
-	if msg.ModLoader != "" {
-		newLoader := parseModLoaderString(msg.ModLoader)
-		if newLoader != originalModLoader {
-			server.ModLoader = newLoader
-			server.TPSCommand = minecraft.GetTPSCommand(server.ModLoader)
-			needsRecreation = true
-		}
+	loaderChanged := msg.ModLoader != "" && destinationModLoader != originalModLoader
+	if loaderChanged {
+		server.ModLoader = destinationModLoader
+		server.TPSCommand = minecraft.GetTPSCommand(server.ModLoader)
+		needsRecreation = true
 	}
 	if msg.McVersion != "" && msg.McVersion != originalMCVersion {
 		server.MCVersion = msg.McVersion
 		needsRecreation = true
 	}
-	if msg.LoaderVersion != nil {
-		loaderVersion, err := validateLoaderVersion(server.ModLoader, *msg.LoaderVersion)
+	if msg.LoaderVersion != nil || loaderChanged {
+		// A pin belongs to the loader family that produced it. An explicit value
+		// replaces it; otherwise a loader change clears it and an unchanged
+		// loader still preserves the stored pin.
+		loaderVersion, err := loaderPinForUpdate(originalModLoader, server.LoaderVersion, destinationModLoader, msg.LoaderVersion)
 		if err != nil {
 			return nil, connect.NewError(connect.CodeInvalidArgument, err)
 		}
@@ -1792,8 +2369,11 @@ func (s *ServerService) UpdateServer(ctx context.Context, req *connect.Request[v
 	}
 
 	var rollbackAdditional bool
-	// Handle additional ports update
-	if len(msg.AdditionalPorts) > 0 {
+	var releaseAdditionalLeases bool
+	// Handle additional ports update. An empty list still means "not supplied"
+	// for existing callers; clear_additional_ports is the explicit presence
+	// marker that removes every port, including the last one.
+	if msg.ClearAdditionalPorts || len(msg.AdditionalPorts) > 0 {
 		// Validate additional ports
 		var additionalPorts []*v1.AdditionalPort
 		usedPorts := make(map[string]bool)
@@ -1839,45 +2419,124 @@ func (s *ServerService) UpdateServer(ctx context.Context, req *connect.Request[v
 			})
 		}
 
-		if err := s.checkAdditionalHostPorts(ctx, server.NodeID, additionalPorts); err != nil {
-			return nil, err
-		}
-		proxied := server.ProxyHostname != ""
-		previousPorts := hostPorts(server.AdditionalPorts, proxied)
-		if err := s.store.ReplaceAdditionalPortLeases(ctx, server.NodeID, server.ID, hostPorts(additionalPorts, proxied)); err != nil {
-			if errors.Is(err, storage.ErrPortLeaseHeld) {
-				return nil, connect.NewError(connect.CodeInvalidArgument, err)
+		// A whole-form client may send the ports it loaded unchanged. Only an
+		// effective runtime change needs a host port check, lease replacement
+		// and container recreation; a renamed port label is persisted without
+		// touching Docker.
+		runtimeChanged := additionalPortRuntimeChanged(server.AdditionalPorts, additionalPorts)
+		if runtimeChanged {
+			if err := s.checkAdditionalHostPorts(ctx, server.NodeID, additionalPorts); err != nil {
+				return nil, err
 			}
-			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to reserve additional ports: %w", err))
-		}
-		rollbackAdditional = true
-		defer func() {
-			if rollbackAdditional {
-				_ = s.store.ReplaceAdditionalPortLeases(context.WithoutCancel(ctx), server.NodeID, server.ID, previousPorts)
+			proxied := server.ProxyHostname != ""
+			if len(additionalPorts) > 0 {
+				previous, listErr := s.store.ListAdditionalPortLeases(ctx, server.ID)
+				if listErr != nil {
+					return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to read additional port leases: %w", listErr))
+				}
+				if err := s.store.ReplaceAdditionalPortLeases(ctx, server.NodeID, server.ID, hostPorts(additionalPorts, proxied)); err != nil {
+					if errors.Is(err, storage.ErrPortLeaseHeld) {
+						return nil, connect.NewError(connect.CodeInvalidArgument, err)
+					}
+					return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to reserve additional ports: %w", err))
+				}
+				rollbackAdditional = true
+				defer func(previous []storage.HostPort) {
+					// Restore exactly the binds that existed before this attempt
+					// when Docker reverts to the old container. The persisted row
+					// may already carry the requested ports, so deriving the
+					// rollback set from it would release the old container's
+					// bind. If Docker already advanced to a replacement
+					// identity, the new lease set describes that container.
+					if rollbackAdditional && server.ContainerID == originalContainerID {
+						if err := s.store.ReplaceAdditionalPortLeases(context.WithoutCancel(ctx), server.NodeID, server.ID, previous); err != nil {
+							s.log.Error("Failed to restore additional port leases after recreation failure: %v", err)
+						}
+					}
+				}(previous)
 			}
-		}()
+			// Removing every port keeps the old lease until the replacement
+			// container is authoritative. A failed recreation then cannot
+			// release a bind the restored container still publishes.
+			needsRecreation = true
+		}
 		server.AdditionalPorts = additionalPorts
-		needsRecreation = true
+		if msg.ClearAdditionalPorts {
+			if runtimeChanged {
+				releaseAdditionalLeases = true
+			} else if len(server.AdditionalPorts) == 0 {
+				// An explicit clear of an already-empty set is a no-op. The only
+				// exception is a previous failed clear that left the stored row
+				// empty but the old lease/container binding still in place.
+				leases, listErr := s.store.ListAdditionalPortLeases(ctx, server.ID)
+				if listErr != nil {
+					return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to read additional port leases: %w", listErr))
+				}
+				if len(leases) > 0 {
+					releaseAdditionalLeases = true
+					needsRecreation = true
+				}
+			}
+		}
 	}
 
 	// Handle docker overrides update
 	if msg.DockerOverrides != nil {
-		if err := s.checkDockerPrivilegedOverrides(ctx, msg.DockerOverrides); err != nil {
-			return nil, err
-		}
-		if err := s.checkDockerOverridesConfinement(msg.DockerOverrides, server.DataPath); err != nil {
-			return nil, err
-		}
-
-		// Check that labels do not start with "carbon-panel."
-		for key := range msg.DockerOverrides.Labels {
-			if strings.HasPrefix(key, "carbon-panel.") {
-				return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("docker label keys cannot start with 'carbon-panel.', namespace reserved for internal management"))
+		// A whole-form client re-sends the overrides it loaded. Compare the
+		// effective message first so an unchanged copy neither revalidates nor
+		// triggers recreation.
+		if !dockerOverridesEqual(server.DockerOverrides, msg.DockerOverrides) {
+			if err := s.checkDockerPrivilegedOverrides(ctx, msg.DockerOverrides); err != nil {
+				return nil, err
 			}
-		}
+			if err := s.checkDockerOverridesConfinement(msg.DockerOverrides, server.DataPath); err != nil {
+				return nil, err
+			}
 
-		server.DockerOverrides = msg.DockerOverrides
+			// Check that labels do not start with "carbon-panel."
+			for key := range msg.DockerOverrides.Labels {
+				if strings.HasPrefix(key, "carbon-panel.") {
+					return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("docker label keys cannot start with 'carbon-panel.', namespace reserved for internal management"))
+				}
+			}
+
+			server.DockerOverrides = msg.DockerOverrides
+			needsRecreation = true
+		}
+	}
+
+	// A failed recreation leaves the desired runtime state persisted while the
+	// container still runs the old configuration, so retry the replacement.
+	if recreationRetryRequired(server, msg) {
 		needsRecreation = true
+		// A failed non-clear replacement restored the old lease set while the
+		// stored row already carries the requested ports. Re-reserve the row's
+		// current ports so this retry cannot recreate with unreserved host
+		// binds, and keep the actual pre-retry leases so a repeated failure
+		// restores them instead of releasing the old container's bind. A
+		// pending clear keeps its old lease until the replacement is
+		// authoritative.
+		if !rollbackAdditional && !releaseAdditionalLeases && len(server.AdditionalPorts) > 0 {
+			previous, listErr := s.store.ListAdditionalPortLeases(ctx, server.ID)
+			if listErr != nil {
+				return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to read additional port leases: %w", listErr))
+			}
+			proxied := server.ProxyHostname != ""
+			if err := s.store.ReplaceAdditionalPortLeases(ctx, server.NodeID, server.ID, hostPorts(server.AdditionalPorts, proxied)); err != nil {
+				if errors.Is(err, storage.ErrPortLeaseHeld) {
+					return nil, connect.NewError(connect.CodeInvalidArgument, err)
+				}
+				return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to reserve additional ports: %w", err))
+			}
+			rollbackAdditional = true
+			defer func(previous []storage.HostPort) {
+				if rollbackAdditional && server.ContainerID == originalContainerID {
+					if err := s.store.ReplaceAdditionalPortLeases(context.WithoutCancel(ctx), server.NodeID, server.ID, previous); err != nil {
+						s.log.Error("Failed to restore additional port leases after recreation failure: %v", err)
+					}
+				}
+			}(previous)
+		}
 	}
 
 	// Handle modpack version update
@@ -1922,7 +2581,6 @@ func (s *ServerService) UpdateServer(ctx context.Context, req *connect.Request[v
 		s.log.Error("Failed to update server: %v", err)
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to update server"))
 	}
-	rollbackAdditional = false
 	if capacityLockHeld {
 		s.capacityMu.Unlock()
 		capacityLockHeld = false
@@ -1954,14 +2612,14 @@ func (s *ServerService) UpdateServer(ctx context.Context, req *connect.Request[v
 		if err != nil {
 			s.log.Error("Docker node %q unavailable for recreation: %v", server.NodeID, err)
 			server.Status = storage.StatusError
-			_ = s.store.UpdateServer(ctx, server)
+			_ = s.store.UpdateServerFields(ctx, server.ID, map[string]interface{}{"status": server.Status})
 			return nil, connect.NewError(connect.CodeUnavailable, fmt.Errorf("docker node %q unavailable: %w", server.NodeID, err))
 		}
 		s.prepareServerConfig(ctx, server, serverConfig)
 		result, err := serverruntime.Recreate(ctx, s.store, dockerCli, server, serverConfig)
 		if err != nil {
 			s.log.Error("Failed to recreate container: %v", err)
-			operationErr := fmt.Errorf("server settings were saved, but container recreation failed: %w", err)
+			operationErr := fmt.Errorf("server settings are pending and were not applied: container recreation failed: %w; resolve the failure and retry the same Save to finish the replacement", err)
 			return nil, connect.NewError(connect.CodeInternal, operationErr)
 		} else {
 			server.Status = statusAfterContainerRecreation(server.Status, result.WasRunning)
@@ -1972,15 +2630,235 @@ func (s *ServerService) UpdateServer(ctx context.Context, req *connect.Request[v
 			}
 		}
 
-		if err := s.store.UpdateServer(ctx, server); err != nil {
+		fields := replacementSuccessFields(server, false)
+		if imageApplied {
+			fields["applied_image_id"] = server.AppliedImageID
+			fields["applied_repo_digest"] = server.AppliedRepoDigest
+		}
+		if err := s.store.UpdateServerFields(ctx, server.ID, fields); err != nil {
 			s.log.Error("Failed to update server after container recreation: %v", err)
 			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("container was recreated but server state could not be saved: %w", err))
+		}
+		// The replacement container owns the new lease set now; a later
+		// failure must not restore the ports of the container it replaced.
+		rollbackAdditional = false
+	}
+
+	// An explicit last-port clear keeps the old lease until the replacement
+	// container exists, so a failed recreation never releases a bind that the
+	// restored container still publishes. Only after that authoritative cutover
+	// does the empty set become the stored lease set.
+	if releaseAdditionalLeases {
+		proxied := server.ProxyHostname != ""
+		if err := s.store.ReplaceAdditionalPortLeases(ctx, server.NodeID, server.ID, hostPorts(server.AdditionalPorts, proxied)); err != nil {
+			s.log.Error("Failed to release removed additional port leases: %v", err)
+			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("server settings were saved and the container was recreated, but the removed additional port lease could not be released: %w", err))
 		}
 	}
 
 	return connect.NewResponse(&v1.UpdateServerResponse{
 		Server: s.toProtoServer(ctx, server),
 	}), nil
+}
+
+// StageServerRuntimeUpdate records a typed Server runtime patch in the server's
+// one open update batch. It never writes the live Server row, ServerConfig or
+// Docker; publication waits for the next restart. The RPC is mapped to
+// servers/update, so a config-only grant cannot expose or alter runtime intent.
+func (s *ServerService) StageServerRuntimeUpdate(ctx context.Context, req *connect.Request[v1.StageServerRuntimeUpdateRequest]) (*connect.Response[v1.StageServerRuntimeUpdateResponse], error) {
+	transition, err := beginServerLifecycleTransition(req.Msg.GetServerId())
+	if err != nil {
+		return nil, err
+	}
+	defer transition.Release()
+
+	server, err := s.store.GetServer(ctx, req.Msg.GetServerId())
+	if err != nil {
+		return nil, connect.NewError(connect.CodeNotFound, errors.New("server not found"))
+	}
+	window, applyAt, idleMinutes, err := runtimeStageWindow(req.Msg)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
+	patch, err := s.runtimePatchFromProto(ctx, server, req.Msg.GetPatch())
+	if err != nil {
+		return nil, err
+	}
+	if err := s.confirmScheduledMemoryCapacity(ctx, server, patch); err != nil {
+		return nil, err
+	}
+	_, receipt, err := s.store.StageServerRuntimeUpdateExpectingRevisionReceipt(ctx, server.ID, patch, window, applyAt, idleMinutes, req.Msg.GetExpectedBatchId(), req.Msg.GetExpectedBatchRevision())
+	if err != nil {
+		return nil, connect.NewError(runtimeStageErrorCode(err), err)
+	}
+	response, staged, err := s.stageRuntimeBatchResponse(ctx, server.ID, receipt)
+	if err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&v1.StageServerRuntimeUpdateResponse{
+		Staged: staged,
+		Batch:  response,
+	}), nil
+}
+
+// stageRuntimeBatchResponse projects the receipt captured by the staging
+// transaction. It reads the exact committed batch by id, never the server's
+// current open batch: another writer may have discarded or replaced that batch
+// between the commit and this response. An empty receipt is the durable no-op
+// outcome of a final full revert.
+func (s *ServerService) stageRuntimeBatchResponse(ctx context.Context, serverID string, receipt storage.UpdateBatchReceipt) (*v1.GetUpdateBatchResponse, bool, error) {
+	if receipt.BatchID == "" {
+		// Staging the value back to its live base removes the last item and
+		// closes the now-empty batch, matching item discard. Nothing remains
+		// staged, so report that instead of treating the missing batch as an
+		// internal error.
+		return &v1.GetUpdateBatchResponse{}, false, nil
+	}
+	batch, err := s.store.GetUpdateBatch(ctx, receipt.BatchID)
+	if err != nil {
+		return nil, false, connect.NewError(connect.CodeInternal, err)
+	}
+	if batch.ServerID != serverID {
+		return nil, false, connect.NewError(connect.CodeInternal, errors.New("staged runtime batch belongs to another server"))
+	}
+	response, err := batchResponse(ctx, s.store, batch)
+	if err != nil {
+		return nil, false, err
+	}
+	// Report the identity this mutation committed, even if a later writer moved
+	// the revision. A stale acknowledgement must be refused by the next stage.
+	response.BatchId = receipt.BatchID
+	response.Revision = receipt.Revision
+	if batch.Status != storage.UpdateBatchOpen {
+		// A concurrent discard or publish closed the batch after our commit.
+		// Keep its receipt identity so the caller fails closed on the next
+		// stage instead of adopting a replacement batch.
+		response.Open = false
+	}
+	return response, true, nil
+}
+
+// confirmScheduledMemoryCapacity admits a memory stage only when the owning
+// node can still take the requested allocation. It mirrors the normal
+// UpdateServer memory admission: an increase is checked against the node's
+// allocated total plus the delta; a decrease or unchanged value is not blocked.
+// An unreadable node or Docker host refuses visibly instead of staging a value
+// the next restart cannot safely publish.
+func (s *ServerService) confirmScheduledMemoryCapacity(ctx context.Context, server *storage.Server, patch map[string]any) error {
+	raw, ok := patch[storage.RuntimeFieldMemory]
+	if !ok {
+		return nil
+	}
+	requested, ok := raw.(int)
+	if !ok || requested <= 0 {
+		return connect.NewError(connect.CodeInvalidArgument, errors.New("memory must be a positive number of megabytes"))
+	}
+	if requested <= server.Memory {
+		return nil
+	}
+	return s.checkNodeMemoryCapacity(ctx, server.NodeID, int64(requested)-int64(server.Memory))
+}
+
+func runtimeStageWindow(msg *v1.StageServerRuntimeUpdateRequest) (storage.UpdateWindow, *time.Time, int, error) {
+	switch msg.GetWindow() {
+	case v1.ConfigApplyWindow_CONFIG_APPLY_WINDOW_UNSPECIFIED, v1.ConfigApplyWindow_CONFIG_APPLY_WINDOW_NEXT_RESTART:
+		if msg.GetApplyAtUnix() != 0 || msg.GetIdleMinutes() != 0 {
+			return "", nil, 0, errors.New("next-restart runtime changes do not take an apply time or idle minutes")
+		}
+		return storage.UpdateWindowNextRestart, nil, 0, nil
+	case v1.ConfigApplyWindow_CONFIG_APPLY_WINDOW_AT_TIME:
+		return "", nil, 0, fmt.Errorf("%w: timed runtime changes are not supported", storage.ErrRuntimeWindowUnsupported)
+	case v1.ConfigApplyWindow_CONFIG_APPLY_WINDOW_IDLE:
+		return "", nil, 0, fmt.Errorf("%w: idle runtime changes are not supported", storage.ErrRuntimeWindowUnsupported)
+	default:
+		return "", nil, 0, errors.New("unknown update window")
+	}
+}
+
+// runtimePatchFromProto converts the optional proto fields into the typed
+// runtime map and validates the destination loader/version/image combination.
+func (s *ServerService) runtimePatchFromProto(ctx context.Context, server *storage.Server, patch *v1.ServerRuntimePatch) (map[string]any, error) {
+	if patch == nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("runtime patch is required"))
+	}
+	out := map[string]any{}
+	destination := *server
+	if patch.Name != nil {
+		name := strings.TrimSpace(patch.GetName())
+		if name == "" {
+			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("server name is required"))
+		}
+		out[storage.RuntimeFieldName] = name
+	}
+	if patch.McVersion != nil {
+		version := strings.TrimSpace(patch.GetMcVersion())
+		if version == "" {
+			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("minecraft version is required"))
+		}
+		out[storage.RuntimeFieldMCVersion] = version
+		destination.MCVersion = version
+	}
+	if patch.ModLoader != nil {
+		loader := strings.TrimSpace(patch.GetModLoader())
+		if loader == "" {
+			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("mod loader is required"))
+		}
+		destination.ModLoader = parseModLoaderString(loader)
+		out[storage.RuntimeFieldModLoader] = string(destination.ModLoader)
+	}
+	if patch.LoaderVersion != nil {
+		// A staged patch can sit on an open batch that already changes the
+		// loader, so the live loader is not the destination to validate
+		// against. Record the supplied pin and let the staging transaction
+		// resolve the batch's effective loader. An omitted pin is likewise
+		// resolved there: it clears only when the effective family changes and
+		// otherwise preserves the pin the reviewed batch already carries.
+		out[storage.RuntimeFieldLoaderVersion] = strings.TrimSpace(patch.GetLoaderVersion())
+	}
+	if patch.DockerImage != nil {
+		image := strings.TrimSpace(patch.GetDockerImage())
+		if image == "" {
+			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("docker image is required"))
+		}
+		canonical, err := docker.CanonicalServerImage(image)
+		if err != nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, err)
+		}
+		out[storage.RuntimeFieldDockerImage] = canonical
+		destination.DockerImage = canonical
+	}
+	if patch.Memory != nil {
+		memory := int(patch.GetMemory())
+		if memory <= 0 {
+			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("memory must be a positive number of megabytes"))
+		}
+		out[storage.RuntimeFieldMemory] = memory
+	}
+	if len(out) == 0 {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("no runtime changes supplied"))
+	}
+	if destination.MCVersion != server.MCVersion {
+		if err := s.refuseVersionIncompatibleContent(ctx, &destination, destination.MCVersion); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+func runtimeStageErrorCode(err error) connect.Code {
+	switch {
+	case errors.Is(err, storage.ErrRuntimeWindowUnsupported),
+		errors.Is(err, storage.ErrUpdateBatchConflict),
+		errors.Is(err, storage.ErrNoOpenUpdateBatch):
+		return connect.CodeFailedPrecondition
+	case errors.Is(err, storage.ErrServerNotFound):
+		return connect.CodeNotFound
+	case errors.Is(err, storage.ErrInvalidRuntimePatch):
+		return connect.CodeInvalidArgument
+	default:
+		// An unclassified storage error is unexpected, not a caller mistake.
+		return connect.CodeInternal
+	}
 }
 
 // DeleteServer deletes a server
@@ -2145,6 +3023,9 @@ func createContainerError(err error) *connect.Error {
 	if errors.Is(err, docker.ErrRuntimeIncompatible) {
 		return connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("this server cannot start with the requested image and runtime settings: %w", err))
 	}
+	if errors.Is(err, docker.ErrDockerMandatoryProtection) {
+		return connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("this server has a stored Docker override that would disable a mandatory protection: %w", err))
+	}
 	return connect.NewError(connect.CodeInternal, fmt.Errorf("failed to create server container"))
 }
 
@@ -2237,16 +3118,177 @@ func unsafeDataRemoval(path string) bool {
 	return rest == ""
 }
 
+// startRecreateSettleWindow bounds how long a failed start waits for a
+// mid-termination container to settle before recreation takes over.
+const startRecreateSettleWindow = 30 * time.Second
+
+// startStopWaitPoll is the DB/docker polling cadence while a start waits
+// behind an in-flight stop.
+const startStopWaitPoll = 500 * time.Millisecond
+
+// waitForInFlightStop waits out a stop that still owns the server before a
+// start proceeds. It returns nil when the server is not stopping, when the
+// stop demonstrably finished (status left STOPPING, or the container is
+// observed no longer holding a live JVM), or when the caller's context ends;
+// it returns an aborted error with the waited duration when the budget runs
+// out, so the UI shows a clear refusal instead of appearing to hang.
+func (s *ServerService) waitForInFlightStop(ctx context.Context, server *storage.Server) error {
+	if server.Status != storage.StatusStopping {
+		return nil
+	}
+	budget := s.stopWaitBudget(ctx, server)
+	s.log.Info("start waiting for in-flight stop to finish (server %s, waiting up to %s)", server.ID, budget.Round(time.Second))
+	err := awaitInFlightStop(ctx, server.ID, budget, startStopWaitPoll,
+		func() bool { return docker.ServerTransitionInFlight(server.ID) },
+		func(wctx context.Context) { _ = docker.WaitForServerTransition(wctx, server.ID) },
+		func() bool { return s.stopSettled(ctx, server) })
+	if err != nil {
+		return err
+	}
+	s.log.Info("in-flight stop finished; proceeding with start (server %s)", server.ID)
+	return nil
+}
+
+// awaitInFlightStop is the polling loop behind waitForInFlightStop. The
+// inputs are injected so tests can drive the loop without real Docker or a
+// long budget.
+func awaitInFlightStop(ctx context.Context, serverID string, budget, pollInterval time.Duration,
+	transitionInFlight func() bool, waitForTransition func(context.Context), settled func() bool) error {
+	deadline := time.Now().Add(budget)
+	for {
+		if transitionInFlight() {
+			// The stop still owns the lifecycle transition: block on its
+			// release instead of spinning.
+			wctx, cancel := context.WithDeadline(ctx, deadline)
+			waitForTransition(wctx)
+			cancel()
+		}
+		if settled() {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return connect.NewError(connect.CodeAborted, fmt.Errorf("server is still stopping; the previous stop has not finished (waited %s)", budget.Round(time.Second)))
+		}
+		select {
+		case <-ctx.Done():
+			// The caller went away; the follow-up start attempt will fail
+			// naturally on the dead context.
+			return nil
+		case <-time.After(pollInterval):
+		}
+	}
+}
+
+// stopSettled reports whether the recorded stop has demonstrably finished:
+// the server row left STOPPING, or the container is observed no longer
+// holding a live JVM (a container mid-save still reports running).
+func (s *ServerService) stopSettled(ctx context.Context, server *storage.Server) bool {
+	if fresh, err := s.store.GetServer(ctx, server.ID); err == nil && fresh.Status != storage.StatusStopping {
+		return true
+	}
+	if server.ContainerID == "" {
+		return false
+	}
+	dockerCli, err := s.getDockerClientStrict(server.NodeID)
+	if err != nil || dockerCli == nil {
+		return false
+	}
+	obsCtx, cancel := context.WithTimeout(ctx, statusRefreshTimeout)
+	defer cancel()
+	status, err := dockerCli.GetContainerStatus(obsCtx, server.ContainerID)
+	if err != nil {
+		// An absent container is a finished stop; anything else is unknown.
+		return errdefs.IsNotFound(err)
+	}
+	return status != storage.StatusRunning && status != storage.StatusStarting && status != storage.StatusUnhealthy
+}
+
+// stopWaitBudget bounds how long a start waits behind an in-flight stop: the
+// stop's own save window (whichever path started it) plus margin for the
+// journal finalize and status persist that trail the Docker stop.
+func (s *ServerService) stopWaitBudget(ctx context.Context, server *storage.Server) time.Duration {
+	window := docker.DefaultStopWindow
+	if cfg, err := s.store.GetServerConfig(ctx, server.ID); err == nil {
+		if w := docker.StopWindow(cfg); w > window {
+			window = w
+		}
+	}
+	return window + 45*time.Second
+}
+
+// interactiveStopWindow resolves the save window for a user-initiated stop or
+// restart: the server's explicit StopDuration override when one is
+// configured, otherwise the short interactive default.
+func (s *ServerService) interactiveStopWindow(ctx context.Context, server *storage.Server) time.Duration {
+	if cfg, err := s.store.GetServerConfig(ctx, server.ID); err == nil {
+		return docker.InteractiveStopWindow(cfg)
+	}
+	return docker.DefaultInteractiveStopWindow
+}
+
+// awaitTerminatingContainer polls a container that failed to start until it
+// has finished terminating: gone, exited, dead, or otherwise stopped. It
+// reports whether the container settled before the window closed. A start
+// that failed while the container is paused, or that cannot be observed,
+// returns immediately so recreation proceeds without a pointless stall.
+func awaitTerminatingContainer(ctx context.Context, dockerCli *docker.Client, containerID string, maxWait time.Duration) bool {
+	if dockerCli == nil || containerID == "" {
+		return false
+	}
+	deadline := time.Now().Add(maxWait)
+	for {
+		obsCtx, cancel := context.WithTimeout(ctx, statusRefreshTimeout)
+		status, err := dockerCli.GetContainerStatus(obsCtx, containerID)
+		cancel()
+		switch {
+		case err != nil:
+			if errdefs.IsNotFound(err) {
+				return true // already gone
+			}
+			return false // unobservable: do not stall recreation
+		case status == storage.StatusStopped:
+			return true // exited, dead, removing, or a stopped replacement
+		case status == storage.StatusPaused:
+			return false // frozen, not terminating: recreation must unpause
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(startStopWaitPoll):
+		}
+	}
+}
+
 // StartServer starts a server
 func (s *ServerService) StartServer(ctx context.Context, req *connect.Request[v1.StartServerRequest]) (out *connect.Response[v1.StartServerResponse], retErr error) {
 	defer func() {
 		if retErr == nil && out != nil {
-			_ = staging.FinishNextRestartBatch(ctx, s.store, req.Msg.GetId(), s.storageResolver)
+			if _, err := s.store.ConsumeAppliedRuntimeEngineChanges(ctx, req.Msg.GetId()); err != nil {
+				out = nil
+				retErr = connect.NewError(connect.CodeInternal, fmt.Errorf("server lifecycle completed but the applied runtime marker could not be consumed: %w", err))
+				return
+			}
+			if err := staging.FinishNextRestartBatch(ctx, s.store, req.Msg.GetId(), s.storageResolver); err != nil {
+				out = nil
+				retErr = connect.NewError(connect.CodeInternal, fmt.Errorf("server lifecycle completed but the staged batch could not be closed: %w", err))
+			}
 		}
 	}()
 	requestID, reqErr := lifecycleRequestID(req.Msg.GetRequestId())
 	if reqErr != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, reqErr)
+	}
+	// A stop holds the lifecycle transition and journal for its whole save
+	// window. Instead of failing fast with "server transition already in
+	// progress" (which the UI reads as a hang), wait for the in-flight stop
+	// to finish before claiming the transition.
+	if peek, peekErr := s.store.GetServer(ctx, req.Msg.Id); peekErr == nil {
+		if waitErr := s.waitForInFlightStop(ctx, peek); waitErr != nil {
+			return nil, waitErr
+		}
 	}
 	transition, err := beginServerLifecycleTransition(req.Msg.Id)
 	if err != nil {
@@ -2265,7 +3307,7 @@ func (s *ServerService) StartServer(ctx context.Context, req *connect.Request[v1
 	dockerCli, err := s.getDockerClientStrict(server.NodeID)
 	if err != nil {
 		server.Status = storage.StatusError
-		_ = s.store.UpdateServer(ctx, server)
+		_ = s.store.UpdateServerFields(ctx, server.ID, map[string]interface{}{"status": server.Status})
 		return nil, connect.NewError(connect.CodeUnavailable, fmt.Errorf("docker node %q is unavailable: %w", server.NodeID, err))
 	}
 	release, err := s.acquireNodeAdmission(ctx, server)
@@ -2278,21 +3320,36 @@ func (s *ServerService) StartServer(ctx context.Context, req *connect.Request[v1
 	}
 
 	// Apply staged configs on restart/start (STAGED-CONFIG). Content waiting
-	// for a clock time or an idle window stays staged.
-	undoFiles, fileErr := staging.CommitNextRestartFiles(ctx, s.store, server, s.recreateStagedModule, s.storageResolver)
+	// for a clock time or an idle window stays staged. Re-authorize every
+	// staged container recreate before the commit writes live files or module
+	// rows: the commit path can only undo after mutating.
+	if err := staging.PreflightStagedModules(ctx, s.store, server, s.checkStagedModuleConfinement, s.storageResolver); err != nil {
+		s.log.Error("Refused staged content on start for server %s: %v", server.ID, err)
+		return nil, stagedContentError(err)
+	}
+	undoFiles, fileErr := staging.CommitNextRestartFiles(ctx, s.store, server, s.recreateStagedModule, nil, s.storageResolver)
 	if fileErr != nil {
 		s.log.Error("Failed to apply staged content on start for server %s: %v", server.ID, fileErr)
-		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to apply staged content: %w", fileErr))
+		return nil, stagedContentError(fileErr)
 	}
-	contentReady := undoFiles != nil
-	if undoFiles == nil {
-		undoFiles = func() {}
+	contentReady := undoFiles.ContentReady()
+	runtimeRecreate := undoFiles.RuntimeRecreate()
+	// A staged memory value is now on the live row. Revalidate the node's
+	// capacity against that requested allocation before any container mutation;
+	// a refusal compensates the committed runtime/content and leaves the batch
+	// staged for review.
+	if err := s.checkServerStartCapacity(ctx, server); err != nil {
+		undoErr := s.rollbackStagedFiles(undoFiles, server.ID, "start staged memory capacity")
+		if undoErr != nil {
+			return nil, connect.NewError(connect.CodeInternal, errors.Join(err, undoErr))
+		}
+		return nil, err
 	}
 	appliedStaged, err := scheduler.ApplyOnRestartStagedConfigRecords(ctx, s.store, server.ID)
 	if err != nil {
-		undoFiles()
+		undoErr := s.rollbackStagedFiles(undoFiles, server.ID, "start config apply")
 		s.log.Error("Failed to apply staged config changes on start for server %s: %v", server.ID, err)
-		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to apply staged config changes: %w", err))
+		return nil, connect.NewError(connect.CodeInternal, errors.Join(fmt.Errorf("failed to apply staged config changes: %w", err), undoErr))
 	}
 	n := len(appliedStaged)
 	if n > 0 {
@@ -2300,10 +3357,15 @@ func (s *ServerService) StartServer(ctx context.Context, req *connect.Request[v1
 	}
 	pendingRecreate, err := scheduler.HasPendingRestartStagedConfigRecreate(ctx, s.store, server.ID, server.LastStarted)
 	if err != nil {
-		undoFiles()
-		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to check staged config recovery: %w", err))
+		undoErr := s.rollbackStagedFiles(undoFiles, server.ID, "start pending check")
+		return nil, connect.NewError(connect.CodeInternal, errors.Join(fmt.Errorf("failed to check staged config recovery: %w", err), undoErr))
 	}
-	needsStagedRecreate := n > 0 || pendingRecreate || contentReady
+	pendingRuntime, err := s.store.HasAppliedRuntimeEngineChange(ctx, server.ID)
+	if err != nil {
+		undoErr := s.rollbackStagedFiles(undoFiles, server.ID, "start runtime recovery check")
+		return nil, connect.NewError(connect.CodeInternal, errors.Join(fmt.Errorf("failed to check applied runtime recovery: %w", err), undoErr))
+	}
+	needsStagedRecreate := n > 0 || pendingRecreate || pendingRuntime || contentReady || runtimeRecreate
 	stagedContainerStarted := false
 
 	// If server was in deep sleep, release direct knock listener before starting
@@ -2321,14 +3383,20 @@ func (s *ServerService) StartServer(ctx context.Context, req *connect.Request[v1
 			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to resume server: %w", err))
 		}
 		server.Status = storage.StatusRunning
-		if err := s.store.UpdateServer(ctx, server); err != nil {
+		// Unpause owns only the status it established. A whole-row save of the
+		// pre-unpause snapshot would roll back a routing claim made while Docker
+		// was resuming the container (OSS-508).
+		if err := s.store.UpdateServerFields(ctx, server.ID, map[string]interface{}{
+			"status": storage.StatusRunning,
+		}); err != nil {
 			resumeErr := fmt.Errorf("server resumed but status could not be saved: %w", err)
 			rollbackErr := s.rollbackPausedResume(ctx, dockerCli, server)
 			return nil, connect.NewError(connect.CodeInternal, errors.Join(resumeErr, rollbackErr))
 		}
-		if s.proxy != nil && server.ProxyHostname != "" {
-			_ = s.proxy.UpdateServerRoute(server)
-		}
+		// Reload the authoritative row: a routing claim may have landed while
+		// Docker was resuming the container, and reprogramming from the
+		// pre-unpause snapshot would restore the stale route (OSS-508).
+		s.refreshProxyRouteAfterLifecycle(ctx, server, "unpause")
 		// Unpause lands on running inside this RPC, so it announces here.
 		// Create and StartServer announce from the reconciler when it records running.
 		if s.bus != nil {
@@ -2337,7 +3405,28 @@ func (s *ServerService) StartServer(ctx context.Context, req *connect.Request[v1
 				ServerID: server.ID,
 			})
 		}
+		undoFiles.Finish()
 		return connect.NewResponse(&v1.StartServerResponse{Status: "running"}), nil
+	}
+
+	// An applied engine row is a durable promise that the container still has to
+	// be replaced. If its tracked identity was lost, resolve the untracked old
+	// container first so this start replaces it instead of starting the stale
+	// spec and then consuming the marker.
+	if pendingRuntime && server.ContainerID == "" {
+		if resolved, resolveErr := dockerCli.ResolveContainer(ctx, server.ID); resolveErr == nil && resolved != nil {
+			s.log.Info("Recovered untracked container %s for server %s via label/name resolution", resolved.ID, server.ID)
+			server.ContainerID = resolved.ID
+			// The resolved identity is the only column this recovery owns. A
+			// whole-row save would roll back a routing claim made while the
+			// lookup was in flight (OSS-508).
+			if err := s.store.UpdateServerFields(ctx, server.ID, map[string]interface{}{
+				"container_id": server.ContainerID,
+			}); err != nil {
+				s.log.Error("Failed to update server with resolved container ID: %v", err)
+				return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to update server"))
+			}
+		}
 	}
 
 	if needsStagedRecreate && server.ContainerID != "" {
@@ -2352,7 +3441,7 @@ func (s *ServerService) StartServer(ctx context.Context, req *connect.Request[v1
 			if errors.As(recreateErr, &outcomeErr) && outcomeErr.Operation == nil {
 				return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("container recreated but its ID could not be saved: %w", recreateErr))
 			}
-			undoFiles()
+			undoErr := s.rollbackStagedFiles(undoFiles, server.ID, "start recreate")
 			for _, rec := range appliedStaged {
 				if _, rbErr := s.store.RollbackStagedConfigChange(ctx, rec.ID); rbErr != nil {
 					s.log.Error("Failed to auto-rollback staged config %s after start recreate error: %v", rec.ID, rbErr)
@@ -2360,13 +3449,13 @@ func (s *ServerService) StartServer(ctx context.Context, req *connect.Request[v1
 					s.log.Warn("Auto-rolled back staged config %s due to start recreate failure", rec.ID)
 				}
 			}
-			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to recreate server with staged configuration: %w", recreateErr))
+			return nil, connect.NewError(connect.CodeInternal, errors.Join(fmt.Errorf("failed to recreate server with staged configuration: %w", recreateErr), undoErr))
 		}
 		if !result.WasRunning {
 			if err := serverruntime.Start(ctx, s.store, dockerCli, server); err != nil {
 				server.Status = storage.StatusError
-				_ = s.store.UpdateServer(ctx, server)
-				undoFiles()
+				_ = s.store.UpdateServerFields(ctx, server.ID, map[string]interface{}{"status": server.Status})
+				undoErr := s.rollbackStagedFiles(undoFiles, server.ID, "start")
 				for _, rec := range appliedStaged {
 					if _, rbErr := s.store.RollbackStagedConfigChange(ctx, rec.ID); rbErr != nil {
 						s.log.Error("Failed to auto-rollback staged config %s after start error: %v", rec.ID, rbErr)
@@ -2374,7 +3463,7 @@ func (s *ServerService) StartServer(ctx context.Context, req *connect.Request[v1
 						s.log.Warn("Auto-rolled back staged config %s due to start failure", rec.ID)
 					}
 				}
-				return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to start recreated server: %w", err))
+				return nil, connect.NewError(connect.CodeInternal, errors.Join(fmt.Errorf("failed to start recreated server: %w", err), undoErr))
 			}
 		}
 		stagedContainerStarted = true
@@ -2386,7 +3475,12 @@ func (s *ServerService) StartServer(ctx context.Context, req *connect.Request[v1
 		if resolved, resolveErr := dockerCli.ResolveContainer(ctx, server.ID); resolveErr == nil && resolved != nil {
 			s.log.Info("Recovered untracked container %s for server %s via label/name resolution", resolved.ID, server.ID)
 			server.ContainerID = resolved.ID
-			if err := s.store.UpdateServer(ctx, server); err != nil {
+			// The resolved identity is the only column this recovery owns. A
+			// whole-row save would roll back a routing claim made while the
+			// lookup was in flight (OSS-508).
+			if err := s.store.UpdateServerFields(ctx, server.ID, map[string]interface{}{
+				"container_id": server.ContainerID,
+			}); err != nil {
 				s.log.Error("Failed to update server with resolved container ID: %v", err)
 				return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to update server"))
 			}
@@ -2415,7 +3509,12 @@ func (s *ServerService) StartServer(ctx context.Context, req *connect.Request[v1
 			server.AppliedImageID = imageID
 			server.AppliedRepoDigest = repoDigest
 		}
-		if err := s.store.UpdateServer(ctx, server); err != nil {
+		fields := map[string]interface{}{"container_id": server.ContainerID}
+		if server.AppliedImageID != "" {
+			fields["applied_image_id"] = server.AppliedImageID
+			fields["applied_repo_digest"] = server.AppliedRepoDigest
+		}
+		if err := s.store.UpdateServerFields(ctx, server.ID, fields); err != nil {
 			s.log.Error("Failed to update server with container ID: %v", err)
 			_ = dockerCli.RemoveContainer(ctx, containerID)
 			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to update server"))
@@ -2430,12 +3529,20 @@ func (s *ServerService) StartServer(ctx context.Context, req *connect.Request[v1
 		}); err != nil {
 			s.log.Error("Failed to start container, attempting to recreate: %v", err)
 
+			// A start that races an unfinished stop finds the old container
+			// mid-termination. Recreating on top of it would run a second
+			// full stop window inside the lifecycle lock, so first give the
+			// old container a bounded chance to settle on its own.
+			if awaitTerminatingContainer(ctx, dockerCli, server.ContainerID, startRecreateSettleWindow) {
+				s.log.Info("Container %s settled before recreation", server.ContainerID)
+			}
+
 			// Get server config for container creation
 			serverConfig, err := s.store.GetServerConfig(ctx, server.ID)
 			if err != nil {
 				s.log.Error("Failed to get server config: %v", err)
 				server.Status = storage.StatusError
-				_ = s.store.UpdateServer(ctx, server)
+				_ = s.store.UpdateServerFields(ctx, server.ID, map[string]interface{}{"status": server.Status})
 				return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to get server configuration"))
 			}
 
@@ -2453,13 +3560,16 @@ func (s *ServerService) StartServer(ctx context.Context, req *connect.Request[v1
 				if startErr := serverruntime.Start(ctx, s.store, dockerCli, server); startErr != nil {
 					s.log.Error("Failed to start recreated container: %v", startErr)
 					server.Status = storage.StatusError
-					_ = s.store.UpdateServer(ctx, server)
+					_ = s.store.UpdateServerFields(ctx, server.ID, map[string]interface{}{"status": server.Status})
 					return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to start server: %w", startErr))
 				}
 			}
 
-			// Update server with new container ID
-			if err := s.store.UpdateServer(ctx, server); err != nil {
+			// Record the replacement identity without saving the pre-operation
+			// snapshot back over concurrent routing claims.
+			if err := s.store.UpdateServerFields(ctx, server.ID, map[string]interface{}{
+				"container_id": server.ContainerID,
+			}); err != nil {
 				s.log.Error("Failed to update server after container recreation: %v", err)
 				return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to update server after container recreation"))
 			}
@@ -2472,17 +3582,13 @@ func (s *ServerService) StartServer(ctx context.Context, req *connect.Request[v1
 	server.Status = storage.StatusStarting
 	server.LastStarted = &now
 
-	if err := s.store.UpdateServer(ctx, server); err != nil {
+	if err := s.store.UpdateServerFields(ctx, server.ID, replacementSuccessFields(server, true)); err != nil {
 		s.log.Error("Failed to update server status: %v", err)
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("server started but status could not be saved: %w", err))
 	}
 
 	// Update proxy route if enabled
-	if s.proxy != nil && server.ProxyHostname != "" {
-		if err := s.proxy.UpdateServerRoute(server); err != nil {
-			s.log.Error("Failed to update proxy route: %v", err)
-		}
-	}
+	s.refreshProxyRouteAfterLifecycle(ctx, server, "start")
 
 	// Clear ephemeral configuration fields
 	if err := s.store.ClearEphemeralConfigFields(ctx, server.ID); err != nil {
@@ -2496,9 +3602,21 @@ func (s *ServerService) StartServer(ctx context.Context, req *connect.Request[v1
 	// Audit trail (MINE-141): never break the op on audit failure.
 	s.auditPower(ctx, req.Peer().Addr, activity.EventServerStart, server.ID, requestID)
 
+	undoFiles.Finish()
 	return connect.NewResponse(&v1.StartServerResponse{
 		Status: "starting",
 	}), nil
+}
+
+// rollbackStagedFiles runs the caller-side rollback for a committed next-restart
+// batch. The rollback takes the data-path publication claim itself, so a direct
+// panel write or archive export refuses it and the batch stays recoverable.
+func (s *ServerService) rollbackStagedFiles(undo *staging.NextRestartUndo, serverID, operation string) error {
+	err := undo.Undo()
+	if err != nil && s.log != nil {
+		s.log.Error("Failed to roll back staged content after %s failure on server %s: %v", operation, serverID, err)
+	}
+	return err
 }
 
 // rollbackPausedResume keeps the persisted PAUSED intent aligned with Docker
@@ -2523,7 +3641,7 @@ func (s *ServerService) rollbackPausedResume(ctx context.Context, dockerCli *doc
 	}
 
 	server.Status = storage.StatusError
-	persistErr := s.store.UpdateServer(rollbackCtx, server)
+	persistErr := s.store.UpdateServerFields(rollbackCtx, server.ID, map[string]interface{}{"status": server.Status})
 	if persistErr != nil && s.log != nil {
 		s.log.Error("Failed to persist error state after paused-server resume rollback failed: %v", persistErr)
 	}
@@ -2551,17 +3669,22 @@ func (s *ServerService) StopServer(ctx context.Context, req *connect.Request[v1.
 	}
 
 	if server.ContainerID == "" {
-		// If there's no container, server is already stopped
-		server.Status = storage.StatusStopped
-		if err := s.store.UpdateServer(ctx, server); err != nil {
-			s.log.Error("Failed to update server status: %v", err)
-			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("server stopped but status could not be saved: %w", err))
+		// If there's no container, server is already stopped. The stop owns
+		// only the stopped status; a whole-row save would roll back a routing
+		// claim made while the request was in flight (OSS-508).
+		if server.Status != storage.StatusStopped {
+			if err := s.store.UpdateServerFields(ctx, server.ID, map[string]interface{}{
+				"status": storage.StatusStopped,
+			}); err != nil {
+				s.log.Error("Failed to update server status: %v", err)
+				return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("server stopped but status could not be saved: %w", err))
+			}
+			server.Status = storage.StatusStopped
 		}
 		return connect.NewResponse(&v1.StopServerResponse{
 			Status: "stopped",
 		}), nil
 	}
-
 	if server.Status == storage.StatusDeepSleep {
 		// DEEPSLEEP containers are already exited: skip DockerStop, record the
 		// journaled no-op, clear the wake listener, and park as STOPPED.
@@ -2578,10 +3701,17 @@ func (s *ServerService) StopServer(ctx context.Context, req *connect.Request[v1.
 			s.log.Error("Failed to stop container: %v", stopErr)
 			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to stop server"))
 		}
-		server.Status = storage.StatusStopped
-		if err := s.store.UpdateServer(ctx, server); err != nil {
-			s.log.Error("Failed to update server status: %v", err)
-			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("server stopped but status could not be saved: %w", err))
+		// Deep-sleep stop owns only the stopped status. A whole-row save would
+		// roll back a routing claim made while the request was in flight
+		// (OSS-508).
+		if server.Status != storage.StatusStopped {
+			if err := s.store.UpdateServerFields(ctx, server.ID, map[string]interface{}{
+				"status": storage.StatusStopped,
+			}); err != nil {
+				s.log.Error("Failed to update server status: %v", err)
+				return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("server stopped but status could not be saved: %w", err))
+			}
+			server.Status = storage.StatusStopped
 		}
 		if s.bus != nil {
 			s.bus.Emit(ctx, events.Event{
@@ -2608,17 +3738,24 @@ func (s *ServerService) StopServer(ctx context.Context, req *connect.Request[v1.
 		}
 	}
 
-	window := docker.DefaultStopWindow
-	if cfg, cfgErr := s.store.GetServerConfig(ctx, server.ID); cfgErr == nil {
-		window = docker.StopWindow(cfg)
-	}
+	// Interactive stop: the short default window keeps the lifecycle
+	// transition and journal held for ~35s worst case instead of ~75s+, so a
+	// start issued right after a stop waits briefly instead of failing fast.
+	// An explicit StopDuration override is still honored.
+	window := s.interactiveStopWindow(ctx, server)
 
 	// Persist stopping before the save window so a panel restart resumes the
-	// stop instead of starting the JVM again.
-	server.Status = storage.StatusStopping
-	if err := s.store.UpdateServer(ctx, server); err != nil {
-		s.log.Error("Failed to persist stopping status: %v", err)
-		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to record stop: %w", err))
+	// stop instead of starting the JVM again. The stop owns only that status; a
+	// whole-row save would roll back a routing claim made while the stop is in
+	// flight (OSS-508).
+	if server.Status != storage.StatusStopping {
+		if err := s.store.UpdateServerFields(ctx, server.ID, map[string]interface{}{
+			"status": storage.StatusStopping,
+		}); err != nil {
+			s.log.Error("Failed to persist stopping status: %v", err)
+			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to record stop: %w", err))
+		}
+		server.Status = storage.StatusStopping
 	}
 
 	// Drop the player route before the save wait so the proxy is not held open.
@@ -2648,14 +3785,22 @@ func (s *ServerService) StopServer(ctx context.Context, req *connect.Request[v1.
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to stop server"))
 	}
 
+	// The completed stop owns only the outcome it observed: the stopped
+	// status, and the identity it lost when the container was already gone. A
+	// whole-row save would roll back a routing claim made while Docker was
+	// stopping the container (OSS-508).
+	fields := map[string]interface{}{
+		"status": storage.StatusStopped,
+	}
 	// If container wasn't found, clean up stale reference
 	if !found {
 		s.log.Warn("Container %s not found, cleaning up stale reference", server.ContainerID)
 		server.ContainerID = ""
+		fields["container_id"] = ""
 	}
 	server.Status = storage.StatusStopped
 
-	if err := s.store.UpdateServer(ctx, server); err != nil {
+	if err := s.store.UpdateServerFields(ctx, server.ID, fields); err != nil {
 		s.log.Error("Failed to update server status: %v", err)
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("server stopped but status could not be saved: %w", err))
 	}
@@ -2676,11 +3821,117 @@ func (s *ServerService) StopServer(ctx context.Context, req *connect.Request[v1.
 	}), nil
 }
 
+// PauseServer freezes a running server with the cgroup freezer. The server
+// keeps its container and its world: only the JVM processes are frozen, so
+// the operator can resume it without a boot. Starting a paused server
+// unfreezes it (see StartServer).
+func (s *ServerService) PauseServer(ctx context.Context, req *connect.Request[v1.PauseServerRequest]) (*connect.Response[v1.PauseServerResponse], error) {
+	requestID, reqErr := lifecycleRequestID(req.Msg.GetRequestId())
+	if reqErr != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, reqErr)
+	}
+	transition, err := beginServerLifecycleTransition(req.Msg.Id)
+	if err != nil {
+		return nil, err
+	}
+	defer transition.Release()
+
+	server, err := s.store.GetServer(ctx, req.Msg.Id)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("server not found"))
+	}
+	if err := s.refuseActiveOperation(ctx, server.ID); err != nil {
+		return nil, err
+	}
+	if s.hibernation == nil {
+		return nil, connect.NewError(connect.CodeUnavailable, errors.New("server freeze is not configured"))
+	}
+	if server.ContainerID == "" {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("server has no container"))
+	}
+	if server.Status != storage.StatusRunning {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("server is %s; only a running server can be frozen", server.Status))
+	}
+	if err := s.runJournaledMutation(ctx, server, "pause", requestID, func() error {
+		if h, ok := s.hibernation.(interface {
+			HibernateServerHeld(context.Context, string) error
+		}); ok {
+			return h.HibernateServerHeld(ctx, server.ID)
+		}
+		return s.hibernation.HibernateServer(ctx, server.ID)
+	}); err != nil {
+		s.log.Error("Failed to freeze server %s: %v", server.ID, err)
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to freeze server: %w", err))
+	}
+	// Audit trail (MINE-141): never break the op on audit failure.
+	s.auditPower(ctx, req.Peer().Addr, activity.EventServerPause, server.ID, requestID)
+	return connect.NewResponse(&v1.PauseServerResponse{
+		Status: "paused",
+	}), nil
+}
+
+// DeepSleepServer stops a running server into deep sleep. The container is
+// stopped, so the server uses no CPU or RAM, and the proxy route is kept so a
+// login wakes it again. Starting a deeply asleep server wakes it (see
+// StartServer).
+func (s *ServerService) DeepSleepServer(ctx context.Context, req *connect.Request[v1.DeepSleepServerRequest]) (*connect.Response[v1.DeepSleepServerResponse], error) {
+	requestID, reqErr := lifecycleRequestID(req.Msg.GetRequestId())
+	if reqErr != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, reqErr)
+	}
+	transition, err := beginServerLifecycleTransition(req.Msg.Id)
+	if err != nil {
+		return nil, err
+	}
+	defer transition.Release()
+
+	server, err := s.store.GetServer(ctx, req.Msg.Id)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("server not found"))
+	}
+	if err := s.refuseActiveOperation(ctx, server.ID); err != nil {
+		return nil, err
+	}
+	if s.deepSleep == nil {
+		return nil, connect.NewError(connect.CodeUnavailable, errors.New("server deep sleep is not configured"))
+	}
+	if server.ContainerID == "" {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("server has no container"))
+	}
+	if server.Status != storage.StatusRunning {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("server is %s; only a running server can be put into deep sleep", server.Status))
+	}
+	if err := s.runJournaledMutation(ctx, server, "deep_sleep", requestID, func() error {
+		if h, ok := s.deepSleep.(interface {
+			SleepServerHeld(context.Context, string) error
+		}); ok {
+			return h.SleepServerHeld(ctx, server.ID)
+		}
+		return s.deepSleep.SleepServer(ctx, server.ID)
+	}); err != nil {
+		s.log.Error("Failed to deep sleep server %s: %v", server.ID, err)
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to put server into deep sleep: %w", err))
+	}
+	// Audit trail (MINE-141): never break the op on audit failure.
+	s.auditPower(ctx, req.Peer().Addr, activity.EventServerDeepSleep, server.ID, requestID)
+	return connect.NewResponse(&v1.DeepSleepServerResponse{
+		Status: "deepsleep",
+	}), nil
+}
+
 // RestartServer restarts a server
 func (s *ServerService) RestartServer(ctx context.Context, req *connect.Request[v1.RestartServerRequest]) (out *connect.Response[v1.RestartServerResponse], retErr error) {
 	defer func() {
 		if retErr == nil && out != nil {
-			_ = staging.FinishNextRestartBatch(ctx, s.store, req.Msg.GetId(), s.storageResolver)
+			if _, err := s.store.ConsumeAppliedRuntimeEngineChanges(ctx, req.Msg.GetId()); err != nil {
+				out = nil
+				retErr = connect.NewError(connect.CodeInternal, fmt.Errorf("server lifecycle completed but the applied runtime marker could not be consumed: %w", err))
+				return
+			}
+			if err := staging.FinishNextRestartBatch(ctx, s.store, req.Msg.GetId(), s.storageResolver); err != nil {
+				out = nil
+				retErr = connect.NewError(connect.CodeInternal, fmt.Errorf("server lifecycle completed but the staged batch could not be closed: %w", err))
+			}
 		}
 	}()
 	requestID, reqErr := lifecycleRequestID(req.Msg.GetRequestId())
@@ -2715,20 +3966,35 @@ func (s *ServerService) RestartServer(ctx context.Context, req *connect.Request[
 	}
 
 	// Apply any staged config changes marked for restart. A future time or idle
-	// window is not published by this restart.
-	undoFiles, fileErr := staging.CommitNextRestartFiles(ctx, s.store, server, s.recreateStagedModule, s.storageResolver)
+	// window is not published by this restart. Re-authorize every staged
+	// container recreate before the commit writes live files or module rows;
+	// the commit path can only undo after mutating.
+	if err := staging.PreflightStagedModules(ctx, s.store, server, s.checkStagedModuleConfinement, s.storageResolver); err != nil {
+		s.log.Error("Refused staged content on restart for server %s: %v", server.ID, err)
+		return nil, stagedContentError(err)
+	}
+	undoFiles, fileErr := staging.CommitNextRestartFiles(ctx, s.store, server, s.recreateStagedModule, nil, s.storageResolver)
 	if fileErr != nil {
 		s.log.Error("Failed to apply staged content on restart for server %s: %v", server.ID, fileErr)
-		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to apply staged content: %w", fileErr))
+		return nil, stagedContentError(fileErr)
 	}
-	if undoFiles == nil {
-		undoFiles = func() {}
+	runtimeRecreate := undoFiles.RuntimeRecreate()
+	// The commit may have applied a requested memory value. Revalidate it
+	// against the owning node before applying config records or mutating the
+	// container; a refusal compensates the committed runtime/content and keeps
+	// the whole mixed batch staged.
+	if err := s.checkServerStartCapacity(ctx, server); err != nil {
+		undoErr := s.rollbackStagedFiles(undoFiles, server.ID, "restart staged memory capacity")
+		if undoErr != nil {
+			return nil, connect.NewError(connect.CodeInternal, errors.Join(err, undoErr))
+		}
+		return nil, err
 	}
 	appliedStaged, err := scheduler.ApplyOnRestartStagedConfigRecords(ctx, s.store, server.ID)
 	if err != nil {
-		undoFiles()
+		undoErr := s.rollbackStagedFiles(undoFiles, server.ID, "restart config apply")
 		s.log.Error("Failed to apply staged config changes on restart for server %s: %v", server.ID, err)
-		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to apply staged config changes: %w", err))
+		return nil, connect.NewError(connect.CodeInternal, errors.Join(fmt.Errorf("failed to apply staged config changes: %w", err), undoErr))
 	}
 	stagedApplied := len(appliedStaged)
 	// If server is in deep sleep, release direct knock listener before starting
@@ -2744,12 +4010,17 @@ func (s *ServerService) RestartServer(ctx context.Context, req *connect.Request[
 
 	pendingRecreate, err := scheduler.HasPendingRestartStagedConfigRecreate(ctx, s.store, server.ID, server.LastStarted)
 	if err != nil {
-		undoFiles()
-		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to check staged config recovery: %w", err))
+		undoErr := s.rollbackStagedFiles(undoFiles, server.ID, "restart pending check")
+		return nil, connect.NewError(connect.CodeInternal, errors.Join(fmt.Errorf("failed to check staged config recovery: %w", err), undoErr))
+	}
+	pendingRuntime, err := s.store.HasAppliedRuntimeEngineChange(ctx, server.ID)
+	if err != nil {
+		undoErr := s.rollbackStagedFiles(undoFiles, server.ID, "restart runtime recovery check")
+		return nil, connect.NewError(connect.CodeInternal, errors.Join(fmt.Errorf("failed to check applied runtime recovery: %w", err), undoErr))
 	}
 
 	// If staged config changes were applied and container exists, recreate it with new config
-	if (stagedApplied > 0 || pendingRecreate) && server.ContainerID != "" {
+	if (stagedApplied > 0 || pendingRecreate || pendingRuntime || runtimeRecreate) && server.ContainerID != "" {
 		serverConfig, err := s.store.GetServerConfig(ctx, server.ID)
 		if err != nil {
 			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to get server configuration: %w", err))
@@ -2761,7 +4032,7 @@ func (s *ServerService) RestartServer(ctx context.Context, req *connect.Request[
 			if errors.As(err, &outcomeErr) && outcomeErr.Operation == nil {
 				return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("container recreated but its ID could not be saved: %w", err))
 			}
-			undoFiles()
+			undoErr := s.rollbackStagedFiles(undoFiles, server.ID, "restart recreate")
 			for _, rec := range appliedStaged {
 				if _, rbErr := s.store.RollbackStagedConfigChange(ctx, rec.ID); rbErr != nil {
 					s.log.Error("Failed to auto-rollback staged config %s after restart recreate error: %v", rec.ID, rbErr)
@@ -2769,15 +4040,15 @@ func (s *ServerService) RestartServer(ctx context.Context, req *connect.Request[
 					s.log.Warn("Auto-rolled back staged config %s due to restart recreate failure", rec.ID)
 				}
 			}
-			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to recreate server with staged configuration: %w", err))
+			return nil, connect.NewError(connect.CodeInternal, errors.Join(fmt.Errorf("failed to recreate server with staged configuration: %w", err), undoErr))
 		}
 		if !result.WasRunning {
 			if err := s.runJournaledMutation(ctx, server, "restart_start", requestID, func() error {
 				return serverruntime.Start(ctx, s.store, dockerCli, server)
 			}); err != nil {
 				server.Status = storage.StatusError
-				_ = s.store.UpdateServer(ctx, server)
-				undoFiles()
+				_ = s.store.UpdateServerFields(ctx, server.ID, map[string]interface{}{"status": server.Status})
+				undoErr := s.rollbackStagedFiles(undoFiles, server.ID, "restart")
 				for _, rec := range appliedStaged {
 					if _, rbErr := s.store.RollbackStagedConfigChange(ctx, rec.ID); rbErr != nil {
 						s.log.Error("Failed to auto-rollback staged config %s after restart start error: %v", rec.ID, rbErr)
@@ -2785,13 +4056,13 @@ func (s *ServerService) RestartServer(ctx context.Context, req *connect.Request[
 						s.log.Warn("Auto-rolled back staged config %s due to restart start failure", rec.ID)
 					}
 				}
-				return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to start recreated server: %w", err))
+				return nil, connect.NewError(connect.CodeInternal, errors.Join(fmt.Errorf("failed to start recreated server: %w", err), undoErr))
 			}
 		}
 		now := time.Now()
 		server.Status = storage.StatusStarting
 		server.LastStarted = &now
-		if err := s.store.UpdateServer(ctx, server); err != nil {
+		if err := s.store.UpdateServerFields(ctx, server.ID, replacementSuccessFields(server, true)); err != nil {
 			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("server recreated but status could not be saved: %w", err))
 		}
 		if err := s.store.ClearEphemeralConfigFields(ctx, server.ID); err != nil {
@@ -2804,6 +4075,7 @@ func (s *ServerService) RestartServer(ctx context.Context, req *connect.Request[
 			})
 		}
 		s.auditPower(ctx, req.Peer().Addr, activity.EventServerRestart, server.ID, requestID)
+		undoFiles.Finish()
 		return connect.NewResponse(&v1.RestartServerResponse{Status: "starting"}), nil
 	}
 	// If container doesn't exist, create it and start it
@@ -2834,7 +4106,12 @@ func (s *ServerService) RestartServer(ctx context.Context, req *connect.Request[
 			server.AppliedImageID = imageID
 			server.AppliedRepoDigest = repoDigest
 		}
-		if err := s.store.UpdateServer(ctx, server); err != nil {
+		fields := map[string]interface{}{"container_id": server.ContainerID}
+		if server.AppliedImageID != "" {
+			fields["applied_image_id"] = server.AppliedImageID
+			fields["applied_repo_digest"] = server.AppliedRepoDigest
+		}
+		if err := s.store.UpdateServerFields(ctx, server.ID, fields); err != nil {
 			s.log.Error("Failed to update server with container ID: %v", err)
 			_ = dockerCli.RemoveContainer(ctx, containerID)
 			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to update server"))
@@ -2854,7 +4131,7 @@ func (s *ServerService) RestartServer(ctx context.Context, req *connect.Request[
 		server.Status = storage.StatusStarting
 		server.LastStarted = &now
 
-		if err := s.store.UpdateServer(ctx, server); err != nil {
+		if err := s.store.UpdateServerFields(ctx, server.ID, replacementSuccessFields(server, true)); err != nil {
 			s.log.Error("Failed to update server status: %v", err)
 			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("server restarted but status could not be saved: %w", err))
 		}
@@ -2874,20 +4151,28 @@ func (s *ServerService) RestartServer(ctx context.Context, req *connect.Request[
 		}
 
 		// Update proxy route if enabled
-		if s.proxy != nil && server.ProxyHostname != "" {
-			if err := s.proxy.UpdateServerRoute(server); err != nil {
-				s.log.Error("Failed to update proxy route on restart: %v", err)
-			}
-		}
+		s.refreshProxyRouteAfterLifecycle(ctx, server, "restart")
 
+		undoFiles.Finish()
 		return connect.NewResponse(&v1.RestartServerResponse{
 			Status: "starting",
 		}), nil
 	}
 
-	// Restart container
+	// Restart container. The inner stop uses the same short interactive
+	// window as StopServer — RestartContainer would use DefaultStopWindow
+	// (60s) and hold the lifecycle lock for a full minute.
+	restartWindow := s.interactiveStopWindow(ctx, server)
 	if err := s.runJournaledMutation(ctx, server, "restart", requestID, func() error {
-		return dockerCli.RestartContainer(ctx, server.ContainerID, 2*time.Second)
+		if _, stopErr := dockerCli.StopContainerWithin(ctx, server.ContainerID, restartWindow); stopErr != nil {
+			return stopErr
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(2 * time.Second):
+		}
+		return dockerCli.StartContainer(ctx, server.ContainerID)
 	}); err != nil {
 		s.log.Warn("Failed to restart container directly (%v), attempting recreation", err)
 		serverConfig, cfgErr := s.store.GetServerConfig(ctx, server.ID)
@@ -2902,7 +4187,7 @@ func (s *ServerService) RestartServer(ctx context.Context, req *connect.Request[
 				now := time.Now()
 				server.Status = storage.StatusStarting
 				server.LastStarted = &now
-				if saveErr := s.store.UpdateServer(ctx, server); saveErr != nil {
+				if saveErr := s.store.UpdateServerFields(ctx, server.ID, replacementSuccessFields(server, true)); saveErr != nil {
 					return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("server restarted but status could not be saved: %w", saveErr))
 				}
 				if clearErr := s.store.ClearEphemeralConfigFields(ctx, server.ID); clearErr != nil {
@@ -2914,11 +4199,8 @@ func (s *ServerService) RestartServer(ctx context.Context, req *connect.Request[
 						ServerID: server.ID,
 					})
 				}
-				if s.proxy != nil && server.ProxyHostname != "" {
-					if err := s.proxy.UpdateServerRoute(server); err != nil {
-						s.log.Error("Failed to update proxy route on restart: %v", err)
-					}
-				}
+				s.refreshProxyRouteAfterLifecycle(ctx, server, "restart")
+				undoFiles.Finish()
 				return connect.NewResponse(&v1.RestartServerResponse{
 					Status: "starting",
 				}), nil
@@ -2929,7 +4211,7 @@ func (s *ServerService) RestartServer(ctx context.Context, req *connect.Request[
 		}
 		s.log.Error("Failed to restart container: %v", err)
 		server.Status = storage.StatusError
-		_ = s.store.UpdateServer(ctx, server)
+		_ = s.store.UpdateServerFields(ctx, server.ID, map[string]interface{}{"status": server.Status})
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to restart server: %w", err))
 	}
 
@@ -2937,7 +4219,7 @@ func (s *ServerService) RestartServer(ctx context.Context, req *connect.Request[
 	now := time.Now()
 	server.Status = storage.StatusStarting
 	server.LastStarted = &now
-	if err := s.store.UpdateServer(ctx, server); err != nil {
+	if err := s.store.UpdateServerFields(ctx, server.ID, replacementSuccessFields(server, true)); err != nil {
 		s.log.Error("Failed to update server status: %v", err)
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("server restarted but status could not be saved: %w", err))
 	}
@@ -2957,14 +4239,11 @@ func (s *ServerService) RestartServer(ctx context.Context, req *connect.Request[
 	}
 
 	// Update proxy route if enabled
-	if s.proxy != nil && server.ProxyHostname != "" {
-		if err := s.proxy.UpdateServerRoute(server); err != nil {
-			s.log.Error("Failed to update proxy route on restart: %v", err)
-		}
-	}
+	s.refreshProxyRouteAfterLifecycle(ctx, server, "restart")
 
 	s.auditPower(ctx, req.Peer().Addr, activity.EventServerRestart, server.ID, requestID)
 
+	undoFiles.Finish()
 	return connect.NewResponse(&v1.RestartServerResponse{
 		Status: "restarting",
 	}), nil
@@ -3019,7 +4298,7 @@ func (s *ServerService) RecreateServer(ctx context.Context, req *connect.Request
 		if startErr := serverruntime.Start(ctx, s.store, dockerCli, server); startErr != nil {
 			s.log.Error("Failed to start recreated container: %v", startErr)
 			server.Status = storage.StatusError
-			_ = s.store.UpdateServer(ctx, server)
+			_ = s.store.UpdateServerFields(ctx, server.ID, map[string]interface{}{"status": server.Status})
 			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to start recreated container: %w", startErr))
 		}
 	}
@@ -3029,22 +4308,30 @@ func (s *ServerService) RecreateServer(ctx context.Context, req *connect.Request
 	server.Status = storage.StatusStarting
 	server.LastStarted = &now
 
-	if err := s.store.UpdateServer(ctx, server); err != nil {
+	if err := s.store.UpdateServerFields(ctx, server.ID, replacementSuccessFields(server, true)); err != nil {
 		s.log.Error("Failed to update server: %v", err)
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to update server"))
 	}
 
 	// Update proxy route if enabled
-	if s.proxy != nil && server.ProxyHostname != "" {
-		if err := s.proxy.UpdateServerRoute(server); err != nil {
-			s.log.Error("Failed to update proxy route: %v", err)
-		}
-	}
+	s.refreshProxyRouteAfterLifecycle(ctx, server, "recreate")
 
 	// Clear ephemeral configuration fields
 	if err := s.store.ClearEphemeralConfigFields(ctx, server.ID); err != nil {
 		s.log.Error("Failed to clear ephemeral config fields: %v", err)
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("server recreated but temporary config could not be cleared: %w", err))
+	}
+
+	// The manual replacement now runs the applied engine spec. Consume the
+	// crash-window marker so the next Start/Restart does not recreate again,
+	// but keep any unrelated staged item open.
+	if _, err := s.store.ConsumeAppliedRuntimeEngineChanges(ctx, server.ID); err != nil {
+		s.log.Error("Failed to consume applied runtime marker after recreate: %v", err)
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("server recreated but the applied runtime marker could not be consumed: %w", err))
+	}
+	if err := staging.FinishNextRestartBatch(ctx, s.store, server.ID, s.storageResolver); err != nil {
+		s.log.Error("Failed to close staged batch after recreate: %v", err)
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("server recreated but the staged batch could not be closed: %w", err))
 	}
 
 	s.log.Info("Server %s recreated successfully with new container %s", server.Name, result.NewContainerID)
@@ -3077,9 +4364,14 @@ func (s *ServerService) SendCommand(ctx context.Context, req *connect.Request[v1
 	if err != nil {
 		return nil, connect.NewError(connect.CodeUnavailable, fmt.Errorf("docker node %q is unavailable: %w", server.NodeID, err))
 	}
-	status, err := dockerCli.GetContainerStatus(ctx, server.ContainerID)
-	if err != nil || status != storage.StatusRunning {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("server is not running"))
+	// Status-aware refusals: a frozen (paused) or deep-sleeping server is not
+	// "not running", and saying so sends the operator down the wrong recovery
+	// path. Deep sleep is visible only in the database row — the container is
+	// exited by design (MINE-121). The wording is shared with the websocket
+	// console path (internal/ws/hub.go).
+	status, statusErr := dockerCli.GetContainerStatus(ctx, server.ContainerID)
+	if reason := commandBlockedReason(server.Status, status, statusErr); reason != "" {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New(reason))
 	}
 
 	if req.Msg.Command == "" {
@@ -3095,6 +4387,7 @@ func (s *ServerService) SendCommand(ctx context.Context, req *connect.Request[v1
 	// Send command
 	output, err := s.sender.SendCommand(ctx, server.ID, req.Msg.Command)
 	success := err == nil
+	s.auditServerCommand(ctx, req.Peer().Addr, server.ID, req.Msg.Command, silent, success, err)
 
 	// Add command output to log stream if available
 	if !silent && s.logStreamer != nil && (output != "" || !success) {
@@ -3113,6 +4406,32 @@ func (s *ServerService) SendCommand(ctx context.Context, req *connect.Request[v1
 		Success: true,
 		Output:  output,
 	}), nil
+}
+
+// commandBlockedReason renders the refusal for a console command a server
+// cannot take right now. It returns "" when the command may proceed. The
+// database row speaks for deep sleep (the container is exited by design) and
+// for the panel-recorded paused/stopping intent; the live Docker observation
+// covers a freeze the row has not caught up with.
+func commandBlockedReason(dbStatus, observed storage.ServerStatus, observeErr error) string {
+	if observeErr == nil && observed == storage.StatusRunning {
+		return ""
+	}
+	switch dbStatus {
+	case storage.StatusPaused:
+		return "server is frozen (paused); resume the server before sending commands"
+	case storage.StatusDeepSleep:
+		return "server is in deep sleep; it wakes when a player connects — wake it first to run commands"
+	case storage.StatusStopping:
+		return "server is stopping; try again shortly"
+	}
+	switch observed {
+	case storage.StatusPaused:
+		return "server is frozen (paused); resume the server before sending commands"
+	case storage.StatusStopping:
+		return "server is stopping; try again shortly"
+	}
+	return "server is not running"
 }
 
 // ListServerPlayers returns the live online roster from the metrics

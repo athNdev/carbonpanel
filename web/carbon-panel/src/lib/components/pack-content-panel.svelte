@@ -118,7 +118,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 					title: 'Datapacks',
 					singular: 'datapack',
 					description:
-						'World data packs bundled with the pack. Set the install folder to match your datapack loader (OpenLoader, Paxi, or a datapacks/ override).',
+						'Datapacks bundled with the pack. Set the install folder to match your datapack loader (OpenLoader, Paxi, or a datapacks/ override).',
 					icon: Database,
 					defaultSide: 'server' as Side,
 					accept: '.zip'
@@ -602,7 +602,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		<div class="flex flex-wrap items-center gap-2">
 			<div class="w-44 sm:w-56">
 				<CarbonSearch
-					placeholder="Filter {meta.title.toLowerCase()}..."
+					placeholder="Filter {meta.title.toLowerCase()}…"
 					bind:value={filter}
 					size="sm"
 				/>
@@ -616,14 +616,14 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 				title="Check Modrinth for newer releases"
 			>
 				{#if checkingUpdates}
-					<Loader2 class="mr-1.5 h-3.5 w-3.5 animate-spin" />
+					<Loader2 class="h-3.5 w-3.5 animate-spin" />
 				{:else}
-					<Sparkles class="mr-1.5 h-3.5 w-3.5 text-amber-500" />
+					<Sparkles class="h-3.5 w-3.5 text-amber-500" />
 				{/if}
 				Check Updates
 			</CarbonButton>
 			<CarbonButton kind="primary" size="sm" class="rounded-none" onclick={() => openAdd()}>
-				<Plus class="mr-1.5 h-4 w-4" />
+				<Plus class="h-4 w-4" />
 				Add {meta.title}
 			</CarbonButton>
 		</div>
@@ -657,9 +657,9 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 					disabled={savingFolder || folderDraft.trim() === datapackFolder}
 				>
 					{#if savingFolder}
-						<Loader2 class="mr-1.5 h-3.5 w-3.5 animate-spin" />
+						<Loader2 class="h-3.5 w-3.5 animate-spin" />
 					{:else}
-						<Check class="mr-1.5 h-3.5 w-3.5" />
+						<Check class="h-3.5 w-3.5" />
 					{/if}
 					Save
 				</CarbonButton>
@@ -684,7 +684,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			</div>
 			{#if items.length === 0}
 				<CarbonButton kind="primary" size="sm" class="rounded-none" onclick={() => openAdd()}>
-					<Plus class="mr-1.5 h-4 w-4" />
+					<Plus class="h-4 w-4" />
 					Add {meta.title}
 				</CarbonButton>
 			{/if}
@@ -769,14 +769,14 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 								{:else}
 									<RefreshCw class="h-3.5 w-3.5" />
 								{/if}
-								<span class="ml-1">Update</span>
+								<span>Update</span>
 							</CarbonButton>
 						{:else if update}
 							<span class="font-mono text-[10px] text-muted-foreground">UP TO DATE</span>
 						{:else}
-							<span class="font-mono text-[10px] text-muted-foreground" title="Run Check Updates"
-								>—</span
-							>
+							<span class="font-mono text-[10px] text-muted-foreground" title="Run Check Updates">
+								—
+							</span>
 						{/if}
 					</span>
 
@@ -850,7 +850,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 				<div class="min-w-0 flex-1">
 					<CarbonSearch
 						bind:value={searchQuery}
-						placeholder="Search {meta.title.toLowerCase()}..."
+						placeholder="Search {meta.title.toLowerCase()}…"
 						size="sm"
 					/>
 				</div>
@@ -858,7 +858,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 					class="h-8 w-28 rounded-none border border-border bg-card px-2 font-mono text-xs text-foreground focus:border-primary focus:outline-none"
 					bind:value={searchVersion}
 					aria-label="Minecraft version"
-					placeholder="MC version"
+					placeholder="Minecraft version"
 				/>
 				{#if kind === 'shaderpack'}
 					<select
@@ -879,9 +879,9 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 					disabled={searching}
 				>
 					{#if searching}
-						<Loader2 class="mr-1.5 h-3.5 w-3.5 animate-spin" />
+						<Loader2 class="h-3.5 w-3.5 animate-spin" />
 					{:else}
-						<Search class="mr-1.5 h-3.5 w-3.5" />
+						<Search class="h-3.5 w-3.5" />
 					{/if}
 					Search
 				</CarbonButton>
@@ -1004,9 +1004,9 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 									disabled={installing || !selectedVersionId}
 								>
 									{#if installing}
-										<Loader2 class="mr-1.5 h-3.5 w-3.5 animate-spin" />
+										<Loader2 class="h-3.5 w-3.5 animate-spin" />
 									{:else}
-										<Plus class="mr-1.5 h-3.5 w-3.5" />
+										<Plus class="h-3.5 w-3.5" />
 									{/if}
 									Install
 								</CarbonButton>
@@ -1050,9 +1050,9 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 										<span class="truncate text-sm font-medium text-foreground">{result.title}</span>
 										<CarbonTag type="gray" size="sm">{result.author}</CarbonTag>
 									</span>
-									<span class="line-clamp-2 block text-xs text-muted-foreground"
-										>{result.description}</span
-									>
+									<span class="line-clamp-2 block text-xs text-muted-foreground">
+										{result.description}
+									</span>
 								</span>
 								<span class="shrink-0 font-mono text-[10px] text-muted-foreground">
 									{result.downloads.toLocaleString()} DL
@@ -1194,9 +1194,9 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 						disabled={installing}
 					>
 						{#if installing}
-							<Loader2 class="mr-1.5 h-3.5 w-3.5 animate-spin" />
+							<Loader2 class="h-3.5 w-3.5 animate-spin" />
 						{:else}
-							<Link2 class="mr-1.5 h-3.5 w-3.5" />
+							<Link2 class="h-3.5 w-3.5" />
 						{/if}
 						Add from URL
 					</CarbonButton>
@@ -1324,9 +1324,9 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 						disabled={uploading || !uploadTarget}
 					>
 						{#if uploading}
-							<Loader2 class="mr-1.5 h-3.5 w-3.5 animate-spin" />
+							<Loader2 class="h-3.5 w-3.5 animate-spin" />
 						{:else}
-							<Upload class="mr-1.5 h-3.5 w-3.5" />
+							<Upload class="h-3.5 w-3.5" />
 						{/if}
 						Upload {meta.singular}
 					</CarbonButton>
@@ -1468,9 +1468,9 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 					disabled={savingEdit || !editForm.name.trim() || !editForm.file_name.trim()}
 				>
 					{#if savingEdit}
-						<Loader2 class="mr-1.5 h-3.5 w-3.5 animate-spin" />
+						<Loader2 class="h-3.5 w-3.5 animate-spin" />
 					{:else}
-						<Check class="mr-1.5 h-3.5 w-3.5" />
+						<Check class="h-3.5 w-3.5" />
 					{/if}
 					Save options
 				</CarbonButton>

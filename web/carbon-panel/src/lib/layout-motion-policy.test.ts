@@ -98,6 +98,31 @@ test('prefers-reduced-motion disables view-transitions and other motion', () => 
 	);
 });
 
+test('reduced motion removes stagger delay and translate entrances', () => {
+	const media = css.slice(css.indexOf('@media (prefers-reduced-motion: reduce)'));
+	assert.match(
+		media,
+		/animation-delay:\s*0s !important/,
+		'the stagger delay must not outlive the collapsed duration'
+	);
+	assert.match(
+		media,
+		/\.motion-rise-in,\s*\.motion-scale-in,\s*\.motion-indicator-in,\s*\.motion-stagger > \*,\s*\.motion-stagger-fade > \*,\s*\.motion-fade-in,\s*\.motion-fade-in-only \{\s*animation: none !important;/,
+		'transform entrances paint their final frame, not a collapsed from-frame'
+	);
+	assert.match(
+		css,
+		/\[data-carbon-motion='reduced'\] \*[\s\S]*?animation-delay:\s*0s !important/,
+		'the stored reduced-motion switch also drops the delay'
+	);
+});
+
+test('loading rail overlays the page instead of occupying flow', () => {
+	const rail = ruleBody(css, '\\.carbon-progress-track');
+	assert.match(rail, /position:\s*fixed/, 'a 2px in-flow rail pushes the shell down while loading');
+	assert.match(rail, /overflow:\s*hidden/);
+});
+
 test('stored reduced motion also disables view-transitions', () => {
 	assert.match(
 		css,
@@ -127,8 +152,3 @@ test('tab hover motion only animates color, not layout', () => {
 	assert.match(tab, /var\(--carbon-transition-color\)/);
 	assert.doesNotMatch(tab, /transition:\s*all/);
 });
-
-// Cloud visual verification of the same login, signup, route-change, and
-// sidebar interaction states lives in the Cloud console snapshot, which is
-// out of this repository. Do not treat that gap as missing OSS work.
-// test.todo('Cloud: login, signup, route change, and sidebar collapse match OSS gutters');

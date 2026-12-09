@@ -35,6 +35,8 @@ service ProxyService {
   rpc GetServerRouting(GetServerRoutingRequest) returns (GetServerRoutingResponse);
   // Update server proxy hostname
   rpc UpdateServerRouting(UpdateServerRoutingRequest) returns (UpdateServerRoutingResponse);
+  // Stage a routing change in the server's open next-restart batch
+  rpc StageServerRouting(StageServerRoutingRequest) returns (StageServerRoutingResponse);
   // Get current Velocity modern forwarding secret
   rpc GetVelocitySecret(GetVelocitySecretRequest) returns (GetVelocitySecretResponse);
   // Rotate or regenerate Velocity modern forwarding secret and sync to backend Paper/Folia servers
@@ -173,6 +175,10 @@ message UpdateServerRoutingRequest {
   string server_id = 1;
   string proxy_hostname = 2;
   string proxy_listener_id = 3;
+  // When true, an update that would recreate the container requires the
+  // owning node to confirm the server is stopped. Browser saves set this;
+  // legacy callers may omit it to keep the historical direct-update behavior.
+  bool require_stopped = 4;
 }
 
 // Routing update result
@@ -180,6 +186,28 @@ message UpdateServerRoutingResponse {
   string status = 1;
   string hostname = 2;
   string proxy_listener_id = 3;
+}
+
+// Routing change to hold until the server's next restart. The request names
+// the batch and revision the operator reviewed; a replacement batch is refused
+// instead of silently receiving the change. Both routing fields are sent so a
+// stale draft cannot leave a hostname paired with the wrong listener.
+message StageServerRoutingRequest {
+  string server_id = 1;
+  string proxy_hostname = 2;
+  string proxy_listener_id = 3;
+  string expected_batch_id = 4;
+  int64 expected_batch_revision = 5;
+}
+
+// Staged routing result. A staged item has not touched the live route yet.
+message StageServerRoutingResponse {
+  string status = 1;
+  string batch_id = 2;
+  int64 revision = 3;
+  string item_id = 4;
+  string hostname = 5;
+  string proxy_listener_id = 6;
 }
 
 // Request to retrieve the current Velocity forwarding secret

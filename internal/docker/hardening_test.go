@@ -477,6 +477,105 @@ func TestValidateJVMOptions_Dangerous(t *testing.T) {
 	}
 }
 
+func TestApplyOverrides_MemoryLimitSetsHostConfigMemoryAndSwap(t *testing.T) {
+	hostConfig := &container.HostConfig{}
+	config := &container.Config{}
+	overrides := &v1.DockerOverrides{MemoryLimit: 2048} // MiB
+
+	ApplyOverrides(overrides, config, hostConfig)
+
+	want := int64(2048) * 1024 * 1024
+	if hostConfig.Memory != want {
+		t.Fatalf("Memory = %d, want %d", hostConfig.Memory, want)
+	}
+	if hostConfig.MemorySwap != want {
+		t.Fatalf("MemorySwap = %d, want %d (zero-swap)", hostConfig.MemorySwap, want)
+	}
+}
+
+func TestApplyOverrides_KeepsNoNewPrivilegesWithCustomProfile(t *testing.T) {
+	hostConfig := &container.HostConfig{SecurityOpt: []string{"no-new-privileges:true"}}
+	config := &container.Config{}
+
+	ApplyOverrides(&v1.DockerOverrides{
+		SecurityOpt: []string{"seccomp=./profiles/custom.json", "apparmor=carbon-panel"},
+	}, config, hostConfig)
+
+	if !slices.Contains(hostConfig.SecurityOpt, "no-new-privileges:true") {
+		t.Fatalf("SecurityOpt = %v, want no-new-privileges retained", hostConfig.SecurityOpt)
+	}
+	for _, want := range []string{"seccomp=./profiles/custom.json", "apparmor=carbon-panel"} {
+		if !slices.Contains(hostConfig.SecurityOpt, want) {
+			t.Errorf("SecurityOpt = %v, want %q", hostConfig.SecurityOpt, want)
+		}
+	}
+}
+
+func TestValidateDockerSecurityOpts_RefusesDisablingNoNewPrivileges(t *testing.T) {
+	for _, opt := range []string{"no-new-privileges:false", "no-new-privileges=false", "No-New-Privileges:False"} {
+		t.Run(opt, func(t *testing.T) {
+			err := ValidateDockerSecurityOpts([]string{opt})
+			if !errors.Is(err, ErrDockerMandatoryProtection) {
+				t.Fatalf("ValidateDockerSecurityOpts(%q) = %v, want ErrDockerMandatoryProtection", opt, err)
+			}
+			if !strings.Contains(err.Error(), "no-new-privileges") {
+				t.Fatalf("error %q is not actionable", err)
+			}
+		})
+	}
+
+	if err := ValidateDockerSecurityOpts([]string{"no-new-privileges:true", "seccomp=./custom.json"}); err != nil {
+		t.Fatalf("supported security options were rejected: %v", err)
+	}
+}
+
+func TestValidateDockerOverridesConfinement_RefusesDisablingNoNewPrivileges(t *testing.T) {
+	overrides := &v1.DockerOverrides{SecurityOpt: []string{"no-new-privileges:false"}}
+	err := ValidateDockerOverridesConfinement(overrides, ServerOverrideSafeRoots(t.TempDir())...)
+	if !errors.Is(err, ErrDockerMandatoryProtection) {
+		t.Fatalf("ValidateDockerOverridesConfinement() = %v, want ErrDockerMandatoryProtection", err)
+	}
+}
+
+func TestValidateDockerServerProtections_RefusesProtectionConflicts(t *testing.T) {
+	tests := []struct {
+		name      string
+		overrides *v1.DockerOverrides
+	}{
+		{
+			name:      "skip nsswitch false",
+			overrides: &v1.DockerOverrides{Environment: map[string]string{"SKIP_NSSWITCH_CONF": "false"}},
+		},
+		{
+			name:      "skip nsswitch invalid",
+			overrides: &v1.DockerOverrides{Environment: map[string]string{"SKIP_NSSWITCH_CONF": "maybe"}},
+		},
+		{
+			name: "read-only root plus writable root",
+			overrides: &v1.DockerOverrides{
+				ReadOnly:    true,
+				Environment: map[string]string{"CARBON_WRITABLE_ROOTFS": "1"},
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := ValidateDockerServerProtections(tt.overrides)
+			if !errors.Is(err, ErrDockerMandatoryProtection) {
+				t.Fatalf("ValidateDockerServerProtections() = %v, want ErrDockerMandatoryProtection", err)
+			}
+			if !strings.Contains(err.Error(), "Carbon Panel always") && !strings.Contains(err.Error(), "choose") {
+				t.Fatalf("error %q is not actionable", err)
+			}
+		})
+	}
+
+	ok := &v1.DockerOverrides{Environment: map[string]string{"SKIP_NSSWITCH_CONF": "TRUE"}}
+	if err := ValidateDockerServerProtections(ok); err != nil {
+		t.Fatalf("SKIP_NSSWITCH_CONF=TRUE rejected: %v", err)
+	}
+}
+
 func TestValidateDockerOverridesConfinement_JVMOptions(t *testing.T) {
 	root := t.TempDir()
 	hostile := &v1.DockerOverrides{

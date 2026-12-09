@@ -1,135 +1,280 @@
 <!-- SPDX-License-Identifier: MPL-2.0 -->
 <script lang="ts">
-	import { onMount, onDestroy } from 'svelte';
+	import { onMount, onDestroy, tick } from 'svelte';
 	import {
 		ArrowRight,
+		CalendarClock,
 		Check,
-		Plus,
-		RotateCcw,
 		CheckCheck,
+		Circle,
+		Clock3,
 		LoaderCircle,
-		Circle
+		RotateCcw,
+		Save,
+		Trash2,
+		X
 	} from '@lucide/svelte';
-	import UpdateBatch from '$lib/components/fragments/UpdateBatch.svelte';
 	import CarbonButton from '$lib/components/carbon/CarbonButton.svelte';
 	import CarbonTag from '$lib/components/carbon/CarbonTag.svelte';
+	import CarbonTile from '$lib/components/carbon/CarbonTile.svelte';
 	import {
-		sampleChanges,
-		initialLive,
-		addChange,
-		windowError,
-		stageBatch,
+		DEFAULT_IDLE_MINUTES,
+		localDateTimeValue,
+		scheduleWindowDetail,
+		scheduleWindowHeadline,
+		unixFromLocalInput,
+		type ScheduleChoice,
+		type ScheduleWindowDraft
+	} from '$lib/features/servers/schedule-window';
+	import { publishDemoState } from './feedback';
+	import {
 		applyBatch,
+		defaultDraftViewDistance,
+		defaultLiveViewDistance,
+		sampleChange,
+		sampleViewDistances,
+		stageBatch,
+		windowError,
 		windowReached,
 		type SampleBatch,
 		type WindowSimulation
 	} from './staging-model';
-	import { publishDemoState } from './feedback';
-	let root: HTMLDivElement;
+
+	let root = $state<HTMLDivElement>();
 	let ready = $state(false);
-	let live = $state(initialLive());
-	let draft = $state(sampleChanges.slice(0, 4).map((item) => ({ ...item })));
-	let staged = $state<SampleBatch>();
-	let receipt = $state<SampleBatch>();
-	let applyWindow = $state('next');
+	let liveDistance = $state(defaultLiveViewDistance);
+	let draftDistance = $state(defaultDraftViewDistance);
+	let choice = $state<ScheduleChoice>('next_restart');
 	let applyAtLocal = $state('');
-	let idleMinutes = $state(10);
+	let idleMinutes = $state(DEFAULT_IDLE_MINUTES);
+	let staged = $state<SampleBatch>();
+	let applied = $state<SampleBatch>();
 	let applying = $state('');
+	let dialog = $state<'schedule' | 'review' | null>(null);
 	let actionError = $state('');
-	const applySteps = ['Save world', 'Publish changes', 'Restart server'];
-	let applyStep = $derived(
-		applying === 'Saving world' ? 0 : applying === 'Publishing changes' ? 1 : 2
-	);
+	let attempted = $state(false);
+	let announcement = $state('Sample ready');
 	let simulation = $state<WindowSimulation>({
 		players: 2,
 		emptyMinutes: 0,
 		now: 0,
 		restart: false
 	});
-	let message = $state('Batch ready');
 	let timers: ReturnType<typeof setTimeout>[] = [];
-	let items = $derived(staged?.items ?? draft);
-	let schedule = $derived({ mode: applyWindow, at: applyAtLocal, idle: idleMinutes });
-	let error = $derived(windowError(schedule));
-	let phase = $derived(
-		applying ? 'applying' : staged ? 'staged' : receipt && !draft.length ? 'applied' : 'review'
+	let settingsHeading = $state<HTMLElement | null>(null);
+	let settingSelect = $state<HTMLSelectElement | null>(null);
+	let scheduledHeading = $state<HTMLElement | null>(null);
+	let appliedHeading = $state<HTMLElement | null>(null);
+	let dialogCard = $state<HTMLElement | null>(null);
+	let dialogHeading = $state<HTMLElement | null>(null);
+	let dialogError = $state<HTMLElement | null>(null);
+	let emptyNotice = $state<HTMLElement | null>(null);
+	let returnFocus = $state<HTMLElement | null>(null);
+
+	const applySteps = ['Save world', 'Publish changes', 'Restart server'];
+	let applyStep = $derived(
+		applying === 'Saving world' ? 0 : applying === 'Publishing changes' ? 1 : 2
 	);
-	const sources = [
-		{ kind: 'config', label: 'Config' },
-		{ kind: 'mod', label: 'Mod' },
-		{ kind: 'datapack', label: 'Datapack' },
-		{ kind: 'file', label: 'File' },
-		{ kind: 'module', label: 'Module' },
-		{ kind: 'modpack', label: 'Modpack' }
-	];
+	let draft = $derived(sampleChange(draftDistance, liveDistance));
+	let windowDraft = $derived<ScheduleWindowDraft>({
+		choice,
+		applyAtUnix: choice === 'at_time' ? unixFromLocalInput(applyAtLocal) : 0,
+		idleMinutes: choice === 'idle' ? Number(idleMinutes) : 0
+	});
+	let scheduleIssue = $derived(windowError(windowDraft));
+	let phase = $derived(applying ? 'applying' : staged ? 'staged' : applied ? 'applied' : 'review');
+	let saveReason =
+		'The server is not confirmed stopped. Schedule these configuration changes instead of applying them now.';
+
 	onMount(() => {
 		ready = true;
 		simulation.now = Date.now();
 	});
-	onDestroy(() => timers.forEach(clearTimeout));
+	onDestroy(() => cancelTimers());
 	$effect(() => {
 		if (ready) publishDemoState(root, 'staging', phase);
 	});
+
 	function cancelTimers() {
 		timers.forEach(clearTimeout);
 		timers = [];
 	}
-	function reset() {
-		actionError = '';
-		cancelTimers();
-		live = initialLive();
-		draft = sampleChanges.slice(0, 4).map((item) => ({ ...item }));
-		staged = undefined;
-		receipt = undefined;
-		applying = '';
-		applyWindow = 'next';
-		applyAtLocal = '';
-		idleMinutes = 10;
-		simulation = { players: 2, emptyMinutes: 0, now: Date.now(), restart: false };
-		message = 'Batch reset';
-	}
-	function add(kind: string) {
-		const item = sampleChanges.find(
-			(item) =>
-				item.kind === kind &&
-				!items.some((change) => change.id === item.id) &&
-				live[item.id] !== item.after
+	function isFocusable(element: HTMLElement | null): element is HTMLElement {
+		return (
+			!!element &&
+			element.isConnected &&
+			!(element as HTMLButtonElement).disabled &&
+			element.getAttribute('aria-hidden') !== 'true' &&
+			!element.closest('[hidden],[inert]')
 		);
-		if (!item || staged || applying) return;
-		draft = addChange(draft, item.id, live);
-		receipt = undefined;
-		message = `${item.summary} added`;
 	}
-	function stage() {
-		if (error || !draft.length) return;
+	function activeElement(): HTMLElement | null {
+		const rootNode = root?.getRootNode();
+		const active =
+			typeof ShadowRoot !== 'undefined' && rootNode instanceof ShadowRoot
+				? rootNode.activeElement
+				: document.activeElement;
+		return active instanceof HTMLElement ? active : null;
+	}
+	function restoreDialogFocus(fallback: HTMLElement | null) {
+		void tick().then(() => {
+			if (isFocusable(returnFocus)) {
+				returnFocus.focus();
+				return;
+			}
+			if (isFocusable(fallback)) {
+				fallback.focus();
+				return;
+			}
+			if (staged) scheduledHeading?.focus();
+			else settingsHeading?.focus();
+		});
+	}
+	function openSchedule() {
+		if (!draft || staged || applying) return;
 		actionError = '';
+		attempted = false;
+		choice = 'next_restart';
+		applyAtLocal = '';
+		idleMinutes = DEFAULT_IDLE_MINUTES;
+		returnFocus = activeElement();
+		dialog = 'schedule';
+		void tick().then(() => dialogHeading?.focus());
+	}
+	function openReview() {
+		if (!staged || applying) return;
+		actionError = '';
+		attempted = false;
+		choice = staged.window.choice;
+		applyAtLocal =
+			staged.window.choice === 'at_time' ? localDateTimeValue(staged.window.applyAtUnix) : '';
+		idleMinutes =
+			staged.window.choice === 'idle' ? staged.window.idleMinutes : DEFAULT_IDLE_MINUTES;
+		returnFocus = activeElement();
+		dialog = 'review';
+		void tick().then(() => dialogHeading?.focus());
+	}
+	function closeDialog() {
+		if (applying) return;
+		const fallback = dialog === 'review' && !staged ? settingsHeading : null;
+		dialog = null;
+		actionError = '';
+		attempted = false;
+		restoreDialogFocus(fallback);
+	}
+	function focusError() {
+		void tick().then(() => dialogError?.focus());
+	}
+	function submitSchedule() {
+		if (!draft || applying) return;
+		attempted = true;
+		const issue = windowError(windowDraft);
+		if (issue) {
+			actionError = issue;
+			focusError();
+			return;
+		}
 		try {
-			staged = stageBatch(draft, schedule);
-			receipt = undefined;
+			staged = stageBatch([draft], windowDraft);
+			applied = undefined;
+			dialog = null;
+			actionError = '';
+			attempted = false;
+			draftDistance = liveDistance;
 			simulation = { players: 2, emptyMinutes: 0, now: Date.now(), restart: false };
-			message = 'Batch staged';
+			announcement = 'Scheduled. The live server was not changed.';
+			void tick().then(() => scheduledHeading?.focus());
 		} catch (cause) {
-			actionError = cause instanceof Error ? cause.message : 'Staging failed.';
+			actionError = cause instanceof Error ? cause.message : 'The sample could not be scheduled.';
+			focusError();
 		}
 	}
-	function revise() {
-		if (!staged) return;
-		draft = staged.items.map((item) => ({ ...item }));
+	function saveSchedule() {
+		if (!staged || applying) {
+			closeDialog();
+			return;
+		}
+		attempted = true;
+		const issue = windowError(windowDraft);
+		if (issue) {
+			actionError = issue;
+			focusError();
+			return;
+		}
+		staged = { ...staged, window: { ...windowDraft } };
+		dialog = null;
+		actionError = '';
+		attempted = false;
+		announcement = 'Schedule updated. The live server was not changed.';
+		restoreDialogFocus(null);
+	}
+	function removeScheduledChange() {
+		if (!staged || applying) return;
 		staged = undefined;
-		message = 'Batch in review';
+		applied = undefined;
+		actionError = '';
+		announcement = 'Scheduled change removed. The live server was not changed.';
+		void tick().then(() => emptyNotice?.focus());
 	}
-	function discard(id: string) {
-		if (applying) return;
-		const remaining = id ? items.filter((item) => item.id !== id) : [];
-		if (staged) staged = remaining.length ? { ...staged, items: remaining } : undefined;
-		draft = remaining.map((item) => ({ ...item }));
-		message = id ? 'Change discarded' : 'Batch discarded';
+	function undo() {
+		if (staged || applying) return;
+		draftDistance = liveDistance;
+		announcement = 'Unsaved change reverted.';
+		void tick().then(() => settingSelect?.focus());
 	}
-	function apply() {
-		if (!staged || applying || !windowReached(staged, simulation)) return;
+	function nextSample() {
+		applied = undefined;
+		draftDistance = liveDistance;
+		announcement = 'Ready for another sample change.';
+		void tick().then(() => settingSelect?.focus());
+	}
+	function reset() {
+		cancelTimers();
+		liveDistance = defaultLiveViewDistance;
+		draftDistance = defaultDraftViewDistance;
+		choice = 'next_restart';
+		applyAtLocal = '';
+		idleMinutes = DEFAULT_IDLE_MINUTES;
+		staged = undefined;
+		applied = undefined;
+		applying = '';
+		dialog = null;
+		actionError = '';
+		attempted = false;
+		simulation = { players: 2, emptyMinutes: 0, now: Date.now(), restart: false };
+		announcement = 'Sample reset';
+	}
+	function simulateWindow() {
+		if (!staged || applying) return;
+		const nextSimulation: WindowSimulation =
+			staged.window.choice === 'next_restart'
+				? { ...simulation, restart: true }
+				: staged.window.choice === 'idle'
+					? {
+							players: 0,
+							emptyMinutes: staged.window.idleMinutes,
+							now: Date.now(),
+							restart: false
+						}
+					: {
+							players: simulation.players,
+							emptyMinutes: 0,
+							now: staged.window.applyAtUnix * 1000,
+							restart: false
+						};
+		simulation = nextSimulation;
+		if (!windowReached(staged, nextSimulation)) {
+			actionError = 'This sample window is not reached yet.';
+			return;
+		}
+		beginApply();
+	}
+	function beginApply() {
+		if (!staged || applying) return;
 		const snapshot = staged;
+		actionError = '';
 		applying = 'Saving world';
-		message = 'Applying batch';
+		announcement = 'Publishing the scheduled update.';
 		timers.push(
 			setTimeout(() => {
 				applying = 'Publishing changes';
@@ -142,336 +287,533 @@
 		);
 		timers.push(
 			setTimeout(() => {
-				live = applyBatch(live, snapshot);
-				receipt = snapshot;
-				draft = [];
+				liveDistance = applyBatch(liveDistance, snapshot);
+				draftDistance = liveDistance;
+				applied = snapshot;
 				staged = undefined;
 				applying = '';
-				message = 'Batch applied';
+				announcement = 'Scheduled update applied.';
+				void tick().then(() => appliedHeading?.focus());
 			}, 1100)
 		);
 	}
-	function trigger(action: 'restart' | 'leave' | 'join' | 'minute' | 'advance') {
-		if (!staged || applying) return;
-		if (action === 'restart') simulation = { ...simulation, restart: true };
-		if (action === 'leave') simulation = { ...simulation, players: 0, emptyMinutes: 0 };
-		if (action === 'join') simulation = { ...simulation, players: 1, emptyMinutes: 0 };
-		if (action === 'minute')
-			simulation = {
-				...simulation,
-				emptyMinutes: simulation.players ? 0 : simulation.emptyMinutes + 1
-			};
-		if (action === 'advance')
-			simulation =
-				staged.window.mode === 'time'
-					? { ...simulation, now: Date.parse(staged.window.at) }
-					: {
-							...simulation,
-							emptyMinutes: simulation.players ? 0 : simulation.emptyMinutes + staged.window.idle
-						};
-		message = 'Window updated';
-		apply();
+	function dialogKeydown(event: KeyboardEvent) {
+		if (event.key === 'Escape') {
+			event.preventDefault();
+			closeDialog();
+			return;
+		}
+		if (event.key !== 'Tab' || !dialogCard) return;
+		const focusables = [
+			...dialogCard.querySelectorAll<HTMLElement>(
+				'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+			)
+		].filter((element) => element.getClientRects().length > 0);
+		if (!focusables.length) return;
+		const first = focusables[0];
+		const last = focusables[focusables.length - 1];
+		const active = activeElement();
+		if (!active || !focusables.includes(active)) {
+			event.preventDefault();
+			(event.shiftKey ? last : first).focus();
+		} else if (event.shiftKey && (active === first || !dialogCard.contains(active))) {
+			event.preventDefault();
+			last.focus();
+		} else if (!event.shiftKey && active === last) {
+			event.preventDefault();
+			first.focus();
+		}
 	}
-	function suggestTime() {
-		const later = new Date(Date.now() + 60 * 60 * 1000);
-		applyAtLocal = new Date(later.getTime() - later.getTimezoneOffset() * 60000)
-			.toISOString()
-			.slice(0, 16);
+	function applyWindowLabel(batch: SampleBatch) {
+		return scheduleWindowHeadline(batch.window);
 	}
-
-	function windowLabel(batch: SampleBatch) {
-		return batch.window.mode === 'next'
-			? 'Next restart'
-			: batch.window.mode === 'idle'
-				? `${batch.window.idle} min idle`
-				: new Date(batch.window.at).toLocaleString();
+	function applyWindowDetail(batch: SampleBatch) {
+		return scheduleWindowDetail(batch.window);
 	}
 </script>
 
-<div class="fragment-root batch-demo" data-carbon-theme="dark" bind:this={root}>
+<div class="fragment-root staging-demo" data-carbon-theme="dark" bind:this={root}>
 	<fieldset disabled={!ready}>
 		<header class="demo-heading">
 			<div class="demo-identity">
-				<span class="demo-eyebrow">UPDATE BATCH</span>
+				<span class="demo-eyebrow">SERVER SETTINGS</span>
 				<h3>Weekend survival</h3>
+				<p>Paper · Minecraft 1.21.1</p>
 			</div>
 			<div class="demo-heading-actions">
-				<CarbonTag type={phase === 'applied' ? 'green' : phase === 'review' ? 'gray' : 'blue'}
-					>{phase === 'review'
-						? 'Draft'
-						: phase === 'staged'
-							? 'Staged'
-							: phase === 'applying'
-								? 'Applying'
-								: 'Applied'}</CarbonTag
-				><button class="demo-reset" onclick={reset} aria-label="Reset example" title="Reset example"
-					><RotateCcw size={15} aria-hidden="true" /></button
-				>
+				<CarbonTag type={applying ? 'blue' : 'green'}>
+					{applying ? 'Applying' : 'Running'}
+				</CarbonTag>
+				<button class="demo-reset" onclick={reset} aria-label="Reset example" title="Reset example">
+					<RotateCcw size={15} aria-hidden="true" />
+				</button>
 			</div>
 		</header>
-		<ol class="batch-steps" aria-label="Batch progress">
-			<li
-				class:current={phase === 'review'}
-				class:complete={phase !== 'review'}
-				aria-current={phase === 'review' ? 'step' : undefined}
+
+		<!-- The live panel shows its pending Scheduled update before Runtime
+		     metrics and Configuration. Keep the sample in the same place while
+		     the batch waits so the relative direction in the hint stays true. -->
+		{#if staged && !applying}
+			<CarbonTile
+				class="sample-card pending"
+				data-testid="sample-scheduled-update"
+				aria-labelledby="sample-scheduled-title"
 			>
-				<span
-					>{#if phase === 'review'}01{:else}<Check size={12} aria-hidden="true" />{/if}</span
-				> Review
-			</li>
-			<li
-				class:current={phase === 'staged'}
-				class:complete={phase === 'applying' || phase === 'applied'}
-				aria-current={phase === 'staged' ? 'step' : undefined}
-			>
-				<span
-					>{#if phase === 'applying' || phase === 'applied'}<Check
-							size={12}
-							aria-hidden="true"
-						/>{:else}02{/if}</span
-				> Stage
-			</li>
-			<li
-				class:current={phase === 'applying' || phase === 'applied'}
-				class:complete={phase === 'applied'}
-				aria-current={phase === 'applying' || phase === 'applied' ? 'step' : undefined}
-			>
-				<span
-					>{#if phase === 'applied'}<Check size={12} aria-hidden="true" />{:else}03{/if}</span
-				> Apply
-			</li>
-		</ol>
-		<fieldset disabled={!!applying}>
-			{#if applying}
-				<section class="batch-applying" aria-label="Applying batch">
-					<div class="outcome-heading">
-						<span class="outcome-icon"><LoaderCircle size={22} aria-hidden="true" /></span>
+				<div class="card-head">
+					<div class="card-title-row">
+						<span class="card-icon"><CalendarClock size={18} aria-hidden="true" /></span>
 						<div>
-							<span class="demo-eyebrow">IN PROGRESS</span>
-							<h4>Applying updates</h4>
+							<h4
+								id="sample-scheduled-title"
+								class="card-title"
+								tabindex="-1"
+								bind:this={scheduledHeading}
+							>
+								Scheduled update
+							</h4>
+							<p class="card-count" data-testid="sample-scheduled-count">
+								{staged.items.length}
+								{staged.items.length === 1 ? 'change' : 'changes'} waiting. The live server is unchanged.
+							</p>
 						</div>
 					</div>
+					<CarbonTag type="blue" size="sm">Staged</CarbonTag>
+				</div>
+				<div class="card-window">
+					<p class="card-window-label">
+						<Clock3 size={14} aria-hidden="true" /><span>Apply window</span>
+					</p>
+					<p class="card-window-fact" data-testid="sample-scheduled-window">
+						{applyWindowLabel(staged)}
+					</p>
+					<p class="card-window-detail">{applyWindowDetail(staged)}</p>
+				</div>
+				<div class="card-actions">
+					<CarbonButton kind="secondary" size="sm" aria-haspopup="dialog" onclick={openReview}>
+						Review schedule
+					</CarbonButton>
+				</div>
+			</CarbonTile>
+		{/if}
+
+		<section class="settings-surface" aria-labelledby="sample-settings-title">
+			<div class="settings-head">
+				<div class="settings-title">
+					<span class="demo-eyebrow">CONFIGURATION</span>
+					<h4 id="sample-settings-title" tabindex="-1" bind:this={settingsHeading}>
+						Server Configuration
+					</h4>
+				</div>
+				<p class="settings-status">
+					<span class="status-dot" aria-hidden="true"></span>Sample · no live connection
+				</p>
+			</div>
+			<div class="setting-row">
+				<div class="setting-copy">
+					<label for="sample-view-distance">View distance</label>
+					<p>
+						Chunks loaded around each player. Live server:
+						<strong>{liveDistance} chunks</strong>{#if staged}
+							· Scheduled:
+							<strong>{staged.items[0].after}</strong>{/if}
+					</p>
+				</div>
+				<select
+					id="sample-view-distance"
+					class="setting-select"
+					bind:this={settingSelect}
+					bind:value={draftDistance}
+					disabled={!!staged || !!applying || !!applied}
+					title={staged
+						? 'Sample restriction: review or apply the scheduled update before editing this example again.'
+						: undefined}
+				>
+					{#each sampleViewDistances as distance (distance)}
+						<option value={distance}>{distance} chunks</option>
+					{/each}
+				</select>
+			</div>
+			{#if staged}
+				<p class="settings-hint">
+					This example shows one setting. In Carbon Panel, you can add other changes to the same
+					batch.
+				</p>
+			{:else if !draft && !applied && !applying}
+				<p class="settings-hint" role="status">
+					No unsaved changes. Choose a different view distance to try the workflow again.
+				</p>
+			{/if}
+		</section>
+
+		{#if draft && !staged && !applying}
+			<section class="unsaved-bar" role="group" aria-label="Unsaved changes">
+				<div class="unsaved-copy">
+					<div class="unsaved-title">
+						<h4>Unsaved changes</h4>
+						<span>1 section</span>
+					</div>
+					<span class="section-chip">Server Configuration</span>
+				</div>
+				<div class="unsaved-actions" role="group" aria-label="Unsaved changes actions">
+					<button
+						class="bar-button"
+						type="button"
+						aria-haspopup="dialog"
+						title="Stage these changes and choose when they apply"
+						onclick={openSchedule}
+					>
+						<CalendarClock size={14} aria-hidden="true" />
+						<span>Schedule changes</span>
+					</button>
+					<button class="bar-button" type="button" title="Revert to the saved value" onclick={undo}>
+						<RotateCcw size={14} aria-hidden="true" />
+						<span>Undo</span>
+					</button>
+					<button
+						class="bar-button primary"
+						type="button"
+						disabled
+						title={saveReason}
+						aria-describedby="sample-save-reason"
+					>
+						<Save size={14} aria-hidden="true" />
+						<span>Save</span>
+					</button>
+					<span id="sample-save-reason" class="sr-only">{saveReason}</span>
+				</div>
+			</section>
+		{/if}
+
+		{#if applying}
+			<CarbonTile class="sample-card" aria-labelledby="sample-progress-title">
+				<div class="card-head">
+					<div class="card-title-row">
+						<span class="card-icon"><LoaderCircle size={18} aria-hidden="true" /></span>
+						<div>
+							<h4 id="sample-progress-title" class="card-title">Publishing scheduled update</h4>
+							<p class="card-count">{applying} · sample server</p>
+						</div>
+					</div>
+					<CarbonTag type="blue" size="sm">Applying</CarbonTag>
+				</div>
+				<div class="apply-progress">
 					<div
+						class="apply-meter"
 						role="progressbar"
 						aria-label="Apply progress"
 						aria-valuemin="0"
 						aria-valuemax="3"
 						aria-valuenow={applyStep + 1}
-						class="operation-meter"
 					>
 						<span style={`width:${((applyStep + 1) / 3) * 100}%`}></span>
 					</div>
-					<ol class="operation-steps">
-						{#each applySteps as label, index (label)}<li
-								class:active={index === applyStep}
-								class:complete={index < applyStep}
-							>
-								{#if index < applyStep}<Check
-										size={16}
-										aria-hidden="true"
-									/>{:else if index === applyStep}<LoaderCircle
-										size={16}
-										aria-hidden="true"
-									/>{:else}<Circle size={16} aria-hidden="true" />{/if}<span>{label}</span>
-							</li>{/each}
+					<ol class="apply-steps">
+						{#each applySteps as label, index (label)}
+							<li class:active={index === applyStep} class:complete={index < applyStep}>
+								{#if index < applyStep}
+									<Check size={15} aria-hidden="true" />
+								{:else if index === applyStep}
+									<LoaderCircle size={15} aria-hidden="true" />
+								{:else}
+									<Circle size={15} aria-hidden="true" />
+								{/if}
+								<span>{label}</span>
+							</li>
+						{/each}
 					</ol>
-				</section>
-			{:else if receipt && phase === 'applied'}
-				<section class="batch-receipt" aria-label="Applied batch result">
-					<div class="outcome-heading">
-						<span class="outcome-icon success"><CheckCheck size={22} aria-hidden="true" /></span>
-						<div>
-							<span class="demo-eyebrow">COMPLETED</span>
-							<h4>Changes applied</h4>
-						</div>
-						<span class="outcome-count">{receipt.items.length}</span>
-					</div>
-					<dl class="inline-metadata">
-						<div>
-							<dt>Apply window</dt>
-							<dd>{windowLabel(receipt)}</dd>
-						</div>
-					</dl>
-					<table class="batch-result-table" aria-label="Applied changes">
-						<thead
-							><tr
-								><th scope="col">Change</th><th scope="col">Previous</th><th scope="col">Current</th
-								></tr
-							></thead
-						><tbody
-							>{#each receipt.items as item (item.id)}<tr class="result-row"
-									><th scope="row"
-										><span class="result-kind"
-											>{sources.find((source) => source.kind === item.kind)?.label}</span
-										><strong>{item.summary}</strong></th
-									><td class="result-before" data-label="Previous">{item.before}</td><td
-										class="result-after"
-										data-label="Current">{live[item.id]}</td
-									></tr
-								>{/each}</tbody
-						>
-					</table>
-					<div class="demo-action-row">
-						<CarbonButton
-							size="sm"
-							onclick={() => {
-								receipt = undefined;
-								message = 'New batch';
-							}}>New batch<ArrowRight size={14} class="ml-3" aria-hidden="true" /></CarbonButton
-						>
-					</div>
-				</section>
-			{:else}
-				{#if !staged}<section class="batch-sources" aria-label="Change sources">
-						<div class="section-heading"><h4>Add changes</h4></div>
-						<div class="batch-source-buttons">
-							{#each sources as source (source.kind)}{@const available = sampleChanges.some(
-									(item) =>
-										item.kind === source.kind &&
-										!items.some((change) => change.id === item.id) &&
-										live[item.id] !== item.after
-								)}{@const count = items.filter(
-									(item) => item.kind === source.kind
-								).length}<CarbonButton
-									kind="secondary"
-									size="sm"
-									disabled={!available}
-									onclick={() => add(source.kind)}
-									aria-label={`Add ${source.kind} change`}
-									>{#if available}<Plus size={13} aria-hidden="true" />{:else}<Check
-											size={13}
-											aria-hidden="true"
-										/>{/if}<span class="ml-1.5">{source.label}</span>{#if count}<span
-											class="source-count">{count}</span
-										>{/if}</CarbonButton
-								>{/each}
-						</div>
-					</section>{/if}
-				<div class="batch-inventory">
-					<UpdateBatch
-						bind:applyWindow
-						bind:applyAtLocal
-						bind:idleMinutes
-						batchOpen={items.length > 0}
-						batchItems={items}
-						discardStaged={discard}
-						phase={staged ? 'staged' : 'draft'}
-						windowLocked={!!staged}
-						showHelp={false}
-					>
-						{#snippet actions()}{#if staged}<CarbonButton
-									kind="secondary"
-									size="sm"
-									onclick={revise}>Revise batch</CarbonButton
-								>{:else}<CarbonButton size="sm" disabled={!items.length || !!error} onclick={stage}
-									>Stage {items.length || ''}
-									{items.length === 1 ? 'change' : 'changes'}<ArrowRight
-										size={14}
-										class="ml-3"
-										aria-hidden="true"
-									/></CarbonButton
-								>{/if}{/snippet}
-					</UpdateBatch>
+					<p class="apply-note">Simulated publish. The sample does not contact a server.</p>
 				</div>
-				{#if !staged && applyWindow === 'time'}<div class="batch-time-help">
-						<CarbonButton size="sm" kind="ghost" onclick={suggestTime}>+1 hour</CarbonButton>
-					</div>{/if}
-				{#if (error || actionError) && !staged}<p class="batch-error" role="alert">
-						{actionError || error}
-					</p>{/if}
-				{#if staged}<section class="batch-simulation" aria-label="Simulate the apply window">
-						<div class="section-heading">
-							<div>
-								<span class="demo-eyebrow">DEMO CONTROLS</span>
-								<h4>
-									{staged.window.mode === 'next'
-										? 'Restart trigger'
-										: staged.window.mode === 'idle'
-											? 'Idle trigger'
-											: 'Scheduled trigger'}
-								</h4>
-							</div>
+			</CarbonTile>
+		{:else if applied}
+			<CarbonTile class="sample-card" aria-labelledby="sample-applied-title">
+				<div class="card-head">
+					<div class="card-title-row">
+						<span class="card-icon success"><CheckCheck size={18} aria-hidden="true" /></span>
+						<div>
+							<h4
+								id="sample-applied-title"
+								class="card-title"
+								tabindex="-1"
+								bind:this={appliedHeading}
+							>
+								Changes applied
+							</h4>
+							<p class="card-count">
+								{applied.items.length}
+								{applied.items.length === 1 ? 'change' : 'changes'} published. The sample server restarted
+								once.
+							</p>
 						</div>
-						{#if staged.window.mode === 'next'}<div class="demo-action-row">
-								<CarbonButton size="sm" onclick={() => trigger('restart')}
-									>Simulate restart<ArrowRight
-										size={14}
-										class="ml-3"
-										aria-hidden="true"
-									/></CarbonButton
-								>
-							</div>
-						{:else if staged.window.mode === 'idle'}<dl class="demo-metrics">
-								<div>
-									<dt>Players online</dt>
-									<dd>{simulation.players}</dd>
-								</div>
-								<div>
-									<dt>Idle time</dt>
-									<dd>{simulation.emptyMinutes}<small>/ {staged.window.idle} min</small></dd>
-								</div>
-							</dl>
-							<progress
-								class="idle-meter"
-								max={staged.window.idle}
-								value={simulation.emptyMinutes}
-								aria-label="Idle time"
-							></progress>
-							<div class="simulation-controls">
-								<div class="simulation-player-actions">
-									<CarbonButton
-										size="sm"
-										kind="secondary"
-										disabled={simulation.players === 0}
-										onclick={() => trigger('leave')}>Simulate players leaving</CarbonButton
-									><CarbonButton
-										size="sm"
-										kind="secondary"
-										disabled={simulation.players > 0}
-										onclick={() => trigger('join')}>Simulate player joining</CarbonButton
-									>
-								</div>
-								<div class="demo-action-row">
-									<CarbonButton
-										size="sm"
-										kind="ghost"
-										disabled={simulation.players > 0}
-										onclick={() => trigger('minute')}>Advance 1 empty minute</CarbonButton
-									><CarbonButton
-										size="sm"
-										disabled={simulation.players > 0}
-										onclick={() => trigger('advance')}
-										>Advance {staged.window.idle} empty minutes</CarbonButton
-									>
-								</div>
-							</div>
-						{:else}<dl class="inline-metadata">
-								<div>
-									<dt>Scheduled time</dt>
-									<dd>{windowLabel(staged)}</dd>
-								</div>
-							</dl>
-							<div class="demo-action-row">
-								<CarbonButton size="sm" onclick={() => trigger('advance')}
-									>Advance to scheduled time<ArrowRight
-										size={14}
-										class="ml-3"
-										aria-hidden="true"
-									/></CarbonButton
-								>
-							</div>{/if}
-					</section>{/if}
-				<details class="batch-live">
-					<summary>Live configuration <span>Read only</span></summary>
-					<dl>
-						{#each sampleChanges as item (item.id)}<div>
-								<dt>{item.summary}</dt>
-								<dd>{live[item.id]}</dd>
-							</div>{/each}
-					</dl>
-				</details>
-			{/if}
-		</fieldset>
-		<div class="sr-only" role="status">{applying || message}</div>
+					</div>
+					<CarbonTag type="green" size="sm">Applied</CarbonTag>
+				</div>
+				<dl class="applied-diff">
+					<div>
+						<dt>View distance</dt>
+						<dd>
+							<span>{applied.items[0].before}</span>
+							<ArrowRight size={13} aria-hidden="true" />
+							<strong class="after">{applied.items[0].after}</strong>
+						</dd>
+					</div>
+					<div>
+						<dt>Apply window</dt>
+						<dd>{applyWindowLabel(applied)}</dd>
+					</div>
+				</dl>
+				<div class="card-actions">
+					<CarbonButton kind="secondary" size="sm" onclick={nextSample}>
+						Schedule another change
+					</CarbonButton>
+				</div>
+			</CarbonTile>
+		{/if}
+
+		<dl class="runtime-strip" aria-label="Runtime metrics (sample)">
+			<div>
+				<dt>Players</dt>
+				<dd>2<small>/ 20</small></dd>
+			</div>
+			<div>
+				<dt>CPU</dt>
+				<dd>14<small>%</small></dd>
+			</div>
+			<div>
+				<dt>Memory</dt>
+				<dd>3.2<small>/ 6 GiB</small></dd>
+			</div>
+		</dl>
+
+		{#if staged && !applying}
+			<section class="demo-controls" aria-label="Simulated apply window">
+				<div>
+					<span class="demo-eyebrow">DEMO CONTROL · SAMPLE ONLY</span>
+					<p>
+						{#if staged.window.choice === 'next_restart'}
+							Commit the batch with a simulated next restart.
+						{:else if staged.window.choice === 'idle'}
+							Simulate the server reaching {staged.window.idleMinutes} empty minutes.
+						{:else}
+							Move the sample clock to the chosen local time.
+						{/if}
+					</p>
+				</div>
+				<CarbonButton size="sm" onclick={simulateWindow}>
+					{#if staged.window.choice === 'next_restart'}
+						Simulate next restart
+					{:else if staged.window.choice === 'idle'}
+						Simulate empty window
+					{:else}
+						Advance to scheduled time
+					{/if}
+					<ArrowRight size={14} aria-hidden="true" />
+				</CarbonButton>
+			</section>
+		{/if}
+
+		{#if actionError && !dialog}
+			<p class="sample-error" role="alert">{actionError}</p>
+		{/if}
+
+		{#if dialog}
+			<div
+				class="dialog-layer"
+				role="presentation"
+				onclick={(event) => {
+					if (event.target === event.currentTarget) closeDialog();
+				}}
+			>
+				<div
+					class="dialog-card"
+					role="dialog"
+					aria-modal="true"
+					aria-labelledby="sample-dialog-title"
+					aria-describedby="sample-dialog-desc"
+					tabindex="-1"
+					bind:this={dialogCard}
+					onkeydown={dialogKeydown}
+				>
+					<header class="dialog-head">
+						<span class="dialog-icon"><CalendarClock size={18} aria-hidden="true" /></span>
+						<div>
+							<h4 id="sample-dialog-title" tabindex="-1" bind:this={dialogHeading}>
+								{dialog === 'review' ? 'Review schedule' : 'Schedule changes'}
+							</h4>
+							<p id="sample-dialog-desc">
+								{dialog === 'review'
+									? 'Review the staged change, remove it if needed, or change when it applies.'
+									: 'Choose when the unsaved configuration changes apply. Nothing is written to the live server yet.'}
+							</p>
+						</div>
+						<button
+							class="dialog-close"
+							type="button"
+							aria-label="Close dialog"
+							onclick={closeDialog}
+						>
+							<X size={16} aria-hidden="true" />
+						</button>
+					</header>
+
+					<div class="dialog-body">
+						{#if dialog === 'review'}
+							{#if staged}
+								<section class="review-section" aria-labelledby="sample-review-heading">
+									<div class="review-head">
+										<h5 id="sample-review-heading" class="review-title">
+											Changes in this schedule
+										</h5>
+										<CarbonTag type="blue" size="sm">
+											{staged.items.length}
+											{staged.items.length === 1 ? 'change' : 'changes'}
+										</CarbonTag>
+									</div>
+									<ul class="review-list" aria-label="Scheduled changes under review">
+										{#each staged.items as item (item.id)}
+											<li class="review-row">
+												<div class="review-copy">
+													<span class="review-label">{item.section}</span>
+													<p class="review-summary">{item.summary}</p>
+													<p class="review-diff">
+														<span>{item.before}</span>
+														<ArrowRight size={12} aria-hidden="true" />
+														<strong>{item.after}</strong>
+													</p>
+												</div>
+												<CarbonButton
+													kind="ghost"
+													size="sm"
+													iconOnly
+													aria-label="Remove scheduled change: View distance"
+													title="Remove scheduled change"
+													onclick={removeScheduledChange}
+												>
+													<Trash2 size={14} aria-hidden="true" />
+												</CarbonButton>
+											</li>
+										{/each}
+									</ul>
+								</section>
+							{:else}
+								<p class="review-empty" role="status" tabindex="-1" bind:this={emptyNotice}>
+									No scheduled changes remain. The live server was not changed.
+								</p>
+							{/if}
+						{/if}
+
+						{#if dialog === 'review' && !staged}
+							<!-- The empty review keeps the dialog open; the footer only offers Close. -->
+						{:else}
+							<form
+								id="sample-schedule-form"
+								novalidate
+								onsubmit={(event) => {
+									event.preventDefault();
+									if (dialog === 'review') saveSchedule();
+									else submitSchedule();
+								}}
+							>
+								<fieldset>
+									<legend>When should these changes apply?</legend>
+									<div class="window-choices" role="radiogroup" aria-label="Apply window">
+										<label class:selected={choice === 'next_restart'}>
+											<input
+												type="radio"
+												name="sample-apply-window"
+												value="next_restart"
+												bind:group={choice}
+											/>
+											<span class="choice-icon" aria-hidden="true"><RotateCcw size={16} /></span>
+											<span class="choice-copy">
+												<strong>Next restart</strong>
+												<span>The batch waits for the next start or restart.</span>
+											</span>
+										</label>
+										<label class:selected={choice === 'idle'}>
+											<input
+												type="radio"
+												name="sample-apply-window"
+												value="idle"
+												bind:group={choice}
+											/>
+											<span class="choice-icon" aria-hidden="true"><Clock3 size={16} /></span>
+											<span class="choice-copy">
+												<strong>When empty</strong>
+												<span>Wait until nobody has been online for a while.</span>
+											</span>
+										</label>
+										<label class:selected={choice === 'at_time'}>
+											<input
+												type="radio"
+												name="sample-apply-window"
+												value="at_time"
+												bind:group={choice}
+											/>
+											<span class="choice-icon" aria-hidden="true">
+												<CalendarClock size={16} />
+											</span>
+											<span class="choice-copy">
+												<strong>Pick a time</strong>
+												<span>Publish once at a local date and time.</span>
+											</span>
+										</label>
+									</div>
+								</fieldset>
+
+								{#if choice === 'idle'}
+									<label class="window-field">
+										<span>Minutes with nobody online</span>
+										<input type="number" min="1" step="1" bind:value={idleMinutes} />
+										<small>A player joining resets the wait.</small>
+									</label>
+								{:else if choice === 'at_time'}
+									<label class="window-field">
+										<span>Local date and time</span>
+										<input
+											type="datetime-local"
+											bind:value={applyAtLocal}
+											placeholder="Choose a time"
+										/>
+										<small>
+											Saved as UTC{#if windowDraft.applyAtUnix}
+												· {new Date(windowDraft.applyAtUnix * 1000).toUTCString()}{/if}. The panel's
+											timezone is used for this picker.
+										</small>
+									</label>
+								{/if}
+
+								{#if actionError || (attempted && scheduleIssue)}
+									<p class="dialog-error" role="alert" tabindex="-1" bind:this={dialogError}>
+										{actionError || scheduleIssue}
+									</p>
+								{/if}
+
+								<details class="consequences">
+									<summary>What happens when this runs?</summary>
+									<p>
+										Staging leaves the live configuration, files, and server state unchanged. At the
+										window, a running server saves and restarts once. If publishing fails, the
+										previous configuration is restored and the batch stays staged for review.
+									</p>
+								</details>
+							</form>
+						{/if}
+					</div>
+
+					<footer class="dialog-footer">
+						{#if dialog === 'review' && !staged}
+							<CarbonButton kind="secondary" size="lg" onclick={closeDialog}>Close</CarbonButton>
+						{:else}
+							<CarbonButton kind="secondary" size="lg" onclick={closeDialog}>Cancel</CarbonButton>
+							<CarbonButton kind="primary" size="lg" type="submit" form="sample-schedule-form">
+								{dialog === 'review' ? 'Save schedule' : 'Schedule changes'}
+							</CarbonButton>
+						{/if}
+					</footer>
+				</div>
+			</div>
+		{/if}
+
+		<div class="sr-only" role="status">{announcement}</div>
 	</fieldset>
 </div>

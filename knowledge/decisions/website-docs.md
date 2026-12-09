@@ -13,5 +13,15 @@ sources:
 # Parts
 
 - [Website and documentation publication — Decision](website-docs-decision.md) — The homepage and documentation share one artifact. Only the website deployment
+- [Homepage entry paths and channel-neutral metadata — Decision](homepage-entry-paths.md) — Two hero entry paths, subordinate sample controls, no version claim.
 - [Website and documentation publication — Decision (part 2)](website-docs-decision-2.md) — reserve artwork space with viewport-relative percentage padding on that
 - [Website and documentation publication — Rationale + Verification](website-docs-rationale.md) — Independent Pages deployments overwrite one another. A single artifact preserves
+
+The combined artifact carries Carbon Desktop's legal pages and public Entra
+proof. Pages uploads retain the proof's dot-directory. The website build excludes
+other hidden paths from the generated artifact.
+Stable publication checks that these public files match the trusted dispatch
+revision so older release targets cannot remove or revert them.
+
+The maintained Proxmox guide links to the released controller CT archive,
+checksum and package receipt, and identifies the matching public GHCR artifact.

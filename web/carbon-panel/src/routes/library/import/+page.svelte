@@ -120,7 +120,7 @@ SPDX-License-Identifier: MPL-2.0
 <div class="space-y-6 font-sans text-foreground">
 	<CarbonPageHeader
 		title="Import a world"
-		description="Two distinct paths: API-backed content artifacts, or manual URL/file import of a prebuilt world."
+		description="Import from a content API, or from a URL or file upload."
 	>
 		{#snippet tag()}
 			<CarbonTag type="blue" size="sm">IMPORT</CarbonTag>
@@ -217,14 +217,14 @@ SPDX-License-Identifier: MPL-2.0
 		{/if}
 		{#if artifacts.rateLimited}
 			<p class="text-xs text-warning-text" role="status">
-				The provider is rate limiting requests. Try again later; no results were invented.
+				The provider is rate limiting requests. Try again later.
 			</p>
 		{/if}
 
 		{#if artifacts.artifacts.length === 0}
 			<CarbonEmptyState
 				title="No artifacts searched yet"
-				description="Choose a provider and project type, then search. Results come from the API; the panel does not fabricate a world catalog."
+				description="Choose a provider and project type, then search. Results come from the provider API."
 			/>
 		{:else}
 			<div class="overflow-x-auto">
@@ -294,8 +294,7 @@ SPDX-License-Identifier: MPL-2.0
 		</div>
 		<p class="border border-border bg-background p-3 text-xs text-muted-foreground" role="status">
 			<strong class="text-foreground">No automated prebuilt-world discovery.</strong>
-			{manualProviders.join(', ')} are manual URL/file import only. This is investigation gate D11: there
-			is no world-project category to search, so nothing is queried on your behalf.
+			{manualProviders.join(', ')} are manual URL/file import only.
 		</p>
 
 		{#if capabilityError}

@@ -38,11 +38,17 @@ type PanelBuild string
 
 const (
 	// PanelBuildStableV140 is the latest stable panel release (v1.0.40).
-	PanelBuildStableV140 PanelBuild = "v1.0.40"
+	PanelBuildStableV140        PanelBuild = "v1.0.40"
+	PanelBuildServerPortability PanelBuild = "development (OSS-422)"
 	// PanelBuildPostStable is the pinned post-v1.0.40 build that first
 	// contains PlayerService, WorldService, WorldViewService and
-	// ModBrowseService.
+	// ModBrowseService. It predates the ServerService pause and deep-sleep
+	// RPCs, so those declare PanelBuildServerModes instead.
 	PanelBuildPostStable PanelBuild = "post-v1.0.40+fa23a8d73c181f9907633024d9023aead928324e"
+	// PanelBuildServerModes is the pinned post-v1.0.40 build that first
+	// contains the ServerService PauseServer and DeepSleepServer RPCs,
+	// introduced by commit 975ea3d43246095176d0813620c790ffc3c74125.
+	PanelBuildServerModes PanelBuild = "post-v1.0.40+975ea3d43246095176d0813620c790ffc3c74125"
 	// PanelBuildProductRPCs is the first main build with the generated
 	// Packwiz and StagedConfig services mounted.
 	PanelBuildProductRPCs PanelBuild = "post-v1.0.40+eb7c2dbef6033fb988e3d1eefc3d3a2c155b99f3"

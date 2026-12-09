@@ -9,7 +9,7 @@
 
 services:
   carbon-panel:
-    image: atharvnaphade/carbonpanel:latest
+    image: atharvnaphade/carbonpanel:stable
     container_name: carbon-panel
     restart: unless-stopped
 

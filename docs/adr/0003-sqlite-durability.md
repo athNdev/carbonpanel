@@ -7,8 +7,8 @@ Issue: MINE-181
 ## Context
 
 The OSS panel uses a single SQLite database for its control plane. Multi-controller
-failover is not a near-term OSS goal (cloud uses Postgres). Losing the DB file takes
-down management of every server on that controller.
+failover is not a near-term OSS goal. Losing the DB file takes down management of
+every server on that controller.
 
 ## Decision
 

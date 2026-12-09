@@ -375,7 +375,8 @@ message BindWorldRequest {
   string server_id = 1;
   string level_name = 2;
   string revision_id = 3;
-  // now, next_restart or idle. A running server is always stopped for a swap.
+  // Only now is accepted; next_restart and idle are refused. A running server
+  // is always stopped for a swap.
   string window = 4;
   string request_id = 5;
 }

@@ -153,9 +153,9 @@
 				</dl>
 				{#if categories.values.length || categories.malformed}
 					<p class="text-sm text-muted-foreground">
-						Categories <span class="text-foreground"
-							>{categories.values.join(', ') || 'Unreadable'}</span
-						>
+						Categories <span class="text-foreground">
+							{categories.values.join(', ') || 'Unreadable'}
+						</span>
 					</p>
 				{/if}
 				<dl class="flex flex-wrap gap-x-6 gap-y-2 text-xs text-muted-foreground">
@@ -180,8 +180,9 @@
 				{:else if fileStatus === 'error'}
 					<div class="flex flex-wrap items-center gap-2" role="status">
 						<p class="text-sm text-muted-foreground">Files could not be loaded.</p>
-						<CarbonButton kind="tertiary" size="sm" onclick={() => (retry += 1)}>Retry</CarbonButton
-						>
+						<CarbonButton kind="tertiary" size="sm" onclick={() => (retry += 1)}>
+							Retry
+						</CarbonButton>
 					</div>
 				{:else if files.length === 0}
 					<p class="text-sm text-muted-foreground">No files indexed for this pack yet.</p>
@@ -247,7 +248,7 @@
 						target="_blank"
 						rel="noopener noreferrer"
 					>
-						Provider page <ExternalLink class="ml-1.5 size-3.5" aria-hidden="true" />
+						Provider page <ExternalLink class="size-3.5" aria-hidden="true" />
 					</CarbonButton>
 				{/if}
 				<CarbonButton kind="primary" size="sm" onclick={() => pack && onUse(pack)}>

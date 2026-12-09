@@ -4,7 +4,7 @@
 
 package mcp
 
-const descriptorFingerprint = "b71e442741a13d78a460be58eafe8bda86c25c9236be615227a17baa7e41a750"
+const descriptorFingerprint = "d2d42a03c0881825c84c42fa877812d6c2cceeef4cefc8589f9f716056798952"
 
 var rawCatalogEntries = []CatalogEntry{
 	{Procedure: "/carbonpanel.v1.ActivityService/ListActivityLogs", Service: "carbonpanel.v1.ActivityService", Method: "ListActivityLogs", Client: "NewActivityServiceClient", Scope: "activity/read[server_id]", Class: ClassExclude, Build: PanelBuildStableV140},
@@ -159,6 +159,7 @@ var rawCatalogEntries = []CatalogEntry{
 	{Procedure: "/carbonpanel.v1.ProxyService/GetServerRouting", Service: "carbonpanel.v1.ProxyService", Method: "GetServerRouting", Client: "NewProxyServiceClient", Scope: "proxy/read[server_id]", Class: ClassExclude, Build: PanelBuildStableV140},
 	{Procedure: "/carbonpanel.v1.ProxyService/GetVelocitySecret", Service: "carbonpanel.v1.ProxyService", Method: "GetVelocitySecret", Client: "NewProxyServiceClient", Scope: "settings/read", Class: ClassExclude, Build: PanelBuildStableV140},
 	{Procedure: "/carbonpanel.v1.ProxyService/RotateVelocitySecret", Service: "carbonpanel.v1.ProxyService", Method: "RotateVelocitySecret", Client: "NewProxyServiceClient", Scope: "proxy/update", Class: ClassExclude, Build: PanelBuildStableV140},
+	{Procedure: "/carbonpanel.v1.ProxyService/StageServerRouting", Service: "carbonpanel.v1.ProxyService", Method: "StageServerRouting", Client: "NewProxyServiceClient", Scope: "proxy/update[server_id]", Class: ClassExclude, Build: PanelBuildStableV140},
 	{Procedure: "/carbonpanel.v1.ProxyService/SyncVelocitySecretToServer", Service: "carbonpanel.v1.ProxyService", Method: "SyncVelocitySecretToServer", Client: "NewProxyServiceClient", Scope: "proxy/update[server_id]", Class: ClassExclude, Build: PanelBuildStableV140},
 	{Procedure: "/carbonpanel.v1.ProxyService/UpdateProxyConfig", Service: "carbonpanel.v1.ProxyService", Method: "UpdateProxyConfig", Client: "NewProxyServiceClient", Scope: "proxy/update", Class: ClassExclude, Build: PanelBuildStableV140},
 	{Procedure: "/carbonpanel.v1.ProxyService/UpdateProxyListener", Service: "carbonpanel.v1.ProxyService", Method: "UpdateProxyListener", Client: "NewProxyServiceClient", Scope: "proxy/update[id]", Class: ClassExclude, Build: PanelBuildStableV140},
@@ -175,16 +176,21 @@ var rawCatalogEntries = []CatalogEntry{
 	{Procedure: "/carbonpanel.v1.RoleService/UpdateRole", Service: "carbonpanel.v1.RoleService", Method: "UpdateRole", Client: "NewRoleServiceClient", Scope: "roles/update", Class: ClassExclude, Build: PanelBuildStableV140},
 	{Procedure: "/carbonpanel.v1.ServerService/ClearServerLogs", Service: "carbonpanel.v1.ServerService", Method: "ClearServerLogs", Client: "NewServerServiceClient", Scope: "servers/update[id]", Class: ClassExclude, Build: PanelBuildStableV140},
 	{Procedure: "/carbonpanel.v1.ServerService/CreateServer", Service: "carbonpanel.v1.ServerService", Method: "CreateServer", Client: "NewServerServiceClient", Scope: "servers/create", Class: ClassExclude, Build: PanelBuildStableV140},
+	{Procedure: "/carbonpanel.v1.ServerService/DeepSleepServer", Service: "carbonpanel.v1.ServerService", Method: "DeepSleepServer", Client: "NewServerServiceClient", Scope: "servers/stop[id]", Class: ClassExclude, Build: PanelBuildServerModes},
 	{Procedure: "/carbonpanel.v1.ServerService/DeleteServer", Service: "carbonpanel.v1.ServerService", Method: "DeleteServer", Client: "NewServerServiceClient", Scope: "servers/delete[id]", Class: ClassExclude, Build: PanelBuildStableV140},
+	{Procedure: "/carbonpanel.v1.ServerService/ExportServerArchive", Service: "carbonpanel.v1.ServerService", Method: "ExportServerArchive", Client: "NewServerServiceClient", Scope: "files/read[server_id]", Class: ClassExclude, Build: PanelBuildServerPortability},
 	{Procedure: "/carbonpanel.v1.ServerService/GetNextAvailablePort", Service: "carbonpanel.v1.ServerService", Method: "GetNextAvailablePort", Client: "NewServerServiceClient", Scope: "servers/read", Class: ClassExclude, Build: PanelBuildStableV140},
 	{Procedure: "/carbonpanel.v1.ServerService/GetServer", Service: "carbonpanel.v1.ServerService", Method: "GetServer", Client: "NewServerServiceClient", Scope: "servers/read[id]", Class: ClassExclude, Build: PanelBuildStableV140},
 	{Procedure: "/carbonpanel.v1.ServerService/GetServerLogs", Service: "carbonpanel.v1.ServerService", Method: "GetServerLogs", Client: "NewServerServiceClient", Scope: "servers/read[id]", Class: ClassExclude, Build: PanelBuildStableV140},
 	{Procedure: "/carbonpanel.v1.ServerService/ListServerPlayers", Service: "carbonpanel.v1.ServerService", Method: "ListServerPlayers", Client: "NewServerServiceClient", Scope: "servers/read[server_id]", Class: ClassExclude, Build: PanelBuildStableV140},
 	{Procedure: "/carbonpanel.v1.ServerService/ListServers", Service: "carbonpanel.v1.ServerService", Method: "ListServers", Client: "NewServerServiceClient", Scope: "servers/read", Class: ClassExclude, Build: PanelBuildStableV140},
 	{Procedure: "/carbonpanel.v1.ServerService/MigrateServer", Service: "carbonpanel.v1.ServerService", Method: "MigrateServer", Client: "NewServerServiceClient", Scope: "servers/update[id]", Class: ClassExclude, Build: PanelBuildStableV140},
+	{Procedure: "/carbonpanel.v1.ServerService/PauseServer", Service: "carbonpanel.v1.ServerService", Method: "PauseServer", Client: "NewServerServiceClient", Scope: "servers/stop[id]", Class: ClassExclude, Build: PanelBuildServerModes},
+	{Procedure: "/carbonpanel.v1.ServerService/PreviewServerArchive", Service: "carbonpanel.v1.ServerService", Method: "PreviewServerArchive", Client: "NewServerServiceClient", Scope: "servers/create", Class: ClassExclude, Build: PanelBuildServerPortability},
 	{Procedure: "/carbonpanel.v1.ServerService/RecreateServer", Service: "carbonpanel.v1.ServerService", Method: "RecreateServer", Client: "NewServerServiceClient", Scope: "servers/restart[id]", Class: ClassExclude, Build: PanelBuildStableV140},
 	{Procedure: "/carbonpanel.v1.ServerService/RestartServer", Service: "carbonpanel.v1.ServerService", Method: "RestartServer", Client: "NewServerServiceClient", Scope: "servers/restart[id]", Class: ClassExclude, Build: PanelBuildStableV140},
 	{Procedure: "/carbonpanel.v1.ServerService/SendCommand", Service: "carbonpanel.v1.ServerService", Method: "SendCommand", Client: "NewServerServiceClient", Scope: "servers/command[id]", Class: ClassExclude, Build: PanelBuildStableV140},
+	{Procedure: "/carbonpanel.v1.ServerService/StageServerRuntimeUpdate", Service: "carbonpanel.v1.ServerService", Method: "StageServerRuntimeUpdate", Client: "NewServerServiceClient", Scope: "servers/update[server_id]", Class: ClassExclude, Build: PanelBuildStableV140},
 	{Procedure: "/carbonpanel.v1.ServerService/StartServer", Service: "carbonpanel.v1.ServerService", Method: "StartServer", Client: "NewServerServiceClient", Scope: "servers/start[id]", Class: ClassExclude, Build: PanelBuildStableV140},
 	{Procedure: "/carbonpanel.v1.ServerService/StopServer", Service: "carbonpanel.v1.ServerService", Method: "StopServer", Client: "NewServerServiceClient", Scope: "servers/stop[id]", Class: ClassExclude, Build: PanelBuildStableV140},
 	{Procedure: "/carbonpanel.v1.ServerService/UpdateServer", Service: "carbonpanel.v1.ServerService", Method: "UpdateServer", Client: "NewServerServiceClient", Scope: "servers/update[id]", Class: ClassExclude, Build: PanelBuildStableV140},

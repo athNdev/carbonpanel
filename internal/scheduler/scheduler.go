@@ -31,7 +31,9 @@ import (
 	"github.com/athNdev/carbon-panel/internal/docker"
 	"github.com/athNdev/carbon-panel/internal/events"
 	"github.com/athNdev/carbon-panel/internal/metrics"
+	"github.com/athNdev/carbon-panel/internal/module"
 	"github.com/athNdev/carbon-panel/internal/nodestorage"
+	"github.com/athNdev/carbon-panel/internal/operation"
 	"github.com/athNdev/carbon-panel/internal/serverruntime"
 	"github.com/athNdev/carbon-panel/internal/snapshot"
 	"github.com/athNdev/carbon-panel/internal/staging"
@@ -43,6 +45,24 @@ import (
 // ErrTaskAlreadyRunning is returned when a manual trigger races an
 // in-flight execution of the same task (MINE-146, surfaced as 409).
 var ErrTaskAlreadyRunning = errors.New("task is already running")
+
+// errInvalidTaskSchedule distinguishes an invalid schedule definition from a
+// transient failure while persisting a valid schedule. Only the former may
+// disable a task.
+var errInvalidTaskSchedule = errors.New("invalid task schedule")
+
+// A startup recovery pass that cannot observe the daemon leaves the staged
+// publication locked. The tick then retries at most this many times at this
+// spacing, so an unreachable node is reconciled without a restart but a
+// permanently absent daemon never becomes a busy loop.
+const (
+	publicationRecoveryMaxRetries = 3
+	publicationRecoveryRetryDelay = 30 * time.Second
+)
+
+// publicationRecoveryFunc is the staged-publication recovery entry point. It is
+// a field so the retry schedule can be tested without a Docker daemon.
+type publicationRecoveryFunc func(context.Context, *storage.Store, operation.Observer, *logger.Logger, ...*nodestorage.Resolver) (staging.PublicationRecoverySummary, error)
 
 // Scheduler manages scheduled tasks for all servers
 type Scheduler struct {
@@ -96,10 +116,21 @@ type Scheduler struct {
 	// Nil means that part of a batch cannot be published.
 	recreateModule func(ctx context.Context, moduleID string) error
 
+	// refreshRoute republishes a server's routing row to the proxy listener.
+	// Nil means a routing-only change cannot be reported as applied.
+	refreshRoute func(ctx context.Context, serverID string) error
+
 	// admission is the shared in-process start gate, injected at composition
 	// root so scheduled and RPC starts contend on the same node key. Nil fails
 	// closed at the acquire helper.
 	admission *serverruntime.AdmissionCoordinator
+
+	// recoverPublications is the staged-publication recovery entry point used by
+	// the bounded retry. The counters are driven only by Start and the single
+	// runLoop goroutine.
+	recoverPublications        publicationRecoveryFunc
+	publicationRecoveryRetries int
+	publicationRecoveryNext    time.Time
 }
 
 // Config holds scheduler configuration
@@ -146,20 +177,21 @@ func NewScheduler(store *storage.Store, docker *docker.Client, sender *command.S
 	}
 
 	return &Scheduler{
-		store:             store,
-		docker:            docker,
-		sender:            sender,
-		appConfig:         appCfg,
-		metrics:           metricsCollector,
-		log:               log,
-		checkInterval:     cfg.CheckInterval,
-		stopChan:          make(chan struct{}),
-		runningExecutions: make(map[string]context.CancelFunc),
-		runningTasks:      make(map[string]bool),
-		cronParser:        cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow),
-		snapshotEngine:    snapEngine,
-		admission:         admission,
-		storageResolver:   cfg.StorageResolver,
+		store:               store,
+		docker:              docker,
+		sender:              sender,
+		appConfig:           appCfg,
+		metrics:             metricsCollector,
+		log:                 log,
+		checkInterval:       cfg.CheckInterval,
+		stopChan:            make(chan struct{}),
+		runningExecutions:   make(map[string]context.CancelFunc),
+		runningTasks:        make(map[string]bool),
+		cronParser:          cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow),
+		snapshotEngine:      snapEngine,
+		admission:           admission,
+		storageResolver:     cfg.StorageResolver,
+		recoverPublications: staging.RecoverInterruptedPublications,
 	}
 }
 
@@ -202,6 +234,15 @@ func (s *Scheduler) SetModuleRecreator(recreate func(ctx context.Context, module
 	s.recreateModule = recreate
 }
 
+// SetRouteRefresher installs the live proxy-route update run after a staged
+// batch that claimed routing. The batch is not reported as applied when this
+// callback fails.
+func (s *Scheduler) SetRouteRefresher(refresh func(ctx context.Context, serverID string) error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.refreshRoute = refresh
+}
+
 func (s *Scheduler) dockerForNode(nodeID string) (*docker.Client, error) {
 	s.mu.RLock()
 	pool := s.clientPool
@@ -209,6 +250,79 @@ func (s *Scheduler) dockerForNode(nodeID string) (*docker.Client, error) {
 	store := s.store
 	s.mu.RUnlock()
 	return docker.NewLocator(pool, defaultCli, store).For(context.Background(), nodeID)
+}
+
+// newNodePublicationObserver resolves each server's assigned node through the
+// same client pool and locator the publisher uses. Startup recovery must
+// observe that daemon: the controller's local client reports a remote node's
+// server as absent and would keep the batch locked forever.
+func newNodePublicationObserver(store *storage.Store, pool *docker.ClientPool, local *docker.Client) operation.Observer {
+	locator := docker.NewLocator(pool, local, store)
+	return operation.NewNodeDockerObserver(func(ctx context.Context, serverID string) (*docker.Client, error) {
+		server, err := store.GetServer(ctx, serverID)
+		if err != nil {
+			return nil, err
+		}
+		if server == nil {
+			return nil, fmt.Errorf("server %s is not configured", serverID)
+		}
+		return locator.For(ctx, server.NodeID)
+	})
+}
+
+func (s *Scheduler) publicationObserver() operation.Observer {
+	s.mu.RLock()
+	store, pool, local := s.store, s.clientPool, s.docker
+	s.mu.RUnlock()
+	return newNodePublicationObserver(store, pool, local)
+}
+
+// recoverStagedPublications runs one observation pass. It never publishes: the
+// staging recovery only completes an accepted replacement or compensates the
+// original container, and any unproven identity keeps the journal lock.
+func (s *Scheduler) recoverStagedPublications(ctx context.Context, observer operation.Observer) (staging.PublicationRecoverySummary, error) {
+	recover := s.recoverPublications
+	if recover == nil {
+		recover = staging.RecoverInterruptedPublications
+	}
+	return recover(ctx, s.store, observer, s.log, s.storageResolver)
+}
+
+// armPublicationRecoveryRetry schedules the bounded post-startup retry only when
+// the one-shot pass failed or left an operation for review.
+func (s *Scheduler) armPublicationRecoveryRetry(summary staging.PublicationRecoverySummary, err error) {
+	if err == nil && summary.NeedsReview == 0 {
+		s.publicationRecoveryRetries = 0
+		return
+	}
+	s.publicationRecoveryRetries = publicationRecoveryMaxRetries
+	s.publicationRecoveryNext = time.Now().Add(publicationRecoveryRetryDelay)
+}
+
+// retryStagedPublications performs at most one retry per delay and stops once
+// the armed attempts are spent or no operation needs review. It runs before the
+// sweep so a compensated batch becomes retryable in the same tick, and it can
+// only ever release a lock whose identity recovery proved.
+func (s *Scheduler) retryStagedPublications(ctx context.Context, now time.Time) {
+	if s.publicationRecoveryRetries <= 0 || now.Before(s.publicationRecoveryNext) {
+		return
+	}
+	s.publicationRecoveryRetries--
+	s.publicationRecoveryNext = now.Add(publicationRecoveryRetryDelay)
+	summary, err := s.recoverStagedPublications(ctx, s.publicationObserver())
+	if err != nil {
+		if s.log != nil {
+			s.log.Error("Failed to retry interrupted staged publications: %v", err)
+		}
+		return
+	}
+	if summary.Scanned > 0 && s.log != nil {
+		s.log.Warn("Retried interrupted staged publications: %d scanned, %d completed, %d compensated for retry, %d require review",
+			summary.Scanned, summary.Completed, summary.Retried, summary.NeedsReview)
+	}
+	if summary.NeedsReview == 0 {
+		s.publicationRecoveryRetries = 0
+	}
 }
 
 // Start begins the scheduler loop
@@ -227,6 +341,20 @@ func (s *Scheduler) Start() error {
 			s.log.Error("Failed to recover orphaned task executions: %v", err)
 		} else if count > 0 {
 			s.log.Warn("Recovered %d orphaned task execution(s) from prior session", count)
+		}
+		// Startup recovery leaves an interrupted staged publication locked: a
+		// publisher may have been accepted even though its caller saw an error.
+		// Observe the canonical container identity before the first sweep can
+		// complete the batch or compensate it for a safe retry.
+		if s.docker != nil || s.clientPool != nil {
+			summary, err := staging.RecoverInterruptedPublications(ctx, s.store, newNodePublicationObserver(s.store, s.clientPool, s.docker), s.log, s.storageResolver)
+			if err != nil {
+				s.log.Error("Failed to recover interrupted staged publications: %v", err)
+			} else if summary.Scanned > 0 {
+				s.log.Warn("Interrupted staged publications: %d scanned, %d completed, %d compensated for retry, %d require review",
+					summary.Scanned, summary.Completed, summary.Retried, summary.NeedsReview)
+			}
+			s.armPublicationRecoveryRetry(summary, err)
 		}
 	}
 
@@ -339,6 +467,11 @@ func (s *Scheduler) checkAndRunDueTasks() {
 
 	ctx := context.Background()
 
+	// A staged publication retained by the startup pass because its daemon was
+	// unreachable gets a bounded retry before this tick's sweep. Recovery only
+	// observes identity, so a still-unknown lock stays held.
+	s.retryStagedPublications(ctx, time.Now())
+
 	// Audit-trail retention (MINE-141): prune daily, keep 90 days / min 1000 rows.
 	if time.Since(s.lastActivityPrune) > 24*time.Hour {
 		if n, err := activity.Prune(s.store.DB().WithContext(ctx), time.Now().AddDate(0, 0, -90), 1000); err != nil {
@@ -386,8 +519,22 @@ func (s *Scheduler) checkAndRunDueTasks() {
 			continue
 		}
 
-		// Update next run time immediately to prevent re-querying from DB if check runs again before task finishes
-		s.updateNextRun(task)
+		// Advance the schedule before dispatch. An invalid schedule definition
+		// may disable the task, but a transient persistence failure must leave
+		// it enabled and due for a later retry.
+		if err := s.updateNextRun(task); err != nil {
+			switch {
+			case errors.Is(err, errInvalidTaskSchedule):
+				s.log.Error("Task %s: invalid schedule, refusing dispatch: %v", task.Name, err)
+				if dbErr := s.disableInvalidSchedule(ctx, task); dbErr != nil {
+					s.log.Error("Task %s: failed to disable task after schedule error: %v", task.Name, dbErr)
+				}
+			default:
+				s.log.Error("Task %s: cannot persist schedule, leaving it due: %v", task.Name, err)
+			}
+			s.releaseTask(task.ID)
+			continue
+		}
 
 		// Execute task asynchronously
 		s.wg.Add(1)
@@ -556,7 +703,9 @@ func (s *Scheduler) executeTaskAtDepth(ctx context.Context, task *storage.Schedu
 
 		// Update next run time if not already updated at dispatch
 		if trigger != "scheduled" {
-			s.updateNextRun(task)
+			if err := s.updateNextRun(task); err != nil {
+				s.log.Error("Task %s: failed to advance schedule after skip: %v", task.Name, err)
+			}
 		}
 		return execution, nil
 	}
@@ -671,7 +820,9 @@ func (s *Scheduler) executeTaskAtDepth(ctx context.Context, task *storage.Schedu
 
 	// Update next run time if not already updated at dispatch
 	if trigger != "scheduled" {
-		s.updateNextRun(task)
+		if err := s.updateNextRun(task); err != nil {
+			s.log.Error("Task %s: failed to advance schedule after execution: %v", task.Name, err)
+		}
 	}
 
 	return execution, execErr
@@ -787,36 +938,44 @@ func (s *Scheduler) CancelExecution(executionID string) error {
 	return fmt.Errorf("execution not found or already finished")
 }
 
-// updateNextRun calculates and updates the next run time for a task
-func (s *Scheduler) updateNextRun(task *storage.ScheduledTask) {
+// updateNextRun calculates and updates the next run time for a task. It uses
+// CalculateNextRun so dispatch and explicit recalculation honor the same
+// per-task timezone and cannot drift apart.
+func (s *Scheduler) updateNextRun(task *storage.ScheduledTask) error {
 	ctx := context.Background()
 	now := time.Now()
-	var nextRun *time.Time
-
-	switch task.Schedule {
-	case storage.ScheduleTypeCron:
-		if task.CronExpr != "" {
-			schedule, err := s.cronParser.Parse(task.CronExpr)
-			if err == nil {
-				next := schedule.Next(now)
-				nextRun = &next
-			}
-		}
-	case storage.ScheduleTypeInterval:
-		if task.IntervalSecs > 0 {
-			next := now.Add(time.Duration(task.IntervalSecs) * time.Second)
-			nextRun = &next
-		}
-	case storage.ScheduleTypeOnce:
-		// Once tasks don't repeat, disable after execution
-		task.Status = storage.TaskStatusDisabled
-		nextRun = nil
-	case storage.ScheduleTypeEvent:
-		// Event-triggered tasks have no time-based next run.
-		nextRun = nil
+	advance := func(nextRun *time.Time) error {
+		return s.store.UpdateTaskNextRun(ctx, task.ID, nextRun, &now)
 	}
+	if task.Schedule == storage.ScheduleTypeOnce || task.Schedule == storage.ScheduleTypeEvent {
+		if err := advance(nil); err != nil {
+			return fmt.Errorf("clear next run: %w", err)
+		}
+		if task.Schedule == storage.ScheduleTypeOnce {
+			task.Status = storage.TaskStatusDisabled
+		}
+		return nil
+	}
+	nextRun, err := s.CalculateNextRun(task)
+	if err != nil {
+		return fmt.Errorf("%w: %w", errInvalidTaskSchedule, err)
+	}
+	if err := advance(nextRun); err != nil {
+		return fmt.Errorf("store next run: %w", err)
+	}
+	return nil
+}
 
-	s.store.UpdateTaskNextRun(ctx, task.ID, nextRun, &now)
+// disableInvalidSchedule disables only the exact schedule state that failed
+// calculation. If an operator corrected the task in the meantime, the guarded
+// update matches no row and leaves the corrected schedule enabled.
+func (s *Scheduler) disableInvalidSchedule(ctx context.Context, task *storage.ScheduledTask) error {
+	return s.store.DB().WithContext(ctx).Model(&storage.ScheduledTask{}).
+		Where("id = ? AND task_type = ? AND status = ? AND schedule = ?", task.ID, task.TaskType, task.Status, task.Schedule).
+		Where("COALESCE(cron_expr, '') = ? AND COALESCE(timezone, '') = ?", task.CronExpr, task.Timezone).
+		Where("COALESCE(interval_secs, 0) = ? AND run_at IS ?", task.IntervalSecs, task.RunAt).
+		Where("next_run IS ?", task.NextRun).
+		Update("status", storage.TaskStatusDisabled).Error
 }
 
 // Task type executors
@@ -881,7 +1040,7 @@ func (s *Scheduler) executeRestartTask(ctx context.Context, server *storage.Serv
 	if err != nil {
 		return "", err
 	}
-	if handled, err := recreateForPendingStagedConfig(ctx, s.store, dockerCli, s.log, server, true, true, s.recreateModule, s.storageResolver); handled {
+	if handled, err := recreateForPendingStagedConfig(ctx, s.store, dockerCli, s.log, server, true, true, s.recreateModule, s.checkNodeMemoryCapacity, s.storageResolver); handled {
 		if err != nil {
 			return "", err
 		}
@@ -896,7 +1055,13 @@ func (s *Scheduler) executeRestartTask(ctx context.Context, server *storage.Serv
 	if !found {
 		server.ContainerID = ""
 		server.Status = storage.StatusStopped
-		s.store.UpdateServer(ctx, server)
+		// The restart owns only the identity it lost and the stopped status.
+		// A whole-row save would roll back a routing claim made while Docker
+		// was stopping the container (OSS-508).
+		_ = s.store.UpdateServerFields(ctx, server.ID, map[string]interface{}{
+			"container_id": "",
+			"status":       storage.StatusStopped,
+		})
 		return "container not found, marked as stopped", nil
 	}
 
@@ -912,11 +1077,21 @@ func (s *Scheduler) executeRestartTask(ctx context.Context, server *storage.Serv
 		return "", fmt.Errorf("failed to start: %w", err)
 	}
 
-	// Update server status
+	// Update server status. The restart owns only the status it established and
+	// the start time; a whole-row save would roll back a routing claim made
+	// while Docker was stopping and starting the container (OSS-508).
 	server.Status = storage.StatusStarting
 	now := time.Now()
 	server.LastStarted = &now
-	s.store.UpdateServer(ctx, server)
+	if err := s.store.UpdateServerFields(ctx, server.ID, map[string]interface{}{
+		"status":       storage.StatusStarting,
+		"last_started": now,
+	}); err != nil {
+		return "", fmt.Errorf("server restarted but status could not be saved: %w", err)
+	}
+	if err := s.finishNextRestartBatch(ctx, server.ID); err != nil {
+		return "", err
+	}
 
 	return "server restarted successfully", nil
 }
@@ -946,7 +1121,7 @@ func (s *Scheduler) executeStartTask(ctx context.Context, server *storage.Server
 	if err != nil {
 		return "", err
 	}
-	if handled, err := recreateForPendingStagedConfig(ctx, s.store, dockerCli, s.log, server, true, true, s.recreateModule, s.storageResolver); handled {
+	if handled, err := recreateForPendingStagedConfig(ctx, s.store, dockerCli, s.log, server, true, true, s.recreateModule, s.checkNodeMemoryCapacity, s.storageResolver); handled {
 		if err != nil {
 			return "", err
 		}
@@ -957,10 +1132,21 @@ func (s *Scheduler) executeStartTask(ctx context.Context, server *storage.Server
 		return "", fmt.Errorf("failed to start: %w", err)
 	}
 
+	// The start owns only the status it established and the start time; a
+	// whole-row save would roll back a routing claim made while Docker was
+	// starting the container (OSS-508).
 	server.Status = storage.StatusStarting
 	now := time.Now()
 	server.LastStarted = &now
-	s.store.UpdateServer(ctx, server)
+	if err := s.store.UpdateServerFields(ctx, server.ID, map[string]interface{}{
+		"status":       storage.StatusStarting,
+		"last_started": now,
+	}); err != nil {
+		return "", fmt.Errorf("server started but status could not be saved: %w", err)
+	}
+	if err := s.finishNextRestartBatch(ctx, server.ID); err != nil {
+		return "", err
+	}
 
 	return "server started successfully", nil
 }
@@ -995,7 +1181,7 @@ func (s *Scheduler) StartServerForBoot(ctx context.Context, server *storage.Serv
 	if err != nil {
 		return err
 	}
-	if handled, err := recreateForPendingStagedConfig(ctx, s.store, dockerCli, s.log, server, true, true, s.recreateModule, s.storageResolver); handled {
+	if handled, err := recreateForPendingStagedConfig(ctx, s.store, dockerCli, s.log, server, true, true, s.recreateModule, s.checkNodeMemoryCapacity, s.storageResolver); handled {
 		return err
 	}
 
@@ -1003,6 +1189,7 @@ func (s *Scheduler) StartServerForBoot(ctx context.Context, server *storage.Serv
 	if err != nil {
 		return fmt.Errorf("failed to inspect server container: %w", err)
 	}
+	startedContainer := false
 	if status == storage.StatusPaused {
 		if err := dockerCli.UnpauseContainer(ctx, server.ContainerID); err != nil {
 			return fmt.Errorf("failed to unpause server container: %w", err)
@@ -1011,18 +1198,43 @@ func (s *Scheduler) StartServerForBoot(ctx context.Context, server *storage.Serv
 	} else if status != storage.StatusRunning && status != storage.StatusUnhealthy {
 		if err := dockerCli.StartContainer(ctx, server.ContainerID); err != nil {
 			server.Status = storage.StatusError
-			_ = s.store.UpdateServer(ctx, server)
+			_ = s.store.UpdateServerFields(ctx, server.ID, map[string]interface{}{"status": server.Status})
 			return fmt.Errorf("failed to start server container: %w", err)
 		}
 		status = storage.StatusStarting
 		now := time.Now()
 		server.LastStarted = &now
+		startedContainer = true
+	}
+	// Boot start owns only the status it established and, when it started the
+	// container, the start time. A whole-row save would roll back a routing
+	// claim made while Docker was starting or unpausing the container
+	// (OSS-508). An already running or unhealthy container changes nothing, so
+	// skip the write entirely.
+	fields := map[string]interface{}{}
+	if status != server.Status {
+		fields["status"] = status
+	}
+	if startedContainer && server.LastStarted != nil {
+		fields["last_started"] = *server.LastStarted
+	}
+	if len(fields) > 0 {
+		if err := s.store.UpdateServerFields(ctx, server.ID, fields); err != nil {
+			return fmt.Errorf("container started but server state could not be saved: %w", err)
+		}
 	}
 	server.Status = status
-	if err := s.store.UpdateServer(ctx, server); err != nil {
-		return fmt.Errorf("container started but server state could not be saved: %w", err)
+	if err := s.finishNextRestartBatch(ctx, server.ID); err != nil {
+		return err
 	}
 	return nil
+}
+
+func (s *Scheduler) finishNextRestartBatch(ctx context.Context, serverID string) error {
+	if s == nil || s.store == nil {
+		return nil
+	}
+	return staging.FinishNextRestartBatch(ctx, s.store, serverID, s.storageResolver)
 }
 
 // acquireNodeAdmission claims the shared per-node gate before a scheduler start
@@ -1064,7 +1276,10 @@ type stagedLifecycleStore interface {
 	GetServerConfig(ctx context.Context, serverID string) (*storage.ServerConfig, error)
 	GetGlobalSettings(ctx context.Context) (*storage.ServerConfig, bool, error)
 	UpdateServer(ctx context.Context, server *storage.Server) error
+	UpdateServerFields(ctx context.Context, id string, fields map[string]interface{}) error
 	ClearEphemeralConfigFields(ctx context.Context, serverID string) error
+	HasAppliedRuntimeEngineChange(ctx context.Context, serverID string) (bool, error)
+	ConsumeAppliedRuntimeEngineChanges(ctx context.Context, serverID string) (int64, error)
 }
 
 type stagedLifecycleDocker interface {
@@ -1076,34 +1291,73 @@ type stagedLifecycleDocker interface {
 // start an old container and advance LastStarted past an applied on-restart
 // change. A replacement ID is persisted even when Docker reports a partial
 // recreate failure, allowing the next attempt to recover from the right object.
-func recreateForPendingStagedConfig(ctx context.Context, store stagedLifecycleStore, dockerClient stagedLifecycleDocker, log *logger.Logger, server *storage.Server, startReplacement, markStarted bool, recreateModule func(context.Context, string) error, resolvers ...*nodestorage.Resolver) (bool, error) {
+func recreateForPendingStagedConfig(ctx context.Context, store stagedLifecycleStore, dockerClient stagedLifecycleDocker, log *logger.Logger, server *storage.Server, startReplacement, markStarted bool, recreateModule func(context.Context, string) error, checkCapacity func(context.Context, *storage.Server) error, resolvers ...*nodestorage.Resolver) (bool, error) {
 	var resolver *nodestorage.Resolver
 	if len(resolvers) > 0 {
 		resolver = resolvers[0]
 	}
-	undoFiles := func() {}
+	undoFiles := (*staging.NextRestartUndo)(nil)
 	contentReady := false
+	rollback := func(undoErr error) error {
+		if undoErr != nil && log != nil {
+			log.Error("Failed to roll back staged content on server %s: %v", server.ID, undoErr)
+		}
+		return undoErr
+	}
 	if concrete, ok := store.(*storage.Store); ok {
-		undo, fileErr := staging.CommitNextRestartFiles(ctx, concrete, server, recreateModule, resolver)
+		// Scheduled restart/deep-sleep has no user identity. CommitNextRestartFiles
+		// runs this read-only check on the exact batch content it is about to
+		// commit, before live files or module rows change, so a denial never
+		// depends on the undo path.
+		preflight := func(ctx context.Context, moduleID string) error {
+			return module.CheckHostExtensionProvisioning(ctx, concrete, moduleID, log)
+		}
+		recreate := recreateModule
+		if recreate != nil {
+			recreate = func(ctx context.Context, moduleID string) error {
+				// Scheduled restart/deep-sleep has no user identity. A host-
+				// extension module may only be recreated when its persisted
+				// marker still matches the current template/profile.
+				if err := module.EnforceHostExtensionProvisioning(ctx, concrete, moduleID, log); err != nil {
+					return err
+				}
+				return recreateModule(ctx, moduleID)
+			}
+		}
+		undo, fileErr := staging.CommitNextRestartFiles(ctx, concrete, server, recreate, preflight, resolver)
 		if fileErr != nil {
 			return true, fmt.Errorf("failed to apply staged content: %w", fileErr)
 		}
 		if undo != nil {
 			undoFiles = undo
-			contentReady = true
+			contentReady = undo.ContentReady()
+		}
+	}
+	// A staged runtime memory value is now on the live row. Revalidate the
+	// owning node before any container mutation; a refusal compensates the
+	// committed runtime/content and leaves the batch staged for review.
+	if checkCapacity != nil {
+		if err := checkCapacity(ctx, server); err != nil {
+			return true, errors.Join(err, rollback(undoFiles.Undo()))
 		}
 	}
 	appliedRecords, err := ApplyOnRestartStagedConfigRecords(ctx, store, server.ID)
 	if err != nil {
-		undoFiles()
-		return true, fmt.Errorf("failed to apply staged server configuration: %w", err)
+		return true, errors.Join(fmt.Errorf("failed to apply staged server configuration: %w", err), rollback(undoFiles.Undo()))
 	}
 	pending, err := HasPendingRestartStagedConfigRecreate(ctx, store, server.ID, server.LastStarted)
 	if err != nil {
-		undoFiles()
-		return true, fmt.Errorf("failed to check staged configuration recovery: %w", err)
+		return true, errors.Join(fmt.Errorf("failed to check staged configuration recovery: %w", err), rollback(undoFiles.Undo()))
 	}
-	if len(appliedRecords) == 0 && !pending && !contentReady {
+	pendingRuntime, err := store.HasAppliedRuntimeEngineChange(ctx, server.ID)
+	if err != nil {
+		return true, errors.Join(fmt.Errorf("failed to check applied runtime recovery: %w", err), rollback(undoFiles.Undo()))
+	}
+	runtimeRecreate := undoFiles.RuntimeRecreate()
+	if len(appliedRecords) == 0 && !pending && !pendingRuntime && !contentReady && !runtimeRecreate {
+		// A name-only runtime patch is committed without a container recreate.
+		// The caller closes the batch after its lifecycle operation so a crash
+		// before that operation still leaves the applied row visible.
 		return false, nil
 	}
 
@@ -1124,7 +1378,7 @@ func recreateForPendingStagedConfig(ctx context.Context, store stagedLifecycleSt
 			// for retry/reconciliation rather than roll back only the database.
 			return true, fmt.Errorf("replacement container created but ID could not be saved: %w", recreateErr)
 		}
-		undoFiles()
+		undoErr := rollback(undoFiles.Undo())
 		// Rollback newly applied staged configs on container recreate failure (SCH-1)
 		for _, rec := range appliedRecords {
 			if _, rbErr := store.RollbackStagedConfigChange(ctx, rec.ID); rbErr != nil && log != nil {
@@ -1133,13 +1387,16 @@ func recreateForPendingStagedConfig(ctx context.Context, store stagedLifecycleSt
 				log.Warn("Auto-rolled back staged config %s due to scheduled recreate failure on server %s", rec.ID, server.ID)
 			}
 		}
-		return true, fmt.Errorf("failed to recreate server with staged configuration: %w", recreateErr)
+		return true, errors.Join(
+			fmt.Errorf("failed to recreate server with staged configuration: %w", recreateErr),
+			undoErr,
+		)
 	}
 	if startReplacement && !result.WasRunning {
 		if err := serverruntime.Start(ctx, store, dockerClient, server); err != nil {
 			server.Status = storage.StatusError
-			_ = store.UpdateServer(ctx, server)
-			undoFiles()
+			_ = store.UpdateServerFields(ctx, server.ID, map[string]interface{}{"status": server.Status})
+			undoErr := rollback(undoFiles.Undo())
 			for _, rec := range appliedRecords {
 				if _, rbErr := store.RollbackStagedConfigChange(ctx, rec.ID); rbErr != nil && log != nil {
 					log.Error("Failed to auto-rollback staged config %s after scheduled start failure: %v", rec.ID, rbErr)
@@ -1147,25 +1404,46 @@ func recreateForPendingStagedConfig(ctx context.Context, store stagedLifecycleSt
 					log.Warn("Auto-rolled back staged config %s due to scheduled start failure on server %s", rec.ID, server.ID)
 				}
 			}
-			return true, fmt.Errorf("failed to start recreated server: %w", err)
+			return true, errors.Join(
+				fmt.Errorf("failed to start recreated server: %w", err),
+				undoErr,
+			)
 		}
 	}
-	if concrete, ok := store.(*storage.Store); ok {
-		_ = staging.FinishNextRestartBatch(ctx, concrete, server.ID)
+	undoFiles.Finish()
+	// The replacement now runs the applied engine spec. Mark the marker consumed
+	// so a later start/restart does not recreate a second time; other staged
+	// items in the batch stay open.
+	if _, err := store.ConsumeAppliedRuntimeEngineChanges(ctx, server.ID); err != nil {
+		return true, fmt.Errorf("server restarted but the applied runtime marker could not be consumed: %w", err)
 	}
 	if err := store.ClearEphemeralConfigFields(ctx, server.ID); err != nil {
 		return true, fmt.Errorf("server restarted but temporary config could not be cleared: %w", err)
 	}
-	if !markStarted {
-		return true, nil
+	if markStarted {
+		server.Status = storage.StatusStarting
+		now := time.Now()
+		server.LastStarted = &now
+		if err := store.UpdateServerFields(ctx, server.ID, map[string]interface{}{
+			"status":       server.Status,
+			"last_started": now,
+		}); err != nil {
+			return true, fmt.Errorf("server restarted but status could not be saved: %w", err)
+		}
 	}
-	server.Status = storage.StatusStarting
-	now := time.Now()
-	server.LastStarted = &now
-	if err := store.UpdateServer(ctx, server); err != nil {
-		return true, fmt.Errorf("server restarted but status could not be saved: %w", err)
+	if concrete, ok := store.(*storage.Store); ok {
+		if err := staging.FinishNextRestartBatch(ctx, concrete, server.ID, resolver); err != nil {
+			return true, fmt.Errorf("server restarted but the staged batch could not be closed: %w", err)
+		}
 	}
 	return true, nil
+}
+
+// persistContainerIdentity records only the resolved or created container ID of
+// a deep-sleep wake, so a routing claim made in the meantime is not rolled back
+// to the caller's pre-wake snapshot.
+func (s *Scheduler) persistContainerIdentity(ctx context.Context, server *storage.Server) error {
+	return s.store.UpdateServerFields(ctx, server.ID, map[string]interface{}{"container_id": server.ContainerID})
 }
 
 // PrepareDeepSleepWake applies restart-only staged changes and replaces the
@@ -1182,7 +1460,7 @@ func (s *Scheduler) PrepareDeepSleepWake(ctx context.Context, server *storage.Se
 	if err != nil {
 		return err
 	}
-	handled, err := recreateForPendingStagedConfig(ctx, s.store, dockerCli, s.log, server, false, false, s.recreateModule, s.storageResolver)
+	handled, err := recreateForPendingStagedConfig(ctx, s.store, dockerCli, s.log, server, false, false, s.recreateModule, s.checkNodeMemoryCapacity, s.storageResolver)
 	if err != nil {
 		return err
 	}
@@ -1196,7 +1474,7 @@ func (s *Scheduler) PrepareDeepSleepWake(ctx context.Context, server *storage.Se
 		if needsCreate {
 			if resolved, resolveErr := dockerCli.ResolveContainer(ctx, server.ID); resolveErr == nil && resolved != nil && resolved.ID != "" {
 				server.ContainerID = resolved.ID
-				if err := s.store.UpdateServer(ctx, server); err != nil {
+				if err := s.persistContainerIdentity(ctx, server); err != nil {
 					return fmt.Errorf("resolved container for deep-sleep wake but ID could not be saved: %w", err)
 				}
 			} else {
@@ -1209,11 +1487,14 @@ func (s *Scheduler) PrepareDeepSleepWake(ctx context.Context, server *storage.Se
 					return fmt.Errorf("failed to create missing container during deep-sleep wake: %w", createErr)
 				}
 				server.ContainerID = containerID
-				if err := s.store.UpdateServer(ctx, server); err != nil {
+				if err := s.persistContainerIdentity(ctx, server); err != nil {
 					return fmt.Errorf("created container for deep-sleep wake but ID could not be saved: %w", err)
 				}
 			}
 		}
+	}
+	if err := s.finishNextRestartBatch(ctx, server.ID); err != nil {
+		return err
 	}
 	return nil
 }
@@ -1235,9 +1516,16 @@ func (s *Scheduler) executeStopTask(ctx context.Context, server *storage.Server,
 	if err != nil {
 		return "", err
 	}
-	server.Status = storage.StatusStopping
-	if err := s.store.UpdateServer(ctx, server); err != nil {
-		return "", fmt.Errorf("failed to record stop: %w", err)
+	// The stop owns only the status it is about to establish. A whole-row save
+	// would roll back a routing claim made while the stop was in flight
+	// (OSS-508).
+	if server.Status != storage.StatusStopping {
+		if err := s.store.UpdateServerFields(ctx, server.ID, map[string]interface{}{
+			"status": storage.StatusStopping,
+		}); err != nil {
+			return "", fmt.Errorf("failed to record stop: %w", err)
+		}
+		server.Status = storage.StatusStopping
 	}
 	window := docker.DefaultStopWindow
 	if cfg, cfgErr := s.store.GetServerConfig(ctx, server.ID); cfgErr == nil {
@@ -1247,11 +1535,19 @@ func (s *Scheduler) executeStopTask(ctx context.Context, server *storage.Server,
 	if err != nil {
 		return "", fmt.Errorf("failed to stop: %w", err)
 	}
+	// The completed stop owns only the outcome it observed: the stopped
+	// status, and the identity it lost when the container was already gone.
+	// A whole-row save would roll back a routing claim made while Docker was
+	// stopping the container (OSS-508).
+	fields := map[string]interface{}{
+		"status": storage.StatusStopped,
+	}
 	if !found {
 		server.ContainerID = ""
+		fields["container_id"] = ""
 	}
 	server.Status = storage.StatusStopped
-	if err := s.store.UpdateServer(ctx, server); err != nil {
+	if err := s.store.UpdateServerFields(ctx, server.ID, fields); err != nil {
 		return "", fmt.Errorf("server stopped but status could not be saved: %w", err)
 	}
 	if !found {
@@ -1300,9 +1596,36 @@ func (s *Scheduler) CalculateNextRun(task *storage.ScheduledTask) (*time.Time, e
 		if task.CronExpr == "" {
 			return nil, fmt.Errorf("cron expression required")
 		}
+		// Timezone applies only to cron slots. An interval or one-shot task
+		// must keep its absolute deadline even if a stale zone is configured.
+		// An explicit TZ=/CRON_TZ= prefix is part of the expression and takes
+		// precedence over the task-level timezone.
+		explicitTimezone := hasExplicitCronTimezone(task.CronExpr)
+		var location *time.Location
+		if !explicitTimezone {
+			if zone := strings.TrimSpace(task.Timezone); zone != "" {
+				location = time.UTC
+				if !strings.EqualFold(zone, "UTC") {
+					loaded, err := time.LoadLocation(zone)
+					if err != nil {
+						return nil, fmt.Errorf("unknown timezone %q: %w; use an IANA zone name and ensure the runtime image includes tzdata", task.Timezone, err)
+					}
+					location = loaded
+				}
+			}
+		}
 		schedule, err := s.cronParser.Parse(task.CronExpr)
 		if err != nil {
 			return nil, fmt.Errorf("invalid cron expression: %w", err)
+		}
+		// The shared parser builds a spec schedule in the host zone. Rebind its
+		// location so five-field slots are interpreted in the operator's zone.
+		if location != nil {
+			if spec, ok := schedule.(*cron.SpecSchedule); ok {
+				zoneSpec := *spec
+				zoneSpec.Location = location
+				schedule = &zoneSpec
+			}
 		}
 		next := schedule.Next(now)
 		return &next, nil
@@ -1330,6 +1653,10 @@ func (s *Scheduler) CalculateNextRun(task *storage.ScheduledTask) (*time.Time, e
 	default:
 		return nil, fmt.Errorf("unknown schedule type: %s", task.Schedule)
 	}
+}
+
+func hasExplicitCronTimezone(expr string) bool {
+	return strings.HasPrefix(expr, "TZ=") || strings.HasPrefix(expr, "CRON_TZ=")
 }
 
 // ValidateCronExpr validates a cron expression

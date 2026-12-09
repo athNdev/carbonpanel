@@ -86,6 +86,22 @@ message UpdateServerConfigRequest {
   int64 apply_at_unix = 5;
   // Required when window is IDLE.
   int32 idle_minutes = 6;
+  // update_batch_window changes the apply window of the server's one open
+  // batch without applying, discarding, or adding a config diff. updates must
+  // be empty. It refuses when no batch is open or a legacy cron row owns the
+  // batch.
+  bool update_batch_window = 7;
+  // Reviewed batch revision from GetUpdateBatchResponse. update_batch_window
+  // always enforces it, including zero for a legacy batch, so the first
+  // optimistic window edit cannot overwrite a concurrent change. stage uses it
+  // to join the reviewed open batch; a stale revision or a different window is
+  // refused and the caller refreshes the batch instead.
+  int64 expected_batch_revision = 8;
+  // Reviewed batch id from GetUpdateBatchResponse. Empty means the caller
+  // reviewed no open batch; staging then fails if one appeared. update_batch_window
+  // always requires the id, so a stale form cannot retarget a replacement batch
+  // whose revision also happens to be zero.
+  string expected_batch_id = 9;
 }
 
 // Updated server settings
@@ -93,6 +109,12 @@ message UpdateServerConfigResponse {
   repeated ConfigCategory categories = 1;
   // staged is true when the diff was recorded and the container was not recreated.
   bool staged = 2;
+  // Identity and revision of the open batch committed by a staging call. Empty
+  // and zero on an immediate save, and omitted by a mixed-version server. A
+  // caller joins this exact acknowledged batch instead of guessing from a later
+  // read; no staged payload is disclosed here.
+  string batch_id = 3;
+  int64 batch_revision = 4;
 }
 
 // Empty global settings request
@@ -146,6 +168,13 @@ message GetUpdateBatchResponse {
   int64 apply_at_unix = 3;
   int32 idle_minutes = 4;
   repeated StagedUpdateItem items = 5;
+  // Opaque monotonically increasing revision for optimistic schedule edits.
+  int64 revision = 6;
+  // True when the open batch is owned by a legacy independent cron row. Such
+  // a row must be applied or discarded before the window can be changed.
+  bool legacy_cron = 7;
+  // Identity of the open batch. Empty when no batch is open.
+  string batch_id = 8;
 }
 
 // Drop one staged item, or the whole batch when item_id is empty.
@@ -153,6 +182,11 @@ message DiscardUpdateBatchRequest {
   string server_id = 1;
   // Empty discards the whole open batch.
   string item_id = 2;
+  // The batch the operator reviewed. Discard checks this id and revision in the
+  // same transaction as the row replacement, so a stale Overview cannot delete
+  // a replacement batch. Empty is refused when a batch is open.
+  string expected_batch_id = 3;
+  int64 expected_batch_revision = 4;
 }
 
 // Empty after the item or batch is discarded.

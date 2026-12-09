@@ -83,7 +83,10 @@ test('map admin actions stay separated, confirmed, and user-scoped', () => {
 		source,
 		/let canCommand = \$derived\(checkPermission\(auth\.permissions, 'servers', 'command', serverId\)\);/
 	);
-	assert.match(source, /let adminActionList = \$derived\(adminActions\(canCommand\)\);/);
+	assert.match(
+		source,
+		/let adminActionList = \$derived\(adminActions\(canCommand, adminDimension\)\);/
+	);
 	assert.ok(source.includes('<CarbonConfirm'), 'admin actions require explicit confirmation UI');
 	assert.ok(
 		source.includes('requestAdmin(action)'),
@@ -106,7 +109,7 @@ test('map admin actions stay separated, confirmed, and user-scoped', () => {
 		!confirm.includes('handleError(error)'),
 		'admin permission/runtime failures must not revoke the read view'
 	);
-	assert.match(confirm, /Permission denied:[\s\S]*cannot run commands on this server/);
+	assert.match(confirm, /Commands are not permitted for this account[\s\S]*cannot grant them/);
 	assert.ok(
 		source.includes('{matrix.players(canObserve).reason}'),
 		'observe boundary is explained when unavailable'
@@ -114,6 +117,28 @@ test('map admin actions stay separated, confirmed, and user-scoped', () => {
 	assert.ok(
 		source.includes('{matrix.overlayEditing(canUpdate).reason}'),
 		'overlay edit boundary is explained when unavailable'
+	);
+});
+
+test('native dimension links are URL-backed for every served dimension', () => {
+	assert.match(
+		source,
+		/let nativeRequestedDimension = \$derived<NativeDimension>\(\s*parseNativeDimensionParam\(page\.url\.searchParams\.get\('dimension'\)\)\s*\);/,
+		'a Nether or End deep link must reach the viewport as that dimension'
+	);
+	const choose = blockFor('function chooseNativeDimension');
+	assert.ok(
+		choose.includes('nativeDimensionParam(next)'),
+		'the selector keeps the selected dimension in the URL instead of dropping it'
+	);
+	assert.ok(!choose.includes("next === 'end'"), 'every served dimension is written, not only End');
+	assert.ok(
+		source.includes("url.searchParams.set('dimension', dimensionParam)"),
+		'a copied Nether map link carries dimension=nether'
+	);
+	assert.ok(
+		source.includes('const dimensionParam = nativeDimensionParam(dimension);'),
+		'map links and selector writes share one dimension parameter mapping'
 	);
 });
 

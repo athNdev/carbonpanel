@@ -176,7 +176,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 	async function handleCreatePack() {
 		if (!newName.trim()) {
-			toast.error('Please enter a pack name');
+			toast.error('Enter a pack name');
 			return;
 		}
 
@@ -210,7 +210,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 	async function handleImportPack() {
 		if (!importFile) {
-			toast.error('Please choose a file to import');
+			toast.error('Choose a file to import');
 			return;
 		}
 
@@ -236,7 +236,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			}
 
 			const imported = await res.json();
-			toast.success(`Successfully imported "${imported.name}"!`);
+			toast.success(`Imported "${imported.name}"`);
 			importDialogOpen = false;
 			importFile = null;
 			importName = '';
@@ -316,14 +316,14 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	<!-- Top Bar -->
 	<CarbonPageHeader
 		title="Modpack Studio"
-		description="Visual workspace for custom modpacks: create, import (.mrpack, CurseForge, Packwiz), edit overrides, and deploy."
+		description="Workspace for custom modpacks: create, import (.mrpack, CurseForge, Packwiz), edit overrides, and deploy."
 	>
 		{#snippet tag()}
 			<CarbonTag type="cyan" size="sm">PACKWIZ ENGINE</CarbonTag>
 		{/snippet}
 		{#snippet actions()}
 			<CarbonButton kind="ghost" size="md" class="whitespace-nowrap" href={resolve('/modpacks')}>
-				<Boxes class="mr-2 h-4 w-4" />
+				<Boxes class="h-4 w-4" />
 				Browse Modpacks
 			</CarbonButton>
 
@@ -333,7 +333,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 				class="whitespace-nowrap"
 				onclick={() => (importDialogOpen = true)}
 			>
-				<UploadCloud class="mr-2 h-4 w-4" />
+				<UploadCloud class="h-4 w-4" />
 				Import Modpack
 			</CarbonButton>
 
@@ -343,7 +343,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 				class="whitespace-nowrap"
 				onclick={() => (createDialogOpen = true)}
 			>
-				<Plus class="mr-2 h-4 w-4" />
+				<Plus class="h-4 w-4" />
 				Create Modpack
 			</CarbonButton>
 		{/snippet}
@@ -385,8 +385,8 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			<div class="space-y-1">
 				<h3 class="text-base font-semibold text-foreground">No Modpack Projects Found</h3>
 				<p class="mx-auto max-w-sm text-xs text-muted-foreground">
-					Initialize a new custom modpack or import an existing Modrinth (.mrpack), CurseForge
-					(.zip), or Packwiz archive.
+					Create a custom modpack or import a Modrinth (.mrpack), CurseForge (.zip), or Packwiz
+					archive.
 				</p>
 			</div>
 			<div class="flex flex-wrap items-center justify-center gap-3 pt-2">
@@ -396,7 +396,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 					class="whitespace-nowrap"
 					onclick={() => (importDialogOpen = true)}
 				>
-					<UploadCloud class="mr-2 h-4 w-4" />
+					<UploadCloud class="h-4 w-4" />
 					Import Modpack
 				</CarbonButton>
 				<CarbonButton
@@ -405,13 +405,15 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 					class="whitespace-nowrap"
 					onclick={() => (createDialogOpen = true)}
 				>
-					<Plus class="mr-2 h-4 w-4" />
+					<Plus class="h-4 w-4" />
 					Create Modpack
 				</CarbonButton>
 			</div>
 		</div>
 	{:else}
-		<div class="motion-stagger grid grid-cols-1 gap-6 lg:grid-cols-2 xl:grid-cols-3 [&>*]:min-w-0">
+		<div
+			class="motion-stagger-fade grid grid-cols-1 gap-6 lg:grid-cols-2 xl:grid-cols-3 [&>*]:min-w-0"
+		>
 			{#each filteredPacks as pack (pack.id)}
 				<CarbonTile
 					class="group flex flex-col justify-between rounded-none border-border p-5 transition-colors hover:border-foreground/30"
@@ -542,7 +544,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 <CarbonModal
 	bind:open={createDialogOpen}
 	title="Create Modpack"
-	description="Initialize a new visual Packwiz workspace"
+	description="Create a Packwiz workspace."
 	hasFooter={false}
 	size="lg"
 >
@@ -605,7 +607,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 				disabled={creating || !newName.trim()}
 			>
 				{#if creating}
-					<Loader2 class="mr-2 h-4 w-4 animate-spin" />
+					<Loader2 class="h-4 w-4 animate-spin" />
 					Creating...
 				{:else}
 					Create Modpack
@@ -668,7 +670,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			</CarbonButton>
 			<CarbonButton kind="primary" onclick={handleImportPack} disabled={importing || !importFile}>
 				{#if importing}
-					<Loader2 class="mr-2 h-4 w-4 animate-spin" />
+					<Loader2 class="h-4 w-4 animate-spin" />
 					Importing...
 				{:else}
 					Import Modpack

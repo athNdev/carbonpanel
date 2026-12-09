@@ -49,6 +49,72 @@ func (f *fakeObserver) Observe(_ context.Context, serverID, _ string) (Observed,
 	return f.observed[serverID], nil
 }
 
+func TestRecoverInterruptedLeavesStagedPublicationForIdentityRecovery(t *testing.T) {
+	store := &fakeStore{ops: []db.ServerOperation{{
+		ID: "op-apply", ServerID: "srv-1", Kind: "apply-batch", Phase: db.ServerOperationExecuting,
+		LastError: UncertainOutcomeMarker,
+	}}}
+	observer := &fakeObserver{observed: map[string]Observed{
+		"srv-1": {Exists: true, Running: true, ContainerID: "replacement"},
+	}}
+	summary, err := RecoverInterrupted(context.Background(), store, observer, logger.New())
+	if err != nil {
+		t.Fatalf("RecoverInterrupted: %v", err)
+	}
+	if summary.NeedsReview != 1 || summary.Recovered != 0 {
+		t.Fatalf("summary = %+v, want one review and no release", summary)
+	}
+	if len(store.advances) != 0 || len(store.notes) != 0 {
+		t.Fatalf("staged publication was released or rewritten: advances=%v notes=%v", store.advances, store.notes)
+	}
+}
+
+func TestRecoverInterruptedLeavesStagedDiscardForBatchReconciliation(t *testing.T) {
+	store := &fakeStore{ops: []db.ServerOperation{{
+		ID: "op-discard", ServerID: "srv-1", Kind: KindDiscardBatch, Phase: db.ServerOperationExecuting,
+		PayloadHash: DiscardBatchPayload("batch-1"),
+	}}}
+	// Container observation says nothing about staged batch rows. If recovery
+	// observed this row it would release the lease before the discard was
+	// reconciled.
+	observer := &fakeObserver{observed: map[string]Observed{
+		"srv-1": {Exists: true, Running: true, ContainerID: "abcdef1234567890"},
+	}}
+
+	summary, err := RecoverInterrupted(context.Background(), store, observer, logger.New())
+	if err != nil {
+		t.Fatalf("RecoverInterrupted: %v", err)
+	}
+	if summary.NeedsReview != 1 || summary.Recovered != 0 {
+		t.Fatalf("summary = %+v, want one review and no release", summary)
+	}
+	if len(store.advances) != 0 || len(store.notes) != 0 {
+		t.Fatalf("staged discard was released or rewritten: advances=%v notes=%v", store.advances, store.notes)
+	}
+	if !keepsWorldLock(KindDiscardBatch) {
+		t.Fatal("a staged discard must keep its lock until batch reconciliation")
+	}
+}
+
+func TestDiscardPayloadRoundTrips(t *testing.T) {
+	for _, tc := range []struct {
+		payload, scope, id string
+	}{
+		{DiscardBatchPayload("batch-1"), DiscardTargetBatch, "batch-1"},
+		{DiscardItemPayload("item-1"), DiscardTargetItem, "item-1"},
+	} {
+		scope, id, ok := ParseDiscardPayload(tc.payload)
+		if !ok || scope != tc.scope || id != tc.id {
+			t.Fatalf("ParseDiscardPayload(%q) = %q, %q, %v", tc.payload, scope, id, ok)
+		}
+	}
+	for _, payload := range []string{"", "batch-1", "unknown:batch-1", "batch:"} {
+		if scope, id, ok := ParseDiscardPayload(payload); ok {
+			t.Fatalf("ParseDiscardPayload(%q) = %q, %q, true; want false", payload, scope, id)
+		}
+	}
+}
+
 func TestRecoverInterruptedReleasesObservedOperations(t *testing.T) {
 	store := &fakeStore{ops: []db.ServerOperation{
 		{ID: "op-1", ServerID: "srv-running", Kind: "start", Phase: db.ServerOperationExecuting},

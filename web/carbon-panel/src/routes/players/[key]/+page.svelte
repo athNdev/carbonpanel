@@ -46,13 +46,14 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	} from '$lib/proto/carbonpanel/v1/player_pb';
 	import PlayerActions from '$lib/features/players/PlayerActions.svelte';
 	import PlayerProvenance from '$lib/features/players/PlayerProvenance.svelte';
+	import PresenceTag from '$lib/features/players/PresenceTag.svelte';
 	import {
 		capabilityDetail,
 		capabilityLabel,
+		dataSourceLabel,
 		fieldValue,
 		nameHistoryNote,
-		presenceLabel,
-		presenceTagType,
+		presenceExplanation,
 		tabFields,
 		withTabFields,
 		supportStateLabel,
@@ -89,6 +90,11 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	let deepFieldsByTab = $state<Record<string, PlayerField[]>>({});
 	let deepNoteByTab = $state<Record<string, string>>({});
 	let skinRef = $state('');
+	// Whether the server reported a resolvable skin for this identity; while it
+	// is false the avatar skips the request instead of caching a placeholder.
+	// Undefined means the lookup has not answered yet: the portrait keeps its
+	// frame so the header does not resize when the skin resolves.
+	let skinAvailable = $state<boolean | undefined>(undefined);
 
 	let sectionLoading = $state<Record<string, boolean>>({});
 	let sectionError = $state<Record<string, string | null>>({});
@@ -102,6 +108,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	const activeDeepNote = $derived(deepNoteByTab[activeTab] ?? '');
 
 	function resetSections() {
+		for (const tab of TABS) sectionGenerations[tab.id] = (sectionGenerations[tab.id] ?? 0) + 1;
 		sessions = [];
 		accessStates = [];
 		history = [];
@@ -109,6 +116,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		deepNoteByTab = {};
 		capabilities = [];
 		skinRef = '';
+		skinAvailable = undefined;
 		sectionLoading = {};
 		sectionError = {};
 		loadedSections = {};
@@ -124,6 +132,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		const mine = ++detailGeneration;
 		detailLoading = true;
 		detailError = null;
+		detail = null;
 		resetSections();
 		try {
 			const response = await rpcClient.player.getPlayer(
@@ -141,7 +150,16 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		// Capabilities are server-scoped and needed by Diagnostics regardless of
 		// the tab selected first.
 		void loadCapabilities(mine);
-		void loadSkinRef(mine);
+		// The scoped profile already carries the online identity. A player can
+		// have a public skin before appearing in the server's observed roster.
+		const ref = detail?.ref;
+		if (ref?.identityKey && ref.uuid && !ref.offlineUuid) {
+			skinRef = ref.identityKey;
+			skinAvailable = true;
+		} else if (detail) {
+			// Offline identities still depend on the server's usercache.
+			void loadSkinRef(mine);
+		}
 	}
 
 	async function loadSkinRef(generation: number) {
@@ -156,8 +174,12 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			if (generation !== detailGeneration) return;
 			const match = response.players.find((p) => p.ref?.identityKey === key);
 			skinRef = match?.skinRef ?? '';
+			skinAvailable = match?.skinAvailable ?? false;
 		} catch {
-			if (generation === detailGeneration) skinRef = '';
+			if (generation === detailGeneration) {
+				skinRef = '';
+				skinAvailable = false;
+			}
 		}
 	}
 
@@ -219,6 +241,16 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 				case 'character':
 				case 'progress': {
 					const kind = tab === 'character' ? 'character' : 'stats';
+					if (!primaryServerId) {
+						// The snapshot files live on a server. Without a server
+						// scope there is nothing to read, and asking for it
+						// would only produce a failing request.
+						deepNoteByTab = {
+							...deepNoteByTab,
+							[tab]: 'This identity is not linked to a server, so no snapshot is available.'
+						};
+						break;
+					}
 					const response = await rpcClient.player.getPlayerDeepData(
 						create(GetPlayerDeepDataRequestSchema, {
 							identityKey: key,
@@ -235,8 +267,6 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 				default:
 					break;
 			}
-			if (generation === sectionGenerations[tab])
-				loadedSections = { ...loadedSections, [tab]: true };
 		} catch (error) {
 			if (generation === sectionGenerations[tab])
 				sectionError = {
@@ -244,8 +274,15 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 					[tab]: formatRpcError(error, `Could not load ${tab} data.`)
 				};
 		} finally {
-			if (generation === sectionGenerations[tab])
+			if (generation === sectionGenerations[tab]) {
+				// The section counts as attempted even when it failed. A failed
+				// section must not retry itself: the loading flag is read by the
+				// effect that starts the load, so a section that stayed
+				// un-attempted would be requested again on every state change.
+				// The error state carries an explicit retry action instead.
+				loadedSections = { ...loadedSections, [tab]: true };
 				sectionLoading = { ...sectionLoading, [tab]: false };
+			}
 		}
 	}
 
@@ -285,7 +322,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 				<p class="mono-label">{field.name}</p>
 				<p class="font-mono text-xs break-words text-foreground">{fieldValue(field)}</p>
 			</div>
-			<PlayerProvenance observation={field.observation} label={field.name} compact />
+			<PlayerProvenance observation={field.observation} compact />
 		</div>
 	{:else}
 		<p class="px-4 py-3 text-xs text-muted-foreground">No fields reported for this group.</p>
@@ -303,9 +340,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	>
 		{#snippet tag()}
 			{#if detail}
-				<CarbonTag type={presenceTagType(detail.presence)} size="sm">
-					{presenceLabel(detail.presence)}
-				</CarbonTag>
+				<PresenceTag presence={detail.presence} lastSeen={detail.lastSeen} size="sm" />
 			{/if}
 		{/snippet}
 		{#snippet actions()}
@@ -317,6 +352,8 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 					serverId={primaryServerId}
 					size="md"
 					refreshable
+					{skinAvailable}
+					showFullSkin
 				/>
 			{/if}
 		{/snippet}
@@ -343,94 +380,166 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 					role="tabpanel"
 					id="player-panel-overview"
 					aria-labelledby="player-tab-overview"
-					class="focus-ring"
+					class="focus-ring space-y-4"
 					tabindex="0"
 				>
 					<CarbonStructuredList>
 						{#snippet header()}
-							<p class="mono-label-strong">Identity</p>
+							<h2
+								class="font-sans text-sm font-semibold tracking-normal text-foreground normal-case"
+							>
+								Presence
+							</h2>
 						{/snippet}
-						<div class="grid gap-2 px-4 py-3 sm:grid-cols-2">
-							<div>
-								<p class="mono-label">Name</p>
-								<p class="font-mono text-xs text-foreground">{detail.ref?.name || '—'}</p>
-							</div>
-							<div>
-								<p class="mono-label">UUID</p>
-								<p class="font-mono text-xs break-all text-foreground">{detail.ref?.uuid || '—'}</p>
-							</div>
-							<div>
-								<p class="mono-label">XUID</p>
-								<p class="font-mono text-xs break-all text-foreground">
-									{detail.ref?.xuid || 'unavailable'}
+						<div class="grid gap-5 px-4 py-4 lg:grid-cols-[minmax(0,0.85fr)_minmax(0,1.6fr)]">
+							<div class="min-w-0">
+								<p class="mono-label">Current state</p>
+								<div class="mt-1.5 flex flex-wrap items-center gap-2">
+									<PresenceTag presence={detail.presence} lastSeen={detail.lastSeen} size="md" />
+								</div>
+								<p class="mt-2 text-xs leading-relaxed text-muted-foreground">
+									{presenceExplanation(detail.presence, { lastSeen: detail.lastSeen })}
 								</p>
 							</div>
-							<div>
-								<p class="mono-label">Offline UUID</p>
-								<p class="font-mono text-xs text-foreground">
+							<div
+								class="min-w-0 border-t border-border pt-4 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-6"
+							>
+								<p class="mono-label">Supporting observation</p>
+								<div class="mt-2">
+									<PlayerProvenance observation={detail.presenceObservation} />
+								</div>
+							</div>
+						</div>
+					</CarbonStructuredList>
+
+					<CarbonStructuredList class="mt-4">
+						{#snippet header()}
+							<h2
+								class="font-sans text-sm font-semibold tracking-normal text-foreground normal-case"
+							>
+								Timeline
+							</h2>
+						{/snippet}
+						<dl class="grid gap-0 px-4 py-4 sm:grid-cols-2">
+							<div class="min-w-0">
+								<dt class="mono-label">First recorded</dt>
+								<dd class="mt-1 text-sm text-foreground">
+									{formatTimestamp(detail.firstSeen, 'unavailable')}
+								</dd>
+								<p class="mt-1 text-xs leading-relaxed text-muted-foreground">
+									When this panel first recorded the identity. This is not a presence claim.
+								</p>
+							</div>
+							<div
+								class="min-w-0 border-t border-border pt-4 sm:border-t-0 sm:border-l sm:pt-0 sm:pl-6"
+							>
+								<dt class="mono-label">Last observed</dt>
+								<dd class="mt-1 text-sm text-foreground">
+									{#if detail.lastSeen}
+										{formatTimestamp(detail.lastSeen, 'unavailable')}
+									{:else}
+										Never observed
+									{/if}
+								</dd>
+								<p class="mt-1 text-xs leading-relaxed text-muted-foreground">
+									{#if detail.lastSeen}
+										The most recent observation this panel holds for the identity.
+									{:else}
+										No observation exists yet. This is not a claim that the identity is offline.
+									{/if}
+								</p>
+							</div>
+						</dl>
+					</CarbonStructuredList>
+
+					<CarbonStructuredList class="mt-4">
+						{#snippet header()}
+							<h2
+								class="font-sans text-sm font-semibold tracking-normal text-foreground normal-case"
+							>
+								Identity
+							</h2>
+						{/snippet}
+						<dl class="grid gap-4 px-4 py-4 sm:grid-cols-2">
+							<div class="min-w-0">
+								<dt class="mono-label">Name</dt>
+								<dd class="mt-1 text-sm font-semibold text-foreground">
+									{detail.ref?.name || '—'}
+								</dd>
+							</div>
+							<div class="min-w-0">
+								<dt class="mono-label">UUID</dt>
+								<dd class="mt-1 font-mono text-xs break-all text-foreground">
+									{detail.ref?.uuid || '—'}
+								</dd>
+							</div>
+							<div class="min-w-0">
+								<dt class="mono-label">XUID</dt>
+								<dd class="mt-1 font-mono text-xs break-all text-foreground">
+									{detail.ref?.xuid || 'unavailable'}
+								</dd>
+							</div>
+							<div class="min-w-0">
+								<dt class="mono-label">Offline UUID</dt>
+								<dd class="mt-1 text-sm text-foreground">
 									{detail.ref?.offlineUuid === undefined
 										? 'unavailable'
 										: detail.ref.offlineUuid
 											? 'Yes'
 											: 'No'}
-								</p>
+								</dd>
 							</div>
-						</div>
+						</dl>
 					</CarbonStructuredList>
 
-					<div class="mt-4">
-						<CarbonStructuredList>
-							{#snippet header()}
-								<p class="mono-label-strong">Presence &amp; timeline</p>
-							{/snippet}
-							<div class="grid gap-2 px-4 py-3 sm:grid-cols-2">
-								<div>
-									<p class="mono-label">Current presence</p>
-									<p class="text-xs text-foreground">{presenceLabel(detail.presence)}</p>
-									<PlayerProvenance observation={detail.presenceObservation} compact />
+					<CarbonStructuredList class="mt-4">
+						{#snippet header()}
+							<h2
+								class="font-sans text-sm font-semibold tracking-normal text-foreground normal-case"
+							>
+								Observed aliases
+							</h2>
+						{/snippet}
+						<div class="px-4 py-4">
+							<p class="text-xs leading-relaxed text-muted-foreground">
+								{nameHistoryNote(detail.nameHistoryNote)}
+							</p>
+							{#if detail.aliases.length > 0}
+								<div class="mt-3 overflow-x-auto">
+									<table class="w-full border-collapse text-left">
+										<caption class="sr-only">Aliases observed for this identity</caption>
+										<thead>
+											<tr class="border-b border-border">
+												<th scope="col" class="mono-label py-2 pr-4 text-left">Name</th>
+												<th scope="col" class="mono-label py-2 pr-4 text-left">Observed</th>
+												<th scope="col" class="mono-label py-2 text-left">Source</th>
+											</tr>
+										</thead>
+										<tbody class="divide-y divide-border">
+											{#each detail.aliases as alias, aliasIndex (alias.name + alias.source + aliasIndex)}
+												<tr>
+													<td class="py-2 pr-4 text-sm font-medium break-words text-foreground">
+														{alias.name}
+													</td>
+													<td class="py-2 pr-4 text-xs text-muted-foreground">
+														{formatTimestamp(alias.observedAt, 'unavailable')}
+													</td>
+													<td class="py-2 text-xs text-muted-foreground">
+														{dataSourceLabel(alias.source)}
+														<span class="mt-0.5 block text-[11px]">
+															{alias.sourceServerId || 'Unspecified server'}
+														</span>
+													</td>
+												</tr>
+											{/each}
+										</tbody>
+									</table>
 								</div>
-								<div>
-									<p class="mono-label">First / last seen</p>
-									<p class="font-mono text-xs text-foreground">
-										{formatTimestamp(detail.firstSeen, 'unavailable')} · {formatTimestamp(
-											detail.lastSeen,
-											'unavailable'
-										)}
-									</p>
-								</div>
-							</div>
-						</CarbonStructuredList>
-					</div>
-
-					<div class="mt-4">
-						<CarbonStructuredList>
-							{#snippet header()}
-								<p class="mono-label-strong">Observed aliases</p>
-							{/snippet}
-							<div class="px-4 py-3">
-								<p class="mb-2 text-xs text-warning-text" role="note">
-									{nameHistoryNote(detail.nameHistoryNote)}
-								</p>
-								{#if detail.aliases.length > 0}
-									<ul class="space-y-2">
-										{#each detail.aliases as alias, aliasIndex (alias.name + alias.source + aliasIndex)}
-											<li class="flex flex-wrap items-center gap-2 text-xs">
-												<span class="font-mono text-foreground">{alias.name}</span>
-												<CarbonTag type="gray" size="sm">
-													{formatTimestamp(alias.observedAt, 'unavailable')}
-												</CarbonTag>
-												<span class="text-muted-foreground">
-													observed on {alias.sourceServerId || 'unspecified server'}
-												</span>
-											</li>
-										{/each}
-									</ul>
-								{:else}
-									<p class="text-xs text-muted-foreground">No aliases observed.</p>
-								{/if}
-							</div>
-						</CarbonStructuredList>
-					</div>
+							{:else}
+								<p class="mt-3 text-sm text-muted-foreground">No aliases observed.</p>
+							{/if}
+						</div>
+					</CarbonStructuredList>
 				</section>
 			{:else}
 				<section
@@ -451,48 +560,124 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 							onretry={() => retryTab(activeTab)}
 						/>
 					{:else if activeTab === 'presence'}
-						<CarbonDataTable title="Sessions" description="Observed join and leave records.">
-							{#snippet header()}
-								<tr>
-									<th scope="col" class="px-3 py-2">Server</th>
-									<th scope="col" class="px-3 py-2">Joined</th>
-									<th scope="col" class="px-3 py-2">Left</th>
-									<th scope="col" class="px-3 py-2">Source</th>
-									<th scope="col" class="px-3 py-2">Estimate</th>
-								</tr>
-							{/snippet}
-							{#each sessions as session (session.identityKey + session.serverId + (session.joinedAt?.seconds ?? '0'))}
-								<tr>
-									<td class="px-3 py-2 font-mono text-xs">{session.serverId || '—'}</td>
-									<td class="px-3 py-2 font-mono text-xs"
-										>{formatTimestamp(session.joinedAt, 'unavailable')}</td
+						<section
+							class="border border-border bg-background"
+							aria-labelledby="player-presence-heading"
+						>
+							<header
+								class="flex flex-wrap items-start justify-between gap-3 border-b border-border bg-card px-4 py-3"
+							>
+								<div class="min-w-0">
+									<h2
+										id="player-presence-heading"
+										class="font-sans text-sm font-semibold text-foreground"
 									>
-									<td class="px-3 py-2 font-mono text-xs"
-										>{formatTimestamp(session.leftAt, 'unavailable')}</td
-									>
-									<td class="px-3 py-2 text-xs text-muted-foreground"
-										>{session.source || 'unavailable'}</td
-									>
-									<td class="px-3 py-2 text-xs">{session.estimate ? 'Yes' : 'No'}</td>
-								</tr>
-							{:else}
-								<tr>
-									<td colspan="5" class="px-3 py-4 text-center text-xs text-muted-foreground">
-										No sessions were observed for this identity.
-									</td>
-								</tr>
-							{/each}
-						</CarbonDataTable>
-						<div class="mt-4">
-							<CarbonStructuredList>
-								{#snippet header()}
-									<p class="mono-label-strong">Presence provenance</p>
-								{/snippet}
-								<div class="px-4 py-3">
+										Presence and sessions
+									</h2>
+								</div>
+								<PresenceTag presence={detail.presence} lastSeen={detail.lastSeen} size="sm" />
+							</header>
+
+							<div class="border-b border-border px-4 py-4">
+								<h3 class="mono-label-strong">Supporting evidence</h3>
+								<div class="mt-2">
 									<PlayerProvenance observation={detail.presenceObservation} />
 								</div>
-							</CarbonStructuredList>
-						</div>
+							</div>
+
+							<div>
+								<div
+									class="flex flex-wrap items-baseline justify-between gap-2 border-b border-border px-4 py-2.5"
+								>
+									<h3
+										class="font-sans text-xs font-semibold tracking-wider text-foreground uppercase"
+									>
+										Observed sessions
+									</h3>
+									<p class="text-xs text-muted-foreground">{sessions.length} recorded</p>
+								</div>
+								<ul class="divide-y divide-border md:hidden">
+									{#each sessions as session (session.identityKey + session.serverId + (session.joinedAt?.seconds ?? '0'))}
+										<li class="px-4 py-3">
+											<dl class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-xs">
+												<dt class="mono-label">Server</dt>
+												<dd class="font-mono text-foreground">{session.serverId || '—'}</dd>
+												<dt class="mono-label">Joined</dt>
+												<dd class="text-foreground">
+													{formatTimestamp(session.joinedAt, 'unavailable')}
+												</dd>
+												<dt class="mono-label">Left</dt>
+												<dd class="text-foreground">
+													{formatTimestamp(session.leftAt, 'unavailable')}
+												</dd>
+												<dt class="mono-label">Source</dt>
+												<dd class="text-muted-foreground">{session.source || 'unavailable'}</dd>
+												<dt class="mono-label">Time estimate</dt>
+												<dd class="text-foreground">
+													{session.estimate ? 'Estimated' : 'Not estimated'}
+												</dd>
+											</dl>
+										</li>
+									{:else}
+										<li class="px-4 py-6 text-center text-xs text-muted-foreground">
+											No sessions were observed for this identity.
+										</li>
+									{/each}
+								</ul>
+								<div class="hidden overflow-x-auto md:block">
+									<table class="w-full border-collapse text-left">
+										<caption class="sr-only">Observed sessions for this identity</caption>
+										<thead class="border-b border-border bg-secondary text-foreground">
+											<tr>
+												<th scope="col" class="px-4 py-2 text-left text-xs font-semibold">
+													Server
+												</th>
+												<th scope="col" class="px-4 py-2 text-left text-xs font-semibold">
+													Joined
+												</th>
+												<th scope="col" class="px-4 py-2 text-left text-xs font-semibold">Left</th>
+												<th scope="col" class="px-4 py-2 text-left text-xs font-semibold">
+													Source
+												</th>
+												<th scope="col" class="px-4 py-2 text-left text-xs font-semibold">
+													Time estimate
+												</th>
+											</tr>
+										</thead>
+										<tbody class="divide-y divide-border">
+											{#each sessions as session (session.identityKey + session.serverId + (session.joinedAt?.seconds ?? '0'))}
+												<tr>
+													<td class="px-4 py-2.5 font-mono text-xs text-foreground">
+														{session.serverId || '—'}
+													</td>
+													<td class="px-4 py-2.5 text-xs text-foreground">
+														{formatTimestamp(session.joinedAt, 'unavailable')}
+													</td>
+													<td class="px-4 py-2.5 text-xs text-foreground">
+														{formatTimestamp(session.leftAt, 'unavailable')}
+													</td>
+													<td class="px-4 py-2.5 text-xs text-muted-foreground">
+														{session.source || 'unavailable'}
+													</td>
+													<td class="px-4 py-2.5 text-xs text-foreground">
+														{session.estimate ? 'Estimated' : 'Not estimated'}
+													</td>
+												</tr>
+											{:else}
+												<tr>
+													<td
+														colspan="5"
+														class="px-4 py-6 text-center text-xs text-muted-foreground"
+													>
+														No sessions were observed for this identity.
+													</td>
+												</tr>
+											{/each}
+										</tbody>
+									</table>
+								</div>
+							</div>
+						</section>
 					{:else if activeTab === 'character' || activeTab === 'progress'}
 						<CarbonStructuredList>
 							{#snippet header()}
@@ -544,9 +729,9 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 										</CarbonTag>
 									</td>
 									<td class="px-3 py-2 text-xs">{state.mute ? 'Muted' : 'Not muted'}</td>
-									<td class="px-3 py-2"
-										><PlayerProvenance observation={state.observation} compact /></td
-									>
+									<td class="px-3 py-2">
+										<PlayerProvenance observation={state.observation} compact />
+									</td>
 								</tr>
 							{:else}
 								<tr>
@@ -596,9 +781,9 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 							{/snippet}
 							{#each history as entry (entry.id)}
 								<tr>
-									<td class="px-3 py-2 font-mono text-xs"
-										>{formatTimestamp(entry.occurredAt, 'unavailable')}</td
-									>
+									<td class="px-3 py-2 font-mono text-xs">
+										{formatTimestamp(entry.occurredAt, 'unavailable')}
+									</td>
 									<td class="px-3 py-2 text-xs">{entry.action}</td>
 									<td class="px-3 py-2 text-xs">{entry.actorName || '—'}</td>
 									<td class="px-3 py-2 text-xs text-muted-foreground">{entry.reason || '—'}</td>

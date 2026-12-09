@@ -223,6 +223,11 @@ def _mapping_input_path(mapping):
     return source
 
 
+# OSS-535: the public Docker Hub application repo keeps only stable/nightly.
+# Historical build-* aliases are a record, not writable tags.
+DOCKER_HUB_WRITABLE_TAGS = frozenset({"stable", "nightly"})
+
+
 def alias_publication_plan(mapping, observer=None):
     """Strict preflight for every alias. Returns (plan, problems).
 
@@ -237,6 +242,11 @@ def alias_publication_plan(mapping, observer=None):
         target_ref = f"{DOCKER_HUB_IMAGE}:{item['final_alias']}"
         if item["final_alias"] in CHANNEL_TAGS:
             problems.append("refusing to write a channel alias: " + item["final_alias"])
+            continue
+        if item["final_alias"] not in DOCKER_HUB_WRITABLE_TAGS:
+            problems.append(
+                "Docker Hub application repo keeps only stable/nightly (OSS-535); "
+                "refusing to create or retain build alias " + item["final_alias"])
             continue
         source = observer(source_ref, strict=True)
         if source[0] != "present":

@@ -20,11 +20,10 @@ early testing and never move a stable alias.
 
 Use [Stable](https://carbonpanel.dev/docs/) for regular installations and
 [Nightly](https://carbonpanel.dev/docs/nightly/) to try qualified builds from
-`main`. Use `latest` for Stable, including the legacy `1.0.40` publication.
-The product release workflow also publishes `stable` at the same tested image
-digest. Use a full version tag to select a release or a digest to pin its exact
-image. Nightly can advance between Stable releases. Its docs follow the exact
-commit and digest that passed promotion.
+`main`. Both `stable` and `latest` use the same tested Stable image on Docker
+Hub and GHCR. Use an exact release version tag to select a release, or a digest
+to pin the image bytes. Nightly can advance between Stable releases. Its docs
+follow the exact commit and digest that passed promotion.
 
 Maintain the current Stable minor line. Keep earlier releases available for
 pinned installs and documented rollback. A previous line gets a maintenance
@@ -62,11 +61,13 @@ in [release-history.md](release-history.md#upgrade-notes--read-before-upgrading-
 A recurring, read-only rehearsal runs in CI (`upgrade-rehearsal.yml`): weekly,
 on PRs that change migration/config/release surfaces and on manual dispatch. It
 runs two fail-closed cases on seeded disposable DB/world copies: the explicit
-`v1.0.40` legacy baseline (35 → 45 → 35 tables) and the current published
+`v1.0.40` legacy baseline (pinned 35-table stable baseline and rollback; the
+candidate count is derived from the real binary) and the current published
 stable derived from the authoritative release record by the product version
 contract, so the weekly check follows new stables without a hardcoded version.
-Both use real `carbon-panel` binaries and assert integrity, additive table
-growth, row/world preservation, forced-failure refusal and both restore paths.
+Both use real `carbon-panel` binaries, require the historical model and
+archive-import schema surfaces, and assert integrity, additive table growth,
+row/world preservation, forced-failure refusal and both restore paths.
 Exact artifact versions and SHA-256 digests are emitted in the job's evidence
 report. This check is not a release approval gate: it grants no write scope,
 touches no live world, host, tag, release or registry, and does not replace the
@@ -134,16 +135,16 @@ them in `scripts/test_release.py`.
 
 | Domain | Tag/naming | Immutable identity | Moving aliases |
 | --- | --- | --- | --- |
-| Panel release | `carbonpanel-vMAJOR.MINOR.PATCH` | Full SemVer, `release-manifest.json` and its `image_digest` | `MAJOR.MINOR`, `latest`, `stable` |
+| Panel release | `carbonpanel-vMAJOR.MINOR.PATCH` | Full SemVer, `release-manifest.json` and its `image_digest` | `stable`, `latest` |
 | Panel prerelease | `carbonpanel-vMAJOR.MINOR.PATCH-<alpha\|beta\|rc>.N` | Full prerelease version | None |
 | Plain Go version / inherited panel tag | `vMAJOR.MINOR.PATCH`, `origin`, `rm` | Existing Git/Go proxy history; never a new publication | None |
 | Module image | `mod-vMAJOR.MINOR.PATCH` | `mod-` version tag | `latest` |
 | Documentation version | `docsMAJOR.MINOR.PATCH` | Historical docs tag; no trigger | None |
 | Managed node runtime (reserved) | `runtime-vMAJOR.MINOR.PATCH` | Full version and digest; no workflow yet | `MAJOR.MINOR` only on explicit promotion |
-| Development build | no version tag | Per-commit `sha-<commit>` and OCI revision label | `edge` (Docker Hub), `nightly` (both registries) |
+| Development build | no version tag | OCI digest and platform revision labels | `nightly` |
 
-Prereleases keep their full immutable version and never move `latest` or a
-stable minor tag. A stable release publishes its immutable full version first,
+Prereleases keep their full immutable version without moving the Stable aliases.
+A Stable release publishes its immutable full version first,
 then its documented moving aliases. Tag names are derived in that promotion
 order by `scripts/release.py image-tags`; the GitHub release is exposed only
 after both registries serve a complete multi-architecture index.
@@ -224,14 +225,10 @@ overwriting the existing configuration. See the
 
 ## Container channels
 
-Release images are published to both `atharvnaphade/carbonpanel` on Docker Hub
-and `ghcr.io/athndev/carbonpanel` in GitHub Packages. Both references use the
-same multi-architecture image digest and tested Linux downloads. The manifest
-records both references. Development `edge` images remain on Docker Hub; the
-OSS-413 `nightly` channel is published to BOTH registries at one verified digest
-(see below). No redundant rolling image is added: the existing `nightly`,
-`sha-<commit>`, `edge` and release aliases already cover the rolling and pinned
-roles.
+Publish exact versions and the three channel aliases to both
+`ghcr.io/athndev/carbonpanel` and `atharvnaphade/carbonpanel` on Docker Hub.
+The release manifest records the tested multi-architecture image digest.
+The channel aliases reference the verified bytes by digest.
 
 The Docker Hub repository name and the GHCR name are normalized in one place:
 `atharvnaphade/carbonpanel` and the lowercased GitHub owner/name,
@@ -241,144 +238,45 @@ credential value appears in workflows, docs or fixtures. Docker Hub uses a
 personal access token in repository secrets; GHCR uses the workflow's
 short-lived `GITHUB_TOKEN` with package-write permission.
 
-| Tag | Meaning |
-| --- | --- |
-| `1.0.40` | The verified historical stable release, immutable; `1.0` is its current rollback alias |
-| `2.0.1-alpha.1` | An exact future prerelease; never moves a stable alias |
-| `2.0.1` | An exact stable release, immutable |
-| `2.0` | Moving minor channel, promoted only with a stable `2.0.x` release |
-| `latest` | Moving alias for the qualified Stable release, including legacy `1.0.40` |
-| `stable` | Additional moving alias published by the product release workflow |
-| `edge`, `sha-…` | Docker Hub development builds from CI-verified main commits; not versions |
-| `nightly` | Development channel for qualified main builds on both registries at one verified multi-architecture digest |
-| GHCR `3.0.0-alpha.1` | Historical GHCR-only preview; not a stable release and not on Docker Hub |
+| Tag | Registry | Meaning |
+| --- | --- | --- |
+| Exact release version, such as `2.2.0` or `2.3.0-rc.1` | Docker Hub + GHCR | Immutable image for the published app release |
+| `stable`, `latest` | Docker Hub + GHCR | Moving aliases for the same qualified Stable release |
+| `nightly` | Docker Hub + GHCR | Most recent qualifying build of `main` |
 
-Prereleases never move `latest` or the stable minor tag. `edge` moves only under
-an explicit developer-channel opt-in; an ordinary main merge builds and verifies
-the immutable `sha-*` image, and the OSS-413 publisher advances `nightly` on
-both registries only after the full qualified transaction below. An older
-`latest` image may predate this channel
-policy; pin an explicit version for upgrades. The image digest in the release
-manifest is the immutable reference for that release. Module images have their
-own publishing workflow.
-
-Readable immutable per-build aliases (`build-YYYY-MM-DD-HHMMSS`, with `-N` only
-for a publication-second collision) are documented separately in
-[Docker readable build aliases](docker-readable-aliases.md). The UTC timestamp is
-the Docker Hub tag-push/publication time, not a verified image build time; no
-commit or SHA fragment appears in the alias. Full commit identity stays in the
-checked-in mapping and the retained original `sha-<40hex>` ref. These aliases are
-additions at existing digests and never move `latest`, a minor tag, `edge`,
-`nightly` or a release tag.
+A published prerelease keeps its exact version tag and leaves both Stable aliases
+alone. Development builds publish no commit, date, or branch tags. Existing
+short version aliases are historical. Keep the untagged platform manifests and
+attestations referenced by released images. GHCR may also expose an OCI
+referrers fallback tag when a published artifact, such as the Proxmox CT, needs
+it for discovery. Module images have their own publishing workflow.
 
 ## Nightly development channel
 
-`nightly` is a development alias, not a release version or a GitHub release. It
-points to the most recent **qualifying** nightly build of a pinned main commit.
-The immutable identity is the existing `sha-<full-commit>` tag; no date alias or
-second digest is created for a nightly. A nightly never moves `latest`, a stable
-minor tag, or `edge`; those remain owned by their own explicit gates. Following
-the OSS-413 correction, `nightly` is published on BOTH Docker Hub and GHCR at
-the SAME digest and OCI revision; the earlier Hub-only wording is superseded.
+Nightly advances from accepted successful main push CI runs. A native schedule
+provides catch-up, and an explicit trusted `workflow_dispatch` with
+`nightly=true` uses the same qualified transaction. Automatic writes require
+`NIGHTLY_SCHEDULE_PUBLISH=true`. The recovery hold disables automatic promotion.
 
-Both `edge` and `nightly` writers share the `sha-<commit>` tag. Before any build
-or push, the workflow reads that tag with strict lookup classification: only a
-definitive "manifest unknown" for the queried reference (including the real
-Buildx `ERROR: docker.io/<repo>:<tag>: not found` shape) is an absent tag;
-unauthorized, network, transient and generic 404-style failures are **unknown**
-and refuse. An absent tag may be
-built, but supplying an expected digest while the tag is missing also refuses.
-
-A present tag is reused only with **trusted pinned build evidence**, not with a
-bare expected digest (which is merely a second copy of the observed digest). The
-evidence requires: a successful completed push CI run for the exact pinned
-commit; the observed index digest matching the digest recorded by that evidence;
-both `linux/amd64` and `linux/arm64` platform child manifests; and the
-`org.opencontainers.image.revision` label in **each child image config** equal to
-the pinned commit. Every evidence fetch is anchored to the digest observed at
-the immutable reference: the index is read from `repo@<observed-digest>` and each
-config from `repo@<child-digest>`, never by re-reading the mutable tag. The
-reported index digest must equal the observed digest or the gate refuses with
-zero writes. The child configs are fetched by their exact platform digests from
-the index; descriptor annotations are never evidence. A read-only
-probe of the public `edge` index confirmed the descriptors carry a null revision
-while both digest-addressed configs carry the full commit label. Any mismatch,
-missing label, untrusted CI or unknown lookup refuses with zero buildx pushes and
-zero alias moves. Moving `nightly` (or `edge`) over a different digest binds the
-previous commit to the **observed** alias digest through that same config-based
-sha evidence before the ancestry check; an operator-supplied commit string alone
-is never trusted. Repeating a promotion at the same digest is idempotent.
-
-Buildx writes only the `sha-<commit>` reference — there is no implicit early
-`edge` or `nightly` move. After the immutable image is verified, `edge` is moved
-by an explicitly gated, digest-based step (so it survives a sha reuse in either
-publication order), and `nightly` by its own gated step. All publication uses one
-fixed, non-cancellable channel concurrency group; verification builds stay
-per-SHA and cancellable.
-
-Two publication paths exist, and both require exact-commit CI. The manual path
-is an explicit `workflow_dispatch` with `nightly=true` from `refs/heads/main`
-and not recovery. After the immutable Docker Hub `sha-<commit>` image is
-verified, an authorized Nightly path ensures the GHCR immutable sha counterpart
-exists by a digest-preserving copy of the verified Hub index (including
-platforms and attestations) with scoped `packages: write` and existing registry
-credentials. Before any copy, the Hub index, labels and both platform config
-revisions are proven with the existing digest-addressed helpers; an unknown or
-conflicting GHCR sha is never overwritten, and an identical verified GHCR sha
-is reused idempotently. The remote GHCR index and full revision are observed
-again after the copy. Unauthorized or default verification writes nothing.
-
-The explicit trusted Nightly manual dispatch then runs the same qualified
-channel transaction used by automatic/scheduled Nightly: same `pages-deploy`
-lock, same exact-CI/source/marker gates, same candidate probe, and same
-dual-registry alias move with canonical docs reconciliation. It is never
-reported as schedule, and a requested manual Nightly transaction that cannot
-qualify fails the run instead of reporting green.
-
-The unattended path is a native Actions `schedule` (`cd.yml`, 18:00 UTC daily,
-ahead of the 06:30 Australia/Sydney local updater). A schedule **verifies by
-default**: it resolves the CURRENT `main` tip read-only twice (a moving or
-unavailable tip pins nothing), checks out that exact SHA, requires a completed
-successful push CI run for that SHA, then re-reads the live tip and re-verifies
-exact-commit CI again immediately before the buildx push, and a THIRD time
-(fresh result, not the pre-push one) immediately before moving the alias. A
-tip that moved after pinning, or a CI run that stopped being green between the
-push and the alias move, blocks the affected write; verification-only runs
-still build locally without pushing. It may move only the `nightly` alias,
-reusing the verified `sha-<commit>` image; a present-but-unverified or unknown
-sha tag is skipped with zero writes. The unattended path alone derives the
-previous alias binding from the alias's own digest-addressed platform configs
-rather than an operator string; manual dispatch keeps its original
-explicit-binding rule and still refuses an absent binding. Both paths refuse an
-unbound, non-ancestor or same-commit-digest move. A main advance refuses a stale
-promotion.
-
-A scheduled run writes to the registry only when the separately reviewed,
-**default-off** repository variable `NIGHTLY_SCHEDULE_PUBLISH` is exactly
-`true`. Leaving it unset or `false` keeps every schedule verification-only;
-this repository does not set or mutate that variable. Push, pull_request,
-workflow_run, tag and dispatch events remain verify-only through the schedule
-gate even when the variable is enabled. The schedule joins the same fixed,
-non-cancellable `cd-publish-edge` concurrency group as manual publishes, so
-only one writer can touch the shared sha identity and aliases at a time.
-
-Nightly never writes `latest`, a stable minor tag, `edge`, a GitHub release, a
-release record or any MCP/runtime/module image; those lanes have no schedule
-trigger. Its GHCR write is the verified dual-registry immutable sha mirror
-and/or alias move described by the OSS-413 gates below, not a separate release
-lane. Seeding a live `nightly` tag is a distinct, separately authorized
-operation; the existing `edge` image predates current main and is never
-relabelled as a fresh nightly.
+Buildx exports an authorized candidate to GHCR by OCI digest before the
+transaction. Verification-only runs build without a registry export. The
+transaction independently reads the root and both Linux platform configs by
+digest, checks each OCI revision against the pinned commit, and rechecks current
+main and exact-commit CI before moving `nightly` in both registries. Signed-in
+operator strings or descriptor annotations alone cannot establish the image
+identity. Current main, prior alias identity, and staged Pages evidence must
+agree before the move. The manual historical reuse option also requires
+verified pinned evidence.
 
 ## OSS-413 verified channel promotion
 
 Every docs and OCI channel move is gated on an EXACT source revision pinned
 read-only from trusted `refs/heads/main` (full 40-hex commit) plus a successful
-exact-commit main CI result. OCI moves additionally require the immutable
-`sha-<commit>` image at ONE verified multiarch digest with both Linux
-architectures in BOTH registries (`atharvnaphade/carbonpanel` on Docker Hub and
-`ghcr.io/athndev/carbonpanel`), with matching `org.opencontainers.image.revision`
-in each digest-addressed child config. Docs moves additionally require the built
+exact-commit main CI result. OCI moves additionally require one verified
+multiarch digest and matching `org.opencontainers.image.revision` in both
+Linux platform configs. Stable qualifies the exact version in Docker Hub and
+GHCR. Nightly qualifies the staged GHCR digest and confirms both registries
+after advancing its alias. Docs moves additionally require the built
 site's schema_version 3 two-channel contract (`Stable` and `Nightly` only, no
 `1.0.39`/`3.0.0-alpha.1` doc snapshots, full-SHA `/commit/<sha>` links) and
 exact site build validation, so stale docs cannot mask a candidate. A tag ref,
@@ -387,12 +285,14 @@ closed with zero writes.
 
 A channel move is ONE qualified transaction, not an alias write: pin the exact
 source revision and qualified stage, reject older/out-of-order candidates
-against the active receipt, stage BOTH immutable registries and the exact docs
+against the active receipt, qualify the immutable image and stage the exact docs
 artifact, deploy a candidate docs build and confirm its PUBLIC marker over HTTPS
 before moving aliases, then deploy the final docs and confirm both registry
 aliases and the live marker/dropdown agree on the same revision and digest. A
 full receipt records the revision, both digests, before/after alias state, docs
-artifact hash, public marker URLs/status, run IDs and timestamps. Retry uses the
+artifact hash, public marker URLs/status, run IDs and timestamps. The Nightly
+receipt hashes the served version index and uses fresh observations of both
+public aliases after the final site deployment. Retry uses the
 exact staged digest, never a rebuild or blind alias move; partial failure
 reconciles or rolls back to the prior verified receipt.
 
@@ -402,8 +302,9 @@ facing `nightly` alias and the existing supported release aliases are sufficient
 Nightly revision belongs in the published artifact/marker and the receipt only;
 no mutable Nightly state is committed to main, which would self-trigger CI.
 Canonical `carbonpanel-v*` builds stay immutable. A reconciliation run re-verifies
-and repairs drift. `latest` and the `stable` alias move only from the verified
-stable digest observed in both registries and bound to the public docs revision.
+and repairs drift. The `stable` alias moves only from the verified stable digest
+observed in both registries and bound to the public docs revision. `latest`
+follows the same release and is advanced with `stable`.
 
 **Selecting the next Stable.** The classified catalog records the selected
 `next_stable` identity, its minor alias and its MAJOR migration boundary.
@@ -494,8 +395,7 @@ Publication refuses invalid versions, verification/test namespaces, unverified
 or stale commits, moved tags, already-published versions and a second,
 conflicting image digest for the same version. Module images use the same
 boundary: a `mod-*` tag push builds without pushing, and publication requires an
-explicit dispatch with the module version. Main CD keeps ownership of `edge`
-and `sha-<commit>` development images.
+explicit dispatch with the module version. Main CD owns the `nightly` alias.
 
 The frontend and API schema are generated once with pinned tools. The checked-in
 Go and TypeScript RPC sources are the same sources verified by main CI; schema

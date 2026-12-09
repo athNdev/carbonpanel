@@ -122,7 +122,6 @@
             "runtimePlatform": "Docker",
             "license": "https://www.mozilla.org/MPL/2.0/",
             "isAccessibleForFree": true,
-            "softwareVersion": "v3.0.0-beta.4",
             "image": "https://carbonpanel.dev/assets/og.png?v=20261118"
           },
           {
@@ -133,18 +132,50 @@
             "mainEntity": [
               {
                 "@type": "Question",
-                "name": "Can Carbon Panel use single sign-on?",
+                "name": "What do I need to run it?",
                 "acceptedAnswer": {
                   "@type": "Answer",
-                  "text": "Yes. Carbon Panel supports OIDC single sign-on alongside local accounts, roles, server-scoped permissions, API tokens, and an audit log. See the OIDC guides in the documentation."
+                  "text": "You provide a compatible Docker host, enough resources for your Minecraft servers, and persistent storage. The Docker Compose guide walks through the setup."
                 }
               },
               {
                 "@type": "Question",
-                "name": "Do I need a Carbon Cloud account to self-host Carbon Panel?",
+                "name": "Can I run modded servers?",
                 "acceptedAnswer": {
                   "@type": "Answer",
-                  "text": "No. Carbon Panel is free and open source under MPL-2.0. You run it on infrastructure you control, and your worlds, configuration, and database stay with your installation."
+                  "text": "Yes. Carbon Panel supports server software including Fabric, Forge and NeoForge, alongside Vanilla and Paper. Use Modpack Studio to assemble and share a pack. Check compatibility for your chosen loader and Minecraft version."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "Where do my worlds and data live?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "On the storage you configure for your own installation. The panel database and server worlds are persistent data. Plan your storage and backups before creating a server."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "How does waking a server work?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Supported sleep modes let the proxy respond to connections and trigger a wake. Cold starts take time and may require a player to retry. Freeze retains memory; deep sleep releases JVM memory. See the sleep and wake guide for conditions."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "Can I use single sign-on?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Yes. Carbon Panel supports OIDC single sign-on as well as local accounts, roles, server-scoped permissions, API tokens, and an audit log. See the OIDC guide to configure a provider."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "Is Carbon Panel really free?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "The OSS panel is free and open source under MPL-2.0. You supply and pay for your infrastructure. You do not need an account to self-host."
                 }
               }
             ]
@@ -164,7 +195,7 @@
     />
     <link rel="stylesheet" href="./assets/fonts/ibm-plex-sans.css" />
     <link rel="stylesheet" href="./assets/fonts/ibm-plex-mono.css" />
-    <link rel="stylesheet" href="./assets/styles.css?v=20261113f" />
+    <link rel="stylesheet" href="./assets/styles.css" />
     <noscript
       ><style>
         .menu-toggle {
@@ -187,6 +218,7 @@
         <div class="nav-links" id="navigation">
           <a href="#product">Product</a><a href="#features">Features</a
           ><a href="./docs/">Documentation</a>
+          <a href="https://discord.carbonpanel.dev">Discord</a>
           <a class="nav-source" href="https://github.com/athNdev/carbonpanel"
             >GitHub
             <svg
@@ -263,15 +295,35 @@
                   focusable="false"
                 >
                   <path d="M3 13 13 3M3 3h10v10" /></svg></a
-              ><a class="text-link" href="#server-example" data-try-controls
-                >Try the controls <span aria-hidden="true">↓</span></a
-              >
+              ><a class="text-link" href="https://demo.carbonpanel.dev/"
+                >Try the live demo
+                <svg
+                  class="arrow-up-right"
+                  width="16"
+                  height="16"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                  aria-hidden="true"
+                  focusable="false"
+                >
+                  <path d="M3 13 13 3M3 3h10v10" /></svg
+              ></a>
             </div>
             <p class="hero-footnote">
-              Free and open source <span>·</span> Runs with Docker
+              Free and open source <span aria-hidden="true">·</span> Runs with
+              Docker <span aria-hidden="true">·</span>
+              <a
+                class="hero-controls"
+                href="#server-example"
+                data-try-controls
+                >Try the controls <span aria-hidden="true">↓</span></a
+              >
             </p>
           </div>
           <div class="hero-object" id="product" data-world-state="running">
+            <h2 class="visually-hidden">Interactive server example</h2>
             <div class="world-scene" aria-hidden="true">
               <img
                 class="terrain"
@@ -318,7 +370,7 @@
         class="compatibility frame"
         aria-label="Minecraft server software"
       >
-        <p>FROM THE FIRST BLOCK<br />TO YOUR NEXT MODPACK.</p>
+        <p>FROM THE FIRST BLOCK <br />TO YOUR NEXT MODPACK.</p>
         <div>
           <span>Vanilla</span><span>Paper</span><span>Fabric</span
           ><span>Forge</span><span>NeoForge</span><span>Purpur</span>
@@ -418,7 +470,7 @@
           </figure>
           <div class="story-copy">
             <p class="eyebrow">02 / KEEP YOUR MOMENTUM</p>
-            <h2 id="staging-title">The next update.<br />When you're ready.</h2>
+            <h2 id="staging-title">The next update.<br />When you’re ready.</h2>
             <div class="update-signal" aria-hidden="true">
               <span></span><span></span><span></span>
             </div>
@@ -558,7 +610,7 @@
           <div class="capabilities">
             <div>
               <span>01</span>
-              <h3>See what's happening</h3>
+              <h3>See what’s happening</h3>
               <p>
                 A console, live logs and server state without the terminal
                 shuffle.
@@ -655,25 +707,27 @@
                 aria-hidden="true"
                 focusable="false"
               >
-                <path d="M3 13 13 3M3 3h10v10" /></svg></a
-            ><a
-              class="text-link source-link"
-              href="https://github.com/athNdev/carbonpanel"
-              >Read the source
-              <svg
-                class="arrow-up-right"
-                width="16"
-                height="16"
-                viewBox="0 0 16 16"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.5"
-                aria-hidden="true"
-                focusable="false"
-              >
                 <path d="M3 13 13 3M3 3h10v10" /></svg
             ></a>
-            <a
+            <div class="install-links">
+              <a
+                class="text-link source-link"
+                href="https://github.com/athNdev/carbonpanel"
+                >Read the source
+                <svg
+                  class="arrow-up-right"
+                  width="16"
+                  height="16"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                  aria-hidden="true"
+                  focusable="false"
+                >
+                  <path d="M3 13 13 3M3 3h10v10" /></svg
+              ></a>
+              <a
                 class="text-link source-link"
                 href="https://hub.docker.com/r/atharvnaphade/carbonpanel"
                 >Docker image
@@ -689,7 +743,8 @@
                   focusable="false"
                 >
                   <path d="M3 13 13 3M3 3h10v10" /></svg
-            ></a>
+              ></a>
+            </div>
           </div>
           <div class="install-guide">
             <p class="diagram-label">A FEW THINGS BEFORE YOU BUILD</p>
@@ -820,8 +875,8 @@
               </summary>
               <p>
                 The OSS panel is free and open source under MPL-2.0. You supply
-                and pay for your infrastructure. You do not need a Carbon Cloud
-                account to self-host.
+                and pay for your infrastructure. You do not need an account to
+                self-host.
               </p>
             </details>
           </div>
@@ -893,6 +948,7 @@
               <path d="M3 13 13 3M3 3h10v10" /></svg></a
           ><a href="https://hub.docker.com/r/atharvnaphade/carbonpanel"
             >Docker image</a
+          ><a href="https://discord.carbonpanel.dev">Discord</a
           ><a href="https://github.com/athNdev/carbonpanel/blob/main/LICENSE"
             >MPL-2.0</a
           ><a href="./design-system/">Design system</a>
@@ -904,7 +960,7 @@
         >
       </div>
     </footer>
-    <script src="./assets/script.js?v=20261113c" defer></script>
+    <script src="./assets/script.js" defer></script>
     <!-- fragment:loader -->
   </body>
 </html>

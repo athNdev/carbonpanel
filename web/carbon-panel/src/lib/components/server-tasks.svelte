@@ -12,7 +12,12 @@ one at https://mozilla.org/MPL/2.0/.
 	import { onMount } from 'svelte';
 	import { rpcClient } from '$lib/api/rpc-client';
 	import { toast } from 'svelte-sonner';
-	import { CarbonButton, CarbonConfirm, CarbonErrorState } from '$lib/components/carbon';
+	import {
+		CarbonButton,
+		CarbonConfirm,
+		CarbonErrorState,
+		CarbonSpinner
+	} from '$lib/components/carbon';
 	import ServerTabPanel from '$lib/components/server-ui/ServerTabPanel.svelte';
 	import { Input } from '$lib/components/ui/input';
 	import { Button } from '$lib/components/ui/button';
@@ -637,7 +642,7 @@ one at https://mozilla.org/MPL/2.0/.
 					clearEventTriggers: !isEventScheduled
 				});
 				await rpcClient.task.updateTask(request);
-				toast.success('Task updated successfully');
+				toast.success('Task updated');
 			} else {
 				const request = create(CreateTaskRequestSchema, {
 					serverId: server.id,
@@ -657,7 +662,7 @@ one at https://mozilla.org/MPL/2.0/.
 					eventTriggers: isEventScheduled ? eventTriggers : []
 				});
 				await rpcClient.task.createTask(request);
-				toast.success('Task created successfully');
+				toast.success('Task created');
 			}
 			showCreateDialog = false;
 			resetForm();
@@ -686,7 +691,7 @@ one at https://mozilla.org/MPL/2.0/.
 		try {
 			const request = create(TriggerTaskRequestSchema, { id: task.id });
 			await rpcClient.task.triggerTask(request);
-			toast.success('Task triggered successfully');
+			toast.success('Task triggered');
 			await loadTasks();
 		} catch (error: unknown) {
 			toast.error(error instanceof Error ? error.message : 'Failed to trigger task');
@@ -707,7 +712,7 @@ one at https://mozilla.org/MPL/2.0/.
 		try {
 			const request = create(DeleteTaskRequestSchema, { id: task.id });
 			await rpcClient.task.deleteTask(request);
-			toast.success('Task deleted successfully');
+			toast.success('Task deleted');
 			await loadTasks();
 		} catch (_e) {
 			toast.error('Failed to delete task');
@@ -911,7 +916,7 @@ one at https://mozilla.org/MPL/2.0/.
 	{/snippet}
 	{#if loading}
 		<div class="flex flex-1 items-center justify-center py-8">
-			<Loader2 class="h-8 w-8 animate-spin text-muted-foreground" />
+			<CarbonSpinner size="md" label="Loading" description="Loading tasks…" />
 		</div>
 	{:else}
 		<div class="min-h-0 flex-1 overflow-auto p-4">
@@ -1163,31 +1168,33 @@ one at https://mozilla.org/MPL/2.0/.
 										{getTaskTypeLabel(taskType)}
 									</Select.Trigger>
 									<Select.Content>
-										<Select.Item value={TaskType.COMMAND.toString()} label="Command"
-											>Command</Select.Item
-										>
-										<Select.Item value={TaskType.BACKUP.toString()} label="Backup"
-											>Backup</Select.Item
-										>
-										<Select.Item value={TaskType.RESTART.toString()} label="Restart Server"
-											>Restart Server</Select.Item
-										>
-										<Select.Item value={TaskType.START.toString()} label="Start Server"
-											>Start Server</Select.Item
-										>
-										<Select.Item value={TaskType.STOP.toString()} label="Stop Server"
-											>Stop Server</Select.Item
-										>
-										<Select.Item value={TaskType.SCRIPT.toString()} label="Script"
-											>Script</Select.Item
-										>
-										<Select.Item value={TaskType.WEBHOOK.toString()} label="Webhook"
-											>Webhook</Select.Item
-										>
+										<Select.Item value={TaskType.COMMAND.toString()} label="Command">
+											Command
+										</Select.Item>
+										<Select.Item value={TaskType.BACKUP.toString()} label="Backup">
+											Backup
+										</Select.Item>
+										<Select.Item value={TaskType.RESTART.toString()} label="Restart Server">
+											Restart Server
+										</Select.Item>
+										<Select.Item value={TaskType.START.toString()} label="Start Server">
+											Start Server
+										</Select.Item>
+										<Select.Item value={TaskType.STOP.toString()} label="Stop Server">
+											Stop Server
+										</Select.Item>
+										<Select.Item value={TaskType.SCRIPT.toString()} label="Script">
+											Script
+										</Select.Item>
+										<Select.Item value={TaskType.WEBHOOK.toString()} label="Webhook">
+											Webhook
+										</Select.Item>
 										<Select.Item
 											value={TaskType.MODPACK_UPDATE.toString()}
-											label="Modpack Auto-Update">Modpack Auto-Update</Select.Item
+											label="Modpack Auto-Update"
 										>
+											Modpack Auto-Update
+										</Select.Item>
 									</Select.Content>
 								</Select.Root>
 							</div>
@@ -1478,8 +1485,10 @@ one at https://mozilla.org/MPL/2.0/.
 											onclick={() => {
 												navigator.clipboard.writeText(variable);
 												toast.success(`Copied ${variable}`);
-											}}>{variable}</button
+											}}
 										>
+											{variable}
+										</button>
 										<span class="font-sans">{description}</span>
 									{/each}
 								</div>
@@ -1499,18 +1508,18 @@ one at https://mozilla.org/MPL/2.0/.
 										{getScheduleTypeLabel(scheduleType)}
 									</Select.Trigger>
 									<Select.Content>
-										<Select.Item value={ScheduleType.EVENT.toString()} label="On Event"
-											>On Event</Select.Item
-										>
-										<Select.Item value={ScheduleType.CRON.toString()} label="Cron Expression"
-											>Cron Expression</Select.Item
-										>
-										<Select.Item value={ScheduleType.INTERVAL.toString()} label="Fixed Interval"
-											>Fixed Interval</Select.Item
-										>
-										<Select.Item value={ScheduleType.ONCE.toString()} label="Run Once"
-											>Run Once</Select.Item
-										>
+										<Select.Item value={ScheduleType.EVENT.toString()} label="On Event">
+											On Event
+										</Select.Item>
+										<Select.Item value={ScheduleType.CRON.toString()} label="Cron Expression">
+											Cron Expression
+										</Select.Item>
+										<Select.Item value={ScheduleType.INTERVAL.toString()} label="Fixed Interval">
+											Fixed Interval
+										</Select.Item>
+										<Select.Item value={ScheduleType.ONCE.toString()} label="Run Once">
+											Run Once
+										</Select.Item>
 									</Select.Content>
 								</Select.Root>
 							</div>
@@ -1552,7 +1561,7 @@ one at https://mozilla.org/MPL/2.0/.
 								</div>
 							{:else if scheduleType === ScheduleType.EVENT}
 								<div class="space-y-3">
-									<Label>Events *</Label>
+									<Label>Run on any selected event *</Label>
 									<div
 										class="grid grid-cols-1 gap-2 rounded-lg border border-border/50 bg-muted/20 p-3"
 									>
@@ -1571,9 +1580,6 @@ one at https://mozilla.org/MPL/2.0/.
 											</label>
 										{/each}
 									</div>
-									<p class="text-sm text-muted-foreground">
-										The task runs whenever any selected event fires.
-									</p>
 								</div>
 							{/if}
 						{:else if activeSection === 'advanced'}
@@ -1696,9 +1702,9 @@ one at https://mozilla.org/MPL/2.0/.
 					<Button onclick={saveTask} disabled={!taskName.trim() || creating} class="min-w-[120px]">
 						{#if creating}
 							<Loader2 class="mr-2 h-4 w-4 animate-spin" />
-							{selectedTask ? 'Saving...' : 'Creating...'}
+							{selectedTask ? 'Saving…' : 'Creating…'}
 						{:else}
-							{selectedTask ? 'Save Changes' : 'Create Task'}
+							{selectedTask ? 'Save changes' : 'Create task'}
 						{/if}
 					</Button>
 				</div>
@@ -1712,7 +1718,7 @@ one at https://mozilla.org/MPL/2.0/.
 	<Dialog.Content class="max-h-[80vh] max-w-2xl overflow-y-auto">
 		<Dialog.Header>
 			<Dialog.Title>Task History: {selectedTask?.name}</Dialog.Title>
-			<Dialog.Description>Recent execution history for this task</Dialog.Description>
+			<Dialog.Description>Up to 50 recent executions.</Dialog.Description>
 		</Dialog.Header>
 
 		{#if historyLoading}
@@ -1749,9 +1755,9 @@ one at https://mozilla.org/MPL/2.0/.
 								</span>
 							</div>
 							{#if execution.duration}
-								<span class="text-xs text-muted-foreground"
-									>{formatDuration(execution.duration)}</span
-								>
+								<span class="text-xs text-muted-foreground">
+									{formatDuration(execution.duration)}
+								</span>
 							{/if}
 						</div>
 						<div class="mb-1 text-xs text-muted-foreground">
@@ -1781,16 +1787,18 @@ one at https://mozilla.org/MPL/2.0/.
 					showHistoryDialog = false;
 					selectedTask = null;
 					taskHistory = [];
-				}}>Close</Button
+				}}
 			>
+				Close
+			</Button>
 		</Dialog.Footer>
 	</Dialog.Content>
 </Dialog.Root>
 <CarbonConfirm
 	bind:open={confirmOpen}
 	title="Delete task?"
-	message="Scheduled executions stop. Run history is kept. This cannot be undone."
-	confirmLabel="Delete Task"
+	message="Scheduled runs stop; run history is kept. This cannot be undone."
+	confirmLabel="Delete task"
 	danger
 	onconfirm={confirmDeleteTask}
 	onclose={() => (pendingDelete = null)}

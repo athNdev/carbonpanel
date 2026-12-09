@@ -18,9 +18,31 @@ class ProvenanceTests(unittest.TestCase):
         m = ct.load_manifest()
         result = ct.verify_manifest_against_repo(m)
         self.assertEqual(result["status"], "PASS")
+        self.assertEqual(result["controller_version"], "2.2.1")
+        self.assertEqual(result["controller_commit"], "50867b0f8776c3b724abae1a0b7b80c9e273d69d")
         self.assertEqual(result["controller_digest"],
-                         "sha256:ead260ef33c9a9fa8929097e4e50db02243e8889a74efeb95c8fda622862c001")
+                         "sha256:cb8b7d76ec318bbaf0c290795863fe34c0c82200c1ec12753ec1c6617f952174")
+        self.assertEqual(result["amd64_manifest_digest"],
+                         "sha256:f0c7417d8cb0ffa8fbe7923f2765765bf6afce50db1ce3e709660d59d109f5b6")
         self.assertEqual(result["base_suite"], "trixie")
+        # Explicit versioned approved pin is accepted while legacy index is still
+        # on the previous Stable; publish remains gated on live canonical Stable.
+        self.assertEqual(result["mode"], "approved-pin")
+        self.assertTrue(result["live_canonical_stable_required_for_publish"])
+
+    def test_legacy_stable_index_path_still_works(self):
+        m = ct.load_manifest()
+        stable = json.loads((ct.ROOT / "docs" / "version-index.json").read_text(encoding="utf-8"))["stable"]
+        legacy = copy.deepcopy(m)
+        legacy["controller"]["version"] = stable["version"]
+        legacy["controller"]["commit"] = stable["commit"]
+        legacy["controller"]["image"] = "atharvnaphade/carbonpanel@" + stable["digest"]
+        legacy["controller"]["ghcr_digest"] = stable["digest"]
+        legacy["controller"]["amd64_manifest_digest"] = "sha256:" + ("1" * 64)
+        legacy.pop("approved_pin", None)
+        result = ct.verify_manifest_against_repo(legacy)
+        self.assertEqual(result["mode"], "legacy-stable-index")
+        self.assertEqual(result["controller_version"], stable["version"])
 
     def test_pin_drift_is_refused(self):
         m = ct.load_manifest()
@@ -38,9 +60,16 @@ class ProvenanceTests(unittest.TestCase):
         with self.assertRaises(ct.CtError):
             ct.verify_manifest_against_repo(base)
 
+    def test_approved_pin_must_match_manifest(self):
+        m = ct.load_manifest()
+        bad = copy.deepcopy(m)
+        bad["controller"]["amd64_manifest_digest"] = "sha256:" + ("2" * 64)
+        with self.assertRaises(ct.CtError):
+            ct.verify_manifest_against_repo(bad)
+
     def test_moving_tag_refused(self):
         m = ct.load_manifest()
-        m["controller"]["image"] = "atharvnaphade/carbonpanel:latest"
+        m["controller"]["image"] = "atharvnaphade/carbonpanel:stable"
         with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as f:
             json.dump(m, f)
             path = f.name
@@ -170,7 +199,7 @@ class ArchiveTests(unittest.TestCase):
         bad_stage = self.root / "bad-stage"
         shutil.copytree(self.staging, bad_stage)
         (bad_stage / "usr" / "local" / "share" / "carbon-panel" / "controller-image.txt").write_text(
-            "atharvnaphade/carbonpanel:latest\n", encoding="utf-8")
+            "atharvnaphade/carbonpanel:stable\n", encoding="utf-8")
         bad = ct.make_archive(bad_stage, self.root / "bad.tar.zst", "controller-ct-v1.0.0")
         with self.assertRaises(ct.CtError):
             ct.verify_archive(bad["archive"], bad["checksum"])
@@ -244,8 +273,14 @@ class PublicationGateTests(unittest.TestCase):
     def setUp(self):
         self.sha = "a" * 40
         self.art = "b" * 64
-        self.version = "controller-ct-v1.0.0"
+        self.version = "controller-ct-v2.2.0"
         self.identity = f"oss-runtime {self.version} {self.sha[:12]} {self.art[:12]}"
+        self.live_stable = {
+            "live_stable_version": "2.2.0",
+            "live_stable_commit": "f465b1ab915125ea0d1216be5cadea7ce2d753d2",
+            "live_stable_digest": "sha256:abc152b1a816caa622ed40304781c88035cd0031c81a3b88d87e9f62513039d2",
+            "live_stable_amd64_digest": "sha256:186e0e8bba6f7c353a92657f0dc1a68bce2f1186787c407d896a26f9afb417fd",
+        }
 
     def test_stage_only_and_explicit_publish(self):
         stage = ct.publication_gate("workflow_dispatch", "refs/heads/main", self.sha,
@@ -255,7 +290,7 @@ class PublicationGateTests(unittest.TestCase):
         self.assertTrue(stage["stage_only"])
         ok = ct.publication_gate("workflow_dispatch", "refs/heads/main", self.sha,
                                  self.version, self.art, self.identity, True,
-                                 main_sha=self.sha, ci_success=True)
+                                 main_sha=self.sha, ci_success=True, **self.live_stable)
         self.assertTrue(ok["allowed"])
 
     def test_every_guard_refuses(self):
@@ -268,13 +303,32 @@ class PublicationGateTests(unittest.TestCase):
             ("workflow_dispatch", "refs/heads/main", self.sha, self.version, self.art, "someone else", True),
         )
         for case in cases:
-            self.assertFalse(ct.publication_gate(*case, main_sha=self.sha, ci_success=True)["allowed"])
+            self.assertFalse(ct.publication_gate(*case, main_sha=self.sha, ci_success=True,
+                                                 **self.live_stable)["allowed"])
         self.assertFalse(ct.publication_gate("workflow_dispatch", "refs/heads/main", "b" * 40,
                                              self.version, self.art, self.identity, True,
-                                             main_sha=self.sha, ci_success=True)["allowed"])
+                                             main_sha=self.sha, ci_success=True,
+                                             **self.live_stable)["allowed"])
         self.assertFalse(ct.publication_gate("workflow_dispatch", "refs/heads/main", self.sha,
                                              self.version, self.art, self.identity, True,
-                                             main_sha=self.sha, ci_success=False)["allowed"])
+                                             main_sha=self.sha, ci_success=False,
+                                             **self.live_stable)["allowed"])
+
+    def test_publish_requires_live_canonical_stable_proof(self):
+        base = dict(event="workflow_dispatch", ref="refs/heads/main", trusted_sha=self.sha,
+                    version=self.version, artifact_sha256=self.art, identity=self.identity,
+                    publish=True, main_sha=self.sha, ci_success=True)
+        missing = ct.publication_gate(**base)
+        self.assertFalse(missing["allowed"])
+        self.assertIn("live canonical Stable", missing["reason"])
+        stale = dict(self.live_stable, live_stable_version="1.0.40")
+        self.assertFalse(ct.publication_gate(**base, **stale)["allowed"])
+        wrong_commit = dict(self.live_stable, live_stable_commit="0" * 40)
+        self.assertFalse(ct.publication_gate(**base, **wrong_commit)["allowed"])
+        wrong_digest = dict(self.live_stable, live_stable_digest="sha256:" + ("0" * 64))
+        self.assertFalse(ct.publication_gate(**base, **wrong_digest)["allowed"])
+        wrong_amd64 = dict(self.live_stable, live_stable_amd64_digest="sha256:" + ("0" * 64))
+        self.assertFalse(ct.publication_gate(**base, **wrong_amd64)["allowed"])
 
 
 if __name__ == "__main__":

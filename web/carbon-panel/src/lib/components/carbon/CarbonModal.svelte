@@ -23,6 +23,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 <script lang="ts">
 	import type { Snippet } from 'svelte';
+	import { untrack } from 'svelte';
 	import { fade, scale } from 'svelte/transition';
 	import { cubicOut, cubicIn } from 'svelte/easing';
 	import { X } from '@lucide/svelte';
@@ -42,6 +43,18 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		bare?: boolean;
 		/** Fill the viewport edge to edge, above the app header and sidebar. */
 		fullscreen?: boolean;
+		/**
+		 * Element that regains focus on close. Use when the trigger is disabled or
+		 * replaced between the opening click and the dialog mounting; otherwise the
+		 * element focused at open is restored.
+		 */
+		restoreFocusTo?: HTMLElement | null;
+		/**
+		 * Return false to keep the dialog open. Used by a dialog that owns an
+		 * in-flight destructive action so Escape, the backdrop, or the close
+		 * button cannot drop the operator out mid-request.
+		 */
+		beforeClose?: () => boolean;
 		onprimary?: () => void;
 		onsecondary?: () => void;
 		onclose?: () => void;
@@ -60,6 +73,8 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		hasFooter = true,
 		bare = false,
 		fullscreen = false,
+		restoreFocusTo = null,
+		beforeClose,
 		onprimary,
 		onsecondary,
 		onclose,
@@ -85,6 +100,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	const descId = `carbon-modal-desc-${Math.random().toString(36).slice(2, 9)}`;
 
 	function handleClose() {
+		if (beforeClose && !beforeClose()) return;
 		open = false;
 		onclose?.();
 	}
@@ -108,6 +124,64 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		}
 	}
 
+	const focusableSelectors = [
+		'a[href]',
+		'button',
+		'input',
+		'select',
+		'textarea',
+		// native disclosure toggle: focusable even without a tabindex attribute
+		'summary',
+		'[tabindex]'
+	].join(', ');
+
+	// The trap boundary must match the browser's sequential tab order. A roving
+	// tablist keeps inactive tabs in the DOM with tabindex="-1"; querying all
+	// enabled buttons and wrapping onto that first button would land on a tab
+	// that Tab/Shift+Tab are not supposed to reach (and reverse traversal skips),
+	// which let Shift+Tab escape the dialog from the active tab.
+	function isSequentiallyFocusable(el: HTMLElement): boolean {
+		if (!el.isConnected) return false;
+
+		const explicitTabIndex = el.getAttribute('tabindex');
+		if (explicitTabIndex !== null && Number(explicitTabIndex) < 0) return false;
+		// <summary> is natively focusable without a tabindex attribute. Some DOM
+		// implementations report tabIndex -1 for it, so do not trust the property
+		// alone for the disclosure toggle.
+		const nativeSummary = el.tagName === 'SUMMARY' && explicitTabIndex === null;
+		if (!nativeSummary && el.tabIndex < 0) return false;
+		if (el instanceof HTMLInputElement && el.type === 'hidden') return false;
+		if ((el as HTMLButtonElement).disabled || el.closest('fieldset[disabled]')) return false;
+		if (el.closest('[aria-hidden="true"]')) return false;
+		// A closed <details> does not render its body: the summary stays
+		// focusable, every other descendant is skipped even when it keeps layout.
+		const closedDisclosure = el.closest('details:not([open])');
+		if (closedDisclosure && !el.closest('summary')) return false;
+
+		// Walk ancestors because hidden/display:none/visibility:hidden on a
+		// wrapper removes every descendant from the sequential tab order too.
+		// A collapsed CarbonAccordionItem keeps its descendants laid out
+		// (grid-rows-[0fr] with overflow hidden) but marks them inert, so the
+		// inert ancestor must be excluded explicitly.
+		let node: HTMLElement | null = el;
+		while (node) {
+			if (node.hasAttribute('hidden')) return false;
+			if (node.hasAttribute('inert')) return false;
+			const style = getComputedStyle(node);
+			if (style.display === 'none') return false;
+			if (style.visibility === 'hidden' || style.visibility === 'collapse') return false;
+			node = node.parentElement;
+		}
+
+		return el.offsetParent !== null || el.offsetWidth > 0 || el.offsetHeight > 0;
+	}
+
+	function getSequentialFocusables(container: HTMLElement): HTMLElement[] {
+		return Array.from(container.querySelectorAll<HTMLElement>(focusableSelectors)).filter(
+			isSequentiallyFocusable
+		);
+	}
+
 	function handleKeydown(event: KeyboardEvent) {
 		if (!open || !isTopDialog()) return;
 
@@ -119,18 +193,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		}
 
 		if (event.key === 'Tab' && modalElement) {
-			const focusableSelectors = [
-				'a[href]',
-				'button:not([disabled])',
-				'input:not([disabled])',
-				'select:not([disabled])',
-				'textarea:not([disabled])',
-				'[tabindex]:not([tabindex="-1"])'
-			].join(', ');
-
-			const focusable = Array.from(
-				modalElement.querySelectorAll<HTMLElement>(focusableSelectors)
-			).filter((el) => el.offsetParent !== null || el.offsetWidth > 0 || el.offsetHeight > 0);
+			const focusable = getSequentialFocusables(modalElement);
 
 			if (focusable.length === 0) {
 				event.preventDefault();
@@ -139,14 +202,19 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 			const first = focusable[0];
 			const last = focusable[focusable.length - 1];
+			const activeIndex = focusable.indexOf(document.activeElement as HTMLElement);
+			const focusOutside = !modalElement.contains(document.activeElement);
 
 			if (event.shiftKey) {
-				if (document.activeElement === first || !modalElement.contains(document.activeElement)) {
+				// Wrap on the first tabbable element, cover focus outside the
+				// dialog, and pull focus back when it sits on a non-tabbable node
+				// such as the dialog container (activeIndex === -1).
+				if (activeIndex <= 0 || focusOutside) {
 					last.focus();
 					event.preventDefault();
 				}
 			} else {
-				if (document.activeElement === last || !modalElement.contains(document.activeElement)) {
+				if (activeIndex === -1 || activeIndex === focusable.length - 1 || focusOutside) {
 					first.focus();
 					event.preventDefault();
 				}
@@ -182,20 +250,13 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	$effect(() => {
 		if (open) {
 			if (typeof document !== 'undefined') {
-				previousActiveElement = document.activeElement as HTMLElement | null;
+				previousActiveElement =
+					untrack(() => restoreFocusTo) ?? (document.activeElement as HTMLElement | null);
 				// Focus the modal or its first actionable element on open
 				const focusTimer = setTimeout(() => {
 					if (!modalElement || !isTopDialog() || modalElement.contains(document.activeElement))
 						return;
-					const focusableSelectors = [
-						'input:not([disabled])',
-						'button:not([disabled])',
-						'select:not([disabled])',
-						'textarea:not([disabled])',
-						'a[href]',
-						'[tabindex]:not([tabindex="-1"])'
-					].join(', ');
-					const firstFocusable = modalElement.querySelector<HTMLElement>(focusableSelectors);
+					const firstFocusable = getSequentialFocusables(modalElement)[0];
 					if (firstFocusable) {
 						firstFocusable.focus();
 					} else {
@@ -258,9 +319,9 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 				>
 					<div>
 						{#if description}
-							<span id={descId} class="font-sans text-xs font-normal text-muted-foreground"
-								>{description}</span
-							>
+							<span id={descId} class="font-sans text-xs font-normal text-muted-foreground">
+								{description}
+							</span>
 						{/if}
 						<h3 id={titleId} class="mt-1 font-sans text-xl font-semibold text-foreground">
 							{title}
@@ -269,10 +330,10 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 					<button
 						type="button"
 						onclick={handleClose}
-						class="focus-ring motion-press cursor-pointer rounded-none p-2 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+						class="focus-ring motion-press inline-flex h-8 min-h-8 w-8 min-w-8 shrink-0 cursor-pointer items-center justify-center rounded-none p-2 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
 						aria-label="Close modal"
 					>
-						<X class="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
+						<X class="h-4 w-4 shrink-0" strokeWidth={1.5} aria-hidden="true" />
 					</button>
 				</div>
 			{/if}

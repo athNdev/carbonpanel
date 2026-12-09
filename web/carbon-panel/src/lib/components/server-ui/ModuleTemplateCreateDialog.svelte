@@ -489,8 +489,10 @@ one at https://mozilla.org/MPL/2.0/.
 											href="https://lucide.dev"
 											target="_blank"
 											rel="noopener noreferrer"
-											class="underline">lucide.dev</a
+											class="underline"
 										>
+											lucide.dev
+										</a>
 									</p>
 								</div>
 							</div>

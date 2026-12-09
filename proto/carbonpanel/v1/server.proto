@@ -12,6 +12,7 @@ syntax = "proto3";
 package carbonpanel.v1;
 
 import "carbonpanel/v1/common.proto";
+import "carbonpanel/v1/config.proto";
 import "google/protobuf/timestamp.proto";
 
 option go_package = "github.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1;carbonpanelv1";
@@ -30,14 +31,24 @@ service ServerService {
   rpc GetNextAvailablePort(GetNextAvailablePortRequest) returns (GetNextAvailablePortResponse);
   // Create new server instance
   rpc CreateServer(CreateServerRequest) returns (CreateServerResponse);
+  // Export a stopped server using its owning node storage.
+  rpc ExportServerArchive(ExportServerArchiveRequest) returns (ExportServerArchiveResponse);
+  // Validate a completed caller-owned upload without creating a server.
+  rpc PreviewServerArchive(PreviewServerArchiveRequest) returns (PreviewServerArchiveResponse);
   // Modify server settings
   rpc UpdateServer(UpdateServerRequest) returns (UpdateServerResponse);
+  // Stage a typed runtime patch on the server's one open update batch.
+  rpc StageServerRuntimeUpdate(StageServerRuntimeUpdateRequest) returns (StageServerRuntimeUpdateResponse);
   // Remove server and data
   rpc DeleteServer(DeleteServerRequest) returns (DeleteServerResponse);
   // Start server container
   rpc StartServer(StartServerRequest) returns (StartServerResponse);
   // Stop server container
   rpc StopServer(StopServerRequest) returns (StopServerResponse);
+  // Pause server container with cgroup freezer
+  rpc PauseServer(PauseServerRequest) returns (PauseServerResponse);
+  // Stop server container into deep sleep
+  rpc DeepSleepServer(DeepSleepServerRequest) returns (DeepSleepServerResponse);
   // Stop and start container
   rpc RestartServer(RestartServerRequest) returns (RestartServerResponse);
   // Destroy and recreate container from scratch
@@ -145,6 +156,8 @@ message CreateServerRequest {
   string request_id = 23;
   // Exact mod loader version. Empty means the loader's latest.
   string loader_version = 24;
+  // Completed upload owned by the caller. Required request_id when importing.
+  string archive_upload_id = 25;
 }
 
 // Created server instance
@@ -156,6 +169,8 @@ message CreateServerResponse {
 message UpdateServerRequest {
   string id = 1;
   string name = 2;
+  // An empty description still means "leave the stored value alone" for
+  // existing callers. Set clear_description to make that value a real clear.
   string description = 3;
   optional int32 port = 4;
   int32 max_players = 5;
@@ -174,13 +189,66 @@ message UpdateServerRequest {
   optional int32 idle_timeout_minutes = 18;
   optional bool auto_deep_sleep = 19;
   optional int32 deep_sleep_timeout_minutes = 20;
-  // Change the pinned mod loader version. Ignored when empty.
+  // Change the pinned mod loader version. An explicit empty value clears the
+  // pin. When omitted, a loader family change clears the old family's pin and
+  // an unchanged loader preserves it.
   optional string loader_version = 21;
+  // Explicitly clear the stored Description. Existing callers that send an
+  // empty description keep the historical "not supplied" meaning; this flag
+  // makes a deliberate clear a real write instead of a silent no-op. It is
+  // refused together with a non-empty description.
+  bool clear_description = 22;
+  // Explicitly clear every additional port, including the last one. An empty
+  // additional_ports list still means "not supplied" for existing callers;
+  // this flag makes removing every port a real write. It is refused together
+  // with a non-empty list.
+  bool clear_additional_ports = 23;
 }
 
 // Updated server instance
 message UpdateServerResponse {
   Server server = 1;
+}
+
+// ServerRuntimePatch is a typed patch of Server-owned runtime fields. It is
+// deliberately separate from ServerConfig payload keys and uses field presence:
+// an absent field is not supplied, while an explicit empty loader_version
+// clears the pin. A patch that changes mod_loader without supplying
+// loader_version clears the old family's pin. A patch that only carries name is
+// display metadata and must not request a container recreation.
+message ServerRuntimePatch {
+  optional string name = 1;
+  optional string mc_version = 2;
+  optional string mod_loader = 3;
+  optional string loader_version = 4;
+  optional string docker_image = 5;
+  // Memory is the container allocation in MiB. Presence distinguishes an
+  // explicit value from an absent field; zero or negative is refused.
+  optional int32 memory = 6;
+}
+
+// StageServerRuntimeUpdateRequest records a runtime patch in the server's one
+// open update batch. Only CONFIG_APPLY_WINDOW_NEXT_RESTART or an unspecified
+// window is accepted in this version; timed, idle and legacy cron batches are
+// refused rather than retargeted.
+message StageServerRuntimeUpdateRequest {
+  string server_id = 1;
+  ServerRuntimePatch patch = 2;
+  ConfigApplyWindow window = 3;
+  int64 apply_at_unix = 4;
+  int32 idle_minutes = 5;
+  // Reviewed batch identity and revision from GetUpdateBatchResponse. Empty
+  // id means the caller reviewed no open batch, so a batch that appeared since
+  // is refused instead of being retargeted.
+  string expected_batch_id = 6;
+  int64 expected_batch_revision = 7;
+}
+
+// StageServerRuntimeUpdateResponse returns the refreshed open batch after the
+// patch joined it, so the caller does not need a second read to update the UI.
+message StageServerRuntimeUpdateResponse {
+  bool staged = 1;
+  GetUpdateBatchResponse batch = 2;
 }
 
 // Server to delete
@@ -218,6 +286,30 @@ message StopServerRequest {
 
 // Stop operation status
 message StopServerResponse {
+  string status = 1;
+}
+
+// Server to pause
+message PauseServerRequest {
+  string id = 1;
+  // Idempotency key for this pause. Repeating it does not pause twice.
+  string request_id = 2;
+}
+
+// Pause operation status
+message PauseServerResponse {
+  string status = 1;
+}
+
+// Server to deep sleep
+message DeepSleepServerRequest {
+  string id = 1;
+  // Idempotency key for this deep sleep. Repeating it does not sleep twice.
+  string request_id = 2;
+}
+
+// Deep sleep operation status
+message DeepSleepServerResponse {
   string status = 1;
 }
 
@@ -297,3 +389,91 @@ message ListServerPlayersResponse {
   int32 online_count = 2;
 }
 
+
+// ServerArchiveFormat selects the container encoding for a native server archive.
+enum ServerArchiveFormat {
+  SERVER_ARCHIVE_FORMAT_UNSPECIFIED = 0;
+  SERVER_ARCHIVE_FORMAT_ZIP = 1;
+  SERVER_ARCHIVE_FORMAT_TAR_GZ = 2;
+}
+
+// ServerArchiveConsistency declares the consistency policy used during export.
+enum ServerArchiveConsistency {
+  SERVER_ARCHIVE_CONSISTENCY_UNSPECIFIED = 0;
+  SERVER_ARCHIVE_CONSISTENCY_STOPPED = 1;
+}
+
+// ExportServerArchiveRequest requests a consistent export of one stopped server.
+message ExportServerArchiveRequest {
+  string server_id = 1;
+  ServerArchiveFormat format = 2;
+  ServerArchiveConsistency consistency = 3;
+}
+
+// ExportServerArchiveResponse identifies the authorized download session for a prepared archive.
+message ExportServerArchiveResponse {
+  string session_id = 1;
+  string filename = 2;
+  int64 total_size = 3;
+}
+
+// PreviewServerArchiveRequest validates a caller-owned completed upload without creating a server.
+message PreviewServerArchiveRequest {
+  string upload_id = 1;
+  string node_id = 2;
+}
+
+// ServerArchiveFindingSeverity ranks a preview finding as advisory or blocking.
+enum ServerArchiveFindingSeverity {
+  SERVER_ARCHIVE_FINDING_SEVERITY_UNSPECIFIED = 0;
+  SERVER_ARCHIVE_FINDING_SEVERITY_WARNING = 1;
+  SERVER_ARCHIVE_FINDING_SEVERITY_BLOCKER = 2;
+}
+
+// ServerArchiveFindingCode identifies the reason a preview finding was reported.
+enum ServerArchiveFindingCode {
+  SERVER_ARCHIVE_FINDING_CODE_UNSPECIFIED = 0;
+  SERVER_ARCHIVE_FINDING_CODE_CUSTOM_RUNTIME = 1;
+  SERVER_ARCHIVE_FINDING_CODE_PROVIDER_SETUP = 2;
+  SERVER_ARCHIVE_FINDING_CODE_INSUFFICIENT_SPACE = 3;
+  SERVER_ARCHIVE_FINDING_CODE_STORAGE_UNAVAILABLE = 4;
+  SERVER_ARCHIVE_FINDING_CODE_UNSUPPORTED_LOADER = 5;
+}
+
+// ServerArchiveFinding is a typed compatibility or capacity finding from preview.
+message ServerArchiveFinding {
+  ServerArchiveFindingSeverity severity = 1;
+  ServerArchiveFindingCode code = 2;
+  string message = 3;
+}
+
+// ServerArchiveDestination is the minimal identity of an enabled node that can
+// receive an archive. It deliberately omits addresses, credentials, capacity
+// statistics and other node inventory so a servers/create caller does not need
+// nodes/read merely to choose a destination.
+message ServerArchiveDestination {
+  string id = 1;
+  string name = 2;
+}
+
+// PreviewServerArchiveResponse reports verified metadata, runtime defaults, capacity and findings.
+message PreviewServerArchiveResponse {
+  ServerArchiveFormat format = 1;
+  int32 schema_version = 2;
+  string exporter_version = 3;
+  string mc_version = 4;
+  ModLoader mod_loader = 5;
+  string loader_version = 6;
+  int32 memory = 7;
+  int32 max_players = 8;
+  int32 file_count = 9;
+  int64 expanded_bytes = 10;
+  int64 required_bytes = 11;
+  optional int64 available_bytes = 12;
+  repeated ServerArchiveFinding findings = 13;
+  // Enabled destinations for this archive. Populated from the same preflight
+  // used by preview so a create-only caller can pick a concrete node without
+  // node inventory permission. Selecting one and previewing again runs the
+  // exact-node capacity check; this list does not qualify create by itself.
+  repeated ServerArchiveDestination destinations = 14;
+}

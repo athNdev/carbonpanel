@@ -36,6 +36,7 @@ try {
   let failList = false;
   let empty = false;
   let authEnabled = false;
+  let firstUserSetup = false;
   let anonymousEnabled = false;
   let holdIdentity = false;
   let identities = [];
@@ -85,6 +86,7 @@ try {
       return reply({
         localAuthEnabled: authEnabled,
         oidcEnabled: false,
+        firstUserSetup,
         anonymousAccessEnabled: anonymousEnabled,
       });
     if (method === "Login") {
@@ -105,6 +107,12 @@ try {
     }
     if (method === "Register" && holdRegistration) {
       await new Promise((resolve) => registrations.push(resolve));
+      return reply({});
+    }
+    if (method === "Register") {
+      // Creating the admin ends first-user setup. The client must clear its
+      // existing copy without waiting for another GetAuthStatus.
+      firstUserSetup = false;
       return reply({});
     }
     if (method === "UseRecoveryKey") return reply({});
@@ -169,39 +177,65 @@ try {
   await page.waitForLoadState("networkidle");
   const detail = page.getByTestId("showcase-server-detail");
   const count = detail.locator("dl > div").filter({ has: page.getByText("Players", { exact: true }) });
-  await detail.getByText("The last server reading is too old to confirm the current player count.").waitFor();
-  assert.equal(await count.locator("dd").innerText(), "stale");
+  await count.getByText("Unavailable", { exact: true }).waitFor();
+  assert.equal(await count.locator("dd").innerText(), "Unavailable");
   for (const width of [360, 768, 1440]) {
     await page.setViewportSize({ width, height: 1000 });
     const headingSize = (heading) => heading.evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
     assert.ok(await headingSize(detail.getByRole("heading", { level: 1 })) >
       await headingSize(detail.getByRole("heading", { name: "Server Settings" })));
-    const label = await count.locator("dt").boundingBox();
-    const value = await count.locator("dd").boundingBox();
-    assert.ok(value.x - label.x - label.width <= 10);
+    // A viewport resize can animate the shell's margin. Read both positions
+    // together so movement between browser calls cannot inflate the gap.
+    const gap = await count.evaluate((row) => {
+      const label = row.querySelector("dt").getBoundingClientRect();
+      const value = row.querySelector("dd").getBoundingClientRect();
+      return value.left - label.right;
+    });
+    assert.ok(gap >= 0 && gap <= 10, `Players label gap at ${width}px: ${gap}px`);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
   }
   results.push("detail groups player count, explains stale readings and preserves heading hierarchy at 360/768/1440");
   const tile = detail.getByTestId("showcase-runtime-tile");
-  const drive = tile.locator(".drive-wheel").first();
-  for (const [state, motion] of [["RUNNING", "drive-turn"], ["STARTING", "drive-engage"]]) {
+  for (const [state, runningCartons, activeSelector] of [
+    ["RUNNING", 3, ".cartons--running .carton"],
+    ["STARTING", 0, ".carton--loading"],
+    ["RESTARTING", 0, ".carton--loading"],
+  ]) {
     fleet[1].status = "SERVER_STATUS_" + state;
     await page.reload();
-    await drive.waitFor();
-    assert.equal(await tile.locator(".runtime-shift").count(), 0, "initial status does not flash");
-    const animation = () => drive.evaluate(el => getComputedStyle(el).animationName);
-    assert.ok((await animation()).endsWith(motion));
-    await page.emulateMedia({ reducedMotion: "reduce" });
-    assert.equal(await animation(), "none");
-    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await tile.locator(".runtime-sigil").waitFor();
+    assert.equal(await tile.locator(".runtime-contour").count(), 0, "initial status does not flash");
+    assert.equal(await tile.locator(".sigil-orbit").count(), 0, "orbit glyph is replaced");
+    if (runningCartons) {
+      assert.equal(await tile.locator(".cartons--running .carton").count(), runningCartons);
+      const animation = () =>
+        tile
+          .locator(".cartons--running .carton")
+          .first()
+          .evaluate((el) => getComputedStyle(el).animationName);
+      assert.ok((await animation()).includes("carton-travel"));
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      assert.equal(await animation(), "none");
+      await page.emulateMedia({ reducedMotion: "no-preference" });
+    } else {
+      assert.equal(await tile.locator(activeSelector).count(), 1);
+    }
   }
-  for (const [state, shift] of [["RUNNING", "sweep"], ["UNHEALTHY", "attention"], ["STOPPED", "settle"]]) {
+  for (const [state, shift] of [
+    ["RUNNING", "engage"],
+    ["UNHEALTHY", "alert"],
+    ["STOPPED", "settle"],
+  ]) {
     fleet[1].status = "SERVER_STATUS_" + state;
-    const effect = tile.locator(`.runtime-shift[data-shift="${shift}"]`);
+    const effect = tile.locator(`.runtime-contour[data-shift="${shift}"]`);
     await effect.waitFor({ state: "attached" });
-    assert.equal(
-      await effect.evaluate((el) => getComputedStyle(el).animationIterationCount),
-      "1",
+    assert.deepEqual(
+      await effect.evaluate((el) =>
+        [...el.querySelectorAll(".contour")].map(
+          (node) => getComputedStyle(node).animationIterationCount,
+        ),
+      ),
+      ["1", "1"],
     );
     await page.emulateMedia({ reducedMotion: "reduce" });
     await effect.waitFor({ state: "detached" });
@@ -209,7 +243,7 @@ try {
     assert.equal(await effect.count(), 0, "restoring motion does not replay the transition");
   }
   fleet[1].status = "SERVER_STATUS_ERROR";
-  results.push("runtime drive and one-shot background effects reflect status changes and respect reduced motion");
+  results.push("runtime conveyor and one-shot contour effects reflect status changes and respect reduced motion");
   await checkFieldAppearance(page, base);
   results.push("server settings and inventory fields share accessible state treatments in both themes");
   await page.goto(base);
@@ -295,7 +329,7 @@ try {
   const beforeLogin = requests.filter((r) => r.method === "ListServers").length;
   await page.getByLabel("Username", { exact: true }).fill("fixture");
   await page.getByLabel("Password", { exact: true }).fill("fixture-password");
-  await page.getByRole("button", { name: "Sign In", exact: true }).click();
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await page.getByText("Ready Server", { exact: true }).last().waitFor();
   assert.ok(
     requests.filter((r) => r.method === "ListServers").length > beforeLogin,
@@ -333,7 +367,7 @@ try {
   for (const status of [401, 400]) {
     await page.getByLabel("Username", { exact: true }).fill("fixture");
     await page.getByLabel("Password", { exact: true }).fill("fixture-password");
-    await page.getByRole("button", { name: "Sign In", exact: true }).click();
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
     await page.getByText("Ready Server", { exact: true }).last().waitFor();
     delayedStatus = status;
     await page.evaluate(() => {
@@ -355,7 +389,7 @@ try {
     await page.waitForURL("**/login");
     await page.getByLabel("Username", { exact: true }).fill("fixture");
     await page.getByLabel("Password", { exact: true }).fill("fixture-password");
-    await page.getByRole("button", { name: "Sign In", exact: true }).click();
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
     await page.getByText("Ready Server", { exact: true }).last().waitFor();
     const logoutCalls = requests.filter(
       (request) => request.method === "Logout",
@@ -498,6 +532,69 @@ try {
   assert.equal((await authSnapshot()).user, "Fixture");
   results.push(
     "superseded registration cannot automatically log in over a newer account",
+  );
+  // Owner-reported Stable 2.2.0 defect: first-user registration left the
+  // client's firstUserSetup flag true, so the first in-app Servers navigation
+  // reset the inventory after the page's onMount refresh and left skeletons.
+  firstUserSetup = true;
+  authEnabled = true;
+  anonymousEnabled = false;
+  await page.evaluate(async () => {
+    const { authStore } = await import("/src/lib/stores/auth.ts");
+    await authStore.logout();
+  });
+  await page.waitForURL("**/login");
+  // The previous scenario logged in programmatically while /login stayed
+  // mounted; reload so this page reads first-user status like a real visit.
+  await page.goto(`${base}/login`);
+  await page.getByTestId("auth-bootstrap-username").waitFor();
+  await page.getByTestId("auth-bootstrap-username").fill("fixture-admin");
+  await page.getByTestId("auth-bootstrap-password").fill("fixture-password");
+  await page.getByTestId("auth-bootstrap-password-confirm").fill("fixture-password");
+  await page.getByRole("button", { name: "Create admin account", exact: true }).click();
+  await page.getByText("Ready Server", { exact: true }).last().waitFor();
+  assert.equal(
+    await page.evaluate(async () => {
+      const { authStore } = await import("/src/lib/stores/auth.ts");
+      let value;
+      const off = authStore.subscribe((state) => {
+        value = state.firstUserSetup;
+      });
+      off();
+      return value;
+    }),
+    false,
+    "first-user setup state must clear after registration logs in",
+  );
+  const bootstrapListCalls = requests.filter((r) => r.method === "ListServers").length;
+  await page.locator('#carbon-sidenav nav a[href="/servers"]').click();
+  await page.getByRole("link", { name: "Ready Server", exact: true }).last().waitFor();
+  assert.equal(
+    await page.getByLabel("Loading servers").count(),
+    0,
+    "the in-app Servers route must not be stuck on loading skeletons",
+  );
+  assert.ok(
+    requests.filter((r) => r.method === "ListServers").length > bootstrapListCalls,
+    "the in-app navigation must issue a list read",
+  );
+  results.push(
+    "first-user registration clears setup state and the in-app Servers route hydrates without skeletons",
+  );
+  // The page must also converge when an inventory reset settles without
+  // hydration (no list, no error, not loading).
+  await page.evaluate(async () => {
+    const { serverInventory } = await import("/src/lib/stores/servers.ts");
+    serverInventory.reset();
+  });
+  await page
+    .getByRole("heading", { name: "Failed to load servers", exact: true })
+    .waitFor();
+  assert.equal(await page.getByLabel("Loading servers").count(), 0);
+  await page.getByRole("button", { name: "Retry", exact: true }).click();
+  await page.getByRole("link", { name: "Ready Server", exact: true }).last().waitFor();
+  results.push(
+    "settled inventory resets show the visible failure and its retry recovers the list",
   );
   assert.deepEqual(errors, []);
   const out = path.join(here, "out", "server-inventory");

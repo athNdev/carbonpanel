@@ -20,8 +20,9 @@ type DaemonEnforcement = runtimeprofile.DaemonEnforcement
 // qualification view. It uses the daemon's own capability flags instead of
 // guessing from the OS string alone.
 func DescribeDaemonEnforcement(info system.Info) DaemonEnforcement {
-	return DaemonEnforcement{
+	d := DaemonEnforcement{
 		Rootless:                    securityOptionRootless(info.SecurityOptions),
+		UsernsRemap:                 securityOptionUserns(info.SecurityOptions),
 		CgroupDriver:                strings.TrimSpace(info.CgroupDriver),
 		CgroupVersion:               strings.TrimSpace(info.CgroupVersion),
 		StorageDriver:               strings.TrimSpace(info.Driver),
@@ -30,12 +31,31 @@ func DescribeDaemonEnforcement(info system.Info) DaemonEnforcement {
 		PidsLimitSupported:          info.PidsLimit,
 		WritableLayerQuotaSupported: overlayWritableQuotaSupported(info.Driver, info.DriverStatus),
 	}
+	// A rootless or remapped daemon cannot qualify xfs project quotas even when
+	// the storage driver and backing filesystem look right.
+	if d.Rootless || d.UsernsRemap {
+		d.WritableLayerQuotaSupported = false
+	}
+	return d
 }
 
 func securityOptionRootless(opts []string) bool {
 	for _, opt := range opts {
 		lower := strings.ToLower(strings.TrimSpace(opt))
 		if strings.Contains(lower, "rootless") {
+			return true
+		}
+	}
+	return false
+}
+
+// securityOptionUserns reports a daemon user-namespace remap. Docker exposes it
+// as a "name=userns" security option; the remapped layer owner is outside the
+// daemon root account, so storage-opt size is not a qualified enforcement path.
+func securityOptionUserns(opts []string) bool {
+	for _, opt := range opts {
+		lower := strings.ToLower(strings.TrimSpace(opt))
+		if strings.Contains(lower, "userns") {
 			return true
 		}
 	}

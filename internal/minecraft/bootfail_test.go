@@ -6,6 +6,7 @@
 package minecraft
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -103,5 +104,141 @@ func TestDetectBootFailureIgnoresNoise(t *testing.T) {
 	}
 	if reason, ok := DetectBootFailure(lines, bootStart); ok {
 		t.Fatalf("warnings and stack traces are not boot failures: %q", reason)
+	}
+}
+
+func TestDetectBootFailureJVMOOM(t *testing.T) {
+	lines := []string{
+		ts(2, 51) + " [init] Starting the Minecraft server...",
+		ts(3, 0) + " [main/ERROR]: java.lang.OutOfMemoryError: Java heap space",
+	}
+	reason, ok := DetectBootFailure(lines, bootStart)
+	if !ok {
+		t.Fatal("a JVM out-of-memory error must be detected")
+	}
+	if !strings.Contains(reason, "OutOfMemoryError") {
+		t.Fatalf("reason = %q, want the OOM named", reason)
+	}
+}
+
+func TestDetectBootFailureTickLoopWatchdog(t *testing.T) {
+	lines := []string{
+		ts(2, 51) + " [init] Starting the Minecraft server...",
+		ts(3, 0) + " [main/ERROR]: Description: Exception in server tick loop",
+	}
+	reason, ok := DetectBootFailure(lines, bootStart)
+	if !ok {
+		t.Fatal("a tick-loop watchdog crash must be detected")
+	}
+	if !strings.Contains(reason, "tick loop") {
+		t.Fatalf("reason = %q, want the tick loop named", reason)
+	}
+}
+
+func TestDetectBootFailureRepeatedIdenticalStack(t *testing.T) {
+	header := "[main/ERROR]: java.lang.NullPointerException: Cannot invoke \"net.minecraft.world.level.Level.dimension()\" because \"this.level\" is null"
+	frame := "[main/ERROR]: \tat net.minecraft.server.MinecraftServer.runServer(MinecraftServer.java:1234)"
+	lines := []string{
+		ts(2, 51) + " [init] Starting the Minecraft server...",
+	}
+	for i := 0; i < 3; i++ {
+		lines = append(lines, ts(3, i)+" "+header, ts(3, i)+" "+frame)
+	}
+	reason, ok := DetectBootFailure(lines, bootStart)
+	if !ok {
+		t.Fatal("the same stack repeating three times in one boot must be detected")
+	}
+	if !strings.Contains(reason, "NullPointerException") || !strings.Contains(reason, "3x") {
+		t.Fatalf("reason = %q, want the repeated stack with its count", reason)
+	}
+}
+
+func TestDetectBootFailureDoesNotMergeStacksSharingAGenericHeader(t *testing.T) {
+	// Three unrelated failures share one generic exception header. Keying the
+	// tally by header alone would report a false "repeated identical stack".
+	header := "[main/ERROR]: java.lang.RuntimeException: tick failed"
+	frames := []string{
+		"[main/ERROR]: \tat net.minecraft.server.MinecraftServer.runServer(MinecraftServer.java:1234)",
+		"[main/ERROR]: \tat net.minecraft.world.level.Level.tick(Level.java:456)",
+		"[main/ERROR]: \tat net.minecraft.server.level.ServerLevel.tickChunk(ServerLevel.java:789)",
+	}
+	lines := []string{ts(2, 51) + " [init] Starting the Minecraft server..."}
+	for i, frame := range frames {
+		lines = append(lines, ts(3, i)+" "+header, ts(3, i)+" "+frame)
+	}
+	if reason, ok := DetectBootFailure(lines, bootStart); ok {
+		t.Fatalf("three different stacks sharing a header are not a repeated identical stack: %q", reason)
+	}
+
+	// Two truly identical stacks stay below the threshold, then the third
+	// lifts the same signature to a report: identical stacks still dedup.
+	identical := []string{ts(2, 51) + " [init] Starting the Minecraft server..."}
+	for i := 0; i < 2; i++ {
+		identical = append(identical, ts(3, i)+" "+header, ts(3, i)+" "+frames[0])
+	}
+	if reason, ok := DetectBootFailure(identical, bootStart); ok {
+		t.Fatalf("two identical stacks are below the %dx threshold: %q", repeatedStackThreshold, reason)
+	}
+	identical = append(identical, ts(3, 2)+" "+header, ts(3, 2)+" "+frames[0])
+	reason, ok := DetectBootFailure(identical, bootStart)
+	if !ok {
+		t.Fatal("three identical stacks must still be reported")
+	}
+	if !strings.Contains(reason, "repeated identical crash stack (3x)") || !strings.Contains(reason, "RuntimeException") {
+		t.Fatalf("reason = %q, want the repeated identical stack and its header", reason)
+	}
+}
+
+func TestDetectBootFailureKeepsStacksThatDivergeLateDistinct(t *testing.T) {
+	// Two stacks share a header and their first three frames but diverge at
+	// the fourth. Each happens twice in the window, so a key capped at three
+	// frames would tally four occurrences and falsely report a crash loop.
+	header := "[main/ERROR]: java.lang.RuntimeException: tick failed"
+	common := []string{
+		"[main/ERROR]: \tat net.minecraft.server.MinecraftServer.runServer(MinecraftServer.java:1234)",
+		"[main/ERROR]: \tat net.minecraft.server.MinecraftServer.tickServer(MinecraftServer.java:1500)",
+		"[main/ERROR]: \tat net.minecraft.server.level.ServerLevel.tick(ServerLevel.java:300)",
+	}
+	levelFrame := "[main/ERROR]: \tat net.minecraft.world.level.Level.tick(Level.java:400)"
+	chunkFrame := "[main/ERROR]: \tat net.minecraft.world.level.chunk.ChunkMap.tick(ChunkMap.java:500)"
+	lines := []string{ts(2, 51) + " [init] Starting the Minecraft server..."}
+	for i := 0; i < 2; i++ {
+		lines = append(lines, ts(3, i)+" "+header)
+		for _, frame := range append(append([]string{}, common...), levelFrame) {
+			lines = append(lines, ts(3, i)+" "+frame)
+		}
+	}
+	for i := 0; i < 2; i++ {
+		lines = append(lines, ts(3, 10+i)+" "+header)
+		for _, frame := range append(append([]string{}, common...), chunkFrame) {
+			lines = append(lines, ts(3, 10+i)+" "+frame)
+		}
+	}
+	if reason, ok := DetectBootFailure(lines, bootStart); ok {
+		t.Fatalf("stacks diverging after the shared prefix are not a repeated identical stack: %q", reason)
+	}
+}
+
+func TestDetectBootFailureToleratesOneOffAndDistinctStacks(t *testing.T) {
+	header := "[main/ERROR]: java.lang.IllegalStateException: incompatible mod set"
+	frame := "[main/ERROR]: \tat net.minecraftforge.fml.ModLoader.gatherAndInitializeMods(ModLoader.java:56)"
+
+	two := []string{ts(2, 51) + " [init] Starting the Minecraft server..."}
+	for i := 0; i < 2; i++ {
+		two = append(two, ts(3, i)+" "+header, ts(3, i)+" "+frame)
+	}
+	if reason, ok := DetectBootFailure(two, bootStart); ok {
+		t.Fatalf("two identical stacks are not yet a loop: %q", reason)
+	}
+
+	distinct := []string{ts(2, 51) + " [init] Starting the Minecraft server..."}
+	for i := 0; i < 3; i++ {
+		distinct = append(distinct,
+			ts(3, i)+" [main/ERROR]: java.lang.IllegalStateException: failure "+strconv.Itoa(i),
+			ts(3, i)+" "+frame,
+		)
+	}
+	if reason, ok := DetectBootFailure(distinct, bootStart); ok {
+		t.Fatalf("three distinct stacks are not a repeated identical stack: %q", reason)
 	}
 }

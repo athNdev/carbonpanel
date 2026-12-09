@@ -301,7 +301,7 @@ write_compose_fixture() {
   cat >"$1" <<'YAML'
 services:
   carbon-panel:
-    image: atharvnaphade/carbonpanel:latest
+    image: atharvnaphade/carbonpanel:stable
     volumes:
       - ./data:/app/data
 YAML

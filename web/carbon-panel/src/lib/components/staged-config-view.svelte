@@ -13,10 +13,10 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	//   import StagedConfigView from '$lib/components/staged-config-view.svelte';
 	//   <StagedConfigView serverId={server.id} />
 	//
-	// Backend: /api/v1/staged-config/{serverId}/staged (see
-	// internal/rpc/handlers/staged_config.go). "on_restart" changes apply via
-	// scheduler.ApplyOnRestartStagedConfigs in the restart path; "scheduled"
-	// changes apply on the scheduler cron tick.
+	// Backend: StagedConfigService via rpcClient.stagedConfig (legacy
+	// /api/v1/staged-config routes remain compatibility adapters). "on_restart"
+	// changes apply via scheduler.ApplyOnRestartStagedConfigs in the restart
+	// path; "scheduled" changes apply on the scheduler cron tick.
 	import {
 		CarbonButton,
 		CarbonTile,
@@ -28,7 +28,16 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	} from '$lib/components/carbon';
 	import { Clock, Rocket, Trash2, Plus, Layers } from '@lucide/svelte';
 	import { toast } from 'svelte-sonner';
-	import { apiFetch } from '$lib/api/fetch';
+	import { create } from '@bufbuild/protobuf';
+	import { ConnectError } from '@connectrpc/connect';
+	import { rpcClient, silentCallOptions } from '$lib/api/rpc-client';
+	import {
+		ApplyStagedChangeRequestSchema,
+		DiscardStagedChangeRequestSchema,
+		ListStagedChangesRequestSchema,
+		StageConfigChangeRequestSchema,
+		type StagedConfigChange
+	} from '$lib/proto/carbonpanel/v1/staged_config_pb';
 
 	interface StagedChange {
 		id: string;
@@ -61,14 +70,34 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		}
 	}
 
+	// The generated client speaks camelCase; keep the view's existing shape.
+	function toStagedChange(change: StagedConfigChange): StagedChange {
+		return {
+			id: change.id,
+			server_id: change.serverId,
+			payload: change.payload,
+			apply_mode: change.applyMode as StagedChange['apply_mode'],
+			cron_expr: change.cronExpr,
+			status: change.status,
+			created_at: change.createdAt,
+			applied_at: change.appliedAt || undefined
+		};
+	}
+
+	function errorText(err: unknown, fallback: string): string {
+		if (err instanceof ConnectError) return err.rawMessage || err.message || fallback;
+		return (err instanceof Error && err.message) || fallback;
+	}
+
 	async function loadChanges() {
 		if (!serverId) return;
 		loading = true;
 		try {
-			const res = await apiFetch(`/api/v1/staged-config/${serverId}/staged?status=staged`);
-			if (!res.ok) throw new Error(`HTTP ${res.status}`);
-			const data = await res.json();
-			changes = data.changes || [];
+			const response = await rpcClient.stagedConfig.listStagedChanges(
+				create(ListStagedChangesRequestSchema, { serverId, status: 'staged' }),
+				silentCallOptions
+			);
+			changes = response.changes.map(toStagedChange);
 		} catch (err) {
 			console.error('Failed to load staged changes:', err);
 		} finally {
@@ -90,15 +119,15 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		}
 		staging = true;
 		try {
-			const res = await apiFetch(`/api/v1/staged-config/${serverId}/staged`, {
-				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({ changes: parsed, apply_mode: stageMode, cron_expr: stageCron })
-			});
-			if (!res.ok) {
-				const txt = await res.text();
-				throw new Error(txt || `HTTP ${res.status}`);
-			}
+			await rpcClient.stagedConfig.stageConfigChange(
+				create(StageConfigChangeRequestSchema, {
+					serverId,
+					changes: JSON.stringify(parsed),
+					applyMode: stageMode,
+					cronExpr: stageCron
+				}),
+				silentCallOptions
+			);
 			toast.success(
 				stageMode === 'scheduled'
 					? `Change staged for scheduled rollout (${stageCron})`
@@ -107,7 +136,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			await loadChanges();
 		} catch (err) {
 			console.error('Failed to stage change:', err);
-			toast.error((err instanceof Error ? err.message : undefined) || 'Failed to stage change');
+			toast.error(errorText(err, 'Failed to stage change'));
 		} finally {
 			staging = false;
 		}
@@ -116,20 +145,15 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	async function applyNow(id: string) {
 		applyingId = id;
 		try {
-			const res = await apiFetch(`/api/v1/staged-config/${serverId}/staged/${id}/apply`, {
-				method: 'POST'
-			});
-			if (!res.ok) {
-				const txt = await res.text();
-				throw new Error(txt || `HTTP ${res.status}`);
-			}
+			await rpcClient.stagedConfig.applyStagedChange(
+				create(ApplyStagedChangeRequestSchema, { serverId, stagedId: id }),
+				silentCallOptions
+			);
 			toast.success('Staged change applied to live config');
 			await loadChanges();
 		} catch (err) {
 			console.error('Failed to apply staged change:', err);
-			toast.error(
-				(err instanceof Error ? err.message : undefined) || 'Failed to apply staged change'
-			);
+			toast.error(errorText(err, 'Failed to apply staged change'));
 		} finally {
 			applyingId = null;
 		}
@@ -147,17 +171,15 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		const id = pendingDiscard;
 		if (!id) return;
 		try {
-			const res = await apiFetch(`/api/v1/staged-config/${serverId}/staged/${id}`, {
-				method: 'DELETE'
-			});
-			if (!res.ok) throw new Error(`HTTP ${res.status}`);
+			await rpcClient.stagedConfig.discardStagedChange(
+				create(DiscardStagedChangeRequestSchema, { serverId, stagedId: id }),
+				silentCallOptions
+			);
 			toast.success('Staged change discarded');
 			await loadChanges();
 		} catch (err) {
 			console.error('Failed to discard staged change:', err);
-			toast.error(
-				(err instanceof Error ? err.message : undefined) || 'Failed to discard staged change'
-			);
+			toast.error(errorText(err, 'Failed to discard staged change'));
 		}
 	}
 
@@ -183,15 +205,14 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	<!-- Stage form -->
 	<div class="space-y-3 rounded-none border border-border bg-background p-3">
 		<div class="space-y-1.5">
-			<label class="text-xs font-normal tracking-[0.32px] text-muted-foreground"
-				>Config diff (JSON, vs live config)</label
-			>
+			<label class="text-xs font-normal tracking-[0.32px] text-muted-foreground">
+				Config diff (JSON, vs live config)
+			</label>
 			<textarea
 				bind:value={stageJson}
 				rows={4}
 				class="w-full rounded-none border-b border-border bg-card p-3 font-mono text-xs text-foreground focus:border-primary focus:outline-none"
-				placeholder={'{"motd": "Event night!"}'}
-			></textarea>
+				placeholder={'{"motd": "Event night!"}'}></textarea>
 		</div>
 		<div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
 			<CarbonSelect label="Apply mode" bind:value={stageMode}>
@@ -207,7 +228,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			{/if}
 		</div>
 		<CarbonButton size="sm" class="rounded-none" onclick={stageChange} disabled={staging}>
-			<Plus class="mr-1.5 h-3.5 w-3.5" />
+			<Plus class="h-3.5 w-3.5" />
 			{staging ? 'Staging...' : 'Stage change'}
 		</CarbonButton>
 	</div>
@@ -247,7 +268,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 								onclick={() => applyNow(change.id)}
 								disabled={applyingId === change.id}
 							>
-								<Rocket class="mr-1 h-3 w-3" />
+								<Rocket class="h-3 w-3" />
 								Apply now
 							</CarbonButton>
 							<CarbonButton

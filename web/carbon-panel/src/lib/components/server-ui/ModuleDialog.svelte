@@ -541,7 +541,7 @@ one at https://mozilla.org/MPL/2.0/.
 				<div class="flex items-center justify-between border-b bg-muted/30 px-8 py-6">
 					<div>
 						<h2 class="text-2xl font-semibold tracking-tight">Add Module</h2>
-						<p class="mt-1 text-muted-foreground">Select a module template to get started</p>
+						<p class="mt-1 text-muted-foreground">Select a module template</p>
 					</div>
 					<Button variant="ghost" size="icon" onclick={() => (open = false)} class="h-10 w-10">
 						<X class="h-5 w-5" />
@@ -1151,10 +1151,10 @@ one at https://mozilla.org/MPL/2.0/.
 														}}
 													>
 														<SelectTrigger class="h-11 w-64">
-															<span
-																>{serverModules.find((m) => m.id === dep.moduleId)?.name ||
-																	'Select module...'}</span
-															>
+															<span>
+																{serverModules.find((m) => m.id === dep.moduleId)?.name ||
+																	'Select module...'}
+															</span>
 														</SelectTrigger>
 														<SelectContent>
 															{#each serverModules as mod (mod.id)}
@@ -1338,21 +1338,21 @@ one at https://mozilla.org/MPL/2.0/.
 																	<span>{getEventActionLabel(hook.action)}</span>
 																</SelectTrigger>
 																<SelectContent>
-																	<SelectItem value={String(ModuleEventAction.START)}
-																		>Start</SelectItem
-																	>
-																	<SelectItem value={String(ModuleEventAction.STOP)}
-																		>Stop</SelectItem
-																	>
-																	<SelectItem value={String(ModuleEventAction.RESTART)}
-																		>Restart</SelectItem
-																	>
-																	<SelectItem value={String(ModuleEventAction.EXEC)}
-																		>Exec</SelectItem
-																	>
-																	<SelectItem value={String(ModuleEventAction.RCON)}
-																		>RCON</SelectItem
-																	>
+																	<SelectItem value={String(ModuleEventAction.START)}>
+																		Start
+																	</SelectItem>
+																	<SelectItem value={String(ModuleEventAction.STOP)}>
+																		Stop
+																	</SelectItem>
+																	<SelectItem value={String(ModuleEventAction.RESTART)}>
+																		Restart
+																	</SelectItem>
+																	<SelectItem value={String(ModuleEventAction.EXEC)}>
+																		Exec
+																	</SelectItem>
+																	<SelectItem value={String(ModuleEventAction.RCON)}>
+																		RCON
+																	</SelectItem>
 																</SelectContent>
 															</Select>
 														</div>

@@ -10,6 +10,10 @@ sources:
     resource: ../../docs/website-publishing.md
 ---
 
+The homepage hero links to the full browser-local demo at
+`https://demo.carbonpanel.dev/` on its own origin. The in-page controls still
+open the embedded server example.
+
 # Parts
 
 - [Homepage UI fragments — Decision](homepage-fragments-decision.md) — The homepage reuses feature components consumed by the installed panel. It

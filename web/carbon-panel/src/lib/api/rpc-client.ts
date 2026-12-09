@@ -60,17 +60,21 @@ export const silentCallOptions = { headers: new Headers({ [SILENT_HEADER]: 'true
  * Callers with their own failure UI should check this to avoid a duplicate.
  */
 export function wasRpcErrorToasted(error: unknown): boolean {
-	return (
-		typeof error === 'object' &&
-		error !== null &&
-		(error as { __rpcToasted?: boolean }).__rpcToasted === true
-	);
+	const seen = new Set<unknown>();
+	let current = error;
+	while (typeof current === 'object' && current !== null && !seen.has(current)) {
+		seen.add(current);
+		if ((current as { __rpcToasted?: boolean }).__rpcToasted === true) return true;
+		current = (current as { cause?: unknown }).cause;
+	}
+	return false;
 }
 
 const recentErrorToasts = new Set<string>();
 
-// Login auth interception
-const authInterceptor: Interceptor = (next) => async (req) => {
+// Login auth interception. Exported for the interceptor contract test; the
+// transport below is its only production caller.
+export const authInterceptor: Interceptor = (next) => async (req) => {
 	// Auth headers
 	const sessionRevision = authStore.getSessionRevision();
 	const authHeaders = authStore.getHeaders();

@@ -117,7 +117,7 @@ one at https://mozilla.org/MPL/2.0/.
 		</div>
 		<h3 class="mb-2 text-lg font-medium">No templates available</h3>
 		<p class="max-w-sm text-sm text-muted-foreground">
-			Create a custom template to get started with your module configuration
+			Create a custom template for this module configuration
 		</p>
 	</div>
 {/if}

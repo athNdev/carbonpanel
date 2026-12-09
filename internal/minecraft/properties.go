@@ -3,6 +3,7 @@ package minecraft
 import (
 	"bufio"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -22,8 +23,15 @@ func LoadServerProperties(serverDataPath string) (ServerProperties, error) {
 	}
 	defer file.Close()
 
+	return ParseServerProperties(file)
+}
+
+// ParseServerProperties parses server.properties content that was read from
+// node-owned storage, so a remote node's properties never have to be read
+// through a controller-side path.
+func ParseServerProperties(r io.Reader) (ServerProperties, error) {
 	properties := make(ServerProperties)
-	scanner := bufio.NewScanner(file)
+	scanner := bufio.NewScanner(r)
 
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())

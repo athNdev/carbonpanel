@@ -95,7 +95,6 @@ SPDX-License-Identifier: MPL-2.0
 	let compatBusy = $state(false);
 	let compatError = $state<unknown>(null);
 	let bindLevelName = $state('world');
-	let bindWindow = $state<'now' | 'next_restart' | 'idle'>('now');
 	let confirmOpen = $state(false);
 	let bindBusy = $state(false);
 	let pendingOperation = $state<{
@@ -426,7 +425,7 @@ SPDX-License-Identifier: MPL-2.0
 				serverId: captured.serverId,
 				levelName: captured.levelName,
 				revisionId: captured.revisionId,
-				window: bindWindow,
+				window: 'now',
 				requestId: newWorldRequestId('bind'),
 				entryId
 			});
@@ -542,8 +541,9 @@ SPDX-License-Identifier: MPL-2.0
 			<CarbonButton
 				kind="primary"
 				size="sm"
+				disabled={loading && canReadWorlds}
 				onclick={() => onopenmap(activeMapKey)}
-				class="justify-center gap-2"
+				class="justify-center"
 			>
 				<MapIcon class="h-3.5 w-3.5" aria-hidden="true" />
 				Open map
@@ -554,7 +554,7 @@ SPDX-License-Identifier: MPL-2.0
 				kind={canView ? 'secondary' : 'primary'}
 				size="sm"
 				onclick={() => void openPicker()}
-				class="justify-center gap-2"
+				class="justify-center"
 			>
 				<Link2 class="h-3.5 w-3.5" />
 				{description.binding ? 'Swap library world' : 'Pick library world'}
@@ -566,7 +566,7 @@ SPDX-License-Identifier: MPL-2.0
 				size="sm"
 				onclick={() => void load()}
 				disabled={loading}
-				class="justify-center gap-2"
+				class="justify-center"
 			>
 				<RefreshCw class="h-3.5 w-3.5" aria-hidden="true" />
 				Refresh
@@ -782,7 +782,7 @@ SPDX-License-Identifier: MPL-2.0
 
 			<!-- Deep links -->
 			<div class="flex flex-wrap gap-2">
-				<CarbonButton kind="tertiary" size="sm" href={libraryHref()} class="justify-center gap-2">
+				<CarbonButton kind="tertiary" size="sm" href={libraryHref()} class="justify-center">
 					<BookOpen class="h-3.5 w-3.5" />
 					Open World Library
 					<ExternalLink class="h-3 w-3" />
@@ -860,11 +860,9 @@ SPDX-License-Identifier: MPL-2.0
 					{#if selectedRevision}
 						<div class="mt-3 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
 							<ShieldCheck class="h-3.5 w-3.5" />
-							<span
-								>Selected: {shortId(selectedRevision.id)} · {formatBytes(
-									selectedRevision.sizeBytes
-								)}</span
-							>
+							<span>
+								Selected: {shortId(selectedRevision.id)} · {formatBytes(selectedRevision.sizeBytes)}
+							</span>
 						</div>
 					{/if}
 
@@ -876,13 +874,6 @@ SPDX-License-Identifier: MPL-2.0
 								placeholder="world"
 								disabled={bindBusy}
 							/>
-						</div>
-						<div class="min-w-0">
-							<CarbonSelect label="Change window" bind:value={bindWindow}>
-								<option value="now">Now (stops the server)</option>
-								<option value="next_restart">Next restart</option>
-								<option value="idle">When idle</option>
-							</CarbonSelect>
 						</div>
 						<CarbonButton
 							kind="secondary"
@@ -1009,7 +1000,7 @@ SPDX-License-Identifier: MPL-2.0
 				From: {description.binding ? shortId(description.binding.revisionId) : 'no library binding'}
 			</p>
 			<p>To: {shortId(selectedRevisionId)} ({selectedRevision?.mcVersion || 'version unknown'})</p>
-			<p>Window: {bindWindow}</p>
+			<p>Window: now (stops the server)</p>
 			<p class="pt-1">
 				Library revisions are immutable and are never overwritten. The server receives its own
 				writable clone; existing level bytes are preserved. An uncertain outcome is journaled for

@@ -17,3 +17,8 @@ codes (`memoryLimitCopy` / `worldDiskCopy`); frontend tests fail if a warning
 is treated as a hard cap. `storage.world_quota_mb` is shown as admission, not
 kernel enforcement. OOM versus forced-stop stay distinct via `status_reason`
 (`exitFailureCopy`).
+
+`DockerOverrides.memory_limit` is MiB in the visual and JSON editors, protobuf
+and stored overrides. Docker configuration converts it to bytes once for
+`Memory` and `MemorySwap`. Scale alone cannot identify values saved by older
+visual editors, so an upgrade preserves the stored value.

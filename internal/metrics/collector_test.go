@@ -7,9 +7,15 @@ package metrics
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/athNdev/carbon-panel/internal/command"
 	"github.com/athNdev/carbon-panel/internal/config"
 	"github.com/athNdev/carbon-panel/internal/db"
 	"github.com/athNdev/carbon-panel/internal/docker"
@@ -155,6 +161,225 @@ func TestEmit(t *testing.T) {
 	}
 }
 
+// lifecycleHarness drives detectLifecycleEvents against a real store and a
+// scripted Docker daemon. Its event list is appended synchronously by the bus.
+type lifecycleHarness struct {
+	collector *Collector
+	store     *db.Store
+	inspect   atomic.Value
+	events    []events.Event
+}
+
+func newLifecycleHarness(t *testing.T, storedStatus db.ServerStatus, inspectBody string) *lifecycleHarness {
+	t.Helper()
+
+	h := &lifecycleHarness{}
+	h.inspect.Store(inspectBody)
+
+	dockerServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if strings.Contains(r.URL.Path, "/containers/") && strings.HasSuffix(r.URL.Path, "/json") {
+			_, _ = w.Write([]byte(h.inspect.Load().(string)))
+			return
+		}
+		_, _ = w.Write([]byte(`{"ApiVersion":"1.41","Version":"test"}`))
+	}))
+	t.Cleanup(dockerServer.Close)
+
+	dockerCli, err := docker.NewClient(dockerServer.URL, logger.New())
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	t.Cleanup(func() { _ = dockerCli.Close() })
+
+	store, err := db.NewSQLiteStore(&config.Config{
+		Database: config.DatabaseConfig{
+			Path:           filepath.Join(t.TempDir(), "metrics-lifecycle.db"),
+			AutoMigrate:    true,
+			MaxConnections: 5,
+		},
+	})
+	if err != nil {
+		t.Fatalf("store: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	if err := store.Migrate(); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	if err := store.DB().Create(&db.Server{
+		ID: "s1", Name: "Survival", ContainerID: "c1", Status: storedStatus, DataPath: t.TempDir(),
+	}).Error; err != nil {
+		t.Fatalf("create server: %v", err)
+	}
+	h.store = store
+
+	bus := events.NewBus(logger.New())
+	h.collector = NewCollectorWithPool(store, dockerCli, nil, nil, &config.Config{}, bus, logger.New())
+	bus.Subscribe(func(_ context.Context, e events.Event) { h.events = append(h.events, e) })
+	return h
+}
+
+func (h *lifecycleHarness) setInspect(body string) {
+	h.inspect.Store(body)
+}
+
+func (h *lifecycleHarness) setStoredStatus(t *testing.T, status db.ServerStatus) {
+	t.Helper()
+	if err := h.store.UpdateServerStatus(context.Background(), "s1", status); err != nil {
+		t.Fatalf("update stored status: %v", err)
+	}
+}
+
+func (h *lifecycleHarness) eventTypes() []v1.TriggeredEventType {
+	out := make([]v1.TriggeredEventType, 0, len(h.events))
+	for _, e := range h.events {
+		out = append(out, e.Type)
+	}
+	return out
+}
+
+func TestDetectLifecycleEventsEmitsServerHealthyOnNormalBoot(t *testing.T) {
+	h := newLifecycleHarness(t, db.StatusStarting, `{"Id":"c1","State":{"Status":"running","Health":{"Status":"starting"}}}`)
+
+	// First sighting while starting seeds the baseline without an event.
+	h.collector.detectLifecycleEvents()
+	if types := h.eventTypes(); len(types) != 0 {
+		t.Fatalf("events at starting baseline = %v, want none", types)
+	}
+
+	h.setInspect(`{"Id":"c1","State":{"Status":"running","Health":{"Status":"healthy"}}}`)
+	h.setStoredStatus(t, db.StatusRunning)
+	h.collector.detectLifecycleEvents()
+	types := h.eventTypes()
+	if len(types) != 1 || types[0] != v1.TriggeredEventType_TRIGGERED_EVENT_TYPE_SERVER_HEALTHY {
+		t.Fatalf("events after normal boot = %v, want exactly [SERVER_HEALTHY]", types)
+	}
+
+	// Staying healthy must not duplicate the event.
+	h.collector.detectLifecycleEvents()
+	if types := h.eventTypes(); len(types) != 1 {
+		t.Fatalf("events after second healthy tick = %v, want one SERVER_HEALTHY", types)
+	}
+}
+
+func TestDetectLifecycleEventsEmitsServerHealthyAfterBootProbeFailure(t *testing.T) {
+	// A boot whose start-period probe fails: Docker reports Unhealthy, but the
+	// reconciler keeps the stored status Starting (isBootStatus route-only) and
+	// announces SERVER_START, not SERVER_HEALTHY, when the boot completes. The
+	// failed probe must therefore not seed the recovery window, or the
+	// collector would swallow the SERVER_HEALTHY for this ordinary boot.
+	h := newLifecycleHarness(t, db.StatusStarting, `{"Id":"c1","State":{"Status":"running","Health":{"Status":"unhealthy"}}}`)
+
+	// Baseline and the next tick both see Docker Unhealthy while stored Starting.
+	h.collector.detectLifecycleEvents()
+	h.collector.detectLifecycleEvents()
+	if types := h.eventTypes(); len(types) != 0 {
+		t.Fatalf("events during boot probe failure = %v, want none", types)
+	}
+
+	// The boot completes: Docker is healthy and the row has advanced to Running.
+	h.setInspect(`{"Id":"c1","State":{"Status":"running","Health":{"Status":"healthy"}}}`)
+	h.setStoredStatus(t, db.StatusRunning)
+	h.collector.detectLifecycleEvents()
+	types := h.eventTypes()
+	if len(types) != 1 || types[0] != v1.TriggeredEventType_TRIGGERED_EVENT_TYPE_SERVER_HEALTHY {
+		t.Fatalf("events after boot completes = %v, want exactly [SERVER_HEALTHY]", types)
+	}
+
+	// Staying healthy must not duplicate the event.
+	h.collector.detectLifecycleEvents()
+	if types := h.eventTypes(); len(types) != 1 {
+		t.Fatalf("events after second healthy tick = %v, want one SERVER_HEALTHY", types)
+	}
+}
+
+func TestDetectLifecycleEventsLeavesRecoveryToReconciler(t *testing.T) {
+	h := newLifecycleHarness(t, db.StatusUnhealthy, `{"Id":"c1","State":{"Status":"running","Health":{"Status":"unhealthy"}}}`)
+
+	h.collector.detectLifecycleEvents()
+	if types := h.eventTypes(); len(types) != 0 {
+		t.Fatalf("events at unhealthy baseline = %v, want none", types)
+	}
+
+	// Docker recovers while the stored status is still Unhealthy. The
+	// reconciler owns this recovery and will announce it when it clears the row.
+	h.setInspect(`{"Id":"c1","State":{"Status":"running","Health":{"Status":"healthy"}}}`)
+	h.collector.detectLifecycleEvents()
+	if types := h.eventTypes(); len(types) != 0 {
+		t.Fatalf("events after recovery = %v, want none (SERVER_HEALTHY belongs to the reconciler)", types)
+	}
+}
+
+func TestDetectLifecycleEventsSkipsRecoveryWhenStoredStatusAlreadyCleared(t *testing.T) {
+	// The collector saw unhealthy while Docker reported it, but the stored row
+	// is already Running. The timestamp must still suppress a duplicate.
+	h := newLifecycleHarness(t, db.StatusRunning, `{"Id":"c1","State":{"Status":"running","Health":{"Status":"unhealthy"}}}`)
+
+	h.collector.detectLifecycleEvents()
+	if types := h.eventTypes(); len(types) != 0 {
+		t.Fatalf("events at unhealthy baseline = %v, want none", types)
+	}
+
+	h.setInspect(`{"Id":"c1","State":{"Status":"running","Health":{"Status":"healthy"}}}`)
+	h.collector.detectLifecycleEvents()
+	if types := h.eventTypes(); len(types) != 0 {
+		t.Fatalf("events after recovery with stored Running = %v, want none", types)
+	}
+}
+
+func TestDetectLifecycleEventsPlayerJoinLeave(t *testing.T) {
+	h := newLifecycleHarness(t, db.StatusRunning, `{"Id":"c1","State":{"Status":"running"}}`)
+
+	h.collector.updateMetrics("s1", func(m *ServerMetrics) {
+		m.PlayersOnline = 1
+		m.PlayerSample = []string{"alice"}
+	})
+	h.collector.detectLifecycleEvents()
+	if types := h.eventTypes(); len(types) != 0 {
+		t.Fatalf("events with a newly known roster = %v, want none", types)
+	}
+
+	h.collector.updateMetrics("s1", func(m *ServerMetrics) {
+		m.PlayersOnline = 2
+		m.PlayerSample = []string{"alice", "bob"}
+	})
+	h.collector.detectLifecycleEvents()
+	types := h.eventTypes()
+	if len(types) != 1 || types[0] != v1.TriggeredEventType_TRIGGERED_EVENT_TYPE_PLAYER_JOIN {
+		t.Fatalf("events after join = %v, want [PLAYER_JOIN]", types)
+	}
+	if name, _ := h.events[len(h.events)-1].Data["player"].(string); name != "bob" {
+		t.Fatalf("join player = %q, want bob", name)
+	}
+
+	h.collector.updateMetrics("s1", func(m *ServerMetrics) {
+		m.PlayersOnline = 1
+		m.PlayerSample = []string{"bob"}
+	})
+	h.collector.detectLifecycleEvents()
+	types = h.eventTypes()
+	if len(types) != 2 || types[1] != v1.TriggeredEventType_TRIGGERED_EVENT_TYPE_PLAYER_LEAVE {
+		t.Fatalf("events after leave = %v, want [PLAYER_JOIN PLAYER_LEAVE]", types)
+	}
+	if name, _ := h.events[len(h.events)-1].Data["player"].(string); name != "alice" {
+		t.Fatalf("leave player = %q, want alice", name)
+	}
+}
+
+func TestDetectLifecycleEventsSeedsBaselineWithoutEvent(t *testing.T) {
+	h := newLifecycleHarness(t, db.StatusRunning, `{"Id":"c1","State":{"Status":"running"}}`)
+
+	h.collector.detectLifecycleEvents()
+	if types := h.eventTypes(); len(types) != 0 {
+		t.Fatalf("events at first sighting = %v, want none", types)
+	}
+
+	h.collector.detectLifecycleEvents()
+	if types := h.eventTypes(); len(types) != 0 {
+		t.Fatalf("events after a second unchanged tick = %v, want none", types)
+	}
+}
+
 func TestStartStopEmptyStore(t *testing.T) {
 	store, err := db.NewSQLiteStore(&config.Config{
 		Database: config.DatabaseConfig{
@@ -272,5 +497,83 @@ func TestTPSBackoffCache(t *testing.T) {
 	}
 	if _, ok := c.tpsFailedAt["s1"]; ok {
 		t.Errorf("expected tpsFailedAt for s1 to be cleared")
+	}
+}
+
+// recordingExec counts docker-exec round-trips so tests can prove which
+// servers the RCON collector actually polled.
+type recordingExec struct {
+	calls atomic.Int32
+}
+
+func (r *recordingExec) ExecCommand(_ context.Context, _, _ string) (string, error) {
+	r.calls.Add(1)
+	return "There are 0 of a max of 20 players online", nil
+}
+
+func TestCollectRCONDataSkipsFrozenAndDeepSleepServers(t *testing.T) {
+	// A scripted daemon that reports every container as running: any poll
+	// that got past the frozen/deep-sleep checks would reach the sender.
+	dockerServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if strings.Contains(r.URL.Path, "/containers/") && strings.HasSuffix(r.URL.Path, "/json") {
+			_, _ = w.Write([]byte(`{"Id":"c1","State":{"Status":"running","Running":true}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"ApiVersion":"1.41","Version":"test"}`))
+	}))
+	defer dockerServer.Close()
+	dockerCli, err := docker.NewClient(dockerServer.URL, logger.New())
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	defer func() { _ = dockerCli.Close() }()
+
+	store, err := db.NewSQLiteStore(&config.Config{
+		Database: config.DatabaseConfig{
+			Path:           filepath.Join(t.TempDir(), "metrics-rcon.db"),
+			AutoMigrate:    true,
+			MaxConnections: 5,
+		},
+	})
+	if err != nil {
+		t.Fatalf("store: %v", err)
+	}
+	defer func() { _ = store.Close() }()
+	if err := store.Migrate(); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+
+	for _, s := range []struct {
+		id     string
+		status db.ServerStatus
+	}{
+		{"s-running", db.StatusRunning},
+		{"s-paused", db.StatusPaused},
+		{"s-deepsleep", db.StatusDeepSleep},
+	} {
+		if err := store.DB().Create(&db.Server{
+			ID: s.id, Name: s.id, ContainerID: "c1", Status: s.status, DataPath: t.TempDir(),
+		}).Error; err != nil {
+			t.Fatalf("create %s: %v", s.id, err)
+		}
+	}
+
+	cfg := &config.Config{}
+	exec := &recordingExec{}
+	sender := command.NewSender(store, cfg, exec, nil)
+	c := NewCollectorWithPool(store, dockerCli, nil, sender, cfg, nil, logger.New())
+
+	// Seed last-known player counts for the frozen server: skipping the poll
+	// must keep them readable (stale), not block or zero them.
+	c.updateMetrics("s-paused", func(m *ServerMetrics) { m.PlayersOnline = 2 })
+
+	c.collectRCONData()
+
+	if got := exec.calls.Load(); got != 1 {
+		t.Fatalf("docker exec calls = %d, want 1 (only the running server is polled)", got)
+	}
+	if m := c.GetMetrics("s-paused"); m == nil || m.PlayersOnline != 2 {
+		t.Fatalf("paused server metrics = %+v, want the last-known player count preserved", m)
 	}
 }

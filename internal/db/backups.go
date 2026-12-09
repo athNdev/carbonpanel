@@ -40,10 +40,33 @@ func (s *Store) SetBackupLocked(ctx context.Context, id string, locked bool) err
 		Where("id = ?", id).Update("locked", locked).Error
 }
 
+// ListBackupRecordsByStatus returns every backup in one lifecycle state. Startup
+// reconciliation uses it to find rows wedged in "restoring" without scanning
+// unrelated servers.
+func (s *Store) ListBackupRecordsByStatus(ctx context.Context, status string) ([]*BackupRecord, error) {
+	var out []*BackupRecord
+	err := s.db.WithContext(ctx).
+		Where("status = ?", status).
+		Order("created_at ASC").Find(&out).Error
+	return out, err
+}
+
 // SetBackupStatus updates the status field.
 func (s *Store) SetBackupStatus(ctx context.Context, id, status string) error {
 	return s.db.WithContext(ctx).Model(&BackupRecord{}).
 		Where("id = ?", id).Update("status", status).Error
+}
+
+// SetBackupStatusIfCurrent performs a conditional status transition and
+// reports whether this caller performed it. Reconciliation uses the boolean to
+// stay idempotent and to emit exactly one audit row per interrupted restore.
+func (s *Store) SetBackupStatusIfCurrent(ctx context.Context, id, from, to string) (bool, error) {
+	result := s.db.WithContext(ctx).Model(&BackupRecord{}).
+		Where("id = ? AND status = ?", id, from).Update("status", to)
+	if result.Error != nil {
+		return false, result.Error
+	}
+	return result.RowsAffected == 1, nil
 }
 
 // SetBackupRemoteKey records the S3 object key.

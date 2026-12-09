@@ -53,16 +53,36 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		action: PlayerActionKind;
 		/** Called after a successful action or undo so the host can refresh. */
 		onDone?: () => void | Promise<void>;
+		/**
+		 * When set, the action cannot apply at all (for example a player with
+		 * no associated server). The button is disabled and the reason is shown
+		 * as a tooltip instead of sending an RPC that must fail.
+		 */
+		unavailableReason?: string;
+		/**
+		 * A host that already explains the denied permissions for the whole
+		 * action group can suppress this control's own repeated note. The
+		 * button still disables; the explanation remains visible once.
+		 */
+		showPermissionNote?: boolean;
 	}
 
-	let { serverId, targets, action, onDone }: Props = $props();
+	let {
+		serverId,
+		targets,
+		action,
+		onDone,
+		unavailableReason = '',
+		showPermissionNote = true
+	}: Props = $props();
+
+	const unavailable = $derived(unavailableReason.trim() !== '');
 
 	let open = $state(false);
 	let reason = $state('');
 	let busy = $state(false);
 	let results = $state<PlayerActionResult[]>([]);
 	let errorMessage = $state<string | null>(null);
-	let outcomeTrace = $state<string>('');
 	let undoMessage = $state<string>('');
 
 	// Reference the store value so this derived permission check is reactive.
@@ -190,12 +210,11 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	}
 
 	async function perform() {
-		if (!canAct || busy || targets.length === 0) return;
+		if (!canAct || busy || targets.length === 0 || unavailable) return;
 		busy = true;
 		errorMessage = null;
 		undoMessage = '';
 		results = [];
-		outcomeTrace = '';
 		const requestId = newRequestId();
 		try {
 			const bulkKind = isBulk ? bulkKindFor(action) : null;
@@ -210,12 +229,10 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 					})
 				);
 				results = response.outcome?.results ?? [];
-				outcomeTrace = 'Per-player results.';
 			} else {
 				const collected: PlayerActionResult[] = [];
 				for (const target of targets) collected.push(await singleResult(target, requestId));
 				results = collected;
-				outcomeTrace = 'Per-player results.';
 			}
 			const failed = results.filter((r) => !r.success);
 			if (failed.length === 0) toast.success(`${actionLabel(action)} completed`);
@@ -273,7 +290,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 </script>
 
 <div class="space-y-2 font-sans">
-	{#if !canAct}
+	{#if !canAct && showPermissionNote}
 		<p class="text-xs text-warning-text" role="note">
 			You can't {actionLabel(action).toLowerCase()} players on this server.
 		</p>
@@ -282,7 +299,8 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	<CarbonButton
 		kind={actionIsDestructive(action) ? 'danger' : 'secondary'}
 		size="sm"
-		disabled={!canAct || targets.length === 0}
+		disabled={!canAct || targets.length === 0 || unavailable}
+		title={unavailable ? unavailableReason.trim() : undefined}
 		onclick={() => {
 			reason = '';
 			results = [];
@@ -336,7 +354,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		{/if}
 
 		{#if results.length > 0}
-			<CarbonDataTable title="Action results" description={outcomeTrace}>
+			<CarbonDataTable title="Action results">
 				{#snippet header()}
 					<tr>
 						<th scope="col" class="px-3 py-2">Player</th>

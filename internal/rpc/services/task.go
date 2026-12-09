@@ -6,7 +6,6 @@
 // If a copy of the MPL was not distributed with this file, You can obtain
 // one at https://mozilla.org/MPL/2.0/.
 
-
 package services
 
 import (
@@ -16,7 +15,10 @@ import (
 	"fmt"
 
 	"connectrpc.com/connect"
+	"github.com/athNdev/carbon-panel/internal/activity"
+	"github.com/athNdev/carbon-panel/internal/auth"
 	storage "github.com/athNdev/carbon-panel/internal/db"
+	"github.com/athNdev/carbon-panel/internal/rbac"
 	"github.com/athNdev/carbon-panel/internal/scheduler"
 	"github.com/athNdev/carbon-panel/internal/webhook"
 	"github.com/athNdev/carbon-panel/pkg/logger"
@@ -35,6 +37,7 @@ type TaskService struct {
 	store     *storage.Store
 	scheduler *scheduler.Scheduler
 	log       *logger.Logger
+	enforcer  *rbac.Enforcer
 }
 
 // NewTaskService creates a new task service
@@ -44,6 +47,60 @@ func NewTaskService(store *storage.Store, sched *scheduler.Scheduler, log *logge
 		scheduler: sched,
 		log:       log,
 	}
+}
+
+// SetEnforcer injects the RBAC enforcer used to scope task mutations to the
+// server that owns the stored task/execution. Without it those mutations fail
+// closed instead of running unscoped.
+func (s *TaskService) SetEnforcer(e *rbac.Enforcer) {
+	s.enforcer = e
+}
+
+// authorizeTaskServer enforces that the caller may perform `action` on the
+// SERVER that owns a task or execution.
+//
+// Why this exists: UpdateTask, DeleteTask, ToggleTask, TriggerTask and
+// CancelExecution carry a task/execution id in their request, not a server id,
+// so the interceptor cannot resolve a per-server ObjectIDField and falls back
+// to enforcing against "*". A caller holding `tasks:update` anywhere could
+// therefore mutate a task belonging to a server they have no rights on. The
+// owning server is resolved from the stored row and enforced here, including
+// the same subuser-grant fallback the interceptor applies for server-scoped
+// procedures (MINE-139).
+func (s *TaskService) authorizeTaskServer(ctx context.Context, serverID string, action string) error {
+	if s.enforcer == nil {
+		// Fail closed, matching the interceptor: an unavailable enforcer must
+		// not silently skip the check.
+		return connect.NewError(connect.CodePermissionDenied,
+			errors.New("rbac enforcer unavailable"))
+	}
+	user := auth.GetUserFromContext(ctx)
+	if user == nil {
+		return connect.NewError(connect.CodeUnauthenticated, errors.New("authentication required"))
+	}
+	if serverID == "" {
+		return connect.NewError(connect.CodeInternal, errors.New("task record has no server id"))
+	}
+
+	allowed, err := s.enforcer.Enforce(user.Roles, rbac.ResourceTasks, action, serverID)
+	if err != nil {
+		return connect.NewError(connect.CodeInternal, fmt.Errorf("rbac enforcement error: %w", err))
+	}
+	if !allowed {
+		// Subuser grant fallback, mirroring the interceptor's server_id path.
+		want := rbac.ResourceTasks + "." + action
+		for _, p := range s.store.SubuserPermissions(ctx, serverID, user.ID) {
+			if p == want {
+				allowed = true
+				break
+			}
+		}
+	}
+	if !allowed {
+		return connect.NewError(connect.CodePermissionDenied,
+			fmt.Errorf("insufficient permissions for %s/%s on this server", rbac.ResourceTasks, action))
+	}
+	return nil
 }
 
 // dbTaskTypeToProto converts database task type to proto
@@ -399,6 +456,13 @@ func (s *TaskService) CreateTask(ctx context.Context, req *connect.Request[v1.Cr
 
 	s.log.Info("Created scheduled task: %s (schedule: %s)", task.Name, task.Schedule)
 
+	writeAudit(ctx, s.store, s.log, auditFields{
+		Event:      activity.EventTaskCreate,
+		SubjectTyp: "task",
+		SubjectID:  task.ID,
+		ServerID:   task.ServerID,
+	}, map[string]any{"name": task.Name})
+
 	return connect.NewResponse(&v1.CreateTaskResponse{
 		Task: dbTaskToProto(task),
 	}), nil
@@ -411,6 +475,10 @@ func (s *TaskService) UpdateTask(ctx context.Context, req *connect.Request[v1.Up
 	task, err := s.store.GetScheduledTask(ctx, msg.Id)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("task not found"))
+	}
+
+	if err := s.authorizeTaskServer(ctx, task.ServerID, rbac.ActionUpdate); err != nil {
+		return nil, err
 	}
 
 	// Update fields if provided
@@ -529,6 +597,13 @@ func (s *TaskService) UpdateTask(ctx context.Context, req *connect.Request[v1.Up
 
 	s.log.Info("Updated scheduled task: %s", task.Name)
 
+	writeAudit(ctx, s.store, s.log, auditFields{
+		Event:      activity.EventTaskUpdate,
+		SubjectTyp: "task",
+		SubjectID:  task.ID,
+		ServerID:   task.ServerID,
+	}, map[string]any{"name": task.Name})
+
 	return connect.NewResponse(&v1.UpdateTaskResponse{
 		Task: dbTaskToProto(task),
 	}), nil
@@ -541,12 +616,23 @@ func (s *TaskService) DeleteTask(ctx context.Context, req *connect.Request[v1.De
 		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("task not found"))
 	}
 
+	if err := s.authorizeTaskServer(ctx, task.ServerID, rbac.ActionDelete); err != nil {
+		return nil, err
+	}
+
 	if err := s.store.DeleteScheduledTask(ctx, req.Msg.Id); err != nil {
 		s.log.Error("Failed to delete task: %v", err)
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to delete task"))
 	}
 
 	s.log.Info("Deleted scheduled task: %s", task.Name)
+
+	writeAudit(ctx, s.store, s.log, auditFields{
+		Event:      activity.EventTaskDelete,
+		SubjectTyp: "task",
+		SubjectID:  task.ID,
+		ServerID:   task.ServerID,
+	}, map[string]any{"name": task.Name})
 
 	return connect.NewResponse(&v1.DeleteTaskResponse{}), nil
 }
@@ -556,6 +642,10 @@ func (s *TaskService) ToggleTask(ctx context.Context, req *connect.Request[v1.To
 	task, err := s.store.GetScheduledTask(ctx, req.Msg.Id)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("task not found"))
+	}
+
+	if err := s.authorizeTaskServer(ctx, task.ServerID, rbac.ActionUpdate); err != nil {
+		return nil, err
 	}
 
 	task.Status = protoTaskStatusToDB(req.Msg.Status)
@@ -573,6 +663,13 @@ func (s *TaskService) ToggleTask(ctx context.Context, req *connect.Request[v1.To
 
 	s.log.Info("Toggled task %s to status %s", task.Name, task.Status)
 
+	writeAudit(ctx, s.store, s.log, auditFields{
+		Event:      activity.EventTaskToggle,
+		SubjectTyp: "task",
+		SubjectID:  task.ID,
+		ServerID:   task.ServerID,
+	}, map[string]any{"name": task.Name, "status": string(task.Status)})
+
 	return connect.NewResponse(&v1.ToggleTaskResponse{
 		Task: dbTaskToProto(task),
 	}), nil
@@ -580,6 +677,15 @@ func (s *TaskService) ToggleTask(ctx context.Context, req *connect.Request[v1.To
 
 // TriggerTask manually triggers a task execution
 func (s *TaskService) TriggerTask(ctx context.Context, req *connect.Request[v1.TriggerTaskRequest]) (*connect.Response[v1.TriggerTaskResponse], error) {
+	task, err := s.store.GetScheduledTask(ctx, req.Msg.Id)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeNotFound, errors.New("scheduled task not found"))
+	}
+
+	if err := s.authorizeTaskServer(ctx, task.ServerID, rbac.ActionUpdate); err != nil {
+		return nil, err
+	}
+
 	execution, err := s.scheduler.TriggerTask(ctx, req.Msg.Id)
 	if err != nil {
 		if errors.Is(err, scheduler.ErrTaskAlreadyRunning) {
@@ -591,6 +697,13 @@ func (s *TaskService) TriggerTask(ctx context.Context, req *connect.Request[v1.T
 		s.log.Error("Failed to trigger task: %v", err)
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to trigger task: %v", err))
 	}
+
+	writeAudit(ctx, s.store, s.log, auditFields{
+		Event:      activity.EventTaskTrigger,
+		SubjectTyp: "task",
+		SubjectID:  task.ID,
+		ServerID:   task.ServerID,
+	}, map[string]any{"execution_id": execution.ID, "trigger": "manual"})
 
 	return connect.NewResponse(&v1.TriggerTaskResponse{
 		Execution: dbExecutionToProto(execution),
@@ -651,15 +764,33 @@ func (s *TaskService) GetTaskExecution(ctx context.Context, req *connect.Request
 
 // CancelExecution cancels a running execution
 func (s *TaskService) CancelExecution(ctx context.Context, req *connect.Request[v1.CancelExecutionRequest]) (*connect.Response[v1.CancelExecutionResponse], error) {
+	// Resolve the owning server before cancelling so a caller cannot cancel an
+	// execution belonging to another server.
+	execution, err := s.store.GetTaskExecution(ctx, req.Msg.Id)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("execution not found"))
+	}
+
+	if err := s.authorizeTaskServer(ctx, execution.ServerID, rbac.ActionUpdate); err != nil {
+		return nil, err
+	}
+
 	if err := s.scheduler.CancelExecution(req.Msg.Id); err != nil {
 		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("execution not found or already finished"))
 	}
 
 	// Wait briefly for cancellation to be recorded
-	execution, err := s.store.GetTaskExecution(ctx, req.Msg.Id)
+	execution, err = s.store.GetTaskExecution(ctx, req.Msg.Id)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("execution not found"))
 	}
+
+	writeAudit(ctx, s.store, s.log, auditFields{
+		Event:      activity.EventTaskCancel,
+		SubjectTyp: "task_execution",
+		SubjectID:  execution.ID,
+		ServerID:   execution.ServerID,
+	}, map[string]any{"task_id": execution.TaskID})
 
 	return connect.NewResponse(&v1.CancelExecutionResponse{
 		Execution: dbExecutionToProto(execution),

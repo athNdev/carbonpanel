@@ -24,7 +24,7 @@ may dial remote Docker endpoints as well as the local socket.
 
 # Boundaries
 
-- Single operator, single controller. Multi-tenancy is Carbon Cloud, not this
+- Single operator, single controller. Multi-tenancy is out of scope for this
   repository.
 - Persistent user data (worlds, databases, backups) is never disposable.
 - The API is proto-first (`proto/carbonpanel/v1`); the frontend and CLI consume

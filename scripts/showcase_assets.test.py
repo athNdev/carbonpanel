@@ -371,7 +371,12 @@ class ShowcasePipelineTest(unittest.TestCase):
             "showcase-world-tab",
             "showcase-worlds-list",
             "showcase-dashboard-full",
+            "showcase-server-players",
+            "showcase-player-lookup",
+            "showcase-server-player-profile",
             "showcase-player-allowlist",
+            "showcase-schedule-dialog",
+            "showcase-server-archive",
         ):
             self.assertIn(name, section, f"canonical publish set may drop {name}")
 
@@ -385,6 +390,21 @@ class ShowcasePipelineTest(unittest.TestCase):
                 self.assertNotIn("element", shot)
                 self.assertTrue(shot["fullPage"])
                 self.assertEqual(theme, shot.get("colorScheme", config["colorScheme"]))
+
+    def test_world_tab_capture_scrolls_the_panel_into_view(self) -> None:
+        # The server detail tab strip sits below the telemetry, runtime and map
+        # cards. With the page at the top the World panel can begin below the
+        # fold, and a scroll:false viewport clip then records only a few pixels.
+        # It must scroll into view before the crop is measured.
+        plan = Path(__file__).resolve().parent / "review" / "plan-showcase.json"
+        steps = json.loads(plan.read_text(encoding="utf-8"))["steps"]
+        shot = next(step for step in steps if step.get("screenshot") == "showcase-world-tab")
+        self.assertEqual("#server-detail-tabs-panel-world", shot["element"])
+        self.assertIsNot(
+            shot.get("scroll"),
+            False,
+            "showcase-world-tab must scroll the World panel into view",
+        )
 
     def test_server_players_capture_requires_a_scoped_observation(self) -> None:
         plan = Path(__file__).resolve().parent / "review" / "plan-showcase.json"
@@ -400,6 +420,93 @@ class ShowcasePipelineTest(unittest.TestCase):
             '#server-detail-tabs-panel-players [data-player-row]:has-text("ReviewGuest")'
         )
         self.assertLess(observation, capture)
+        roster = next(i for i, step in enumerate(steps) if step.get("screenshot") == "showcase-server-players")
+        self.assertEqual("#server-detail-tabs-panel-players", steps[roster]["element"])
+        self.assertLess(observation, roster)
+        self.assertLess(roster, capture)
+
+    def test_player_lookup_capture_requires_the_public_profile_and_skin(self) -> None:
+        plan = Path(__file__).resolve().parent / "review" / "plan-showcase.json"
+        steps = json.loads(plan.read_text(encoding="utf-8"))["steps"]
+        capture = next(i for i, step in enumerate(steps) if step.get("screenshot") == "showcase-player-lookup")
+        target = 'section[aria-labelledby="player-lookup-heading"]'
+        self.assertEqual(target, steps[capture]["element"])
+        self.assertTrue(all(step.get("feature") == "players" for step in steps[capture - 4:capture + 1]))
+        self.assertEqual(target + " input", steps[capture - 4]["fill"])
+        self.assertEqual("Notch", steps[capture - 4]["value"])
+        self.assertEqual(target + ' button[type="submit"]', steps[capture - 3]["click"])
+        self.assertIn('text-is("Notch")', steps[capture - 2]["waitFor"])
+        self.assertIn("Minecraft account", steps[capture - 2]["waitFor"])
+        self.assertIn("069a79f4-44e9-4726-a5be-fca90e38aaf5", steps[capture - 2]["waitFor"])
+        self.assertIn('img[alt="Full-body skin for Notch"]', steps[capture - 1]["assertImageLoaded"])
+
+    def test_server_player_profile_follows_the_allowlist_ui_and_roster(self) -> None:
+        plan = Path(__file__).resolve().parent / "review" / "plan-showcase.json"
+        steps = json.loads(plan.read_text(encoding="utf-8"))["steps"]
+        allowlist = next(i for i, step in enumerate(steps) if step.get("screenshot") == "showcase-player-allowlist")
+        capture = next(i for i, step in enumerate(steps) if step.get("screenshot") == "showcase-server-player-profile")
+        self.assertLess(allowlist, capture)
+        self.assertTrue(all(step.get("feature") == "players" for step in steps[allowlist:capture + 1]))
+        self.assertEqual("Notch", steps[allowlist + 1]["value"])
+        self.assertIn('button[type="submit"]', steps[allowlist + 2]["click"])
+        self.assertIn('text-is("Added")', steps[allowlist + 3]["waitFor"])
+        self.assertIn('button:text-is("Notch")', steps[capture - 7]["gotoIdentityFromTitle"])
+        self.assertEqual("SHOWCASE_SERVER_ID", steps[capture - 7]["serverEnv"])
+        self.assertEqual("#player-tab-history", steps[capture - 5]["click"])
+        self.assertIn('td:text-is("allowlist_add")', steps[capture - 4]["waitFor"])
+        self.assertEqual("#player-tab-overview", steps[capture - 3]["click"])
+        self.assertIn('h1:text-is("Notch")', steps[capture - 2]["waitFor"])
+        self.assertIn('canvas[data-skin-rendered="true"][aria-hidden="false"]', steps[capture - 1]["waitFor"])
+        self.assertEqual('[data-testid="showcase-player-detail-content"]', steps[capture]["element"])
+
+    def test_schedule_and_archive_scenes_capture_real_application_state(self) -> None:
+        # The 2.2.0 scenes must not become staged mockups: the schedule dialog
+        # follows a real dirty edit, and the archive dialog prepares a real
+        # stopped-server export with its actual filename and disclosure.
+        plan = Path(__file__).resolve().parent / "review" / "plan-showcase.json"
+        steps = json.loads(plan.read_text(encoding="utf-8"))["steps"]
+        schedule = next(
+            index for index, step in enumerate(steps)
+            if step.get("screenshot") == "showcase-schedule-dialog"
+        )
+        self.assertTrue(any(
+            step.get("fill") == '[data-field][id="motd"] input'
+            for step in steps[:schedule]
+        ))
+        self.assertTrue(any(
+            "Schedule changes" in step.get("click", "")
+            for step in steps[:schedule]
+        ))
+        self.assertTrue(any(
+            step.get("assertVisible") ==
+            '[role="dialog"]:has-text("Nothing is written to the live server yet.")'
+            for step in steps[:schedule]
+        ))
+        self.assertTrue(any(
+            step.get("assertVisible") ==
+            '[role="dialog"]:has-text("When should these changes apply?")'
+            ':has-text("Next restart"):has-text("When empty"):has-text("Pick a time")'
+            for step in steps[:schedule]
+        ))
+        shot = steps[schedule]
+        self.assertIn("unchanged live-server statement", shot["alt"])
+        self.assertNotIn("not yet applied", json.dumps(steps, ensure_ascii=False).lower())
+        self.assertNotIn("not-yet-applied", json.dumps(steps, ensure_ascii=False).lower())
+        archive = next(
+            index for index, step in enumerate(steps)
+            if step.get("screenshot") == "showcase-server-archive"
+        )
+        self.assertTrue(any(
+            step.get("waitFor") == '[data-testid="archive-export-ready"]'
+            for step in steps[:archive]
+        ))
+        self.assertTrue(any(
+            step.get("click") == '[data-testid="archive-prepare"]'
+            for step in steps[:archive]
+        ))
+        archive_shot = steps[archive]
+        self.assertIn("credential disclosure", archive_shot["alt"])
+        self.assertNotIn("element", archive_shot)
 
     def test_rendered_world_capture_uses_the_server_map_card(self) -> None:
         plan = Path(__file__).resolve().parent / "review" / "plan-showcase.json"

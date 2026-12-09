@@ -513,7 +513,7 @@ jobs:
           password: ${{ github.token }}
       - name: Provision the OCI copy tool
         run: command -v skopeo >/dev/null || { sudo apt-get update && sudo apt-get install -y skopeo; }
-      - name: Preflight exact immutable version in every registry
+      - name: Preflight the exact immutable version in both registries
         id: preflight
         env:
           GH_TOKEN: ${{ github.token }}
@@ -523,11 +523,12 @@ jobs:
         # Read-only. Conflicting digests, unknown registry errors, partial
         # publication states and unverified commit/version provenance all fail
         # here before any write. An identical digest alone is not enough.
+        # Each published version is immutable in both app repositories.
         run: |
           python3 scripts/release.py preflight-immutable \
             --version "$RELEASE_VERSION" --commit "$RELEASE_COMMIT" \
             --expected-digest "$EXPECTED_DIGEST" --staged-archive dist/verified-oci/image.oci.tar
-      - name: Copy the tested OCI bytes to both immutable version tags
+      - name: Copy the tested OCI bytes to exact version tags
         id: push
         if: steps.preflight.outputs.action == 'publish'
         env:
@@ -549,7 +550,7 @@ jobs:
         run: |
           test "$(cat dist/verified-oci/distribution-digest.txt)" = "$DIGEST"
           echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"
-      - name: Verify tag to digest and both architectures in both registries
+      - name: Verify the version tag digest and both architectures
         id: verify
         env:
           RELEASE_VERSION: ${{ needs.plan.outputs.version }}
@@ -617,18 +618,6 @@ jobs:
         run: |
           python3 scripts/release.py publish --draft-only --version "$RELEASE_VERSION" \
             --commit "$RELEASE_COMMIT" --output dist/release
-
-      - name: Preflight the Stable minor compatibility tag before public channel changes
-        if: needs.plan.outputs.channel == 'stable'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_VERSION: ${{ needs.plan.outputs.version }}
-          RELEASE_COMMIT: ${{ needs.plan.outputs.commit }}
-          IMAGE_DIGEST: ${{ needs.publish-immutable.outputs.digest }}
-          SEMVER: ${{ needs.plan.outputs.semver }}
-        run: |
-          python3 scripts/release.py promote-alias --check-only --version "$RELEASE_VERSION" \
-            --commit "$RELEASE_COMMIT" --alias "${SEMVER%.*}" --digest "$IMAGE_DIGEST"
       - name: Capture the prepared release identity
         id: identity
         env:
@@ -727,25 +716,17 @@ jobs:
         run: |
           python3 .trusted-release/scripts/release.py verify-channel-parity \
             --observations "$OBS" --digest "$IMAGE_DIGEST" --commit "$RELEASE_COMMIT"
-          HUB=$(printf '%s' "$OBS" | jq -r '.docker_hub[1].digest')
-          GHCR=$(printf '%s' "$OBS" | jq -r '.ghcr[1].digest')
-          test "$HUB" = "$IMAGE_DIGEST"
-          test "$GHCR" = "$IMAGE_DIGEST"
-          printf 'observed=%s\n' "$(jq -nc --arg h "$HUB" --arg g "$GHCR" \
-            '{docker_hub:$h,ghcr:$g}')" >> "$GITHUB_OUTPUT"
-      - name: Decide first publication or promotion from ACTUAL alias observations
-        id: stable_aliases
-        run: |
-          STABLE=$(python3 .trusted-release/scripts/release.py channel-observe --reference stable | jq -c .observations)
-          LATEST=$(python3 .trusted-release/scripts/release.py channel-observe --reference latest | jq -c .observations)
-          python3 .trusted-release/scripts/release.py stable-alias-decision \
-            --stable "$STABLE" --latest "$LATEST"
+          OBSERVED=$(jq -ce --arg digest "$IMAGE_DIGEST" '
+            {docker_hub: .docker_hub[1].digest, ghcr: .ghcr[1].digest}
+            | select(.docker_hub == $digest and .ghcr == $digest)
+          ' <<< "$OBS")
+          printf 'observed=%s\n' "$OBSERVED" >> "$GITHUB_OUTPUT"
       - name: Capture the verified prior receipt and exact prior docs bytes
         id: prior
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          ALIASES=$(python3 .trusted-release/scripts/release.py channel-observe --reference latest | jq -c .observations)
+          ALIASES=$(python3 .trusted-release/scripts/release.py channel-observe --reference stable | jq -c .observations)
           LIVE=$(curl -fsSL https://carbonpanel.dev/version-index.json | jq -c '.channels.stable')
           PRIOR_COMMIT=$(printf '%s' "$LIVE" | jq -r '.commit // empty')
           PRIOR_DIGEST=$(printf '%s' "$LIVE" | jq -r '.image.digest // empty')
@@ -761,6 +742,9 @@ jobs:
           BASE=$(python3 .trusted-release/scripts/docs_publication_gate.py pages-baseline \
             --repository "$GITHUB_REPOSITORY")
           test "$(printf '%s' "$BASE" | jq -r .artifact_verified)" = "true"
+          if [ "$(printf '%s' "$BASE" | jq -r '.degraded // false')" = "true" ]; then
+            echo "::warning::Pages baseline skipped unverified deployment(s) $(printf '%s' "$BASE" | jq -c '.degraded_from'); live bytes must still match the artifact exactly"
+          fi
           RESULT=$(python3 .trusted-release/scripts/docs_publication_gate.py fetch-prior-pages \
             --site .website-build/prior-site --repository "$GITHUB_REPOSITORY" \
             --artifact-id "$(printf '%s' "$BASE" | jq -r .artifact_id)" \
@@ -769,12 +753,23 @@ jobs:
           echo "hash=$(printf '%s' "$RESULT" | jq -r .hash)" >> "$GITHUB_OUTPUT"
           echo "deployment_id=$(printf '%s' "$BASE" | jq -r .deployment_id)" >> "$GITHUB_OUTPUT"
           echo "prior_artifact=$(printf '%s' "$RESULT" | jq -r .artifact_id)" >> "$GITHUB_OUTPUT"
+      - name: Check the Stable aliases against the verified prior receipt
+        id: stable_aliases
+        env:
+          PRIOR: ${{ steps.prior.outputs.prior_receipt }}
+        run: |
+          PRIOR_COMMIT=$(jq -er 'select(.verified == true and .channel == "stable") | .revision' <<< "$PRIOR")
+          PRIOR_DIGEST=$(jq -er 'select(.verified == true and .channel == "stable") | .digest' <<< "$PRIOR")
+          STABLE=$(python3 .trusted-release/scripts/release.py channel-observe --reference stable | jq -ce .observations)
+          python3 .trusted-release/scripts/release.py stable-alias-decision \
+            --stable "$STABLE" --digest "$PRIOR_DIGEST" --commit "$PRIOR_COMMIT"
       - name: Keep the exact prior docs bytes for alias-write compensation
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           name: github-pages-prior-stable
           retention-days: 30
           path: .website-build/prior-site
+          include-hidden-files: true
       - name: Render both channels from the release and the verified live Nightly
         id: contract
         env:
@@ -805,6 +800,18 @@ jobs:
           python3 .trusted-release/scripts/release.py validate-channel-contract \
             --path .website-build/site/version-index.json \
             --stable-commit "$RELEASE_COMMIT" --stable-digest "$IMAGE_DIGEST"
+      - name: Require current Desktop publisher routes in the Stable Pages artifact
+        run: |
+          for path in \
+            .well-known/microsoft-identity-association.json \
+            desktop/terms/index.html \
+            desktop/privacy/index.html \
+            desktop/legal.css; do
+            if ! cmp -s ".trusted-release/landing/$path" ".website-build/site/$path"; then
+              echo "::error::Stable Pages artifact is missing or has outdated publisher content at $path"
+              exit 1
+            fi
+          done
       - name: Qualify rendered Stable HTML, version stamp, pins and both index routes
         id: rendered
         env:
@@ -831,6 +838,7 @@ jobs:
         with:
           retention-days: 30
           path: .website-build/site
+          include-hidden-files: true
       - name: Provision Chromium and pin expectations for stable live browser QA
         id: stable_chromium
         # Privileged Stable uses the SAME immutable trusted checkout as the
@@ -935,6 +943,7 @@ jobs:
         with:
           name: github-pages-stable-probe
           path: .website-build/probe-site
+          include-hidden-files: true
       - name: Deploy the off-path Stable candidate probe
         id: deploy_probe
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
@@ -1094,18 +1103,16 @@ jobs:
           python3 scripts/release.py release-record \
             --version "$RELEASE_VERSION" --commit "$RELEASE_COMMIT" \
             --digest "$IMAGE_DIGEST"
-      - name: Re-observe both active aliases and the served release immediately before exposure
+      - name: Re-observe the active stable alias and the served release immediately before exposure
         if: needs.plan.outputs.channel == 'stable'
         env:
           RELEASE_VERSION: ${{ needs.plan.outputs.version }}
           RELEASE_COMMIT: ${{ needs.plan.outputs.commit }}
           IMAGE_DIGEST: ${{ needs.publish-immutable.outputs.digest }}
         run: |
-          for alias in latest stable; do
-            OBS=$(python3 scripts/release.py channel-observe --reference "$alias" | jq -ce .observations)
-            python3 scripts/release.py verify-channel-parity --observations "$OBS" \
-              --digest "$IMAGE_DIGEST" --commit "$RELEASE_COMMIT"
-          done
+          OBS=$(python3 scripts/release.py channel-observe --reference stable | jq -ce .observations)
+          python3 scripts/release.py verify-channel-parity --observations "$OBS" \
+            --digest "$IMAGE_DIGEST" --commit "$RELEASE_COMMIT"
           curl -fsSL https://carbonpanel.dev/docs/version-index.json -o "$RUNNER_TEMP/public-index.json"
           jq -e --arg tag "$RELEASE_VERSION" --arg sha "$RELEASE_COMMIT" --arg digest "$IMAGE_DIGEST" \
             '.channels.stable | .tag==$tag and .commit==$sha and .image.digest==$digest' "$RUNNER_TEMP/public-index.json"
@@ -1215,11 +1222,10 @@ jobs:
           python3 scripts/release.py alias-promotion \
             --version "$RELEASE_VERSION" --commit "$RELEASE_COMMIT" \
             --digest "$IMAGE_DIGEST"
-      # OSS-413: the former independent stable-alias and bare latest-alias write
-      # steps were REMOVED. Both aliases now move
-      # together only through the qualified stable transaction, whose deployed
-      # public docs marker was verified above with the exact target revision.
-      - name: Promote stable and latest together from the synced transaction
+      # Corrected registry policy: stable/latest are the same exact approved
+      # Stable digest on both Docker Hub and GHCR. No minor rolling tags.
+      # Nightly alias is independent.
+      - name: Promote stable from the synced transaction
         id: stable_aliases
         if: >-
           needs.plan.outputs.channel == 'stable' &&
@@ -1234,7 +1240,7 @@ jobs:
         run: |
           TAG=$(python3 scripts/release.py image-tags --version "$RELEASE_VERSION" --immutable-only)
           IMMUTABLE=$(python3 scripts/release.py channel-observe --reference "$TAG" | jq -c .observations)
-          ALIASES=$(python3 scripts/release.py channel-observe --reference latest | jq -c .observations)
+          ALIASES=$(python3 scripts/release.py channel-observe --reference stable | jq -c .observations)
           python3 scripts/release.py channel-promote \
             --channel stable --commit "$RELEASE_COMMIT" --digest "$IMAGE_DIGEST" \
             --release-tag "$RELEASE_VERSION" --ci-verified "$CI_VERIFIED" \
@@ -1251,17 +1257,20 @@ jobs:
           steps.stable_aliases.outcome == 'success'
         env:
           CHANNEL_DIGEST: ${{ needs.publish-immutable.outputs.digest }}
+          RELEASE_COMMIT: ${{ needs.plan.outputs.commit }}
         run: |
-          for ref in latest stable; do
-            OBS=$(python3 scripts/release.py channel-observe --reference "$ref" | jq -c .observations)
+          for alias in stable latest; do
+            OBS=$(python3 scripts/release.py channel-observe --reference "$alias" | jq -c .observations)
             test "$(printf '%s' "$OBS" | jq -r '.docker_hub[1].digest')" = "$CHANNEL_DIGEST"
             test "$(printf '%s' "$OBS" | jq -r '.ghcr[1].digest')" = "$CHANNEL_DIGEST"
+            python3 scripts/release.py verify-channel-parity --observations "$OBS" \
+              --digest "$CHANNEL_DIGEST" --commit "$RELEASE_COMMIT"
           done
           echo "verified=true" >> "$GITHUB_OUTPUT"
 
       # Compensation for a failed dual-registry stable alias write: restore
-      # BOTH aliases and the EXACT prior docs bytes, then fail the run.
-      - name: Restore prior stable aliases after a failed dual-registry write
+      # the stable alias and the EXACT prior docs bytes, then fail the run.
+      - name: Restore prior stable alias after a failed dual-registry write
         id: stable_compensate
         if: always() && needs.plan.outputs.channel == 'stable' && (steps.stable_aliases.outcome != 'success' || steps.alias_verify.outcome != 'success')
         env:
@@ -1276,15 +1285,15 @@ jobs:
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
         with:
           artifact_name: github-pages-prior-stable
-      - name: Verify the compensated stable aliases and docs marker
+      - name: Verify the compensated stable alias and docs marker
         if: always() && steps.stable_compensate_docs.outcome == 'success'
         env:
           PRIOR: ${{ needs.stable-channel-transaction.outputs.prior_receipt }}
           PRIOR_HASH: ${{ needs.stable-channel-transaction.outputs.prior_hash }}
         run: |
           PRIOR_DIGEST=$(printf '%s' "$PRIOR" | jq -r '.digest')
-          for ref in latest stable; do
-            OBS=$(python3 scripts/release.py channel-observe --reference "$ref" | jq -c .observations)
+          for alias in stable latest; do
+            OBS=$(python3 scripts/release.py channel-observe --reference "$alias" | jq -c .observations)
             test "$(printf '%s' "$OBS" | jq -r '.docker_hub[1].digest')" = "$PRIOR_DIGEST"
             test "$(printf '%s' "$OBS" | jq -r '.ghcr[1].digest')" = "$PRIOR_DIGEST"
           done
@@ -1296,47 +1305,6 @@ jobs:
           echo "::error::stable alias write failed and was compensated; no success reported"
           exit 1
 
-  publish-minor:
-    name: Promote the compatibility tag for the published Stable release
-    needs: [plan, publish-immutable, prepare-draft, publish]
-    if: >-
-      always() && !cancelled() &&
-      needs.plan.result == 'success' && needs.publish-immutable.result == 'success' &&
-      needs.prepare-draft.result == 'success' && needs.publish.result == 'success' &&
-      needs.plan.outputs.publish == 'true' && needs.plan.outputs.channel == 'stable' &&
-      needs.publish-immutable.outputs.verified == 'true' &&
-      needs.publish-immutable.outputs.digest != '' &&
-      needs.prepare-draft.outputs.release_id != ''
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-      packages: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ needs.plan.outputs.commit }}
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - name: Sign in to Docker Hub
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          username: ${{ secrets.DOCKER_HUB_USERNAME || secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKER_HUB_PASSWORD || secrets.DOCKERHUB_TOKEN }}
-      - name: Sign in to the linked GitHub container registry
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ github.token }}
-      - name: Promote minor compatibility alias after public download verification
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_VERSION: ${{ needs.plan.outputs.version }}
-          RELEASE_COMMIT: ${{ needs.plan.outputs.commit }}
-          IMAGE_DIGEST: ${{ needs.publish-immutable.outputs.digest }}
-          SEMVER: ${{ needs.plan.outputs.semver }}
-        run: |
-          python3 scripts/release.py promote-alias --version "$RELEASE_VERSION" \
-            --commit "$RELEASE_COMMIT" --alias "${SEMVER%.*}" --digest "$IMAGE_DIGEST"
 
   # TERMINAL GATE. A green run with every write phase skipped is NOT a
   # publication. This job runs unconditionally (except full cancellation) and
@@ -1347,7 +1315,7 @@ jobs:
   verify-publication-phases:
     name: Verify every explicit publication phase ran
     needs: [plan, image, publish-immutable, prepare-draft,
-            stable-channel-transaction, promote-aliases, publish, publish-minor]
+            stable-channel-transaction, promote-aliases, publish]
     if: always() && !cancelled()
     runs-on: ubuntu-24.04
     permissions:
@@ -1373,7 +1341,6 @@ jobs:
           RESULT_TRANSACTION: ${{ needs.stable-channel-transaction.result }}
           RESULT_ALIASES: ${{ needs.promote-aliases.result }}
           RESULT_PUBLISH: ${{ needs.publish.result }}
-          RESULT_MINOR: ${{ needs.publish-minor.result }}
           OUT_VERIFIED: ${{ needs.publish-immutable.outputs.verified }}
           OUT_DIGEST: ${{ needs.publish-immutable.outputs.digest }}
           OUT_RELEASE_ID: ${{ needs.prepare-draft.outputs.release_id }}
@@ -1386,7 +1353,7 @@ jobs:
             --result-plan "$RESULT_PLAN" --result-image "$RESULT_IMAGE" \
             --result-immutable "$RESULT_IMMUTABLE" --result-draft "$RESULT_DRAFT" \
             --result-transaction "$RESULT_TRANSACTION" --result-aliases "$RESULT_ALIASES" \
-            --result-publish "$RESULT_PUBLISH" --result-minor "$RESULT_MINOR" \
+            --result-publish "$RESULT_PUBLISH" \
             --verified "$OUT_VERIFIED" --digest "$OUT_DIGEST" \
             --release-id "$OUT_RELEASE_ID" --transaction-action "$OUT_ACTION" \
             --aliases-verified "$OUT_ALIASES_VERIFIED"

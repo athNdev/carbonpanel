@@ -52,6 +52,7 @@ var productionHTTPRegistrations = []httpRegistration{
 	{Pattern: "/ws", Class: httpRouteProtectedSpecial, Methods: []string{"GET"}, Policy: "ws handshake pre-upgrade authenticateToken; AUTH refresh; per-subscribe servers/read and per-command servers/command RBAC with fail-closed nil enforcer checks"},
 	{Pattern: "/healthz", Class: httpRoutePublicProbe, Methods: []string{"GET", "HEAD"}, PublicException: true, Policy: "unauthenticated liveness; no sensitive data", Notes: "kubelet/probe endpoint"},
 	{Pattern: "/readyz", Class: httpRoutePublicProbe, Methods: []string{"GET", "HEAD"}, PublicException: true, Policy: "unauthenticated readiness; DB ping only, no sensitive data", Notes: "kubelet/probe endpoint"},
+	{Pattern: "/readyz/detail", Class: httpRoutePublicProbe, Methods: []string{"GET", "HEAD"}, PublicException: true, Policy: "unauthenticated structured readiness; per-check status/freshness/reason, no credentials or secret material", Notes: "additive diagnostic; does not replace /readyz"},
 	{Pattern: "/health/detail", Class: httpRoutePublicProbe, Methods: []string{"GET", "HEAD"}, PublicException: true, Policy: "unauthenticated layered health snapshot; no credentials or secret material"},
 	{Pattern: "/api/v1/auth/oidc/login", Class: httpRoutePublicAuthFlow, Methods: []string{"GET"}, PublicException: true, Policy: "OIDC browser redirect start; registered only when OIDC is enabled"},
 	{Pattern: "/api/v1/auth/oidc/callback", Class: httpRoutePublicAuthFlow, Methods: []string{"GET"}, PublicException: true, Policy: "IdP callback with signed state cookie; exchanges code and mints session; registered only when OIDC is enabled"},
@@ -144,6 +145,7 @@ func TestHTTPRegistrationInventoryExplicitPublicExceptions(t *testing.T) {
 	expected := map[string]string{
 		"/healthz":                                  "public liveness probe",
 		"/readyz":                                   "public readiness probe",
+		"/readyz/detail":                            "public structured readiness projection",
 		"/health/detail":                            "public health snapshot",
 		"/api/v1/auth/oidc/login":                   "OIDC login redirect",
 		"/api/v1/auth/oidc/callback":                "OIDC callback",

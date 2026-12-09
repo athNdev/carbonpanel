@@ -552,12 +552,15 @@ const (
 	UpdateBatchDiscarded = "discarded"
 )
 
-// StagedStatus defines the lifecycle state of a staged config change.
+// StagedStatus defines the lifecycle state of a staged config or runtime
+// change. Consumed marks an applied runtime engine row whose replacement was
+// already performed, so it no longer requests another recreate.
 type StagedStatus string
 
 const (
 	StagedStatusStaged     StagedStatus = "staged"
 	StagedStatusApplied    StagedStatus = "applied"
+	StagedStatusConsumed   StagedStatus = "consumed"
 	StagedStatusDiscarded  StagedStatus = "discarded"
 	StagedStatusRolledBack StagedStatus = "rolled_back"
 )
@@ -587,6 +590,70 @@ type StagedConfigChange struct {
 	Server          *Server         `json:"-" gorm:"foreignKey:ServerID;constraint:OnDelete:CASCADE"`
 }
 
+// Runtime patch field names. They identify Server-owned runtime fields in a
+// StagedRuntimeChange payload and stay separate from ServerConfig json keys.
+const (
+	RuntimeFieldName          = "name"
+	RuntimeFieldMCVersion     = "mc_version"
+	RuntimeFieldModLoader     = "mod_loader"
+	RuntimeFieldLoaderVersion = "loader_version"
+	RuntimeFieldDockerImage   = "docker_image"
+	RuntimeFieldMemory        = "memory"
+)
+
+// RuntimePatchFields lists every field a typed runtime patch may carry.
+var RuntimePatchFields = []string{
+	RuntimeFieldName,
+	RuntimeFieldMCVersion,
+	RuntimeFieldModLoader,
+	RuntimeFieldLoaderVersion,
+	RuntimeFieldDockerImage,
+	RuntimeFieldMemory,
+}
+
+// StagedRuntimeChange records a typed Server runtime patch waiting in the
+// server's one open update batch. Payload is a JSON object of RuntimeField*
+// keys to values. BasePayload captures the live values of the touched fields
+// at stage time, so publication can refuse a field that moved underneath it.
+// Name-only patches update the display name and never request a recreate;
+// engine patches (version, loader, loader pin, image) do.
+type StagedRuntimeChange struct {
+	ID              string `json:"id" gorm:"primaryKey"`
+	ServerID        string `json:"server_id" gorm:"not null;index;column:server_id"`
+	BatchID         string `json:"batch_id" gorm:"not null;index;column:batch_id"`
+	Payload         string `json:"payload" gorm:"type:text;column:payload"`
+	BasePayload     string `json:"base_payload,omitempty" gorm:"type:text;column:base_payload"`
+	PreviousPayload string `json:"previous_payload,omitempty" gorm:"type:text;column:previous_payload"`
+	// ConfigMirrorPayload records the pre-publication ServerConfig memory
+	// mirrors for a patch that touched memory. It is empty on legacy rows and
+	// on patches that did not touch memory.
+	ConfigMirrorPayload string       `json:"config_mirror_payload,omitempty" gorm:"type:text;column:config_mirror_payload"`
+	Status              StagedStatus `json:"status" gorm:"not null;default:staged;index"`
+	CreatedAt           time.Time    `json:"created_at" gorm:"autoCreateTime;index"`
+	AppliedAt           *time.Time   `json:"applied_at,omitempty" gorm:"column:applied_at"`
+	RolledBackAt        *time.Time   `json:"rolled_back_at,omitempty" gorm:"column:rolled_back_at"`
+	Server              *Server      `json:"-" gorm:"foreignKey:ServerID;constraint:OnDelete:CASCADE"`
+}
+
+// StagedRoutingChange records a typed Server routing patch waiting in the
+// server's one open update batch. Payload is a JSON object of routingpatch
+// hostname/listener keys. BasePayload captures the live routing values at stage
+// time, so publication can refuse a value that moved underneath it. Routing
+// rows are deliberately separate from StagedRuntimeChange: runtime publication
+// must never see or recreate a container for a routing-only item.
+type StagedRoutingChange struct {
+	ID              string       `json:"id" gorm:"primaryKey"`
+	ServerID        string       `json:"server_id" gorm:"not null;index;column:server_id"`
+	BatchID         string       `json:"batch_id" gorm:"not null;index;column:batch_id"`
+	Payload         string       `json:"payload" gorm:"type:text;column:payload"`
+	BasePayload     string       `json:"base_payload,omitempty" gorm:"type:text;column:base_payload"`
+	PreviousPayload string       `json:"previous_payload,omitempty" gorm:"type:text;column:previous_payload"`
+	Status          StagedStatus `json:"status" gorm:"not null;default:staged;index"`
+	CreatedAt       time.Time    `json:"created_at" gorm:"autoCreateTime;index"`
+	AppliedAt       *time.Time   `json:"applied_at,omitempty" gorm:"column:applied_at"`
+	Server          *Server      `json:"-" gorm:"foreignKey:ServerID;constraint:OnDelete:CASCADE"`
+}
+
 // ServerUpdateBatch is the one open set of staged updates for a server.
 // OpenKey is the server id while the batch is open and nil afterward, so two
 // open batches for the same server cannot be inserted.
@@ -599,8 +666,20 @@ type ServerUpdateBatch struct {
 	IdleMinutes int        `json:"idle_minutes,omitempty" gorm:"column:idle_minutes"`
 	IdleSince   *time.Time `json:"idle_since,omitempty" gorm:"column:idle_since"`
 	Status      string     `json:"status" gorm:"not null;index"`
-	CreatedAt   time.Time  `json:"created_at" gorm:"autoCreateTime"`
-	UpdatedAt   time.Time  `json:"updated_at" gorm:"autoUpdateTime"`
+	// Revision increments when the batch window changes. It is the optimistic
+	// token for schedule edits; legacy rows start at zero.
+	Revision  int64     `json:"revision" gorm:"not null;default:0;column:revision"`
+	CreatedAt time.Time `json:"created_at" gorm:"autoCreateTime"`
+	UpdatedAt time.Time `json:"updated_at" gorm:"autoUpdateTime"`
+}
+
+// UpdateBatchReceipt is the open batch identity committed by the same staging
+// transaction that wrote the item. A caller joins this exact identity on its
+// next stage instead of guessing from a later read that another surface may
+// have replaced.
+type UpdateBatchReceipt struct {
+	BatchID  string
+	Revision int64
 }
 
 // Staged content kinds and actions. Bytes for install and replace live under
@@ -932,6 +1011,12 @@ type Module struct {
 	// Instance metadata (merged with/overrides template metadata)
 	Metadata map[string]string `json:"metadata" gorm:"column:metadata;serializer:json"`
 
+	// HostExtensionApproval is the persisted module-scoped marker for the named
+	// host-extension provisioning exception. It is JSON and deliberately not
+	// part of the module RPC surface, so a caller cannot forge it through
+	// Metadata. Empty means no grant.
+	HostExtensionApproval string `json:"-" gorm:"column:host_extension_approval;type:text"`
+
 	// Optional command override (overrides template's default_cmd)
 	CmdOverride string `json:"cmd_override" gorm:"column:cmd_override"`
 
@@ -1036,6 +1121,12 @@ type Node struct {
 
 	// Runtime stats (not persisted to DB)
 	AllocatedMemoryMB int64 `json:"allocated_memory_mb" gorm:"-"`
+	// AllocatedDiskMB is the disk reserved by servers already placed on this
+	// node (configured caps or measured usage, plus backup staging). MaxDiskMB
+	// is the node's disk capacity used for admission; 0 means the capacity is
+	// unknown, and a disk-reserving request is not admitted there.
+	AllocatedDiskMB   int64 `json:"allocated_disk_mb" gorm:"-"`
+	MaxDiskMB         int64 `json:"max_disk_mb" gorm:"-"`
 	ServerCount       int   `json:"server_count" gorm:"-"`
 	RunningCount      int   `json:"running_count" gorm:"-"`
 	TotalMemoryMB     int64 `json:"total_memory_mb" gorm:"-"`
@@ -1065,5 +1156,6 @@ func (n *Node) StorageInfo() nodestorage.NodeInfo {
 		IsLocal:               n.IsLocal,
 		StorageRoot:           n.StorageRoot,
 		ControllerStorageRoot: n.ControllerStorageRoot,
+		Endpoint:              n.Host,
 	}
 }

@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 // Evaluate this async expression in the console/CDP of a built local homepage.
 // It exercises the real hydrated islands and restores all fixtures afterwards.
+// Under a Playwright runner, expose `window.__homepageDemoPress(key)` to drive
+// real Enter/Escape keys; a plain console run falls back to the same submit or
+// click path.
 (async () => {
   const checks = [];
   const pause = (ms = 35) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -47,20 +50,60 @@
     await pause();
   };
   const tab = (label) => click("studio", label);
-  const radio = async (value) => {
-    root("staging")
-      .querySelector(`input[type=radio][value="${value}"]`)
-      .click();
+  const active = (name) => root(name)?.activeElement ?? null;
+  const dialog = () => root("staging").querySelector('[role="dialog"]');
+  const dialogButton = (label) =>
+    [...(dialog()?.querySelectorAll("footer button") ?? [])].find(
+      (el) => el.textContent.trim() === label,
+    );
+  const press = async (el, key) => {
+    if (!el) throw new Error(`Cannot press ${key} on a missing control`);
+    el.focus();
+    await pause();
+    if (typeof window.__homepageDemoPress === "function") {
+      await window.__homepageDemoPress(key);
+    } else if (key === "Enter") {
+      // Synthetic events do not run the browser's default activation. A plain
+      // console run invokes the same form submit or button activation.
+      const form = el.closest("form");
+      if (form) form.requestSubmit(el.type === "submit" ? el : undefined);
+      else el.click();
+    } else {
+      el.dispatchEvent(
+        new KeyboardEvent("keydown", { key, bubbles: true, composed: true }),
+      );
+    }
     await pause();
   };
-  const stage = async () => {
-    const el = [...root("staging").querySelectorAll("button")].find((el) =>
-      /^Stage \d/.test(el.textContent.trim()),
+  const pendingCard = () =>
+    root("staging").querySelector('[data-testid="sample-scheduled-update"]');
+  const windowFact = () =>
+    root("staging")
+      .querySelector('[data-testid="sample-scheduled-window"]')
+      ?.textContent.trim();
+  const phase = (selector) =>
+    document.querySelector(selector)?.dataset.demoPhase;
+  const distance = (value) =>
+    input(root("staging").querySelector("#sample-view-distance"), value);
+  const radio = async (value) => {
+    const el = root("staging").querySelector(
+      `input[type=radio][value="${value}"]`,
     );
-    if (!el || el.matches(":disabled")) throw new Error("Cannot stage");
+    if (!el) throw new Error(`Missing apply window ${value}`);
     el.click();
     await pause();
   };
+  const storageSnapshot = () =>
+    JSON.stringify(
+      ["localStorage", "sessionStorage"].map((name) => {
+        const store = window[name];
+        return Array.from({ length: store.length }, (_, index) =>
+          store.key(index),
+        )
+          .sort()
+          .map((key) => [key, store.getItem(key)]);
+      }),
+    );
   const recipe = () =>
     JSON.parse(
       decodeURIComponent(
@@ -250,125 +293,231 @@
       button("studio", "Build export preview").matches(":disabled"),
       "empty packs cannot export",
     );
+    await reset("studio");
     await reset("staging");
-    for (const label of [
-      "Add config change",
-      "Add module change",
-      "Add modpack change",
-      "Add config change",
-    ])
-      await click("staging", label);
+    // Measure only the scheduling flow, after every island has loaded.
+    performance.clearResourceTimings();
+    const storageBefore = storageSnapshot();
+    const serverBefore = text("server");
+    const studioBefore = text("studio");
+    const worldBefore =
+      document.querySelector("[data-world-state]").dataset.worldState;
+    const studioPhaseBefore = phase("#features");
     assert(
-      text("staging").includes("8 changes across 6 areas"),
-      "eight edits collect across six areas",
+      root("staging").querySelector(".unsaved-bar") &&
+        root("staging").querySelector("#sample-view-distance").value === "12" &&
+        text("staging").includes("Live server: 10 chunks") &&
+        !text("staging").includes("Scheduled:"),
+      "one sample field starts unsaved without changing the live value",
     );
-    await click("staging", "Remove Lithium");
+    await distance("10");
+    assert(
+      !root("staging").querySelector(".unsaved-bar") &&
+        text("staging").includes("No unsaved changes"),
+      "matching the live value is a no-op",
+    );
+    await distance("12");
+    const schedule = button("staging", "Schedule changes");
+    await press(schedule, "Enter");
+    assert(
+      !!dialog() && active("staging")?.id === "sample-dialog-title",
+      "Enter opens the schedule dialog and moves focus to its title",
+    );
+    assert(
+      [
+        ...root("staging").querySelectorAll(
+          '[role="radiogroup"] input[type=radio]',
+        ),
+      ]
+        .map((el) => el.value)
+        .join(",") === "next_restart,idle,at_time" &&
+        text("staging").includes("Next restart") &&
+        text("staging").includes("When empty") &&
+        text("staging").includes("Pick a time") &&
+        !text("staging").includes("Apply now") &&
+        !text("staging").includes("cron"),
+      "the chooser offers only the published restart, idle and time windows",
+    );
+    await press(active("staging"), "Escape");
+    assert(
+      !dialog() && active("staging") === schedule,
+      "Escape closes the dialog and returns focus to the trigger",
+    );
+    await press(schedule, "Enter");
+    await press(dialogButton("Schedule changes"), "Enter");
+    assert(
+      !dialog() &&
+        !!pendingCard() &&
+        active("staging")?.id === "sample-scheduled-title" &&
+        text("staging").includes("Live server: 10 chunks") &&
+        text("staging").includes("Scheduled: 12 chunks") &&
+        text("staging").includes("1 change waiting") &&
+        phase("#updates") === "staged",
+      "Enter schedules the reviewed field, keeps the live value and marks it staged",
+    );
+    const pendingStyle = getComputedStyle(pendingCard());
+    assert(
+      pendingStyle.borderTopWidth === "1px" &&
+        pendingStyle.borderTopStyle === "solid",
+      "the pending card has a visible outline in the embedded sample",
+    );
+    await click("staging", "Review schedule");
+    assert(
+      !!dialog() &&
+        text("staging").includes("Changes in this schedule") &&
+        !!root("staging").querySelector(
+          '[aria-label="Remove scheduled change: View distance"]',
+        ),
+      "review shows the single staged change",
+    );
     await radio("idle");
     await input(root("staging").querySelector("input[type=number]"), "5");
-    await stage();
+    await press(dialogButton("Save schedule"), "Enter");
     assert(
-      document.querySelector("#updates").dataset.demoPhase === "staged" &&
-        text("staging").includes("Build 18 (sample)"),
-      "staging leaves live values unchanged",
+      !dialog() &&
+        !!pendingCard() &&
+        windowFact() === "When empty" &&
+        text("staging").includes("Simulate empty window") &&
+        phase("#updates") === "staged",
+      "review can change the apply window without publishing",
     );
+    await click("staging", "Simulate empty window");
     assert(
-      root("staging").querySelector(".locked-window") &&
-        !root("staging").querySelector(".window-choices"),
-      "staged schedule is readable metadata rather than disabled form controls",
-    );
-    await click("staging", "Revise batch");
-    assert(
-      root("staging").querySelector(".window-choices"),
-      "revision restores editable apply-window controls",
-    );
-    await stage();
-    await click("staging", "Simulate players leaving");
-    await click("staging", "Advance 1 empty minute");
-    assert(
-      root("staging").querySelector("progress").value === 1,
-      "idle progress is visible before the batch can apply",
-    );
-    await click("staging", "Simulate player joining");
-    assert(
-      root("staging").querySelector("progress").value === 0,
-      "a player joining resets the idle stretch",
-    );
-    await click("staging", "Simulate players leaving");
-    await click("staging", "Advance 5 empty minutes");
-    assert(
-      root("staging").querySelector('[role="progressbar"]') &&
-        root("staging").querySelectorAll(".operation-steps li").length === 3,
-      "applying state shows a distinct three-step operation view",
+      !!root("staging").querySelector('[role="progressbar"]') &&
+        root("staging").querySelectorAll(".apply-steps li").length === 3 &&
+        phase("#updates") === "applying",
+      "the simulated idle window shows the three-step apply",
     );
     await wait(
-      () => !!root("staging").querySelector(".batch-receipt"),
+      () => root("staging").querySelector(".applied-diff"),
       "idle result",
     );
+    const idleResult = root("staging")
+      .querySelector(".applied-diff")
+      .textContent.replace(/\s+/g, " ");
     assert(
-      root("staging").querySelectorAll(".result-row").length === 7 &&
-        !root("staging")
-          .querySelector(".batch-receipt")
-          .textContent.includes("Lithium") &&
-        document.querySelector("#updates").dataset.demoPhase === "applied",
-      "only reviewed edits publish; completion lights respond",
+      idleResult.includes("10 chunks") &&
+        idleResult.includes("12 chunks") &&
+        idleResult.includes("When empty") &&
+        text("staging").includes("Live server: 12 chunks") &&
+        phase("#updates") === "applied",
+      "only the reviewed snapshot publishes when the idle window is reached",
     );
+    await click("staging", "Schedule another change");
+    await distance("16");
+    await click("staging", "Schedule changes");
+    await radio("at_time");
+    const scheduleSubmit = dialogButton("Schedule changes");
+    await press(scheduleSubmit, "Enter");
     assert(
-      root("staging").querySelectorAll(".batch-result-table thead th")
-        .length === 3 &&
-        !text("staging").includes("simulated restart") &&
-        !text("staging").includes("Review the exact result"),
-      "applied state is a labelled before/after table without narration",
+      !!dialog() &&
+        !!root("staging").querySelector('.dialog-error[role="alert"]') &&
+        root("staging")
+          .querySelector('.dialog-error[role="alert"]')
+          .textContent.includes("future"),
+      "a missing timestamp blocks scheduling and announces the reason",
     );
-    await click("staging", "New batch");
-    await click("staging", "Add mod change");
-    await radio("next");
-    await stage();
-    await click("staging", "Simulate restart");
-    await wait(
-      () => !!root("staging").querySelector(".batch-receipt"),
-      "second batch",
+    const future = new Date(Date.now() + 3600000);
+    const pad = (value) => String(value).padStart(2, "0");
+    const local = `${future.getFullYear()}-${pad(future.getMonth() + 1)}-${pad(
+      future.getDate(),
+    )}T${pad(future.getHours())}:${pad(future.getMinutes())}`;
+    await input(
+      root("staging").querySelector('input[type="datetime-local"]'),
+      local,
     );
+    await press(scheduleSubmit, "Enter");
     assert(
-      root("staging").querySelectorAll(".result-row").length === 1,
-      "second batch works against updated live state",
+      !dialog() &&
+        !!pendingCard() &&
+        windowFact().includes(String(future.getFullYear())) &&
+        pendingCard()
+          .querySelector(".card-window-detail")
+          .textContent.includes("Stored as UTC") &&
+        text("staging").includes("Advance to scheduled time"),
+      "the chosen local time is staged as a dated window",
     );
-    await reset("staging");
-    await click("staging", "Clear batch");
-    assert(
-      root("staging").querySelector(".inventory-empty") &&
-        [...root("staging").querySelectorAll("button")]
-          .find((el) => /^Stage/.test(el.textContent.trim()))
-          .matches(":disabled"),
-      "empty batch state cannot stage and retains collection controls",
-    );
-    await reset("staging");
-    await radio("time");
-    assert(
-      [...root("staging").querySelectorAll("button")]
-        .find((el) => /^Stage 4/.test(el.textContent.trim()))
-        .matches(":disabled"),
-      "missing schedule blocks staging",
-    );
-    await click("staging", "+1 hour");
-    await stage();
     await click("staging", "Advance to scheduled time");
     await wait(
-      () => !!root("staging").querySelector(".batch-receipt"),
+      () => root("staging").querySelector(".applied-diff"),
       "timed result",
     );
+    const timedResult = root("staging")
+      .querySelector(".applied-diff")
+      .textContent.replace(/\s+/g, " ");
     assert(
-      root("staging").querySelectorAll(".result-row").length === 4,
-      "scheduled apply can be completed explicitly",
+      timedResult.includes("12 chunks") &&
+        timedResult.includes("16 chunks") &&
+        timedResult.includes(String(future.getFullYear())) &&
+        text("staging").includes("Live server: 16 chunks") &&
+        phase("#updates") === "applied",
+      "the timed window publishes only at the simulated timestamp",
     );
-    await reset("staging");
-    await stage();
-    await click("staging", "Simulate restart");
+    await click("staging", "Schedule another change");
+    await distance("8");
+    await click("staging", "Schedule changes");
+    await press(dialogButton("Schedule changes"), "Enter");
+    assert(
+      !!pendingCard() &&
+        windowFact() === "Next restart" &&
+        text("staging").includes("Simulate next restart"),
+      "the restart window is the default staged choice",
+    );
+    await click("staging", "Review schedule");
+    await click("staging", "Remove scheduled change: View distance");
+    assert(
+      !!dialog() &&
+        !pendingCard() &&
+        text("staging").includes("No scheduled changes remain") &&
+        !!dialogButton("Close") &&
+        !dialogButton("Save schedule"),
+      "removing the staged change leaves an empty review with only Close",
+    );
+    await click("staging", "Close");
+    assert(
+      !dialog() &&
+        !pendingCard() &&
+        text("staging").includes("Live server: 16 chunks") &&
+        text("staging").includes("No unsaved changes") &&
+        active("staging")?.id === "sample-settings-title",
+      "deleting the schedule keeps the live value and returns focus to settings",
+    );
+    await distance("10");
+    await click("staging", "Schedule changes");
+    await press(dialogButton("Schedule changes"), "Enter");
+    await click("staging", "Simulate next restart");
+    assert(
+      !!root("staging").querySelector('[role="progressbar"]') &&
+        phase("#updates") === "applying",
+      "the simulated restart starts applying the staged snapshot",
+    );
     await reset("staging");
     await pause(1300);
     assert(
-      !root("staging").querySelector(".batch-receipt") &&
-        text("staging").includes("4 changes across 4 areas"),
-      "reset cancels an in-flight apply",
+      !root("staging").querySelector('[role="progressbar"]') &&
+        !root("staging").querySelector(".applied-diff") &&
+        !pendingCard() &&
+        text("staging").includes("Live server: 10 chunks") &&
+        !!root("staging").querySelector(".unsaved-bar") &&
+        phase("#updates") === "review",
+      "reset cancels an in-flight simulated restart",
+    );
+    const panelTraffic = performance
+      .getEntriesByType("resource")
+      .filter((entry) =>
+        /(?:carbonpanel\.v1|connectrpc|\/rpc\/|\/api\/)/i.test(entry.name),
+      );
+    assert(
+      panelTraffic.length === 0 && storageSnapshot() === storageBefore,
+      "scheduling makes no panel API request and writes no browser storage",
+    );
+    assert(
+      text("server") === serverBefore &&
+        text("studio") === studioBefore &&
+        document.querySelector("[data-world-state]").dataset.worldState ===
+          worldBefore &&
+        phase("#features") === studioPhaseBefore,
+      "scheduling leaves the Server and Studio fixtures untouched",
     );
     assert(
       document.documentElement.scrollWidth <=

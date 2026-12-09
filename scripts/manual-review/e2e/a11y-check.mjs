@@ -300,9 +300,9 @@ const SHELL_FOCUS = [
 	'Toggle Navigation',
 	'Carbon Panel',
 	'A1 A11y Reviewer',
-	'Overview',
+	'Dashboard',
 	/^Servers\b/,
-	'Create Server'
+	'Create server'
 ];
 // Seeded roster, library and view rows. Timestamps are RFC3339 protojson, and
 // enums use their schema names, so the real generated client decodes them.
@@ -533,6 +533,10 @@ async function seedPackagedRoutes(page, state, authMode) {
 				return reply({ versions: [{ id: '1.21.1', type: 'release' }], latest: '1.21.1' });
 			if (method === 'GetModLoaders') return reply({ modloaders: [] });
 		}
+		// The scheduled-changes bar needs a settled read with no open batch
+		// before it offers the schedule dialog.
+		if (method === 'GetUpdateBatch')
+			return reply({ open: false, batchId: '', revision: 0, items: [] });
 		if (method === 'ListFiles') {
 			state.fileListings = (state.fileListings ?? 0) + 1;
 			return reply({ files: [] });
@@ -594,7 +598,13 @@ async function seedPackagedRoutes(page, state, authMode) {
 				]
 			});
 		}
-		if (method === 'ListWorldEntries') return reply({ entries: WORLD_ENTRIES });
+		if (method === 'ListWorldEntries')
+			return reply({ entries: state.worldEntries === 'empty' ? [] : WORLD_ENTRIES });
+		if (method === 'ListBindings')
+			return reply({
+				configuredLevelName: 'seed-world',
+				bindings: [{ serverId: 'srv-1', levelName: 'seed-world', revisionId: 'rev-1' }]
+			});
 		if (method === 'ListWorldViewTargets') return reply({ targets: WORLD_TARGETS });
 		if (method === 'GetWorldViewStatus') return reply({ target: WORLD_TARGETS[0] });
 		if (method === 'GetMinecraftVersions') return reply({ versions: ['1.21.1', '1.20.4'], latest: '1.21.1' });
@@ -833,10 +843,11 @@ const PACKAGED_ROUTES = [
 		h1: 'World Library',
 		controls: [
 			['heading', 'World Library'],
-			['textbox', 'Search world library'],
-			['combobox', 'Edition'],
-			['button', 'Reset filters'],
-			['link', 'Seeded Overworld']
+			['textbox', 'Search saved revisions'],
+			['combobox', 'Filter revisions by edition'],
+			['link', 'Seeded Overworld'],
+			['complementary', 'Running server worlds'],
+			['button', 'View map for Alpha Server, seed-world']
 		]
 	},
 	{
@@ -1580,9 +1591,47 @@ async function runPackagedRouteJourney(browser, base, theme = 'light') {
         waitUntil: "domcontentloaded",
       });
       await page.locator("#server-detail-tabs-tab-world").click();
-      await page.locator("[data-server-tab-panel]").waitFor();		}
+      // Every visited tab mounts its own server tab panel, so the bare
+      // [data-server-tab-panel] selector matches more than one element and
+      // Playwright's strict mode refuses it. Scope the wait to the world
+      // panel that the click above opened.
+      await page
+        .locator("#server-detail-tabs-panel-world [data-server-tab-panel]")
+        .first()
+        .waitFor();
+		}
 
 		await page.setViewportSize({ width: 1440, height: 900 });
+		await check(`route /library ${theme}: empty saved revisions state is exposed without a stale table`, async () => {
+			state.worldEntries = 'empty';
+			try {
+				await page.goto(root + '/library', { waitUntil: 'domcontentloaded' });
+				await page.getByRole('heading', { name: 'No saved library revisions yet' }).waitFor();
+				await page
+					.getByText('Import a world or create a revision from a configuration.', {
+						exact: true
+					})
+					.waitFor();
+				assert.equal(
+					await page.getByRole('table').count(),
+					0,
+					'the empty state must not leave a stale revisions table'
+				);
+				assert.equal(
+					await page.getByRole('link', { name: 'Seeded Overworld', exact: true }).count(),
+					0,
+					'the empty state must not render a stale revision row'
+				);
+				assert.equal(
+					await page.getByRole('textbox', { name: 'Search saved revisions' }).count(),
+					0,
+					'the empty state must not render stale revision filters'
+				);
+				return { empty: true };
+			} finally {
+				state.worldEntries = undefined;
+			}
+		});
 		await check(`route /servers ${theme}: empty state is exposed`, async () => {
 			state.servers = 'empty';
 			await page.goto(root + '/servers', { waitUntil: 'domcontentloaded' });
@@ -1636,7 +1685,7 @@ async function runPackagedRouteJourney(browser, base, theme = 'light') {
 				await page.getByLabel('Username', { exact: true }).waitFor();
 				await page.getByLabel('Password', { exact: true }).waitFor();
 				await page.getByRole('button', { name: 'Show password' }).waitFor();
-				await page.getByRole('button', { name: 'Sign In', exact: true }).waitFor();
+				await page.getByRole('button', { name: 'Sign in', exact: true }).waitFor();
 				const metrics = await page.evaluate(() => ({
 					scrollWidth: document.documentElement.scrollWidth,
 					innerWidth: window.innerWidth
@@ -1646,7 +1695,7 @@ async function runPackagedRouteJourney(browser, base, theme = 'light') {
 				}
 				await page.getByLabel('Username', { exact: true }).fill('review');
 				await page.getByLabel('Password', { exact: true }).fill('wrong-password');
-				await page.getByRole('button', { name: 'Sign In', exact: true }).click();
+				await page.getByRole('button', { name: 'Sign in', exact: true }).click();
 				const announced = page
 					.getByRole('alert')
 					.filter({ hasText: 'Invalid username or password' });
@@ -1654,7 +1703,7 @@ async function runPackagedRouteJourney(browser, base, theme = 'light') {
 				if (!(await announced.first().evaluate((node) => node === document.activeElement))) {
 					throw new Error('Failed sign-in did not focus the error message');
 				}
-				const recovery = page.getByRole('button', { name: 'Forgot access? Recovery' });
+				const recovery = page.getByRole('button', { name: 'Lost access? Use a recovery key' });
 				await recovery.click();
 				if (!(await page.getByLabel('Recovery Key', { exact: true }).evaluate((node) => node === document.activeElement))) {
 					throw new Error('Opening recovery did not focus the recovery key field');
@@ -1710,13 +1759,31 @@ async function assertTabPanels(tablist, selectedId) {
 		new Set(tabs.map((tab) => tab.id)).size !== tabs.length ||
 		tabs.filter((tab) => tab.selected).length !== 1 ||
 		tabs.find((tab) => tab.selected)?.tabId !== selectedId ||
-		tabs.some((tab) =>
-			tab.tabIdCount !== 1 || !tab.id || tab.count !== 1 || tab.role !== 'tabpanel' ||
-			tab.labelledBy !== tab.tabId || tab.visible !== tab.selected ||
-			tab.tabIndex !== (tab.selected ? 0 : -1) ||
-			tab.panelTabIndex !== (tab.selected ? 0 : -1) ||
-			(!tab.selected && (!tab.hidden || tab.children !== 0))
-		)
+		tabs.some((tab) => {
+			if (
+				tab.tabIdCount !== 1 ||
+				!tab.id ||
+				tab.count !== 1 ||
+				tab.role !== 'tabpanel' ||
+				tab.labelledBy !== tab.tabId ||
+				tab.visible !== tab.selected ||
+				tab.tabIndex !== (tab.selected ? 0 : -1)
+			) {
+				return true;
+			}
+			if (tab.selected) {
+				return tab.hidden || tab.panelTabIndex !== 0;
+			}
+			// Inactive panels must be hidden. Transient panels are unmounted
+			// placeholders (children 0, panelTabIndex -1); OSS-464 persistent
+			// editable panels stay mounted behind hidden with tabindex=0 so
+			// unsaved edits survive tab switches.
+			return (
+				!tab.hidden ||
+				(tab.panelTabIndex !== -1 && tab.panelTabIndex !== 0) ||
+				(tab.children !== 0 && tab.panelTabIndex !== 0)
+			);
+		})
 	) {
 		throw new Error(`Tab panels for ${selectedId}: ${JSON.stringify(tabs)}`);
 	}
@@ -1754,14 +1821,14 @@ async function runModpacksJourney(browser, base, theme = 'light', width = 1440) 
 			for (const tab of ['Browse', 'Imported', 'Favorites']) {
 				await page.getByRole('tab', { name: new RegExp(tab) }).first().waitFor({ timeout: 10000 });
 			}
-			await page.getByPlaceholder('Search modpacks by name or description...').waitFor();
+			await page.getByPlaceholder('Search modpacks by name or description…').waitFor();
 			return 'description, content area, three tabs and search control visible';
 		});
 
 		await check(`modpacks @${width} ${theme}: library and import tab targets, keyboard switching and lazy controls`, async () => {
 			const browse = page.getByTestId('tab-browse');
 			const library = page.getByRole('tablist').filter({ has: browse });
-			const search = page.getByPlaceholder('Search modpacks by name or description...');
+			const search = page.getByPlaceholder('Search modpacks by name or description…');
 			await assertTabPanels(library, 'modpacks-tab-browse');
 			await browse.focus();
 			await page.keyboard.press('ArrowRight');
@@ -1778,15 +1845,15 @@ async function runModpacksJourney(browser, base, theme = 'light', width = 1440) 
 			await search.waitFor();
 			await tabIntoPanel(page, 'modpacks-panel-browse');
 
-			await page.getByRole('button', { name: 'Import Modpack', exact: true }).click();
-			const dialog = page.getByRole('dialog', { name: 'Import Modpack' });
+			await page.getByRole('button', { name: 'Import modpack', exact: true }).click();
+			const dialog = page.getByRole('dialog', { name: 'Import modpack' });
 			try {
 				await page.waitForFunction(() =>
 					document.activeElement?.matches('[role="dialog"] button[aria-label="Close modal"]')
 				);
 				const methods = dialog.getByRole('tablist');
 				await assertTabPanels(methods, 'import-method-tab-zip');
-				const urlInput = dialog.getByLabel('Modpack Archive URL *', { exact: true });
+				const urlInput = dialog.getByLabel('Modpack archive URL *', { exact: true });
 				if (await urlInput.count()) throw new Error('Inactive URL import form is mounted');
 				await methods.getByTestId('tab-zip').focus();
 				await page.keyboard.press('ArrowRight');
@@ -1838,7 +1905,7 @@ async function runModpacksJourney(browser, base, theme = 'light', width = 1440) 
 
 		await check(`modpacks @${width} ${theme}: refused search exposes the error state and Retry`, async () => {
 			state.modpacks = 'refused';
-			await page.getByPlaceholder('Search modpacks by name or description...').fill('refusal-probe');
+			await page.getByPlaceholder('Search modpacks by name or description…').fill('refusal-probe');
 			await page.getByRole('button', { name: 'Search', exact: true }).first().click();
 			await page.getByText('Failed to search modpacks').first().waitFor({ timeout: 10000 });
 			await page.getByRole('button', { name: 'Retry', exact: true }).first().waitFor();
@@ -1857,9 +1924,9 @@ async function runModpacksJourney(browser, base, theme = 'light', width = 1440) 
 			state.modpacks = 'populated';
 			await page.goto(root + '/modpacks/studio', { waitUntil: 'domcontentloaded' });
 			await page.getByRole('heading', { name: 'Modpack Studio', level: 1 }).waitFor();
-			await page.getByText('Visual workspace for custom modpacks:', { exact: false }).first().waitFor();
+			await page.getByText('Workspace for custom modpacks:', { exact: false }).first().waitFor();
 			await page.getByRole('button', { name: 'Create Modpack' }).first().waitFor();
-			await page.getByRole('button', { name: 'Import Modpack' }).first().waitFor();
+			await page.getByRole('button', { name: 'Import modpack' }).first().waitFor();
 			await page.getByRole('link', { name: 'Browse Modpacks' }).first().waitFor();
 			await page.getByPlaceholder('Search modpack projects...').waitFor();
 			return 'studio heading, description, three controls and project search visible';
@@ -1974,16 +2041,44 @@ async function runNarrowSettingsJourney(browser, base) {
 						for (const button of await actions.getByRole('button').all())
 							await assertHorizontallyVisible(button);
 						await capture('defaults');
+						// OSS-429 asks for narrowed settings to stay readable and keyboard
+						// operable with the navigation both collapsed and expanded, so drive
+						// both states instead of only flipping the toggle.
 						const navigation = page.locator('button[aria-controls="carbon-sidenav"]');
+						const sidenav = page.locator('#carbon-sidenav');
+						if (width === 360 && (await sidenav.getAttribute('inert')) === null)
+							throw new Error('Collapsed narrow navigation must be inert');
 						await navigation.press('Enter');
 						const toggled = await navigation.getAttribute('aria-expanded');
 						if (toggled !== (width === 360 ? 'true' : 'false'))
 							throw new Error('Keyboard navigation toggle did not change state');
-						if (width === 360) await page.keyboard.press('Escape');
+						if (width === 360) {
+							if ((await sidenav.getAttribute('inert')) !== null)
+								throw new Error('Expanded narrow navigation stayed inert');
+							const primaryNav = page.getByRole('navigation', { name: 'Main Navigation' });
+							await primaryNav.waitFor();
+							const links = await primaryNav.getByRole('link').all();
+							if (links.length === 0) throw new Error('Expanded navigation exposed no destinations');
+							for (const link of links) {
+								if (!((await link.textContent()) ?? '').trim())
+									throw new Error('An expanded navigation link lost its visible label');
+								await assertHorizontallyVisible(link);
+							}
+							await capture('navigation-expanded');
+							await page.keyboard.press('Escape');
+							if ((await navigation.getAttribute('aria-expanded')) !== 'false')
+								throw new Error('Escape did not collapse the narrow navigation');
+							if ((await sidenav.getAttribute('inert')) === null)
+								throw new Error('Escape left the narrow navigation interactive');
+						} else {
+							await navigation.press('Enter');
+							if ((await navigation.getAttribute('aria-expanded')) !== 'true')
+								throw new Error('Desktop navigation rail did not re-expand');
+						}
 						await assertHorizontallyVisible(save);
 						state.savedMotd = undefined;
 						await save.press('Enter');
-						await page.getByText('Global settings saved successfully', { exact: true }).waitFor();
+						await page.getByText('Global settings saved', { exact: true }).waitFor();
 						if (state.savedMotd !== 'Ready to save') throw new Error('Keyboard Save did not submit MOTD');
 					});
 					await check(`server configuration ${label}: find, edit and stage across categories`, async () => {
@@ -2006,12 +2101,14 @@ async function runNarrowSettingsJourney(browser, base) {
 						await page.getByText('TCP listener for the game.', { exact: true }).waitFor();
 						await assertHorizontallyVisible(details);
 						await assertHorizontallyVisible(page.getByText('TCP listener for the game.', { exact: true }));
-						await page.getByRole('button', { name: 'Copy link', exact: true }).scrollIntoViewIfNeeded();
+						await page.getByText('TCP listener for the game.', { exact: true }).scrollIntoViewIfNeeded();
 						await capture('configuration-details');
-						await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: root });
-						await page.getByRole('button', { name: 'Copy link', exact: true }).click();
-						const link = await page.evaluate(() => navigator.clipboard.readText());
-						assert.equal(link, root + '/servers/srv-1?tab=configuration#port');
+						assert.equal(
+							await page.getByRole('button', { name: 'Copy link', exact: true }).count(),
+							0,
+							'setting details no longer offer a per-field copy link'
+						);
+						const link = root + '/servers/srv-1?tab=configuration#port';
 						await page.goto(root + '/servers', { waitUntil: 'domcontentloaded' });
 						await page.goto(link, { waitUntil: 'domcontentloaded' });
 						await port.waitFor();
@@ -2025,12 +2122,22 @@ async function runNarrowSettingsJourney(browser, base) {
 						assert.equal(new URL(page.url()).hash, '');
 						await tab.click();
 						await port.fill('25568');
-						await search.fill('');
-						await page.getByRole('button', { name: 'Unsaved (1)' }).click();
-						assert.equal(await page.locator('[data-field]').count(), 1);
+						const unsavedBar = page.getByRole('group', {
+							name: 'Unsaved changes',
+							exact: true
+						});
+						await unsavedBar.waitFor();
+						const sectionChip = unsavedBar.getByRole('button', {
+							name: 'Server Configuration',
+							exact: true
+						});
+						await sectionChip.waitFor();
 						await assertHorizontallyVisible(port);
-						await page.getByRole('button', { name: 'Stage', exact: true }).click();
-						await page.getByText('Configuration staged', { exact: true }).waitFor();
+						await unsavedBar.getByRole('button', { name: 'Schedule changes' }).click();
+						const scheduleDialog = page.getByRole('dialog', { name: 'Schedule changes' });
+						await scheduleDialog.waitFor();
+						await scheduleDialog.getByRole('button', { name: 'Schedule changes' }).click();
+						await page.getByText('Changes scheduled', { exact: true }).waitFor();
 						assert.equal(state.configRequest.stage, true);
 						assert.equal(state.configRequest.serverId, 'srv-1');
 						assert.deepEqual(state.configRequest.updates, { port: '25568' });
@@ -2058,13 +2165,26 @@ async function runNarrowSettingsJourney(browser, base) {
 						}
 						// Locator.press does not wait for an asynchronously enabled control.
 						await target.and(page.locator(':enabled')).waitFor();
-						await target.press('Enter');
-						const option = page.getByRole('option', { name: new RegExp(SETTINGS_NODE) });
-						await assertHorizontallyVisible(option);
-						await capture('migration-options');
+						// CarbonSelect renders a native <select>. A closed select's
+						// <option> nodes are not painted, so Playwright cannot observe a
+						// visible popup; choose by value and verify the selected label.
+						await target.focus();
+						// End is a meaningful keyboard path on a focused select, with
+						// selectOption as the deterministic fallback across engines.
 						await page.keyboard.press('End');
-						await page.keyboard.press('Enter');
-						await target.getByText(SETTINGS_NODE, { exact: true }).waitFor();
+						await target.selectOption('target');
+						assert.equal(await target.inputValue(), 'target');
+						// ListNodes reports this fixture node online with 8192 MB free.
+						const expectedLabel = `${SETTINGS_NODE} • Online • 8.0 GB free`;
+						assert.equal(
+							await target.locator('option[value="target"]').textContent(),
+							expectedLabel
+						);
+						assert.equal(
+							await target.evaluate((select) => select.selectedOptions[0]?.textContent),
+							expectedLabel
+						);
+						await capture('migration-options');
 						await assertHorizontallyVisible(target);
 						const migrate = page.getByRole('button', { name: 'Migrate Node', exact: true });
 						if (!(await migrate.isEnabled())) throw new Error('Migration did not enable after selecting target');

@@ -7,6 +7,7 @@ package services
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -16,6 +17,7 @@ import (
 
 	"connectrpc.com/connect"
 
+	"github.com/athNdev/carbon-panel/internal/activity"
 	"github.com/athNdev/carbon-panel/internal/auth"
 	"github.com/athNdev/carbon-panel/internal/backupcrypt"
 	appconfig "github.com/athNdev/carbon-panel/internal/config"
@@ -303,6 +305,43 @@ func (s *BackupService) CreateBackup(ctx context.Context, req *connect.Request[v
 	return connect.NewResponse(resp), nil
 }
 
+// Restore refusals that the operator must resolve. They are wrapped in a
+// FailedPrecondition connect error so the web layer can render the message.
+var (
+	ErrRestoreBlockedByOpenBatch        = errors.New("restore refused: the server has an open staged update batch")
+	ErrRestoreBlockedByRunningExecution = errors.New("restore refused: a task execution is running for the server")
+)
+
+// auditRestore records one activity row for an accepted or refused restore.
+// Audit failures are logged and never change the restore result.
+func (s *BackupService) auditRestore(ctx context.Context, req connect.AnyRequest, event, serverID, backupID, reason string) {
+	actorID, actorName := "", ""
+	if user := auth.GetUserFromContext(ctx); user != nil {
+		actorID, actorName = user.ID, user.Username
+	}
+	ip := ""
+	if req != nil {
+		ip = clientIP(req.Peer().Addr)
+	}
+	props := map[string]string{"backup_id": backupID}
+	if reason != "" {
+		props["reason"] = reason
+	}
+	encoded, _ := json.Marshal(props)
+	if err := activity.Log(s.store.DB(), activity.Entry{
+		ActorID:    actorID,
+		ActorName:  actorName,
+		IP:         ip,
+		Event:      event,
+		SubjectTyp: "server",
+		SubjectID:  serverID,
+		ServerID:   serverID,
+		Properties: string(encoded),
+	}); err != nil && s.log != nil {
+		s.log.Warn("failed to record restore activity %s for %s: %v", event, serverID, err)
+	}
+}
+
 func (s *BackupService) RestoreBackup(ctx context.Context, req *connect.Request[v1.RestoreBackupRequest]) (*connect.Response[v1.RestoreBackupResponse], error) {
 	rec, err := s.store.GetBackupRecord(ctx, req.Msg.Id)
 	if err != nil {
@@ -311,11 +350,37 @@ func (s *BackupService) RestoreBackup(ctx context.Context, req *connect.Request[
 	// Authorize against the owning server before starting a restore, which
 	// overwrites that server's data.
 	if err := s.authorizeServerBackup(ctx, rec.ServerID, rbac.ActionUpdate); err != nil {
+		s.auditRestore(ctx, req, activity.EventBackupRestoreRefused, rec.ServerID, rec.ID, "authorization_denied")
 		return nil, err
 	}
 	server, err := s.store.GetServer(ctx, rec.ServerID)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("server not found"))
+	}
+	// A restore replaces data and restarts the server outside the staged update
+	// batch. Refuse before any stop, swap, or archive extraction when the batch
+	// still holds config or runtime work the restore would invalidate.
+	pendingBatch, err := s.store.HasPendingStagedBatch(ctx, server.ID)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal,
+			fmt.Errorf("cannot verify staged updates before restore: %w", err))
+	}
+	if pendingBatch {
+		s.auditRestore(ctx, req, activity.EventBackupRestoreRefused, server.ID, rec.ID, "open_staged_batch")
+		return nil, connect.NewError(connect.CodeFailedPrecondition,
+			fmt.Errorf("%w; apply or discard it before restoring", ErrRestoreBlockedByOpenBatch))
+	}
+	// The same lock check the scheduler uses for a task's running execution:
+	// stopping the container under an active execution would race its work.
+	running, err := s.store.HasRunningExecutionForServer(ctx, server.ID)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal,
+			fmt.Errorf("cannot verify running task executions before restore: %w", err))
+	}
+	if running {
+		s.auditRestore(ctx, req, activity.EventBackupRestoreRefused, server.ID, rec.ID, "task_execution_running")
+		return nil, connect.NewError(connect.CodeFailedPrecondition,
+			fmt.Errorf("%w; wait for it to finish before restoring", ErrRestoreBlockedByRunningExecution))
 	}
 	nodeInfo, err := storageNodeInfo(ctx, s.store, server.NodeID)
 	if err != nil {
@@ -352,6 +417,7 @@ func (s *BackupService) RestoreBackup(ctx context.Context, req *connect.Request[
 	}
 	if s.restoringServers[rec.ServerID] || rec.Status == "restoring" {
 		s.restoringMu.Unlock()
+		s.auditRestore(ctx, req, activity.EventBackupRestoreRefused, rec.ServerID, rec.ID, "restore_in_progress")
 		return nil, connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("a backup restore is already in progress for server %s", rec.ServerID))
 	}
 	s.restoringServers[rec.ServerID] = true
@@ -383,6 +449,7 @@ func (s *BackupService) RestoreBackup(ctx context.Context, req *connect.Request[
 			for _, binding := range bindings {
 				levels = append(levels, binding.LevelName)
 			}
+			s.auditRestore(ctx, req, activity.EventBackupRestoreRefused, server.ID, rec.ID, "world_binding_active")
 			return connect.NewError(connect.CodeFailedPrecondition,
 				fmt.Errorf("restore refused: server %s has active World Library binding(s) for level(s) %s; open the World Library and use Unbind for each level before restoring",
 					server.ID, strings.Join(levels, ", ")))
@@ -393,10 +460,12 @@ func (s *BackupService) RestoreBackup(ctx context.Context, req *connect.Request[
 	})
 	if err != nil {
 		if errors.Is(err, storage.ErrActiveOperation) || errors.Is(err, operation.ErrInProgress) {
+			s.auditRestore(ctx, req, activity.EventBackupRestoreRefused, server.ID, rec.ID, "operation_in_progress")
 			return nil, connect.NewError(connect.CodeAborted, fmt.Errorf("restore refused while another operation owns the server: %w", err))
 		}
 		return nil, err
 	}
+	s.auditRestore(ctx, req, activity.EventBackupRestore, server.ID, rec.ID, "")
 	return connect.NewResponse(restoreResp), nil
 }
 
@@ -602,8 +671,13 @@ func (s *BackupService) restoreBackupNow(ctx context.Context, server *storage.Se
 			done("failed")
 			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("backup restored but restart failed: %w", err))
 		}
+		// The restore restart owns only the status it established; it never set
+		// last_started. A whole-row save would roll back a routing claim made
+		// while the archive was being restored (OSS-508).
 		server.Status = storage.StatusStarting
-		_ = s.store.UpdateServer(ctx, server)
+		_ = s.store.UpdateServerFields(ctx, server.ID, map[string]interface{}{
+			"status": storage.StatusStarting,
+		})
 	}
 
 	// Recovery evidence, not just a checksum: report how the world data was

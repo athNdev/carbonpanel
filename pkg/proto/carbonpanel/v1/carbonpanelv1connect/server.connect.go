@@ -59,9 +59,18 @@ const (
 	// ServerServiceCreateServerProcedure is the fully-qualified name of the ServerService's
 	// CreateServer RPC.
 	ServerServiceCreateServerProcedure = "/carbonpanel.v1.ServerService/CreateServer"
+	// ServerServiceExportServerArchiveProcedure is the fully-qualified name of the ServerService's
+	// ExportServerArchive RPC.
+	ServerServiceExportServerArchiveProcedure = "/carbonpanel.v1.ServerService/ExportServerArchive"
+	// ServerServicePreviewServerArchiveProcedure is the fully-qualified name of the ServerService's
+	// PreviewServerArchive RPC.
+	ServerServicePreviewServerArchiveProcedure = "/carbonpanel.v1.ServerService/PreviewServerArchive"
 	// ServerServiceUpdateServerProcedure is the fully-qualified name of the ServerService's
 	// UpdateServer RPC.
 	ServerServiceUpdateServerProcedure = "/carbonpanel.v1.ServerService/UpdateServer"
+	// ServerServiceStageServerRuntimeUpdateProcedure is the fully-qualified name of the ServerService's
+	// StageServerRuntimeUpdate RPC.
+	ServerServiceStageServerRuntimeUpdateProcedure = "/carbonpanel.v1.ServerService/StageServerRuntimeUpdate"
 	// ServerServiceDeleteServerProcedure is the fully-qualified name of the ServerService's
 	// DeleteServer RPC.
 	ServerServiceDeleteServerProcedure = "/carbonpanel.v1.ServerService/DeleteServer"
@@ -71,6 +80,12 @@ const (
 	// ServerServiceStopServerProcedure is the fully-qualified name of the ServerService's StopServer
 	// RPC.
 	ServerServiceStopServerProcedure = "/carbonpanel.v1.ServerService/StopServer"
+	// ServerServicePauseServerProcedure is the fully-qualified name of the ServerService's PauseServer
+	// RPC.
+	ServerServicePauseServerProcedure = "/carbonpanel.v1.ServerService/PauseServer"
+	// ServerServiceDeepSleepServerProcedure is the fully-qualified name of the ServerService's
+	// DeepSleepServer RPC.
+	ServerServiceDeepSleepServerProcedure = "/carbonpanel.v1.ServerService/DeepSleepServer"
 	// ServerServiceRestartServerProcedure is the fully-qualified name of the ServerService's
 	// RestartServer RPC.
 	ServerServiceRestartServerProcedure = "/carbonpanel.v1.ServerService/RestartServer"
@@ -105,14 +120,24 @@ type ServerServiceClient interface {
 	GetNextAvailablePort(context.Context, *connect.Request[v1.GetNextAvailablePortRequest]) (*connect.Response[v1.GetNextAvailablePortResponse], error)
 	// Create new server instance
 	CreateServer(context.Context, *connect.Request[v1.CreateServerRequest]) (*connect.Response[v1.CreateServerResponse], error)
+	// Export a stopped server using its owning node storage.
+	ExportServerArchive(context.Context, *connect.Request[v1.ExportServerArchiveRequest]) (*connect.Response[v1.ExportServerArchiveResponse], error)
+	// Validate a completed caller-owned upload without creating a server.
+	PreviewServerArchive(context.Context, *connect.Request[v1.PreviewServerArchiveRequest]) (*connect.Response[v1.PreviewServerArchiveResponse], error)
 	// Modify server settings
 	UpdateServer(context.Context, *connect.Request[v1.UpdateServerRequest]) (*connect.Response[v1.UpdateServerResponse], error)
+	// Stage a typed runtime patch on the server's one open update batch.
+	StageServerRuntimeUpdate(context.Context, *connect.Request[v1.StageServerRuntimeUpdateRequest]) (*connect.Response[v1.StageServerRuntimeUpdateResponse], error)
 	// Remove server and data
 	DeleteServer(context.Context, *connect.Request[v1.DeleteServerRequest]) (*connect.Response[v1.DeleteServerResponse], error)
 	// Start server container
 	StartServer(context.Context, *connect.Request[v1.StartServerRequest]) (*connect.Response[v1.StartServerResponse], error)
 	// Stop server container
 	StopServer(context.Context, *connect.Request[v1.StopServerRequest]) (*connect.Response[v1.StopServerResponse], error)
+	// Pause server container with cgroup freezer
+	PauseServer(context.Context, *connect.Request[v1.PauseServerRequest]) (*connect.Response[v1.PauseServerResponse], error)
+	// Stop server container into deep sleep
+	DeepSleepServer(context.Context, *connect.Request[v1.DeepSleepServerRequest]) (*connect.Response[v1.DeepSleepServerResponse], error)
 	// Stop and start container
 	RestartServer(context.Context, *connect.Request[v1.RestartServerRequest]) (*connect.Response[v1.RestartServerResponse], error)
 	// Destroy and recreate container from scratch
@@ -174,10 +199,28 @@ func NewServerServiceClient(httpClient connect.HTTPClient, baseURL string, opts 
 			connect.WithSchema(serverServiceMethods.ByName("CreateServer")),
 			connect.WithClientOptions(opts...),
 		),
+		exportServerArchive: connect.NewClient[v1.ExportServerArchiveRequest, v1.ExportServerArchiveResponse](
+			httpClient,
+			baseURL+ServerServiceExportServerArchiveProcedure,
+			connect.WithSchema(serverServiceMethods.ByName("ExportServerArchive")),
+			connect.WithClientOptions(opts...),
+		),
+		previewServerArchive: connect.NewClient[v1.PreviewServerArchiveRequest, v1.PreviewServerArchiveResponse](
+			httpClient,
+			baseURL+ServerServicePreviewServerArchiveProcedure,
+			connect.WithSchema(serverServiceMethods.ByName("PreviewServerArchive")),
+			connect.WithClientOptions(opts...),
+		),
 		updateServer: connect.NewClient[v1.UpdateServerRequest, v1.UpdateServerResponse](
 			httpClient,
 			baseURL+ServerServiceUpdateServerProcedure,
 			connect.WithSchema(serverServiceMethods.ByName("UpdateServer")),
+			connect.WithClientOptions(opts...),
+		),
+		stageServerRuntimeUpdate: connect.NewClient[v1.StageServerRuntimeUpdateRequest, v1.StageServerRuntimeUpdateResponse](
+			httpClient,
+			baseURL+ServerServiceStageServerRuntimeUpdateProcedure,
+			connect.WithSchema(serverServiceMethods.ByName("StageServerRuntimeUpdate")),
 			connect.WithClientOptions(opts...),
 		),
 		deleteServer: connect.NewClient[v1.DeleteServerRequest, v1.DeleteServerResponse](
@@ -196,6 +239,18 @@ func NewServerServiceClient(httpClient connect.HTTPClient, baseURL string, opts 
 			httpClient,
 			baseURL+ServerServiceStopServerProcedure,
 			connect.WithSchema(serverServiceMethods.ByName("StopServer")),
+			connect.WithClientOptions(opts...),
+		),
+		pauseServer: connect.NewClient[v1.PauseServerRequest, v1.PauseServerResponse](
+			httpClient,
+			baseURL+ServerServicePauseServerProcedure,
+			connect.WithSchema(serverServiceMethods.ByName("PauseServer")),
+			connect.WithClientOptions(opts...),
+		),
+		deepSleepServer: connect.NewClient[v1.DeepSleepServerRequest, v1.DeepSleepServerResponse](
+			httpClient,
+			baseURL+ServerServiceDeepSleepServerProcedure,
+			connect.WithSchema(serverServiceMethods.ByName("DeepSleepServer")),
 			connect.WithClientOptions(opts...),
 		),
 		restartServer: connect.NewClient[v1.RestartServerRequest, v1.RestartServerResponse](
@@ -239,22 +294,27 @@ func NewServerServiceClient(httpClient connect.HTTPClient, baseURL string, opts 
 
 // serverServiceClient implements ServerServiceClient.
 type serverServiceClient struct {
-	listServers          *connect.Client[v1.ListServersRequest, v1.ListServersResponse]
-	getServer            *connect.Client[v1.GetServerRequest, v1.GetServerResponse]
-	getServerLogs        *connect.Client[v1.GetServerLogsRequest, v1.GetServerLogsResponse]
-	clearServerLogs      *connect.Client[v1.ClearServerLogsRequest, v1.ClearServerLogsResponse]
-	getNextAvailablePort *connect.Client[v1.GetNextAvailablePortRequest, v1.GetNextAvailablePortResponse]
-	createServer         *connect.Client[v1.CreateServerRequest, v1.CreateServerResponse]
-	updateServer         *connect.Client[v1.UpdateServerRequest, v1.UpdateServerResponse]
-	deleteServer         *connect.Client[v1.DeleteServerRequest, v1.DeleteServerResponse]
-	startServer          *connect.Client[v1.StartServerRequest, v1.StartServerResponse]
-	stopServer           *connect.Client[v1.StopServerRequest, v1.StopServerResponse]
-	restartServer        *connect.Client[v1.RestartServerRequest, v1.RestartServerResponse]
-	recreateServer       *connect.Client[v1.RecreateServerRequest, v1.RecreateServerResponse]
-	sendCommand          *connect.Client[v1.SendCommandRequest, v1.SendCommandResponse]
-	uploadToMCLogs       *connect.Client[v1.UploadToMCLogsRequest, v1.UploadToMCLogsResponse]
-	migrateServer        *connect.Client[v1.MigrateServerRequest, v1.MigrateServerResponse]
-	listServerPlayers    *connect.Client[v1.ListServerPlayersRequest, v1.ListServerPlayersResponse]
+	listServers              *connect.Client[v1.ListServersRequest, v1.ListServersResponse]
+	getServer                *connect.Client[v1.GetServerRequest, v1.GetServerResponse]
+	getServerLogs            *connect.Client[v1.GetServerLogsRequest, v1.GetServerLogsResponse]
+	clearServerLogs          *connect.Client[v1.ClearServerLogsRequest, v1.ClearServerLogsResponse]
+	getNextAvailablePort     *connect.Client[v1.GetNextAvailablePortRequest, v1.GetNextAvailablePortResponse]
+	createServer             *connect.Client[v1.CreateServerRequest, v1.CreateServerResponse]
+	exportServerArchive      *connect.Client[v1.ExportServerArchiveRequest, v1.ExportServerArchiveResponse]
+	previewServerArchive     *connect.Client[v1.PreviewServerArchiveRequest, v1.PreviewServerArchiveResponse]
+	updateServer             *connect.Client[v1.UpdateServerRequest, v1.UpdateServerResponse]
+	stageServerRuntimeUpdate *connect.Client[v1.StageServerRuntimeUpdateRequest, v1.StageServerRuntimeUpdateResponse]
+	deleteServer             *connect.Client[v1.DeleteServerRequest, v1.DeleteServerResponse]
+	startServer              *connect.Client[v1.StartServerRequest, v1.StartServerResponse]
+	stopServer               *connect.Client[v1.StopServerRequest, v1.StopServerResponse]
+	pauseServer              *connect.Client[v1.PauseServerRequest, v1.PauseServerResponse]
+	deepSleepServer          *connect.Client[v1.DeepSleepServerRequest, v1.DeepSleepServerResponse]
+	restartServer            *connect.Client[v1.RestartServerRequest, v1.RestartServerResponse]
+	recreateServer           *connect.Client[v1.RecreateServerRequest, v1.RecreateServerResponse]
+	sendCommand              *connect.Client[v1.SendCommandRequest, v1.SendCommandResponse]
+	uploadToMCLogs           *connect.Client[v1.UploadToMCLogsRequest, v1.UploadToMCLogsResponse]
+	migrateServer            *connect.Client[v1.MigrateServerRequest, v1.MigrateServerResponse]
+	listServerPlayers        *connect.Client[v1.ListServerPlayersRequest, v1.ListServerPlayersResponse]
 }
 
 // ListServers calls carbonpanel.v1.ServerService.ListServers.
@@ -287,9 +347,24 @@ func (c *serverServiceClient) CreateServer(ctx context.Context, req *connect.Req
 	return c.createServer.CallUnary(ctx, req)
 }
 
+// ExportServerArchive calls carbonpanel.v1.ServerService.ExportServerArchive.
+func (c *serverServiceClient) ExportServerArchive(ctx context.Context, req *connect.Request[v1.ExportServerArchiveRequest]) (*connect.Response[v1.ExportServerArchiveResponse], error) {
+	return c.exportServerArchive.CallUnary(ctx, req)
+}
+
+// PreviewServerArchive calls carbonpanel.v1.ServerService.PreviewServerArchive.
+func (c *serverServiceClient) PreviewServerArchive(ctx context.Context, req *connect.Request[v1.PreviewServerArchiveRequest]) (*connect.Response[v1.PreviewServerArchiveResponse], error) {
+	return c.previewServerArchive.CallUnary(ctx, req)
+}
+
 // UpdateServer calls carbonpanel.v1.ServerService.UpdateServer.
 func (c *serverServiceClient) UpdateServer(ctx context.Context, req *connect.Request[v1.UpdateServerRequest]) (*connect.Response[v1.UpdateServerResponse], error) {
 	return c.updateServer.CallUnary(ctx, req)
+}
+
+// StageServerRuntimeUpdate calls carbonpanel.v1.ServerService.StageServerRuntimeUpdate.
+func (c *serverServiceClient) StageServerRuntimeUpdate(ctx context.Context, req *connect.Request[v1.StageServerRuntimeUpdateRequest]) (*connect.Response[v1.StageServerRuntimeUpdateResponse], error) {
+	return c.stageServerRuntimeUpdate.CallUnary(ctx, req)
 }
 
 // DeleteServer calls carbonpanel.v1.ServerService.DeleteServer.
@@ -305,6 +380,16 @@ func (c *serverServiceClient) StartServer(ctx context.Context, req *connect.Requ
 // StopServer calls carbonpanel.v1.ServerService.StopServer.
 func (c *serverServiceClient) StopServer(ctx context.Context, req *connect.Request[v1.StopServerRequest]) (*connect.Response[v1.StopServerResponse], error) {
 	return c.stopServer.CallUnary(ctx, req)
+}
+
+// PauseServer calls carbonpanel.v1.ServerService.PauseServer.
+func (c *serverServiceClient) PauseServer(ctx context.Context, req *connect.Request[v1.PauseServerRequest]) (*connect.Response[v1.PauseServerResponse], error) {
+	return c.pauseServer.CallUnary(ctx, req)
+}
+
+// DeepSleepServer calls carbonpanel.v1.ServerService.DeepSleepServer.
+func (c *serverServiceClient) DeepSleepServer(ctx context.Context, req *connect.Request[v1.DeepSleepServerRequest]) (*connect.Response[v1.DeepSleepServerResponse], error) {
+	return c.deepSleepServer.CallUnary(ctx, req)
 }
 
 // RestartServer calls carbonpanel.v1.ServerService.RestartServer.
@@ -351,14 +436,24 @@ type ServerServiceHandler interface {
 	GetNextAvailablePort(context.Context, *connect.Request[v1.GetNextAvailablePortRequest]) (*connect.Response[v1.GetNextAvailablePortResponse], error)
 	// Create new server instance
 	CreateServer(context.Context, *connect.Request[v1.CreateServerRequest]) (*connect.Response[v1.CreateServerResponse], error)
+	// Export a stopped server using its owning node storage.
+	ExportServerArchive(context.Context, *connect.Request[v1.ExportServerArchiveRequest]) (*connect.Response[v1.ExportServerArchiveResponse], error)
+	// Validate a completed caller-owned upload without creating a server.
+	PreviewServerArchive(context.Context, *connect.Request[v1.PreviewServerArchiveRequest]) (*connect.Response[v1.PreviewServerArchiveResponse], error)
 	// Modify server settings
 	UpdateServer(context.Context, *connect.Request[v1.UpdateServerRequest]) (*connect.Response[v1.UpdateServerResponse], error)
+	// Stage a typed runtime patch on the server's one open update batch.
+	StageServerRuntimeUpdate(context.Context, *connect.Request[v1.StageServerRuntimeUpdateRequest]) (*connect.Response[v1.StageServerRuntimeUpdateResponse], error)
 	// Remove server and data
 	DeleteServer(context.Context, *connect.Request[v1.DeleteServerRequest]) (*connect.Response[v1.DeleteServerResponse], error)
 	// Start server container
 	StartServer(context.Context, *connect.Request[v1.StartServerRequest]) (*connect.Response[v1.StartServerResponse], error)
 	// Stop server container
 	StopServer(context.Context, *connect.Request[v1.StopServerRequest]) (*connect.Response[v1.StopServerResponse], error)
+	// Pause server container with cgroup freezer
+	PauseServer(context.Context, *connect.Request[v1.PauseServerRequest]) (*connect.Response[v1.PauseServerResponse], error)
+	// Stop server container into deep sleep
+	DeepSleepServer(context.Context, *connect.Request[v1.DeepSleepServerRequest]) (*connect.Response[v1.DeepSleepServerResponse], error)
 	// Stop and start container
 	RestartServer(context.Context, *connect.Request[v1.RestartServerRequest]) (*connect.Response[v1.RestartServerResponse], error)
 	// Destroy and recreate container from scratch
@@ -416,10 +511,28 @@ func NewServerServiceHandler(svc ServerServiceHandler, opts ...connect.HandlerOp
 		connect.WithSchema(serverServiceMethods.ByName("CreateServer")),
 		connect.WithHandlerOptions(opts...),
 	)
+	serverServiceExportServerArchiveHandler := connect.NewUnaryHandler(
+		ServerServiceExportServerArchiveProcedure,
+		svc.ExportServerArchive,
+		connect.WithSchema(serverServiceMethods.ByName("ExportServerArchive")),
+		connect.WithHandlerOptions(opts...),
+	)
+	serverServicePreviewServerArchiveHandler := connect.NewUnaryHandler(
+		ServerServicePreviewServerArchiveProcedure,
+		svc.PreviewServerArchive,
+		connect.WithSchema(serverServiceMethods.ByName("PreviewServerArchive")),
+		connect.WithHandlerOptions(opts...),
+	)
 	serverServiceUpdateServerHandler := connect.NewUnaryHandler(
 		ServerServiceUpdateServerProcedure,
 		svc.UpdateServer,
 		connect.WithSchema(serverServiceMethods.ByName("UpdateServer")),
+		connect.WithHandlerOptions(opts...),
+	)
+	serverServiceStageServerRuntimeUpdateHandler := connect.NewUnaryHandler(
+		ServerServiceStageServerRuntimeUpdateProcedure,
+		svc.StageServerRuntimeUpdate,
+		connect.WithSchema(serverServiceMethods.ByName("StageServerRuntimeUpdate")),
 		connect.WithHandlerOptions(opts...),
 	)
 	serverServiceDeleteServerHandler := connect.NewUnaryHandler(
@@ -438,6 +551,18 @@ func NewServerServiceHandler(svc ServerServiceHandler, opts ...connect.HandlerOp
 		ServerServiceStopServerProcedure,
 		svc.StopServer,
 		connect.WithSchema(serverServiceMethods.ByName("StopServer")),
+		connect.WithHandlerOptions(opts...),
+	)
+	serverServicePauseServerHandler := connect.NewUnaryHandler(
+		ServerServicePauseServerProcedure,
+		svc.PauseServer,
+		connect.WithSchema(serverServiceMethods.ByName("PauseServer")),
+		connect.WithHandlerOptions(opts...),
+	)
+	serverServiceDeepSleepServerHandler := connect.NewUnaryHandler(
+		ServerServiceDeepSleepServerProcedure,
+		svc.DeepSleepServer,
+		connect.WithSchema(serverServiceMethods.ByName("DeepSleepServer")),
 		connect.WithHandlerOptions(opts...),
 	)
 	serverServiceRestartServerHandler := connect.NewUnaryHandler(
@@ -490,14 +615,24 @@ func NewServerServiceHandler(svc ServerServiceHandler, opts ...connect.HandlerOp
 			serverServiceGetNextAvailablePortHandler.ServeHTTP(w, r)
 		case ServerServiceCreateServerProcedure:
 			serverServiceCreateServerHandler.ServeHTTP(w, r)
+		case ServerServiceExportServerArchiveProcedure:
+			serverServiceExportServerArchiveHandler.ServeHTTP(w, r)
+		case ServerServicePreviewServerArchiveProcedure:
+			serverServicePreviewServerArchiveHandler.ServeHTTP(w, r)
 		case ServerServiceUpdateServerProcedure:
 			serverServiceUpdateServerHandler.ServeHTTP(w, r)
+		case ServerServiceStageServerRuntimeUpdateProcedure:
+			serverServiceStageServerRuntimeUpdateHandler.ServeHTTP(w, r)
 		case ServerServiceDeleteServerProcedure:
 			serverServiceDeleteServerHandler.ServeHTTP(w, r)
 		case ServerServiceStartServerProcedure:
 			serverServiceStartServerHandler.ServeHTTP(w, r)
 		case ServerServiceStopServerProcedure:
 			serverServiceStopServerHandler.ServeHTTP(w, r)
+		case ServerServicePauseServerProcedure:
+			serverServicePauseServerHandler.ServeHTTP(w, r)
+		case ServerServiceDeepSleepServerProcedure:
+			serverServiceDeepSleepServerHandler.ServeHTTP(w, r)
 		case ServerServiceRestartServerProcedure:
 			serverServiceRestartServerHandler.ServeHTTP(w, r)
 		case ServerServiceRecreateServerProcedure:
@@ -543,8 +678,20 @@ func (UnimplementedServerServiceHandler) CreateServer(context.Context, *connect.
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("carbonpanel.v1.ServerService.CreateServer is not implemented"))
 }
 
+func (UnimplementedServerServiceHandler) ExportServerArchive(context.Context, *connect.Request[v1.ExportServerArchiveRequest]) (*connect.Response[v1.ExportServerArchiveResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("carbonpanel.v1.ServerService.ExportServerArchive is not implemented"))
+}
+
+func (UnimplementedServerServiceHandler) PreviewServerArchive(context.Context, *connect.Request[v1.PreviewServerArchiveRequest]) (*connect.Response[v1.PreviewServerArchiveResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("carbonpanel.v1.ServerService.PreviewServerArchive is not implemented"))
+}
+
 func (UnimplementedServerServiceHandler) UpdateServer(context.Context, *connect.Request[v1.UpdateServerRequest]) (*connect.Response[v1.UpdateServerResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("carbonpanel.v1.ServerService.UpdateServer is not implemented"))
+}
+
+func (UnimplementedServerServiceHandler) StageServerRuntimeUpdate(context.Context, *connect.Request[v1.StageServerRuntimeUpdateRequest]) (*connect.Response[v1.StageServerRuntimeUpdateResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("carbonpanel.v1.ServerService.StageServerRuntimeUpdate is not implemented"))
 }
 
 func (UnimplementedServerServiceHandler) DeleteServer(context.Context, *connect.Request[v1.DeleteServerRequest]) (*connect.Response[v1.DeleteServerResponse], error) {
@@ -557,6 +704,14 @@ func (UnimplementedServerServiceHandler) StartServer(context.Context, *connect.R
 
 func (UnimplementedServerServiceHandler) StopServer(context.Context, *connect.Request[v1.StopServerRequest]) (*connect.Response[v1.StopServerResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("carbonpanel.v1.ServerService.StopServer is not implemented"))
+}
+
+func (UnimplementedServerServiceHandler) PauseServer(context.Context, *connect.Request[v1.PauseServerRequest]) (*connect.Response[v1.PauseServerResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("carbonpanel.v1.ServerService.PauseServer is not implemented"))
+}
+
+func (UnimplementedServerServiceHandler) DeepSleepServer(context.Context, *connect.Request[v1.DeepSleepServerRequest]) (*connect.Response[v1.DeepSleepServerResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("carbonpanel.v1.ServerService.DeepSleepServer is not implemented"))
 }
 
 func (UnimplementedServerServiceHandler) RestartServer(context.Context, *connect.Request[v1.RestartServerRequest]) (*connect.Response[v1.RestartServerResponse], error) {

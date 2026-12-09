@@ -200,9 +200,11 @@ one at https://mozilla.org/MPL/2.0/.
 	<!-- Icon + Name -->
 	<div class="flex min-w-0 flex-1 items-center gap-1.5 pl-1 font-mono">
 		<Icon class="h-4 w-4 shrink-0 {file.isDir ? 'text-accent-text' : 'text-muted-foreground'}" />
-		<span class="truncate text-foreground"
-			>{file.name}{#if file.isDir}/{/if}</span
-		>
+		<!-- CSS truncates the text at narrow widths; the DOM keeps the full
+		     name, and the title exposes it visually on hover. -->
+		<span class="truncate text-foreground" title={file.isDir ? `${file.name}/` : file.name}>
+			{file.name}{#if file.isDir}/{/if}
+		</span>
 	</div>
 
 	<!-- Size (right-aligned) -->

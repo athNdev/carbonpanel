@@ -3,7 +3,14 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { create } from '@bufbuild/protobuf';
 import { ListBindingsResponseSchema } from '../../proto/carbonpanel/v1/world_pb';
-import { runningWorld, readServerRows } from './running-worlds';
+import { decodeWorldKey, encodeWorldKey } from '../worldview/world-ref';
+import { WorldRefSchema, WorldRef_Kind } from '../../proto/carbonpanel/v1/worldview_pb';
+import {
+	runningWorld,
+	runningWorldMapKey,
+	runningWorldMapRef,
+	readServerRows
+} from './running-worlds';
 
 test('only the binding of the configured server and level identifies a managed world', () => {
 	const response = create(ListBindingsResponseSchema, {
@@ -21,6 +28,52 @@ test('only the binding of the configured server and level identifies a managed w
 	assert.equal(runningWorld('other', response).revision, 'other-revision');
 	response.configuredLevelName = '';
 	assert.equal(runningWorld('server', response).state, 'unknown');
+});
+
+test('a map key carries the exact running server and level', () => {
+	const key = runningWorldMapKey('server-a', 'custom_world');
+	const ref = decodeWorldKey(key);
+	assert.ok(ref);
+	assert.equal(ref.kind, WorldRef_Kind.SERVER_LOCAL);
+	assert.equal(ref.serverId, 'server-a');
+	assert.equal(ref.levelName, 'custom_world');
+	assert.equal(runningWorldMapKey('', 'custom_world'), '');
+	assert.equal(runningWorldMapKey('server-a', ''), '');
+});
+
+test('the library map accepts only a non-empty server-local world reference', () => {
+	const key = runningWorldMapKey('server-a', 'custom_world');
+	assert.equal(runningWorldMapRef(key)?.serverId, 'server-a');
+	assert.equal(runningWorldMapRef(key)?.levelName, 'custom_world');
+
+	const wrongKind = encodeWorldKey(
+		create(WorldRefSchema, {
+			kind: WorldRef_Kind.LIBRARY_BINDING,
+			serverId: 'server-a',
+			levelName: 'custom_world',
+			bindingId: 'binding-a'
+		})
+	);
+	assert.equal(runningWorldMapRef(wrongKind), null, 'a library binding is not a live map');
+
+	for (const [label, serverId, levelName] of [
+		['missing server', '', 'custom_world'],
+		['missing level', 'server-a', ''],
+		['both empty', '', '']
+	] as const) {
+		const empty = encodeWorldKey(
+			create(WorldRefSchema, {
+				kind: WorldRef_Kind.SERVER_LOCAL,
+				serverId,
+				levelName
+			})
+		);
+		assert.equal(runningWorldMapRef(empty), null, `${label} must not open a workspace`);
+	}
+
+	assert.equal(runningWorldMapRef(''), null);
+	assert.equal(runningWorldMapRef(undefined), null);
+	assert.equal(runningWorldMapRef('w1.not-json'), null);
 });
 
 test('server reads are bounded and failed rows remain unknown', async () => {

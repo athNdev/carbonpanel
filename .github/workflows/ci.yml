@@ -25,10 +25,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: python3 -m unittest scripts.test_release scripts.test_docs_publication_gate scripts.test_go_mod_download scripts.test_runtime_artifacts
+        with:
+          # The historical-version proposal validates exact tag objects and
+          # ancestry against the recorded origin/main base; a shallow checkout
+          # has neither the tags nor the history. PR merge refs do not fetch
+          # tags by default even with full history, so request them explicitly.
+          fetch-depth: 0
+          fetch-tags: true
+      - run: python3 -m unittest scripts.test_release scripts.test_docs_publication_gate scripts.test_go_mod_download scripts.test_runtime_artifacts scripts.test_historical_version_proposal scripts.test_acceptance_matrix
       - run: python3 -m unittest scripts.test_validate_mcp_server_json
       # Offline only: this PR test never authenticates or writes Docker Hub.
-      - run: python3 -m unittest scripts.test_dockerhub_description scripts.test_version_bump_channels scripts.test_dockerhub_publication_guard
+      - run: python3 -m unittest scripts.test_dockerhub_description scripts.test_version_bump_channels scripts.test_dockerhub_publication_guard scripts.test_dockerhub_tag_cleanup
 
   proxmox-installer:
     name: Proxmox installer fixtures
@@ -160,11 +167,38 @@ jobs:
 
       # Gate changed lines while publishing the complete compatible-toolchain
       # report below. Historical debt is visible without blocking unrelated work.
-      - name: golangci-lint (new/changed code only)
+      #
+      # Do not use the action's only-new-issues for pull requests: it fetches
+      # the PR diff through the GitHub API, which rejects diffs over 20,000
+      # lines before lint runs. Compare against the exact PR base commit
+      # instead; the checkout above has full history (fetch-depth: 0).
+      - name: golangci-lint (changed lines vs pull request base)
+        if: github.event_name == 'pull_request'
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9
         with:
           version: v2.13.2
-          only-new-issues: true
+          only-new-issues: 'false'
+          args: --new-from-rev=${{ github.event.pull_request.base.sha }}
+
+      # A push has no pull_request base. github.event.before is the previous
+      # tip of main, so gate only commits introduced by this push.
+      - name: golangci-lint (changed lines since previous main commit)
+        if: github.event_name == 'push' && github.event.before != '' && github.event.before != '0000000000000000000000000000000000000000'
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9
+        with:
+          version: v2.13.2
+          only-new-issues: 'false'
+          args: --new-from-rev=${{ github.event.before }}
+
+      # New branches, tags and non-push/non-PR events have no usable base
+      # commit. Preserve the current behavior instead of passing an empty or
+      # all-zero revision to --new-from-rev.
+      - name: golangci-lint (changed lines only, no usable base)
+        if: github.event_name != 'pull_request' && (github.event.before == '' || github.event.before == '0000000000000000000000000000000000000000')
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9
+        with:
+          version: v2.13.2
+          only-new-issues: 'true'
 
       - name: Record full lint debt
         if: always()
@@ -229,10 +263,16 @@ jobs:
   test-race:
     name: Go Race Detector
     runs-on: ubuntu-latest
-    # internal/rpc/services takes ~513s under -race, close to Go's 10m default
-    # per-binary timeout. Keep every package and test, raise only the package
-    # timeout, and bound the overall job.
-    timeout-minutes: 30
+    # internal/rpc/services is the long pole under -race: green runs measured
+    # 738-947s earlier, 1365s on 2026-12-09, and the package timed out at the
+    # 1500s (25m) per-binary cap twice on 2026-12-09 (main c37ce2b75 run
+    # 48238977624 and PR #929 run 48241970349 attempt 1). The per-binary
+    # timeout is now 35m, leaving ~1.5x headroom over the slowest green run,
+    # and the job limit is 60m to absorb setup and the rest of the package
+    # set. Keep every package and test unchanged. If internal/rpc/services
+    # passes 30m, the next step is to shard that package rather than raise
+    # this budget again.
+    timeout-minutes: 60
 
     steps:
       - name: Checkout Repository
@@ -252,7 +292,7 @@ jobs:
         run: python3 scripts/go_mod_download.py
 
       - name: Run race detector
-        run: go test -race -timeout 20m -count=1 ./internal/rpc/... ./internal/auth/ ./internal/reconciler/ ./internal/scheduler/ ./internal/docker/ ./internal/activity/ ./internal/metrics/ ./internal/proxy/ ./internal/db/ ./internal/ws/ ./internal/s3/ ./internal/snapshot/ ./internal/module/
+        run: go test -race -timeout 35m -count=1 ./internal/rpc/... ./internal/auth/ ./internal/reconciler/ ./internal/scheduler/ ./internal/docker/ ./internal/activity/ ./internal/metrics/ ./internal/proxy/ ./internal/db/ ./internal/ws/ ./internal/s3/ ./internal/snapshot/ ./internal/module/
 
   lint-proto:
     name: Proto Lint

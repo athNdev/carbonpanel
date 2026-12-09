@@ -75,10 +75,14 @@ func registerFamilyRPCHandlers(mux *http.ServeMux, ic connect.UnaryInterceptorFu
 	registerOK[v1.GetServerLogsRequest, v1.GetServerLogsResponse](mux, "/carbonpanel.v1.ServerService/GetServerLogs", ic, "")
 	registerOK[v1.ClearServerLogsRequest, v1.ClearServerLogsResponse](mux, "/carbonpanel.v1.ServerService/ClearServerLogs", ic, "")
 	registerOK[v1.GetNextAvailablePortRequest, v1.GetNextAvailablePortResponse](mux, "/carbonpanel.v1.ServerService/GetNextAvailablePort", ic, "")
+	registerOK[v1.ExportServerArchiveRequest, v1.ExportServerArchiveResponse](mux, "/carbonpanel.v1.ServerService/ExportServerArchive", ic, "")
+	registerOK[v1.PreviewServerArchiveRequest, v1.PreviewServerArchiveResponse](mux, "/carbonpanel.v1.ServerService/PreviewServerArchive", ic, "")
 	registerOK[v1.CreateServerRequest, v1.CreateServerResponse](mux, "/carbonpanel.v1.ServerService/CreateServer", ic, "")
 	registerOK[v1.UpdateServerRequest, v1.UpdateServerResponse](mux, "/carbonpanel.v1.ServerService/UpdateServer", ic, "")
 	registerOK[v1.DeleteServerRequest, v1.DeleteServerResponse](mux, "/carbonpanel.v1.ServerService/DeleteServer", ic, "")
 	registerOK[v1.RecreateServerRequest, v1.RecreateServerResponse](mux, "/carbonpanel.v1.ServerService/RecreateServer", ic, "")
+	registerOK[v1.PauseServerRequest, v1.PauseServerResponse](mux, "/carbonpanel.v1.ServerService/PauseServer", ic, "")
+	registerOK[v1.DeepSleepServerRequest, v1.DeepSleepServerResponse](mux, "/carbonpanel.v1.ServerService/DeepSleepServer", ic, "")
 	registerOK[v1.SendCommandRequest, v1.SendCommandResponse](mux, "/carbonpanel.v1.ServerService/SendCommand", ic, "")
 	registerOK[v1.UploadToMCLogsRequest, v1.UploadToMCLogsResponse](mux, "/carbonpanel.v1.ServerService/UploadToMCLogs", ic, "")
 	registerOK[v1.MigrateServerRequest, v1.MigrateServerResponse](mux, "/carbonpanel.v1.ServerService/MigrateServer", ic, "")
@@ -226,7 +230,7 @@ func newFamilyFixture(t *testing.T) *famFixture {
 		role  string
 		perms []rbac.Permission
 	}{
-		"serverOps": {"u-server-ops", "server-ops", append(globalPerms("servers", "read", "start", "stop", "restart", "update", "create", "delete", "command"), globalPerms("servers", "read")...)},
+		"serverOps": {"u-server-ops", "server-ops", append(globalPerms("servers", "read", "start", "stop", "restart", "update", "create", "delete", "command"), globalPerms("files", "read")...)},
 		"configOps": {"u-config-ops", "config-ops", append(globalPerms("server_config", "read", "update"), globalPerms("settings", "read", "update")...)},
 		"taskOps":   {"u-task-ops", "task-ops", globalPerms("tasks", "read", "create", "update", "delete")},
 		"observer":  {"u-observer", "observer", append(append(globalPerms("activity", "read"), globalPerms("support", "read", "create")...), append(globalPerms("servers", "read"), globalPerms("nodes", "read")...)...)},
@@ -266,14 +270,18 @@ type famCase struct {
 
 func famCases() []famCase {
 	return []famCase{
-		// ServerService — 11
+		// ServerService — 13
 		{"server", "get_server_logs", map[string]any{"id": "srv-1", "tail": 10}, "serverOps", true},
 		{"server", "clear_server_logs", map[string]any{"id": "srv-1", "confirm": true}, "serverOps", true},
 		{"server", "get_next_available_port", map[string]any{}, "serverOps", true},
+		{"server", "export_server_archive", map[string]any{"server_id": "srv-1", "format": "zip"}, "serverOps", true},
+		{"server", "preview_server_archive", map[string]any{"upload_id": "upload-1"}, "serverOps", true},
 		{"server", "create_server", map[string]any{"name": "srv-2", "mc_version": "1.21.4", "mod_loader": "fabric", "request_id": "req-1", "confirm": true}, "serverOps", true},
 		{"server", "update_server", map[string]any{"id": "srv-1", "name": "renamed", "confirm": true}, "serverOps", true},
 		{"server", "delete_server", map[string]any{"id": "srv-1", "keep_data": true, "confirm": true}, "serverOps", true},
 		{"server", "recreate_server", map[string]any{"id": "srv-1", "confirm": true}, "serverOps", true},
+		{"server", "pause_server", map[string]any{"id": "srv-1", "request_id": "req-pause-1", "confirm": true}, "serverOps", true},
+		{"server", "deep_sleep_server", map[string]any{"id": "srv-1", "request_id": "req-sleep-1", "confirm": true}, "serverOps", true},
 		{"server", "send_command", map[string]any{"id": "srv-1", "command": "list", "confirm": true}, "serverOps", true},
 		{"server", "upload_to_mclogs", map[string]any{"id": "srv-1", "confirm": true}, "serverOps", true},
 		{"server", "migrate_server", map[string]any{"id": "srv-1", "target_node_id": "node-1", "request_id": "req-2", "confirm": true}, "serverOps", true},
@@ -330,12 +338,12 @@ func famCases() []famCase {
 }
 
 func TestFamilyServerDescriptorInventory(t *testing.T) {
-	if len(FamilyServerDescriptors) != 52 {
-		t.Fatalf("listed RPC descriptors = %d, want 52", len(FamilyServerDescriptors))
+	if len(FamilyServerDescriptors) != 56 {
+		t.Fatalf("listed RPC descriptors = %d, want 56", len(FamilyServerDescriptors))
 	}
 	included := FamilyServerIncludedDescriptors()
-	if len(included) != FamilyServerToolCount || FamilyServerReachableCount() != 51 {
-		t.Fatalf("included=%d count=%d reachable=%d, want 51 each", len(included), FamilyServerToolCount, FamilyServerReachableCount())
+	if len(included) != FamilyServerToolCount || FamilyServerReachableCount() != 55 {
+		t.Fatalf("included=%d count=%d reachable=%d, want 55 each", len(included), FamilyServerToolCount, FamilyServerReachableCount())
 	}
 	excluded := FamilyServerExcludedDescriptors()
 	if len(excluded) != FamilyServerExcludedRPCCount || excluded[0].Name != "scan_nodes" {
@@ -347,8 +355,8 @@ func TestFamilyServerDescriptorInventory(t *testing.T) {
 	if len(FamilyServerExcludedSurfaces) != 11 {
 		t.Fatalf("excluded surfaces = %d, want 11", len(FamilyServerExcludedSurfaces))
 	}
-	if got := FamilyServerListedCount(); got != 63 {
-		t.Fatalf("listed count = %d, want 63", got)
+	if got := FamilyServerListedCount(); got != 67 {
+		t.Fatalf("listed count = %d, want 67", got)
 	}
 	if len(famCases()) != FamilyServerReachableCount() {
 		t.Fatalf("test cases = %d, reachable tools = %d", len(famCases()), FamilyServerReachableCount())
@@ -465,12 +473,23 @@ func TestFamilyServerUnauthenticated(t *testing.T) {
 
 func TestFamilyServerConfirmationAndBounds(t *testing.T) {
 	f := newFamilyFixture(t)
+	invocationRecorder.enable()
+	t.Cleanup(invocationRecorder.disable)
+
+	// Confirmed counterparts come from the single verified case table so this
+	// test cannot drift from the successful invocation fixtures.
+	valid := make(map[string]map[string]any, len(famCases()))
+	for _, tc := range famCases() {
+		valid[tc.tool] = tc.args
+	}
 	negatives := []struct {
 		tool string
 		args map[string]any
 		kind string
 	}{
 		{"update_server", map[string]any{"id": "srv-1", "name": "x"}, ErrKindConfirmationRequired},
+		{"pause_server", map[string]any{"id": "srv-1", "request_id": "req-pause-1"}, ErrKindConfirmationRequired},
+		{"deep_sleep_server", map[string]any{"id": "srv-1", "request_id": "req-sleep-1"}, ErrKindConfirmationRequired},
 		{"delete_server", map[string]any{"id": "srv-1", "confirm": true}, ErrKindInvalidArguments},
 		{"send_command", map[string]any{"id": "srv-1", "command": "rm -rf /", "confirm": true}, ErrKindInvalidArguments},
 		{"get_server_logs", map[string]any{"id": "srv-1", "tail": 5000}, ErrKindInvalidArguments},
@@ -480,7 +499,38 @@ func TestFamilyServerConfirmationAndBounds(t *testing.T) {
 	}
 	for _, n := range negatives {
 		t.Run(n.tool+"/negative", func(t *testing.T) {
+			before := len(invocationRecorder.snapshot())
 			_ = assertStructuredError(t, callTool(t, f.sessions["serverOps"], n.tool, n.args), n.tool, n.kind)
+			if n.kind != ErrKindConfirmationRequired {
+				return
+			}
+			d, ok := FamilyServerDescriptor(n.tool)
+			if !ok {
+				t.Fatalf("no descriptor for %s", n.tool)
+			}
+			// The refusal must happen before any typed RPC is sent.
+			for _, rec := range invocationRecorder.snapshot()[before:] {
+				if rec.Procedure == d.Procedure {
+					t.Fatalf("%s: unconfirmed call reached typed handler %s", n.tool, d.Procedure)
+				}
+			}
+			args, ok := valid[n.tool]
+			if !ok {
+				t.Fatalf("%s: no confirmed invocation case", n.tool)
+			}
+			before = len(invocationRecorder.snapshot())
+			assertSuccess(t, callTool(t, f.sessions["serverOps"], n.tool, args), n.tool)
+			reached := false
+			for _, rec := range invocationRecorder.snapshot()[before:] {
+				if rec.Procedure == d.Procedure {
+					reached = true
+					assertTypedFields(t, n.tool, args, rec.Msg)
+					break
+				}
+			}
+			if !reached {
+				t.Fatalf("%s: confirmed call did not reach typed handler %s", n.tool, d.Procedure)
+			}
 		})
 	}
 }

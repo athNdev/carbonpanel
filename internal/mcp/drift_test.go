@@ -100,8 +100,9 @@ func TestCoverageDriftGate(t *testing.T) {
 	}
 	// OSS-387 added the three controller-owned bounded-frame transport RPCs
 	// (OpenStream/ReadStreamFrame/CloseStream) to the mounted FileService.
-	if len(mounted) != 241 {
-		t.Fatalf("expected 241 mounted RPCs, got %d", len(mounted))
+	// OSS-508 added ProxyService.StageServerRouting for staged routing changes.
+	if len(mounted) != 247 {
+		t.Fatalf("expected 247 mounted RPCs, got %d", len(mounted))
 	}
 
 	// Catalog is the declared table after exposure overrides are applied.
@@ -235,6 +236,86 @@ func TestNewServiceFamiliesRequirePostStableBuild(t *testing.T) {
 		}
 		if count == 0 {
 			t.Errorf("no catalog entries for %s", service)
+		}
+	}
+}
+
+func TestPauseAndDeepSleepServerDeclareServerModesBuild(t *testing.T) {
+	const wantServerModesBuild PanelBuild = "post-v1.0.40+975ea3d43246095176d0813620c790ffc3c74125"
+	if PanelBuildServerModes != wantServerModesBuild {
+		t.Fatalf("PanelBuildServerModes = %q, want %q", PanelBuildServerModes, wantServerModesBuild)
+	}
+
+	byMethod := make(map[string]CatalogEntry, len(rawCatalogEntries))
+	byProcedure := make(map[string]CatalogEntry, len(rawCatalogEntries))
+	for _, e := range rawCatalogEntries {
+		byProcedure[e.Procedure] = e
+		if e.Service == "carbonpanel.v1.ServerService" {
+			byMethod[e.Method] = e
+		}
+	}
+
+	for _, method := range []string{"PauseServer", "DeepSleepServer"} {
+		e, ok := byMethod[method]
+		if !ok {
+			t.Fatalf("missing ServerService catalog entry for %s", method)
+		}
+		if e.Build == PanelBuildStableV140 {
+			t.Errorf("%s build %q should not declare stable v1.0.40", method, e.Build)
+		}
+		if e.Build != PanelBuildServerModes {
+			t.Errorf("%s build %q, want %q", method, e.Build, PanelBuildServerModes)
+		}
+	}
+
+	// The capability error surfaced to callers is derived from the catalog
+	// entry, so assert the exposed tool specs resolve to the same marker.
+	for _, method := range []string{"PauseServer", "DeepSleepServer"} {
+		procedure := "/carbonpanel.v1.ServerService/" + method
+		var spec ToolSpec
+		found := false
+		for _, s := range exposedTools {
+			if s.Procedure == procedure {
+				spec, found = s, true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("no exposed tool for %s", procedure)
+		}
+		if got := DeclaredBuild(spec); got != PanelBuildServerModes {
+			t.Errorf("%s DeclaredBuild = %q, want %q", procedure, got, PanelBuildServerModes)
+		}
+	}
+
+	// Older ServerService tools keep their existing markers.
+	stableMethods := []string{"StartServer", "StopServer", "RestartServer", "GetServer", "ListServers"}
+	for _, method := range stableMethods {
+		e, ok := byMethod[method]
+		if !ok {
+			t.Fatalf("missing ServerService catalog entry for %s", method)
+		}
+		if e.Build != PanelBuildStableV140 {
+			t.Errorf("%s build %q, want %q", method, e.Build, PanelBuildStableV140)
+		}
+	}
+	if e := byMethod["ExportServerArchive"]; e.Build != PanelBuildServerPortability {
+		t.Errorf("ExportServerArchive build %q, want %q", e.Build, PanelBuildServerPortability)
+	}
+	if e := byMethod["PreviewServerArchive"]; e.Build != PanelBuildServerPortability {
+		t.Errorf("PreviewServerArchive build %q, want %q", e.Build, PanelBuildServerPortability)
+	}
+
+	// famDesc and cataloggen declare builds independently; every family
+	// descriptor must agree with the generated catalog so they cannot drift.
+	for _, d := range FamilyServerDescriptors {
+		e, ok := byProcedure[d.Procedure]
+		if !ok {
+			t.Errorf("family descriptor %s has no catalog entry for %s", d.Name, d.Procedure)
+			continue
+		}
+		if d.Build != e.Build {
+			t.Errorf("%s: family descriptor build %q, catalog build %q", d.Name, d.Build, e.Build)
 		}
 	}
 }

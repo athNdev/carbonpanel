@@ -59,7 +59,21 @@ PAGES_DEPLOY_STEPS = {
     "Deploy the exact prior stable docs bytes": "github-pages-prior-stable",
 }
 PAGES_ARTIFACT_NAMES = tuple(dict.fromkeys(PAGES_DEPLOY_STEPS.values()))
+# A rollback deployment restores bytes produced by an earlier commit; its own
+# deployment SHA is only the SHA of the restoring run, never the live source.
+PAGES_ROLLBACK_ARTIFACT_NAMES = frozenset({
+    "github-pages-prior", "github-pages-prior-stable",
+})
+PAGES_ROLLBACK_DEPLOY_STEPS = frozenset(
+    name for name, artifact in PAGES_DEPLOY_STEPS.items()
+    if artifact in PAGES_ROLLBACK_ARTIFACT_NAMES)
 PAGES_ENVIRONMENT = "github-pages"
+PAGES_DEPLOYMENT_PAGE_SIZE = 20
+# A deployment record can be a failed or skipped-only job that never deployed
+# Pages. Scan a bounded, deterministic number of pages for the newest real
+# deploy instead of trusting one fixed recent page.
+PAGES_DEPLOYMENT_MAX_PAGES = 5
+PAGES_DEPLOYMENT_EXHAUSTED = "no actual successful github-pages deploy step was observed"
 LIVE_INDEX_URL = "https://carbonpanel.dev/version-index.json"
 DEPLOYMENT_STATES = frozenset({
     "success", "in_progress", "queued", "waiting", "pending",
@@ -147,8 +161,8 @@ def validate_channel_contract(document, stable_source=None):
                 problems.append(f"{name}.{key} must be the full-SHA commit URL")
     stable = channels["stable"]
     simage = stable.get("image", {}) if isinstance(stable, dict) else {}
-    if simage.get("tag") != "latest" or simage.get("stable_alias") != "stable":
-        problems.append("stable must pin latest and the stable alias")
+    if simage.get("tag") not in ("stable", "latest") or simage.get("stable_alias") != "stable":
+        problems.append("stable must pin the stable alias or the legacy latest alias")
     expected = stable_identity(stable_source) if stable_source is not None else STABLE_BASELINE
     actual = {"tag": stable.get("tag"), "version": stable.get("version"),
               "commit": stable.get("commit"), "digest": simage.get("digest")}
@@ -225,7 +239,8 @@ def qualify_public_stable(document, repository):
                                                        [[latest]], git_tag=tag)
     if not verified:
         raise ValueError("Stable release provenance failed: " + reason)
-    for reference in ("latest", "stable", stable["version"]):
+    references = ("latest", "stable", stable["version"]) if legacy else ("stable", "latest")
+    for reference in references:
         observations = release.channel_observe(reference)
         if legacy and reference == "stable" and all(
                 observations.get(registry, [None])[0] == "absent"
@@ -544,6 +559,7 @@ def pages_deployment_identity(deployments, statuses_by_id, get_job,
         return None, "no github-pages deployment was observed"
     candidates.sort(key=lambda item: (str(item.get("created_at") or ""),
                                       int(item.get("id") or 0)), reverse=True)
+    unverified = []
     for deployment in candidates:
         statuses = statuses_by_id.get(str(deployment.get("id"))) or []
         if not statuses:
@@ -572,18 +588,36 @@ def pages_deployment_identity(deployments, statuses_by_id, get_job,
             if artifact_name:
                 steps.append((step, artifact_name))
         if not steps:
-            return None, f"deployment {deployment.get('id')} has no recognized Pages deploy steps"
+            # The job completed without ever running a recognized Pages deploy
+            # step (for example it failed before reaching the deploy lane).
+            # Such a record served no Pages bytes: treat it as a no-op and
+            # keep looking for an older deployment that really deployed.
+            continue
         attempted = [entry for entry in steps if entry[0].get("conclusion") != "skipped"]
         if not attempted:
             continue
         step, artifact_name = max(attempted, key=lambda entry: entry[0]["number"])
         if step.get("conclusion") != "success":
-            return None, f"deployment {deployment.get('id')} has an unverified final Pages step"
+            # A completed but unsuccessful Pages deploy step does not prove the
+            # bytes it may have written. It is not silently trusted and it is
+            # not fatal on its own: remember it and keep looking for an older
+            # deployment whose deploy step really succeeded. Every caller must
+            # re-prove the resolved artifact against live bytes before it
+            # writes (fetch-prior-pages requires exact equality), so an older
+            # verified deployment stays a safe baseline. Returning fatal here
+            # instead let one failed rollback step wedge every later run, since
+            # no publication could ever replace the poisoned record.
+            unverified.append(str(deployment.get("id")))
+            continue
         return {"deployment_id": str(deployment.get("id")), "run_id": run_id,
                 "sha": str(deployment.get("sha") or ""),
                 "job_id": job_id, "deploy_step": step["name"], "artifact_name": artifact_name,
-                "environment": environment, "state": "success"}, ""
-    return None, "no actual successful github-pages deploy step was observed"
+                "environment": environment, "state": "success",
+                "degraded": bool(unverified), "degraded_from": unverified}, ""
+    if unverified:
+        return None, (f"{PAGES_DEPLOYMENT_EXHAUSTED}; unverified Pages steps on "
+                      f"deployment(s) {', '.join(unverified)}")
+    return None, PAGES_DEPLOYMENT_EXHAUSTED
 
 
 def pages_baseline_artifact(identity, artifacts):
@@ -605,6 +639,135 @@ def pages_baseline_artifact(identity, artifacts):
             "artifact_verified": True}, ""
 
 
+def _scalar_text(value):
+    """Normalize a usable metadata scalar, or None when the value is not one."""
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        return value
+    return None
+
+
+def pages_baseline_is_rollback(identity):
+    """Whether the last successful deploy step restored prior bytes."""
+    if not isinstance(identity, dict):
+        return False
+    deploy_step = identity.get("deploy_step")
+    artifact_name = identity.get("artifact_name")
+    return ((isinstance(deploy_step, str) and deploy_step in PAGES_ROLLBACK_DEPLOY_STEPS)
+            or (isinstance(artifact_name, str)
+                and artifact_name in PAGES_ROLLBACK_ARTIFACT_NAMES))
+
+
+def qualify_pages_baseline_provenance(identity, artifacts, live_bytes, read_artifact,
+                                      same_bytes=None, rebuild_from_sha=None):
+    """Qualify the retained source of live Pages bytes before using it.
+
+    The only acceptable baseline is an exact retained artifact whose bytes equal
+    the live bytes. A rollback-shaped deployment restored prior bytes, so its
+    own deployment SHA is NOT a live-byte source; a SHA rebuild is refused even
+    when it is offered. ``artifacts=None`` means no artifact listing is
+    available (only the deployment SHA); an empty sequence means a listing was
+    observed with zero artifacts, and any other artifact shape is treated as an
+    unavailable listing. ``live_bytes`` must be non-empty bytes; anything else is
+    refused rather than compared. ``read_artifact`` and ``same_bytes`` are
+    injected so the decision is pure and testable without network access.
+    ``rebuild_from_sha`` is accepted solely to prove it is never invoked.
+    """
+    same_bytes = same_bytes or (lambda left, right: left == right)
+    # A missing or non-sequence listing carries no artifact evidence; iterating
+    # a hostile scalar would raise instead of refusing.
+    if not isinstance(artifacts, (list, tuple)):
+        artifacts = None
+    record = identity if isinstance(identity, dict) else {}
+    deploy_step = _scalar_text(record.get("deploy_step"))
+    artifact_name = _scalar_text(record.get("artifact_name"))
+    metadata_valid = deploy_step is not None and artifact_name is not None
+    record = {**record, "deploy_step": deploy_step or "",
+              "artifact_name": artifact_name or ""}
+    rollback_shaped = pages_baseline_is_rollback(record)
+    live_available = isinstance(live_bytes, (bytes, bytearray)) and len(live_bytes) > 0
+    live_hash = "sha256:" + sha256_bytes(live_bytes) if live_available else ""
+
+    def decision(accepted, reason, artifact=None, detail=""):
+        artifact = artifact if isinstance(artifact, dict) else {}
+        return {
+            "accepted": accepted,
+            "verified": accepted,
+            "reason": reason,
+            "baseline_source": "exact_artifact" if accepted else "",
+            # No SHA build occurs here, so an accepted forward deployment is
+            # sourced from its exact artifact; only a rollback restores prior bytes.
+            "live_byte_source": (
+                "restored_prior_bytes" if accepted and rollback_shaped
+                else "deployment_artifact" if accepted else ""),
+            "rollback_shaped": rollback_shaped,
+            "deployment_id": str(record.get("deployment_id") or ""),
+            "run_id": str(record.get("run_id") or ""),
+            "job_id": str(record.get("job_id") or ""),
+            "sha": str(record.get("sha") or ""),
+            "deploy_step": str(record.get("deploy_step") or ""),
+            "artifact_name": str(record.get("artifact_name") or ""),
+            "artifact_id": str(artifact.get("id") or ""),
+            "artifact_candidates": [
+                str(item.get("id")) for item in artifacts or []
+                if isinstance(item, dict)
+                and item.get("id") not in (None, "")
+                and item.get("name") == record.get("artifact_name")],
+            "artifact_verified": accepted,
+            "sha_reconstruction_attempted": False,
+            "live_hash": live_hash,
+            "detail": detail,
+        }
+
+    if not live_available:
+        return decision(False, "live_bytes_unavailable",
+                        detail="live bytes are missing, empty or not bytes")
+    if not metadata_valid:
+        return decision(False, "deployment_status_unknown",
+                        detail="deployment step or artifact name is not a string")
+    if not isinstance(identity, dict) or identity.get("state") != "success":
+        return decision(False, "deployment_status_unknown",
+                        detail="deployment status is absent or not successful")
+    if not artifact_name:
+        artifact_name = PAGES_DEPLOY_STEPS.get(deploy_step, "")
+    if not artifact_name:
+        return decision(False, "deployment_status_unknown",
+                        detail="deployment step has no recognized artifact identity")
+    # Normalize the resolved artifact name without mutating the caller's record.
+    record = {**record, "artifact_name": artifact_name}
+    listed = [item for item in artifacts or []
+              if isinstance(item, dict)
+              and item.get("name") == artifact_name
+              and item.get("id") not in (None, "")]
+    if not listed:
+        if rollback_shaped and (artifacts is None or rebuild_from_sha is not None):
+            return decision(False, "rollback_source_unproven",
+                            detail="a rollback-restored deployment has no exact prior artifact")
+        return decision(False, "exact_artifact_missing",
+                        detail="the exact deployment artifact is not retained")
+    available = [item for item in listed if not item.get("expired")]
+    if not available:
+        return decision(False, "exact_artifact_expired",
+                        detail="every exact deployment artifact has expired")
+    failures = []
+    for artifact in available:
+        try:
+            observed = read_artifact(artifact)
+        except Exception as error:  # noqa: BLE001 - unavailable is a refusal
+            failures.append(str(error))
+            continue
+        if same_bytes(live_bytes, observed):
+            return decision(True, "exact_artifact_verified", artifact,
+                            detail="exact retained artifact matches live bytes")
+    if failures and len(failures) == len(available):
+        return decision(False, "exact_artifact_unreadable",
+                        detail="the exact deployment artifact is unreadable: "
+                               + "; ".join(failures))
+    return decision(False, "exact_artifact_byte_mismatch",
+                    detail="the exact deployment artifact differs from live bytes")
+
+
 def github_api(repository):
     """Return an authenticated read-only GitHub API reader."""
     token = os.environ.get("GH_TOKEN", "")
@@ -624,17 +787,39 @@ def github_api(repository):
 
 
 def pages_baseline(repository):
+    """Resolve the newest deploy within a bounded, deterministic page scan."""
     api, root = github_api(repository)
-    deployments = json.loads(api(
-        f"{root}/deployments?environment={PAGES_ENVIRONMENT}&per_page=20"))
+    deployments = []
     statuses_by_id = {}
-    for deployment in deployments[:20]:
-        identifier = str(deployment.get("id"))
-        statuses_by_id[identifier] = json.loads(
-            api(f"{root}/deployments/{identifier}/statuses?per_page=10"))
-    identity, reason = pages_deployment_identity(
-        deployments, statuses_by_id,
-        lambda job_id: json.loads(api(f"{root}/actions/jobs/{job_id}")))
+    job_cache = {}
+
+    def get_job(job_id):
+        if job_id not in job_cache:
+            job_cache[job_id] = json.loads(api(f"{root}/actions/jobs/{job_id}"))
+        return job_cache[job_id]
+
+    identity, reason = None, "no github-pages deployment was observed"
+    for page in range(1, PAGES_DEPLOYMENT_MAX_PAGES + 1):
+        batch = json.loads(api(
+            f"{root}/deployments?environment={PAGES_ENVIRONMENT}"
+            f"&per_page={PAGES_DEPLOYMENT_PAGE_SIZE}&page={page}"))
+        batch = [item for item in (batch or []) if isinstance(item, dict)]
+        if not batch:
+            break
+        for deployment in batch:
+            identifier = str(deployment.get("id"))
+            statuses_by_id[identifier] = json.loads(
+                api(f"{root}/deployments/{identifier}/statuses?per_page=10"))
+        deployments.extend(batch)
+        identity, reason = pages_deployment_identity(
+            deployments, statuses_by_id, get_job)
+        if identity:
+            break
+        # Only benign exhaustion (every observed record was a non-deploying
+        # no-op or an unverified step above a missing success) may advance to
+        # older pages; any fatal identity stops here.
+        if not reason.startswith(PAGES_DEPLOYMENT_EXHAUSTED):
+            return None, reason
     if not identity:
         return None, reason
     listing = json.loads(api(f"{root}/actions/runs/{identity['run_id']}/artifacts?per_page=100"))
@@ -660,7 +845,8 @@ def _extract_pages_artifact(archive, destination):
 
 
 def fetch_prior_pages(destination, artifacts, download, live_bytes,
-                      artifact_id=None, run_id=None, live_url=LIVE_INDEX_URL):
+                      artifact_id=None, run_id=None, live_url=LIVE_INDEX_URL,
+                      unverified_deployments=()):
     """Install the exact resolved artifact only when its bytes equal live."""
     live_hash = sha256_bytes(live_bytes)
     if artifact_id is not None:
@@ -674,13 +860,21 @@ def fetch_prior_pages(destination, artifacts, download, live_bytes,
         candidates = [item for item in artifacts
                       if not item.get("expired")
                       and item.get("name") in PAGES_ARTIFACT_NAMES]
+    considered = []
     for artifact in candidates:
+        workflow_run = artifact.get("workflow_run") or {}
+        artifact_run = str(workflow_run.get("id") or run_id or "")
         with tempfile.TemporaryDirectory(prefix="carbon-prior-pages-") as temporary:
             staging = Path(temporary) / "artifact"
             staging.mkdir()
             site = _extract_pages_artifact(download(artifact), staging)
             index = site / "version-index.json"
-            if not index.is_file() or sha256_bytes(index.read_bytes()) != live_hash:
+            content = index.read_bytes() if index.is_file() else None
+            index_digest = ("sha256:" + sha256_bytes(content)) if content is not None else "missing"
+            considered.append({"artifact_id": str(artifact.get("id", "")),
+                               "run_id": artifact_run,
+                               "index_digest": index_digest})
+            if content is None or sha256_bytes(content) != live_hash:
                 continue
             target = Path(destination)
             if target.exists():
@@ -692,15 +886,27 @@ def fetch_prior_pages(destination, artifacts, download, live_bytes,
             ok, _ = verify_prior_bytes(target, base_url)
             if not ok:
                 continue
-            workflow_run = artifact.get("workflow_run") or {}
+            # The artifact's own index digest is recorded so a later recovery
+            # can restore and verify these bytes without re-matching live.
             return {"verified": True,
                     "hash": "sha256:" + sha256_bytes((target / "version-index.json").read_bytes()),
                     "artifact_id": str(artifact.get("id", "")),
                     "artifact_commit": workflow_run.get("head_sha", ""),
-                    "run_id": str(workflow_run.get("id") or run_id or ""),
+                    "run_id": artifact_run,
+                    "index_digest": index_digest,
                     "live_hash": "sha256:" + live_hash}
-    raise ValueError("No Pages artifact matches the live version-index.json; "
-                     "the exact prior bytes cannot be verified or restored")
+    skipped = ", ".join(str(item) for item in unverified_deployments) or "none recorded"
+    observed = "; ".join(
+        f"artifact {entry['artifact_id']} (run {entry['run_id']}): {entry['index_digest']}"
+        for entry in considered) or "none"
+    raise ValueError(
+        "No Pages artifact matches the live version-index.json; "
+        "the exact prior bytes cannot be verified or restored. "
+        f"Live version-index.json: sha256:{live_hash}. "
+        f"Candidate artifact(s) considered: {observed}. "
+        f"Deployment(s) skipped as unverified: {skipped}. "
+        "Next step: restore the recorded prior bytes for the deployment above, or "
+        f"re-run with an explicit artifact id whose version-index.json is sha256:{live_hash}.")
 
 
 def _http_get(base_url):
@@ -1314,6 +1520,7 @@ def build_parser():
     prior.add_argument("--repository", required=True)
     prior.add_argument("--artifact-id", default="")
     prior.add_argument("--run-id", default="")
+    prior.add_argument("--unverified-deployments", default="")
     return parser
 
 
@@ -1470,7 +1677,10 @@ def main():
             args.site, listing.get("artifacts") or [],
             lambda artifact: api(artifact["archive_download_url"]), live,
             artifact_id=args.artifact_id or None, run_id=args.run_id or None,
-            live_url=args.live_url)
+            live_url=args.live_url,
+            unverified_deployments=[item.strip() for item
+                                    in args.unverified_deployments.split(",")
+                                    if item.strip()])
         emit(result)
 
 

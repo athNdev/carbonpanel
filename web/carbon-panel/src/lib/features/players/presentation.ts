@@ -13,6 +13,7 @@
  * repository's plain Bun runner.
  */
 
+import type { Timestamp } from '@bufbuild/protobuf/wkt';
 import type {
 	PlayerField,
 	PlayerObservation,
@@ -90,18 +91,70 @@ export function presenceLabel(presence: PlayerPresence): string {
 }
 
 /** CarbonTag palette role. Text label is always rendered alongside this. */
-export function presenceTagType(
-	presence: PlayerPresence
-): 'green' | 'gray' | 'yellow' | 'cool-gray' {
+export function presenceTagType(presence: PlayerPresence): 'green' | 'blue' | 'gray' | 'cool-gray' {
 	switch (presence) {
 		case PlayerPresence.ONLINE:
 			return 'green';
 		case PlayerPresence.RECENTLY_SEEN:
-			return 'yellow';
+			return 'blue';
 		case PlayerPresence.UNOBSERVED:
 			return 'cool-gray';
 		default:
 			return 'gray';
+	}
+}
+
+export interface PresenceDisplay {
+	label: string;
+	tagType: 'green' | 'blue' | 'gray' | 'cool-gray';
+}
+
+/**
+ * The tag must describe the same observation as the prose beside it. OFFLINE
+ * is the registered-but-not-connected protocol state; without any last-seen
+ * observation it must not read as a known-offline fact.
+ */
+export function presenceDisplay(
+	presence: PlayerPresence,
+	lastSeen?: Timestamp | null
+): PresenceDisplay {
+	if (presence === PlayerPresence.OFFLINE && !lastSeen) {
+		return { label: 'Never observed', tagType: 'cool-gray' };
+	}
+	return { label: presenceLabel(presence), tagType: presenceTagType(presence) };
+}
+
+export interface PresenceExplanationContext {
+	/** The observation timestamp the detail view uses for its timeline. */
+	lastSeen?: Timestamp | null;
+}
+
+/**
+ * Plain-language expansion of the presence enum. It restates what the server
+ * reported; it never upgrades an unknown or unobserved state into "offline".
+ *
+ * A registered-only identity is reported as OFFLINE with no last-seen
+ * timestamp. Without any observation, that is still an unknown state, not a
+ * known-offline one.
+ */
+export function presenceExplanation(
+	presence: PlayerPresence,
+	context: PresenceExplanationContext = {}
+): string {
+	const observed = Boolean(context.lastSeen);
+	switch (presence) {
+		case PlayerPresence.ONLINE:
+			return 'The panel currently observes this identity connected.';
+		case PlayerPresence.RECENTLY_SEEN:
+			return 'Observed recently, but not in the current online set.';
+		case PlayerPresence.OFFLINE:
+			return observed
+				? 'The panel has observed this identity and it is not currently connected. This is a known offline state, not missing data.'
+				: 'This identity has not been observed in game yet. Its current state is unknown, not a known offline state.';
+		case PlayerPresence.UNOBSERVED:
+			return 'No presence observation exists for this identity yet. This is not the same as offline.';
+		default:
+			return 'The server did not report a presence state. This is not the same as offline.';
 	}
 }
 
@@ -363,7 +416,10 @@ function sortValue(summary: PlayerSummary, sortBy: SortOption): string | number 
 		case 'presence':
 			return presenceRank(summary.presence);
 		case 'lastSeen':
-			return summary.lastSeen ? Number(summary.lastSeen.seconds) : Number.NEGATIVE_INFINITY;
+			// Handled by the dedicated branch in filterAndSortPlayers: a
+			// never-observed identity has no timestamp at all and must not
+			// inherit a fake sentinel.
+			return 0;
 		case 'access':
 			return accessRank(summary);
 		default:
@@ -395,8 +451,19 @@ export function filterAndSortPlayers(
 	);
 
 	matched.sort((a, b) => {
-		const primary = compare(sortValue(a, filter.sortBy), sortValue(b, filter.sortBy));
-		if (primary !== 0) return filter.sortDescending ? -primary : primary;
+		let primary: number;
+		if (filter.sortBy === 'lastSeen') {
+			// Never-observed identities stay after observed ones regardless of
+			// the sort direction; only observed rows flip with the arrow.
+			const aObserved = Boolean(a.lastSeen);
+			const bObserved = Boolean(b.lastSeen);
+			if (aObserved !== bObserved) return aObserved ? -1 : 1;
+			primary = compare(Number(a.lastSeen?.seconds ?? 0), Number(b.lastSeen?.seconds ?? 0));
+			if (primary !== 0) return filter.sortDescending ? -primary : primary;
+		} else {
+			primary = compare(sortValue(a, filter.sortBy), sortValue(b, filter.sortBy));
+			if (primary !== 0) return filter.sortDescending ? -primary : primary;
+		}
 		// Stable tie-break independent of input order.
 		return compare(identityKey(a), identityKey(b));
 	});

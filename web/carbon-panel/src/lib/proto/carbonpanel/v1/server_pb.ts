@@ -10,10 +10,12 @@
 // @generated from file carbonpanel/v1/server.proto (package carbonpanel.v1, syntax proto3)
 /* eslint-disable */
 
-import type { GenFile, GenMessage, GenService } from '@bufbuild/protobuf/codegenv2';
-import { fileDesc, messageDesc, serviceDesc } from '@bufbuild/protobuf/codegenv2';
+import type { GenEnum, GenFile, GenMessage, GenService } from '@bufbuild/protobuf/codegenv2';
+import { enumDesc, fileDesc, messageDesc, serviceDesc } from '@bufbuild/protobuf/codegenv2';
 import type { AdditionalPort, DockerOverrides, ModLoader, Server } from './common_pb';
 import { file_carbonpanel_v1_common } from './common_pb';
+import type { ConfigApplyWindow, GetUpdateBatchResponse } from './config_pb';
+import { file_carbonpanel_v1_config } from './config_pb';
 import type { Timestamp } from '@bufbuild/protobuf/wkt';
 import { file_google_protobuf_timestamp } from '@bufbuild/protobuf/wkt';
 import type { Message } from '@bufbuild/protobuf';
@@ -24,8 +26,8 @@ import type { Message } from '@bufbuild/protobuf';
 export const file_carbonpanel_v1_server: GenFile =
 	/*@__PURE__*/
 	fileDesc(
-		'ChtjYXJib25wYW5lbC92MS9zZXJ2ZXIucHJvdG8SDmNhcmJvbnBhbmVsLnYxIigKEkxpc3RTZXJ2ZXJzUmVxdWVzdBISCgpmdWxsX3N0YXRzGAEgASgIIj4KE0xpc3RTZXJ2ZXJzUmVzcG9uc2USJwoHc2VydmVycxgBIAMoCzIWLmNhcmJvbnBhbmVsLnYxLlNlcnZlciIeChBHZXRTZXJ2ZXJSZXF1ZXN0EgoKAmlkGAEgASgJIjsKEUdldFNlcnZlclJlc3BvbnNlEiYKBnNlcnZlchgBIAEoCzIWLmNhcmJvbnBhbmVsLnYxLlNlcnZlciIwChRHZXRTZXJ2ZXJMb2dzUmVxdWVzdBIKCgJpZBgBIAEoCRIMCgR0YWlsGAIgASgFIo8BCghMb2dFbnRyeRItCgl0aW1lc3RhbXAYASABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEg8KB21lc3NhZ2UYAiABKAkSDQoFbGV2ZWwYAyABKAkSDgoGc291cmNlGAQgASgJEhIKCmlzX2NvbW1hbmQYBSABKAgSEAoIaXNfZXJyb3IYBiABKAgiTgoVR2V0U2VydmVyTG9nc1Jlc3BvbnNlEiYKBGxvZ3MYASADKAsyGC5jYXJib25wYW5lbC52MS5Mb2dFbnRyeRINCgV0b3RhbBgCIAEoBSIkChZDbGVhclNlcnZlckxvZ3NSZXF1ZXN0EgoKAmlkGAEgASgJIhkKF0NsZWFyU2VydmVyTG9nc1Jlc3BvbnNlIh0KG0dldE5leHRBdmFpbGFibGVQb3J0UmVxdWVzdCIoCghVc2VkUG9ydBIMCgRwb3J0GAEgASgFEg4KBmluX3VzZRgCIAEoCCJaChxHZXROZXh0QXZhaWxhYmxlUG9ydFJlc3BvbnNlEgwKBHBvcnQYASABKAUSLAoKdXNlZF9wb3J0cxgCIAMoCzIYLmNhcmJvbnBhbmVsLnYxLlVzZWRQb3J0Iv0EChNDcmVhdGVTZXJ2ZXJSZXF1ZXN0EgwKBG5hbWUYASABKAkSEwoLZGVzY3JpcHRpb24YAiABKAkSLQoKbW9kX2xvYWRlchgDIAEoDjIZLmNhcmJvbnBhbmVsLnYxLk1vZExvYWRlchISCgptY192ZXJzaW9uGAQgASgJEgwKBHBvcnQYBSABKAUSEwoLbWF4X3BsYXllcnMYBiABKAUSDgoGbWVtb3J5GAcgASgFEhQKDGRvY2tlcl9pbWFnZRgIIAEoCRISCgphdXRvX3N0YXJ0GAkgASgIEhAKCGRldGFjaGVkGAogASgIEhkKEXN0YXJ0X2ltbWVkaWF0ZWx5GAsgASgIEhIKCm1vZHBhY2tfaWQYDCABKAkSGgoSbW9kcGFja192ZXJzaW9uX2lkGA0gASgJEhYKDnByb3h5X2hvc3RuYW1lGA4gASgJEhkKEXByb3h5X2xpc3RlbmVyX2lkGA8gASgJEhQKDHVzZV9iYXNlX3VybBgQIAEoCBI4ChBhZGRpdGlvbmFsX3BvcnRzGBEgAygLMh4uY2FyYm9ucGFuZWwudjEuQWRkaXRpb25hbFBvcnQSOQoQZG9ja2VyX292ZXJyaWRlcxgSIAEoCzIfLmNhcmJvbnBhbmVsLnYxLkRvY2tlck92ZXJyaWRlcxIPCgdub2RlX2lkGBMgASgJEhoKEnBsYWNlbWVudF9zdHJhdGVneRgUIAEoCRIWCg5hdXRvX2hpYmVybmF0ZRgVIAEoCBIXCg9hdXRvX2RlZXBfc2xlZXAYFiABKAgSEgoKcmVxdWVzdF9pZBgXIAEoCRIWCg5sb2FkZXJfdmVyc2lvbhgYIAEoCSI+ChRDcmVhdGVTZXJ2ZXJSZXNwb25zZRImCgZzZXJ2ZXIYASABKAsyFi5jYXJib25wYW5lbC52MS5TZXJ2ZXIi9AUKE1VwZGF0ZVNlcnZlclJlcXVlc3QSCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCRITCgtkZXNjcmlwdGlvbhgDIAEoCRIRCgRwb3J0GAQgASgFSACIAQESEwoLbWF4X3BsYXllcnMYBSABKAUSDgoGbWVtb3J5GAYgASgFEhIKCm1vZF9sb2FkZXIYByABKAkSEgoKbWNfdmVyc2lvbhgIIAEoCRIUCgxkb2NrZXJfaW1hZ2UYCSABKAkSFwoKYXV0b19zdGFydBgKIAEoCEgBiAEBEhUKCGRldGFjaGVkGAsgASgISAKIAQESGAoLdHBzX2NvbW1hbmQYDCABKAlIA4gBARISCgptb2RwYWNrX2lkGA0gASgJEhoKEm1vZHBhY2tfdmVyc2lvbl9pZBgOIAEoCRI4ChBhZGRpdGlvbmFsX3BvcnRzGA8gAygLMh4uY2FyYm9ucGFuZWwudjEuQWRkaXRpb25hbFBvcnQSOQoQZG9ja2VyX292ZXJyaWRlcxgQIAEoCzIfLmNhcmJvbnBhbmVsLnYxLkRvY2tlck92ZXJyaWRlcxIbCg5hdXRvX2hpYmVybmF0ZRgRIAEoCEgEiAEBEiEKFGlkbGVfdGltZW91dF9taW51dGVzGBIgASgFSAWIAQESHAoPYXV0b19kZWVwX3NsZWVwGBMgASgISAaIAQESJwoaZGVlcF9zbGVlcF90aW1lb3V0X21pbnV0ZXMYFCABKAVIB4gBARIbCg5sb2FkZXJfdmVyc2lvbhgVIAEoCUgIiAEBQgcKBV9wb3J0Qg0KC19hdXRvX3N0YXJ0QgsKCV9kZXRhY2hlZEIOCgxfdHBzX2NvbW1hbmRCEQoPX2F1dG9faGliZXJuYXRlQhcKFV9pZGxlX3RpbWVvdXRfbWludXRlc0ISChBfYXV0b19kZWVwX3NsZWVwQh0KG19kZWVwX3NsZWVwX3RpbWVvdXRfbWludXRlc0IRCg9fbG9hZGVyX3ZlcnNpb24iPgoUVXBkYXRlU2VydmVyUmVzcG9uc2USJgoGc2VydmVyGAEgASgLMhYuY2FyYm9ucGFuZWwudjEuU2VydmVyIlgKE0RlbGV0ZVNlcnZlclJlcXVlc3QSCgoCaWQYASABKAkSEgoKcmVxdWVzdF9pZBgCIAEoCRIRCglrZWVwX2RhdGEYAyABKAgSDgoGZGV0YWNoGAQgASgIIhYKFERlbGV0ZVNlcnZlclJlc3BvbnNlIjQKElN0YXJ0U2VydmVyUmVxdWVzdBIKCgJpZBgBIAEoCRISCgpyZXF1ZXN0X2lkGAIgASgJIiUKE1N0YXJ0U2VydmVyUmVzcG9uc2USDgoGc3RhdHVzGAEgASgJIjMKEVN0b3BTZXJ2ZXJSZXF1ZXN0EgoKAmlkGAEgASgJEhIKCnJlcXVlc3RfaWQYAiABKAkiJAoSU3RvcFNlcnZlclJlc3BvbnNlEg4KBnN0YXR1cxgBIAEoCSI2ChRSZXN0YXJ0U2VydmVyUmVxdWVzdBIKCgJpZBgBIAEoCRISCgpyZXF1ZXN0X2lkGAIgASgJIicKFVJlc3RhcnRTZXJ2ZXJSZXNwb25zZRIOCgZzdGF0dXMYASABKAkiIwoVUmVjcmVhdGVTZXJ2ZXJSZXF1ZXN0EgoKAmlkGAEgASgJIigKFlJlY3JlYXRlU2VydmVyUmVzcG9uc2USDgoGc3RhdHVzGAEgASgJIlEKElNlbmRDb21tYW5kUmVxdWVzdBIKCgJpZBgBIAEoCRIPCgdjb21tYW5kGAIgASgJEhMKBnNpbGVudBgDIAEoCEgAiAEBQgkKB19zaWxlbnQiRQoTU2VuZENvbW1hbmRSZXNwb25zZRIPCgdzdWNjZXNzGAEgASgIEg4KBm91dHB1dBgCIAEoCRINCgVlcnJvchgDIAEoCSIjChVVcGxvYWRUb01DTG9nc1JlcXVlc3QSCgoCaWQYASABKAkiJQoWVXBsb2FkVG9NQ0xvZ3NSZXNwb25zZRILCgN1cmwYASABKAkibAoUTWlncmF0ZVNlcnZlclJlcXVlc3QSCgoCaWQYASABKAkSFgoOdGFyZ2V0X25vZGVfaWQYAiABKAkSEgoFZm9yY2UYAyABKAhIAIgBARISCgpyZXF1ZXN0X2lkGAQgASgJQggKBl9mb3JjZSKmAQoVTWlncmF0ZVNlcnZlclJlc3BvbnNlEg8KB3N1Y2Nlc3MYASABKAgSDwoHbWVzc2FnZRgCIAEoCRIWCg5zb3VyY2Vfbm9kZV9pZBgDIAEoCRIWCg50YXJnZXRfbm9kZV9pZBgEIAEoCRITCgtkdXJhdGlvbl9tcxgFIAEoAxImCgZzZXJ2ZXIYBiABKAsyFi5jYXJib25wYW5lbC52MS5TZXJ2ZXIiLQoYTGlzdFNlcnZlclBsYXllcnNSZXF1ZXN0EhEKCXNlcnZlcl9pZBgBIAEoCSJCChlMaXN0U2VydmVyUGxheWVyc1Jlc3BvbnNlEg8KB3BsYXllcnMYASADKAkSFAoMb25saW5lX2NvdW50GAIgASgFMuwLCg1TZXJ2ZXJTZXJ2aWNlElYKC0xpc3RTZXJ2ZXJzEiIuY2FyYm9ucGFuZWwudjEuTGlzdFNlcnZlcnNSZXF1ZXN0GiMuY2FyYm9ucGFuZWwudjEuTGlzdFNlcnZlcnNSZXNwb25zZRJQCglHZXRTZXJ2ZXISIC5jYXJib25wYW5lbC52MS5HZXRTZXJ2ZXJSZXF1ZXN0GiEuY2FyYm9ucGFuZWwudjEuR2V0U2VydmVyUmVzcG9uc2USXAoNR2V0U2VydmVyTG9ncxIkLmNhcmJvbnBhbmVsLnYxLkdldFNlcnZlckxvZ3NSZXF1ZXN0GiUuY2FyYm9ucGFuZWwudjEuR2V0U2VydmVyTG9nc1Jlc3BvbnNlEmIKD0NsZWFyU2VydmVyTG9ncxImLmNhcmJvbnBhbmVsLnYxLkNsZWFyU2VydmVyTG9nc1JlcXVlc3QaJy5jYXJib25wYW5lbC52MS5DbGVhclNlcnZlckxvZ3NSZXNwb25zZRJxChRHZXROZXh0QXZhaWxhYmxlUG9ydBIrLmNhcmJvbnBhbmVsLnYxLkdldE5leHRBdmFpbGFibGVQb3J0UmVxdWVzdBosLmNhcmJvbnBhbmVsLnYxLkdldE5leHRBdmFpbGFibGVQb3J0UmVzcG9uc2USWQoMQ3JlYXRlU2VydmVyEiMuY2FyYm9ucGFuZWwudjEuQ3JlYXRlU2VydmVyUmVxdWVzdBokLmNhcmJvbnBhbmVsLnYxLkNyZWF0ZVNlcnZlclJlc3BvbnNlElkKDFVwZGF0ZVNlcnZlchIjLmNhcmJvbnBhbmVsLnYxLlVwZGF0ZVNlcnZlclJlcXVlc3QaJC5jYXJib25wYW5lbC52MS5VcGRhdGVTZXJ2ZXJSZXNwb25zZRJZCgxEZWxldGVTZXJ2ZXISIy5jYXJib25wYW5lbC52MS5EZWxldGVTZXJ2ZXJSZXF1ZXN0GiQuY2FyYm9ucGFuZWwudjEuRGVsZXRlU2VydmVyUmVzcG9uc2USVgoLU3RhcnRTZXJ2ZXISIi5jYXJib25wYW5lbC52MS5TdGFydFNlcnZlclJlcXVlc3QaIy5jYXJib25wYW5lbC52MS5TdGFydFNlcnZlclJlc3BvbnNlElMKClN0b3BTZXJ2ZXISIS5jYXJib25wYW5lbC52MS5TdG9wU2VydmVyUmVxdWVzdBoiLmNhcmJvbnBhbmVsLnYxLlN0b3BTZXJ2ZXJSZXNwb25zZRJcCg1SZXN0YXJ0U2VydmVyEiQuY2FyYm9ucGFuZWwudjEuUmVzdGFydFNlcnZlclJlcXVlc3QaJS5jYXJib25wYW5lbC52MS5SZXN0YXJ0U2VydmVyUmVzcG9uc2USXwoOUmVjcmVhdGVTZXJ2ZXISJS5jYXJib25wYW5lbC52MS5SZWNyZWF0ZVNlcnZlclJlcXVlc3QaJi5jYXJib25wYW5lbC52MS5SZWNyZWF0ZVNlcnZlclJlc3BvbnNlElYKC1NlbmRDb21tYW5kEiIuY2FyYm9ucGFuZWwudjEuU2VuZENvbW1hbmRSZXF1ZXN0GiMuY2FyYm9ucGFuZWwudjEuU2VuZENvbW1hbmRSZXNwb25zZRJfCg5VcGxvYWRUb01DTG9ncxIlLmNhcmJvbnBhbmVsLnYxLlVwbG9hZFRvTUNMb2dzUmVxdWVzdBomLmNhcmJvbnBhbmVsLnYxLlVwbG9hZFRvTUNMb2dzUmVzcG9uc2USXAoNTWlncmF0ZVNlcnZlchIkLmNhcmJvbnBhbmVsLnYxLk1pZ3JhdGVTZXJ2ZXJSZXF1ZXN0GiUuY2FyYm9ucGFuZWwudjEuTWlncmF0ZVNlcnZlclJlc3BvbnNlEmgKEUxpc3RTZXJ2ZXJQbGF5ZXJzEiguY2FyYm9ucGFuZWwudjEuTGlzdFNlcnZlclBsYXllcnNSZXF1ZXN0GikuY2FyYm9ucGFuZWwudjEuTGlzdFNlcnZlclBsYXllcnNSZXNwb25zZUJIWkZnaXRodWIuY29tL2F0aE5kZXYvY2FyYm9uLXBhbmVsL3BrZy9wcm90by9jYXJib25wYW5lbC92MTtjYXJib25wYW5lbHYxYgZwcm90bzM',
-		[file_carbonpanel_v1_common, file_google_protobuf_timestamp]
+		'ChtjYXJib25wYW5lbC92MS9zZXJ2ZXIucHJvdG8SDmNhcmJvbnBhbmVsLnYxIigKEkxpc3RTZXJ2ZXJzUmVxdWVzdBISCgpmdWxsX3N0YXRzGAEgASgIIj4KE0xpc3RTZXJ2ZXJzUmVzcG9uc2USJwoHc2VydmVycxgBIAMoCzIWLmNhcmJvbnBhbmVsLnYxLlNlcnZlciIeChBHZXRTZXJ2ZXJSZXF1ZXN0EgoKAmlkGAEgASgJIjsKEUdldFNlcnZlclJlc3BvbnNlEiYKBnNlcnZlchgBIAEoCzIWLmNhcmJvbnBhbmVsLnYxLlNlcnZlciIwChRHZXRTZXJ2ZXJMb2dzUmVxdWVzdBIKCgJpZBgBIAEoCRIMCgR0YWlsGAIgASgFIo8BCghMb2dFbnRyeRItCgl0aW1lc3RhbXAYASABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEg8KB21lc3NhZ2UYAiABKAkSDQoFbGV2ZWwYAyABKAkSDgoGc291cmNlGAQgASgJEhIKCmlzX2NvbW1hbmQYBSABKAgSEAoIaXNfZXJyb3IYBiABKAgiTgoVR2V0U2VydmVyTG9nc1Jlc3BvbnNlEiYKBGxvZ3MYASADKAsyGC5jYXJib25wYW5lbC52MS5Mb2dFbnRyeRINCgV0b3RhbBgCIAEoBSIkChZDbGVhclNlcnZlckxvZ3NSZXF1ZXN0EgoKAmlkGAEgASgJIhkKF0NsZWFyU2VydmVyTG9nc1Jlc3BvbnNlIh0KG0dldE5leHRBdmFpbGFibGVQb3J0UmVxdWVzdCIoCghVc2VkUG9ydBIMCgRwb3J0GAEgASgFEg4KBmluX3VzZRgCIAEoCCJaChxHZXROZXh0QXZhaWxhYmxlUG9ydFJlc3BvbnNlEgwKBHBvcnQYASABKAUSLAoKdXNlZF9wb3J0cxgCIAMoCzIYLmNhcmJvbnBhbmVsLnYxLlVzZWRQb3J0IpgFChNDcmVhdGVTZXJ2ZXJSZXF1ZXN0EgwKBG5hbWUYASABKAkSEwoLZGVzY3JpcHRpb24YAiABKAkSLQoKbW9kX2xvYWRlchgDIAEoDjIZLmNhcmJvbnBhbmVsLnYxLk1vZExvYWRlchISCgptY192ZXJzaW9uGAQgASgJEgwKBHBvcnQYBSABKAUSEwoLbWF4X3BsYXllcnMYBiABKAUSDgoGbWVtb3J5GAcgASgFEhQKDGRvY2tlcl9pbWFnZRgIIAEoCRISCgphdXRvX3N0YXJ0GAkgASgIEhAKCGRldGFjaGVkGAogASgIEhkKEXN0YXJ0X2ltbWVkaWF0ZWx5GAsgASgIEhIKCm1vZHBhY2tfaWQYDCABKAkSGgoSbW9kcGFja192ZXJzaW9uX2lkGA0gASgJEhYKDnByb3h5X2hvc3RuYW1lGA4gASgJEhkKEXByb3h5X2xpc3RlbmVyX2lkGA8gASgJEhQKDHVzZV9iYXNlX3VybBgQIAEoCBI4ChBhZGRpdGlvbmFsX3BvcnRzGBEgAygLMh4uY2FyYm9ucGFuZWwudjEuQWRkaXRpb25hbFBvcnQSOQoQZG9ja2VyX292ZXJyaWRlcxgSIAEoCzIfLmNhcmJvbnBhbmVsLnYxLkRvY2tlck92ZXJyaWRlcxIPCgdub2RlX2lkGBMgASgJEhoKEnBsYWNlbWVudF9zdHJhdGVneRgUIAEoCRIWCg5hdXRvX2hpYmVybmF0ZRgVIAEoCBIXCg9hdXRvX2RlZXBfc2xlZXAYFiABKAgSEgoKcmVxdWVzdF9pZBgXIAEoCRIWCg5sb2FkZXJfdmVyc2lvbhgYIAEoCRIZChFhcmNoaXZlX3VwbG9hZF9pZBgZIAEoCSI+ChRDcmVhdGVTZXJ2ZXJSZXNwb25zZRImCgZzZXJ2ZXIYASABKAsyFi5jYXJib25wYW5lbC52MS5TZXJ2ZXIirwYKE1VwZGF0ZVNlcnZlclJlcXVlc3QSCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCRITCgtkZXNjcmlwdGlvbhgDIAEoCRIRCgRwb3J0GAQgASgFSACIAQESEwoLbWF4X3BsYXllcnMYBSABKAUSDgoGbWVtb3J5GAYgASgFEhIKCm1vZF9sb2FkZXIYByABKAkSEgoKbWNfdmVyc2lvbhgIIAEoCRIUCgxkb2NrZXJfaW1hZ2UYCSABKAkSFwoKYXV0b19zdGFydBgKIAEoCEgBiAEBEhUKCGRldGFjaGVkGAsgASgISAKIAQESGAoLdHBzX2NvbW1hbmQYDCABKAlIA4gBARISCgptb2RwYWNrX2lkGA0gASgJEhoKEm1vZHBhY2tfdmVyc2lvbl9pZBgOIAEoCRI4ChBhZGRpdGlvbmFsX3BvcnRzGA8gAygLMh4uY2FyYm9ucGFuZWwudjEuQWRkaXRpb25hbFBvcnQSOQoQZG9ja2VyX292ZXJyaWRlcxgQIAEoCzIfLmNhcmJvbnBhbmVsLnYxLkRvY2tlck92ZXJyaWRlcxIbCg5hdXRvX2hpYmVybmF0ZRgRIAEoCEgEiAEBEiEKFGlkbGVfdGltZW91dF9taW51dGVzGBIgASgFSAWIAQESHAoPYXV0b19kZWVwX3NsZWVwGBMgASgISAaIAQESJwoaZGVlcF9zbGVlcF90aW1lb3V0X21pbnV0ZXMYFCABKAVIB4gBARIbCg5sb2FkZXJfdmVyc2lvbhgVIAEoCUgIiAEBEhkKEWNsZWFyX2Rlc2NyaXB0aW9uGBYgASgIEh4KFmNsZWFyX2FkZGl0aW9uYWxfcG9ydHMYFyABKAhCBwoFX3BvcnRCDQoLX2F1dG9fc3RhcnRCCwoJX2RldGFjaGVkQg4KDF90cHNfY29tbWFuZEIRCg9fYXV0b19oaWJlcm5hdGVCFwoVX2lkbGVfdGltZW91dF9taW51dGVzQhIKEF9hdXRvX2RlZXBfc2xlZXBCHQobX2RlZXBfc2xlZXBfdGltZW91dF9taW51dGVzQhEKD19sb2FkZXJfdmVyc2lvbiI+ChRVcGRhdGVTZXJ2ZXJSZXNwb25zZRImCgZzZXJ2ZXIYASABKAsyFi5jYXJib25wYW5lbC52MS5TZXJ2ZXIi/AEKElNlcnZlclJ1bnRpbWVQYXRjaBIRCgRuYW1lGAEgASgJSACIAQESFwoKbWNfdmVyc2lvbhgCIAEoCUgBiAEBEhcKCm1vZF9sb2FkZXIYAyABKAlIAogBARIbCg5sb2FkZXJfdmVyc2lvbhgEIAEoCUgDiAEBEhkKDGRvY2tlcl9pbWFnZRgFIAEoCUgEiAEBEhMKBm1lbW9yeRgGIAEoBUgFiAEBQgcKBV9uYW1lQg0KC19tY192ZXJzaW9uQg0KC19tb2RfbG9hZGVyQhEKD19sb2FkZXJfdmVyc2lvbkIPCg1fZG9ja2VyX2ltYWdlQgkKB19tZW1vcnkigwIKH1N0YWdlU2VydmVyUnVudGltZVVwZGF0ZVJlcXVlc3QSEQoJc2VydmVyX2lkGAEgASgJEjEKBXBhdGNoGAIgASgLMiIuY2FyYm9ucGFuZWwudjEuU2VydmVyUnVudGltZVBhdGNoEjEKBndpbmRvdxgDIAEoDjIhLmNhcmJvbnBhbmVsLnYxLkNvbmZpZ0FwcGx5V2luZG93EhUKDWFwcGx5X2F0X3VuaXgYBCABKAMSFAoMaWRsZV9taW51dGVzGAUgASgFEhkKEWV4cGVjdGVkX2JhdGNoX2lkGAYgASgJEh8KF2V4cGVjdGVkX2JhdGNoX3JldmlzaW9uGAcgASgDImkKIFN0YWdlU2VydmVyUnVudGltZVVwZGF0ZVJlc3BvbnNlEg4KBnN0YWdlZBgBIAEoCBI1CgViYXRjaBgCIAEoCzImLmNhcmJvbnBhbmVsLnYxLkdldFVwZGF0ZUJhdGNoUmVzcG9uc2UiWAoTRGVsZXRlU2VydmVyUmVxdWVzdBIKCgJpZBgBIAEoCRISCgpyZXF1ZXN0X2lkGAIgASgJEhEKCWtlZXBfZGF0YRgDIAEoCBIOCgZkZXRhY2gYBCABKAgiFgoURGVsZXRlU2VydmVyUmVzcG9uc2UiNAoSU3RhcnRTZXJ2ZXJSZXF1ZXN0EgoKAmlkGAEgASgJEhIKCnJlcXVlc3RfaWQYAiABKAkiJQoTU3RhcnRTZXJ2ZXJSZXNwb25zZRIOCgZzdGF0dXMYASABKAkiMwoRU3RvcFNlcnZlclJlcXVlc3QSCgoCaWQYASABKAkSEgoKcmVxdWVzdF9pZBgCIAEoCSIkChJTdG9wU2VydmVyUmVzcG9uc2USDgoGc3RhdHVzGAEgASgJIjQKElBhdXNlU2VydmVyUmVxdWVzdBIKCgJpZBgBIAEoCRISCgpyZXF1ZXN0X2lkGAIgASgJIiUKE1BhdXNlU2VydmVyUmVzcG9uc2USDgoGc3RhdHVzGAEgASgJIjgKFkRlZXBTbGVlcFNlcnZlclJlcXVlc3QSCgoCaWQYASABKAkSEgoKcmVxdWVzdF9pZBgCIAEoCSIpChdEZWVwU2xlZXBTZXJ2ZXJSZXNwb25zZRIOCgZzdGF0dXMYASABKAkiNgoUUmVzdGFydFNlcnZlclJlcXVlc3QSCgoCaWQYASABKAkSEgoKcmVxdWVzdF9pZBgCIAEoCSInChVSZXN0YXJ0U2VydmVyUmVzcG9uc2USDgoGc3RhdHVzGAEgASgJIiMKFVJlY3JlYXRlU2VydmVyUmVxdWVzdBIKCgJpZBgBIAEoCSIoChZSZWNyZWF0ZVNlcnZlclJlc3BvbnNlEg4KBnN0YXR1cxgBIAEoCSJRChJTZW5kQ29tbWFuZFJlcXVlc3QSCgoCaWQYASABKAkSDwoHY29tbWFuZBgCIAEoCRITCgZzaWxlbnQYAyABKAhIAIgBAUIJCgdfc2lsZW50IkUKE1NlbmRDb21tYW5kUmVzcG9uc2USDwoHc3VjY2VzcxgBIAEoCBIOCgZvdXRwdXQYAiABKAkSDQoFZXJyb3IYAyABKAkiIwoVVXBsb2FkVG9NQ0xvZ3NSZXF1ZXN0EgoKAmlkGAEgASgJIiUKFlVwbG9hZFRvTUNMb2dzUmVzcG9uc2USCwoDdXJsGAEgASgJImwKFE1pZ3JhdGVTZXJ2ZXJSZXF1ZXN0EgoKAmlkGAEgASgJEhYKDnRhcmdldF9ub2RlX2lkGAIgASgJEhIKBWZvcmNlGAMgASgISACIAQESEgoKcmVxdWVzdF9pZBgEIAEoCUIICgZfZm9yY2UipgEKFU1pZ3JhdGVTZXJ2ZXJSZXNwb25zZRIPCgdzdWNjZXNzGAEgASgIEg8KB21lc3NhZ2UYAiABKAkSFgoOc291cmNlX25vZGVfaWQYAyABKAkSFgoOdGFyZ2V0X25vZGVfaWQYBCABKAkSEwoLZHVyYXRpb25fbXMYBSABKAMSJgoGc2VydmVyGAYgASgLMhYuY2FyYm9ucGFuZWwudjEuU2VydmVyIi0KGExpc3RTZXJ2ZXJQbGF5ZXJzUmVxdWVzdBIRCglzZXJ2ZXJfaWQYASABKAkiQgoZTGlzdFNlcnZlclBsYXllcnNSZXNwb25zZRIPCgdwbGF5ZXJzGAEgAygJEhQKDG9ubGluZV9jb3VudBgCIAEoBSKjAQoaRXhwb3J0U2VydmVyQXJjaGl2ZVJlcXVlc3QSEQoJc2VydmVyX2lkGAEgASgJEjMKBmZvcm1hdBgCIAEoDjIjLmNhcmJvbnBhbmVsLnYxLlNlcnZlckFyY2hpdmVGb3JtYXQSPQoLY29uc2lzdGVuY3kYAyABKA4yKC5jYXJib25wYW5lbC52MS5TZXJ2ZXJBcmNoaXZlQ29uc2lzdGVuY3kiVwobRXhwb3J0U2VydmVyQXJjaGl2ZVJlc3BvbnNlEhIKCnNlc3Npb25faWQYASABKAkSEAoIZmlsZW5hbWUYAiABKAkSEgoKdG90YWxfc2l6ZRgDIAEoAyJBChtQcmV2aWV3U2VydmVyQXJjaGl2ZVJlcXVlc3QSEQoJdXBsb2FkX2lkGAEgASgJEg8KB25vZGVfaWQYAiABKAkinwEKFFNlcnZlckFyY2hpdmVGaW5kaW5nEj4KCHNldmVyaXR5GAEgASgOMiwuY2FyYm9ucGFuZWwudjEuU2VydmVyQXJjaGl2ZUZpbmRpbmdTZXZlcml0eRI2CgRjb2RlGAIgASgOMiguY2FyYm9ucGFuZWwudjEuU2VydmVyQXJjaGl2ZUZpbmRpbmdDb2RlEg8KB21lc3NhZ2UYAyABKAkiNAoYU2VydmVyQXJjaGl2ZURlc3RpbmF0aW9uEgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAki8wMKHFByZXZpZXdTZXJ2ZXJBcmNoaXZlUmVzcG9uc2USMwoGZm9ybWF0GAEgASgOMiMuY2FyYm9ucGFuZWwudjEuU2VydmVyQXJjaGl2ZUZvcm1hdBIWCg5zY2hlbWFfdmVyc2lvbhgCIAEoBRIYChBleHBvcnRlcl92ZXJzaW9uGAMgASgJEhIKCm1jX3ZlcnNpb24YBCABKAkSLQoKbW9kX2xvYWRlchgFIAEoDjIZLmNhcmJvbnBhbmVsLnYxLk1vZExvYWRlchIWCg5sb2FkZXJfdmVyc2lvbhgGIAEoCRIOCgZtZW1vcnkYByABKAUSEwoLbWF4X3BsYXllcnMYCCABKAUSEgoKZmlsZV9jb3VudBgJIAEoBRIWCg5leHBhbmRlZF9ieXRlcxgKIAEoAxIWCg5yZXF1aXJlZF9ieXRlcxgLIAEoAxIcCg9hdmFpbGFibGVfYnl0ZXMYDCABKANIAIgBARI2CghmaW5kaW5ncxgNIAMoCzIkLmNhcmJvbnBhbmVsLnYxLlNlcnZlckFyY2hpdmVGaW5kaW5nEj4KDGRlc3RpbmF0aW9ucxgOIAMoCzIoLmNhcmJvbnBhbmVsLnYxLlNlcnZlckFyY2hpdmVEZXN0aW5hdGlvbkISChBfYXZhaWxhYmxlX2J5dGVzKn0KE1NlcnZlckFyY2hpdmVGb3JtYXQSJQohU0VSVkVSX0FSQ0hJVkVfRk9STUFUX1VOU1BFQ0lGSUVEEAASHQoZU0VSVkVSX0FSQ0hJVkVfRk9STUFUX1pJUBABEiAKHFNFUlZFUl9BUkNISVZFX0ZPUk1BVF9UQVJfR1oQAipuChhTZXJ2ZXJBcmNoaXZlQ29uc2lzdGVuY3kSKgomU0VSVkVSX0FSQ0hJVkVfQ09OU0lTVEVOQ1lfVU5TUEVDSUZJRUQQABImCiJTRVJWRVJfQVJDSElWRV9DT05TSVNURU5DWV9TVE9QUEVEEAEqqQEKHFNlcnZlckFyY2hpdmVGaW5kaW5nU2V2ZXJpdHkSLworU0VSVkVSX0FSQ0hJVkVfRklORElOR19TRVZFUklUWV9VTlNQRUNJRklFRBAAEisKJ1NFUlZFUl9BUkNISVZFX0ZJTkRJTkdfU0VWRVJJVFlfV0FSTklORxABEisKJ1NFUlZFUl9BUkNISVZFX0ZJTkRJTkdfU0VWRVJJVFlfQkxPQ0tFUhACKsQCChhTZXJ2ZXJBcmNoaXZlRmluZGluZ0NvZGUSKwonU0VSVkVSX0FSQ0hJVkVfRklORElOR19DT0RFX1VOU1BFQ0lGSUVEEAASLgoqU0VSVkVSX0FSQ0hJVkVfRklORElOR19DT0RFX0NVU1RPTV9SVU5USU1FEAESLgoqU0VSVkVSX0FSQ0hJVkVfRklORElOR19DT0RFX1BST1ZJREVSX1NFVFVQEAISMgouU0VSVkVSX0FSQ0hJVkVfRklORElOR19DT0RFX0lOU1VGRklDSUVOVF9TUEFDRRADEjMKL1NFUlZFUl9BUkNISVZFX0ZJTkRJTkdfQ09ERV9TVE9SQUdFX1VOQVZBSUxBQkxFEAQSMgouU0VSVkVSX0FSQ0hJVkVfRklORElOR19DT0RFX1VOU1VQUE9SVEVEX0xPQURFUhAFMooQCg1TZXJ2ZXJTZXJ2aWNlElYKC0xpc3RTZXJ2ZXJzEiIuY2FyYm9ucGFuZWwudjEuTGlzdFNlcnZlcnNSZXF1ZXN0GiMuY2FyYm9ucGFuZWwudjEuTGlzdFNlcnZlcnNSZXNwb25zZRJQCglHZXRTZXJ2ZXISIC5jYXJib25wYW5lbC52MS5HZXRTZXJ2ZXJSZXF1ZXN0GiEuY2FyYm9ucGFuZWwudjEuR2V0U2VydmVyUmVzcG9uc2USXAoNR2V0U2VydmVyTG9ncxIkLmNhcmJvbnBhbmVsLnYxLkdldFNlcnZlckxvZ3NSZXF1ZXN0GiUuY2FyYm9ucGFuZWwudjEuR2V0U2VydmVyTG9nc1Jlc3BvbnNlEmIKD0NsZWFyU2VydmVyTG9ncxImLmNhcmJvbnBhbmVsLnYxLkNsZWFyU2VydmVyTG9nc1JlcXVlc3QaJy5jYXJib25wYW5lbC52MS5DbGVhclNlcnZlckxvZ3NSZXNwb25zZRJxChRHZXROZXh0QXZhaWxhYmxlUG9ydBIrLmNhcmJvbnBhbmVsLnYxLkdldE5leHRBdmFpbGFibGVQb3J0UmVxdWVzdBosLmNhcmJvbnBhbmVsLnYxLkdldE5leHRBdmFpbGFibGVQb3J0UmVzcG9uc2USWQoMQ3JlYXRlU2VydmVyEiMuY2FyYm9ucGFuZWwudjEuQ3JlYXRlU2VydmVyUmVxdWVzdBokLmNhcmJvbnBhbmVsLnYxLkNyZWF0ZVNlcnZlclJlc3BvbnNlEm4KE0V4cG9ydFNlcnZlckFyY2hpdmUSKi5jYXJib25wYW5lbC52MS5FeHBvcnRTZXJ2ZXJBcmNoaXZlUmVxdWVzdBorLmNhcmJvbnBhbmVsLnYxLkV4cG9ydFNlcnZlckFyY2hpdmVSZXNwb25zZRJxChRQcmV2aWV3U2VydmVyQXJjaGl2ZRIrLmNhcmJvbnBhbmVsLnYxLlByZXZpZXdTZXJ2ZXJBcmNoaXZlUmVxdWVzdBosLmNhcmJvbnBhbmVsLnYxLlByZXZpZXdTZXJ2ZXJBcmNoaXZlUmVzcG9uc2USWQoMVXBkYXRlU2VydmVyEiMuY2FyYm9ucGFuZWwudjEuVXBkYXRlU2VydmVyUmVxdWVzdBokLmNhcmJvbnBhbmVsLnYxLlVwZGF0ZVNlcnZlclJlc3BvbnNlEn0KGFN0YWdlU2VydmVyUnVudGltZVVwZGF0ZRIvLmNhcmJvbnBhbmVsLnYxLlN0YWdlU2VydmVyUnVudGltZVVwZGF0ZVJlcXVlc3QaMC5jYXJib25wYW5lbC52MS5TdGFnZVNlcnZlclJ1bnRpbWVVcGRhdGVSZXNwb25zZRJZCgxEZWxldGVTZXJ2ZXISIy5jYXJib25wYW5lbC52MS5EZWxldGVTZXJ2ZXJSZXF1ZXN0GiQuY2FyYm9ucGFuZWwudjEuRGVsZXRlU2VydmVyUmVzcG9uc2USVgoLU3RhcnRTZXJ2ZXISIi5jYXJib25wYW5lbC52MS5TdGFydFNlcnZlclJlcXVlc3QaIy5jYXJib25wYW5lbC52MS5TdGFydFNlcnZlclJlc3BvbnNlElMKClN0b3BTZXJ2ZXISIS5jYXJib25wYW5lbC52MS5TdG9wU2VydmVyUmVxdWVzdBoiLmNhcmJvbnBhbmVsLnYxLlN0b3BTZXJ2ZXJSZXNwb25zZRJWCgtQYXVzZVNlcnZlchIiLmNhcmJvbnBhbmVsLnYxLlBhdXNlU2VydmVyUmVxdWVzdBojLmNhcmJvbnBhbmVsLnYxLlBhdXNlU2VydmVyUmVzcG9uc2USYgoPRGVlcFNsZWVwU2VydmVyEiYuY2FyYm9ucGFuZWwudjEuRGVlcFNsZWVwU2VydmVyUmVxdWVzdBonLmNhcmJvbnBhbmVsLnYxLkRlZXBTbGVlcFNlcnZlclJlc3BvbnNlElwKDVJlc3RhcnRTZXJ2ZXISJC5jYXJib25wYW5lbC52MS5SZXN0YXJ0U2VydmVyUmVxdWVzdBolLmNhcmJvbnBhbmVsLnYxLlJlc3RhcnRTZXJ2ZXJSZXNwb25zZRJfCg5SZWNyZWF0ZVNlcnZlchIlLmNhcmJvbnBhbmVsLnYxLlJlY3JlYXRlU2VydmVyUmVxdWVzdBomLmNhcmJvbnBhbmVsLnYxLlJlY3JlYXRlU2VydmVyUmVzcG9uc2USVgoLU2VuZENvbW1hbmQSIi5jYXJib25wYW5lbC52MS5TZW5kQ29tbWFuZFJlcXVlc3QaIy5jYXJib25wYW5lbC52MS5TZW5kQ29tbWFuZFJlc3BvbnNlEl8KDlVwbG9hZFRvTUNMb2dzEiUuY2FyYm9ucGFuZWwudjEuVXBsb2FkVG9NQ0xvZ3NSZXF1ZXN0GiYuY2FyYm9ucGFuZWwudjEuVXBsb2FkVG9NQ0xvZ3NSZXNwb25zZRJcCg1NaWdyYXRlU2VydmVyEiQuY2FyYm9ucGFuZWwudjEuTWlncmF0ZVNlcnZlclJlcXVlc3QaJS5jYXJib25wYW5lbC52MS5NaWdyYXRlU2VydmVyUmVzcG9uc2USaAoRTGlzdFNlcnZlclBsYXllcnMSKC5jYXJib25wYW5lbC52MS5MaXN0U2VydmVyUGxheWVyc1JlcXVlc3QaKS5jYXJib25wYW5lbC52MS5MaXN0U2VydmVyUGxheWVyc1Jlc3BvbnNlQkhaRmdpdGh1Yi5jb20vYXRoTmRldi9jYXJib24tcGFuZWwvcGtnL3Byb3RvL2NhcmJvbnBhbmVsL3YxO2NhcmJvbnBhbmVsdjFiBnByb3RvMw',
+		[file_carbonpanel_v1_common, file_carbonpanel_v1_config, file_google_protobuf_timestamp]
 	);
 
 /**
@@ -434,6 +436,13 @@ export type CreateServerRequest = Message<'carbonpanel.v1.CreateServerRequest'> 
 	 * @generated from field: string loader_version = 24;
 	 */
 	loaderVersion: string;
+
+	/**
+	 * Completed upload owned by the caller. Required request_id when importing.
+	 *
+	 * @generated from field: string archive_upload_id = 25;
+	 */
+	archiveUploadId: string;
 };
 
 /**
@@ -481,6 +490,9 @@ export type UpdateServerRequest = Message<'carbonpanel.v1.UpdateServerRequest'> 
 	name: string;
 
 	/**
+	 * An empty description still means "leave the stored value alone" for
+	 * existing callers. Set clear_description to make that value a real clear.
+	 *
 	 * @generated from field: string description = 3;
 	 */
 	description: string;
@@ -571,11 +583,33 @@ export type UpdateServerRequest = Message<'carbonpanel.v1.UpdateServerRequest'> 
 	deepSleepTimeoutMinutes?: number | undefined;
 
 	/**
-	 * Change the pinned mod loader version. Ignored when empty.
+	 * Change the pinned mod loader version. An explicit empty value clears the
+	 * pin. When omitted, a loader family change clears the old family's pin and
+	 * an unchanged loader preserves it.
 	 *
 	 * @generated from field: optional string loader_version = 21;
 	 */
 	loaderVersion?: string | undefined;
+
+	/**
+	 * Explicitly clear the stored Description. Existing callers that send an
+	 * empty description keep the historical "not supplied" meaning; this flag
+	 * makes a deliberate clear a real write instead of a silent no-op. It is
+	 * refused together with a non-empty description.
+	 *
+	 * @generated from field: bool clear_description = 22;
+	 */
+	clearDescription: boolean;
+
+	/**
+	 * Explicitly clear every additional port, including the last one. An empty
+	 * additional_ports list still means "not supplied" for existing callers;
+	 * this flag makes removing every port a real write. It is refused together
+	 * with a non-empty list.
+	 *
+	 * @generated from field: bool clear_additional_ports = 23;
+	 */
+	clearAdditionalPorts: boolean;
 };
 
 /**
@@ -605,6 +639,144 @@ export type UpdateServerResponse = Message<'carbonpanel.v1.UpdateServerResponse'
 export const UpdateServerResponseSchema: GenMessage<UpdateServerResponse> =
 	/*@__PURE__*/
 	messageDesc(file_carbonpanel_v1_server, 15);
+
+/**
+ * ServerRuntimePatch is a typed patch of Server-owned runtime fields. It is
+ * deliberately separate from ServerConfig payload keys and uses field presence:
+ * an absent field is not supplied, while an explicit empty loader_version
+ * clears the pin. A patch that changes mod_loader without supplying
+ * loader_version clears the old family's pin. A patch that only carries name is
+ * display metadata and must not request a container recreation.
+ *
+ * @generated from message carbonpanel.v1.ServerRuntimePatch
+ */
+export type ServerRuntimePatch = Message<'carbonpanel.v1.ServerRuntimePatch'> & {
+	/**
+	 * @generated from field: optional string name = 1;
+	 */
+	name?: string | undefined;
+
+	/**
+	 * @generated from field: optional string mc_version = 2;
+	 */
+	mcVersion?: string | undefined;
+
+	/**
+	 * @generated from field: optional string mod_loader = 3;
+	 */
+	modLoader?: string | undefined;
+
+	/**
+	 * @generated from field: optional string loader_version = 4;
+	 */
+	loaderVersion?: string | undefined;
+
+	/**
+	 * @generated from field: optional string docker_image = 5;
+	 */
+	dockerImage?: string | undefined;
+
+	/**
+	 * Memory is the container allocation in MiB. Presence distinguishes an
+	 * explicit value from an absent field; zero or negative is refused.
+	 *
+	 * @generated from field: optional int32 memory = 6;
+	 */
+	memory?: number | undefined;
+};
+
+/**
+ * Describes the message carbonpanel.v1.ServerRuntimePatch.
+ * Use `create(ServerRuntimePatchSchema)` to create a new message.
+ */
+export const ServerRuntimePatchSchema: GenMessage<ServerRuntimePatch> =
+	/*@__PURE__*/
+	messageDesc(file_carbonpanel_v1_server, 16);
+
+/**
+ * StageServerRuntimeUpdateRequest records a runtime patch in the server's one
+ * open update batch. Only CONFIG_APPLY_WINDOW_NEXT_RESTART or an unspecified
+ * window is accepted in this version; timed, idle and legacy cron batches are
+ * refused rather than retargeted.
+ *
+ * @generated from message carbonpanel.v1.StageServerRuntimeUpdateRequest
+ */
+export type StageServerRuntimeUpdateRequest =
+	Message<'carbonpanel.v1.StageServerRuntimeUpdateRequest'> & {
+		/**
+		 * @generated from field: string server_id = 1;
+		 */
+		serverId: string;
+
+		/**
+		 * @generated from field: carbonpanel.v1.ServerRuntimePatch patch = 2;
+		 */
+		patch?: ServerRuntimePatch | undefined;
+
+		/**
+		 * @generated from field: carbonpanel.v1.ConfigApplyWindow window = 3;
+		 */
+		window: ConfigApplyWindow;
+
+		/**
+		 * @generated from field: int64 apply_at_unix = 4;
+		 */
+		applyAtUnix: bigint;
+
+		/**
+		 * @generated from field: int32 idle_minutes = 5;
+		 */
+		idleMinutes: number;
+
+		/**
+		 * Reviewed batch identity and revision from GetUpdateBatchResponse. Empty
+		 * id means the caller reviewed no open batch, so a batch that appeared since
+		 * is refused instead of being retargeted.
+		 *
+		 * @generated from field: string expected_batch_id = 6;
+		 */
+		expectedBatchId: string;
+
+		/**
+		 * @generated from field: int64 expected_batch_revision = 7;
+		 */
+		expectedBatchRevision: bigint;
+	};
+
+/**
+ * Describes the message carbonpanel.v1.StageServerRuntimeUpdateRequest.
+ * Use `create(StageServerRuntimeUpdateRequestSchema)` to create a new message.
+ */
+export const StageServerRuntimeUpdateRequestSchema: GenMessage<StageServerRuntimeUpdateRequest> =
+	/*@__PURE__*/
+	messageDesc(file_carbonpanel_v1_server, 17);
+
+/**
+ * StageServerRuntimeUpdateResponse returns the refreshed open batch after the
+ * patch joined it, so the caller does not need a second read to update the UI.
+ *
+ * @generated from message carbonpanel.v1.StageServerRuntimeUpdateResponse
+ */
+export type StageServerRuntimeUpdateResponse =
+	Message<'carbonpanel.v1.StageServerRuntimeUpdateResponse'> & {
+		/**
+		 * @generated from field: bool staged = 1;
+		 */
+		staged: boolean;
+
+		/**
+		 * @generated from field: carbonpanel.v1.GetUpdateBatchResponse batch = 2;
+		 */
+		batch?: GetUpdateBatchResponse | undefined;
+	};
+
+/**
+ * Describes the message carbonpanel.v1.StageServerRuntimeUpdateResponse.
+ * Use `create(StageServerRuntimeUpdateResponseSchema)` to create a new message.
+ */
+export const StageServerRuntimeUpdateResponseSchema: GenMessage<StageServerRuntimeUpdateResponse> =
+	/*@__PURE__*/
+	messageDesc(file_carbonpanel_v1_server, 18);
 
 /**
  * Server to delete
@@ -645,7 +817,7 @@ export type DeleteServerRequest = Message<'carbonpanel.v1.DeleteServerRequest'> 
  */
 export const DeleteServerRequestSchema: GenMessage<DeleteServerRequest> =
 	/*@__PURE__*/
-	messageDesc(file_carbonpanel_v1_server, 16);
+	messageDesc(file_carbonpanel_v1_server, 19);
 
 /**
  * Empty deletion response
@@ -660,7 +832,7 @@ export type DeleteServerResponse = Message<'carbonpanel.v1.DeleteServerResponse'
  */
 export const DeleteServerResponseSchema: GenMessage<DeleteServerResponse> =
 	/*@__PURE__*/
-	messageDesc(file_carbonpanel_v1_server, 17);
+	messageDesc(file_carbonpanel_v1_server, 20);
 
 /**
  * Server to start
@@ -687,7 +859,7 @@ export type StartServerRequest = Message<'carbonpanel.v1.StartServerRequest'> & 
  */
 export const StartServerRequestSchema: GenMessage<StartServerRequest> =
 	/*@__PURE__*/
-	messageDesc(file_carbonpanel_v1_server, 18);
+	messageDesc(file_carbonpanel_v1_server, 21);
 
 /**
  * Start operation status
@@ -707,7 +879,7 @@ export type StartServerResponse = Message<'carbonpanel.v1.StartServerResponse'> 
  */
 export const StartServerResponseSchema: GenMessage<StartServerResponse> =
 	/*@__PURE__*/
-	messageDesc(file_carbonpanel_v1_server, 19);
+	messageDesc(file_carbonpanel_v1_server, 22);
 
 /**
  * Server to stop
@@ -734,7 +906,7 @@ export type StopServerRequest = Message<'carbonpanel.v1.StopServerRequest'> & {
  */
 export const StopServerRequestSchema: GenMessage<StopServerRequest> =
 	/*@__PURE__*/
-	messageDesc(file_carbonpanel_v1_server, 20);
+	messageDesc(file_carbonpanel_v1_server, 23);
 
 /**
  * Stop operation status
@@ -754,7 +926,101 @@ export type StopServerResponse = Message<'carbonpanel.v1.StopServerResponse'> & 
  */
 export const StopServerResponseSchema: GenMessage<StopServerResponse> =
 	/*@__PURE__*/
-	messageDesc(file_carbonpanel_v1_server, 21);
+	messageDesc(file_carbonpanel_v1_server, 24);
+
+/**
+ * Server to pause
+ *
+ * @generated from message carbonpanel.v1.PauseServerRequest
+ */
+export type PauseServerRequest = Message<'carbonpanel.v1.PauseServerRequest'> & {
+	/**
+	 * @generated from field: string id = 1;
+	 */
+	id: string;
+
+	/**
+	 * Idempotency key for this pause. Repeating it does not pause twice.
+	 *
+	 * @generated from field: string request_id = 2;
+	 */
+	requestId: string;
+};
+
+/**
+ * Describes the message carbonpanel.v1.PauseServerRequest.
+ * Use `create(PauseServerRequestSchema)` to create a new message.
+ */
+export const PauseServerRequestSchema: GenMessage<PauseServerRequest> =
+	/*@__PURE__*/
+	messageDesc(file_carbonpanel_v1_server, 25);
+
+/**
+ * Pause operation status
+ *
+ * @generated from message carbonpanel.v1.PauseServerResponse
+ */
+export type PauseServerResponse = Message<'carbonpanel.v1.PauseServerResponse'> & {
+	/**
+	 * @generated from field: string status = 1;
+	 */
+	status: string;
+};
+
+/**
+ * Describes the message carbonpanel.v1.PauseServerResponse.
+ * Use `create(PauseServerResponseSchema)` to create a new message.
+ */
+export const PauseServerResponseSchema: GenMessage<PauseServerResponse> =
+	/*@__PURE__*/
+	messageDesc(file_carbonpanel_v1_server, 26);
+
+/**
+ * Server to deep sleep
+ *
+ * @generated from message carbonpanel.v1.DeepSleepServerRequest
+ */
+export type DeepSleepServerRequest = Message<'carbonpanel.v1.DeepSleepServerRequest'> & {
+	/**
+	 * @generated from field: string id = 1;
+	 */
+	id: string;
+
+	/**
+	 * Idempotency key for this deep sleep. Repeating it does not sleep twice.
+	 *
+	 * @generated from field: string request_id = 2;
+	 */
+	requestId: string;
+};
+
+/**
+ * Describes the message carbonpanel.v1.DeepSleepServerRequest.
+ * Use `create(DeepSleepServerRequestSchema)` to create a new message.
+ */
+export const DeepSleepServerRequestSchema: GenMessage<DeepSleepServerRequest> =
+	/*@__PURE__*/
+	messageDesc(file_carbonpanel_v1_server, 27);
+
+/**
+ * Deep sleep operation status
+ *
+ * @generated from message carbonpanel.v1.DeepSleepServerResponse
+ */
+export type DeepSleepServerResponse = Message<'carbonpanel.v1.DeepSleepServerResponse'> & {
+	/**
+	 * @generated from field: string status = 1;
+	 */
+	status: string;
+};
+
+/**
+ * Describes the message carbonpanel.v1.DeepSleepServerResponse.
+ * Use `create(DeepSleepServerResponseSchema)` to create a new message.
+ */
+export const DeepSleepServerResponseSchema: GenMessage<DeepSleepServerResponse> =
+	/*@__PURE__*/
+	messageDesc(file_carbonpanel_v1_server, 28);
 
 /**
  * Server to restart
@@ -781,7 +1047,7 @@ export type RestartServerRequest = Message<'carbonpanel.v1.RestartServerRequest'
  */
 export const RestartServerRequestSchema: GenMessage<RestartServerRequest> =
 	/*@__PURE__*/
-	messageDesc(file_carbonpanel_v1_server, 22);
+	messageDesc(file_carbonpanel_v1_server, 29);
 
 /**
  * Restart operation status
@@ -801,7 +1067,7 @@ export type RestartServerResponse = Message<'carbonpanel.v1.RestartServerRespons
  */
 export const RestartServerResponseSchema: GenMessage<RestartServerResponse> =
 	/*@__PURE__*/
-	messageDesc(file_carbonpanel_v1_server, 23);
+	messageDesc(file_carbonpanel_v1_server, 30);
 
 /**
  * Server to recreate
@@ -821,7 +1087,7 @@ export type RecreateServerRequest = Message<'carbonpanel.v1.RecreateServerReques
  */
 export const RecreateServerRequestSchema: GenMessage<RecreateServerRequest> =
 	/*@__PURE__*/
-	messageDesc(file_carbonpanel_v1_server, 24);
+	messageDesc(file_carbonpanel_v1_server, 31);
 
 /**
  * Recreate operation status
@@ -841,7 +1107,7 @@ export type RecreateServerResponse = Message<'carbonpanel.v1.RecreateServerRespo
  */
 export const RecreateServerResponseSchema: GenMessage<RecreateServerResponse> =
 	/*@__PURE__*/
-	messageDesc(file_carbonpanel_v1_server, 25);
+	messageDesc(file_carbonpanel_v1_server, 32);
 
 /**
  * Console command to execute
@@ -871,7 +1137,7 @@ export type SendCommandRequest = Message<'carbonpanel.v1.SendCommandRequest'> & 
  */
 export const SendCommandRequestSchema: GenMessage<SendCommandRequest> =
 	/*@__PURE__*/
-	messageDesc(file_carbonpanel_v1_server, 26);
+	messageDesc(file_carbonpanel_v1_server, 33);
 
 /**
  * Command execution result
@@ -901,7 +1167,7 @@ export type SendCommandResponse = Message<'carbonpanel.v1.SendCommandResponse'> 
  */
 export const SendCommandResponseSchema: GenMessage<SendCommandResponse> =
 	/*@__PURE__*/
-	messageDesc(file_carbonpanel_v1_server, 27);
+	messageDesc(file_carbonpanel_v1_server, 34);
 
 /**
  * Server to upload logs for
@@ -921,7 +1187,7 @@ export type UploadToMCLogsRequest = Message<'carbonpanel.v1.UploadToMCLogsReques
  */
 export const UploadToMCLogsRequestSchema: GenMessage<UploadToMCLogsRequest> =
 	/*@__PURE__*/
-	messageDesc(file_carbonpanel_v1_server, 28);
+	messageDesc(file_carbonpanel_v1_server, 35);
 
 /**
  * mclo.gs upload result
@@ -941,7 +1207,7 @@ export type UploadToMCLogsResponse = Message<'carbonpanel.v1.UploadToMCLogsRespo
  */
 export const UploadToMCLogsResponseSchema: GenMessage<UploadToMCLogsResponse> =
 	/*@__PURE__*/
-	messageDesc(file_carbonpanel_v1_server, 29);
+	messageDesc(file_carbonpanel_v1_server, 36);
 
 /**
  * Migrate server request
@@ -978,7 +1244,7 @@ export type MigrateServerRequest = Message<'carbonpanel.v1.MigrateServerRequest'
  */
 export const MigrateServerRequestSchema: GenMessage<MigrateServerRequest> =
 	/*@__PURE__*/
-	messageDesc(file_carbonpanel_v1_server, 30);
+	messageDesc(file_carbonpanel_v1_server, 37);
 
 /**
  * Migrate server response
@@ -1023,7 +1289,7 @@ export type MigrateServerResponse = Message<'carbonpanel.v1.MigrateServerRespons
  */
 export const MigrateServerResponseSchema: GenMessage<MigrateServerResponse> =
 	/*@__PURE__*/
-	messageDesc(file_carbonpanel_v1_server, 31);
+	messageDesc(file_carbonpanel_v1_server, 38);
 
 /**
  * Live player list request
@@ -1043,7 +1309,7 @@ export type ListServerPlayersRequest = Message<'carbonpanel.v1.ListServerPlayers
  */
 export const ListServerPlayersRequestSchema: GenMessage<ListServerPlayersRequest> =
 	/*@__PURE__*/
-	messageDesc(file_carbonpanel_v1_server, 32);
+	messageDesc(file_carbonpanel_v1_server, 39);
 
 /**
  * Live player list response
@@ -1068,7 +1334,367 @@ export type ListServerPlayersResponse = Message<'carbonpanel.v1.ListServerPlayer
  */
 export const ListServerPlayersResponseSchema: GenMessage<ListServerPlayersResponse> =
 	/*@__PURE__*/
-	messageDesc(file_carbonpanel_v1_server, 33);
+	messageDesc(file_carbonpanel_v1_server, 40);
+
+/**
+ * ExportServerArchiveRequest requests a consistent export of one stopped server.
+ *
+ * @generated from message carbonpanel.v1.ExportServerArchiveRequest
+ */
+export type ExportServerArchiveRequest = Message<'carbonpanel.v1.ExportServerArchiveRequest'> & {
+	/**
+	 * @generated from field: string server_id = 1;
+	 */
+	serverId: string;
+
+	/**
+	 * @generated from field: carbonpanel.v1.ServerArchiveFormat format = 2;
+	 */
+	format: ServerArchiveFormat;
+
+	/**
+	 * @generated from field: carbonpanel.v1.ServerArchiveConsistency consistency = 3;
+	 */
+	consistency: ServerArchiveConsistency;
+};
+
+/**
+ * Describes the message carbonpanel.v1.ExportServerArchiveRequest.
+ * Use `create(ExportServerArchiveRequestSchema)` to create a new message.
+ */
+export const ExportServerArchiveRequestSchema: GenMessage<ExportServerArchiveRequest> =
+	/*@__PURE__*/
+	messageDesc(file_carbonpanel_v1_server, 41);
+
+/**
+ * ExportServerArchiveResponse identifies the authorized download session for a prepared archive.
+ *
+ * @generated from message carbonpanel.v1.ExportServerArchiveResponse
+ */
+export type ExportServerArchiveResponse = Message<'carbonpanel.v1.ExportServerArchiveResponse'> & {
+	/**
+	 * @generated from field: string session_id = 1;
+	 */
+	sessionId: string;
+
+	/**
+	 * @generated from field: string filename = 2;
+	 */
+	filename: string;
+
+	/**
+	 * @generated from field: int64 total_size = 3;
+	 */
+	totalSize: bigint;
+};
+
+/**
+ * Describes the message carbonpanel.v1.ExportServerArchiveResponse.
+ * Use `create(ExportServerArchiveResponseSchema)` to create a new message.
+ */
+export const ExportServerArchiveResponseSchema: GenMessage<ExportServerArchiveResponse> =
+	/*@__PURE__*/
+	messageDesc(file_carbonpanel_v1_server, 42);
+
+/**
+ * PreviewServerArchiveRequest validates a caller-owned completed upload without creating a server.
+ *
+ * @generated from message carbonpanel.v1.PreviewServerArchiveRequest
+ */
+export type PreviewServerArchiveRequest = Message<'carbonpanel.v1.PreviewServerArchiveRequest'> & {
+	/**
+	 * @generated from field: string upload_id = 1;
+	 */
+	uploadId: string;
+
+	/**
+	 * @generated from field: string node_id = 2;
+	 */
+	nodeId: string;
+};
+
+/**
+ * Describes the message carbonpanel.v1.PreviewServerArchiveRequest.
+ * Use `create(PreviewServerArchiveRequestSchema)` to create a new message.
+ */
+export const PreviewServerArchiveRequestSchema: GenMessage<PreviewServerArchiveRequest> =
+	/*@__PURE__*/
+	messageDesc(file_carbonpanel_v1_server, 43);
+
+/**
+ * ServerArchiveFinding is a typed compatibility or capacity finding from preview.
+ *
+ * @generated from message carbonpanel.v1.ServerArchiveFinding
+ */
+export type ServerArchiveFinding = Message<'carbonpanel.v1.ServerArchiveFinding'> & {
+	/**
+	 * @generated from field: carbonpanel.v1.ServerArchiveFindingSeverity severity = 1;
+	 */
+	severity: ServerArchiveFindingSeverity;
+
+	/**
+	 * @generated from field: carbonpanel.v1.ServerArchiveFindingCode code = 2;
+	 */
+	code: ServerArchiveFindingCode;
+
+	/**
+	 * @generated from field: string message = 3;
+	 */
+	message: string;
+};
+
+/**
+ * Describes the message carbonpanel.v1.ServerArchiveFinding.
+ * Use `create(ServerArchiveFindingSchema)` to create a new message.
+ */
+export const ServerArchiveFindingSchema: GenMessage<ServerArchiveFinding> =
+	/*@__PURE__*/
+	messageDesc(file_carbonpanel_v1_server, 44);
+
+/**
+ * ServerArchiveDestination is the minimal identity of an enabled node that can
+ * receive an archive. It deliberately omits addresses, credentials, capacity
+ * statistics and other node inventory so a servers/create caller does not need
+ * nodes/read merely to choose a destination.
+ *
+ * @generated from message carbonpanel.v1.ServerArchiveDestination
+ */
+export type ServerArchiveDestination = Message<'carbonpanel.v1.ServerArchiveDestination'> & {
+	/**
+	 * @generated from field: string id = 1;
+	 */
+	id: string;
+
+	/**
+	 * @generated from field: string name = 2;
+	 */
+	name: string;
+};
+
+/**
+ * Describes the message carbonpanel.v1.ServerArchiveDestination.
+ * Use `create(ServerArchiveDestinationSchema)` to create a new message.
+ */
+export const ServerArchiveDestinationSchema: GenMessage<ServerArchiveDestination> =
+	/*@__PURE__*/
+	messageDesc(file_carbonpanel_v1_server, 45);
+
+/**
+ * PreviewServerArchiveResponse reports verified metadata, runtime defaults, capacity and findings.
+ *
+ * @generated from message carbonpanel.v1.PreviewServerArchiveResponse
+ */
+export type PreviewServerArchiveResponse =
+	Message<'carbonpanel.v1.PreviewServerArchiveResponse'> & {
+		/**
+		 * @generated from field: carbonpanel.v1.ServerArchiveFormat format = 1;
+		 */
+		format: ServerArchiveFormat;
+
+		/**
+		 * @generated from field: int32 schema_version = 2;
+		 */
+		schemaVersion: number;
+
+		/**
+		 * @generated from field: string exporter_version = 3;
+		 */
+		exporterVersion: string;
+
+		/**
+		 * @generated from field: string mc_version = 4;
+		 */
+		mcVersion: string;
+
+		/**
+		 * @generated from field: carbonpanel.v1.ModLoader mod_loader = 5;
+		 */
+		modLoader: ModLoader;
+
+		/**
+		 * @generated from field: string loader_version = 6;
+		 */
+		loaderVersion: string;
+
+		/**
+		 * @generated from field: int32 memory = 7;
+		 */
+		memory: number;
+
+		/**
+		 * @generated from field: int32 max_players = 8;
+		 */
+		maxPlayers: number;
+
+		/**
+		 * @generated from field: int32 file_count = 9;
+		 */
+		fileCount: number;
+
+		/**
+		 * @generated from field: int64 expanded_bytes = 10;
+		 */
+		expandedBytes: bigint;
+
+		/**
+		 * @generated from field: int64 required_bytes = 11;
+		 */
+		requiredBytes: bigint;
+
+		/**
+		 * @generated from field: optional int64 available_bytes = 12;
+		 */
+		availableBytes?: bigint | undefined;
+
+		/**
+		 * @generated from field: repeated carbonpanel.v1.ServerArchiveFinding findings = 13;
+		 */
+		findings: ServerArchiveFinding[];
+
+		/**
+		 * Enabled destinations for this archive. Populated from the same preflight
+		 * used by preview so a create-only caller can pick a concrete node without
+		 * node inventory permission. Selecting one and previewing again runs the
+		 * exact-node capacity check; this list does not qualify create by itself.
+		 *
+		 * @generated from field: repeated carbonpanel.v1.ServerArchiveDestination destinations = 14;
+		 */
+		destinations: ServerArchiveDestination[];
+	};
+
+/**
+ * Describes the message carbonpanel.v1.PreviewServerArchiveResponse.
+ * Use `create(PreviewServerArchiveResponseSchema)` to create a new message.
+ */
+export const PreviewServerArchiveResponseSchema: GenMessage<PreviewServerArchiveResponse> =
+	/*@__PURE__*/
+	messageDesc(file_carbonpanel_v1_server, 46);
+
+/**
+ * ServerArchiveFormat selects the container encoding for a native server archive.
+ *
+ * @generated from enum carbonpanel.v1.ServerArchiveFormat
+ */
+export enum ServerArchiveFormat {
+	/**
+	 * @generated from enum value: SERVER_ARCHIVE_FORMAT_UNSPECIFIED = 0;
+	 */
+	UNSPECIFIED = 0,
+
+	/**
+	 * @generated from enum value: SERVER_ARCHIVE_FORMAT_ZIP = 1;
+	 */
+	ZIP = 1,
+
+	/**
+	 * @generated from enum value: SERVER_ARCHIVE_FORMAT_TAR_GZ = 2;
+	 */
+	TAR_GZ = 2
+}
+
+/**
+ * Describes the enum carbonpanel.v1.ServerArchiveFormat.
+ */
+export const ServerArchiveFormatSchema: GenEnum<ServerArchiveFormat> =
+	/*@__PURE__*/
+	enumDesc(file_carbonpanel_v1_server, 0);
+
+/**
+ * ServerArchiveConsistency declares the consistency policy used during export.
+ *
+ * @generated from enum carbonpanel.v1.ServerArchiveConsistency
+ */
+export enum ServerArchiveConsistency {
+	/**
+	 * @generated from enum value: SERVER_ARCHIVE_CONSISTENCY_UNSPECIFIED = 0;
+	 */
+	UNSPECIFIED = 0,
+
+	/**
+	 * @generated from enum value: SERVER_ARCHIVE_CONSISTENCY_STOPPED = 1;
+	 */
+	STOPPED = 1
+}
+
+/**
+ * Describes the enum carbonpanel.v1.ServerArchiveConsistency.
+ */
+export const ServerArchiveConsistencySchema: GenEnum<ServerArchiveConsistency> =
+	/*@__PURE__*/
+	enumDesc(file_carbonpanel_v1_server, 1);
+
+/**
+ * ServerArchiveFindingSeverity ranks a preview finding as advisory or blocking.
+ *
+ * @generated from enum carbonpanel.v1.ServerArchiveFindingSeverity
+ */
+export enum ServerArchiveFindingSeverity {
+	/**
+	 * @generated from enum value: SERVER_ARCHIVE_FINDING_SEVERITY_UNSPECIFIED = 0;
+	 */
+	UNSPECIFIED = 0,
+
+	/**
+	 * @generated from enum value: SERVER_ARCHIVE_FINDING_SEVERITY_WARNING = 1;
+	 */
+	WARNING = 1,
+
+	/**
+	 * @generated from enum value: SERVER_ARCHIVE_FINDING_SEVERITY_BLOCKER = 2;
+	 */
+	BLOCKER = 2
+}
+
+/**
+ * Describes the enum carbonpanel.v1.ServerArchiveFindingSeverity.
+ */
+export const ServerArchiveFindingSeveritySchema: GenEnum<ServerArchiveFindingSeverity> =
+	/*@__PURE__*/
+	enumDesc(file_carbonpanel_v1_server, 2);
+
+/**
+ * ServerArchiveFindingCode identifies the reason a preview finding was reported.
+ *
+ * @generated from enum carbonpanel.v1.ServerArchiveFindingCode
+ */
+export enum ServerArchiveFindingCode {
+	/**
+	 * @generated from enum value: SERVER_ARCHIVE_FINDING_CODE_UNSPECIFIED = 0;
+	 */
+	UNSPECIFIED = 0,
+
+	/**
+	 * @generated from enum value: SERVER_ARCHIVE_FINDING_CODE_CUSTOM_RUNTIME = 1;
+	 */
+	CUSTOM_RUNTIME = 1,
+
+	/**
+	 * @generated from enum value: SERVER_ARCHIVE_FINDING_CODE_PROVIDER_SETUP = 2;
+	 */
+	PROVIDER_SETUP = 2,
+
+	/**
+	 * @generated from enum value: SERVER_ARCHIVE_FINDING_CODE_INSUFFICIENT_SPACE = 3;
+	 */
+	INSUFFICIENT_SPACE = 3,
+
+	/**
+	 * @generated from enum value: SERVER_ARCHIVE_FINDING_CODE_STORAGE_UNAVAILABLE = 4;
+	 */
+	STORAGE_UNAVAILABLE = 4,
+
+	/**
+	 * @generated from enum value: SERVER_ARCHIVE_FINDING_CODE_UNSUPPORTED_LOADER = 5;
+	 */
+	UNSUPPORTED_LOADER = 5
+}
+
+/**
+ * Describes the enum carbonpanel.v1.ServerArchiveFindingCode.
+ */
+export const ServerArchiveFindingCodeSchema: GenEnum<ServerArchiveFindingCode> =
+	/*@__PURE__*/
+	enumDesc(file_carbonpanel_v1_server, 3);
 
 /**
  * Minecraft server management
@@ -1137,6 +1763,26 @@ export const ServerService: GenService<{
 		output: typeof CreateServerResponseSchema;
 	};
 	/**
+	 * Export a stopped server using its owning node storage.
+	 *
+	 * @generated from rpc carbonpanel.v1.ServerService.ExportServerArchive
+	 */
+	exportServerArchive: {
+		methodKind: 'unary';
+		input: typeof ExportServerArchiveRequestSchema;
+		output: typeof ExportServerArchiveResponseSchema;
+	};
+	/**
+	 * Validate a completed caller-owned upload without creating a server.
+	 *
+	 * @generated from rpc carbonpanel.v1.ServerService.PreviewServerArchive
+	 */
+	previewServerArchive: {
+		methodKind: 'unary';
+		input: typeof PreviewServerArchiveRequestSchema;
+		output: typeof PreviewServerArchiveResponseSchema;
+	};
+	/**
 	 * Modify server settings
 	 *
 	 * @generated from rpc carbonpanel.v1.ServerService.UpdateServer
@@ -1145,6 +1791,16 @@ export const ServerService: GenService<{
 		methodKind: 'unary';
 		input: typeof UpdateServerRequestSchema;
 		output: typeof UpdateServerResponseSchema;
+	};
+	/**
+	 * Stage a typed runtime patch on the server's one open update batch.
+	 *
+	 * @generated from rpc carbonpanel.v1.ServerService.StageServerRuntimeUpdate
+	 */
+	stageServerRuntimeUpdate: {
+		methodKind: 'unary';
+		input: typeof StageServerRuntimeUpdateRequestSchema;
+		output: typeof StageServerRuntimeUpdateResponseSchema;
 	};
 	/**
 	 * Remove server and data
@@ -1175,6 +1831,26 @@ export const ServerService: GenService<{
 		methodKind: 'unary';
 		input: typeof StopServerRequestSchema;
 		output: typeof StopServerResponseSchema;
+	};
+	/**
+	 * Pause server container with cgroup freezer
+	 *
+	 * @generated from rpc carbonpanel.v1.ServerService.PauseServer
+	 */
+	pauseServer: {
+		methodKind: 'unary';
+		input: typeof PauseServerRequestSchema;
+		output: typeof PauseServerResponseSchema;
+	};
+	/**
+	 * Stop server container into deep sleep
+	 *
+	 * @generated from rpc carbonpanel.v1.ServerService.DeepSleepServer
+	 */
+	deepSleepServer: {
+		methodKind: 'unary';
+		input: typeof DeepSleepServerRequestSchema;
+		output: typeof DeepSleepServerResponseSchema;
 	};
 	/**
 	 * Stop and start container

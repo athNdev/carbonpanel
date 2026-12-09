@@ -68,12 +68,12 @@ one at https://mozilla.org/MPL/2.0/.
 	// Load dashboard data with full stats, plus node inventory fail-open.
 	// NodeService.listNodes runs in parallel with listServers so a node
 	// failure never blocks the server tiles; nodes stay empty on error.
-	async function loadDashboardData() {
+	async function loadDashboardData(supersede = false) {
 		const generation = ++dashboardLoadGeneration;
 		loadError = null;
 		try {
 			await Promise.all([
-				serverInventory.refresh(true),
+				serverInventory.refresh(true, false, supersede),
 				rpcClient.node
 					.listNodes({}, silentCallOptions)
 					.then((res) => {
@@ -93,7 +93,7 @@ one at https://mozilla.org/MPL/2.0/.
 	// Refresh function for manual updates
 	async function refreshDashboard() {
 		isRefreshing = true;
-		await loadDashboardData();
+		await loadDashboardData(true);
 		isRefreshing = false;
 	}
 
@@ -101,7 +101,7 @@ one at https://mozilla.org/MPL/2.0/.
 		try {
 			const outcome = await serverActions.perform(server.id, action);
 			if (outcome.kind === 'superseded') return;
-			toast.success(`${action === 'start' ? 'Starting' : 'Stopping'} ${server.name}...`);
+			toast.success(`${action === 'start' ? 'Starting' : 'Stopping'} ${server.name}…`);
 		} catch (error) {
 			toast.error(
 				`Failed to ${action} server: ${error instanceof Error ? error.message : 'Unknown error'}`
@@ -312,7 +312,7 @@ one at https://mozilla.org/MPL/2.0/.
 	<div class="space-y-6 bg-background text-foreground" data-testid="showcase-dashboard-content">
 		<CarbonPageHeader
 			title="Cluster Overview"
-			description="Hardware utilization, game servers status, and network routing topology"
+			description="Hardware utilization, server status, and routing topology"
 		>
 			{#snippet tag()}
 				<CarbonTag type="blue" size="sm">Carbon Panel</CarbonTag>
@@ -321,7 +321,7 @@ one at https://mozilla.org/MPL/2.0/.
 				<CarbonButton
 					kind="secondary"
 					size="md"
-					class="justify-center gap-2"
+					class="justify-center"
 					onclick={refreshDashboard}
 					disabled={isRefreshing}
 				>
@@ -331,18 +331,18 @@ one at https://mozilla.org/MPL/2.0/.
 				<CarbonButton
 					kind="primary"
 					size="md"
-					class="justify-center gap-2"
+					class="justify-center"
 					href={resolve('/servers/new')}
 				>
 					<Plus class="h-4 w-4" />
-					<span>Create Server</span>
+					<span>Create server</span>
 				</CarbonButton>
 			{/snippet}
 		</CarbonPageHeader>
 
 		<!-- Carbon KPI Tiles -->
 		<div
-			class="motion-stagger grid gap-4 md:grid-cols-2 xl:grid-cols-4 [&>*]:min-w-0"
+			class="motion-stagger-fade grid gap-4 md:grid-cols-2 xl:grid-cols-4 [&>*]:min-w-0"
 			data-testid="showcase-kpi-tiles"
 		>
 			<!-- Tile 1: Total Servers -->
@@ -440,9 +440,9 @@ one at https://mozilla.org/MPL/2.0/.
 					</div>
 					<div class="mt-3 flex items-baseline gap-1.5">
 						{#if memoryUsageMiB === null}
-							<span class="font-sans text-[32px] leading-none font-semibold text-muted-foreground"
-								>—</span
-							>
+							<span class="font-sans text-[32px] leading-none font-semibold text-muted-foreground">
+								—
+							</span>
 						{:else}
 							{#key memoryUsageMiB >= 1024}
 								<span
@@ -452,9 +452,9 @@ one at https://mozilla.org/MPL/2.0/.
 										decimals: memoryUsageMiB >= 1024 ? 1 : 0
 									}}
 								></span>
-								<span class="font-sans text-sm text-muted-foreground"
-									>{memoryUsageMiB >= 1024 ? 'GiB' : 'MiB'}</span
-								>
+								<span class="font-sans text-sm text-muted-foreground">
+									{memoryUsageMiB >= 1024 ? 'GiB' : 'MiB'}
+								</span>
 							{/key}
 						{/if}
 					</div>
@@ -477,8 +477,9 @@ one at https://mozilla.org/MPL/2.0/.
 								: telemetry.memory.reportedUtilization > 70
 									? 'text-warning-text'
 									: 'text-success-text'}
-							>{telemetry.memory.reportedUtilization}% of reporting limits</span
 						>
+							{telemetry.memory.reportedUtilization}% of reporting limits
+						</span>
 					{:else if telemetry.memory.usageMiB === null}
 						<span>{telemetry.running ? 'Usage unavailable' : 'No running servers'}</span>
 					{:else}
@@ -520,8 +521,9 @@ one at https://mozilla.org/MPL/2.0/.
 						{:else}
 							<span
 								class="font-sans text-[32px] leading-none font-semibold tracking-tight text-muted-foreground tabular-nums"
-								>—</span
 							>
+								—
+							</span>
 						{/if}
 						<span class="font-sans text-sm text-muted-foreground">AVG TPS</span>
 					</div>
@@ -608,9 +610,6 @@ one at https://mozilla.org/MPL/2.0/.
 					<div class="flex items-center justify-between border-b border-border bg-card p-4">
 						<div>
 							<h2 class="font-sans text-base font-semibold text-foreground">Server Overview</h2>
-							<p class="mt-0.5 font-sans text-xs text-muted-foreground">
-								Instance telemetry & state across cluster
-							</p>
 						</div>
 						<a
 							href={resolve('/servers')}
@@ -631,16 +630,16 @@ one at https://mozilla.org/MPL/2.0/.
 							</div>
 							<h3 class="text-sm font-semibold text-foreground">No servers configured</h3>
 							<p class="mt-1 mb-4 font-mono text-xs text-muted-foreground">
-								Create your first Minecraft server instance
+								Create your first Minecraft server
 							</p>
 							<CarbonButton
 								kind="primary"
 								size="sm"
 								href={resolve('/servers/new')}
-								class="inline-flex justify-center gap-2"
+								class="inline-flex justify-center"
 							>
 								<Plus class="h-3.5 w-3.5" />
-								<span>Create Server</span>
+								<span>Create server</span>
 							</CarbonButton>
 						</div>
 					{:else}
@@ -656,28 +655,33 @@ one at https://mozilla.org/MPL/2.0/.
 										<th
 											scope="col"
 											class="px-4 py-2.5 text-xs font-semibold tracking-wider text-foreground uppercase"
-											>Server</th
 										>
+											Server
+										</th>
 										<th
 											scope="col"
 											class="px-4 py-2.5 text-xs font-semibold tracking-wider text-foreground uppercase"
-											>Status</th
 										>
+											Status
+										</th>
 										<th
 											scope="col"
 											class="hidden px-4 py-2.5 text-xs font-semibold tracking-wider text-foreground uppercase sm:table-cell"
-											>Version</th
 										>
+											Version
+										</th>
 										<th
 											scope="col"
 											class="px-4 py-2.5 text-xs font-semibold tracking-wider text-foreground uppercase"
-											>Metrics</th
 										>
+											Metrics
+										</th>
 										<th
 											scope="col"
 											class="px-4 py-2.5 text-right text-xs font-semibold tracking-wider text-foreground uppercase"
-											>Actions</th
 										>
+											Actions
+										</th>
 									</tr>
 								</thead>
 								<tbody class="motion-stagger divide-y divide-border bg-card text-foreground">
@@ -744,9 +748,7 @@ one at https://mozilla.org/MPL/2.0/.
 															type="button"
 															onclick={() => handleServerAction('start', server)}
 															class="flex h-7 w-7 cursor-pointer items-center justify-center text-success-text transition-colors hover:bg-secondary hover:text-success-text"
-															title={server.status === ServerStatus.DEEPSLEEP
-																? 'Wake Server'
-																: 'Start Server'}
+															title={server.status === ServerStatus.DEEPSLEEP ? 'Wake' : 'Start'}
 															aria-label={(server.status === ServerStatus.DEEPSLEEP
 																? 'Wake '
 																: 'Start ') + server.name}
@@ -758,7 +760,7 @@ one at https://mozilla.org/MPL/2.0/.
 																type="button"
 																onclick={() => handleServerAction('stop', server)}
 																class="flex h-7 w-7 cursor-pointer items-center justify-center text-destructive-text transition-colors hover:bg-secondary hover:text-destructive-text"
-																title="Stop Server"
+																title="Stop"
 																aria-label={'Stop ' + server.name}
 															>
 																<StopCircle class="h-4 w-4" />
@@ -769,7 +771,7 @@ one at https://mozilla.org/MPL/2.0/.
 															type="button"
 															onclick={() => handleServerAction('start', server)}
 															class="flex h-7 w-7 cursor-pointer items-center justify-center text-accent-text transition-colors hover:bg-secondary hover:text-accent-text"
-															title="Resume Server"
+															title="Resume"
 															aria-label={'Resume ' + server.name}
 														>
 															<PlayCircle class="h-4 w-4" />
@@ -778,7 +780,7 @@ one at https://mozilla.org/MPL/2.0/.
 															type="button"
 															onclick={() => handleServerAction('stop', server)}
 															class="flex h-7 w-7 cursor-pointer items-center justify-center text-destructive-text transition-colors hover:bg-secondary hover:text-destructive-text"
-															title="Stop Server"
+															title="Stop"
 															aria-label={'Stop ' + server.name}
 														>
 															<StopCircle class="h-4 w-4" />
@@ -788,7 +790,7 @@ one at https://mozilla.org/MPL/2.0/.
 															type="button"
 															onclick={() => handleServerAction('stop', server)}
 															class="flex h-7 w-7 cursor-pointer items-center justify-center text-destructive-text transition-colors hover:bg-secondary hover:text-destructive-text"
-															title="Stop Server"
+															title="Stop"
 															aria-label={'Stop ' + server.name}
 														>
 															<StopCircle class="h-4 w-4" />
@@ -878,9 +880,6 @@ one at https://mozilla.org/MPL/2.0/.
 				>
 					<div>
 						<h2 class="font-sans text-base font-semibold text-foreground">Nodes</h2>
-						<p class="mt-0.5 font-sans text-xs text-muted-foreground">
-							Docker hosts backing this cluster
-						</p>
 					</div>
 					<CarbonTag
 						type={nodeStats.offline > 0 ? 'yellow' : 'green'}
@@ -924,9 +923,6 @@ one at https://mozilla.org/MPL/2.0/.
 			>
 				<div>
 					<h2 class="font-sans text-base font-semibold text-foreground">System Health</h2>
-					<p class="mt-0.5 font-sans text-xs text-muted-foreground">
-						Underlying daemon and network state
-					</p>
 				</div>
 				<CarbonTag
 					type={serversByStatus.critical.length > 0

@@ -123,6 +123,110 @@ func (s *Store) CreateServer(ctx context.Context, server *Server) error {
 	return s.SyncServerConfigWithServer(ctx, server)
 }
 
+// ErrServerNameInUse is returned when creation from an archive would obscure an
+// existing server that has the same display name.
+var ErrServerNameInUse = errors.New("a server already uses that name")
+
+// CheckArchiveServerName is read-only. CreateArchiveServer repeats the check
+// inside its database transaction before publishing the new server.
+func (s *Store) CheckArchiveServerName(ctx context.Context, name string) error {
+	var count int64
+	if err := s.db.WithContext(ctx).Model(&Server{}).
+		Where("lower(trim(name)) = lower(trim(?))", name).Count(&count).Error; err != nil {
+		return err
+	}
+	if count != 0 {
+		return ErrServerNameInUse
+	}
+	return nil
+}
+
+// ArchiveGameplay is the validated gameplay seed read from an archive's root
+// server.properties. Empty or nil fields keep the destination defaults.
+type ArchiveGameplay struct {
+	LevelName             string
+	Difficulty            string
+	GameMode              string
+	SyncChunkWrites       *bool
+	PauseWhenEmptySeconds *int
+}
+
+// CreateArchiveServer commits the server, its initial config and the archive
+// intent's committed phase together after its data has been verified and
+// placed. Marking the intent committed in the same transaction as publication
+// means recovery can never mistake published data for an interrupted
+// destination. An error leaves no server row and no committed intent.
+func (s *Store) CreateArchiveServer(ctx context.Context, server *Server, gameplay ArchiveGameplay, archiveRequestKey, archiveDigest, archiveUploadID string) error {
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		scoped := &Store{db: tx, cfg: s.cfg}
+		if err := scoped.CheckArchiveServerName(ctx, server.Name); err != nil {
+			return err
+		}
+		if err := scoped.CreateServer(ctx, server); err != nil {
+			return err
+		}
+		if archiveRequestKey != "" {
+			key := strings.TrimSpace(archiveRequestKey)
+			var intent ArchiveImport
+			if err := tx.Where("request_key = ?", key).First(&intent).Error; err != nil {
+				return fmt.Errorf("archive import intent %q is missing; refusing to publish without durable commit evidence: %w", archiveRequestKey, err)
+			}
+			if intent.ServerID != server.ID || archiveDigest == "" || archiveDigest != intent.ArchiveDigest || archiveUploadID == "" {
+				return fmt.Errorf("archive import intent %q does not match the verified archive being published", key)
+			}
+			result := tx.Model(&ArchiveImport{}).
+				Where("request_key = ?", key).
+				Update("phase", ArchiveImportCommitted)
+			if result.Error != nil {
+				return result.Error
+			}
+			if result.RowsAffected != 1 {
+				return fmt.Errorf("archive import intent %q is missing; refusing to publish without durable commit evidence", archiveRequestKey)
+			}
+			// Persist the replay receipt in the same transaction as the server
+			// row. Marker cleanup may fail or run later; a committed replay must
+			// still be bound to the archive that was verified.
+			completionUploadID := archiveUploadID
+			if completionUploadID == intent.ArchiveUploadID {
+				completionUploadID = ""
+			}
+			receipt := tx.Model(&IdempotencyKey{}).
+				Where("request_id = ? AND server_id = ?", key, server.ID).
+				Updates(map[string]any{
+					"archive_digest":               archiveDigest,
+					"archive_upload_id":            intent.ArchiveUploadID,
+					"archive_completion_upload_id": completionUploadID,
+				})
+			if receipt.Error != nil {
+				return receipt.Error
+			}
+			if receipt.RowsAffected != 1 {
+				return fmt.Errorf("archive replay receipt %q is missing; refusing to publish without durable replay evidence", archiveRequestKey)
+			}
+		}
+		updates := make(map[string]any, 5)
+		if gameplay.LevelName != "" {
+			updates["level"] = gameplay.LevelName
+		}
+		if gameplay.Difficulty != "" {
+			updates["difficulty"] = gameplay.Difficulty
+		}
+		if gameplay.GameMode != "" {
+			updates["mode"] = gameplay.GameMode
+		}
+		if gameplay.SyncChunkWrites != nil {
+			updates["sync_chunk_writes"] = *gameplay.SyncChunkWrites
+		}
+		if gameplay.PauseWhenEmptySeconds != nil {
+			updates["pause_when_empty_seconds"] = *gameplay.PauseWhenEmptySeconds
+		}
+		if len(updates) == 0 {
+			return nil
+		}
+		return tx.Model(&ServerConfig{}).Where("server_id = ?", server.ID).Updates(updates).Error
+	})
+}
+
 // ErrServerNotFound indicates that no server exists with the requested ID.
 var ErrServerNotFound = errors.New("server not found")
 
@@ -151,6 +255,17 @@ func (s *Store) GetServerByContainerID(ctx context.Context, containerID string) 
 		return nil, err
 	}
 	return &server, nil
+}
+
+// ServerExists reports whether a server row exists. Unlike GetServer it keeps a
+// database failure distinct from absence, so recovery never treats an
+// unreadable database as permission to remove data.
+func (s *Store) ServerExists(ctx context.Context, id string) (bool, error) {
+	var count int64
+	if err := s.db.WithContext(ctx).Model(&Server{}).Where("id = ?", id).Count(&count).Error; err != nil {
+		return false, err
+	}
+	return count > 0, nil
 }
 
 func (s *Store) ListServers(ctx context.Context) ([]*Server, error) {
@@ -362,6 +477,13 @@ func (s *Store) SyncServerConfigWithServer(ctx context.Context, server *Server) 
 }
 
 func (s *Store) CreateDefaultServerConfig(serverID string) *ServerConfig {
+	return createDefaultServerConfig(s.db, serverID)
+}
+
+// createDefaultServerConfig builds the default config through db so callers
+// already holding a transaction read global settings on that transaction
+// instead of waiting for a second pool connection.
+func createDefaultServerConfig(db *gorm.DB, serverID string) *ServerConfig {
 	boolPtr := func(b bool) *bool { return &b }
 	stringPtr := func(s string) *string { return &s }
 	intPtr := func(i int) *int { return &i }
@@ -403,7 +525,7 @@ func (s *Store) CreateDefaultServerConfig(serverID string) *ServerConfig {
 
 	// Get global settings and copy non-nil values
 	var globalSettings ServerConfig
-	err := s.db.Where("id = ?", GlobalSettingsID).First(&globalSettings).Error
+	err := db.Where("id = ?", GlobalSettingsID).First(&globalSettings).Error
 	if err == nil {
 		// Use reflection to copy non-nil values from global settings
 		globalValue := reflect.ValueOf(&globalSettings).Elem()
@@ -963,7 +1085,14 @@ func (s *Store) DeleteUser(ctx context.Context, id string) error {
 		if err := tx.Where("user_id = ?", id).Delete(&UserRole{}).Error; err != nil {
 			return err
 		}
-		return tx.Delete(&User{}, "id = ?", id).Error
+		result := tx.Delete(&User{}, "id = ?", id)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			return gorm.ErrRecordNotFound
+		}
+		return nil
 	})
 }
 
@@ -1389,7 +1518,14 @@ func (s *Store) IncrementInviteUseCount(ctx context.Context, id string) error {
 }
 
 func (s *Store) DeleteRegistrationInvite(ctx context.Context, id string) error {
-	return s.db.WithContext(ctx).Delete(&RegistrationInvite{}, "id = ?", id).Error
+	result := s.db.WithContext(ctx).Delete(&RegistrationInvite{}, "id = ?", id)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return gorm.ErrRecordNotFound
+	}
+	return nil
 }
 
 // SystemSetting operations
@@ -1548,6 +1684,20 @@ func (s *Store) HasRunningExecution(ctx context.Context, taskID string) (bool, e
 	return count > 0, nil
 }
 
+// HasRunningExecutionForServer reports whether any task execution recorded as
+// running belongs to the given server. Callers that stop or replace a server's
+// data (such as a backup restore) use it to refuse while scheduled work owns it.
+func (s *Store) HasRunningExecutionForServer(ctx context.Context, serverID string) (bool, error) {
+	var count int64
+	err := s.db.WithContext(ctx).Model(&TaskExecution{}).
+		Where("server_id = ? AND status = ?", serverID, ExecutionStatusRunning).
+		Count(&count).Error
+	if err != nil {
+		return false, err
+	}
+	return count > 0, nil
+}
+
 // FailOrphanedTaskExecutions marks all task executions currently recorded in
 // the 'running' state as failed with the given reason. This is invoked during
 // scheduler startup to resolve executions left dangling by an unexpected daemon
@@ -1591,12 +1741,15 @@ func (s *Store) CreateNode(ctx context.Context, node *Node) error {
 	return nil
 }
 
+// ErrNodeNotFound indicates that no node exists with the requested ID.
+var ErrNodeNotFound = errors.New("node not found")
+
 func (s *Store) GetNode(ctx context.Context, id string) (*Node, error) {
 	var node Node
 	err := s.db.WithContext(ctx).First(&node, "id = ?", id).Error
 	if err != nil {
 		if err == gorm.ErrRecordNotFound {
-			return nil, fmt.Errorf("node not found")
+			return nil, ErrNodeNotFound
 		}
 		return nil, err
 	}
@@ -1636,7 +1789,7 @@ func (s *Store) DeleteNode(ctx context.Context, id string) error {
 	var node Node
 	if err := s.db.WithContext(ctx).First(&node, "id = ?", id).Error; err != nil {
 		if err == gorm.ErrRecordNotFound {
-			return fmt.Errorf("node not found")
+			return ErrNodeNotFound
 		}
 		return err
 	}
@@ -1898,6 +2051,10 @@ func (s *Store) UpdateModule(ctx context.Context, module *Module) error {
 
 // UpdateModuleContainerID updates only the container_id column for a module,
 // avoiding the full-row clobber that UpdateModule's Save performs.
+func (s *Store) UpdateModuleContainerID(ctx context.Context, id string, containerID string) error {
+	return s.db.WithContext(ctx).Model(&Module{}).Where("id = ?", id).Update("container_id", containerID).Error
+}
+
 // UpdateModuleStatus is a targeted column update. Reconciliation must never
 // write a whole module row: another subsystem may be writing ContainerID at
 // the same time.
@@ -1905,8 +2062,12 @@ func (s *Store) UpdateModuleStatus(ctx context.Context, id string, status Module
 	return s.db.WithContext(ctx).Model(&Module{}).Where("id = ?", id).Update("status", status).Error
 }
 
-func (s *Store) UpdateModuleContainerID(ctx context.Context, id string, containerID string) error {
-	return s.db.WithContext(ctx).Model(&Module{}).Where("id = ?", id).Update("container_id", containerID).Error
+// UpdateModuleHostExtensionApproval writes only the persisted host-extension
+// approval marker. It never touches live module fields or staged rows, so a
+// user grant can be refreshed without accidentally applying a staged change.
+func (s *Store) UpdateModuleHostExtensionApproval(ctx context.Context, id, approval string) error {
+	return s.db.WithContext(ctx).Model(&Module{}).Where("id = ?", id).
+		Update("host_extension_approval", approval).Error
 }
 
 // RecordCreatedModuleContainer recovers the result of Docker create after a

@@ -7,7 +7,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 <script lang="ts">
 	import { create } from '@bufbuild/protobuf';
-	import { rpcClient } from '$lib/api/rpc-client';
+	import { rpcClient, wasRpcErrorToasted } from '$lib/api/rpc-client';
 	import type { Server } from '$lib/proto/carbonpanel/v1/common_pb';
 	import {
 		ListBackupsRequestSchema,
@@ -19,7 +19,12 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	} from '$lib/proto/carbonpanel/v1/backup_pb';
 	import { toast } from 'svelte-sonner';
 	import { formatTimestamp } from '$lib/utils/format-time';
-	import { CarbonButton, CarbonConfirm, CarbonErrorState } from '$lib/components/carbon';
+	import {
+		CarbonButton,
+		CarbonConfirm,
+		CarbonErrorState,
+		CarbonSpinner
+	} from '$lib/components/carbon';
 	import ServerTabPanel from '$lib/components/server-ui/ServerTabPanel.svelte';
 
 	let { server, active = false }: { server: Server; active?: boolean } = $props();
@@ -44,9 +49,11 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			backups = response.backups;
 		} catch (error) {
 			loadError = error instanceof Error ? error.message : 'Failed to load backups';
-			toast.error(
-				'Failed to load backups: ' + (error instanceof Error ? error.message : 'Unknown error')
-			);
+			if (!wasRpcErrorToasted(error)) {
+				toast.error(
+					'Failed to load backups: ' + (error instanceof Error ? error.message : 'Unknown error')
+				);
+			}
 		} finally {
 			loading = false;
 		}
@@ -71,9 +78,11 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			toast.success('Backup deleted');
 			await loadBackups();
 		} catch (error) {
-			toast.error(
-				'Failed to delete backup: ' + (error instanceof Error ? error.message : 'Unknown error')
-			);
+			if (!wasRpcErrorToasted(error)) {
+				toast.error(
+					'Failed to delete backup: ' + (error instanceof Error ? error.message : 'Unknown error')
+				);
+			}
 		} finally {
 			acting = null;
 		}
@@ -100,9 +109,11 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			toast.success(response.message || 'Backup restored');
 			await loadBackups();
 		} catch (error) {
-			toast.error(
-				'Failed to restore backup: ' + (error instanceof Error ? error.message : 'Unknown error')
-			);
+			if (!wasRpcErrorToasted(error)) {
+				toast.error(
+					'Failed to restore backup: ' + (error instanceof Error ? error.message : 'Unknown error')
+				);
+			}
 		} finally {
 			acting = null;
 		}
@@ -117,9 +128,11 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			toast.success(response.message || 'Backup created');
 			await loadBackups();
 		} catch (error) {
-			toast.error(
-				'Failed to create backup: ' + (error instanceof Error ? error.message : 'Unknown error')
-			);
+			if (!wasRpcErrorToasted(error)) {
+				toast.error(
+					'Failed to create backup: ' + (error instanceof Error ? error.message : 'Unknown error')
+				);
+			}
 		} finally {
 			acting = null;
 		}
@@ -132,9 +145,11 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			toast.success(locked ? 'Backup locked' : 'Backup unlocked');
 			await loadBackups();
 		} catch (error) {
-			toast.error(
-				'Failed to update lock: ' + (error instanceof Error ? error.message : 'Unknown error')
-			);
+			if (!wasRpcErrorToasted(error)) {
+				toast.error(
+					'Failed to update lock: ' + (error instanceof Error ? error.message : 'Unknown error')
+				);
+			}
 		} finally {
 			acting = null;
 		}
@@ -181,11 +196,13 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	<div class="min-h-0 flex-1 overflow-auto px-6 pb-6">
 		{#if loadError && backups.length === 0}
 			<CarbonErrorState title="Failed to load backups" message={loadError} onretry={loadBackups} />
+		{:else if loading}
+			<div class="flex items-center justify-center py-8">
+				<CarbonSpinner size="md" label="Loading" description="Loading backups…" />
+			</div>
 		{:else if backups.length === 0}
 			<p class="py-8 text-center font-mono text-xs text-muted-foreground">
-				{loading
-					? 'Loading backups…'
-					: 'No backups yet. Back up now or create a scheduled backup task.'}
+				No backups yet. Back up now or create a scheduled backup task.
 			</p>
 		{:else}
 			<table class="w-full text-xs" aria-label="Server backups">
@@ -203,11 +220,11 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 						<tr class="border-b border-border font-mono text-foreground">
 							<td class="max-w-[220px] truncate py-2 pr-4" title={backup.name}>
 								{backup.name}{#if backup.locked}
-									<span class="ml-2 border border-warning/50 px-1 text-xs text-warning-text"
-										>LOCKED</span
-									>
-								{/if}</td
-							>
+									<span class="ml-2 border border-warning/50 px-1 text-xs text-warning-text">
+										LOCKED
+									</span>
+								{/if}
+							</td>
 							<td class="py-2 pr-4 whitespace-nowrap">{formatTimestamp(backup.createdAt)}</td>
 							<td class="py-2 pr-4">{formatBytes(backup.sizeBytes)}</td>
 							<td class="py-2 pr-4">{backup.status}</td>
@@ -249,7 +266,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	bind:open={restoreConfirmOpen}
 	title="Restore backup?"
 	message="Restoring overwrites server data with this archive. The server container will be stopped and restarted if it was running."
-	confirmLabel="Restore Backup"
+	confirmLabel="Restore backup"
 	danger
 	onconfirm={confirmRestore}
 	onclose={() => (pendingRestore = null)}
@@ -263,7 +280,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	bind:open={deleteConfirmOpen}
 	title="Delete backup?"
 	message="The backup archive will be permanently deleted. This cannot be undone."
-	confirmLabel="Delete Backup"
+	confirmLabel="Delete backup"
 	danger
 	onconfirm={confirmDelete}
 	onclose={() => (pendingDelete = null)}

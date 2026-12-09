@@ -225,9 +225,9 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	// matching the regular-weight labels. The previous filled Material paths
 	// mixed two optical conventions in the same column.
 	const navItems: NavItem[] = [
-		{ href: '/', label: 'Overview', icon: LayoutGrid },
+		{ href: '/', label: 'Dashboard', icon: LayoutGrid },
 		{ href: '/servers', label: 'Servers', icon: Server, badge: true },
-		{ href: '/servers/new', label: 'Create Server', icon: CirclePlus },
+		{ href: '/servers/new', label: 'Create server', icon: CirclePlus },
 		{ href: '/players', label: 'Players', icon: Users },
 		{ href: '/library', label: 'World Library', icon: LibraryBig },
 		{ href: '/modpacks/studio', label: 'Modpack Studio', icon: Blocks },
@@ -439,9 +439,9 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 									nodes[0].status
 								).label.toLowerCase()}
 							{:else}
-								<span class={fleet.offline ? 'text-warning-text' : 'text-success-text'}
-									>{fleet.online} of {fleet.total} online</span
-								>
+								<span class={fleet.offline ? 'text-warning-text' : 'text-success-text'}>
+									{fleet.online} of {fleet.total} online
+								</span>
 							{/if}
 						</div>
 					</div>
@@ -482,7 +482,6 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	<CarbonModal
 		bind:open={profileDialogOpen}
 		title="Profile"
-		description="Signed-in account summary"
 		size="md"
 		hasFooter={false}
 		onclose={() => {
@@ -496,18 +495,21 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 					class="flex items-center justify-between gap-3 rounded-none border border-border bg-background p-3"
 				>
 					<span class="text-xs text-muted-foreground">Username</span>
-					<span class="truncate font-mono text-sm font-medium text-foreground" title={user.username}
-						>{user.username}</span
+					<span
+						class="truncate font-mono text-sm font-medium text-foreground"
+						title={user.username}
 					>
+						{user.username}
+					</span>
 				</div>
 				{#if user.email}
 					<div
 						class="flex items-center justify-between gap-3 rounded-none border border-border bg-background p-3"
 					>
 						<span class="shrink-0 text-xs text-muted-foreground">Email</span>
-						<span class="truncate font-mono text-sm text-foreground" title={user.email ?? ''}
-							>{user.email}</span
-						>
+						<span class="truncate font-mono text-sm text-foreground" title={user.email ?? ''}>
+							{user.email}
+						</span>
 					</div>
 				{/if}
 				<div
@@ -517,8 +519,9 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 					<span
 						class="truncate font-mono text-xs text-muted-foreground"
 						title={(user.roles ?? []).join(', ')}
-						>{(user.roles ?? []).join(', ') || 'No roles'}</span
 					>
+						{(user.roles ?? []).join(', ') || 'No roles'}
+					</span>
 				</div>
 				<a
 					href={resolve('/profile')}
@@ -558,7 +561,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 						<p class="text-xs text-destructive-text">{passwordError}</p>
 					{/if}
 					{#if passwordDone}
-						<p class="text-xs text-success-text">Password changed successfully.</p>
+						<p class="text-xs text-success-text">Password changed.</p>
 					{/if}
 					<div class="flex items-center justify-end gap-3">
 						<CarbonButton
@@ -574,7 +577,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 							disabled={passwordSaving}
 							class="rounded-none"
 						>
-							{#if passwordSaving}Updating...{:else}Update password{/if}
+							{#if passwordSaving}Updating…{:else}Update password{/if}
 						</CarbonButton>
 					</div>
 				</div>

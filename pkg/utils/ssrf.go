@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"strings"
@@ -26,6 +27,13 @@ var (
 	// ErrInvalidURL is returned instead of chaining url.Parse's error, which
 	// embeds the entire raw URL (including userinfo credentials) in its text.
 	ErrInvalidURL = errors.New("invalid URL")
+	// ErrInvalidProxyURL is returned for a malformed opt-in proxy endpoint. It
+	// never includes the raw value, which may carry proxy credentials.
+	ErrInvalidProxyURL = errors.New("invalid proxy URL: must be an http or https URL with a host")
+	// ErrUnresolvableProxyEndpoint is returned when the configured proxy
+	// endpoint hostname cannot be resolved at construction. It never includes
+	// the raw value, which may carry proxy credentials.
+	ErrUnresolvableProxyEndpoint = errors.New("proxy endpoint host could not be resolved")
 )
 
 // parseURLForPolicy parses a URL for an SSRF decision without ever reflecting
@@ -391,11 +399,175 @@ func NewSafeHTTPClientForEgress(timeout time.Duration, policy EgressPolicy) *htt
 	return client
 }
 
+// NewSafeHTTPClientForEgressViaProxy is the explicit opt-in for deployments
+// that can only reach providers through an operator-configured HTTP(S) proxy.
+// The endpoint in proxyURL is trusted infrastructure, not a request
+// destination, so it may itself be private or loopback; the dial guard exempts
+// exactly that endpoint. Every destination still passes the complete
+// EgressPolicy (including local DNS resolution) before any request is written
+// to the proxy, and redirects are revalidated by CheckRedirect.
+//
+// The endpoint hostname is resolved once, during construction, and the dial
+// guard exempts only the resulting addresses on the configured port: the
+// net.Dialer sees the resolved IP:port, not the configured hostname, so matching
+// a literal hostname would reject a private or loopback endpoint. An endpoint
+// hostname that cannot be resolved is a construction error (fail closed) and
+// never echoes the raw proxy URL or its credentials. Resolution at construction
+// also creates a DNS TOCTOU window for the endpoint itself: an address the
+// hostname later resolves to is not exempt from the dial guard, so it is
+// re-checked by the normal IP policy like any other dial target. That policy
+// allows public addresses, and allows private addresses when private dials are
+// permitted, so operators must pin or otherwise trust the endpoint resolver.
+// The endpoint is trusted operator infrastructure, so re-pointing it is treated
+// as configuration, not as an escape from the destination policy.
+//
+// The local destination check is the authoritative guard. The proxy resolves
+// the destination again when it connects, so this path has a DNS-rebinding
+// (TOCTOU) window between the two resolutions: the proxy must resolve the same
+// hostname to the same address, and must not be relied on to enforce the IP
+// policy. Existing safe constructors keep Transport.Proxy nil, so HTTP_PROXY
+// and HTTPS_PROXY are never honoured implicitly by those guarded clients.
+func NewSafeHTTPClientForEgressViaProxy(timeout time.Duration, policy EgressPolicy, proxyURL string) (*http.Client, error) {
+	proxyEndpoint, err := parseProxyURL(proxyURL)
+	if err != nil {
+		return nil, err
+	}
+	trustedEndpoint, err := resolveProxyEndpoint(proxyEndpoint)
+	if err != nil {
+		return nil, err
+	}
+
+	proxyForRequest := func(req *http.Request) (*url.URL, error) {
+		// Resolve and validate the destination locally before handing the
+		// endpoint back to the transport. A policy denial here returns before
+		// any proxy connection or CONNECT tunnel is opened.
+		if _, err := ValidateURLForEgress(req.URL.String(), policy); err != nil {
+			return nil, err
+		}
+		endpoint := *proxyEndpoint
+		return &endpoint, nil
+	}
+
+	client := newSafeHTTPClientWithProxy(timeout, policy.dialAllowPrivate(), func(rawURL string) error {
+		_, err := ValidateURLForEgress(rawURL, policy)
+		return err
+	}, proxyForRequest, trustedEndpoint)
+	client.Transport = &egressPolicyTransport{base: client.Transport, policy: policy}
+	return client, nil
+}
+
+// ValidateProxyURL reports whether rawURL is an explicit egress proxy endpoint
+// the constructor accepts. It is exported so configuration loading can reject a
+// malformed opt-in at startup with the same credential-free diagnostic. It never
+// resolves the host; NewSafeHTTPClientForEgressViaProxy does that once at
+// construction and fails closed if resolution fails.
+func ValidateProxyURL(rawURL string) error {
+	_, err := parseProxyURL(rawURL)
+	return err
+}
+
+// parseProxyURL normalises an explicit proxy endpoint. It never reflects the
+// raw value in an error because the URL may contain proxy credentials.
+func parseProxyURL(rawURL string) (*url.URL, error) {
+	parsed, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || parsed.Hostname() == "" {
+		return nil, ErrInvalidProxyURL
+	}
+	scheme := strings.ToLower(parsed.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return nil, ErrInvalidProxyURL
+	}
+	if (parsed.Path != "" && parsed.Path != "/") || parsed.RawQuery != "" || parsed.Fragment != "" {
+		return nil, ErrInvalidProxyURL
+	}
+	parsed.Scheme = scheme
+	if parsed.Port() == "" {
+		port := "80"
+		if scheme == "https" {
+			port = "443"
+		}
+		parsed.Host = net.JoinHostPort(parsed.Hostname(), port)
+	}
+	return parsed, nil
+}
+
+// trustedProxyEndpoint is the proxy exemption as the dialer sees it: the
+// endpoint addresses resolved once at construction, plus the configured port.
+// net.Dialer.ControlContext receives the resolved IP:port, so a configured
+// hostname cannot be compared directly.
+type trustedProxyEndpoint struct {
+	port string
+	ips  map[netip.Addr]struct{}
+}
+
+// resolveProxyEndpoint resolves the trusted proxy host once at construction.
+// Literal IPs are used as-is; hostnames are resolved to the address set that
+// the dial guard will exempt. Resolution failure fails closed without echoing
+// the raw URL, which may carry proxy credentials.
+func resolveProxyEndpoint(proxyEndpoint *url.URL) (*trustedProxyEndpoint, error) {
+	host := proxyEndpoint.Hostname()
+	ips := make(map[netip.Addr]struct{}, 1)
+
+	if addr, err := netip.ParseAddr(host); err == nil {
+		ips[addr.Unmap().WithZone("")] = struct{}{}
+	} else {
+		resolved, err := net.LookupIP(host)
+		if err != nil || len(resolved) == 0 {
+			return nil, ErrUnresolvableProxyEndpoint
+		}
+		for _, ip := range resolved {
+			addr, ok := netip.AddrFromSlice(ip)
+			if !ok {
+				continue
+			}
+			ips[addr.Unmap().WithZone("")] = struct{}{}
+		}
+		if len(ips) == 0 {
+			return nil, ErrUnresolvableProxyEndpoint
+		}
+	}
+
+	return &trustedProxyEndpoint{port: proxyEndpoint.Port(), ips: ips}, nil
+}
+
+// isProxyEndpoint reports whether a resolved dial target is the trusted proxy
+// itself. Only an address resolved at construction, on the configured port, is
+// exempt from the IP guard; every direct or destination dial keeps the original
+// check.
+func isProxyEndpoint(address string, proxyEndpoint *trustedProxyEndpoint) bool {
+	if proxyEndpoint == nil {
+		return false
+	}
+	host, port, err := net.SplitHostPort(address)
+	if err != nil || port != proxyEndpoint.port {
+		return false
+	}
+	addr, err := netip.ParseAddr(host)
+	if err != nil {
+		return false
+	}
+	_, trusted := proxyEndpoint.ips[addr.Unmap().WithZone("")]
+	return trusted
+}
+
 func newSafeHTTPClient(timeout time.Duration, allowPrivate bool, checkRedirectURL func(string) error) *http.Client {
+	return newSafeHTTPClientWithProxy(timeout, allowPrivate, checkRedirectURL, nil, nil)
+}
+
+func newSafeHTTPClientWithProxy(
+	timeout time.Duration,
+	allowPrivate bool,
+	checkRedirectURL func(string) error,
+	proxyForRequest func(*http.Request) (*url.URL, error),
+	proxyEndpoint *trustedProxyEndpoint,
+) *http.Client {
 	dialer := &net.Dialer{
 		Timeout:   15 * time.Second,
 		KeepAlive: 30 * time.Second,
 		ControlContext: func(ctx context.Context, network, address string, c syscall.RawConn) error {
+			if isProxyEndpoint(address, proxyEndpoint) {
+				return nil
+			}
 			host, _, err := net.SplitHostPort(address)
 			if err != nil {
 				host = address
@@ -409,8 +581,14 @@ func newSafeHTTPClient(timeout time.Duration, allowPrivate bool, checkRedirectUR
 	}
 
 	transport := &http.Transport{
-		Proxy:                 http.ProxyFromEnvironment,
-		DialContext:           dialer.DialContext,
+		// SSRF-safe clients must not inherit env proxies: a CONNECT tunnel makes
+		// DialContext see the proxy address, bypassing the dial-time IP guard.
+		// Only NewSafeHTTPClientForEgressViaProxy opts into an explicit proxy.
+		Proxy: proxyForRequest,
+		// Resolve and try every address family through the same dialer so its
+		// ControlContext IP policy still runs for each attempted address. A
+		// single unreachable resolved address must not hide a working one.
+		DialContext:           NewFamilyFallbackDialContext(dialer),
 		ForceAttemptHTTP2:     true,
 		MaxIdleConns:          100,
 		IdleConnTimeout:       90 * time.Second,

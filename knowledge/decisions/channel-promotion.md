@@ -7,6 +7,7 @@ owners: [oss-runtime]
 code_refs:
   - .github/workflows/cd.yml
   - .github/workflows/landing.yml
+  - .github/workflows/release.yml
   - scripts/release.py
   - docs/adr/0052-channel-promotion-gates.md
 sources:
@@ -22,26 +23,24 @@ sources:
   from trusted `refs/heads/main`, a full 40-hex commit, and a successful
   exact-commit main CI result. A tag ref, short SHA or unauthenticated CI lookup
   fails closed.
-- OCI qualification requires the immutable `sha-<commit>` image at ONE verified
-  multiarch digest with both Linux architectures in BOTH maintained registries
-  (Docker Hub `atharvnaphade/carbonpanel` and GHCR `ghcr.io/athndev/carbonpanel`),
-  with matching OCI revision in each digest-addressed child config. A missing,
-  unknown, single-arch or mismatched registry is a zero-write refusal. An
-  authorized Nightly (explicit trusted `nightly=true` manual dispatch on
-  `refs/heads/main` with exact main CI and no recovery, or trusted opt-in
-  schedule) may mirror a verified Hub sha index to GHCR by digest-preserving
-  copy after proving Hub index/labels with existing helpers; conflicting/unknown
-  GHCR sha states refuse, identical verified GHCR sha is reused, and
-  unauthorized/default verification writes nothing.
+- OCI qualification checks both Linux platform revisions at one verified
+  digest. Stable verifies the exact release version on Docker Hub and GHCR.
+  Both observed digests are inputs to the Stable transaction stage.
+  Nightly stages a digest in GHCR without assigning a development tag, then
+  rechecks both public Nightly aliases after promotion. Missing or conflicting
+  source evidence refuses the channel move. Verification-only runs do not
+  export to the registry.
 - Docs qualification requires a schema_version 3 two-channel contract (`Stable`
   and `Nightly` only, no legacy doc snapshots, full-SHA pinned links) from the
   built site and exact site build validation. Stale docs never mask a candidate.
 - A move is ONE qualified transaction: reject older candidates against the
-  active receipt, stage both immutable registries and the exact docs artifact,
+  active receipt, verify the immutable GHCR image by the staged OCI digest and
+  stage the exact docs artifact,
   confirm a public candidate marker at the non-active `/docs/candidate/<sha>/`
   route before any alias move, then confirm both registries and the live marker
   agree. A receipt records revision, digests, before/after aliases, docs hash,
-  marker URLs, run IDs and timestamps.
+  marker URLs, run IDs and timestamps. The final Nightly receipt uses fresh
+  observations of both public aliases and hashes the served canonical marker.
 - `nightly` advances on each successful main on BOTH registries at one digest
   with NO GitHub Release and no redundant `rolling` channel. Its revision lives
   in the published artifact, marker and receipt, never a tracked main file that

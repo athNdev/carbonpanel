@@ -30,8 +30,8 @@ CHANGELOG = ROOT / "docs/carbon-panel/src/content/docs/changelog.md"
 # a promotion changes the verified identity without invalidating this copy.
 CHANNEL_SECTION = "Release channels"
 CHANNEL_ITEMS = {
-    "Stable": {"alias": "`:latest`", "docs": "https://carbonpanel.dev/docs/"},
-    "Nightly": {"alias": "`:nightly`", "docs": "https://carbonpanel.dev/docs/nightly/"},
+    "Stable": {"aliases": ("`:stable`",), "docs": "https://carbonpanel.dev/docs/"},
+    "Nightly": {"aliases": ("`:nightly`", "`:latest`"), "docs": "https://carbonpanel.dev/docs/nightly/"},
 }
 MARKDOWN_LINK_RE = re.compile(r"\]\(([^)]+)\)")
 
@@ -62,9 +62,9 @@ def verify_readme_channels(root):
             errors.append("README {} must describe the {} channel".format(
                 CHANNEL_SECTION, channel))
             continue
-        if requirement["alias"] not in item:
-            errors.append("README {} item must use the exact inline alias {}".format(
-                channel, requirement["alias"]))
+        for alias in requirement["aliases"]:
+            if alias not in item:
+                errors.append("README {} item must use the exact inline alias {}".format(channel, alias))
         if requirement["docs"] not in link_destinations(item):
             errors.append("README {} item must link the {} documentation at {}".format(
                 channel, channel, requirement["docs"]))

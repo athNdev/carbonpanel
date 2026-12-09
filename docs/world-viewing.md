@@ -7,10 +7,12 @@ modifies or teleports anything. The governing decisions are in
 `knowledge/architecture/world-viewing.md`.
 
 Open a server and expand its **World View** card to explore the map. The
-server’s **World** tab opens the same viewer through **Open map**. The card
-shows either a renderer preview or sampled saved terrain. Previously shared
-map links continue to open a standalone viewer for recipients with map access.
-If the active level is still unknown, Carbon Panel checks for
+server’s **World** tab opens the same viewer through **Open map**. The World
+Library also lists worlds already running on servers; **View map** opens the
+same viewer in a large modal on the library route, without navigating to the
+server. The card shows either a renderer preview or sampled saved terrain.
+Previously shared map links continue to open a standalone viewer for recipients
+with map access. If the active level is still unknown, Carbon Panel checks for
 the active map using that server’s World View read permission. A [built-in
 terrain map](world-terrain.md) opens supported local Java saves without a
 module. Choose **Set up a 3D map with BlueMap** from a built-in map, or
@@ -23,9 +25,13 @@ Map sessions renew automatically. During a temporary connection failure the
 page keeps an authorized map available until its session expires, then retries.
 
 The native saved-terrain map shows saved markers, waypoints and points of
-interest from the world’s Overworld. Select a pin for its coordinates. Open
-**Map markers** to center the map on a point or toggle pin visibility. Live
-player positions and regions are outside the native map’s coverage.
+interest for the selected map dimension. Select a pin for its coordinates.
+Open **Map markers** to center the map on a point or toggle pin visibility.
+Saved Nether terrain is offered when its `DIM-1` regions exist, and qualified
+local Vanilla Java 1.21.9 saves offer **The End** in **Map dimension**.
+**Copy map link** includes the selected dimension when sharing another
+dimension's coordinates.
+Live player positions and regions are outside the native map’s coverage.
 
 ## 1. Renderer lifecycle
 
@@ -205,14 +211,16 @@ need it.
 ## 3. Capability matrix
 
 Capabilities come from the adapter and gate visible controls. Unsupported means
-unsupported — no lookalike control is substituted.
+unsupported — no lookalike control is substituted. The built-in viewport
+additionally uses its authorized manifest to decide which saved dimensions it
+can open.
 
 | Capability | Built-in terrain | BlueMap | squaremap | Dynmap | Static |
 | --- | --- | --- | --- | --- | --- |
-| `map.2d` | saved Java Overworld | yes | yes | yes | static tiles only |
+| `map.2d` | saved Java terrain | yes | yes | yes | static tiles only |
 | `map.3d` | no | yes | no | no | no |
-| `dimensions` | Overworld only | yes | not verified | not verified | no |
-| `markers` | saved Overworld points | yes | not verified | not verified | no |
+| `dimensions` | Overworld, Nether and qualified local Vanilla Java End | yes | not verified | not verified | no |
+| `markers` | saved points in the selected dimension | yes | not verified | not verified | no |
 | `players` | no | only with explicit bridge feed | no | no | no (offline) |
 | `time_weather` | no | no | no | no | no |
 | `telemetry` | no | no | no | no | no |

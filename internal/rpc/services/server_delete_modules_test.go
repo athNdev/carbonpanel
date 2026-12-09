@@ -110,12 +110,16 @@ func TestDeleteServerPurgesSidecarContainers(t *testing.T) {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
-		if strings.HasSuffix(r.URL.Path, "/containers/json") || strings.Contains(r.URL.Path, "/stop") {
+		if strings.HasSuffix(r.URL.Path, "/containers/json") {
+			// The module delete sweep lists by label; a 204 with a body is
+			// discarded by net/http and leaves the Docker client decoding EOF.
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("[]"))
+			return
+		}
+		if strings.Contains(r.URL.Path, "/stop") {
 			w.WriteHeader(http.StatusNoContent)
-			if strings.HasSuffix(r.URL.Path, "/containers/json") {
-				w.Header().Set("Content-Type", "application/json")
-				_, _ = w.Write([]byte("[]"))
-			}
 			return
 		}
 		http.NotFound(w, r)

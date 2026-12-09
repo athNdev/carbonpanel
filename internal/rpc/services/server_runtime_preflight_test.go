@@ -56,6 +56,22 @@ func TestCreateContainerErrorReportsWorldQuotaExceeded(t *testing.T) {
 	}
 }
 
+// A legacy row can still carry an override that now conflicts with the
+// mandatory protection rules (create-time validation runs on every start).
+// It must reach the user as an actionable precondition, not a generic internal
+// error, so the operator knows to edit the override.
+func TestCreateContainerErrorReportsMandatoryProtectionConflict(t *testing.T) {
+	cause := fmt.Errorf("%w: read_only=true conflicts with CARBON_WRITABLE_ROOTFS=1", docker.ErrDockerMandatoryProtection)
+	err := createContainerError(fmt.Errorf("failed to create container: %w", cause))
+
+	if err.Code() != connect.CodeFailedPrecondition {
+		t.Fatalf("code = %v, want failed_precondition", err.Code())
+	}
+	if !strings.Contains(err.Message(), "CARBON_WRITABLE_ROOTFS=1") {
+		t.Fatalf("message = %q, want the conflicting override named", err.Message())
+	}
+}
+
 func TestCreateContainerErrorHidesOtherCreateFailures(t *testing.T) {
 	err := createContainerError(errors.New("daemon said: /var/run/docker.sock permission denied"))
 

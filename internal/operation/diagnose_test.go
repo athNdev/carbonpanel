@@ -6,6 +6,7 @@
 package operation
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -146,11 +147,92 @@ func TestDescribeCarriesTheEvidenceAnOperatorNeeds(t *testing.T) {
 	}
 }
 
+func TestCorrelateDerivesANonSecretEndpointState(t *testing.T) {
+	o := op(db.ServerOperationExecuting)
+	o.NodeID = "node-1"
+	o.EndpointGeneration = 3
+	o.DaemonID = "raw-daemon-a"
+	node := &db.Node{ID: "node-1", EndpointGeneration: 3, DaemonID: "raw-daemon-a"}
+
+	if got := Correlate(o, node); got != CorrelationMatched {
+		t.Errorf("matching endpoint = %q, want matched", got)
+	}
+	changedGeneration := *node
+	changedGeneration.EndpointGeneration = 4
+	if got := Correlate(o, &changedGeneration); got != CorrelationUnmatched {
+		t.Errorf("changed generation = %q, want unmatched", got)
+	}
+	changedDaemon := *node
+	changedDaemon.DaemonID = "raw-daemon-b"
+	if got := Correlate(o, &changedDaemon); got != CorrelationUnmatched {
+		t.Errorf("changed daemon = %q, want unmatched", got)
+	}
+	unobserved := *node
+	unobserved.DaemonID = ""
+	if got := Correlate(o, &unobserved); got != CorrelationUnknown {
+		t.Errorf("missing daemon identity = %q, want unknown", got)
+	}
+	if got := Correlate(o, nil); got != CorrelationUnknown {
+		t.Errorf("missing node = %q, want unknown", got)
+	}
+}
+
+func TestDescribeDoesNotExposeTheDaemonID(t *testing.T) {
+	o := op(db.ServerOperationExecuting)
+	o.NodeID = "node-1"
+	o.EndpointGeneration = 2
+	o.DaemonID = "raw-daemon-fingerprint"
+	node := &db.Node{ID: "node-1", EndpointGeneration: 2, DaemonID: "raw-daemon-fingerprint"}
+	view := DescribeAtForNode(o, node, atRow)
+
+	if view.Correlation != CorrelationMatched {
+		t.Fatalf("correlation = %q, want matched", view.Correlation)
+	}
+	if view.NodeID != "node-1" || view.EndpointGeneration != 2 {
+		t.Fatalf("correlation fields = (%q, %d), want node-1 and 2", view.NodeID, view.EndpointGeneration)
+	}
+	for _, field := range []string{view.Reason, view.LastError, string(view.Correlation), view.NodeID} {
+		if strings.Contains(field, "raw-daemon-fingerprint") {
+			t.Fatalf("raw daemon id leaked in %q", field)
+		}
+	}
+
+	// The persisted review reason comes from bindingReview. A regression that
+	// puts the node or daemon identifiers back into that text would surface in
+	// LastError here.
+	changed := *o
+	store := &oss545Store{
+		servers: map[string]*db.Server{"srv-1": {ID: "srv-1", NodeID: "node-1"}},
+		nodes: map[string]*db.Node{"node-1": {
+			ID: "node-1", EndpointGeneration: 2, DaemonID: "replacement-daemon-fingerprint",
+		}},
+	}
+	verdict := bindingReview(context.Background(), store, changed)
+	if !verdict.changed {
+		t.Fatalf("bindingReview = %q, false; want the changed daemon held", verdict.reason)
+	}
+	reason := verdict.reason
+	changed.LastError = bindingHeldDetail(changed, reason)
+	view = DescribeAtForNode(&changed, node, atRow)
+	if view.LastError == "" {
+		t.Fatal("LastError is empty; the persisted reason was not covered")
+	}
+	for _, field := range []string{view.Reason, view.LastError} {
+		for _, raw := range []string{"raw-daemon-fingerprint", "replacement-daemon-fingerprint", "node-1"} {
+			if strings.Contains(field, raw) {
+				t.Fatalf("raw identifier %q leaked in %q", raw, field)
+			}
+		}
+	}
+}
+
 func TestRedactErrorRemovesCredentials(t *testing.T) {
 	cases := map[string]string{
 		"dial tcp://admin:hunter2@10.0.0.5:2376: connection refused": "dial tcp://<redacted>@10.0.0.5:2376: connection refused",
 		"https://user:token@registry.example/v2/ failed":             "https://<redacted>@registry.example/v2/ failed",
 		"Authorization: Bearer abcdefghijklmnop failed":              "Authorization: Bearer <redacted> failed",
+		"dial tcp://user:pass@10.0.0.9:2375?token=abc failed":        "dial tcp://<redacted>@10.0.0.9:2375?token=<redacted> failed",
+		"pull https://registry.example/v2/?access_token=xyz failed":  "pull https://registry.example/v2/?access_token=<redacted> failed",
 		"plain message with no secret":                               "plain message with no secret",
 		"":                                                           "",
 	}

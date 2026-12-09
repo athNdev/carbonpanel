@@ -117,13 +117,15 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		<span
 			id={describedById}
 			role="alert"
-			class="motion-rise-in mt-0.5 font-sans text-xs text-destructive-text">{error}</span
+			class="motion-rise-in mt-0.5 font-sans text-xs text-destructive-text"
 		>
+			{error}
+		</span>
 	{:else if capsOn && type === 'password'}
 		<span class="mt-0.5 font-sans text-xs text-warning-text">Caps Lock is on</span>
 	{:else if helperText}
-		<span id={describedById} class="motion-rise-in mt-0.5 font-sans text-xs text-muted-foreground"
-			>{helperText}</span
-		>
+		<span id={describedById} class="motion-rise-in mt-0.5 font-sans text-xs text-muted-foreground">
+			{helperText}
+		</span>
 	{/if}
 </div>

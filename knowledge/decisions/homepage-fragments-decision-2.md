@@ -15,5 +15,12 @@ publishes the compiled islands alongside the homepage and pinned docs.
 
 The build scopes canonical token root selectors to `:host` in a content-hashed
 stylesheet. This supplies the same font, control-size and motion roles inside
-shadow roots without changing the shared source or Cloud's snapshot. Do not
-assume a `:root` declaration inside a shadow stylesheet reaches its host.
+shadow roots without changing the shared source. Do not assume a `:root`
+declaration inside a shadow stylesheet reaches its host.
+
+The homepage's own `styles.css` and `script.js` references use the same
+build-time SHA-256 keying: identical bytes keep the same query and a change
+rewrites only that asset's reference. The helper fails closed unless there is
+exactly one clean reference, and rejects any manual query (`?v=`, `?version=`,
+or otherwise) on the same path even beside a clean reference. Do not
+hand-maintain `?v=` values for those files in `landing/index.html`.

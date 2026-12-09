@@ -4,16 +4,20 @@
 
 ## Concepts
 
+- [Admin action audits](admin-action-audits.md) — Which administrative mutations write bounded activity rows, and where the source-backed coverage inventory lives.
+- [Files tab listing fence](files-listing-fence.md) — The Files tab fences ListFiles by request and selection so a discarded failure cannot toast or clear the active view.
 - [Host-native private daemon mode](host-native-runtime.md) — Mode-specific Linux runtime that owns a private Docker socket, roots and network; it consumes the shared node-control contract and never falls back to a host engine.
 - [Host-native private daemon mode — Rule](host-native-runtime-rule.md) — internal/noderuntime/native is the HOST-NATIVE LINUX PRIVATE DAEMON mode for
 - [Host-native private daemon mode — Rule (part 2)](host-native-runtime-rule-2.md) — issue-certificate-first atomic consume, controller-derived TLS topology
 - [Host-native private daemon mode — Why + How to check + Read next](host-native-runtime-why.md) — Parallel deployment modes share one enrollment/control contract. Keeping host
+- [Lifecycle queueing and version gate](lifecycle-queueing.md) — Rapid start/stop queueing, the interactive stop window, transition-end convergence and the version-change compatibility gate.
 - [Managed node outbound agent](managed-node-agent.md) — The managed agent binds enrollment and recurring health reports to an explicitly selected controller and private Docker daemon.
 - [Map viewing](world-viewing.md) — First-class maps are an observation-only surface behind an authenticated same-origin renderer proxy.
-- [Map viewing — Invariants](world-viewing-invariants.md) — world_view/read never grants observe_players, overlay edits or admin;
-- [Map viewing — Invariants (part 2)](world-viewing-invariants-2.md) — (no host allocation/publication), read-only /app/world bind of the canonical
-- [Map viewing — Read next](world-viewing-read-next.md) — Fail-closed authorization
+- [Map viewing â€” Invariants](world-viewing-invariants.md) — world_view/read never grants observe_players, overlay edits or admin;
+- [Map viewing â€” Invariants (part 2)](world-viewing-invariants-2.md) — (no host allocation/publication), read-only /app/world bind of the canonical
+- [Map viewing â€” Read next](world-viewing-read-next.md) — Fail-closed authorization
 - [Map viewing — Rule](world-viewing-rule.md) — WorldViewService observes worlds; it does not own them. A WorldRef
+- [Map viewing — Rule (part 2)](world-viewing-rule-2.md) — Managed BlueMap install and private discovery share one node eligibility
 - [MCP tool gateway](mcp-server.md) — A stdio gateway exposes bounded, fail-closed operator workflows through generated Connect clients and a shared coverage drift gate.
 - [MCP tool gateway — Read next](mcp-server-read-next.md) — Fail-closed authorization
 - [MCP tool gateway — Rule](mcp-server-rule.md) — cmd/carbonpanel-mcp speaks MCP over stdio. It calls the controller only
@@ -40,9 +44,11 @@
 - [Operation journal](operation-journal.md) — Lifecycle mutations are journalled before the Docker call, so an interrupted request leaves evidence and a release path instead of a half-changed server.
 - [Operation journal — Shape + Rules + Read next](operation-journal-shape.md) — Every create, start, stop, restart, delete and migrate is written to
 - [Persistence](persistence.md) — SQLite is the controller's single-writer store, with embedded migrations and durable user data.
+- [Player identity and provenance](player-identity.md) — How identities are registered versus observed, and where skins resolve.
 - [Player lookup profile](player-management-lookup-profile.md) — Read-only exact account resolution, bounded skin portraits and authorized session observations.
 - [Player management](player-management.md) — Player identity, provenance, moderation and capability gates for the PlayerService surface.
 - [Player management - Identity, provenance and capabilities](player-management-identity-and-provenance.md) — PlayerIdentity is a panel cache/index with an opaque pl_* key. Online UUID,
+- [Player management - Snapshot resolution](player-management-snapshot-resolution.md) — Player snapshots live in the server's active level folder under the dashed UUID file name.
 - [Player management — Authorization and audit](player-management-authorization-and-audit.md) — All PlayerService procedures are mapped to players:* permissions and
 - [Portable node installer](node-installer.md) — One guest-side Linux installer shared by the host-native, VM and LXC managed modes; it owns only caller-named directories and produces ADR 0019 enrollment material.
 - [Portable node installer — How to check + Read next](node-installer-how-to-check.md) — go test ./internal/nodeinstall/... and
@@ -60,7 +66,7 @@
 - [RPC contract — Rule](rpc-contract-rule.md) — Every frontend or CLI call goes through a service defined in
 - [RPC contract — Rule (part 2)](rpc-contract-rule-2.md) — Packwiz pack control and staged config rollout are further compatibility
 - [Runtime lifecycle and world-data seams](runtime-seams.md) — Locator, lifecycle handle, idle-power module, route PlanFor and worldstore are the five stable architecture seams.
-- [Runtime model](runtime.md) — Covers the API, console, proxy and scheduler. Effective container limits are qualified before create; storage-opt size does not bound a bind-mounted world. When storage.world_quota_mb is set and world bytes meet it, create is refused.
+- [Runtime model Docker memory limit](runtime.md) — Container runtime profiles are qualified before create, including operator overrides; storage-opt size cannot bound a bind-mounted world. Unenforceable writable-layer quota fails create; excess world bytes are refused.
 - [Runtime model — Docker boundary](runtime-docker-boundary.md) — The controller holds a Docker client for the local socket or for a remote node.
 - [Runtime model — How to check + Read next](runtime-how-to-check.md) — Detailed guidance on how to check.
 - [Runtime model — Mount boundary + Work temp](runtime-mount-boundary.md) — The daemon interprets a bind source on the host, not inside the panel's
@@ -71,6 +77,7 @@
 - [Scheduler](scheduler.md) — Cron and lifecycle tasks run in the controller and surface progress over the WebSocket hub.
 - [Scheduler — How to check + Read next](scheduler-how-to-check.md) — Use the scheduler and task tests; for recovery behavior, use the fault harness
 - [Scheduler — Shape + Rules](scheduler-shape.md) — The scheduler owns cron expressions and lifecycle actions such as start, stop,
+- [Server archive console and preflight](server-archive-console.md) — Export and create-from-archive controls bind preview and create to the current upload and a concrete enabled destination.
 - [Server data ownership](server-data-ownership.md) — The panel and the game container share a bind mount but not a uid, so anything the panel writes must be handed to the game container's user. Existing /data matching the game uid sets SKIP_CHOWN so a restart does not recursively chown.
 - [Server lifecycle policy](server-lifecycle.md) — Starts share node admission behind an in-process node gate, and config recreation records canonical container recovery identities.
 - [Server lifecycle policy — Policy](server-lifecycle-policy.md) — Start admission uses the smaller of the daemon memory and positive operator cap,
@@ -84,6 +91,7 @@
 - [Unprivileged LXC node artifact lane — Qualification and boot evidence](node-lxc-artifact-qual.md) — Fail-closed boot qualification and runtime evidence boundaries for the LXC artifact lane.
 - [Unprivileged LXC node artifact lane — Rule](node-lxc-artifact-rule.md) — The unprivileged LXC / Proxmox rootfs template is a separate artifact lane at
 - [World Library](world-library.md) — Library worlds are immutable content-addressed revisions; servers get private writable clones through journaled, stop-based bindings, never a live folder rename.
+- [World Library — Compatibility targets](world-library-compatibility.md) — Preview and bind derive target facts from the server, not the revision.
 - [World Library — Read next](world-library-read-next.md) — Fail-closed authorization
 - [World Library — Rollback rules (part 2)](world-library-shape-2.md) — Failed multi-family swap compensation: quarantine, byte proof and binding proof.
 - [World Library — Shape + Rules](world-library-shape.md) — A WorldEntry is a logical library identity (wld_*). A WorldRevision is an

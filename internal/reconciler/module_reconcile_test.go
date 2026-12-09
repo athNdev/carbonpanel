@@ -123,6 +123,32 @@ func TestModuleEventsScheduleAModulePass(t *testing.T) {
 	}
 }
 
+func TestConcurrentModuleEventsCoalesceIntoOnePass(t *testing.T) {
+	modules := &recordingModules{}
+	r := New(&fakeStore{}, &fakeResolver{}, nil, nil, nil, logger.New(), Config{
+		DebounceWindow: 50 * time.Millisecond,
+	})
+	r.SetModuleReconciler(modules)
+
+	events := make(chan ContainerEvent, 64)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	r.Start(ctx, events)
+	defer r.Stop()
+
+	// A reconnect burst for the same sidecar must not fan out into parallel
+	// passes that could each try to create or adopt the container.
+	for i := 0; i < cap(events); i++ {
+		events <- ContainerEvent{ModuleID: "mod-burst", ContainerID: "abc"}
+	}
+
+	waitFor(t, func() bool { return len(modules.calls()) == 1 })
+	time.Sleep(120 * time.Millisecond)
+	if got := modules.calls(); len(got) != 1 || got[0] != "mod-burst" {
+		t.Fatalf("calls = %v, want one coalesced pass for mod-burst", got)
+	}
+}
+
 func TestAStageEventForAModuleIsNotTreatedAsAServer(t *testing.T) {
 	modules := &recordingModules{}
 	r := New(&fakeStore{}, &fakeResolver{}, nil, nil, nil, logger.New(), Config{

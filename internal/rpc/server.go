@@ -231,7 +231,10 @@ func NewServer(
 		wsHub:            wsHub,
 		startedAt:        time.Now(),
 	}
-	s.modBrowseManager = handlers.NewModOnlineManager(s.store, s.log, s.authManager, s.enforcer, handlers.ModOnlineOptions{StorageResolver: s.storageResolver})
+	s.modBrowseManager = handlers.NewModOnlineManager(s.store, s.log, s.authManager, s.enforcer, handlers.ModOnlineOptions{
+		StorageResolver:        s.storageResolver,
+		ProviderEgressProxyURL: cfg.ProviderEgressProxyURL,
+	})
 	s.stagedConfigOps = handlers.NewStagedConfigOperations(s.store)
 	packwizDir := filepath.Join(cfg.Storage.DataDir, "packwiz")
 	s.packwizOps = handlers.NewPackwizOperations(packwiz.NewManager(packwizDir, log))
@@ -276,6 +279,10 @@ func (s *Server) setupHandler() {
 	// catch-all, which otherwise answers 200 HTML for any unknown path).
 	mux.HandleFunc("/healthz", handlers.NewHealthHandler(s.startedAt, nil))
 	mux.HandleFunc("/readyz", handlers.NewHealthHandler(s.startedAt, s.dbReady))
+	// Additive structured projection. /readyz remains the lightweight
+	// process/database gate; this endpoint adds runtime and game evidence
+	// without changing /readyz's status code or payload.
+	mux.HandleFunc("/readyz/detail", handlers.NewReadinessHandler(s.healthReadiness))
 	mux.HandleFunc("/health/detail", handlers.NewLayeredHealthHandler(s.healthSnapshot))
 
 	// Register OIDC HTTP handlers. These are deliberately plain HTTP routes,
@@ -367,6 +374,7 @@ func (s *Server) registerServices(mux connectHandlerMux, opts []connect.HandlerO
 	configService := services.NewConfigService(s.store, s.config, s.docker, s.clientPool, s.log)
 	s.configService = configService
 	configService.SetStorageResolver(s.storageResolver)
+	configService.SetEnforcer(s.enforcer)
 	fileService := services.NewFileService(s.store, s.docker, s.uploadManager, s.downloadManager, s.log)
 	fileService.SetStorageResolver(s.storageResolver)
 	fileService.SetAllowPrivateArchiveEgress(s.config != nil && s.config.Security.AllowPrivateArchiveEgress)
@@ -391,6 +399,8 @@ func (s *Server) registerServices(mux connectHandlerMux, opts []connect.HandlerO
 		serverService.SetAdmissionCoordinator(s.admission)
 	}
 	serverService.SetStorageResolver(s.storageResolver)
+	serverService.SetServerArchiveDownloads(s.downloadManager)
+	serverService.SetServerArchiveUploads(s.uploadManager)
 	if finished, err := serverService.ResumeUnsettledDispositions(context.Background()); err != nil {
 		s.log.Error("Failed to list unfinished deletions: %v", err)
 	} else if finished > 0 {
@@ -399,6 +409,10 @@ func (s *Server) registerServices(mux connectHandlerMux, opts []connect.HandlerO
 	supportService := services.NewSupportService(s.store, s.docker, s.config, s.log)
 	supportService.SetMetricsCollector(s.metricsCollector)
 	taskService := services.NewTaskService(s.store, s.scheduler, s.log)
+	// Task mutation requests carry a task/execution id rather than a server id,
+	// so the interceptor cannot scope them per-server. Inject the enforcer so
+	// the service can resolve the owning server and enforce against it.
+	taskService.SetEnforcer(s.enforcer)
 	activityService := services.NewActivityService(s.store, s.log)
 	operationService := services.NewOperationService(s.store, s.log)
 	s.operationService = operationService
@@ -419,6 +433,18 @@ func (s *Server) registerServices(mux connectHandlerMux, opts []connect.HandlerO
 	// this the handlers would fail closed for every caller.
 	backupService.SetEnforcer(s.enforcer)
 	backupService.SetScheduler(s.scheduler)
+	// A restore marks its backup row "restoring" before touching server data.
+	// If the process died before the journaled operation settled, startup
+	// recovery keeps the world lock but the row would stay wedged forever.
+	// Reconcile only after the database is reachable; active restore
+	// operations are left untouched by the reconciler.
+	if err := s.dbReady(); err != nil {
+		s.log.Warn("Skipping interrupted-restore reconciliation: database is not ready: %v", err)
+	} else if n, err := backupService.ReconcileInterruptedRestores(context.Background()); err != nil {
+		s.log.Error("Interrupted-restore reconciliation failed: %v", err)
+	} else if n > 0 {
+		s.log.Warn("Reconciled %d interrupted backup restore(s); operator review is required", n)
+	}
 	userService := services.NewUserService(s.store, s.authManager, s.log)
 	userService.SetOIDCHandler(s.oidcHandler)
 	userService.SetEnforcer(s.enforcer)
@@ -516,7 +542,16 @@ func (s *Server) registerServices(mux connectHandlerMux, opts []connect.HandlerO
 	mux.Handle(proxyPath, proxyHandler)
 
 	serverPath, serverHandler := carbonpanelv1connect.NewServerServiceHandler(serverService, opts...)
-	mux.Handle(serverPath, serverHandler)
+	mux.Handle(serverPath, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case carbonpanelv1connect.ServerServiceCreateServerProcedure,
+			carbonpanelv1connect.ServerServiceExportServerArchiveProcedure,
+			carbonpanelv1connect.ServerServicePreviewServerArchiveProcedure:
+			extend := http.NewResponseController(w).SetWriteDeadline
+			r = r.WithContext(services.WithArchiveResponseDeadline(r.Context(), extend))
+		}
+		serverHandler.ServeHTTP(w, r)
+	}))
 
 	nodePath, nodeHandler := carbonpanelv1connect.NewNodeServiceHandler(nodeService, opts...)
 	mux.Handle(nodePath, nodeHandler)
@@ -784,10 +819,10 @@ func (s *Server) SetReconcilerNudge(fn func(serverID string)) {
 	}
 }
 
-// healthSnapshot observes each layer with a bounded deadline. A layer that
-// cannot be observed is reported as unknown, never as healthy: a green answer
-// must mean evidence, not a missing check.
-func (s *Server) healthSnapshot(ctx context.Context) health.Snapshot {
+// healthInput observes each layer with a bounded deadline. A layer that cannot
+// be observed is reported as unknown, never as healthy: a green answer must
+// mean evidence, not a missing check.
+func (s *Server) healthInput(ctx context.Context) health.Input {
 	in := health.Input{
 		StartedAt:      s.startedAt,
 		CheckedAt:      time.Now(),
@@ -842,7 +877,19 @@ func (s *Server) healthSnapshot(ctx context.Context) health.Snapshot {
 		}
 	}
 
-	return health.Compute(in)
+	return in
+}
+
+// healthSnapshot returns the layered aggregate used by /health/detail.
+func (s *Server) healthSnapshot(ctx context.Context) health.Snapshot {
+	return health.Compute(s.healthInput(ctx))
+}
+
+// healthReadiness returns the structured per-check projection used by
+// /readyz/detail. It shares healthInput's observations so the two diagnostics
+// cannot disagree about what was measured or when.
+func (s *Server) healthReadiness(ctx context.Context) health.Readiness {
+	return health.ComputeReadiness(s.healthInput(ctx))
 }
 
 // observeRuntime fans out Docker pings across enabled nodes. One down node is
@@ -934,9 +981,21 @@ func (s *Server) MigrateServerLogSubscriptions(serverID, oldContainerID, newCont
 	}
 }
 
-// SetHibernationManager attaches the HibernationManager to expose hibernation metrics (SCH-6).
+// SetHibernationManager attaches the HibernationManager to expose hibernation metrics (SCH-6)
+// and to let an operator freeze a running server on demand.
 func (s *Server) SetHibernationManager(m *docker.HibernationManager) {
 	if s.metricsHandler != nil {
 		s.metricsHandler.SetHibernationManager(m)
+	}
+	if s.serverService != nil {
+		s.serverService.SetHibernationManager(m)
+	}
+}
+
+// SetDeepSleepManager attaches the DeepSleepManager so an operator can put a
+// running server into deep sleep on demand.
+func (s *Server) SetDeepSleepManager(m *docker.DeepSleepManager) {
+	if s.serverService != nil {
+		s.serverService.SetDeepSleepManager(m)
 	}
 }

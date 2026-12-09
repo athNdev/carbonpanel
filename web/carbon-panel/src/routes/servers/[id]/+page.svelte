@@ -13,7 +13,7 @@ one at https://mozilla.org/MPL/2.0/.
 	import { displayPreferences } from '$lib/display-preferences.svelte';
 
 	const { metricsExpanded } = displayPreferences;
-	import { onMount, untrack } from 'svelte';
+	import { onMount, tick, untrack } from 'svelte';
 	import { SvelteURL } from 'svelte/reactivity';
 	import { rpcClient, wasRpcErrorToasted } from '$lib/api/rpc-client';
 	import { triggerStreamDownload } from '$lib/api/stream-download';
@@ -22,9 +22,17 @@ one at https://mozilla.org/MPL/2.0/.
 		serverStatusTone as getStatusTagType
 	} from '$lib/features/servers/presentation';
 	import { serversStore, serverInventory, serverActions } from '$lib/stores/servers';
+	import {
+		loadScheduledBatch,
+		resetScheduledBatch,
+		scheduledBatch
+	} from '$lib/stores/scheduled-batch';
+	import { reportServerActionFailure } from '$lib/features/servers/action-failure';
+	import { dirtySections, dirtySectionLabels } from '$lib/stores/dirty-sections.svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import ServerLifecycleActions from '$lib/components/fragments/ServerLifecycleActions.svelte';
+	import ServerArchiveExport from '$lib/features/servers/ServerArchiveExport.svelte';
 	import ScrollToTop from '$lib/components/scroll-to-top.svelte';
 	import { toast } from 'svelte-sonner';
 	import {
@@ -49,7 +57,9 @@ one at https://mozilla.org/MPL/2.0/.
 		Users,
 		Archive,
 		Database,
-		Globe2
+		Globe2,
+		Snowflake,
+		Moon
 	} from '@lucide/svelte';
 	import {
 		DropdownMenu,
@@ -62,7 +72,7 @@ one at https://mozilla.org/MPL/2.0/.
 	import type { GetServerRoutingResponse } from '$lib/proto/carbonpanel/v1/proxy_pb';
 
 	import { enumToString } from '$lib/utils';
-	import { effectiveLoader } from '$lib/utils/mod-loader';
+	import { effectiveLoader, isModpackPlatform } from '$lib/utils/mod-loader';
 	import { copyToClipboard as copyText } from '$lib/utils/clipboard';
 	import {
 		CarbonTag,
@@ -70,15 +80,18 @@ one at https://mozilla.org/MPL/2.0/.
 		CarbonConfirm,
 		CarbonModal,
 		CarbonErrorState,
-		CarbonPageHeader
+		CarbonFloatingActionBar,
+		CarbonPageHeader,
+		CarbonSpinner
 	} from '$lib/components/carbon';
 	import CarbonInactiveTabPanels from '$lib/components/carbon/CarbonInactiveTabPanels.svelte';
-	import { joinIsPlayable, joinKindLabel } from '$lib/server-join';
+	import { joinIsPlayable } from '$lib/server-join';
 	import { memoryUsagePercent } from '$lib/utils/safe-percent';
 	import { memoryLimitCopy, worldDiskCopy } from '$lib/utils/resource-enforcement';
 	import ServerConsole from '$lib/components/server-console.svelte';
 	import ServerConfiguration from '$lib/components/server-configuration.svelte';
 	import ServerSettings from '$lib/components/server-settings.svelte';
+	import ScheduledChanges from '$lib/components/server-ui/ScheduledChanges.svelte';
 	import ServerMods from '$lib/components/server-mods.svelte';
 	import ServerDatapacks from '$lib/components/server-datapacks.svelte';
 	import ServerFiles from '$lib/components/files/server-files.svelte';
@@ -99,6 +112,50 @@ one at https://mozilla.org/MPL/2.0/.
 	let loading = $state(true);
 	let loadError = $state<string | null>(null);
 	let actionLoading = $state(false);
+	let archiveExport = $state<{ show: () => void } | null>(null);
+	let serverActionsTrigger = $state<HTMLButtonElement | null>(null);
+	/**
+	 * Always-visible fallback when removing the last staged change hides the
+	 * card. The runtime disclosure stays on screen even when the metrics grid is
+	 * collapsed, unlike a heading inside that grid.
+	 */
+	let runtimeMetricsTrigger = $state<HTMLButtonElement | null>(null);
+	let scheduledCardVisible = $derived(
+		$scheduledBatch.serverId === serverId &&
+			($scheduledBatch.open || ($scheduledBatch.loaded && !!$scheduledBatch.error))
+	);
+	/**
+	 * OSS-455: the scheduled card lives at the top of the server view, so it
+	 * must reach its final height in the same frame the dashboard paints.
+	 * Gate the loaded view on the batch read settling instead of mounting the
+	 * slot at zero height and growing it once data arrives (a 227-257px CLS
+	 * that pushed Engine specs and the tab bar down). A closed batch then
+	 * paints the dashboard without the slot from the start.
+	 */
+	let scheduledBatchReady = $derived(
+		$scheduledBatch.serverId === serverId && $scheduledBatch.loaded
+	);
+	// OSS-468: name the lifecycle action that is in flight so the disabled
+	// controls still explain themselves to sighted and assistive-technology users.
+	const actionStatusLabels = {
+		start: 'Server start',
+		stop: 'Server stop',
+		restart: 'Server restart',
+		recreate: 'Server recreation',
+		pause: 'Freezing server',
+		deepsleep: 'Deep sleep'
+	} as const;
+	type LifecycleAction = keyof typeof actionStatusLabels;
+	let pendingAction = $state<LifecycleAction | null>(null);
+	const actionStatusId = 'server-action-status';
+	let actionStatusElement = $state<HTMLElement | null>(null);
+
+	async function focusActionStatus() {
+		// Let the dropdown finish closing and the status line render before moving
+		// focus onto it; the disabled trigger can no longer receive focus.
+		await tick();
+		actionStatusElement?.focus();
+	}
 	const subViewTabs = [
 		{ id: 'overview', label: 'Overview', icon: Settings },
 		{ id: 'console', label: 'Console', icon: Terminal },
@@ -118,6 +175,22 @@ one at https://mozilla.org/MPL/2.0/.
 	let activeTab = $derived(
 		subViewTabs.find((tab) => tab.id === detailUrl.searchParams.get('tab'))?.id ?? 'overview'
 	);
+
+	// OSS-464: the editable sections (Overview → Server Settings, Configuration,
+	// Routing) stay mounted once visited so unsaved edits — and their registry
+	// entries — survive tab switches. Deep links start with their target
+	// already visited.
+	const persistentTabs: ReadonlySet<string> = new Set(['overview', 'configuration', 'routing']);
+	// The on-demand placeholder panels only cover the tabs that mount on demand.
+	const transientTabs = subViewTabs.filter((tab) => !persistentTabs.has(tab.id));
+	let visitedOverview = $state(activeTab === 'overview');
+	let visitedConfiguration = $state(activeTab === 'configuration');
+	let visitedRouting = $state(activeTab === 'routing');
+	$effect(() => {
+		if (activeTab === 'overview') visitedOverview = true;
+		else if (activeTab === 'configuration') visitedConfiguration = true;
+		else if (activeTab === 'routing') visitedRouting = true;
+	});
 
 	// Older copied Configuration links contained only a category or property fragment.
 	// Confirm it against this server's catalog before changing the default tab.
@@ -219,6 +292,11 @@ one at https://mozilla.org/MPL/2.0/.
 		untrack(() => {
 			loading = true;
 			loadError = null;
+			// Load the scheduled batch alongside the server so the dashboard
+			// paints its slot at final height on the first frame (OSS-455).
+			// Cleared first so a previous server's batch never seeds this view.
+			resetScheduledBatch(id);
+			void loadScheduledBatch(id);
 			void loadServer(true);
 		});
 		return serverInventory.watch({ id });
@@ -274,25 +352,69 @@ one at https://mozilla.org/MPL/2.0/.
 		}
 	}
 
-	async function handleServerAction(action: 'start' | 'stop' | 'restart' | 'recreate') {
+	/**
+	 * OSS-464: Start, Restart and Force Recreate are refused while any
+	 * registered section holds unsaved edits — the floating action bar shakes
+	 * and a toast names the sections. Stop and Delete are deliberately not
+	 * gated: they neither consume nor destroy unsaved edits (see
+	 * docs/plans/live-terrain-and-save-flow.md, Part B3).
+	 */
+	const gatedServerActions: ReadonlySet<string> = new Set(['start', 'restart', 'recreate']);
+
+	function refuseGatedAction(
+		action: 'start' | 'stop' | 'restart' | 'recreate' | 'pause' | 'deepsleep'
+	): boolean {
+		const labels = dirtySectionLabels();
+		if (labels.length === 0) return true;
+		dirtySections.requestShake();
+		const verb =
+			action === 'start' ? 'starting' : action === 'restart' ? 'restarting' : 'recreating';
+		toast.error(
+			labels.length === 1
+				? `Save or undo your changes in ${labels[0]} before ${verb} the server.`
+				: `Unsaved changes in: ${labels.join(', ')}. Save or undo before ${verb} the server.`
+		);
+		return false;
+	}
+
+	async function handleServerAction(action: LifecycleAction) {
 		if (!server) return;
 
+		if (gatedServerActions.has(action) && !refuseGatedAction(action)) return;
+
 		actionLoading = true;
+		pendingAction = action;
+		void focusActionStatus();
 
 		const target = server;
 		try {
 			const outcome = await serverActions.perform(target.id, action);
 			if (outcome.kind === 'superseded') return;
 			toast.success(
-				`Server is ${action === 'recreate' ? 'recreating' : action === 'stop' ? 'stopping' : action === 'restart' ? 'restarting' : 'starting'}...`
+				action === 'recreate'
+					? 'Server is recreating...'
+					: action === 'stop'
+						? 'Server is stopping...'
+						: action === 'restart'
+							? 'Server is restarting...'
+							: action === 'pause'
+								? 'Server is freezing...'
+								: action === 'deepsleep'
+									? 'Server is going into deep sleep...'
+									: 'Server is starting...'
 			);
 		} catch (error) {
-			toast.error(
-				`Failed to ${action} server: ${error instanceof Error ? error.message : 'Unknown error'}`
-			);
+			reportServerActionFailure(action, error);
 			await loadServer(true);
 		} finally {
+			const restoreTriggerFocus = document.activeElement === actionStatusElement;
 			actionLoading = false;
+			pendingAction = null;
+			if (restoreTriggerFocus) {
+				// The trigger is enabled again once this update lands.
+				await tick();
+				serverActionsTrigger?.focus();
+			}
 		}
 	}
 
@@ -323,13 +445,11 @@ one at https://mozilla.org/MPL/2.0/.
 					? 'Server detached. The container and world files were left in place.'
 					: disposition === 'keep'
 						? 'Server removed. World files were kept.'
-						: 'Server deleted successfully'
+						: 'Server deleted'
 			);
 			if (serverId === target.id) goto(resolve('/servers'));
 		} catch (error) {
-			toast.error(
-				`Failed to ${disposition === 'export' ? 'export' : 'delete'} server: ${error instanceof Error ? error.message : 'Unknown error'}`
-			);
+			reportServerActionFailure(disposition === 'export' ? 'export' : 'delete', error);
 		} finally {
 			actionLoading = false;
 		}
@@ -341,11 +461,54 @@ one at https://mozilla.org/MPL/2.0/.
 	}
 </script>
 
-{#if loading && !server}
-	<div class="flex h-96 items-center justify-center bg-background">
-		<div class="flex flex-col items-center gap-3">
-			<div class="h-10 w-10 animate-spin border-4 border-primary border-t-transparent"></div>
-			<p class="font-mono text-xs text-muted-foreground">Connecting to server daemon...</p>
+<!--
+	Shared render-failure UI for every tab boundary. The persistent editable
+	panels (OSS-464) each own a boundary so a throw in a hidden section can
+	never blank the visible tab.
+-->
+{#snippet tabFailed(error: unknown, reset: () => void)}
+	<div
+		class="flex min-h-64 flex-col items-center justify-center gap-3 border border-border bg-card p-6 text-center"
+		role="alert"
+	>
+		<p class="font-mono text-sm text-destructive-text">This tab failed to render</p>
+		<p class="max-w-lg text-xs break-words text-muted-foreground">
+			{error instanceof Error && error.message ? error.message : String(error)}
+		</p>
+		<div class="mt-1 flex items-center gap-2">
+			<button
+				type="button"
+				onclick={reset}
+				class="flex h-8 cursor-pointer items-center border border-primary bg-primary px-4 font-sans text-xs text-primary-foreground transition-colors hover:bg-[var(--button-primary-hover)]"
+			>
+				Retry
+			</button>
+			<a
+				href={resolve('/servers')}
+				class="flex h-8 items-center border border-border bg-card px-4 font-sans text-xs text-foreground transition-colors hover:bg-accent"
+			>
+				Back to servers
+			</a>
+		</div>
+	</div>
+{/snippet}
+
+{#if (loading && !server) || (server && !scheduledBatchReady)}
+	<div class="flex h-96 flex-col items-center justify-center gap-6 bg-background">
+		<CarbonSpinner
+			size="lg"
+			label="Loading server"
+			description={server ? 'Reading scheduled changes...' : 'Connecting to server daemon...'}
+		/>
+		<!-- Skeleton tiles mirror the runtime tile grid below so it does not pop in. -->
+		<div
+			class="grid w-full grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]"
+			aria-hidden="true"
+		>
+			<div class="motion-skeleton h-[140px] border border-border"></div>
+			<div class="motion-skeleton h-[140px] border border-border"></div>
+			<div class="motion-skeleton h-[140px] border border-border"></div>
+			<div class="motion-skeleton h-[140px] border border-border"></div>
 		</div>
 	</div>
 {:else if server}
@@ -393,15 +556,21 @@ one at https://mozilla.org/MPL/2.0/.
 							onaction={handleServerAction}
 						/>
 
-						<!-- Dropdown for recreate and delete -->
+						<!-- Dropdown for server context actions -->
 						<DropdownMenu>
 							<DropdownMenuTrigger>
 								{#snippet child({ props })}
 									<button
 										type="button"
 										{...props}
+										bind:this={serverActionsTrigger}
 										disabled={actionLoading}
 										aria-label="More server actions"
+										data-testid="server-actions-menu"
+										aria-describedby={pendingAction ? actionStatusId : undefined}
+										title={pendingAction
+											? `${actionStatusLabels[pendingAction]} in progress`
+											: undefined}
 										class="flex h-10 w-10 cursor-pointer items-center justify-center rounded-none border border-border bg-card text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
 									>
 										<MoreVertical class="h-4 w-4" />
@@ -420,12 +589,37 @@ one at https://mozilla.org/MPL/2.0/.
 									<span>Copy Address</span>
 								</DropdownMenuItem>
 								<DropdownMenuItem
+									disabled={actionLoading}
+									data-testid="server-export-archive"
+									class="flex cursor-pointer items-center gap-2 rounded-none px-3 py-2 text-xs text-foreground hover:bg-accent"
+									onclick={() => archiveExport?.show()}
+								>
+									<Archive class="h-3.5 w-3.5" />
+									<span>Export archive</span>
+								</DropdownMenuItem>
+								<DropdownMenuItem
 									class="flex cursor-pointer items-center gap-2 rounded-none px-3 py-2 text-xs text-foreground hover:bg-accent"
 									onclick={() => handleServerAction('recreate')}
 								>
 									<RefreshCcw class="h-3.5 w-3.5" />
 									<span>Force Recreate</span>
 								</DropdownMenuItem>
+								{#if server.status === ServerStatus.RUNNING}
+									<DropdownMenuItem
+										class="flex cursor-pointer items-center gap-2 rounded-none px-3 py-2 text-xs text-foreground hover:bg-accent"
+										onclick={() => handleServerAction('pause')}
+									>
+										<Snowflake class="h-3.5 w-3.5" />
+										<span>Freeze Server</span>
+									</DropdownMenuItem>
+									<DropdownMenuItem
+										class="flex cursor-pointer items-center gap-2 rounded-none px-3 py-2 text-xs text-foreground hover:bg-accent"
+										onclick={() => handleServerAction('deepsleep')}
+									>
+										<Moon class="h-3.5 w-3.5" />
+										<span>Deep Sleep</span>
+									</DropdownMenuItem>
+								{/if}
 								<DropdownMenuItem
 									class="flex cursor-pointer items-center gap-2 rounded-none px-3 py-2 text-xs text-destructive-text hover:bg-destructive/20"
 									onclick={() => handleDeleteServer()}
@@ -435,15 +629,59 @@ one at https://mozilla.org/MPL/2.0/.
 								</DropdownMenuItem>
 							</DropdownMenuContent>
 						</DropdownMenu>
+
+						<!--
+							OSS-468: while a lifecycle action runs the trigger and menu are
+							disabled, so the request needs its own visible and announced
+							status. The region stays mounted (and empty) so a status line
+							inserted later is announced. Focus moves here while in flight.
+						-->
+						<p
+							id={actionStatusId}
+							bind:this={actionStatusElement}
+							role="status"
+							aria-live="polite"
+							aria-atomic="true"
+							tabindex="-1"
+							data-testid="server-action-status"
+							class="focus-ring flex h-10 items-center gap-2 border border-border bg-card px-3 font-mono text-xs text-muted-foreground {pendingAction
+								? ''
+								: 'sr-only'}"
+						>
+							{#if pendingAction}
+								<Loader2 class="h-3.5 w-3.5 animate-spin text-accent-text" aria-hidden="true" />
+								<span>{actionStatusLabels[pendingAction]}…</span>
+							{/if}
+						</p>
 					</div>
 				{/if}
 			{/snippet}
 		</CarbonPageHeader>
 
+		<!-- The dialog lives beside the menu, not inside its focus scope. -->
+		<ServerArchiveExport
+			bind:this={archiveExport}
+			{server}
+			showTrigger={false}
+			restoreFocusTo={serverActionsTrigger}
+		/>
+
+		<!--
+			The compact scheduled-update card stays at the top of the server view,
+			outside the collapsible runtime grid. The slot stays mounted so the
+			review dialog survives deleting the last change; with no batch it is
+			hidden and leaves no empty placeholder or gap.
+		-->
+		<div class="w-full max-w-xl" hidden={!scheduledCardVisible} data-testid="scheduled-card-slot">
+			<ScheduledChanges serverId={server.id} restoreFocusFallback={runtimeMetricsTrigger} />
+		</div>
+
 		<div>
 			<button
 				type="button"
 				class="focus-ring inline-flex min-h-8 items-center gap-2 text-sm font-semibold text-foreground hover:text-accent-text"
+				bind:this={runtimeMetricsTrigger}
+				data-testid="runtime-metrics-toggle"
 				aria-expanded={$metricsExpanded}
 				aria-controls="server-runtime-metrics"
 				onclick={() => displayPreferences.setMetricsExpanded(!$metricsExpanded)}
@@ -480,40 +718,61 @@ one at https://mozilla.org/MPL/2.0/.
 					<h2 class="text-sm font-semibold">Engine specs</h2>
 					<Info class="h-4 w-4 text-[var(--chart-4)]" />
 				</div>
-				<dl class="mt-3 grid [grid-template-columns:max-content_minmax(0,1fr)] gap-2 text-xs">
-					<dt class="text-muted-foreground">Minecraft</dt>
-					<dd class="font-mono font-medium">{server.mcVersion || 'Latest'}</dd>
-					<dt class="text-muted-foreground">Loader</dt>
-					<dd class="flex flex-wrap items-center gap-1.5">
-						<CarbonTag type="teal" size="sm"
-							>{enumToString(ModLoader, effectiveLoader(server.modLoader, server.modpackLoader)) ||
-								'vanilla'}</CarbonTag
-						>
-						{#if server.loaderVersion}<span class="font-mono break-all">{server.loaderVersion}</span
-							>{/if}
-					</dd>
-					{#if server.javaVersion}
-						<dt class="text-muted-foreground">Java</dt>
-						<dd class="font-mono">JDK {server.javaVersion}</dd>
-					{/if}
-				</dl>
-				<dl class="mt-3 flex flex-wrap gap-x-6 gap-y-2 border-t border-border pt-3 text-xs">
-					<div class="flex gap-2">
-						<dt class="text-muted-foreground">Port</dt>
-						<dd class="font-mono">{server.port}</dd>
+				<dl class="mt-3 divide-y divide-border text-xs">
+					<div class="flex items-center justify-between gap-3 py-2">
+						<dt class="font-mono text-xs text-muted-foreground uppercase">Minecraft</dt>
+						<dd class="text-right font-mono font-medium text-foreground">
+							{server.mcVersion || 'Latest'}
+						</dd>
 					</div>
-					<div class="flex gap-2">
-						<dt class="text-muted-foreground">Max players</dt>
-						<dd class="font-mono">{server.maxPlayers}</dd>
+					{#if isModpackPlatform(server.modLoader)}
+						<div class="flex items-center justify-between gap-3 py-2">
+							<dt class="font-mono text-xs text-muted-foreground uppercase">Modpack</dt>
+							<dd class="text-right font-mono text-foreground">
+								{enumToString(ModLoader, server.modLoader)}
+							</dd>
+						</div>
+					{/if}
+					<div class="flex items-center justify-between gap-3 py-2">
+						<dt class="font-mono text-xs text-muted-foreground uppercase">Loader</dt>
+						<dd class="flex flex-wrap items-center justify-end gap-1.5 text-right">
+							<CarbonTag type="teal" size="sm">
+								{enumToString(ModLoader, effectiveLoader(server.modLoader, server.modpackLoader)) ||
+									'vanilla'}
+							</CarbonTag>
+							{#if server.loaderVersion}<span class="font-mono break-all text-foreground">
+									{server.loaderVersion}
+								</span>{/if}
+						</dd>
+					</div>
+					<div class="flex items-center justify-between gap-3 py-2">
+						<dt class="font-mono text-xs text-muted-foreground uppercase">Java</dt>
+						<dd class="text-right font-mono text-foreground">
+							{#if server.javaVersion}
+								JDK {server.javaVersion}
+							{:else}
+								<span class="text-muted-foreground">—</span>
+							{/if}
+						</dd>
+					</div>
+					<div class="flex items-center justify-between gap-3 py-2">
+						<dt class="font-mono text-xs text-muted-foreground uppercase">Port</dt>
+						<dd class="text-right font-mono text-foreground">{server.port}</dd>
+					</div>
+					<div class="flex items-center justify-between gap-3 py-2">
+						<dt class="font-mono text-xs text-muted-foreground uppercase">Max players</dt>
+						<dd class="text-right font-mono text-foreground">{server.maxPlayers}</dd>
 					</div>
 				</dl>
 			</div>
 
-			<!-- Tile 4: Hardware Quotas -->
+			<!-- Tile: Resource telemetry -->
 			<div class="flex flex-col justify-between border border-border bg-card p-4 sm:p-5">
-				<div class="flex items-center justify-between">
-					<h2 class="text-sm font-semibold">Resource telemetry</h2>
-					<Cpu class="h-4 w-4 text-destructive-text" />
+				<div class="flex items-center justify-between gap-3">
+					<h2 data-testid="resource-telemetry-heading" class="text-sm font-semibold">
+						Resource telemetry
+					</h2>
+					<Cpu class="h-4 w-4 shrink-0 text-destructive-text" />
 				</div>
 				<div class="mt-3 space-y-2.5">
 					<!-- Memory Bar -->
@@ -584,17 +843,10 @@ one at https://mozilla.org/MPL/2.0/.
 					<div class="flex items-baseline gap-2">
 						<dt class="text-muted-foreground">Players</dt>
 						<dd class="font-medium {joinIsPlayable(server) ? 'text-success-text' : ''}">
-							{joinIsPlayable(server)
-								? server.playersOnline
-								: joinKindLabel(server.joinObservationKind)}
+							{joinIsPlayable(server) ? server.playersOnline : 'Unavailable'}
 						</dd>
 					</div>
 				</dl>
-				{#if server.joinObservationKind === 'stale'}
-					<p class="mt-2 text-xs text-muted-foreground">
-						The last server reading is too old to confirm the current player count.
-					</p>
-				{/if}
 			</div>
 		</div>
 
@@ -608,8 +860,7 @@ one at https://mozilla.org/MPL/2.0/.
 					<div>
 						<p class="text-sm font-semibold text-foreground">Server is starting up</p>
 						<p class="mt-0.5 text-xs text-muted-foreground">
-							First-boot modpack downloads (manifests, loader installers, mod jars) can take 2–5
-							minutes. Monitor real-time logs in the Console tab.
+							First-boot modpack downloads can take 2–5 minutes. Watch the Console tab.
 						</p>
 					</div>
 				</div>
@@ -637,8 +888,15 @@ one at https://mozilla.org/MPL/2.0/.
 		{/if}
 
 		<!-- Carbon Tabs for Sub-Views with bottom blue line indicator (Requirement 4) -->
-		<!-- Keep a usable tab viewport when stacked runtime cards fill the screen. -->
-		<div class="flex min-h-[28rem] flex-1 flex-col gap-4">
+		<!-- Keep a usable tab viewport when stacked runtime cards fill the screen.
+		     The mods tab carries a status line and a wrapped action row; on a
+		     phone that leaves the installed-mod list too short, so its floor is
+		     raised and the page scrolls instead of squeezing the list. -->
+		<div
+			class="flex min-h-[28rem] flex-1 flex-col gap-4 {activeTab === 'mods'
+				? 'max-sm:min-h-[35rem]'
+				: ''}"
+		>
 			<!-- Tab Bar -->
 			<CarbonTabs
 				tabs={subViewTabs}
@@ -650,107 +908,193 @@ one at https://mozilla.org/MPL/2.0/.
 
 			<!-- Tab Content Areas -->
 			<CarbonInactiveTabPanels
-				tabs={subViewTabs}
+				tabs={transientTabs}
 				selectedTab={activeTab}
 				idPrefix="server-detail-tabs"
 			/>
 
-			<div
-				id={`server-detail-tabs-panel-${activeTab}`}
-				role="tabpanel"
-				aria-labelledby={`server-detail-tabs-tab-${activeTab}`}
-				class="focus-ring motion-fade-in flex min-h-0 flex-1 flex-col overflow-hidden"
-				tabindex="0"
-			>
-				<!--
-						A throw while a tab panel renders must never be able to wedge the
-						whole content area. Without this boundary, Svelte's effect flush
-						abandons the batch: the tab indicator (a separate binding) still
-						moves, while the panel below keeps rendering the previous tab's
-						content. That is exactly the reported "Console is selected but shows
-						the Settings panel" symptom, and it recurred for months because a
-						single render-path throw permanently wedged this `{#if}`.
+			<!--
+					OSS-464: CarbonInactiveTabPanels only covers the transient tabs, so
+					a persistent tab that has never been visited would leave its tab
+					button's aria-controls pointing at a nonexistent panel id. Inert
+					placeholder panels hold the id until the keep-mounted panel below
+					takes it over on first visit.
+				-->
+			{#if !visitedOverview}
+				<div
+					id="server-detail-tabs-panel-overview"
+					role="tabpanel"
+					aria-labelledby="server-detail-tabs-tab-overview"
+					hidden
+				></div>
+			{/if}
+			{#if !visitedConfiguration}
+				<div
+					id="server-detail-tabs-panel-configuration"
+					role="tabpanel"
+					aria-labelledby="server-detail-tabs-tab-configuration"
+					hidden
+				></div>
+			{/if}
+			{#if !visitedRouting}
+				<div
+					id="server-detail-tabs-panel-routing"
+					role="tabpanel"
+					aria-labelledby="server-detail-tabs-tab-routing"
+					hidden
+				></div>
+			{/if}
 
-						`svelte:boundary` contains the failure to this panel, keeps the rest
-						of the page interactive, and offers a retry instead of a dead tab.
-					-->
-				<div class="flex h-full min-h-0 flex-1 flex-col">
-					<svelte:boundary>
-						{#if activeTab === 'overview'}
+			<!--
+					OSS-464: the editable sections stay mounted once visited so unsaved
+					edits — and their dirty-section registry entries — survive tab
+					switches. Inactive visits keep them in the DOM behind the hidden
+					attribute (Tailwind's preflight forces display: none !important on
+					[hidden], which wins over the display utilities below). Each panel
+					owns a boundary so a throw in a hidden section cannot blank the
+					visible tab; the remaining tabs keep mounting on demand below.
+				-->
+			{#if visitedOverview}
+				<div
+					id="server-detail-tabs-panel-overview"
+					role="tabpanel"
+					aria-labelledby="server-detail-tabs-tab-overview"
+					hidden={activeTab !== 'overview'}
+					class="focus-ring motion-fade-in flex min-h-0 flex-1 flex-col overflow-hidden"
+					tabindex="0"
+				>
+					<div class="flex h-full min-h-0 flex-1 flex-col">
+						<svelte:boundary>
 							<ServerTabPanel
 								title="Server Settings"
 								description="Modify runtime container settings and server parameters"
 								mode="form"
+								reserveFloatingBar
 							>
 								<ServerSettings {server} onUpdate={loadServer} />
 							</ServerTabPanel>
-						{:else if activeTab === 'console'}
-							<ServerConsole {server} active={activeTab === 'console'} />
-						{:else if activeTab === 'configuration'}
-							<ServerConfiguration {server} />
-						{:else if activeTab === 'mods'}
-							<ServerMods {server} active={activeTab === 'mods'} />
-						{:else if activeTab === 'datapacks'}
-							<ServerDatapacks {server} />
-						{:else if activeTab === 'world'}
-							<ServerWorld {server} active={activeTab === 'world'} onopenmap={openMap} />
-						{:else if activeTab === 'modules'}
-							<ServerModules {server} active={activeTab === 'modules'} />
-						{:else if activeTab === 'files'}
-							<ServerFiles {server} active={activeTab === 'files'} />
-						{:else if activeTab === 'tasks'}
-							<ServerTasks {server} active={activeTab === 'tasks'} />
-						{:else if activeTab === 'backups'}
-							<ServerBackups {server} active={activeTab === 'backups'} />
-						{:else if activeTab === 'players'}
-							<ServerPlayers {server} active={activeTab === 'players'} />
-						{:else if activeTab === 'activity'}
-							<ServerTabPanel
-								title="Activity"
-								description="Lifecycle outcomes and recorded actions for this server"
-								mode="form"
-							>
-								<div class="flex flex-col gap-6 p-4 sm:p-6">
-									{#key serverId}
-										<ServerOperations {serverId} active={activeTab === 'activity'} />
-										<ServerActivity {serverId} active={activeTab === 'activity'} />
-									{/key}
-								</div>
-							</ServerTabPanel>
-						{:else if activeTab === 'routing'}
-							<ServerRouting {server} bind:router={routingInfo} active={activeTab === 'routing'} />
-						{/if}
-
-						{#snippet failed(error, reset)}
-							<div
-								class="flex min-h-64 flex-col items-center justify-center gap-3 border border-border bg-card p-6 text-center"
-								role="alert"
-							>
-								<p class="font-mono text-sm text-destructive-text">This tab failed to render</p>
-								<p class="max-w-lg text-xs break-words text-muted-foreground">
-									{error instanceof Error && error.message ? error.message : String(error)}
-								</p>
-								<div class="mt-1 flex items-center gap-2">
-									<button
-										type="button"
-										onclick={reset}
-										class="flex h-8 cursor-pointer items-center border border-primary bg-primary px-4 font-sans text-xs text-primary-foreground transition-colors hover:bg-[var(--button-primary-hover)]"
-									>
-										Retry
-									</button>
-									<a
-										href={resolve('/servers')}
-										class="flex h-8 items-center border border-border bg-card px-4 font-sans text-xs text-foreground transition-colors hover:bg-accent"
-									>
-										Back to servers
-									</a>
-								</div>
-							</div>
-						{/snippet}
-					</svelte:boundary>
+							{#snippet failed(error, reset)}
+								{@render tabFailed(error, reset)}
+							{/snippet}
+						</svelte:boundary>
+					</div>
 				</div>
-			</div>
+			{/if}
+
+			{#if visitedConfiguration}
+				<div
+					id="server-detail-tabs-panel-configuration"
+					role="tabpanel"
+					aria-labelledby="server-detail-tabs-tab-configuration"
+					hidden={activeTab !== 'configuration'}
+					class="focus-ring motion-fade-in flex min-h-0 flex-1 flex-col overflow-hidden"
+					tabindex="0"
+				>
+					<div class="flex h-full min-h-0 flex-1 flex-col">
+						<svelte:boundary>
+							<ServerConfiguration {server} />
+							{#snippet failed(error, reset)}
+								{@render tabFailed(error, reset)}
+							{/snippet}
+						</svelte:boundary>
+					</div>
+				</div>
+			{/if}
+
+			{#if visitedRouting}
+				<div
+					id="server-detail-tabs-panel-routing"
+					role="tabpanel"
+					aria-labelledby="server-detail-tabs-tab-routing"
+					hidden={activeTab !== 'routing'}
+					class="focus-ring motion-fade-in flex min-h-0 flex-1 flex-col overflow-hidden"
+					tabindex="0"
+				>
+					<div class="flex h-full min-h-0 flex-1 flex-col">
+						<svelte:boundary>
+							<ServerRouting {server} bind:router={routingInfo} active={activeTab === 'routing'} />
+							{#snippet failed(error, reset)}
+								{@render tabFailed(error, reset)}
+							{/snippet}
+						</svelte:boundary>
+					</div>
+				</div>
+			{/if}
+
+			{#if !persistentTabs.has(activeTab)}
+				<div
+					id={`server-detail-tabs-panel-${activeTab}`}
+					role="tabpanel"
+					aria-labelledby={`server-detail-tabs-tab-${activeTab}`}
+					class="focus-ring motion-fade-in flex min-h-0 flex-1 flex-col overflow-hidden"
+					tabindex="0"
+				>
+					<!--
+							A throw while a tab panel renders must never be able to wedge the
+							whole content area. Without this boundary, Svelte's effect flush
+							abandons the batch: the tab indicator (a separate binding) still
+							moves, while the panel below keeps rendering the previous tab's
+							content. That is exactly the reported "Console is selected but shows
+							the Settings panel" symptom, and it recurred for months because a
+							single render-path throw permanently wedged this `{#if}`.
+
+							`svelte:boundary` contains the failure to this panel, keeps the rest
+							of the page interactive, and offers a retry instead of a dead tab.
+						-->
+					<div class="flex h-full min-h-0 flex-1 flex-col">
+						<svelte:boundary>
+							{#if activeTab === 'console'}
+								<ServerConsole {server} active={activeTab === 'console'} />
+							{:else if activeTab === 'mods'}
+								<ServerMods {server} active={activeTab === 'mods'} />
+							{:else if activeTab === 'datapacks'}
+								<ServerDatapacks {server} />
+							{:else if activeTab === 'world'}
+								<ServerWorld {server} active={activeTab === 'world'} onopenmap={openMap} />
+							{:else if activeTab === 'modules'}
+								<ServerModules {server} active={activeTab === 'modules'} />
+							{:else if activeTab === 'files'}
+								<ServerFiles {server} active={activeTab === 'files'} />
+							{:else if activeTab === 'tasks'}
+								<ServerTasks {server} active={activeTab === 'tasks'} />
+							{:else if activeTab === 'backups'}
+								<ServerBackups {server} active={activeTab === 'backups'} />
+							{:else if activeTab === 'players'}
+								<ServerPlayers {server} active={activeTab === 'players'} />
+							{:else if activeTab === 'activity'}
+								<ServerTabPanel
+									title="Activity"
+									description="Lifecycle outcomes and recorded actions for this server"
+									mode="form"
+								>
+									<div class="flex flex-col gap-6 p-4 sm:p-6">
+										{#key serverId}
+											<ServerOperations {serverId} active={activeTab === 'activity'} />
+											<ServerActivity {serverId} active={activeTab === 'activity'} />
+										{/key}
+									</div>
+								</ServerTabPanel>
+							{/if}
+
+							{#snippet failed(error, reset)}
+								{@render tabFailed(error, reset)}
+							{/snippet}
+						</svelte:boundary>
+					</div>
+				</div>
+			{/if}
 		</div>
+		<!--
+			The fixed Unsaved changes bar overlays the viewport bottom without
+			adding scroll extent. Reserve its published height after the tab
+			content so main can always scroll an in-header refusal reason or a
+			field in the page flow clear of the bar.
+		-->
+		<div
+			class="server-detail-bar-clearance"
+			data-server-detail-bar-clearance
+			aria-hidden="true"
+		></div>
 	</div>
 {:else}
 	<div class="flex h-96 flex-col items-center justify-center gap-4 bg-background p-6">
@@ -772,6 +1116,8 @@ one at https://mozilla.org/MPL/2.0/.
 <ScrollToTop />
 
 {#if server}
+	<!-- OSS-464: floating save/undo bar over the server view sections. -->
+	<CarbonFloatingActionBar serverId={server.id} onSelectSection={selectServerTab} />
 	<CarbonConfirm
 		bind:open={confirmDeleteOpen}
 		title={deleteDisposition === 'export'
@@ -784,7 +1130,7 @@ one at https://mozilla.org/MPL/2.0/.
 		message={deleteDisposition === 'export'
 			? 'A zip of the world downloads now. The container, the world, and this server stay in the panel.'
 			: deleteDisposition === 'detach'
-				? 'The container keeps running and the world stays on disk. The panel forgets this server. Its host port stays reserved. A proxy name is dropped the next time the panel starts.'
+				? 'The container keeps running and the world stays on disk. The server is removed from the panel. Its host port stays reserved; the proxy name is dropped at the next panel start.'
 				: deleteDisposition === 'keep'
 					? 'This stops and removes the container and drops the server from the panel. The world directory stays on disk.'
 					: 'This will stop and remove the container, delete all files and data, and remove mods and configurations. This action cannot be undone.'}
@@ -860,3 +1206,36 @@ one at https://mozilla.org/MPL/2.0/.
 		{/if}
 	</CarbonModal>
 {/if}
+
+<style>
+	/*
+	 * The runtime disclosure is the focus fallback after the card disappears.
+	 * It stays on screen when the metrics grid is collapsed, and a programmatic
+	 * focus still needs a visible ring.
+	 */
+	:global([data-testid='runtime-metrics-toggle']:focus) {
+		outline: 2px solid var(--ring);
+		outline-offset: 2px;
+	}
+
+	/*
+	 * The fixed Unsaved changes bar contributes no scroll extent. While it is
+	 * mounted, reserve its published height after the server-detail content and
+	 * in main's scrollport so the page can scroll an in-header reason or a field
+	 * in the page flow fully above the bar. The bar republishes the token on
+	 * mount, resize and layout.
+	 */
+	.server-detail-bar-clearance {
+		display: none;
+	}
+
+	:global(html[data-carbon-floating-bar-visible]) .server-detail-bar-clearance {
+		display: block;
+		flex: none;
+		block-size: calc(var(--carbon-floating-bar-clearance, 0px) + var(--carbon-space-4));
+	}
+
+	:global(html[data-carbon-floating-bar-visible] #carbon-main) {
+		scroll-padding-bottom: calc(var(--carbon-floating-bar-clearance, 0px) + var(--carbon-space-4));
+	}
+</style>

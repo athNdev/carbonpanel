@@ -1370,7 +1370,8 @@ export type BindWorldRequest = Message<'carbonpanel.v1.BindWorldRequest'> & {
 	revisionId: string;
 
 	/**
-	 * now, next_restart or idle. A running server is always stopped for a swap.
+	 * Only now is accepted; next_restart and idle are refused. A running server
+	 * is always stopped for a swap.
 	 *
 	 * @generated from field: string window = 4;
 	 */

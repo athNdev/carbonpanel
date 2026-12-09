@@ -26,7 +26,8 @@ const MIGRATED_FILES = [
 	'auth-settings.svelte',
 	'logs-settings.svelte',
 	'api-keys-settings.svelte',
-	'routing-settings.svelte'
+	'routing-settings.svelte',
+	'server-configuration.svelte'
 ];
 
 const componentsDir = path.resolve(import.meta.dirname);

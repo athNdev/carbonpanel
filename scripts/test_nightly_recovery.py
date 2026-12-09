@@ -244,13 +244,17 @@ class QualificationTests(unittest.TestCase):
         final["channels"]["stable"] = json.loads(Path("docs/website-source.json").read_bytes())["channels"]["stable"]
         with self.assertRaisesRegex(ValueError, "changes the publicly verified Stable identity"):
             recovery.verify_final_index(final, identity, CONFIG["candidate"])
-        for fixture in (hub, ghcr):
-            del fixture.tags["stable"]
-        with self.assertRaisesRegex(ValueError, "Stable/latest aliases disagree"):
-            recovery.verify_stable(public, hub, ghcr)
-        ghcr.tags["latest"] = DOCS_IMAGE
-        with self.assertRaisesRegex(ValueError, "Stable/latest aliases disagree"):
-            recovery.verify_stable(public, hub, ghcr)
+        # Stable alias is required (legacy case handled separately); latest is
+        # Nightly-owned and must not be required to match Stable.
+        broken_stable = RegistryFixture({"latest": PRIOR_IMAGE}, {PRIOR_IMAGE: PRIOR})
+        broken_ghcr = RegistryFixture({"latest": PRIOR_IMAGE}, {PRIOR_IMAGE: PRIOR})
+        with self.assertRaisesRegex(ValueError, "Public Stable alias disagrees"):
+            recovery.verify_stable(public, broken_stable, broken_ghcr)
+        ghcr.tags["stable"] = PRIOR_IMAGE
+        hub.tags["stable"] = PRIOR_IMAGE
+        ghcr.tags["latest"] = DOCS_IMAGE  # migration/misalignment: not a Stable failure
+        identity2 = recovery.verify_stable(public, hub, ghcr)
+        self.assertEqual(identity2["digest"], PRIOR_IMAGE)
 
     def test_legacy_stable_build_requires_exact_tracked_identity(self):
         tracked = recovery.stable_identity(json.loads(Path("docs/website-source.json").read_bytes()))

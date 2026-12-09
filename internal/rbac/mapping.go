@@ -54,15 +54,24 @@ var ProcedurePermissions = map[string]ProcedurePermission{
 	"/carbonpanel.v1.ServerService/GetNextAvailablePort": {Resource: ResourceServers, Action: ActionRead},
 	"/carbonpanel.v1.ServerService/CreateServer":         {Resource: ResourceServers, Action: ActionCreate},
 	"/carbonpanel.v1.ServerService/UpdateServer":         {Resource: ResourceServers, Action: ActionUpdate, ObjectIDField: "id"},
-	"/carbonpanel.v1.ServerService/DeleteServer":         {Resource: ResourceServers, Action: ActionDelete, ObjectIDField: "id"},
-	"/carbonpanel.v1.ServerService/StartServer":          {Resource: ResourceServers, Action: ActionStart, ObjectIDField: "id"},
-	"/carbonpanel.v1.ServerService/StopServer":           {Resource: ResourceServers, Action: ActionStop, ObjectIDField: "id"},
-	"/carbonpanel.v1.ServerService/RestartServer":        {Resource: ResourceServers, Action: ActionRestart, ObjectIDField: "id"},
-	"/carbonpanel.v1.ServerService/RecreateServer":       {Resource: ResourceServers, Action: ActionRestart, ObjectIDField: "id"},
-	"/carbonpanel.v1.ServerService/SendCommand":          {Resource: ResourceServers, Action: ActionCommand, ObjectIDField: "id"},
-	"/carbonpanel.v1.ServerService/UploadToMCLogs":       {Resource: ResourceServers, Action: ActionRead, ObjectIDField: "id"},
-	"/carbonpanel.v1.ServerService/MigrateServer":        {Resource: ResourceServers, Action: ActionUpdate, ObjectIDField: "id"},
-	"/carbonpanel.v1.ServerService/ListServerPlayers":    {Resource: ResourceServers, Action: ActionRead, ObjectIDField: "server_id"},
+	// Runtime patches are a Server-domain edit. A config grant alone must not
+	// expose or alter version/loader/image intent, so this deliberately does
+	// not map to ResourceServerConfig.
+	"/carbonpanel.v1.ServerService/StageServerRuntimeUpdate": {Resource: ResourceServers, Action: ActionUpdate, ObjectIDField: "server_id"},
+	"/carbonpanel.v1.ServerService/DeleteServer":             {Resource: ResourceServers, Action: ActionDelete, ObjectIDField: "id"},
+	"/carbonpanel.v1.ServerService/StartServer":              {Resource: ResourceServers, Action: ActionStart, ObjectIDField: "id"},
+	"/carbonpanel.v1.ServerService/StopServer":               {Resource: ResourceServers, Action: ActionStop, ObjectIDField: "id"},
+	"/carbonpanel.v1.ServerService/PauseServer":              {Resource: ResourceServers, Action: ActionStop, ObjectIDField: "id"},
+	"/carbonpanel.v1.ServerService/DeepSleepServer":          {Resource: ResourceServers, Action: ActionStop, ObjectIDField: "id"},
+	"/carbonpanel.v1.ServerService/RestartServer":            {Resource: ResourceServers, Action: ActionRestart, ObjectIDField: "id"},
+	"/carbonpanel.v1.ServerService/RecreateServer":           {Resource: ResourceServers, Action: ActionRestart, ObjectIDField: "id"},
+	"/carbonpanel.v1.ServerService/SendCommand":              {Resource: ResourceServers, Action: ActionCommand, ObjectIDField: "id"},
+	"/carbonpanel.v1.ServerService/UploadToMCLogs":           {Resource: ResourceServers, Action: ActionRead, ObjectIDField: "id"},
+	"/carbonpanel.v1.ServerService/MigrateServer":            {Resource: ResourceServers, Action: ActionUpdate, ObjectIDField: "id"},
+	"/carbonpanel.v1.ServerService/ListServerPlayers":        {Resource: ResourceServers, Action: ActionRead, ObjectIDField: "server_id"},
+
+	"/carbonpanel.v1.ServerService/ExportServerArchive":  {Resource: ResourceFiles, Action: ActionRead, ObjectIDField: "server_id"},
+	"/carbonpanel.v1.ServerService/PreviewServerArchive": {Resource: ResourceServers, Action: ActionCreate},
 
 	// â”€â”€ AuthService (admin) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 	"/carbonpanel.v1.AuthService/GetAuthConfig":      {Resource: ResourceSettings, Action: ActionRead},
@@ -143,11 +152,15 @@ var ProcedurePermissions = map[string]ProcedurePermission{
 	"/carbonpanel.v1.ModService/GetFabricOptimizationStack":     {Resource: ResourceMods, Action: ActionRead, ObjectIDField: "server_id"},
 	"/carbonpanel.v1.ModService/InstallFabricOptimizationStack": {Resource: ResourceMods, Action: ActionUpdate, ObjectIDField: "server_id"},
 
-	// ModBrowseService mirrors the legacy /api/v1/servers/{id}/mods/* adapter:
-	// mods/read for browse and version lookup, mods/create for install. The
-	// legacy handler enforced these actions against the global "*" object;
-	// keeping no ObjectIDField preserves that exact scope and lets Studio's
-	// explicit "none" server browse mode through the same permission check.
+	// ModBrowseService uses the same mods/read (browse, versions) and
+	// mods/create (install) actions as the legacy /api/v1/servers/{id}/mods/*
+	// adapter, but not the same object scope: the adapter authorizes the server
+	// in the path (with "none"/empty meaning "*"), while these entries keep the
+	// global "*" object. A custom per-server grant therefore passes the legacy
+	// route and fails here; Studio's "none" browse mode relies on this global
+	// scope. The divergence is tracked in
+	// docs/plans/oss337-rest-proto-acceptance.md (M1) and needs an explicit
+	// scope decision before either side changes.
 	"/carbonpanel.v1.ModBrowseService/SearchMods":     {Resource: ResourceMods, Action: ActionRead},
 	"/carbonpanel.v1.ModBrowseService/GetModVersions": {Resource: ResourceMods, Action: ActionRead},
 	"/carbonpanel.v1.ModBrowseService/InstallMods":    {Resource: ResourceMods, Action: ActionCreate},
@@ -220,6 +233,11 @@ var ProcedurePermissions = map[string]ProcedurePermission{
 	"/carbonpanel.v1.ProxyService/DeleteProxyListener": {Resource: ResourceProxy, Action: ActionDelete, ObjectIDField: "id"},
 	"/carbonpanel.v1.ProxyService/GetServerRouting":    {Resource: ResourceProxy, Action: ActionRead, ObjectIDField: "server_id"},
 	"/carbonpanel.v1.ProxyService/UpdateServerRouting": {Resource: ResourceProxy, Action: ActionUpdate, ObjectIDField: "server_id"},
+	// Staging a routing change writes a proxy-domain field on the same server,
+	// so it needs the same per-server proxy update grant as the live save. The
+	// shared batch review/apply endpoints keep their own config permission; a
+	// proxy-only grant must not reach them through this item.
+	"/carbonpanel.v1.ProxyService/StageServerRouting": {Resource: ResourceProxy, Action: ActionUpdate, ObjectIDField: "server_id"},
 	// GetVelocitySecret returns credential material (the modern-forwarding
 	// secret). It is deliberately gated on settings rather than proxy read:
 	// the default "user" and "anonymous" roles hold proxy read, and must not

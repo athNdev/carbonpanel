@@ -136,9 +136,12 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 				permitted.add(objectId);
 			}
 		}
-		if (permitted.size === 0) return;
-
+		// A global presence grant is authority on its own. Do not let an empty
+		// explicit server inventory hide global observations of servers the
+		// caller has never seen listed.
 		const globalPresence = authStore.hasPermission('players', 'presence', '*');
+		if (permitted.size === 0 && !globalPresence) return;
+
 		const scopes = globalPresence ? [''] : [...permitted];
 		const results = await Promise.allSettled(
 			scopes.map((serverId) =>
@@ -157,7 +160,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			const scope = scopes[index];
 			for (const session of result.value.sessions) {
 				if (
-					!permitted.has(session.serverId) ||
+					(!globalPresence && !permitted.has(session.serverId)) ||
 					(scope && session.serverId !== scope) ||
 					session.estimate ||
 					!session.joinedAt
@@ -165,7 +168,10 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 					continue;
 				const time = timestampDate(session.joinedAt).getTime();
 				if (time > latestTime) {
-					latest = { serverName: serverNames.get(session.serverId), joinedAt: session.joinedAt };
+					latest = {
+						serverName: serverNames.get(session.serverId),
+						joinedAt: session.joinedAt
+					};
 					latestTime = time;
 				}
 			}
@@ -241,12 +247,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 				/>
 			</div>
 			<div class="flex shrink-0 gap-2">
-				<CarbonButton
-					type="submit"
-					class="gap-2"
-					disabled={!canLookup || query.trim() === ''}
-					loading={busy}
-				>
+				<CarbonButton type="submit" disabled={!canLookup || query.trim() === ''} loading={busy}>
 					<Search size={16} aria-hidden="true" />
 					Look up
 				</CarbonButton>
@@ -338,7 +339,6 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 									type="button"
 									kind="tertiary"
 									size="sm"
-									class="gap-2"
 									onclick={() => response && copyUuid(response.uuid)}
 									aria-label="Copy UUID"
 								>
@@ -380,7 +380,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 					<CarbonButton
 						kind="tertiary"
 						size="sm"
-						class="mt-2 gap-1"
+						class="mt-2"
 						href={resolve('/players/[key]', { key: response.observedIdentityKey })}
 					>
 						View player record <ArrowUpRight size={16} aria-hidden="true" />

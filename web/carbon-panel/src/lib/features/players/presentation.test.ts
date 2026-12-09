@@ -43,6 +43,8 @@ import {
 	newRequestId,
 	previewTargets,
 	provenanceView,
+	presenceDisplay,
+	presenceExplanation,
 	projectServerOptions,
 	serverOptionsFromRoster,
 	supportStateLabel,
@@ -207,12 +209,21 @@ test('roster sort treats a missing last_seen as unavailable, never an epoch', ()
 		summary('old', 'Old', { lastSeen: timestampFromDate(new Date('2020-01-01T00:00:00Z')) }),
 		summary('new', 'New', { lastSeen: timestampFromDate(new Date('2025-01-01T00:00:00Z')) })
 	];
-	// Ascending: unavailable first, then oldest, then newest.
+	// Never-observed identities have no observation at all: they sort after
+	// observed rows in BOTH directions and never inherit a sentinel epoch.
 	assert.deepEqual(
 		filterAndSortPlayers(players, { ...DEFAULT_ROSTER_FILTER, sortBy: 'lastSeen' }).map(
 			(p) => p.ref?.name
 		),
-		['Never', 'Old', 'New']
+		['Old', 'New', 'Never']
+	);
+	assert.deepEqual(
+		filterAndSortPlayers(players, {
+			...DEFAULT_ROSTER_FILTER,
+			sortBy: 'lastSeen',
+			sortDescending: true
+		}).map((p) => p.ref?.name),
+		['New', 'Old', 'Never']
 	);
 });
 
@@ -281,6 +292,74 @@ test('field values keep units and render missing values as an em dash', () => {
 test('name history note explains the 2022 Mojang removal when backend omits it', () => {
 	assert.match(nameHistoryNote(undefined), /removed public name history \(2022-09-13\)/);
 	assert.equal(nameHistoryNote(' Custom note '), 'Custom note');
+});
+
+test('presence explanations keep unobserved and unknown distinct from offline', () => {
+	const observedAt = timestampFromDate(new Date('2024-06-01T12:00:00Z'));
+
+	// A registered-only identity is OFFLINE with no observation. It must not
+	// claim the panel knows the identity is offline.
+	const offlineWithoutObservation = presenceExplanation(PlayerPresence.OFFLINE, {
+		lastSeen: undefined
+	});
+	assert.match(offlineWithoutObservation, /has not been observed/);
+	assert.match(offlineWithoutObservation, /current state is unknown/);
+	assert.match(offlineWithoutObservation, /not a known offline state/);
+
+	// Genuine offline keeps the observed wording when a timestamp exists.
+	const offline = presenceExplanation(PlayerPresence.OFFLINE, { lastSeen: observedAt });
+	assert.match(offline, /not currently connected/);
+	assert.match(offline, /This is a known offline state/);
+
+	const unobserved = presenceExplanation(PlayerPresence.UNOBSERVED);
+	assert.match(unobserved, /No presence observation exists/);
+	assert.match(unobserved, /not the same as offline/);
+
+	const unknown = presenceExplanation(PlayerPresence.UNSPECIFIED);
+	assert.match(unknown, /did not report a presence state/);
+	assert.match(unknown, /not the same as offline/);
+
+	assert.equal(
+		presenceExplanation(PlayerPresence.ONLINE),
+		'The panel currently observes this identity connected.'
+	);
+});
+
+test('presence display keeps the tag and the prose on the same observation', () => {
+	const observedAt = timestampFromDate(new Date('2024-06-01T12:00:00Z'));
+
+	// A registered-only OFFLINE identity has no observation, so the tag must
+	// not present "Offline" while the adjacent prose calls its state unknown.
+	assert.deepEqual(presenceDisplay(PlayerPresence.OFFLINE, undefined), {
+		label: 'Never observed',
+		tagType: 'cool-gray'
+	});
+	assert.deepEqual(presenceDisplay(PlayerPresence.OFFLINE, null), {
+		label: 'Never observed',
+		tagType: 'cool-gray'
+	});
+
+	// A real offline observation keeps the protocol label and neutral tone.
+	assert.deepEqual(presenceDisplay(PlayerPresence.OFFLINE, observedAt), {
+		label: 'Offline',
+		tagType: 'gray'
+	});
+	assert.deepEqual(presenceDisplay(PlayerPresence.ONLINE, undefined), {
+		label: 'Online',
+		tagType: 'green'
+	});
+	assert.deepEqual(presenceDisplay(PlayerPresence.RECENTLY_SEEN), {
+		label: 'Recently seen',
+		tagType: 'blue'
+	});
+	assert.deepEqual(presenceDisplay(PlayerPresence.UNOBSERVED), {
+		label: 'Unobserved',
+		tagType: 'cool-gray'
+	});
+	assert.deepEqual(presenceDisplay(PlayerPresence.UNSPECIFIED), {
+		label: 'Unknown',
+		tagType: 'gray'
+	});
 });
 
 test('action confirm metadata, side effects and bulk kinds are explicit', () => {

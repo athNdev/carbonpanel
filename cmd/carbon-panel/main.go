@@ -37,6 +37,7 @@ import (
 	"github.com/athNdev/carbon-panel/internal/scheduler"
 	"github.com/athNdev/carbon-panel/internal/serverruntime"
 	"github.com/athNdev/carbon-panel/internal/snapshot"
+	"github.com/athNdev/carbon-panel/internal/staging"
 	"github.com/athNdev/carbon-panel/pkg/logger"
 )
 
@@ -80,9 +81,10 @@ func main() {
 	printRecoveryKey := flag.Bool("print-recovery-key", false,
 		"Print the recovery key to stderr on startup (off by default: the key bypasses authentication)")
 	operationsCommand := flag.String("operations", "",
-		"Maintenance command, then exit: list, resolve, ports, or release-port. resolve releases a lifecycle lock and does not change containers. release-port frees host ports left by a detached server and does not stop containers or delete files")
+		"Maintenance command, then exit: list, resolve, ports, or release-port. resolve releases a lifecycle lock and does not change containers; an active staged discard is refused unless -force is given. release-port frees host ports left by a detached server and does not stop containers or delete files")
 	operationID := flag.String("operation-id", "", "Operation id for -operations resolve")
 	operationNote := flag.String("operation-note", "", "Note stored when -operations resolve releases a lock")
+	operationsForce := flag.Bool("force", false, "With -operations resolve, release an active staged discard without reconciling its batch; startup reconciliation will then not run for it")
 	serverID := flag.String("server-id", "", "Server id for -operations release-port")
 	flag.Parse()
 	if *showVersion {
@@ -224,7 +226,7 @@ func main() {
 	}
 
 	if maintenance {
-		if err := runOperationsCommand(ctx, store, *operationsCommand, *operationID, *operationNote, *serverID, os.Stdout); err != nil {
+		if err := runOperationsCommand(ctx, store, *operationsCommand, *operationID, *operationNote, *serverID, *operationsForce, os.Stdout); err != nil {
 			log.Fatal("%v", err)
 		}
 		return
@@ -301,16 +303,32 @@ func main() {
 	// treated as if the mutation never happened. Locks that cannot be observed yet
 	// are retried until the daemon answers; the operator can also release one
 	// with -operations resolve, which does not delete containers.
+	//
+	// The pool is created before recovery because an operation may belong to a
+	// remote node. Observing it through the controller's local daemon would
+	// report the container absent and incorrectly release the lock.
+	clientPool := docker.NewClientPool(store, dockerClient, log)
+	nodeLocator := docker.NewLocator(clientPool, dockerClient, store)
+	nodeObserver := operation.NewNodeDockerObserver(func(ctx context.Context, serverID string) (*docker.Client, error) {
+		server, err := store.GetServer(ctx, serverID)
+		if err != nil {
+			return nil, fmt.Errorf("load server %s for operation recovery: %w", serverID, err)
+		}
+		if server == nil {
+			return nil, fmt.Errorf("server %s is not configured", serverID)
+		}
+		return nodeLocator.For(ctx, server.NodeID)
+	})
 	reviewCtx, stopReview := context.WithCancel(context.Background())
 	defer stopReview()
-	if summary, recErr := operation.RecoverInterrupted(ctx, store, operation.NewDockerObserver(dockerClient), log); recErr != nil {
+	if summary, recErr := operation.RecoverInterrupted(ctx, store, nodeObserver, log); recErr != nil {
 		log.Error("Failed to recover interrupted server operations: %v", recErr)
 	} else {
 		if summary.Scanned > 0 {
 			log.Warn("Interrupted server operations: %d scanned, %d recovered, %d require review", summary.Scanned, summary.Recovered, summary.NeedsReview)
 		}
 		if len(summary.ReviewIDs) > 0 {
-			go operation.RetryReview(reviewCtx, store, operation.NewDockerObserver(dockerClient), log, summary.ReviewIDs, 15*time.Second)
+			go operation.RetryReview(reviewCtx, store, nodeObserver, log, summary.ReviewIDs, 15*time.Second)
 		}
 	}
 
@@ -374,11 +392,10 @@ func main() {
 	// so every listener and direct-knock route is born with a valid wake handler).
 	proxyManager := proxy.NewManager(store, cfg, log, dockerClient.GetDockerClient())
 
-	// Initialize Docker client pool for multi-node support (created early so
-	// downstream components like the command sender, metrics collector, and
-	// module manager can resolve per-node Docker clients rather than always
-	// targeting the local daemon).
-	clientPool := docker.NewClientPool(store, dockerClient, log)
+	// Initialize Docker client pool settings for multi-node support. The pool
+	// itself was created before operation recovery so boot can observe remote
+	// nodes; downstream components resolve per-node clients from it rather than
+	// always targeting the local daemon.
 	clientPool.SetProxyEnabled(cfg.Proxy.Enabled)
 	clientPool.StartHealthChecker(30 * time.Second)
 	defer clientPool.StopHealthChecker()
@@ -391,6 +408,23 @@ func main() {
 	// another instance's storage selection.
 	storageResolver := nodestorage.NewResolver(storageTransport)
 
+	// A staged discard replaces its batch rows before it deletes staged bytes.
+	// Operation recovery above kept the lock because container observation
+	// cannot prove the batch state; finish the idempotent discard now so a
+	// discarded DELETE item is never left staged for a later apply.
+	if summary, recErr := staging.RecoverInterruptedDiscards(ctx, store, log, storageResolver); recErr != nil {
+		log.Error("Failed to reconcile interrupted staged discards: %v", recErr)
+	} else if summary.Scanned > 0 {
+		log.Warn("Interrupted staged discards: %d scanned, %d reconciled, %d still locked", summary.Scanned, summary.Reconciled, summary.NeedsReview)
+	}
+
+	// A byte removal that failed after the batch rows were replaced leaves a
+	// discarded row with its stage_path and no journal row to retry it. The row
+	// is the durable marker, so sweep what it recorded now.
+	if _, sweepErr := staging.SweepDiscardedStageBytes(ctx, store, log, storageResolver); sweepErr != nil {
+		log.Error("Failed to sweep discarded staged bytes: %v", sweepErr)
+	}
+
 	// Initialize command sender
 	sender := command.NewSender(store, cfg, dockerClient, clientPool)
 
@@ -398,7 +432,7 @@ func main() {
 	// off. Turn them back on before idle managers or boot can use that world,
 	// and keep the lock when the command fails. This does not start a stopped
 	// server.
-	if summary, recErr := operation.ResumeInterruptedBackups(ctx, store, operation.NewDockerObserver(dockerClient), commandSaver{sender}, log); recErr != nil {
+	if summary, recErr := operation.ResumeInterruptedBackups(ctx, store, nodeObserver, commandSaver{sender}, log); recErr != nil {
 		log.Error("Failed to resume saves after an interrupted backup: %v", recErr)
 	} else if summary.Scanned > 0 {
 		log.Warn("Interrupted backups: %d scanned, %d recovered after save-on, %d still locked", summary.Scanned, summary.Recovered, summary.NeedsReview)
@@ -515,6 +549,16 @@ func main() {
 	}
 	defer func() { _ = proxyManager.Stop() }()
 
+	// A scheduled batch that claimed routing must update the live listener
+	// before the scheduler reports the batch as applied.
+	taskScheduler.SetRouteRefresher(func(refreshCtx context.Context, serverID string) error {
+		srv, err := store.GetServer(refreshCtx, serverID)
+		if err != nil {
+			return err
+		}
+		return proxyManager.UpdateServerRoute(srv)
+	})
+
 	deepSleepCtx, deepSleepCancel := context.WithCancel(ctx)
 	defer deepSleepCancel()
 	deepSleepMgr.Start(deepSleepCtx, 60*time.Second)
@@ -533,6 +577,12 @@ func main() {
 	// Initialize builtin module templates
 	if err := module.InitBuiltinTemplates(store); err != nil {
 		log.Error("Failed to initialize builtin module templates: %v", err)
+	}
+	// Grandfather modules that were already provisioned with the named
+	// host-extension profile before the persisted approval gate existed. This
+	// writes system-attributed markers only; it never creates a container.
+	if err := module.MigrateHostExtensionApprovals(context.Background(), store, log); err != nil {
+		log.Error("Failed to migrate host-extension module approvals: %v", err)
 	}
 
 	// Initialize builtin server blueprints (MINE-143)
@@ -565,6 +615,7 @@ func main() {
 	rpcServer := rpc.NewServer(store, dockerClient, sender, cfg, proxyManager, taskScheduler, metricsCollector, moduleManager, eventBus, log, clientPool, placementEngine, storageResolver)
 	rpcServer.SetAdmissionCoordinator(admission)
 	rpcServer.SetHibernationManager(hibernationMgr)
+	rpcServer.SetDeepSleepManager(deepSleepMgr)
 
 	// The auth manager persists the recovery key. Announce the secret only
 	// when this process generated it; later starts log the path alone so a
@@ -685,6 +736,10 @@ func main() {
 	// Self-heal can start a replacement container, so it shares the same
 	// in-process node gate as RPC and scheduler starts (OSS-405).
 	reconcilerEngine.SetAdmissionCoordinator(admission)
+	// A released lifecycle transition ends the reconciler's blind window:
+	// converge the server's stored status immediately instead of waiting for
+	// the next sweep, so rapid start/stop cycles never read stale.
+	docker.SetTransitionEndNotifier(reconciler.NotifyTransitionEnded)
 	// Module containers get the same level-triggered convergence as server
 	// containers: an externally removed or recreated sidecar is adopted or
 	// recorded as stopped instead of drifting away from its row.

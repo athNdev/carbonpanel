@@ -112,6 +112,53 @@ func managedFactsFixture() ManagedWorldFacts {
 	}}
 }
 
+// TestManagedVolumesIncludesWritableBlueMapResourceCache pins the SPEC-4 mount
+// set: the world stays read-only while the Mojang client-resource cache that
+// BlueMap writes into ./bluemap is a writable panel-owned directory.
+func TestManagedVolumesIncludesWritableBlueMapResourceCache(t *testing.T) {
+	dataRoot := t.TempDir()
+	const level = "actual_world"
+	server := &storage.Server{ID: "srv-a", DataPath: dataRoot}
+
+	rawVols, err := ManagedVolumes(server, level)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var vols []docker.ModuleVolumeMount
+	if err := json.Unmarshal([]byte(rawVols), &vols); err != nil {
+		t.Fatal(err)
+	}
+	data := strings.TrimRight(strings.ReplaceAll(hostmount.Translate(dataRoot), `\`, "/"), "/")
+
+	var world, resources *docker.ModuleVolumeMount
+	for i := range vols {
+		switch vols[i].Target {
+		case "/app/world":
+			world = &vols[i]
+		case "/app/bluemap":
+			resources = &vols[i]
+		}
+	}
+	if world == nil {
+		t.Fatal("managed volumes must mount /app/world")
+	}
+	if !world.ReadOnly {
+		t.Fatal("renderer world bind must be read-only")
+	}
+	if resources == nil {
+		t.Fatal("managed volumes must mount the writable /app/bluemap resource cache")
+	}
+	if want := data + "/modules/bluemap/resources"; filepath.ToSlash(resources.Source) != want {
+		t.Fatalf("bluemap resources bind source = %q, want %q", resources.Source, want)
+	}
+	if resources.ReadOnly {
+		t.Fatal("bluemap resources bind must be writable")
+	}
+	if !resources.CreateDir {
+		t.Fatal("bluemap resources bind must create its host directory")
+	}
+}
+
 // TestManagedRendererInstallPreservesWorldDataFixture exercises the real local
 // node-owned accessor: world inspection, effective read-only volume derivation
 // and staged config commit. No Docker daemon, renderer container or world write
@@ -152,6 +199,32 @@ func TestManagedRendererInstallPreservesWorldDataFixture(t *testing.T) {
 	}
 	if !worldReadOnly {
 		t.Fatal("renderer world bind must be read-only")
+	}
+
+	// BlueMap downloads its Mojang client-resource cache into ./bluemap
+	// relative to its working directory. The module root is read-only, so the
+	// managed volume set must provide that writable directory from the panel
+	// module tree.
+	data := strings.TrimRight(strings.ReplaceAll(hostmount.Translate(dataRoot), `\`, "/"), "/")
+	wantResources := data + "/modules/bluemap/resources"
+	var resourcesFound bool
+	for _, v := range vols {
+		if v.Target != "/app/bluemap" {
+			continue
+		}
+		resourcesFound = true
+		if filepath.ToSlash(v.Source) != wantResources {
+			t.Fatalf("bluemap resources bind source = %q, want %q", v.Source, wantResources)
+		}
+		if v.ReadOnly {
+			t.Fatal("bluemap resources bind must be writable")
+		}
+		if !v.CreateDir {
+			t.Fatal("bluemap resources bind must create its host directory")
+		}
+	}
+	if !resourcesFound {
+		t.Fatal("managed volumes must mount the writable /app/bluemap resource cache")
 	}
 
 	stager, err := StageManagedConfig(context.Background(), resolver, nodestorage.LocalNode(), server, facts)

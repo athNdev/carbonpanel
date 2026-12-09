@@ -98,6 +98,17 @@ dl {
   padding: 12px 20px;
   transform: translateY(-160%);
 }
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
 .skip-link:focus {
   transform: translateY(0);
 }
@@ -300,8 +311,20 @@ h1 span {
   margin-top: 21px;
   color: var(--quiet);
 }
-.hero-footnote span {
+.hero-footnote > span {
   padding-inline: 8px;
+}
+.hero-controls {
+  color: #c5c3b9;
+  padding-block: 4px;
+  text-decoration: underline;
+  text-decoration-color: rgba(197, 195, 185, 0.4);
+  text-underline-offset: 4px;
+  white-space: nowrap;
+}
+.hero-controls:hover {
+  color: #fff;
+  text-decoration-color: currentColor;
 }
 .hero-object {
   grid-column: 6/13;
@@ -414,6 +437,16 @@ h1 span {
   align-items: center;
   gap: 8px;
 }
+.fragment-caption > span {
+  background: rgba(20, 20, 20, 0.72);
+  padding: 4px 7px;
+}
+.fragment-caption > span:first-child {
+  margin-left: -7px;
+}
+.fragment-caption > span:last-child {
+  margin-right: -7px;
+}
 .fragment-caption i {
   display: inline-block;
   width: 4px;
@@ -497,7 +530,7 @@ h1 span {
   mask-image: linear-gradient(90deg, transparent 65%, #000);
 }
 .studio-layout .story-copy {
-  grid-column: 1 / 8;
+  grid-column: 1 / 9;
 }
 .studio-layout h2 {
   font-size: clamp(48px, 5.2vw, 76px);
@@ -1033,6 +1066,16 @@ h2 {
 .install-grid .button {
   margin-top: 31px;
 }
+.install-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 28px;
+  margin-top: 14px;
+}
+.install-links .source-link {
+  margin-top: 0;
+}
 .source-link {
   display: flex;
   width: fit-content;
@@ -1232,8 +1275,8 @@ h2 {
 }
 .footer small {
   flex-basis: 100%;
-  font-size: 10px;
-  color: #7c786f;
+  font-size: 11px;
+  color: #8f8b80;
 }
 @media (min-width: 1500px) {
   .hero-grid {
@@ -1587,16 +1630,16 @@ h2 {
     display: block;
   }
   .compatibility p {
-    font-size: 8px;
+    font-size: 9px;
     margin-bottom: 20px;
   }
   .compatibility p br {
     display: none;
   }
   .compatibility > div {
-    flex-wrap: wrap;
-    justify-content: flex-start;
-    gap: 15px 27px;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(84px, 1fr));
+    gap: 14px 22px;
     font-size: 15px;
   }
   .studio-section {

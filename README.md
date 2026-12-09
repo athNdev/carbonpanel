@@ -61,6 +61,10 @@ or compatible remote Docker nodes, all through one panel.
 
 [![Live server console with filtered startup logs and command controls](https://raw.githubusercontent.com/athNdev/carbonpanel/showcase-assets/assets/showcase/showcase-server-detail.png)](https://github.com/athNdev/carbonpanel/blob/showcase-assets/assets/showcase/showcase-server-detail.png)
 
+Export a stopped server as a portable ZIP or tar.gz archive, with the prepared filename, size and credential disclosure shown before you download.
+
+[![Export server archive dialog in dark mode for the stopped review-creative server, with ZIP and tar.gz format choices, stopped-server consistency, the prepared archive filename and size, and the credential disclosure](https://raw.githubusercontent.com/athNdev/carbonpanel/showcase-assets/assets/showcase/showcase-server-archive.png)](https://github.com/athNdev/carbonpanel/blob/showcase-assets/assets/showcase/showcase-server-archive.png)
+
 ### Worlds, kept as revisions.
 
 Keep a world snapshot as an immutable library revision, then review its
@@ -80,16 +84,30 @@ Open a rendered map of a world in the panel, with real terrain tiles and the ren
 
 ### Decide who connects.
 
+Review the players a server has observed and manage access from its Players tab.
+
+[![Server Players tab showing the observed ReviewGuest fixture and player access controls](https://raw.githubusercontent.com/athNdev/carbonpanel/showcase-assets/assets/showcase/showcase-server-players.png)](https://github.com/athNdev/carbonpanel/blob/showcase-assets/assets/showcase/showcase-server-players.png)
+
+Look up an exact Minecraft username or UUID from the panel-wide Players page.
+
+[![Player lookup showing Notch's public Minecraft username, UUID, and skin](https://raw.githubusercontent.com/athNdev/carbonpanel/showcase-assets/assets/showcase/showcase-player-lookup.png)](https://github.com/athNdev/carbonpanel/blob/showcase-assets/assets/showcase/showcase-player-lookup.png)
+
+Open a player's profile for identity details, presence, and server-scoped moderation history.
+
+[![Notch's server-scoped player profile showing his 3D skin, identity, and presence](https://raw.githubusercontent.com/athNdev/carbonpanel/showcase-assets/assets/showcase/showcase-server-player-profile.png)](https://github.com/athNdev/carbonpanel/blob/showcase-assets/assets/showcase/showcase-server-player-profile.png)
+
 Add a player to a server's allowlist before they have joined, with a typed,
 auditable action.
 
-[![Server Players tab showing an observed player and the allowlist controls](https://raw.githubusercontent.com/athNdev/carbonpanel/showcase-assets/assets/showcase/showcase-player-allowlist.png)](https://github.com/athNdev/carbonpanel/blob/showcase-assets/assets/showcase/showcase-player-allowlist.png)
+[![Add player to allowlist dialog with a username or UUID field](https://raw.githubusercontent.com/athNdev/carbonpanel/showcase-assets/assets/showcase/showcase-player-allowlist.png)](https://github.com/athNdev/carbonpanel/blob/showcase-assets/assets/showcase/showcase-player-allowlist.png)
 
 ### The next update. When you're ready.
 
 Prepare compatible configuration and content changes in one batch. Review
 them together, then choose the next restart, a scheduled time or an idle window.
 Staging leaves the live files alone; applying to a running server includes a restart.
+
+[![Server Configuration in dark mode with a staged MOTD edit and the shared Schedule changes dialog offering Next restart, When empty and Pick a time, with the unchanged live-server statement](https://raw.githubusercontent.com/athNdev/carbonpanel/showcase-assets/assets/showcase/showcase-schedule-dialog.png)](https://github.com/athNdev/carbonpanel/blob/showcase-assets/assets/showcase/showcase-schedule-dialog.png)
 
 [Read the update guide ↗](https://carbonpanel.dev/docs/guides/staged-updates/)
 
@@ -155,14 +173,15 @@ Quiet surfaces, clear states and a shared set of foundations.
 
 Carbon Panel publishes two image channels from the same source.
 
-- **Stable** — `:latest` follows tested releases. Pin an immutable version tag
+- **Stable** — `:stable` follows tested releases. Pin an immutable version tag
   for an exact release; see the [Stable documentation](https://carbonpanel.dev/docs/)
   and [releases](https://github.com/athNdev/carbonpanel/releases).
-- **Nightly** — `:nightly` follows qualified main builds as a preview and may
-  contain changes ahead of Stable; see the [Nightly documentation](https://carbonpanel.dev/docs/nightly/).
+- **Nightly** — `:nightly` and `:latest` follow qualified main builds as a
+  preview and may contain changes ahead of Stable; see the
+  [Nightly documentation](https://carbonpanel.dev/docs/nightly/).
 
 The Current Stable shown on the Docker Hub page comes from the verified release
-contract.
+contract. Docker Hub `latest` follows Nightly, not Stable.
 
 ## Quick start
 
@@ -177,7 +196,8 @@ use `carbonpanel-vMAJOR.MINOR.PATCH` tags, while plain `v*` tags remain the
 separate Go/module domain. [Releases](https://github.com/athNdev/carbonpanel/releases)
 publishes the current Stable version and upgrade notes; check the
 [documentation version](https://carbonpanel.dev/docs/versions/) before following
-a guide. Prereleases never move `latest` or a minor alias.
+a guide. Prereleases never move `stable` or a minor alias. Docker Hub `latest`
+follows Nightly.
 
 ### 1. Download the repository and build or pull the image
 
@@ -193,7 +213,7 @@ Or pull the published multi-architecture image from
 [Docker Hub](https://hub.docker.com/r/atharvnaphade/carbonpanel):
 
 ```bash
-docker pull atharvnaphade/carbonpanel:latest
+docker pull atharvnaphade/carbonpanel:stable
 ```
 
 ### 2. Choose your persistent storage paths
@@ -230,10 +250,10 @@ The gateway has its own versioned GHCR image and MCP Registry identity.
 has an exact version with a publicly pullable GHCR digest. The guide includes
 client configuration and build compatibility. [MCP server guide](docs/carbon-panel/src/content/docs/guides/mcp-server.mdx)
 
-The gateway mounts the generated **214-tool combined catalogue**. The
-controller has 251 declared RPCs across 28 proto services and
-241 mounted/reachable RPCs across 27 services. The strict gate verifies the
-203 supported operations. The audit matrix documents 76 excluded operations
+The gateway mounts the generated **218-tool combined catalogue**. The
+controller has 257 declared RPCs across 28 proto services and
+247 mounted/reachable RPCs across 27 services. The strict gate verifies the
+207 supported operations. The audit matrix documents 78 excluded operations
 and their equivalents where available.
 
 Tool availability depends on the build behind `CARBONPANEL_URL` and the grants

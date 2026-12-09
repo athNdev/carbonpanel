@@ -185,6 +185,27 @@ jobs:
           python3 scripts/docs_publication_gate.py resolve-live-docs-state \
             --path .website-build/live-version-index.json --verify-stable
 
+      # Defense in depth for OSS-538: the live index is only a safe docs source
+      # while both registries actually serve its Nightly digest. A docs-only run
+      # that starts during a split (e.g. aliases restored but docs advanced)
+      # fails closed here with zero writes instead of cementing the divergence.
+      - name: Require registry parity with the live Nightly digest
+        id: registry_parity
+        if: steps.decision_record.outputs.publish == 'true'
+        env:
+          LIVE_DIGEST: ${{ steps.live.outputs.nightly_digest }}
+        run: |
+          OBS=$(python3 scripts/release.py channel-observe --reference nightly \
+            | jq -ce .observations)
+          for registry in docker_hub ghcr; do
+            SERVED=$(printf '%s' "$OBS" | jq -r --arg r "$registry" '.[$r][1] // {} | .digest // "unknown"')
+            if [ "$SERVED" != "$LIVE_DIGEST" ]; then
+              echo "::error::live docs pin ${LIVE_DIGEST} does not match the ${registry} nightly digest ${SERVED}; refusing to publish docs that disagree with the registries"
+              exit 1
+            fi
+          done
+          echo "both registries serve the live Nightly digest ${LIVE_DIGEST}"
+
       # Render the FULL preserved artifact from the resolved live state. A
       # docs-only change never invents a channel pin: final uses the observed
       # immutable pair; baseline keeps the explicit unpromoted contract.
@@ -289,6 +310,9 @@ jobs:
           echo "run_id=$(printf '%s' "$BASE" | jq -r '.run_id')" >> "$GITHUB_OUTPUT"
           echo "deployment_id=$(printf '%s' "$BASE" | jq -r '.deployment_id')" >> "$GITHUB_OUTPUT"
           echo "sha=$(printf '%s' "$BASE" | jq -r '.sha')" >> "$GITHUB_OUTPUT"
+          if [ "$(printf '%s' "$BASE" | jq -r '.degraded // false')" = "true" ]; then
+            echo "::warning::Pages baseline skipped unverified deployment(s) $(printf '%s' "$BASE" | jq -c '.degraded_from'); live bytes must still match the artifact exactly"
+          fi
       - name: Fetch and byte-verify the exact prior deployed docs
         id: prior
         if: steps.decision_record.outputs.publish == 'true'
@@ -302,7 +326,8 @@ jobs:
           python3 scripts/docs_publication_gate.py fetch-prior-pages \
             --site .website-build/prior-site \
             --live-url https://carbonpanel.dev/version-index.json \
-            --repository "$GITHUB_REPOSITORY" --run-id "$RUN_ID" --artifact-id "$ARTIFACT_ID"
+            --repository "$GITHUB_REPOSITORY" --run-id "$RUN_ID" --artifact-id "$ARTIFACT_ID" \
+            --unverified-deployments "$(jq -r '(.degraded_from // []) | join(",")' .website-build/pages-baseline.json)"
           RESULT=$(python3 scripts/docs_publication_gate.py verify-prior-bytes \
             --site .website-build/prior-site --base-url https://carbonpanel.dev)
           printf '%s\n' "$RESULT"
@@ -377,6 +402,7 @@ jobs:
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: .website-build/site
+          include-hidden-files: true
           retention-days: 90
       - name: Upload the verified prior bytes for rollback
         id: upload_prior
@@ -385,6 +411,7 @@ jobs:
         with:
           name: github-pages-prior
           path: .website-build/prior-site
+          include-hidden-files: true
           retention-days: 90
 
   deploy:

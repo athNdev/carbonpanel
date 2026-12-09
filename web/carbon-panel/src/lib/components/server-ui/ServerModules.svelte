@@ -12,9 +12,9 @@ one at https://mozilla.org/MPL/2.0/.
 	import { Button } from '$lib/components/ui/button';
 	import { Card, CardContent } from '$lib/components/ui/card';
 	import { Badge } from '$lib/components/ui/badge';
-	import { CarbonButton, CarbonConfirm } from '$lib/components/carbon';
+	import { CarbonButton, CarbonConfirm, CarbonSpinner } from '$lib/components/carbon';
 	import ServerTabPanel from '$lib/components/server-ui/ServerTabPanel.svelte';
-	import { rpcClient, silentCallOptions } from '$lib/api/rpc-client';
+	import { rpcClient, silentCallOptions, wasRpcErrorToasted } from '$lib/api/rpc-client';
 	import { toast } from 'svelte-sonner';
 	import type { Server } from '$lib/proto/carbonpanel/v1/common_pb';
 	import type { Module, ModuleTemplate } from '$lib/proto/carbonpanel/v1/module_pb';
@@ -111,8 +111,8 @@ one at https://mozilla.org/MPL/2.0/.
 			);
 			modules = response.modules;
 			modules.forEach((m) => loadAliases(m.id));
-		} catch {
-			if (!silent) toast.error('Failed to load modules');
+		} catch (error) {
+			if (!silent && !wasRpcErrorToasted(error)) toast.error('Failed to load modules');
 		} finally {
 			if (!silent) loading = false;
 		}
@@ -122,8 +122,8 @@ one at https://mozilla.org/MPL/2.0/.
 		try {
 			const response = await rpcClient.module.listModuleTemplates({});
 			templates = response.templates;
-		} catch {
-			toast.error('Failed to load module templates');
+		} catch (error) {
+			if (!wasRpcErrorToasted(error)) toast.error('Failed to load module templates');
 		}
 	}
 
@@ -151,9 +151,11 @@ one at https://mozilla.org/MPL/2.0/.
 			toast.success(`Starting ${module.name}...`);
 			await loadModules();
 		} catch (error) {
-			toast.error(
-				`Failed to start module: ${error instanceof Error ? error.message : 'Unknown error'}`
-			);
+			if (!wasRpcErrorToasted(error)) {
+				toast.error(
+					`Failed to start module: ${error instanceof Error ? error.message : 'Unknown error'}`
+				);
+			}
 		} finally {
 			actionLoading = null;
 		}
@@ -166,9 +168,11 @@ one at https://mozilla.org/MPL/2.0/.
 			toast.success(`Stopping ${module.name}...`);
 			await loadModules();
 		} catch (error) {
-			toast.error(
-				`Failed to stop module: ${error instanceof Error ? error.message : 'Unknown error'}`
-			);
+			if (!wasRpcErrorToasted(error)) {
+				toast.error(
+					`Failed to stop module: ${error instanceof Error ? error.message : 'Unknown error'}`
+				);
+			}
 		} finally {
 			actionLoading = null;
 		}
@@ -181,9 +185,11 @@ one at https://mozilla.org/MPL/2.0/.
 			toast.success(`Restarting ${module.name}...`);
 			await loadModules();
 		} catch (error) {
-			toast.error(
-				`Failed to restart module: ${error instanceof Error ? error.message : 'Unknown error'}`
-			);
+			if (!wasRpcErrorToasted(error)) {
+				toast.error(
+					`Failed to restart module: ${error instanceof Error ? error.message : 'Unknown error'}`
+				);
+			}
 		} finally {
 			actionLoading = null;
 		}
@@ -206,9 +212,11 @@ one at https://mozilla.org/MPL/2.0/.
 			toast.success(`Module "${module.name}" deleted`);
 			await loadModules();
 		} catch (error) {
-			toast.error(
-				`Failed to delete module: ${error instanceof Error ? error.message : 'Unknown error'}`
-			);
+			if (!wasRpcErrorToasted(error)) {
+				toast.error(
+					`Failed to delete module: ${error instanceof Error ? error.message : 'Unknown error'}`
+				);
+			}
 		} finally {
 			actionLoading = null;
 			pendingDelete = null;
@@ -303,8 +311,8 @@ one at https://mozilla.org/MPL/2.0/.
 	{/snippet}
 	<div class="min-h-0 flex-1 overflow-auto p-4">
 		{#if loading}
-			<div class="flex items-center justify-center py-12">
-				<Loader2 class="h-8 w-8 animate-spin text-muted-foreground" />
+			<div class="flex items-center justify-center py-8">
+				<CarbonSpinner size="md" label="Loading" description="Loading modules..." />
 			</div>
 		{:else if modules.length === 0}
 			<div class="flex flex-col items-center justify-center py-12 text-muted-foreground">
@@ -355,9 +363,9 @@ one at https://mozilla.org/MPL/2.0/.
 									{/if}
 									<p class="truncate text-sm text-muted-foreground">
 										{module.templateName}{#if module.createdByUsername}
-											<span class="ml-2 text-muted-foreground/60"
-												>by {module.createdByUsername}</span
-											>
+											<span class="ml-2 text-muted-foreground/60">
+												by {module.createdByUsername}
+											</span>
 										{/if}
 									</p>
 								</div>
@@ -451,9 +459,9 @@ one at https://mozilla.org/MPL/2.0/.
 								{/if}
 								{#if module.status === ModuleStatus.RUNNING && module.memoryUsage > 0}
 									<div class="flex items-center gap-3 text-muted-foreground">
-										<span
-											><Cpu class="mr-1 inline h-3 w-3" />{module.memoryUsage.toFixed(0)} MB</span
-										>
+										<span>
+											<Cpu class="mr-1 inline h-3 w-3" />{module.memoryUsage.toFixed(0)} MB
+										</span>
 										<span>CPU: {module.cpuPercent.toFixed(1)}%</span>
 									</div>
 								{/if}
@@ -495,11 +503,9 @@ one at https://mozilla.org/MPL/2.0/.
 									{#if module.eventHooks && module.eventHooks.length > 0}
 										<div class="flex items-center gap-1.5 text-muted-foreground">
 											<Zap class="h-3 w-3" />
-											<span
-												>{module.eventHooks.length} hook{module.eventHooks.length > 1
-													? 's'
-													: ''}</span
-											>
+											<span>
+												{module.eventHooks.length} hook{module.eventHooks.length > 1 ? 's' : ''}
+											</span>
 											<span class="text-muted-foreground/60">
 												({module.eventHooks.map((h) => getEventTypeLabel(h.event)).join(', ')})
 											</span>

@@ -143,6 +143,13 @@
 		mods = mods.map((item) => (selectedSlugs.includes(item.slug) ? { ...item, side } : item));
 		edited = true;
 		message = `${selectedSlugs.length} mods: ${side}`;
+		// Production clears the batch selection after a batch action succeeds.
+		selectedSlugs = [];
+	}
+	function bulkPin(pinned: boolean) {
+		pin(selectedSlugs, pinned);
+		// Production clears the batch selection after a batch action succeeds.
+		selectedSlugs = [];
 	}
 	function checkUpdates() {
 		checkedUpdates = true;
@@ -183,11 +190,13 @@
 					class="demo-reset"
 					onclick={reset}
 					aria-label="Reset example"
-					title="Reset example"><RotateCcw size={15} aria-hidden="true" /></button
+					title="Reset example"
 				>
+					<RotateCcw size={15} aria-hidden="true" />
+				</button>
 			</div>
 		</header>
-		<CarbonTabs {tabs} bind:selectedTab={activeTab} idPrefix="studio-demo" />
+		<CarbonTabs {tabs} bind:selectedTab={activeTab} idPrefix="studio-demo" wrap />
 		<CarbonInactiveTabPanels {tabs} selectedTab={activeTab} idPrefix="studio-demo" />
 		<div
 			class="studio-stage"
@@ -209,33 +218,37 @@
 					{#each ['All', 'Exploration', 'Performance', 'Utility'] as choice (choice)}<button
 							class:active={category === choice}
 							aria-pressed={category === choice}
-							onclick={() => (category = choice)}>{choice}</button
-						>{/each}
+							onclick={() => (category = choice)}
+						>
+							{choice}
+						</button>{/each}
 				</div>
 				<div class="studio-catalog">
 					{#each visibleCatalog as item (item.slug)}{@const added = mods.some(
 							(mod) => mod.slug === item.slug
 						)}
 						<article class="studio-catalog-item" class:is-added={added}>
-							<span class="catalog-icon" aria-hidden="true"
-								><Package size={20} strokeWidth={1.5} /></span
-							>
+							<span class="catalog-icon" aria-hidden="true">
+								<Package size={20} strokeWidth={1.5} />
+							</span>
 							<div>
 								<h4>{item.name}</h4>
 								<p>{item.description}</p>
-								<span class="studio-dependency"
-									>{item.category} · {item.side}{item.requires.length
+								<span class="studio-dependency">
+									{item.category} · {item.side}{item.requires.length
 										? ` · Requires ${item.requires.map((id) => sampleCatalog.find((entry) => entry.slug === id)?.name).join(', ')}`
-										: ''}</span
-								>
+										: ''}
+								</span>
 							</div>
 							<CarbonButton
 								size="sm"
 								kind="secondary"
 								disabled={added}
 								onclick={() => add(item.slug)}
-								aria-label={`Add ${item.name}`}>{added ? 'Added' : '+ Add'}</CarbonButton
+								aria-label={`Add ${item.name}`}
 							>
+								{added ? 'Added' : '+ Add'}
+							</CarbonButton>
 						</article>
 					{:else}<div class="demo-empty">
 							<Package size={26} strokeWidth={1.5} aria-hidden="true" />
@@ -246,35 +259,41 @@
 								onclick={() => {
 									catalogQuery = '';
 									category = 'All';
-								}}>Clear filters</CarbonButton
+								}}
 							>
+								Clear filters
+							</CarbonButton>
 						</div>{/each}
 					<div class="catalog-footer">
 						<div class="demo-pagination">
-							<span
-								>{catalog.length ? currentPage * 4 + 1 : 0}–{Math.min(
+							<span>
+								{catalog.length ? currentPage * 4 + 1 : 0}–{Math.min(
 									(currentPage + 1) * 4,
 									catalog.length
-								)} of {catalog.length}</span
-							>
+								)} of {catalog.length}
+							</span>
 							<div>
 								<CarbonButton
 									kind="ghost"
 									size="sm"
 									disabled={currentPage === 0}
-									onclick={() => (page = currentPage - 1)}>Previous</CarbonButton
-								><CarbonButton
+									onclick={() => (page = currentPage - 1)}
+								>
+									Previous
+								</CarbonButton><CarbonButton
 									kind="ghost"
 									size="sm"
 									disabled={(currentPage + 1) * 4 >= catalog.length}
-									onclick={() => (page = currentPage + 1)}>Next</CarbonButton
+									onclick={() => (page = currentPage + 1)}
 								>
+									Next
+								</CarbonButton>
 							</div>
 						</div>
 						<div class="demo-action-row">
-							<CarbonButton size="sm" onclick={() => (activeTab = 'mods')}
-								>Curate pack<ArrowRight size={14} class="ml-3" aria-hidden="true" /></CarbonButton
-							>
+							<CarbonButton size="sm" onclick={() => (activeTab = 'mods')}>
+								Curate pack<ArrowRight size={14} aria-hidden="true" />
+							</CarbonButton>
 						</div>
 					</div>
 				</div>
@@ -285,45 +304,52 @@
 						placeholder="Filter mods…"
 						bind:value={query}
 						size="sm"
-					/><CarbonButton size="sm" kind="secondary" onclick={checkUpdates}
-						>Check updates</CarbonButton
-					>
+					/><CarbonButton size="sm" kind="secondary" onclick={checkUpdates}>
+						Check updates
+					</CarbonButton>
 				</div>
 				{#if checkedUpdates}<div class="studio-update-notice" aria-label="Available updates">
 						<div>
-							<strong>{updates.length} updates</strong><span
-								>{mods.filter((item) => item.pinned).length} pinned</span
-							>
+							<strong>{updates.length} updates</strong><span>
+								{mods.filter((item) => item.pinned).length} pinned
+							</span>
 						</div>
 						<CarbonButton
 							size="sm"
 							kind="secondary"
 							disabled={!updates.length}
-							onclick={applyUpdates}>Update all</CarbonButton
+							onclick={applyUpdates}
 						>
+							Update all
+						</CarbonButton>
 					</div>{/if}
 				{#if selectedSlugs.length}<div class="studio-bulk" aria-label="Selected mod actions">
 						<strong>{selectedSlugs.length} selected</strong><CarbonButton
 							kind="ghost"
 							size="sm"
-							onclick={() => pin(selectedSlugs, true)}>Pin selected</CarbonButton
-						><CarbonButton kind="ghost" size="sm" onclick={() => pin(selectedSlugs, false)}
-							>Unpin selected</CarbonButton
-						><label
-							>Side<select
+							onclick={() => bulkPin(true)}
+						>
+							Pin selected
+						</CarbonButton><CarbonButton kind="ghost" size="sm" onclick={() => bulkPin(false)}>
+							Unpin selected
+						</CarbonButton><label>
+							Side<select
 								aria-label="Set side for selected mods"
 								value=""
 								onchange={(event) => {
 									bulkSide(event.currentTarget.value as SampleMod['side']);
 									event.currentTarget.value = '';
 								}}
-								><option value="" disabled>Set side…</option><option value="both">Both</option
-								><option value="server">Server</option><option value="client">Client</option
-								></select
-							></label
-						><CarbonButton kind="ghost" size="sm" onclick={() => remove(selectedSlugs)}
-							>Remove selected</CarbonButton
-						>
+							>
+								<option value="" disabled>Set side…</option><option value="both">
+									Both
+								</option><option value="server">Server</option><option value="client">
+									Client
+								</option>
+							</select>
+						</label><CarbonButton kind="ghost" size="sm" onclick={() => remove(selectedSlugs)}>
+							Remove selected
+						</CarbonButton>
 					</div>{/if}
 				{#if filtered.length}<StudioModTable
 						filteredMods={filtered}
@@ -341,8 +367,10 @@
 							onclick={() => {
 								query = '';
 								activeTab = mods.length ? 'mods' : 'discover';
-							}}>{mods.length ? 'Clear search' : 'Discover mods'}</CarbonButton
+							}}
 						>
+							{mods.length ? 'Clear search' : 'Discover mods'}
+						</CarbonButton>
 					</div>{/if}
 				<div class="studio-next">
 					<dl class="side-breakdown">
@@ -351,13 +379,9 @@
 								<dd>{mods.filter((item) => item.side === side).length}</dd>
 							</div>{/each}
 					</dl>
-					<CarbonButton size="sm" onclick={() => (activeTab = 'export')}
-						>Continue to export<ArrowRight
-							size={14}
-							class="ml-3"
-							aria-hidden="true"
-						/></CarbonButton
-					>
+					<CarbonButton size="sm" onclick={() => (activeTab = 'export')}>
+						Continue to export<ArrowRight size={14} aria-hidden="true" />
+					</CarbonButton>
 				</div>
 			{:else if activeTab === 'overrides'}
 				<div class="studio-export">
@@ -366,16 +390,15 @@
 						<span class="section-count">{sampleOverrides.length}</span>
 					</div>
 					{#each sampleOverrides as file (file.path)}<details class="studio-file">
-							<summary
-								><code>{file.path}</code><CarbonTag type="gray" size="sm">{file.side}</CarbonTag
-								></summary
-							>
+							<summary>
+								<code>{file.path}</code><CarbonTag type="gray" size="sm">{file.side}</CarbonTag>
+							</summary>
 							<pre>{file.content}</pre>
 						</details>{/each}
 					<div class="demo-action-row">
-						<CarbonButton size="sm" onclick={() => (activeTab = 'export')}
-							>Export options<ArrowRight size={14} class="ml-3" aria-hidden="true" /></CarbonButton
-						>
+						<CarbonButton size="sm" onclick={() => (activeTab = 'export')}>
+							Export options<ArrowRight size={14} aria-hidden="true" />
+						</CarbonButton>
 					</div>
 				</div>
 			{:else}
@@ -384,27 +407,27 @@
 						<h4>Export options</h4>
 						<span class="output-kind">JSON sample</span>
 					</div>
-					<label class="studio-format"
-						>Format<select aria-label="Export format" bind:value={format}
-							>{#each Object.entries(exportFormats) as [value, details] (value)}<option {value}
-									>{details.label}</option
-								>{/each}</select
-						></label
-					>
+					<label class="studio-format">
+						Format<select aria-label="Export format" bind:value={format}>
+							{#each Object.entries(exportFormats) as [value, details] (value)}<option {value}>
+									{details.label}
+								</option>{/each}
+						</select>
+					</label>
 					<fieldset class="export-content">
 						<legend>Included content</legend>
 						<div class="export-toggles">
-							<label class="studio-client"
-								><input type="checkbox" bind:checked={includeClient} /><span
-									>Client-only mods<small
-										>{mods.filter((item) => item.side === 'client').length} mods</small
-									></span
-								></label
-							><label class="studio-client"
-								><input type="checkbox" bind:checked={includeOverrides} /><span
-									>Override files<small>{sampleOverrides.length} files</small></span
-								></label
-							>
+							<label class="studio-client">
+								<input type="checkbox" bind:checked={includeClient} /><span>
+									Client-only mods<small>
+										{mods.filter((item) => item.side === 'client').length} mods
+									</small>
+								</span>
+							</label><label class="studio-client">
+								<input type="checkbox" bind:checked={includeOverrides} /><span>
+									Override files<small>{sampleOverrides.length} files</small>
+								</span>
+							</label>
 						</div>
 					</fieldset>
 					<dl class="demo-metrics export-metrics">
@@ -423,9 +446,9 @@
 					</dl>
 					{#if exportError}<p class="demo-warning" role="alert">{exportError}</p>{/if}
 					{#if !built}<div class="demo-action-row">
-							<CarbonButton size="sm" disabled={!!exportError} onclick={build}
-								><Package size={14} class="mr-2" aria-hidden="true" />Build export preview</CarbonButton
-							>
+							<CarbonButton size="sm" disabled={!!exportError} onclick={build}>
+								<Package size={14} aria-hidden="true" />Build export preview
+							</CarbonButton>
 						</div>
 					{:else}<section class="studio-built" aria-label="Built export preview">
 							<div class="outcome-heading">
@@ -436,37 +459,34 @@
 								</div>
 							</div>
 							<div class="export-identity">
-								<code class="studio-filename">{built.recipe.filename}</code><span
-									>{exportFormats[built.recipe.format].label}</span
-								>
+								<code class="studio-filename">{built.recipe.filename}</code><span>
+									{exportFormats[built.recipe.format].label}
+								</span>
 							</div>
 							<details open>
-								<summary
-									>Package contents<span class="section-count">{built.recipe.files.length}</span
-									></summary
-								>
+								<summary>
+									Package contents<span class="section-count">{built.recipe.files.length}</span>
+								</summary>
 								<ul class="studio-file-tree">
 									{#each built.recipe.files as file (file)}<li><code>{file}</code></li>{/each}
 								</ul>
 							</details>
 							<details>
-								<summary
-									>Mod versions<span class="section-count">{built.recipe.mods.length}</span
-									></summary
-								>
+								<summary>
+									Mod versions<span class="section-count">{built.recipe.mods.length}</span>
+								</summary>
 								<ul class="studio-export-list" aria-label="Mods in export preview">
 									{#each built.recipe.mods as item (item.slug)}<li>
-											<span>{item.name}<small>{item.version}</small></span><span
-												>{item.side}{item.pinned ? ' · pinned' : ''}</span
-											>
+											<span>{item.name}<small>{item.version}</small></span><span>
+												{item.side}{item.pinned ? ' · pinned' : ''}
+											</span>
 										</li>{/each}
 								</ul>
 							</details>
 							{#if built.recipe.excluded.length}<details>
-									<summary
-										>Excluded mods<span class="section-count">{built.recipe.excluded.length}</span
-										></summary
-									>
+									<summary>
+										Excluded mods<span class="section-count">{built.recipe.excluded.length}</span>
+									</summary>
 									<ul class="studio-excluded-list">
 										{#each built.recipe.excluded as name (name)}<li>{name}</li>{/each}
 									</ul>
@@ -476,8 +496,9 @@
 									class="demo-download"
 									href={`data:application/json;charset=utf-8,${encodeURIComponent(JSON.stringify(built.recipe, null, 2))}`}
 									download="a-little-more-adventure.demo.json"
-									><Download size={14} aria-hidden="true" />Download sample manifest</a
 								>
+									<Download size={14} aria-hidden="true" />Download sample manifest
+								</a>
 							</div>
 						</section>{/if}
 				</div>

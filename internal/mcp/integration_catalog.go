@@ -26,6 +26,7 @@ var exposedTools = []ToolSpec{
 	{Name: "create_server", Procedure: "/carbonpanel.v1.ServerService/CreateServer", Class: Class("review"), Confirm: true, Description: "Create one server from bounded scalar options. Requires confirm=true and a request_id.", Source: "server"},
 	{Name: "create_task", Procedure: "/carbonpanel.v1.TaskService/CreateTask", Class: Class("review"), Confirm: true, Description: "Create one bounded scheduled task. SCRIPT/WEBHOOK/MODPACK_UPDATE are refused. Requires confirm=true.", Source: "server"},
 	{Name: "create_user", Procedure: "/carbonpanel.v1.UserService/CreateUser", Class: Class("review"), Confirm: true, Description: "Create one user. Confirm-gated; supply a one-time password out of band.", Source: "admin"},
+	{Name: "deep_sleep_server", Procedure: "/carbonpanel.v1.ServerService/DeepSleepServer", Class: Class("review"), Confirm: true, Description: "Park one running server into deep sleep while retaining its world and proxy route. Requires confirm=true.", Source: "server"},
 	{Name: "delete_datapack", Procedure: "/carbonpanel.v1.DatapackService/DeleteDatapack", Class: Class("review"), Confirm: true, Description: "Delete one installed datapack. Destructive; requires confirm=true.", Source: "content"},
 	{Name: "delete_file", Procedure: "/carbonpanel.v1.FileService/DeleteFile", Class: Class("review"), Confirm: true, Description: "Delete one server-relative file or directory. Requires confirm=true; stage records the deletion without touching live bytes.", Source: "content"},
 	{Name: "delete_invite", Procedure: "/carbonpanel.v1.AuthService/DeleteInvite", Class: Class("review"), Confirm: true, Description: "Revoke one registration invite by exact id. Confirm-gated; response is empty and contains no invite code.", Source: "admin"},
@@ -46,6 +47,7 @@ var exposedTools = []ToolSpec{
 	{Name: "download_init_file", Procedure: "/carbonpanel.v1.FileService/InitFileDownload", Class: Class("safe"), Confirm: false, Description: "Stage one server-relative file via typed InitFileDownload, then transfer its bytes as bounded controller frames. Returns session id, filename, size, SHA-256 and bytes. Read-only.", Source: "download"},
 	{Name: "download_remote_archive", Procedure: "/carbonpanel.v1.FileService/DownloadRemoteArchive", Class: Class("review"), Confirm: true, Description: "Start a checksum-verified remote archive download. Requires confirm=true; the controller applies its own redirect/host policy.", Source: "content"},
 	{Name: "download_stream", Procedure: "/carbonpanel.v1.FileService/GetFile", Class: Class("safe"), Confirm: false, Description: "Composed byte path for an existing download session (rest_download_stream). Reads bounded controller frames via OpenStream/ReadStreamFrame/CloseStream and returns bytes, exact size and cumulative SHA-256. No gateway file storage. Read-only.", Source: "download"},
+	{Name: "export_server_archive", Procedure: "/carbonpanel.v1.ServerService/ExportServerArchive", Class: Class("review"), Confirm: false, Description: "Prepare a verified ZIP or tar.gz export of one stopped server. Returns a scoped download session.", Source: "server"},
 	{Name: "export_world", Procedure: "/carbonpanel.v1.FileService/ExportWorld", Class: Class("review"), Confirm: false, Description: "Prepare a world export session; the world directory stays in place.", Source: "content"},
 	{Name: "extract_archive", Procedure: "/carbonpanel.v1.FileService/ExtractArchive", Class: Class("review"), Confirm: true, Description: "Start a bounded archive extraction. Requires confirm=true; poll with get_extraction_status.", Source: "content"},
 	{Name: "file_service_save_uploaded_file", Procedure: "/carbonpanel.v1.FileService/SaveUploadedFile", Class: Class("review"), Confirm: true, Description: "Commit one owned, completed upload session into one server-relative destination. Requires confirm=true; authorization is re-evaluated by the controller at commit (fresh files:create[server_id]). No byte data is carried by this tool.", Source: "upload"},
@@ -107,7 +109,7 @@ var exposedTools = []ToolSpec{
 	{Name: "get_world_revision", Procedure: "/carbonpanel.v1.WorldService/GetRevision", Class: Class("safe"), Confirm: false, Description: "Get one immutable world revision.", Source: "first_slice"},
 	{Name: "get_world_view_status", Procedure: "/carbonpanel.v1.WorldViewService/GetWorldViewStatus", Class: Class("safe"), Confirm: false, Description: "Get pollable status for one server-local world.", Source: "first_slice"},
 	{Name: "import_remote_modpack", Procedure: "/carbonpanel.v1.ModpackService/ImportRemoteModpack", Class: Class("review"), Confirm: true, Description: "Import a modpack from an operator-supplied https URL. Requires confirm=true. The proto credential fields auth_token (modpack.proto:176) and allow_private_network (modpack.proto:177) are deliberately not exposed to MCP arguments.", Source: "content"},
-	{Name: "import_uploaded_mod", Procedure: "/carbonpanel.v1.ModService/ImportUploadedMod", Class: Class("review"), Confirm: true, Description: "Import a previously uploaded jar session into one server's mods. Requires confirm=true. No raw bytes are carried by the tool.", Source: "content"},
+	{Name: "import_uploaded_mod", Procedure: "/carbonpanel.v1.ModService/ImportUploadedMod", Class: Class("review"), Confirm: true, Description: "Import a previously uploaded jar session into one server's mods via the staged safe path (compatibility-sensitive uploads are never live-installed). Requires confirm=true. No raw bytes are carried by the tool.", Source: "content"},
 	{Name: "import_uploaded_modpack", Procedure: "/carbonpanel.v1.ModpackService/ImportUploadedModpack", Class: Class("review"), Confirm: true, Description: "Import a previously uploaded modpack session. Requires confirm=true; no raw bytes in the tool.", Source: "content"},
 	{Name: "init_file_download", Procedure: "/carbonpanel.v1.FileService/InitFileDownload", Class: Class("review"), Confirm: false, Description: "Open a bounded single-file download session. The tool returns session metadata; the byte stream is the scoped GET /api/v1/download/{sessionId} flow.", Source: "content"},
 	{Name: "init_upload", Procedure: "/carbonpanel.v1.UploadService/InitUpload", Class: Class("review"), Confirm: true, Description: "Create a bounded upload session. Requires confirm=true; follow with upload_chunk and get_upload_status.", Source: "content"},
@@ -147,6 +149,7 @@ var exposedTools = []ToolSpec{
 	{Name: "move_file", Procedure: "/carbonpanel.v1.FileService/MoveFile", Class: Class("review"), Confirm: true, Description: "Move one server-relative file or directory. Requires confirm=true.", Source: "content"},
 	{Name: "packwiz_get_pack", Procedure: "/carbonpanel.v1.PackwizService/GetPack", Class: Class("safe"), Confirm: false, Description: "Read Packwiz pack metadata and a page of content across mods, datapacks, resource packs and shaders. Requires global modpacks/read. Omits download URLs, paths and raw options.", Source: "content"},
 	{Name: "packwiz_list_packs", Procedure: "/carbonpanel.v1.PackwizService/ListPacks", Class: Class("safe"), Confirm: false, Description: "List Packwiz Studio packs. Requires global modpacks/read. Use next_offset to page through pack summaries.", Source: "content"},
+	{Name: "pause_server", Procedure: "/carbonpanel.v1.ServerService/PauseServer", Class: Class("review"), Confirm: true, Description: "Freeze one running server with the cgroup freezer while retaining its container and world. Requires confirm=true.", Source: "server"},
 	{Name: "ping_node", Procedure: "/carbonpanel.v1.NodeService/PingNode", Class: Class("safe"), Confirm: false, Description: "Ping one configured node by exact id for status and latency. No discovery, no TLS material.", Source: "server"},
 	{Name: "player_service_ban_player", Procedure: "/carbonpanel.v1.PlayerService/BanPlayer", Class: Class("review"), Confirm: true, Description: "Ban one player on one server by exact identity key. Requires confirm=true and a bounded reason.", Source: "integration"},
 	{Name: "player_service_bulk_player_action", Procedure: "/carbonpanel.v1.PlayerService/BulkPlayerAction", Class: Class("review"), Confirm: true, Description: "Apply one bounded typed action to a small list of exact identity keys. Requires confirm=true.", Source: "integration"},
@@ -161,6 +164,7 @@ var exposedTools = []ToolSpec{
 	{Name: "player_service_set_operator", Procedure: "/carbonpanel.v1.PlayerService/SetOperator", Class: Class("review"), Confirm: true, Description: "Grant or remove operator level for one exact player identity. Requires confirm=true; level is 0 to 4.", Source: "integration"},
 	{Name: "player_service_set_whitelist_entry", Procedure: "/carbonpanel.v1.PlayerService/SetWhitelistEntry", Class: Class("review"), Confirm: true, Description: "Add or remove one whitelist entry by exact identity key. Requires confirm=true.", Source: "integration"},
 	{Name: "player_service_undo_player_action", Procedure: "/carbonpanel.v1.PlayerService/UndoPlayerAction", Class: Class("review"), Confirm: true, Description: "Undo one prior typed player action by exact undo token. Requires confirm=true.", Source: "integration"},
+	{Name: "preview_server_archive", Procedure: "/carbonpanel.v1.ServerService/PreviewServerArchive", Class: Class("safe"), Confirm: false, Description: "Validate one caller-owned server archive and report destination requirements.", Source: "server"},
 	{Name: "preview_world_config", Procedure: "/carbonpanel.v1.WorldService/PreviewWorldConfig", Class: Class("safe"), Confirm: false, Description: "Validate draft world configuration without applying it.", Source: "first_slice"},
 	{Name: "recreate_module", Procedure: "/carbonpanel.v1.ModuleService/RecreateModule", Class: Class("review"), Confirm: true, Description: "Destroy and recreate one module's container. Destructive; requires confirm=true.", Source: "content"},
 	{Name: "recreate_server", Procedure: "/carbonpanel.v1.ServerService/RecreateServer", Class: Class("review"), Confirm: true, Description: "Destroy and recreate one server container from its retained data. Requires confirm=true.", Source: "server"},
@@ -203,7 +207,7 @@ var exposedTools = []ToolSpec{
 	{Name: "update_role", Procedure: "/carbonpanel.v1.RoleService/UpdateRole", Class: Class("review"), Confirm: true, Description: "Update one role's metadata. Confirm-gated authorization mutation.", Source: "admin"},
 	{Name: "update_role_permissions", Procedure: "/carbonpanel.v1.RoleService/UpdatePermissions", Class: Class("review"), Confirm: true, Description: "Replace one role's permissions. Confirm-gated authorization mutation.", Source: "admin"},
 	{Name: "update_server", Procedure: "/carbonpanel.v1.ServerService/UpdateServer", Class: Class("review"), Confirm: true, Description: "Update bounded scalar settings of one server. Requires confirm=true and an exact id.", Source: "server"},
-	{Name: "update_server_config", Procedure: "/carbonpanel.v1.ConfigService/UpdateServerConfig", Class: Class("review"), Confirm: true, Description: "Apply bounded config updates to one server; prefer stage=true. Requires confirm=true.", Source: "server"},
+	{Name: "update_server_config", Procedure: "/carbonpanel.v1.ConfigService/UpdateServerConfig", Class: Class("review"), Confirm: true, Description: "Apply bounded config updates to one server. An immediate apply requires a confirmed stop; stage=true is the path while the instance is active and joins the batch id, revision and window read at call time, or the reviewed id and revision when supplied. Requires confirm=true.", Source: "server"},
 	{Name: "update_server_routing", Procedure: "/carbonpanel.v1.ProxyService/UpdateServerRouting", Class: Class("review"), Confirm: true, Description: "Update one server's proxy hostname and listener. Confirm-gated config mutation.", Source: "admin"},
 	{Name: "update_task", Procedure: "/carbonpanel.v1.TaskService/UpdateTask", Class: Class("review"), Confirm: true, Description: "Update bounded fields of one task. Dangerous task types are refused. Requires confirm=true.", Source: "server"},
 	{Name: "update_user", Procedure: "/carbonpanel.v1.UserService/UpdateUser", Class: Class("review"), Confirm: true, Description: "Update one user's email, active flag or roles. Confirm-gated authorization mutation.", Source: "admin"},
@@ -222,9 +226,9 @@ var exposedTools = []ToolSpec{
 }
 
 const (
-	IntegrationDeclaredRPCs = 251
-	IntegrationMountedRPCs = 241
-	IntegrationExcludedOps = 76
-	IntegrationSupportedOps = 203
-	IntegrationCombinedTools = 214
+	IntegrationDeclaredRPCs = 257
+	IntegrationMountedRPCs = 247
+	IntegrationExcludedOps = 78
+	IntegrationSupportedOps = 207
+	IntegrationCombinedTools = 218
 )

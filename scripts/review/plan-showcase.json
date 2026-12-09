@@ -7,13 +7,13 @@
   },
   "deviceScaleFactor": 2,
   "colorScheme": "dark",
-  "docs": "Capture the real packaged application from a disposable seeded stack. Screenshots prefer complete app windows in dark mode, with a full light dashboard alternate. Core images (dashboard, console, Studio, modpacks) are always captured. Feature-tagged images require an explicit --features selection; the same selection gates the published manifest. The embedded World View requires the seeded BlueMap terrain fixture. No repainted UI, mockups or invented metrics. Credentials come from PANEL_REVIEW_USER / PANEL_REVIEW_PASSWORD.",
+  "docs": "Capture the real packaged application from a disposable seeded stack. Screenshots prefer complete app windows in dark mode, with a full light dashboard alternate. Core images (dashboard, console, Studio, modpacks, the shared Schedule changes dialog and a prepared stopped-server archive) are always captured. The schedule scene stages a real configuration edit, then cancels and discards it; the archive scene exports the stopped seeded review-creative server and starts no download. Feature-tagged images require an explicit --features selection; the same selection gates the published manifest. The embedded World View requires the seeded BlueMap terrain fixture. No repainted UI, mockups or invented metrics. Credentials come from PANEL_REVIEW_USER / PANEL_REVIEW_PASSWORD.",
   "bootstrap": {
     "path": "/login",
-    "detectSelector": "input[placeholder=\"Enter your username\"]",
-    "usernameSelector": "input[placeholder=\"Choose admin username\"]",
-    "passwordSelector": "input[placeholder=\"Choose a strong password (min 12 chars)\"]",
-    "confirmSelector": "input[placeholder=\"Confirm your password\"]",
+    "detectSelector": "[data-testid=\"auth-login-username\"]",
+    "usernameSelector": "[data-testid=\"auth-bootstrap-username\"]",
+    "passwordSelector": "[data-testid=\"auth-bootstrap-password\"]",
+    "confirmSelector": "[data-testid=\"auth-bootstrap-password-confirm\"]",
     "submitSelector": "button[type=\"submit\"]",
     "successSelector": "a[href^=\"/servers/\"]",
     "authenticatedSelector": "a[href^=\"/servers/\"]",
@@ -22,8 +22,8 @@
   },
   "login": {
     "path": "/login",
-    "usernameSelector": "input[placeholder=\"Enter your username\"]",
-    "passwordSelector": "input[placeholder=\"Enter your password\"]",
+    "usernameSelector": "[data-testid=\"auth-login-username\"]",
+    "passwordSelector": "[data-testid=\"auth-login-password\"]",
     "submitSelector": "button[type=\"submit\"]",
     "successSelector": "a[href^=\"/servers/\"]"
   },
@@ -117,7 +117,7 @@
       "required": true
     },
     {
-      "fill": "input[placeholder=\"Filter logs...\"]",
+      "fill": "input[placeholder=\"Filter logs…\"]",
       "value": "Starting",
       "name": "filter live logs to startup messages",
       "required": true
@@ -139,6 +139,172 @@
     {
       "click": "button[aria-controls=\"server-runtime-metrics\"][aria-expanded=\"false\"]",
       "name": "restore runtime metrics for the map card captures",
+      "required": true
+    },
+    {
+      "setViewport": { "width": 1440, "height": 1080 },
+      "name": "return to the standard desktop viewport for the schedule dialog"
+    },
+    {
+      "click": "#server-detail-tabs-tab-configuration",
+      "name": "open server configuration for a real staged change",
+      "required": true
+    },
+    {
+      "waitFor": "#server-detail-tabs-panel-configuration",
+      "name": "configuration panel renders",
+      "required": true
+    },
+    {
+      "waitFor": "[data-field][id=\"motd\"] input",
+      "name": "the MOTD configuration field is available",
+      "required": true
+    },
+    {
+      "click": "[data-field][id=\"motd\"] button.source-button",
+      "name": "override the inherited MOTD so the optional field becomes editable",
+      "required": true
+    },
+    {
+      "waitFor": "[data-field][id=\"motd\"] input:enabled",
+      "name": "the MOTD field is enabled after the override",
+      "required": true
+    },
+    {
+      "fill": "[data-field][id=\"motd\"] input",
+      "value": "Review fixture MOTD",
+      "name": "stage a real configuration edit in the seeded server",
+      "required": true
+    },
+    {
+      "waitFor": "[data-carbon-floating-action-bar]",
+      "name": "the shared unsaved changes bar appears",
+      "required": true
+    },
+    {
+      "click": "[data-carbon-floating-action-bar] button:has-text(\"Schedule changes\")",
+      "name": "open the shared Schedule changes dialog",
+      "required": true
+    },
+    {
+      "waitFor": "[role=\"dialog\"] h3:has-text(\"Schedule changes\")",
+      "name": "the shared schedule dialog renders",
+      "required": true
+    },
+    {
+      "assertVisible": "[role=\"dialog\"]:has-text(\"When should these changes apply?\"):has-text(\"Next restart\"):has-text(\"When empty\"):has-text(\"Pick a time\")",
+      "name": "the shared dialog offers the apply window and all three choices",
+      "required": true
+    },
+    {
+      "assertVisible": "[role=\"dialog\"]:has-text(\"Nothing is written to the live server yet.\")",
+      "name": "the dialog states that the live server is unchanged",
+      "required": true
+    },
+    {
+      "screenshot": "showcase-schedule-dialog",
+      "name": "shared Schedule changes dialog over the server configuration",
+      "alt": "Server Configuration in dark mode with a staged MOTD edit and the shared Schedule changes dialog offering Next restart, When empty and Pick a time, with the unchanged live-server statement",
+      "focus": "The staged change review, apply-window choices and the unchanged live-server statement",
+      "required": true
+    },
+    {
+      "click": "[role=\"dialog\"] button:has-text(\"Cancel\")",
+      "name": "close the schedule dialog without staging",
+      "required": true
+    },
+    {
+      "click": "[data-carbon-floating-action-bar] button:has-text(\"Undo\")",
+      "name": "discard the staged configuration edit",
+      "required": true
+    },
+    {
+      "assertHidden": "[data-carbon-floating-action-bar]",
+      "name": "the unsaved changes bar is gone",
+      "required": true
+    },
+    {
+      "goto": "/servers",
+      "waitFor": "a[href^=\"/servers/\"]",
+      "name": "open the server fleet for the archive export scene",
+      "required": true
+    },
+    {
+      "click": "a[href^=\"/servers/\"]:has-text(\"review-creative\")",
+      "name": "open the stopped seeded creative server",
+      "required": true
+    },
+    {
+      "waitFor": "[data-testid=\"server-actions-menu\"]",
+      "name": "the server actions menu renders",
+      "required": true
+    },
+    {
+      "wait": 1500,
+      "name": "let the server detail settle",
+      "required": true
+    },
+    {
+      "click": "[data-testid=\"server-actions-menu\"]",
+      "name": "open the server actions menu",
+      "required": true
+    },
+    {
+      "waitFor": "[data-testid=\"server-export-archive\"]",
+      "name": "the archive export action is available",
+      "required": true
+    },
+    {
+      "click": "[data-testid=\"server-export-archive\"]",
+      "name": "open the export archive dialog",
+      "required": true
+    },
+    {
+      "waitFor": "[role=\"dialog\"] h3:has-text(\"Export server archive\")",
+      "name": "the archive export dialog renders",
+      "required": true
+    },
+    {
+      "waitFor": "[data-testid=\"archive-export-panel\"]",
+      "name": "the stopped-server archive panel renders",
+      "required": true
+    },
+    {
+      "assertHidden": "[data-testid=\"archive-export-running\"]",
+      "name": "the seeded creative server is actually stopped",
+      "required": true
+    },
+    {
+      "assertVisible": "[data-testid=\"archive-export-formats\"] [role=\"radio\"]",
+      "name": "zip and tar.gz formats are offered",
+      "required": true
+    },
+    {
+      "click": "[data-testid=\"archive-prepare\"]",
+      "name": "prepare a real archive of the stopped seeded server",
+      "required": true
+    },
+    {
+      "waitFor": "[data-testid=\"archive-export-ready\"]",
+      "timeout": 180000,
+      "name": "the archive is prepared with its real filename and size",
+      "required": true
+    },
+    {
+      "assertVisible": "[data-testid=\"archive-disclosure\"]",
+      "name": "the credential disclosure is shown before download",
+      "required": true
+    },
+    {
+      "screenshot": "showcase-server-archive",
+      "name": "export archive dialog with a prepared stopped-server archive",
+      "alt": "Export server archive dialog in dark mode for the stopped review-creative server, with ZIP and tar.gz format choices, stopped-server consistency, the prepared archive filename and size, and the credential disclosure",
+      "focus": "The prepared archive, format and consistency choices, and the disclosure shown before download",
+      "required": true
+    },
+    {
+      "click": "[role=\"dialog\"] button[aria-label=\"Close modal\"]",
+      "name": "close the archive export dialog",
       "required": true
     },
     {
@@ -294,6 +460,14 @@
       "name": "actual game client appears in the server-scoped roster"
     },
     {
+      "screenshot": "showcase-server-players",
+      "element": "#server-detail-tabs-panel-players",
+      "feature": "players",
+      "name": "server-scoped player roster",
+      "alt": "Server Players tab showing the observed ReviewGuest fixture and player access controls",
+      "focus": "Server player rows and access controls"
+    },
+    {
       "click": "#server-detail-tabs-panel-players button:has-text(\"Add player to allowlist\")",
       "feature": "players",
       "name": "open the allowlist dialog"
@@ -314,9 +488,111 @@
       "padding": 24
     },
     {
+      "fill": "[role=\"dialog\"] section[aria-label=\"Add allowlist entry\"] input",
+      "value": "Notch",
+      "feature": "players",
+      "name": "enter Notch's public username in the disposable allowlist"
+    },
+    {
+      "click": "[role=\"dialog\"] section[aria-label=\"Add allowlist entry\"] button[type=\"submit\"]",
+      "feature": "players",
+      "name": "apply the allowlist entry through the server UI"
+    },
+    {
+      "waitFor": "[role=\"dialog\"] section[aria-label=\"Add allowlist entry\"] [role=\"status\"] :text-is(\"Added\")",
+      "feature": "players",
+      "name": "confirm the disposable server accepted the allowlist entry"
+    },
+    {
+      "click": "[role=\"dialog\"]:has(section[aria-label=\"Add allowlist entry\"]) button[aria-label=\"Close modal\"]",
+      "feature": "players",
+      "name": "return to the server Players tab"
+    },
+    {
       "setViewport": { "width": 1256, "height": 1040 },
       "feature": "players",
       "name": "restore the compact player capture viewport"
+    },
+    {
+      "goto": "/players",
+      "feature": "players",
+      "name": "open the panel-wide Players page for lookup"
+    },
+    {
+      "fill": "section[aria-labelledby=\"player-lookup-heading\"] input",
+      "value": "Notch",
+      "feature": "players",
+      "name": "enter the exact public Minecraft username"
+    },
+    {
+      "click": "section[aria-labelledby=\"player-lookup-heading\"] button[type=\"submit\"]",
+      "feature": "players",
+      "name": "submit the real player lookup"
+    },
+    {
+      "waitFor": "article[aria-labelledby=\"lookup-player-name\"]:has(#lookup-player-name:text-is(\"Notch\")):has-text(\"Minecraft account\"):has-text(\"069a79f4-44e9-4726-a5be-fca90e38aaf5\")",
+      "feature": "players",
+      "name": "the lookup shows the verified public Minecraft account"
+    },
+    {
+      "assertImageLoaded": "article[aria-labelledby=\"lookup-player-name\"] img[alt=\"Full-body skin for Notch\"]",
+      "feature": "players",
+      "name": "the public lookup skin decoded"
+    },
+    {
+      "screenshot": "showcase-player-lookup",
+      "element": "section[aria-labelledby=\"player-lookup-heading\"]",
+      "feature": "players",
+      "name": "exact lookup of Notch's public Minecraft profile",
+      "alt": "Player lookup showing Notch's public Minecraft username, UUID, and skin",
+      "focus": "Exact-name search, Mojang account identity and its skin"
+    },
+    {
+      "gotoIdentityFromTitle": "[data-player-row]:has(button:text-is(\"Notch\")) span[title^=\"pl_\"]",
+      "serverEnv": "SHOWCASE_SERVER_ID",
+      "feature": "players",
+      "name": "scope Notch's recorded profile to the disposable server"
+    },
+    {
+      "waitFor": "#player-panel-overview",
+      "feature": "players",
+      "name": "wait for the server-scoped profile to load"
+    },
+    {
+      "click": "#player-tab-history",
+      "feature": "players",
+      "name": "open the player's moderation history"
+    },
+    {
+      "waitFor": "#player-panel-history:has-text(\"Moderation history\") tr:has(td:text-is(\"allowlist_add\")):has(td:text-is(\"Recorded\"))",
+      "feature": "players",
+      "name": "the scoped profile shows the recorded allowlist action"
+    },
+    {
+      "click": "#player-tab-overview",
+      "feature": "players",
+      "name": "return to the player profile overview"
+    },
+    {
+      "waitFor": "[data-testid=\"showcase-player-detail-content\"]:has(h1:text-is(\"Notch\")) #player-panel-overview:has-text(\"Presence\")",
+      "feature": "players",
+      "name": "the scoped overview shows Notch and presence provenance"
+    },
+    {
+      "waitFor": "canvas[data-skin-rendered=\"true\"][aria-hidden=\"false\"][aria-label=\"Notch full-body skin preview\"]",
+      "timeout": 30000,
+      "feature": "players",
+      "name": "Notch's 3D skin rendered on the scoped profile overview"
+    },
+    {
+      "screenshot": "showcase-server-player-profile",
+      "element": "[data-testid=\"showcase-player-detail-content\"]",
+      "maxHeight": 820,
+      "scroll": false,
+      "feature": "players",
+      "name": "server-scoped Notch profile overview",
+      "alt": "Notch's server-scoped player profile showing his 3D skin, identity, and presence",
+      "focus": "Rendered 3D skin, player identity and presence provenance"
     },
     {
       "goto": "/players",
@@ -490,7 +766,6 @@
       "screenshot": "showcase-world-tab",
       "element": "#server-detail-tabs-panel-world",
       "maxHeight": 1000,
-      "scroll": false,
       "feature": "worldtab",
       "name": "per-server World tab with real world facts",
       "alt": "Per-server World tab showing the actual level, binding and relevant configuration",

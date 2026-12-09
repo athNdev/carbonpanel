@@ -82,13 +82,20 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	import {
 		adminActions,
 		buildAdminRequest,
+		parseAdminDimension,
 		type AdminAction,
 		type AdminRequest
 	} from '$lib/features/worldview/admin';
 	import BlueMapInstall from '$lib/components/worldview/BlueMapInstall.svelte';
 	import NativeMapViewport from '$lib/components/worldview/NativeMapViewport.svelte';
 	import WorldMapLoading from '$lib/components/worldview/WorldMapLoading.svelte';
-	import { parseNativeCoordinate, type MapPoint } from '$lib/features/worldview/native-map';
+	import {
+		nativeDimensionParam,
+		parseNativeCoordinate,
+		parseNativeDimensionParam,
+		type MapPoint,
+		type NativeDimension
+	} from '$lib/features/worldview/native-map';
 	import { loadNativePreview } from '$lib/features/worldview/native-map-preview';
 	import { nativeMapMarkers } from '$lib/features/worldview/native-map-markers';
 
@@ -208,6 +215,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	);
 	let overlays = $state<MapOverlay[]>([]);
 	let overlaysError = $state<unknown>(null);
+	let overlayErrorDimension = $state<string>();
 	let playerVisible = $state(false);
 	let visibilityNote = $state('');
 
@@ -222,8 +230,37 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	let dimension = $derived(
 		page.url.searchParams.get('dimension') || statusTarget?.dimension || 'overworld'
 	);
-	let overlayDimension = $derived(view === 'saved' ? 'overworld' : dimension);
-	let nativeMarkers = $derived(nativeMapMarkers(overlays));
+	let nativeRequestedDimension = $derived<NativeDimension>(
+		parseNativeDimensionParam(page.url.searchParams.get('dimension'))
+	);
+	let embed = $derived(
+		sessionExpired
+			? { src: null, reason: 'The map session expired. Reconnecting…' }
+			: evaluateSession(
+					!denied &&
+						sessionOwner === sessionScope &&
+						(view === 'saved' || canMountEmbed(view, session?.proxyPath)),
+					session
+				)
+	);
+	let nativeSelection = $state<{ scope: string; path: string; dimension: NativeDimension } | null>(
+		null
+	);
+	let nativeDimension = $derived(
+		nativeSelection?.scope === statusKey && nativeSelection.path === embed.src
+			? nativeSelection.dimension
+			: null
+	);
+	let overlayDimension = $derived(
+		view === 'saved' ? nativeDimension : rendererControlsAvailable ? dimension : null
+	);
+	// Teleport must name the dimension it means. A settled saved map reports the
+	// dimension it actually serves; otherwise the URL-backed selection is the
+	// intent, so authorized commands stay available when no manifest has loaded.
+	let adminDimension = $derived<string | null>(
+		view === 'saved' && nativeDimension ? nativeDimension : dimension
+	);
+	let nativeMarkers = $derived(nativeDimension ? nativeMapMarkers(overlays, nativeDimension) : []);
 	let x = $derived(parseNumber(page.url.searchParams.get('x')));
 	let z = $derived(parseNumber(page.url.searchParams.get('z')));
 	let layer = $derived(page.url.searchParams.get('layer') || 'all');
@@ -233,7 +270,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		return x === null || z === null ? null : { x, z };
 	});
 
-	function mapLink(point: MapPoint): string {
+	function mapLink(point: MapPoint, dimension: NativeDimension): string {
 		const path = resolve('/worlds/[server]/[world]', {
 			server: serverId,
 			world: effectiveWorldKey
@@ -241,6 +278,8 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		const url = new URL(path, page.url.origin);
 		url.searchParams.set('x', String(point.x));
 		url.searchParams.set('z', String(point.z));
+		const dimensionParam = nativeDimensionParam(dimension);
+		if (dimensionParam) url.searchParams.set('dimension', dimensionParam);
 		return url.href;
 	}
 
@@ -260,6 +299,14 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		// Keep the current layout and any map selection; only the query changes.
 		// eslint-disable-next-line svelte/no-navigation-without-resolve
 		void goto(url, { replaceState: mode === 'replace', reset: false });
+	}
+
+	function chooseNativeDimension(next: NativeDimension) {
+		// A selector change is a new local choice, not the shared link that
+		// happened to be open. Drop its coordinates instead of attaching the
+		// old dimension's X/Z to the newly selected one, and keep the URL on
+		// the selected dimension so the viewport cannot flip back.
+		writeQuery({ dimension: nativeDimensionParam(next), x: null, z: null }, 'replace');
 	}
 
 	function isPermissionDenied(error: unknown): boolean {
@@ -349,20 +396,28 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	}
 
 	async function loadOverlays() {
-		if (!worldRef) return;
+		const selectedDimension = overlayDimension;
+		if (!worldRef || !selectedDimension) return;
 		const current = scopeGuard();
 		const attempt = ++overlaysAttempt;
+		const accepts = () =>
+			current() && attempt === overlaysAttempt && selectedDimension === overlayDimension;
 		try {
 			const response = await rpcClient.worldView.listMapOverlays(
-				create(ListMapOverlaysRequestSchema, { serverId, worldRef, dimension: overlayDimension }),
+				create(ListMapOverlaysRequestSchema, {
+					serverId,
+					worldRef,
+					dimension: selectedDimension
+				}),
 				silentCallOptions
 			);
-			if (!current() || attempt !== overlaysAttempt) return;
+			if (!accepts()) return;
 			overlays = response.overlays;
 			overlaysError = null;
 		} catch (error) {
-			if (!current() || attempt !== overlaysAttempt) return;
+			if (!accepts()) return;
 			handleError(error);
+			overlayErrorDimension = selectedDimension;
 			overlaysError = error;
 		}
 	}
@@ -404,6 +459,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			capabilityResult = undefined;
 			overlays = [];
 			overlaysError = null;
+			overlayErrorDimension = undefined;
 			playerVisible = false;
 			visibilityNote = '';
 		};
@@ -463,16 +519,6 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		};
 	});
 
-	let embed = $derived(
-		sessionExpired
-			? { src: null, reason: 'The map session expired. Reconnecting…' }
-			: evaluateSession(
-					!denied &&
-						sessionOwner === sessionScope &&
-						(view === 'saved' || canMountEmbed(view, session?.proxyPath)),
-					session
-				)
-	);
 	let previewTile = $state<{ path: string; scope: string; src: string }>();
 	let previewFetching = $state(false);
 	$effect(() => {
@@ -580,7 +626,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 	function openOverlayForm(overlay: MapOverlay | null) {
 		overlayScope = scopeGuard();
-		overlayDraftDimension = overlay?.dimension || overlayDimension;
+		overlayDraftDimension = overlay?.dimension || overlayDimension || 'overworld';
 		editingOverlay = overlay;
 		formLabel = overlay?.label ?? '';
 		formX = String(overlay?.x ?? x ?? '');
@@ -627,7 +673,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	}
 
 	// Administration is separated from viewing and uses the existing command RPC.
-	let adminActionList = $derived(adminActions(canCommand));
+	let adminActionList = $derived(adminActions(canCommand, adminDimension));
 	let confirmAdminOpen = $state(false);
 	let pendingAdmin = $state<{
 		action: AdminAction;
@@ -641,9 +687,12 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	function requestAdmin(action: AdminAction) {
 		if (!action.allowed) return;
 		const position = x === null || z === null ? null : { x, z };
-		const request = buildAdminRequest(action, serverId, position);
+		const request = buildAdminRequest(action, serverId, position, adminDimension);
 		if (!request) {
-			adminError = 'Set both map coordinates before teleporting.';
+			adminError =
+				action.id === 'teleport' && position && !parseAdminDimension(adminDimension)
+					? 'The selected map dimension cannot be teleported to. Choose Overworld, Nether, or End.'
+					: 'Set both map coordinates before teleporting.';
 			return;
 		}
 		adminScope = scopeGuard();
@@ -674,7 +723,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			if (!current()) return;
 			// servers/command denial is separate from world_view/read; keep the map usable.
 			adminError = isPermissionDenied(error)
-				? 'Permission denied: your account cannot run commands on this server. A map session cannot grant this.'
+				? 'Commands are not permitted for this account on this server. A map session cannot grant them.'
 				: formatRpcError(error, 'The command could not be sent.');
 		} finally {
 			adminBusy = false;
@@ -764,7 +813,6 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 						<CarbonButton
 							kind="secondary"
 							size="sm"
-							class="gap-2"
 							aria-label="Expand world map"
 							title="Expand world map"
 							onclick={onexpand}
@@ -840,13 +888,13 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			{/snippet}
 			{#snippet actions()}
 				{#if presentation === 'page'}
-					<CarbonButton kind="tertiary" size="sm" href={worldListHref} class="gap-2">
+					<CarbonButton kind="tertiary" size="sm" href={worldListHref}>
 						<ArrowLeft class="h-3.5 w-3.5" />
 						<span>{canBrowseAll ? 'All worlds' : 'Server maps'}</span>
 					</CarbonButton>
 				{/if}
 				{#if canRead && !denied && worldRef && !statusUnavailable && view !== 'unknown'}
-					<CarbonButton kind="secondary" size="sm" class="gap-2" onclick={retry}>
+					<CarbonButton kind="secondary" size="sm" onclick={retry}>
 						<RefreshCw class="h-3.5 w-3.5" aria-hidden="true" />
 						<span>Refresh</span>
 					</CarbonButton>
@@ -863,7 +911,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		{:else if !canRead || denied}
 			<CarbonEmptyState
 				title="No world-view access"
-				description="Your account needs world_view/read on this server. No map frame is loaded for this session. Ask an administrator for access."
+				description="This account needs world_view/read on this server, so no map is loaded. Ask an administrator for access."
 			>
 				{#snippet icon()}
 					<Lock class="h-6 w-6" />
@@ -936,9 +984,9 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 									oncomplete={() => void retry()}
 								/>
 							{:else if canManageModules('modules', 'read')}
-								<CarbonButton kind="secondary" size="sm" href={modulesHref}
-									>Open Modules</CarbonButton
-								>
+								<CarbonButton kind="secondary" size="sm" href={modulesHref}>
+									Open Modules
+								</CarbonButton>
 							{/if}
 						</div>
 					{:else if view === 'error'}
@@ -972,9 +1020,9 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 								{statusTarget?.freshness?.note || 'The renderer has stopped serving tiles.'}
 							</p>
 							{#if statusTarget?.freshness?.source === 'worldview.discovered.bluemap' && canManageModules('modules', 'read')}
-								<CarbonButton kind="secondary" size="sm" href={modulesHref}
-									>Open Modules</CarbonButton
-								>
+								<CarbonButton kind="secondary" size="sm" href={modulesHref}>
+									Open Modules
+								</CarbonButton>
 							{/if}
 						</div>
 					{:else if view === 'saved'}
@@ -986,9 +1034,9 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 							{#if statusTarget?.error}
 								<p class="text-muted-foreground">{statusTarget.error}</p>
 								{#if canManageModules('modules', 'read')}
-									<CarbonButton kind="tertiary" size="sm" href={modulesHref}
-										>Open Modules</CarbonButton
-									>
+									<CarbonButton kind="tertiary" size="sm" href={modulesHref}>
+										Open Modules
+									</CarbonButton>
 								{/if}
 							{:else if canManageModules('modules', 'create') && canManageModules('modules', 'start')}
 								{#key statusKey}
@@ -997,9 +1045,9 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 											if (event.currentTarget.open) blueMapSetupKey = statusKey;
 										}}
 									>
-										<summary class="focus-ring w-fit cursor-pointer text-accent-text"
-											>Set up a 3D map with BlueMap</summary
-										>
+										<summary class="focus-ring w-fit cursor-pointer text-accent-text">
+											Set up a 3D map with BlueMap
+										</summary>
 										{#if blueMapSetupKey === statusKey}
 											<div class="mt-3 space-y-3">
 												<p class="text-muted-foreground">
@@ -1025,9 +1073,19 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 									title="World terrain"
 									preservePositionOnRenewal
 									location={nativeLocation}
+									requestedDimension={nativeRequestedDimension}
+									onDimensionChange={chooseNativeDimension}
+									onActiveDimensionChange={(dimension) => {
+										nativeSelection =
+											dimension && embed.src
+												? { scope: statusKey, path: embed.src, dimension }
+												: null;
+									}}
 									{mapLink}
 									markers={nativeMarkers}
-									markersUnavailable={Boolean(overlaysError)}
+									markersUnavailable={Boolean(
+										overlaysError && overlayErrorDimension === nativeDimension
+									)}
 									onReopen={() => void loadSession()}
 								/>
 							{/key}
@@ -1066,14 +1124,14 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 									? 'last known'
 									: VIEW_STATE_LABEL[
 											view
-										].toLowerCase()}. Map navigation is provided by the renderer; tab into the map to use its controls."
+										].toLowerCase()}. Map navigation is provided by the renderer; the map frame stays out of the keyboard tab order."
 								tabindex="0"
 								onkeydown={handleMapKeydown}
 							>
 								<iframe
 									src={embed.src}
 									title="World map for {statusTarget?.name || worldRef?.levelName || 'this world'}"
-									tabindex="0"
+									tabindex="-1"
 									class="h-[36rem] w-full border-0 bg-background sm:h-[44rem]"
 									loading="lazy"
 									sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
@@ -1134,9 +1192,9 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 										<span class="text-xs text-foreground">View mode</span>
 										{#each matrix.viewModes() as mode (mode.id)}
 											<div class="flex items-center justify-between gap-2 text-xs">
-												<span class={mode.supported ? 'text-foreground' : 'text-muted-foreground'}
-													>{mode.label}</span
-												>
+												<span class={mode.supported ? 'text-foreground' : 'text-muted-foreground'}>
+													{mode.label}
+												</span>
 												<span
 													class={mode.supported ? 'text-success-text' : 'text-muted-foreground'}
 												>

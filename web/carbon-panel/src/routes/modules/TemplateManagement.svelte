@@ -18,7 +18,7 @@ one at https://mozilla.org/MPL/2.0/.
 		CarbonConfirm
 	} from '$lib/components/carbon';
 	import DynamicIcon from '$lib/components/ui/DynamicIcon.svelte';
-	import { rpcClient } from '$lib/api/rpc-client';
+	import { rpcClient, wasRpcErrorToasted } from '$lib/api/rpc-client';
 	import { toast } from 'svelte-sonner';
 	import type { ModuleTemplate } from '$lib/proto/carbonpanel/v1/module_pb';
 	import { ModuleTemplateType } from '$lib/proto/carbonpanel/v1/module_pb';
@@ -44,8 +44,8 @@ one at https://mozilla.org/MPL/2.0/.
 			if (!silent) loading = true;
 			const response = await rpcClient.module.listModuleTemplates({});
 			templates = response.templates;
-		} catch {
-			if (!silent) toast.error('Failed to load module templates');
+		} catch (error) {
+			if (!silent && !wasRpcErrorToasted(error)) toast.error('Failed to load module templates');
 		} finally {
 			if (!silent) loading = false;
 		}
@@ -67,9 +67,11 @@ one at https://mozilla.org/MPL/2.0/.
 			toast.success(`Template "${template.name}" deleted`);
 			await loadTemplates(true);
 		} catch (error) {
-			toast.error(
-				`Failed to delete template: ${error instanceof Error ? error.message : 'Unknown error'}`
-			);
+			if (!wasRpcErrorToasted(error)) {
+				toast.error(
+					`Failed to delete template: ${error instanceof Error ? error.message : 'Unknown error'}`
+				);
+			}
 		} finally {
 			pendingDelete = null;
 		}
@@ -116,7 +118,7 @@ one at https://mozilla.org/MPL/2.0/.
 				disabled={loading}
 				title="Refresh templates"
 			>
-				<RefreshCw class={`mr-1.5 h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+				<RefreshCw class={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
 				Refresh
 			</CarbonButton>
 
@@ -126,7 +128,7 @@ one at https://mozilla.org/MPL/2.0/.
 				class="rounded-none"
 				onclick={() => (createDialogOpen = true)}
 			>
-				<Plus class="mr-1.5 h-4 w-4" />
+				<Plus class="h-4 w-4" />
 				Create Template
 			</CarbonButton>
 		</div>
@@ -134,20 +136,20 @@ one at https://mozilla.org/MPL/2.0/.
 
 	{#snippet templateHeader()}
 		<tr>
-			<th scope="col" class="px-4 py-3 text-xs font-semibold tracking-wider uppercase"
-				>Template Name</th
-			>
+			<th scope="col" class="px-4 py-3 text-xs font-semibold tracking-wider uppercase">
+				Template Name
+			</th>
 			<th scope="col" class="px-4 py-3 text-xs font-semibold tracking-wider uppercase">Type</th>
 			<th scope="col" class="px-4 py-3 text-xs font-semibold tracking-wider uppercase">Category</th>
-			<th scope="col" class="px-4 py-3 text-xs font-semibold tracking-wider uppercase"
-				>Docker Image</th
-			>
-			<th scope="col" class="px-4 py-3 text-xs font-semibold tracking-wider uppercase"
-				>Description</th
-			>
-			<th scope="col" class="px-4 py-3 text-right text-xs font-semibold tracking-wider uppercase"
-				>Actions</th
-			>
+			<th scope="col" class="px-4 py-3 text-xs font-semibold tracking-wider uppercase">
+				Docker Image
+			</th>
+			<th scope="col" class="px-4 py-3 text-xs font-semibold tracking-wider uppercase">
+				Description
+			</th>
+			<th scope="col" class="px-4 py-3 text-right text-xs font-semibold tracking-wider uppercase">
+				Actions
+			</th>
 		</tr>
 	{/snippet}
 
@@ -171,12 +173,10 @@ one at https://mozilla.org/MPL/2.0/.
 				<td colspan="6" class="py-16 text-center text-muted-foreground">
 					<Layers class="mx-auto mb-3 h-10 w-10 text-muted-foreground" />
 					<p class="text-sm font-semibold text-foreground">No module templates found</p>
-					<p class="mt-1 text-xs text-muted-foreground">
-						Create your first custom module blueprint to get started.
-					</p>
+					<p class="mt-1 text-xs text-muted-foreground">Create a custom module blueprint.</p>
 					<div class="mt-4">
 						<CarbonButton size="sm" class="rounded-none" onclick={() => (createDialogOpen = true)}>
-							<Plus class="mr-1.5 h-4 w-4" />
+							<Plus class="h-4 w-4" />
 							Create Template
 						</CarbonButton>
 					</div>
@@ -196,9 +196,9 @@ one at https://mozilla.org/MPL/2.0/.
 									fallback="Package"
 								/>
 							</div>
-							<span class="min-w-0 flex-1 truncate text-sm font-semibold" title={template.name}
-								>{template.name}</span
-							>
+							<span class="min-w-0 flex-1 truncate text-sm font-semibold" title={template.name}>
+								{template.name}
+							</span>
 						</div>
 					</td>
 

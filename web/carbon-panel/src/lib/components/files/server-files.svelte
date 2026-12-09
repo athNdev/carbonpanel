@@ -10,7 +10,7 @@ one at https://mozilla.org/MPL/2.0/.
 
 <script lang="ts">
 	import { Progress } from '$lib/components/ui/progress';
-	import { CarbonButton } from '$lib/components/carbon';
+	import { CarbonButton, CarbonSpinner } from '$lib/components/carbon';
 	import ServerTabPanel from '$lib/components/server-ui/ServerTabPanel.svelte';
 	import { Input } from '$lib/components/ui/input';
 	import { Label } from '$lib/components/ui/label';
@@ -22,17 +22,8 @@ one at https://mozilla.org/MPL/2.0/.
 		DialogTitle
 	} from '$lib/components/ui/dialog';
 	import { Dialog as DialogPrimitive } from 'bits-ui';
-	import {
-		Loader2,
-		Folder,
-		X,
-		FilePlus,
-		FolderPlus,
-		Upload,
-		RefreshCw,
-		Search
-	} from '@lucide/svelte';
-	import { rpcClient, silentCallOptions } from '$lib/api/rpc-client';
+	import { Folder, X, FilePlus, FolderPlus, Upload, RefreshCw, Search } from '@lucide/svelte';
+	import { rpcClient, silentCallOptions, wasRpcErrorToasted } from '$lib/api/rpc-client';
 	import { triggerStreamDownload } from '$lib/api/stream-download';
 	import { toast } from 'svelte-sonner';
 	import { CarbonConfirm } from '$lib/components/carbon';
@@ -115,6 +106,10 @@ one at https://mozilla.org/MPL/2.0/.
 
 	let hasLoaded = false;
 	let previousServerId: string;
+	// A listing can resolve after the user switched servers. Only the newest
+	// request for the still-selected server may touch the tree or the loading
+	// flag, so a slow response cannot overwrite another server's view.
+	let requestNumber = 0;
 
 	// --- Derived ---
 	let flatFiles = $derived.by(() => {
@@ -181,6 +176,8 @@ one at https://mozilla.org/MPL/2.0/.
 	$effect(() => {
 		if (server.id !== previousServerId) {
 			previousServerId = server.id;
+			// Invalidate anything in flight for the previous server.
+			requestNumber += 1;
 			stopExtractionPoll();
 			extracting = false;
 			files = [];
@@ -206,18 +203,32 @@ one at https://mozilla.org/MPL/2.0/.
 
 	// --- Data loading ---
 	async function loadFiles() {
+		const serverId = server.id;
+		const request = ++requestNumber;
+		const isCurrent = () => request === requestNumber && server.id === serverId;
 		try {
 			loading = true;
-			const response = await rpcClient.file.listFiles({
-				serverId: server.id,
-				path: '',
-				tree: true
-			});
+			const response = await rpcClient.file.listFiles(
+				{
+					serverId,
+					path: '',
+					tree: true
+				},
+				// A listing for a server the operator already left must not reach
+				// the global interceptor toast or loading indicator. The catch
+				// below reports current failures once; stale ones stay silent.
+				silentCallOptions
+			);
+			if (!isCurrent()) return;
 			files = response.files;
-		} catch {
-			toast.error('Failed to load files');
+		} catch (error) {
+			// An obsolete request must not toast or clear the current view, and the
+			// interceptor may already have surfaced this failure.
+			if (isCurrent() && !wasRpcErrorToasted(error)) {
+				toast.error('Failed to load files');
+			}
 		} finally {
-			loading = false;
+			if (isCurrent()) loading = false;
 		}
 	}
 
@@ -852,9 +863,13 @@ one at https://mozilla.org/MPL/2.0/.
 
 <ServerTabPanel title="Files" description="Browse and edit files in the server container">
 	{#snippet actions()}
+		<!-- The label span is hidden below the sm breakpoint, so each action
+		     keeps a stable accessible name and hover title at every width. -->
 		<CarbonButton
 			kind="secondary"
 			size="sm"
+			aria-label="New File"
+			title="New File"
 			onclick={() => {
 				dialogTargetPath = '';
 				newItemName = '';
@@ -867,6 +882,8 @@ one at https://mozilla.org/MPL/2.0/.
 		<CarbonButton
 			kind="secondary"
 			size="sm"
+			aria-label="New Folder"
+			title="New Folder"
 			onclick={() => {
 				dialogTargetPath = '';
 				newItemName = '';
@@ -876,7 +893,13 @@ one at https://mozilla.org/MPL/2.0/.
 			<FolderPlus class="h-3.5 w-3.5" />
 			<span class="hidden sm:inline">New Folder</span>
 		</CarbonButton>
-		<CarbonButton kind="secondary" size="sm" onclick={() => triggerUpload('')}>
+		<CarbonButton
+			kind="secondary"
+			size="sm"
+			aria-label="Upload"
+			title="Upload"
+			onclick={() => triggerUpload('')}
+		>
 			<Upload class="h-3.5 w-3.5" />
 			<span class="hidden sm:inline">Upload</span>
 		</CarbonButton>
@@ -896,7 +919,7 @@ one at https://mozilla.org/MPL/2.0/.
 			<Search class="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
 			<input
 				class="h-8 min-w-0 flex-1 rounded-none border border-border bg-background px-2 font-sans text-xs text-foreground placeholder-muted-foreground focus:border-primary focus:outline-none"
-				placeholder="Search files..."
+				placeholder="Search files…"
 				value={filterText}
 				oninput={(e) => (filterText = (e.target as HTMLInputElement).value)}
 			/>
@@ -963,14 +986,14 @@ one at https://mozilla.org/MPL/2.0/.
 
 	<!-- Loading state -->
 	{#if loading}
-		<div class="flex flex-1 items-center justify-center">
-			<Loader2 class="h-8 w-8 animate-spin text-muted-foreground" />
+		<div class="flex flex-1 items-center justify-center py-8">
+			<CarbonSpinner size="md" label="Loading" description="Loading files…" />
 		</div>
 	{:else if files.length === 0}
 		<div class="flex flex-1 flex-col items-center justify-center text-muted-foreground">
 			<Folder class="mb-4 h-12 w-12" />
 			<p>This folder is empty</p>
-			<p class="mt-2 text-sm">Upload files or create a new file to get started</p>
+			<p class="mt-2 text-sm">Upload files or create a new file.</p>
 			<CarbonButton kind="primary" size="sm" onclick={() => triggerUpload('')} class="mt-4">
 				Upload files
 			</CarbonButton>
@@ -1068,8 +1091,9 @@ one at https://mozilla.org/MPL/2.0/.
 			</div>
 		</div>
 		<DialogFooter>
-			<CarbonButton kind="tertiary" onclick={() => (showNewFileDialog = false)}>Cancel</CarbonButton
-			>
+			<CarbonButton kind="tertiary" onclick={() => (showNewFileDialog = false)}>
+				Cancel
+			</CarbonButton>
 			<CarbonButton onclick={createNewFile}>Create</CarbonButton>
 		</DialogFooter>
 	</DialogContent>
@@ -1098,9 +1122,9 @@ one at https://mozilla.org/MPL/2.0/.
 			</div>
 		</div>
 		<DialogFooter>
-			<CarbonButton kind="tertiary" onclick={() => (showNewFolderDialog = false)}
-				>Cancel</CarbonButton
-			>
+			<CarbonButton kind="tertiary" onclick={() => (showNewFolderDialog = false)}>
+				Cancel
+			</CarbonButton>
 			<CarbonButton onclick={createNewFolder}>Create</CarbonButton>
 		</DialogFooter>
 	</DialogContent>
@@ -1169,7 +1193,7 @@ one at https://mozilla.org/MPL/2.0/.
 	bind:open={confirmBulkOpen}
 	title="Delete selected items?"
 	message="The selected files and folders are permanently removed."
-	confirmLabel="Delete All"
+	confirmLabel="Delete all"
 	danger
 	onconfirm={confirmBulkDelete}
 	onclose={() => (pendingBulkCount = 0)}

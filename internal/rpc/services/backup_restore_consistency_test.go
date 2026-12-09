@@ -56,6 +56,30 @@ func restoreContext(t *testing.T) context.Context {
 	return auth.WithUser(context.Background(), &auth.AuthenticatedUser{ID: "u-admin", Username: "admin", Roles: []string{"admin"}})
 }
 
+// restoreBackupRecord writes a valid archive holding one server.properties file
+// and registers it as a complete backup for serverID. It extends the shared
+// restore fixture so gate tests share the same archive/record shape.
+func restoreBackupRecord(t *testing.T, store *storage.Store, ctx context.Context, id, serverID, motd string) {
+	t.Helper()
+	srcDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(srcDir, "server.properties"), []byte(motd), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	archive := filepath.Join(t.TempDir(), id+".zip")
+	if _, err := files.CreateZipArchive([]string{"server.properties"}, srcDir, archive, true); err != nil {
+		t.Fatal(err)
+	}
+	sum, err := files.SHA256File(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := newBackupRecord(id, serverID, archive)
+	rec.SHA256 = sum
+	if err := store.CreateBackupRecord(ctx, rec); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // TestRestoreBackupLegacyZipPurgesStaleFiles pins the clean-restore rule at
 // the caller seam (OSS-235): files removed between backup and restore never
 // survive a successful restore, and the response reports verified recovery

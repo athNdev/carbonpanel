@@ -5,6 +5,7 @@ import { dirname, resolve } from 'node:path';
 import { mkdir, cp, readFile, writeFile, readdir } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { withAssetCacheKey } from './asset-cache.mjs';
 
 const app = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const root = resolve(app, '../..');
@@ -60,6 +61,13 @@ html = html.replace(
 	'<!-- fragment:loader -->',
 	`<script type="module" src="./assets/demo/${entry.file}"></script>`
 );
+for (const name of ['styles.css', 'script.js']) {
+	html = withAssetCacheKey(
+		html,
+		`./assets/${name}`,
+		await readFile(resolve(output, 'assets', name))
+	);
+}
 await writeFile(resolve(output, 'index.html'), html);
 await writeFile(
 	resolve(assets, 'source.json'),
@@ -69,8 +77,8 @@ await writeFile(
 				cwd: root,
 				encoding: 'utf8'
 			}).trim(),
-			fixtureVersion: 4,
-			components: ['ServerLifecycleActions', 'StudioModTable', 'UpdateBatch'],
+			fixtureVersion: 5,
+			components: ['ServerLifecycleActions', 'StudioModTable', 'ScheduledChanges'],
 			data: 'browser-local samples; no connected server'
 		},
 		null,

@@ -14,8 +14,7 @@ sources:
   when the next navigation starts, and are skipped under `prefersReducedMotion()`
   (`prefers-reduced-motion` and `[data-carbon-motion='reduced']`). Svelte
   `transition:` helpers must use `motionDuration()` so they snap under reduced
-  motion. Animate color/opacity/transform only; do not `transition: all`. Cloud
-  visual verification of the same states is out of this repository.
+  motion. Animate color/opacity/transform only; do not `transition: all`.
 - Loading, empty and error states are part of the change, not follow-up work.
   Interactive components add DOM tests through their public props/events, and
   whole-page keyboard or reflow behavior is exercised by the owned-Chromium
@@ -50,7 +49,12 @@ sources:
   grid children get `min-w-0` (or `[&>*]:min-w-0` on the grid) so tracks cannot
   blow out; UUIDs and other unbreakable strings are shortened or `break-all`.
   Verify with the overflow audit pattern before calling a surface responsive.
+- A tab pane whose fixed header, toolbar and status line crowd a phone-height
+  panel may raise the tab strip's floor for that pane (`max-sm:min-h`) and let
+  the page scroll; the working list keeps its own bounded scroll region. The
+  mods tab does this so a full preview reason stays visible at 390 px.
 - Give each `CarbonTabs` item a reciprocal panel ID. Use
   `CarbonInactiveTabPanels` for empty, hidden targets so lazy content mounts
-  only when selected. Make the active panel the next keyboard Tab stop.
-  Packaged Chromium covers server detail and Modpacks.
+  only when selected; make the active panel the next Tab stop. Only the
+  selected tab is a page tab stop, and arrow/Home/End stays on the tabs so the
+  homepage build has no warning. Packaged Chromium covers server detail and Modpacks.
