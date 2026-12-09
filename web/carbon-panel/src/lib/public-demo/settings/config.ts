@@ -187,7 +187,7 @@ function sameWindow(
 	);
 }
 
-function requireReviewedBatch(
+export function requireReviewedBatch(
 	state: DemoSettingsSessionState,
 	serverId: string,
 	expectedBatchId: string,
@@ -275,13 +275,13 @@ function hasDiff(
 	return false;
 }
 
-function nextBatchId(state: DemoSettingsSessionState): string {
+export function nextBatchId(state: DemoSettingsSessionState): string {
 	const id = `batch-demo-${state.nextBatchSeq}`;
 	state.nextBatchSeq += 1;
 	return id;
 }
 
-function nextItemId(state: DemoSettingsSessionState): string {
+export function nextItemId(state: DemoSettingsSessionState): string {
 	const id = `staged-demo-${state.nextItemSeq}`;
 	state.nextItemSeq += 1;
 	return id;
@@ -676,6 +676,16 @@ function commitDemoUpdateBatch(state: DemoSettingsSessionState, serverId: string
 		const next = cloneConfigCategories(categories);
 		applyUpdatesToCategories(next, batch.stagedConfig);
 		state.serverConfigs.set(serverId, next);
+	}
+	for (const item of batch.items) {
+		if (item.kind !== 'datapack' || !item.stagedDatapack) continue;
+		if (!state.applyStagedDatapack) {
+			throw new ConnectError(
+				'staged datapacks cannot be applied in this demo session',
+				Code.FailedPrecondition
+			);
+		}
+		state.applyStagedDatapack(serverId, item.stagedDatapack);
 	}
 	state.batches.delete(serverId);
 	clearBatchApplyError(state, serverId);

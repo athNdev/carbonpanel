@@ -15,6 +15,11 @@ import {
 	DeleteDatapackRequestSchema
 } from '../../proto/carbonpanel/v1/datapack_pb';
 import {
+	ConfigApplyWindow,
+	DiscardUpdateBatchRequestSchema,
+	GetUpdateBatchRequestSchema
+} from '../../proto/carbonpanel/v1/config_pb';
+import {
 	SearchModsRequestSchema,
 	GetModVersionsRequestSchema,
 	InstallModsRequestSchema
@@ -47,6 +52,7 @@ import {
 	DEMO_DATAPACK_CATALOG,
 	DEMO_MAP_IMAGE_SVG
 } from './index';
+import { createDemoSettingsSession } from '../settings';
 
 test('datapack catalog search is deterministic and filterable', async () => {
 	const svc = createDemoCatalogService();
@@ -95,22 +101,311 @@ test('datapack install/list/delete mutates in-memory state and reset restores se
 	assert.ok(list.datapacks.some((d) => d.fileName === 'terra-sample.zip'));
 });
 
-test('datapack upload is bounded to demo fixture store and can be staged', async () => {
-	const svc = createDemoCatalogService();
-	const res = await svc.uploadDatapack(
-		create(UploadDatapackRequestSchema, {
-			serverId: 'demo-server-vanilla',
-			uploadSessionId: 'up-1',
-			fileName: 'custom-pack.zip',
-			stage: true
+test('a staged datapack install creates the next-restart batch and leaves the live list unchanged', async () => {
+	const session = createDemoSettingsSession([DEMO_SERVER_VANILLA_ID]);
+	const svc = createDemoCatalogService(session.state);
+	const serverId = DEMO_SERVER_VANILLA_ID;
+	const before = await svc.listDatapacks(create(ListDatapacksRequestSchema, { serverId }));
+	const empty = await session.config.getUpdateBatch(
+		create(GetUpdateBatchRequestSchema, { serverId })
+	);
+	assert.equal(empty.open, false);
+
+	const res = await svc.installDatapack(
+		create(InstallDatapackRequestSchema, {
+			serverId,
+			datapackId: 'demo-villager-tweaks',
+			gameVersion: '1.21.1',
+			stage: true,
+			expectedBatchId: '',
+			expectedBatchRevision: 0n
 		})
 	);
 	assert.equal(res.staged, true);
-	assert.equal(res.datapack?.fileName, 'custom-pack.zip');
-	const list = await svc.listDatapacks(
-		create(ListDatapacksRequestSchema, { serverId: 'demo-server-vanilla' })
+	assert.equal(res.datapack?.fileName, 'villager-tweaks.zip');
+
+	const batch = await session.config.getUpdateBatch(
+		create(GetUpdateBatchRequestSchema, { serverId })
 	);
-	assert.ok(!list.datapacks.some((d) => d.fileName === 'custom-pack.zip'));
+	assert.equal(batch.open, true);
+	assert.equal(batch.window, ConfigApplyWindow.NEXT_RESTART);
+	assert.equal(batch.revision, 1n);
+	assert.deepEqual(
+		batch.items.map((item) => ({ kind: item.kind, action: item.action, summary: item.summary })),
+		[{ kind: 'datapack', action: 'install', summary: 'install villager-tweaks.zip' }]
+	);
+
+	const after = await svc.listDatapacks(create(ListDatapacksRequestSchema, { serverId }));
+	assert.deepEqual(
+		after.datapacks.map((d) => d.fileName),
+		before.datapacks.map((d) => d.fileName),
+		'staging does not install the archive into the live world'
+	);
+});
+
+test('an open batch refuses a staged datapack with an empty reviewed id and mutates nothing', async () => {
+	const session = createDemoSettingsSession([DEMO_SERVER_VANILLA_ID]);
+	const svc = createDemoCatalogService(session.state);
+	const serverId = DEMO_SERVER_VANILLA_ID;
+	await svc.installDatapack(
+		create(InstallDatapackRequestSchema, {
+			serverId,
+			datapackId: 'demo-villager-tweaks',
+			gameVersion: '1.21.1',
+			stage: true,
+			expectedBatchId: '',
+			expectedBatchRevision: 0n
+		})
+	);
+
+	const before = await svc.listDatapacks(create(ListDatapacksRequestSchema, { serverId }));
+	await assert.rejects(
+		() =>
+			svc.uploadDatapack(
+				create(UploadDatapackRequestSchema, {
+					serverId,
+					uploadSessionId: 'up-unreviewed',
+					fileName: 'unreviewed.zip',
+					stage: true,
+					expectedBatchId: '',
+					expectedBatchRevision: 0n
+				})
+			),
+		(error: unknown) =>
+			error instanceof ConnectError &&
+			error.code === Code.FailedPrecondition &&
+			/already has an open batch; refresh the batch before staging/.test(error.message)
+	);
+
+	const batch = await session.config.getUpdateBatch(
+		create(GetUpdateBatchRequestSchema, { serverId })
+	);
+	assert.equal(batch.revision, 1n, 'the refusal does not bump the reviewed batch');
+	assert.equal(batch.items.length, 1, 'the refusal does not add an item');
+	const after = await svc.listDatapacks(create(ListDatapacksRequestSchema, { serverId }));
+	assert.deepEqual(
+		after.datapacks.map((d) => d.fileName),
+		before.datapacks.map((d) => d.fileName),
+		'the refusal does not install the archive'
+	);
+});
+
+test('a staged datapack refuses a replaced batch id', async () => {
+	const session = createDemoSettingsSession([DEMO_SERVER_VANILLA_ID]);
+	const svc = createDemoCatalogService(session.state);
+	const serverId = DEMO_SERVER_VANILLA_ID;
+	await svc.installDatapack(
+		create(InstallDatapackRequestSchema, {
+			serverId,
+			datapackId: 'demo-villager-tweaks',
+			gameVersion: '1.21.1',
+			stage: true,
+			expectedBatchId: '',
+			expectedBatchRevision: 0n
+		})
+	);
+	const current = await session.config.getUpdateBatch(
+		create(GetUpdateBatchRequestSchema, { serverId })
+	);
+
+	await assert.rejects(
+		() =>
+			svc.uploadDatapack(
+				create(UploadDatapackRequestSchema, {
+					serverId,
+					uploadSessionId: 'up-wrong-id',
+					fileName: 'wrong-id.zip',
+					stage: true,
+					expectedBatchId: 'batch-demo-replaced',
+					expectedBatchRevision: current.revision
+				})
+			),
+		(error: unknown) =>
+			error instanceof ConnectError &&
+			error.code === Code.FailedPrecondition &&
+			/is not the reviewed batch/.test(error.message)
+	);
+	const after = await session.config.getUpdateBatch(
+		create(GetUpdateBatchRequestSchema, { serverId })
+	);
+	assert.equal(after.revision, current.revision);
+	assert.equal(after.items.length, 1);
+});
+
+test('a staged datapack refuses a stale batch revision', async () => {
+	const session = createDemoSettingsSession([DEMO_SERVER_VANILLA_ID]);
+	const svc = createDemoCatalogService(session.state);
+	const serverId = DEMO_SERVER_VANILLA_ID;
+	await svc.installDatapack(
+		create(InstallDatapackRequestSchema, {
+			serverId,
+			datapackId: 'demo-villager-tweaks',
+			gameVersion: '1.21.1',
+			stage: true,
+			expectedBatchId: '',
+			expectedBatchRevision: 0n
+		})
+	);
+	const current = await session.config.getUpdateBatch(
+		create(GetUpdateBatchRequestSchema, { serverId })
+	);
+
+	await assert.rejects(
+		() =>
+			svc.uploadDatapack(
+				create(UploadDatapackRequestSchema, {
+					serverId,
+					uploadSessionId: 'up-stale-revision',
+					fileName: 'stale-revision.zip',
+					stage: true,
+					expectedBatchId: current.batchId,
+					expectedBatchRevision: current.revision + 1n
+				})
+			),
+		(error: unknown) =>
+			error instanceof ConnectError &&
+			error.code === Code.FailedPrecondition &&
+			/changed since it was reviewed/.test(error.message)
+	);
+	const after = await session.config.getUpdateBatch(
+		create(GetUpdateBatchRequestSchema, { serverId })
+	);
+	assert.equal(after.revision, current.revision);
+	assert.equal(after.items.length, 1);
+});
+
+test('a matching reviewed batch joins a staged upload, bumps revision and keeps the live list unchanged', async () => {
+	const session = createDemoSettingsSession([DEMO_SERVER_VANILLA_ID]);
+	const svc = createDemoCatalogService(session.state);
+	const serverId = DEMO_SERVER_VANILLA_ID;
+	await svc.installDatapack(
+		create(InstallDatapackRequestSchema, {
+			serverId,
+			datapackId: 'demo-villager-tweaks',
+			gameVersion: '1.21.1',
+			stage: true,
+			expectedBatchId: '',
+			expectedBatchRevision: 0n
+		})
+	);
+	const reviewed = await session.config.getUpdateBatch(
+		create(GetUpdateBatchRequestSchema, { serverId })
+	);
+	const before = await svc.listDatapacks(create(ListDatapacksRequestSchema, { serverId }));
+
+	const res = await svc.uploadDatapack(
+		create(UploadDatapackRequestSchema, {
+			serverId,
+			uploadSessionId: 'up-matching',
+			fileName: 'custom-pack.zip',
+			stage: true,
+			expectedBatchId: reviewed.batchId,
+			expectedBatchRevision: reviewed.revision
+		})
+	);
+	assert.equal(res.staged, true);
+	assert.equal(res.message, 'Datapack staged. The world was not changed.');
+
+	const joined = await session.config.getUpdateBatch(
+		create(GetUpdateBatchRequestSchema, { serverId })
+	);
+	assert.equal(joined.revision, reviewed.revision + 1n);
+	assert.deepEqual(
+		joined.items.map((item) => ({ kind: item.kind, action: item.action, summary: item.summary })),
+		[
+			{ kind: 'datapack', action: 'install', summary: 'install villager-tweaks.zip' },
+			{ kind: 'datapack', action: 'upload', summary: 'upload custom-pack.zip' }
+		]
+	);
+	const after = await svc.listDatapacks(create(ListDatapacksRequestSchema, { serverId }));
+	assert.deepEqual(
+		after.datapacks.map((d) => d.fileName),
+		before.datapacks.map((d) => d.fileName)
+	);
+});
+
+test('applying a staged datapack installs it exactly once and discarding drops it', async () => {
+	const serverId = DEMO_SERVER_VANILLA_ID;
+	const applySession = createDemoSettingsSession([serverId]);
+	const applySvc = createDemoCatalogService(applySession.state);
+	await applySvc.installDatapack(
+		create(InstallDatapackRequestSchema, {
+			serverId,
+			datapackId: 'demo-villager-tweaks',
+			gameVersion: '1.21.1',
+			stage: true,
+			expectedBatchId: '',
+			expectedBatchRevision: 0n
+		})
+	);
+	assert.equal(applySession.applyOpenBatch(serverId), true);
+	let installed = await applySvc.listDatapacks(create(ListDatapacksRequestSchema, { serverId }));
+	assert.equal(
+		installed.datapacks.filter((d) => d.fileName === 'villager-tweaks.zip').length,
+		1,
+		'the applied datapack appears once'
+	);
+	assert.equal(applySession.applyOpenBatch(serverId), false, 'the batch is closed after applying');
+	installed = await applySvc.listDatapacks(create(ListDatapacksRequestSchema, { serverId }));
+	assert.equal(
+		installed.datapacks.filter((d) => d.fileName === 'villager-tweaks.zip').length,
+		1,
+		'replaying apply cannot duplicate the installed datapack'
+	);
+
+	const discardSession = createDemoSettingsSession([serverId]);
+	const discardSvc = createDemoCatalogService(discardSession.state);
+	await discardSvc.installDatapack(
+		create(InstallDatapackRequestSchema, {
+			serverId,
+			datapackId: 'demo-villager-tweaks',
+			gameVersion: '1.21.1',
+			stage: true,
+			expectedBatchId: '',
+			expectedBatchRevision: 0n
+		})
+	);
+	const batch = await discardSession.config.getUpdateBatch(
+		create(GetUpdateBatchRequestSchema, { serverId })
+	);
+	const item = batch.items.find((candidate) => candidate.kind === 'datapack');
+	assert.ok(item);
+	await discardSession.config.discardUpdateBatch(
+		create(DiscardUpdateBatchRequestSchema, {
+			serverId,
+			itemId: item.id,
+			expectedBatchId: batch.batchId,
+			expectedBatchRevision: batch.revision
+		})
+	);
+	const afterDiscard = await discardSvc.listDatapacks(
+		create(ListDatapacksRequestSchema, { serverId })
+	);
+	assert.ok(!afterDiscard.datapacks.some((d) => d.fileName === 'villager-tweaks.zip'));
+	assert.equal(
+		(await discardSession.config.getUpdateBatch(create(GetUpdateBatchRequestSchema, { serverId })))
+			.open,
+		false
+	);
+	assert.equal(discardSession.applyOpenBatch(serverId), false);
+});
+
+test('a non-staged datapack upload still writes the live fixture store', async () => {
+	const svc = createDemoCatalogService();
+	const res = await svc.uploadDatapack(
+		create(UploadDatapackRequestSchema, {
+			serverId: DEMO_SERVER_VANILLA_ID,
+			uploadSessionId: 'up-live',
+			fileName: 'live-pack.zip',
+			stage: false
+		})
+	);
+	assert.equal(res.staged, false);
+	assert.equal(res.message, 'Uploaded to demo fixture store');
+	const list = await svc.listDatapacks(
+		create(ListDatapacksRequestSchema, { serverId: DEMO_SERVER_VANILLA_ID })
+	);
+	assert.ok(list.datapacks.some((d) => d.fileName === 'live-pack.zip'));
 });
 
 test('mod browse provides deterministic search, versions and install response', async () => {

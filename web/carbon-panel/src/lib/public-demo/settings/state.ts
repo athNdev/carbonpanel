@@ -22,6 +22,7 @@ import {
 	ScheduleType,
 	ExecutionStatus
 } from '$lib/proto/carbonpanel/v1/task_pb';
+import type { InstalledDatapack } from '$lib/proto/carbonpanel/v1/datapack_pb';
 import { DEMO_SERVER_VANILLA_ID } from '../ids';
 import type { DemoNodeMemoryCapacity } from '../fleet/types';
 import { createDemoIdentityState, type DemoIdentityState } from './identity';
@@ -54,6 +55,8 @@ export interface DemoUpdateBatchItem {
 	kind: string;
 	action: string;
 	summary: string;
+	/** Server-local datapack waiting in this batch (demo simulation). */
+	stagedDatapack?: InstalledDatapack;
 }
 
 /**
@@ -91,6 +94,9 @@ export type DemoSettingsServerExists = (serverId: string) => boolean;
 /** Apply a committed runtime patch to the fleet read model. */
 export type DemoRuntimePatchApplier = (serverId: string, patch: DemoRuntimePatch) => void;
 
+/** Move a committed datapack into the content lane's installed list. */
+export type DemoStagedDatapackApplier = (serverId: string, datapack: InstalledDatapack) => void;
+
 export type DemoNodeMemoryCapacityLookup = (serverId: string) => DemoNodeMemoryCapacity | undefined;
 
 /**
@@ -125,6 +131,12 @@ export interface DemoSettingsSessionState {
 	 * calls this so the applied allocation is visible through GetServer too.
 	 */
 	applyRuntimePatch?: DemoRuntimePatchApplier;
+	/**
+	 * The content lane owns the installed datapack list. Committing a staged
+	 * datapack item calls this so the applied archive is visible through
+	 * ListDatapacks and never applied twice.
+	 */
+	applyStagedDatapack?: DemoStagedDatapackApplier;
 	/**
 	 * The fleet owns node capacity. A scheduled memory increase is refused when
 	 * the owning node cannot fit it; a standalone settings session without a

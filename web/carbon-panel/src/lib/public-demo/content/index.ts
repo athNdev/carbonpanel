@@ -15,6 +15,7 @@ import { createDemoWorldLibraryService } from './world-library-service';
 import { createDemoWorldViewService } from './worldview-service';
 import { DEMO_MAP_IMAGE_SVG } from './fixtures/maps';
 import type { DemoContentBundle } from './contracts';
+import type { DemoSettingsSessionState } from '../settings/state';
 
 export function seedDemoFileStore(store: MemoryDemoFileStore): void {
 	store.reset();
@@ -37,10 +38,10 @@ export function seedDemoFileStore(store: MemoryDemoFileStore): void {
 	);
 }
 
-export function createDemoContentBundle(): DemoContentBundle {
+export function createDemoContentBundle(batchState?: DemoSettingsSessionState): DemoContentBundle {
 	const files = new MemoryDemoFileStore();
 	seedDemoFileStore(files);
-	const catalog = createDemoCatalogService();
+	const catalog = createDemoCatalogService(batchState);
 	const worldLibrary = createDemoWorldLibraryService();
 	const worldView = createDemoWorldViewService();
 	return {
