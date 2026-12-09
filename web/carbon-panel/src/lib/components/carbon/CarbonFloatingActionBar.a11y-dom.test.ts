@@ -1790,6 +1790,101 @@ test('a loading schedule read says it is loading instead of implying availabilit
 	}
 });
 
+test('a stop-only draft is named as needing a stopped server without hover', async () => {
+	setBatch(closedBatch());
+	makeSection('overview', 'Server Settings', {
+		eligibility: {
+			canSave: false,
+			partial: true,
+			reason: 'Stop the server to apply Port, Max Players. They are kept in this draft.'
+		},
+		timing: { immediate: [], restart: [], blocked: ['Port', 'Max Players'] }
+	});
+	const ui = mountUi(CarbonFloatingActionBar, { serverId: 'srv-1', onSelectSection: () => {} });
+	try {
+		await flush();
+		const bar = barElement();
+		assert.ok(bar);
+		const timing = bar.querySelector<HTMLElement>('[data-change-timing="overview"]');
+		assert.ok(timing, 'a stop-only plan still renders a visible timing line');
+		assert.equal(timing.title, '', 'the stop-only group is plain visible text');
+		assert.match(timing.textContent ?? '', /Needs server stopped: Port, Max Players\./);
+		assert.doesNotMatch(timing.textContent ?? '', /Restart required:/);
+		assert.doesNotMatch(timing.textContent ?? '', /Saves now:/);
+		assert.equal(
+			findButton(bar, 'Schedule for next restart'),
+			undefined,
+			'a stop-only draft has no schedule action'
+		);
+	} finally {
+		dirtySections.unregister('overview');
+		ui.unmount();
+		resetScheduledBatch();
+	}
+});
+
+test('an invalid draft is named as needing a fix before saving', async () => {
+	setBatch(closedBatch());
+	makeSection('overview', 'Server Settings', {
+		eligibility: {
+			canSave: false,
+			partial: true,
+			reason: 'Enter a server name before scheduling.'
+		},
+		timing: { immediate: [], restart: [], invalid: ['Server Name'] }
+	});
+	const ui = mountUi(CarbonFloatingActionBar, { serverId: 'srv-1', onSelectSection: () => {} });
+	try {
+		await flush();
+		const bar = barElement();
+		assert.ok(bar);
+		const timing = bar.querySelector<HTMLElement>('[data-change-timing="overview"]');
+		assert.ok(timing, 'an invalid draft still renders a visible timing line');
+		assert.match(timing.textContent ?? '', /Fix before saving: Server Name\./);
+		assert.doesNotMatch(timing.textContent ?? '', /Restart required:/);
+		assert.doesNotMatch(timing.textContent ?? '', /Needs server stopped:/);
+	} finally {
+		dirtySections.unregister('overview');
+		ui.unmount();
+		resetScheduledBatch();
+	}
+});
+
+test('a not-schedule-ready section never claims a restart-staged group', async () => {
+	setBatch(closedBatch());
+	const fixture = makeSection('overview', 'Server Settings', {
+		schedulable: true,
+		eligibility: {
+			canSave: false,
+			partial: true,
+			reason: 'Enter a server name before scheduling.',
+			nextRestartOnly: true
+		},
+		// The section's own plan would call Memory restart-staged; with the
+		// schedule action withheld that claim must not reach the bar.
+		timing: { immediate: [], restart: ['Memory'] }
+	});
+	fixture.scheduleReady = false;
+	publish(fixture);
+	const ui = mountUi(CarbonFloatingActionBar, { serverId: 'srv-1', onSelectSection: () => {} });
+	try {
+		await flush();
+		const bar = barElement();
+		assert.ok(bar);
+		assert.equal(
+			bar.querySelector('[data-change-timing="overview"]'),
+			null,
+			'no restart-staged line is rendered while the schedule action is withheld'
+		);
+		assert.doesNotMatch(bar.textContent ?? '', /Restart required:/);
+		assert.equal(findButton(bar, 'Schedule for next restart'), undefined);
+	} finally {
+		dirtySections.unregister('overview');
+		ui.unmount();
+		resetScheduledBatch();
+	}
+});
+
 test('a partial same-section save is labelled Save now and is not counted as whole', async () => {
 	setBatch(closedBatch());
 	const settings = makeSection('overview', 'Server Settings', {

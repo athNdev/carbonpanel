@@ -45,10 +45,18 @@ export interface DirtySectionSaveEligibility {
  * Optional operator-facing timing split from a section's own field plan.
  * Labels are already human-readable; the bar only renders them and never
  * re-classifies a field. Sections without a schedule path omit `restart`.
+ *
+ * `blocked` names drafts that need a stopped server and have no schedule path
+ * (`Needs server stopped: …`). `invalid` names drafts whose current value must
+ * be corrected before either action can carry them (`Fix before saving: …`).
+ * Both are plain visible text like the two timing groups; they are optional so
+ * sections without those draft classes keep registering only the split.
  */
 export interface DirtySectionSaveTiming {
 	readonly immediate: readonly string[];
 	readonly restart: readonly string[];
+	readonly blocked?: readonly string[];
+	readonly invalid?: readonly string[];
 }
 
 export interface DirtySectionEntry {

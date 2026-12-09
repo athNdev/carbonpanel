@@ -188,7 +188,13 @@ one at https://mozilla.org/MPL/2.0/.
 	let batchError = $derived(batchBelongs && !!batch.error);
 	let pendingBatch = $derived(batch.serverId === server.id && batch.open);
 
-	let scheduleActionLabel = $derived(pendingBatch ? 'Add to scheduled batch' : 'Schedule changes');
+	let scheduleActionLabel = $derived(
+		pendingBatch
+			? 'Add to scheduled batch'
+			: editPlan.nextRestartOnly
+				? 'Schedule for next restart'
+				: 'Schedule changes'
+	);
 
 	/**
 	 * Field-level validation shown by the control itself. The CarbonTextInput
@@ -237,6 +243,30 @@ one at https://mozilla.org/MPL/2.0/.
 		}
 		return '';
 	});
+	/**
+	 * One readiness decision shared by the bar's schedule action and its visible
+	 * timing line, so the bar never labels a field "Restart required" while the
+	 * schedule action is withheld.
+	 */
+	let scheduleTimingReady = $derived(
+		editPlan.canSchedule &&
+			scheduleCapability.available &&
+			scheduleValueError === '' &&
+			nameFieldError === ''
+	);
+	/**
+	 * Schedulable leftovers whose current value cannot be staged yet (an empty
+	 * Server Name or a malformed Memory). They read "Fix before saving" rather
+	 * than "Restart required" until corrected.
+	 */
+	let scheduleValueInvalidFields = $derived(
+		editPlan.schedulable.filter((field) => {
+			if (editPlan.immediate.includes(field)) return false;
+			if (field === 'name') return formData.name.trim() === '';
+			if (field === 'memory') return validateServerMemoryMb(formData.memory).value === null;
+			return false;
+		})
+	);
 	let canRequestSchedule = $derived(
 		editPlan.canSchedule && scheduleBlockedReason === '' && nameFieldError === ''
 	);
@@ -665,14 +695,30 @@ one at https://mozilla.org/MPL/2.0/.
 			saveReady: () => editPlan.canSaveImmediately,
 			saveEligibility: () => eligibility,
 			// The bar renders one visible timing line from this section's own
-			// plan: fields it may send now versus fields that can only join a
-			// next-restart schedule. A plan with neither group has no line.
+			// plan: fields it may send now, fields that can only join a
+			// next-restart schedule, stop-only drafts, and invalid values. A
+			// restart field is labelled staged only while the schedule action is
+			// available; otherwise its value is named as something to fix.
 			saveTiming: () => {
 				const immediate = fieldLabels(editPlan.immediate);
-				const restart = fieldLabels(
-					editPlan.schedulable.filter((field) => !editPlan.immediate.includes(field))
+				const schedulableLeft = editPlan.schedulable.filter(
+					(field) => !editPlan.immediate.includes(field)
 				);
-				return immediate.length > 0 || restart.length > 0 ? { immediate, restart } : null;
+				const invalid = fieldLabels([
+					...new Set([...editPlan.invalid, ...scheduleValueInvalidFields])
+				]);
+				const restart = scheduleTimingReady
+					? fieldLabels(
+							schedulableLeft.filter((field) => !scheduleValueInvalidFields.includes(field))
+						)
+					: [];
+				const blocked = fieldLabels(editPlan.blocked);
+				return immediate.length > 0 ||
+					restart.length > 0 ||
+					blocked.length > 0 ||
+					invalid.length > 0
+					? { immediate, restart, blocked, invalid }
+					: null;
 			},
 			// The bar must not count this section as fully saved while any change
 			// is still unsaved. `changed` is re-derived after the successful save
@@ -684,11 +730,7 @@ one at https://mozilla.org/MPL/2.0/.
 			// The typed Server patch contract is the only way to stage Overview
 			// fields. When the OSS-510 adapter is not installed the action is not
 			// offered, so no edit is silently applied or lost.
-			scheduleReady: () =>
-				editPlan.canSchedule &&
-				scheduleCapability.available &&
-				scheduleValueError === '' &&
-				nameFieldError === '',
+			scheduleReady: () => scheduleTimingReady,
 			// Name and runtime both travel through the typed patch, whose contract
 			// admits only Next restart. Configuration-only sections keep 'any'.
 			scheduleWindowPolicy: () => (editPlan.nextRestartOnly ? 'next_restart' : 'any'),

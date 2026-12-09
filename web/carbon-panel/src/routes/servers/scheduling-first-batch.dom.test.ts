@@ -116,15 +116,6 @@ function button(target: ParentNode, label: string): HTMLButtonElement | undefine
 	) as HTMLButtonElement | undefined;
 }
 
-/**
- * OSS-523: the bar names its schedule action for the plan it is showing. A
- * restart-only draft reads "Schedule for next restart"; a draft that can join
- * a timed or idle window keeps "Schedule changes".
- */
-function barScheduleButton(target: ParentNode): HTMLButtonElement | undefined {
-	return button(target, 'Schedule changes') ?? button(target, 'Schedule for next restart');
-}
-
 function dialog(title: string): HTMLElement | undefined {
 	return Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"]')).find(
 		(candidate) => candidate.querySelector('h3')?.textContent?.trim() === title
@@ -347,15 +338,24 @@ test('Overview memory and Configuration start one batch on the acknowledged iden
 		);
 		assert.equal(live, 'live', 'the running config is untouched before the trigger');
 
-		barScheduleButton(barTarget)!.click();
+		// A memory-only draft is a restart-only plan: the bar must name it
+		// exactly, never fall back to the generic label.
+		const firstBatch = button(barTarget, 'Schedule for next restart');
+		assert.ok(firstBatch, 'the memory-only draft is named as a next-restart plan');
+		assert.equal(
+			button(barTarget, 'Schedule changes'),
+			undefined,
+			'the restart-only plan never reads as a mixed plan'
+		);
+		firstBatch.click();
 		await flush(120);
-		const scheduleDialog = dialog('Schedule changes');
+		const scheduleDialog = dialog('Schedule for next restart');
 		assert.ok(scheduleDialog, 'the first-batch dialog is open');
 		// Memory travels through the typed next-restart patch, so the dialog must
 		// not offer a window that the runtime stage cannot honour.
 		assert.equal(scheduleDialog.querySelector('input[value="at_time"]'), null);
 		assert.equal(scheduleDialog.querySelector('input[value="idle"]'), null);
-		button(scheduleDialog, 'Schedule changes')!.click();
+		button(scheduleDialog, 'Schedule for next restart')!.click();
 		await flush(200);
 
 		assert.equal(runtimeRequests.length, 1, 'Overview memory was the first stage');
@@ -379,7 +379,11 @@ test('Overview memory and Configuration start one batch on the acknowledged iden
 		);
 		assert.equal(immediateWrites.length, 0, 'scheduling never applies the live configuration');
 		assert.equal(live, 'live', 'the scheduled motd is not written live');
-		assert.equal(barScheduleButton(barTarget), undefined);
+		assert.equal(
+			button(barTarget, 'Schedule for next restart'),
+			undefined,
+			'the staged plan no longer offers a first batch'
+		);
 
 		// The refreshed batch is now the append target for another draft.
 		await loadScheduledBatch(server.id);
@@ -453,7 +457,11 @@ test('an open batch on another window refuses a runtime draft and keeps it dirty
 		await flush();
 		editInput(settingsTarget, 'memory', '4096');
 		await flush(40);
-		assert.equal(barScheduleButton(barTarget), undefined);
+		assert.equal(
+			button(barTarget, 'Schedule for next restart'),
+			undefined,
+			'an open batch never offers a second first batch'
+		);
 		const add = button(barTarget, 'Add to scheduled batch');
 		assert.ok(add, 'the open batch offers an append');
 		add.click();

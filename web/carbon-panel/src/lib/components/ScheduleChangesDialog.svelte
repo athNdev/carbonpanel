@@ -276,7 +276,9 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		}
 	}
 
-	let title = $derived(isEdit ? 'Review schedule' : 'Schedule changes');
+	let title = $derived(
+		isEdit ? 'Review schedule' : nextRestartOnly ? 'Schedule for next restart' : 'Schedule changes'
+	);
 	let description = $derived.by(() => {
 		if (reviewEmpty) return 'No staged changes remain. The live server was not changed.';
 		const changes = count === 1 ? 'staged change' : `${count} staged changes`;
@@ -580,7 +582,11 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 					{#if submitting}
 						<Loader2 class="mr-1.5 h-4 w-4 animate-spin" aria-hidden="true" />
 					{/if}
-					{isEdit ? 'Save schedule' : 'Schedule changes'}
+					{isEdit
+						? 'Save schedule'
+						: nextRestartOnly
+							? 'Schedule for next restart'
+							: 'Schedule changes'}
 				</CarbonButton>
 			{/if}
 		</div>

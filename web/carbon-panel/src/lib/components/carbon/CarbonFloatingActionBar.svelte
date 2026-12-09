@@ -136,8 +136,20 @@
 	 */
 	const dirtyTimings = $derived(
 		dirtyList.flatMap((entry) => {
-			const timing: DirtySectionSaveTiming | null = entry.saveTiming?.() ?? null;
-			if (!timing || (timing.immediate.length === 0 && timing.restart.length === 0)) return [];
+			const registered: DirtySectionSaveTiming | null = entry.saveTiming?.() ?? null;
+			if (!registered) return [];
+			// A section that is not schedule-ready must not claim a
+			// restart-staged group: the bar withholds the schedule action under
+			// the same gate, so an unschedulable or invalid value is described
+			// by its own group instead of being staged implicitly.
+			const restart = entry.scheduleReady?.() === false ? [] : registered.restart;
+			const timing: DirtySectionSaveTiming = { ...registered, restart };
+			const visible =
+				timing.immediate.length +
+				timing.restart.length +
+				(timing.blocked?.length ?? 0) +
+				(timing.invalid?.length ?? 0);
+			if (visible === 0) return [];
 			return [{ entry, timing }];
 		})
 	);
@@ -709,6 +721,14 @@
 									{/if}
 									{#if timing.restart.length > 0}
 										<span>Restart required: {timing.restart.join(', ')}.</span>
+									{/if}
+									{#if timing.blocked && timing.blocked.length > 0}
+										<span data-timing-blocked
+											>Needs server stopped: {timing.blocked.join(', ')}.</span
+										>
+									{/if}
+									{#if timing.invalid && timing.invalid.length > 0}
+										<span data-timing-invalid>Fix before saving: {timing.invalid.join(', ')}.</span>
 									{/if}
 								</p>
 							{/each}

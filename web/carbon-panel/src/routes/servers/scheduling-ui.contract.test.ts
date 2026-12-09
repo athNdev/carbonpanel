@@ -23,7 +23,10 @@ const appCss = read('../../app.css');
 
 test('the schedule dialog is a Carbon modal with one labelled decision', () => {
 	assert.match(dialog, /<CarbonModal/);
-	assert.match(dialog, /isEdit \? 'Review schedule' : 'Schedule changes'/);
+	assert.match(
+		dialog,
+		/isEdit\s*\?\s*'Review schedule'\s*:\s*nextRestartOnly\s*\?\s*'Schedule for next restart'\s*:\s*'Schedule changes'/
+	);
 	assert.match(dialog, /<fieldset>/);
 	assert.match(dialog, /<legend>When should these changes apply\?<\/legend>/);
 	assert.match(dialog, /role="radiogroup"/);

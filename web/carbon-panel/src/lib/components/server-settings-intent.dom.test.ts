@@ -262,7 +262,7 @@ test('an active mixed draft saves only safe keys and keeps the runtime draft sch
 		assert.ok(save, 'a mixed draft offers the safe-subset save');
 		assert.equal(save.disabled, false);
 		assert.ok(
-			button(ui.settingsTarget, 'Schedule changes'),
+			button(ui.settingsTarget, 'Schedule for next restart'),
 			'the runtime draft also exposes the schedule action'
 		);
 
@@ -285,7 +285,7 @@ test('an active mixed draft saves only safe keys and keeps the runtime draft sch
 			true,
 			'no Apply now path for the stop-only field'
 		);
-		assert.ok(button(ui.settingsTarget, 'Schedule changes'));
+		assert.ok(button(ui.settingsTarget, 'Schedule for next restart'));
 	} finally {
 		ui.destroy();
 	}
@@ -311,7 +311,7 @@ test('an active runtime edit schedules Next restart through the typed fixture', 
 			'Schedule the remaining changes for the next restart.',
 			'the bar names the next-restart path instead of a blanket stop-or-schedule reason'
 		);
-		const schedule = button(ui.settingsTarget, 'Schedule changes');
+		const schedule = button(ui.settingsTarget, 'Schedule for next restart');
 		assert.ok(schedule);
 		assert.equal(schedule.disabled, false);
 
@@ -320,7 +320,7 @@ test('an active runtime edit schedules Next restart through the typed fixture', 
 		schedule.click();
 		await flush(120);
 
-		const scheduleDialog = dialog('Schedule changes');
+		const scheduleDialog = dialog('Schedule for next restart');
 		assert.ok(scheduleDialog, 'the footer delegates to the shared bar dialog');
 		assert.ok(scheduleDialog.querySelector('[data-testid="runtime-window-note"]'));
 		const windows = Array.from(
@@ -333,7 +333,7 @@ test('an active runtime edit schedules Next restart through the typed fixture', 
 			'idle is not offered for a runtime field'
 		);
 
-		button(scheduleDialog, 'Schedule changes')!.click();
+		button(scheduleDialog, 'Schedule for next restart')!.click();
 		await flush(160);
 
 		assert.equal(stages.length, 1);
@@ -352,7 +352,7 @@ test('an active runtime edit schedules Next restart through the typed fixture', 
 		assert.equal(stages[0].options.expectedBatchId, '');
 		assert.equal(stages[0].options.expectedRevision, 0);
 		assert.equal(updates.length, 0, 'scheduling never calls the immediate endpoint');
-		assert.equal(dialog('Schedule changes'), undefined);
+		assert.equal(dialog('Schedule for next restart'), undefined);
 	} finally {
 		ui.destroy();
 	}
@@ -388,13 +388,13 @@ test('a loader family change schedules an explicit pin clear through the typed f
 			'the Overview form drops the old family pin'
 		);
 
-		const schedule = button(ui.settingsTarget, 'Schedule changes');
+		const schedule = button(ui.settingsTarget, 'Schedule for next restart');
 		assert.ok(schedule, 'the runtime loader change is schedulable');
 		schedule.click();
 		await flush(120);
-		const scheduleDialog = dialog('Schedule changes');
+		const scheduleDialog = dialog('Schedule for next restart');
 		assert.ok(scheduleDialog);
-		button(scheduleDialog, 'Schedule changes')!.click();
+		button(scheduleDialog, 'Schedule for next restart')!.click();
 		await flush(160);
 
 		assert.equal(stages.length, 1);
@@ -430,9 +430,9 @@ test('a name-only schedule is locked to Next restart because it uses the typed p
 		type(control(ui.settingsTarget, 'name'), 'renamed');
 		await flush();
 
-		button(ui.settingsTarget, 'Schedule changes')!.click();
+		button(ui.settingsTarget, 'Schedule for next restart')!.click();
 		await flush(120);
-		const scheduleDialog = dialog('Schedule changes');
+		const scheduleDialog = dialog('Schedule for next restart');
 		assert.ok(scheduleDialog);
 		assert.ok(
 			scheduleDialog.querySelector('[data-testid="runtime-window-note"]'),
@@ -449,17 +449,17 @@ test('a name-only schedule is locked to Next restart because it uses the typed p
 		// the bar's persistent anchor rather than dropping focus to the body.
 		document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
 		await flush(160);
-		assert.equal(dialog('Schedule changes'), undefined);
+		assert.equal(dialog('Schedule for next restart'), undefined);
 		assert.equal(
 			document.activeElement,
 			ui.barTarget.querySelector('[data-schedule-focus-anchor="bar"]'),
 			'Escape restores the bar focus anchor'
 		);
 
-		button(ui.settingsTarget, 'Schedule changes')!.click();
+		button(ui.settingsTarget, 'Schedule for next restart')!.click();
 		await flush(120);
-		assert.ok(dialog('Schedule changes'), 'the dialog reopens for the submission');
-		button(dialog('Schedule changes')!, 'Schedule changes')!.click();
+		assert.ok(dialog('Schedule for next restart'), 'the dialog reopens for the submission');
+		button(dialog('Schedule for next restart')!, 'Schedule for next restart')!.click();
 		await flush(160);
 		assert.equal(stages.length, 1);
 		assert.equal(stages[0].intent.includesName, true);
@@ -542,10 +542,10 @@ test('the Overview floating bar schedules 2045 MB from a running 2048 MB server 
 		schedule.click();
 		await flush(120);
 
-		const scheduleDialog = dialog('Schedule changes');
+		const scheduleDialog = dialog('Schedule for next restart');
 		assert.ok(scheduleDialog, 'the shared dialog opens from the bar');
 		assert.ok(scheduleDialog.querySelector('[data-testid="runtime-window-note"]'));
-		button(scheduleDialog, 'Schedule changes')!.click();
+		button(scheduleDialog, 'Schedule for next restart')!.click();
 		await flush(160);
 
 		assert.equal(stages.length, 1);
@@ -563,7 +563,7 @@ test('the Overview floating bar schedules 2045 MB from a running 2048 MB server 
 		assert.equal(stages[0].options.expectedBatchId, '');
 		assert.equal(stages[0].options.expectedRevision, 0);
 		assert.equal(updates.length, 0, 'scheduling never calls the immediate endpoint');
-		assert.equal(dialog('Schedule changes'), undefined);
+		assert.equal(dialog('Schedule for next restart'), undefined);
 	} finally {
 		ui.destroy();
 	}
@@ -585,7 +585,7 @@ test('an invalid memory draft keeps its raw text and disables scheduling with th
 				value,
 				`${value === '' ? '<empty>' : value} is not rewritten or clamped`
 			);
-			const schedule = button(ui.settingsTarget, 'Schedule changes');
+			const schedule = button(ui.settingsTarget, 'Schedule for next restart');
 			assert.ok(schedule, 'the schedule action stays visible');
 			assert.equal(schedule.disabled, true, `${value === '' ? '<empty>' : value} cannot be staged`);
 			assert.match(
@@ -594,7 +594,7 @@ test('an invalid memory draft keeps its raw text and disables scheduling with th
 				'the draft shows the shared validation reason'
 			);
 			assert.equal(
-				button(ui.barTarget, 'Schedule changes'),
+				button(ui.barTarget, 'Schedule for next restart'),
 				undefined,
 				'the floating bar withholds the action under the same gate'
 			);
@@ -604,7 +604,7 @@ test('an invalid memory draft keeps its raw text and disables scheduling with th
 		type(control(ui.settingsTarget, 'memory'), '2045');
 		await flush();
 		assert.equal(
-			button(ui.settingsTarget, 'Schedule changes')?.disabled,
+			button(ui.settingsTarget, 'Schedule for next restart')?.disabled,
 			false,
 			'correcting the draft re-enables scheduling'
 		);
@@ -632,24 +632,27 @@ test('a rejected stage keeps the runtime draft and reports inline', async () => 
 		change(control<HTMLSelectElement>(ui.settingsTarget, 'mc_version'), '1.20.6');
 		await flush();
 
-		button(ui.settingsTarget, 'Schedule changes')!.click();
+		button(ui.settingsTarget, 'Schedule for next restart')!.click();
 		await flush(120);
-		const scheduleDialog = dialog('Schedule changes');
+		const scheduleDialog = dialog('Schedule for next restart');
 		assert.ok(scheduleDialog);
-		button(scheduleDialog, 'Schedule changes')!.click();
+		button(scheduleDialog, 'Schedule for next restart')!.click();
 		await flush(160);
 
 		const alert = scheduleDialog.querySelector('[role="alert"]');
 		assert.ok(alert, 'the dialog owns the failure copy');
 		assert.match(alert.textContent ?? '', /changed since it was reviewed/);
-		assert.equal(dialog('Schedule changes'), scheduleDialog, 'the dialog stays open');
+		assert.equal(dialog('Schedule for next restart'), scheduleDialog, 'the dialog stays open');
 		assert.equal(
 			control<HTMLSelectElement>(ui.settingsTarget, 'mc_version').value,
 			'1.20.6',
 			'the unsent runtime draft is preserved'
 		);
 		assert.equal(button(ui.settingsTarget, 'Save Changes')?.disabled, true);
-		assert.ok(button(ui.settingsTarget, 'Schedule changes'), 'the retry action is still offered');
+		assert.ok(
+			button(ui.settingsTarget, 'Schedule for next restart'),
+			'the retry action is still offered'
+		);
 		assert.equal(updates.length, 0);
 	} finally {
 		ui.destroy();
@@ -674,7 +677,7 @@ test('without the typed schedule contract the runtime draft fails closed', async
 		await flush();
 
 		assert.equal(button(ui.settingsTarget, 'Save Changes')?.disabled, true);
-		const schedule = button(ui.settingsTarget, 'Schedule changes');
+		const schedule = button(ui.settingsTarget, 'Schedule for next restart');
 		assert.ok(schedule, 'the action is still accounted for');
 		assert.equal(schedule.disabled, true);
 		assert.match(ui.settingsTarget.textContent ?? '', /not available in this build yet/);
@@ -790,12 +793,12 @@ test('a late typed-schedule adapter install re-enables the footer without remoun
 		change(control<HTMLSelectElement>(ui.settingsTarget, 'mc_version'), '1.20.6');
 		await flush();
 
-		const before = button(ui.settingsTarget, 'Schedule changes');
+		const before = button(ui.settingsTarget, 'Schedule for next restart');
 		assert.ok(before, 'the runtime action is accounted for');
 		assert.equal(before.disabled, true, 'the unavailable adapter keeps it disabled');
 		assert.match(ui.settingsTarget.textContent ?? '', /not available in this build yet/);
 		assert.equal(
-			button(ui.barTarget, 'Schedule changes'),
+			button(ui.barTarget, 'Schedule for next restart'),
 			undefined,
 			'the bar does not offer an unavailable stage'
 		);
@@ -805,7 +808,7 @@ test('a late typed-schedule adapter install re-enables the footer without remoun
 		installStageFixture();
 		await flush();
 
-		const after = button(ui.settingsTarget, 'Schedule changes');
+		const after = button(ui.settingsTarget, 'Schedule for next restart');
 		assert.ok(after);
 		assert.equal(after.disabled, false, 'the late-installed adapter enables the footer');
 		assert.ok(
@@ -907,11 +910,11 @@ test('switching a pinned fabric server to vanilla schedules an explicit pin clea
 			'a loader switch has no immediate path while active'
 		);
 
-		button(ui.settingsTarget, 'Schedule changes')!.click();
+		button(ui.settingsTarget, 'Schedule for next restart')!.click();
 		await flush(120);
-		const scheduleDialog = dialog('Schedule changes');
+		const scheduleDialog = dialog('Schedule for next restart');
 		assert.ok(scheduleDialog);
-		button(scheduleDialog, 'Schedule changes')!.click();
+		button(scheduleDialog, 'Schedule for next restart')!.click();
 		await flush(160);
 
 		assert.equal(stages.length, 1);
@@ -962,12 +965,12 @@ test('a whitespace-only Overview name cannot be scheduled', async () => {
 			/Enter a server name before scheduling\./,
 			'the field error replaces the action-specific duplicate'
 		);
-		const schedule = button(ui.settingsTarget, 'Schedule changes');
+		const schedule = button(ui.settingsTarget, 'Schedule for next restart');
 		assert.ok(schedule, 'the action is still accounted for');
 		assert.equal(schedule.disabled, true, 'the empty name blocks the action');
 		assert.match(schedule.title, /Correct the highlighted Server Name before scheduling\./);
 		assert.equal(
-			button(ui.barTarget, 'Schedule changes'),
+			button(ui.barTarget, 'Schedule for next restart'),
 			undefined,
 			'the bar does not offer an invalid stage'
 		);
@@ -1073,7 +1076,7 @@ test('a stopped Overview keeps the whole-form immediate save with its runtime fi
 		assert.ok(save, 'a stopped server keeps the immediate path');
 		assert.equal(save.disabled, false);
 		assert.equal(
-			button(ui.barTarget, 'Schedule changes'),
+			button(ui.barTarget, 'Schedule for next restart'),
 			undefined,
 			'a stopped whole-form save has nothing to schedule'
 		);
