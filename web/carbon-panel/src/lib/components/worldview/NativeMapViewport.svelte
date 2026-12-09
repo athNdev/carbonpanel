@@ -693,9 +693,9 @@
 					value={spanChoice}
 					onchange={(event) => setMapSpan(event.currentTarget.value)}
 				>
-					<option value="auto"
-						>{spanChoice === 'auto' ? `Auto (${MAP_SPANS[zoom]} blocks)` : 'Auto'}</option
-					>
+					<option value="auto">
+						{spanChoice === 'auto' ? `Auto (${MAP_SPANS[zoom]} blocks)` : 'Auto'}
+					</option>
 					{#each MAP_SPANS as span (span)}
 						<option value={String(span)}>{span.toLocaleString()} blocks</option>
 					{/each}
@@ -884,8 +884,10 @@
 								class="focus-ring text-accent-text underline"
 								href="https://github.com/pop4959/Chunky/wiki/Pregeneration"
 								target="_blank"
-								rel="noreferrer">pregenerate this area from the server console</a
-							>.
+								rel="noreferrer"
+							>
+								pregenerate this area from the server console
+							</a>.
 						</p>
 					{/if}
 					{#if summary.provisional}
@@ -893,9 +895,9 @@
 					{/if}
 					{#if summary.savedAt}
 						<p class="mt-1">
-							Latest chunk save in this view <time datetime={summary.savedAt}
-								>{formatTime.format(new Date(summary.savedAt))}</time
-							>{#if savedAgeLabel(summary.savedAt, now)}
+							Latest chunk save in this view <time datetime={summary.savedAt}>
+								{formatTime.format(new Date(summary.savedAt))}
+							</time>{#if savedAgeLabel(summary.savedAt, now)}
 								· saved {savedAgeLabel(summary.savedAt, now)}
 							{/if}
 						</p>
@@ -925,9 +927,9 @@
 			</p>
 			<div class="flex min-w-0 flex-wrap items-end justify-between gap-3">
 				<div class="flex min-w-0 flex-wrap items-center gap-2">
-					<code class="text-xs text-foreground" data-testid="native-map-coordinates"
-						>X: {block.x} · Z: {block.z}</code
-					>
+					<code class="text-xs text-foreground" data-testid="native-map-coordinates">
+						X: {block.x} · Z: {block.z}
+					</code>
 					<CarbonButton kind="tertiary" size="md" onclick={copyCoordinates}>
 						<Copy class="h-4 w-4" aria-hidden="true" />
 						<span>Copy coordinates</span>

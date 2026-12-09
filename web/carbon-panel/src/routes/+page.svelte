@@ -440,9 +440,9 @@ one at https://mozilla.org/MPL/2.0/.
 					</div>
 					<div class="mt-3 flex items-baseline gap-1.5">
 						{#if memoryUsageMiB === null}
-							<span class="font-sans text-[32px] leading-none font-semibold text-muted-foreground"
-								>—</span
-							>
+							<span class="font-sans text-[32px] leading-none font-semibold text-muted-foreground">
+								—
+							</span>
 						{:else}
 							{#key memoryUsageMiB >= 1024}
 								<span
@@ -452,9 +452,9 @@ one at https://mozilla.org/MPL/2.0/.
 										decimals: memoryUsageMiB >= 1024 ? 1 : 0
 									}}
 								></span>
-								<span class="font-sans text-sm text-muted-foreground"
-									>{memoryUsageMiB >= 1024 ? 'GiB' : 'MiB'}</span
-								>
+								<span class="font-sans text-sm text-muted-foreground">
+									{memoryUsageMiB >= 1024 ? 'GiB' : 'MiB'}
+								</span>
 							{/key}
 						{/if}
 					</div>
@@ -477,8 +477,9 @@ one at https://mozilla.org/MPL/2.0/.
 								: telemetry.memory.reportedUtilization > 70
 									? 'text-warning-text'
 									: 'text-success-text'}
-							>{telemetry.memory.reportedUtilization}% of reporting limits</span
 						>
+							{telemetry.memory.reportedUtilization}% of reporting limits
+						</span>
 					{:else if telemetry.memory.usageMiB === null}
 						<span>{telemetry.running ? 'Usage unavailable' : 'No running servers'}</span>
 					{:else}
@@ -520,8 +521,9 @@ one at https://mozilla.org/MPL/2.0/.
 						{:else}
 							<span
 								class="font-sans text-[32px] leading-none font-semibold tracking-tight text-muted-foreground tabular-nums"
-								>—</span
 							>
+								—
+							</span>
 						{/if}
 						<span class="font-sans text-sm text-muted-foreground">AVG TPS</span>
 					</div>
@@ -653,28 +655,33 @@ one at https://mozilla.org/MPL/2.0/.
 										<th
 											scope="col"
 											class="px-4 py-2.5 text-xs font-semibold tracking-wider text-foreground uppercase"
-											>Server</th
 										>
+											Server
+										</th>
 										<th
 											scope="col"
 											class="px-4 py-2.5 text-xs font-semibold tracking-wider text-foreground uppercase"
-											>Status</th
 										>
+											Status
+										</th>
 										<th
 											scope="col"
 											class="hidden px-4 py-2.5 text-xs font-semibold tracking-wider text-foreground uppercase sm:table-cell"
-											>Version</th
 										>
+											Version
+										</th>
 										<th
 											scope="col"
 											class="px-4 py-2.5 text-xs font-semibold tracking-wider text-foreground uppercase"
-											>Metrics</th
 										>
+											Metrics
+										</th>
 										<th
 											scope="col"
 											class="px-4 py-2.5 text-right text-xs font-semibold tracking-wider text-foreground uppercase"
-											>Actions</th
 										>
+											Actions
+										</th>
 									</tr>
 								</thead>
 								<tbody class="motion-stagger divide-y divide-border bg-card text-foreground">

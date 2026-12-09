@@ -164,8 +164,10 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			<button
 				type="button"
 				class="inline-flex h-7 items-center rounded-none bg-secondary px-3 text-xs text-foreground hover:bg-[var(--button-secondary-hover)]"
-				onclick={load}>Retry</button
+				onclick={load}
 			>
+				Retry
+			</button>
 		</div>
 	{/if}
 
@@ -194,9 +196,9 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 				<tbody>
 					{#each operations as op (op.id)}
 						<tr class="border-b border-card align-top text-foreground">
-							<td class="py-2 pr-4 font-mono whitespace-nowrap text-muted-foreground"
-								>{formatTimestamp(op.startedAt)}</td
-							>
+							<td class="py-2 pr-4 font-mono whitespace-nowrap text-muted-foreground">
+								{formatTimestamp(op.startedAt)}
+							</td>
 							<td class="py-2 pr-4 whitespace-nowrap">
 								<div class="font-mono">{op.kind}</div>
 								<div class="text-[11px] text-muted-foreground">{op.phase}</div>
@@ -209,9 +211,9 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 									class="mt-1 flex flex-wrap items-center gap-1 text-[11px] text-muted-foreground"
 								>
 									<span>gen {op.endpointGeneration}</span>
-									<CarbonTag type={correlationTagType(op.correlation)} size="sm"
-										>{op.correlation || 'unknown'}</CarbonTag
-									>
+									<CarbonTag type={correlationTagType(op.correlation)} size="sm">
+										{op.correlation || 'unknown'}
+									</CarbonTag>
 								</div>
 							</td>
 							<td class="max-w-[180px] truncate py-2 pr-4 font-mono" title={requestKeyTitle(op)}>
@@ -276,9 +278,9 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	}}
 >
 	{#snippet details()}
-		<label class="mb-1 block text-muted-foreground" for="operation-resolve-note"
-			>Note (optional)</label
-		>
+		<label class="mb-1 block text-muted-foreground" for="operation-resolve-note">
+			Note (optional)
+		</label>
 		<input
 			id="operation-resolve-note"
 			class="w-full rounded-none border border-border bg-card px-2 py-1 text-foreground outline-none focus:border-primary"

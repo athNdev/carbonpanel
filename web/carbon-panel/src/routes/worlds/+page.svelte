@@ -270,8 +270,10 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			<div class={['min-w-0 space-y-1', !scopedServerId && 'sm:col-span-2 lg:col-span-1']}>
 				<label
 					for="world-map-search"
-					class="block text-xs font-normal tracking-[0.32px] text-foreground">Search maps</label
+					class="block text-xs font-normal tracking-[0.32px] text-foreground"
 				>
+					Search maps
+				</label>
 				<CarbonSearch
 					id="world-map-search"
 					bind:value={search}
@@ -317,9 +319,9 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 						</p>
 					</div>
 					{#if search.trim() || serverFilter !== 'all' || stateFilter !== 'all'}
-						<CarbonButton kind="tertiary" size="sm" onclick={clearFilters}
-							>Reset filters</CarbonButton
-						>
+						<CarbonButton kind="tertiary" size="sm" onclick={clearFilters}>
+							Reset filters
+						</CarbonButton>
 					{/if}
 				</div>
 				<ul class="divide-y divide-border">
@@ -358,9 +360,9 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 									</div>
 								</div>
 								<div class="min-w-0 space-y-1">
-									<CarbonTag type={VIEW_STATE_TONE[view]} size="sm"
-										>{VIEW_STATE_LABEL[view]}</CarbonTag
-									>
+									<CarbonTag type={VIEW_STATE_TONE[view]} size="sm">
+										{VIEW_STATE_LABEL[view]}
+									</CarbonTag>
 									{#if renderer || target.freshness?.observedAt || target.lastRender}
 										<p class="text-xs break-words text-muted-foreground">
 											{[

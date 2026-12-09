@@ -430,27 +430,43 @@ one at https://mozilla.org/MPL/2.0/.
 		<CarbonDataTable>
 			{#snippet header()}
 				<tr class="border-b border-border">
-					<th scope="col" class="px-4 py-3 text-left text-xs font-semibold tracking-wider uppercase"
-						>Name</th
+					<th
+						scope="col"
+						class="px-4 py-3 text-left text-xs font-semibold tracking-wider uppercase"
 					>
-					<th scope="col" class="px-4 py-3 text-left text-xs font-semibold tracking-wider uppercase"
-						>Description</th
+						Name
+					</th>
+					<th
+						scope="col"
+						class="px-4 py-3 text-left text-xs font-semibold tracking-wider uppercase"
 					>
-					<th scope="col" class="px-4 py-3 text-left text-xs font-semibold tracking-wider uppercase"
-						>Type</th
+						Description
+					</th>
+					<th
+						scope="col"
+						class="px-4 py-3 text-left text-xs font-semibold tracking-wider uppercase"
 					>
-					<th scope="col" class="px-4 py-3 text-left text-xs font-semibold tracking-wider uppercase"
-						>Default</th
+						Type
+					</th>
+					<th
+						scope="col"
+						class="px-4 py-3 text-left text-xs font-semibold tracking-wider uppercase"
 					>
-					<th scope="col" class="px-4 py-3 text-left text-xs font-semibold tracking-wider uppercase"
-						>Permissions</th
+						Default
+					</th>
+					<th
+						scope="col"
+						class="px-4 py-3 text-left text-xs font-semibold tracking-wider uppercase"
 					>
+						Permissions
+					</th>
 					{#if canDelete}
 						<th
 							scope="col"
 							class="px-4 py-3 text-right text-xs font-semibold tracking-wider uppercase"
-							>Actions</th
 						>
+							Actions
+						</th>
 					{/if}
 				</tr>
 			{/snippet}
@@ -460,9 +476,9 @@ one at https://mozilla.org/MPL/2.0/.
 						<span class="block truncate" title={role.name}>{role.name}</span>
 					</td>
 					<td class="max-w-[240px] px-4 py-3 whitespace-nowrap text-muted-foreground">
-						<span class="block truncate" title={role.description || ''}
-							>{role.description || '-'}</span
-						>
+						<span class="block truncate" title={role.description || ''}>
+							{role.description || '-'}
+						</span>
 					</td>
 					<td class="px-4 py-3">
 						{#if role.isSystem}
@@ -497,9 +513,9 @@ one at https://mozilla.org/MPL/2.0/.
 								Edit ({role.permissions?.length || 0})
 							</CarbonButton>
 						{:else}
-							<span class="text-sm text-muted-foreground"
-								>{role.permissions?.length || 0} permissions</span
-							>
+							<span class="text-sm text-muted-foreground">
+								{role.permissions?.length || 0} permissions
+							</span>
 						{/if}
 					</td>
 					{#if canDelete}
@@ -556,9 +572,9 @@ one at https://mozilla.org/MPL/2.0/.
 				class="focus-ring h-4 w-4 shrink-0 cursor-pointer accent-primary"
 				bind:checked={newRoleForm.isDefault}
 			/>
-			<label for="role-default" class="font-sans text-sm text-foreground"
-				>Assign to new users by default</label
-			>
+			<label for="role-default" class="font-sans text-sm text-foreground">
+				Assign to new users by default
+			</label>
 		</div>
 	</div>
 
@@ -727,9 +743,9 @@ one at https://mozilla.org/MPL/2.0/.
 													/>
 													<span class="text-sm capitalize">{formatResourceName(ra.resource)}</span>
 													{#if count > 0}
-														<CarbonTag type="cool-gray" size="sm" class="ml-auto"
-															>{count}/{total}</CarbonTag
-														>
+														<CarbonTag type="cool-gray" size="sm" class="ml-auto">
+															{count}/{total}
+														</CarbonTag>
 													{/if}
 												</div>
 											</td>
@@ -796,9 +812,9 @@ one at https://mozilla.org/MPL/2.0/.
 										>
 											{formatResourceName(res)}
 											{#if isForeign}
-												<span class="text-xs normal-case opacity-60"
-													>via {formatResourceName(source)}</span
-												>
+												<span class="text-xs normal-case opacity-60">
+													via {formatResourceName(source)}
+												</span>
 											{/if}
 											<span class="text-xs opacity-75">({objectCount})</span>
 										</button>
@@ -835,11 +851,9 @@ one at https://mozilla.org/MPL/2.0/.
 															scope="col"
 															class="sticky left-0 z-10 w-50 border-r border-border bg-secondary px-3 py-2.5 text-left text-xs font-semibold tracking-wider uppercase"
 														>
-															<span class="capitalize"
-																>{formatResourceName(
-																	activeForeign ? activeSource : scopedResource
-																)}</span
-															>
+															<span class="capitalize">
+																{formatResourceName(activeForeign ? activeSource : scopedResource)}
+															</span>
 															{#if activeForeign}
 																<div class="text-xs font-normal text-muted-foreground normal-case">
 																	scoping {formatResourceName(scopedResource)}
@@ -853,9 +867,9 @@ one at https://mozilla.org/MPL/2.0/.
 																scope="col"
 																class="px-3 py-2.5 text-center text-xs font-semibold tracking-wider uppercase"
 															>
-																<span class="capitalize {coveredByGlobal ? 'opacity-50' : ''}"
-																	>{action}</span
-																>
+																<span class="capitalize {coveredByGlobal ? 'opacity-50' : ''}">
+																	{action}
+																</span>
 																{#if coveredByGlobal}
 																	<div class="text-xs font-normal text-muted-foreground">
 																		(global)

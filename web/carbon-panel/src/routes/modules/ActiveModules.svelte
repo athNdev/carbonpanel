@@ -207,19 +207,19 @@ one at https://mozilla.org/MPL/2.0/.
 
 	{#snippet activeHeader()}
 		<tr>
-			<th scope="col" class="px-4 py-3 text-xs font-semibold tracking-wider uppercase"
-				>Module / Server</th
-			>
+			<th scope="col" class="px-4 py-3 text-xs font-semibold tracking-wider uppercase">
+				Module / Server
+			</th>
 			<th scope="col" class="px-4 py-3 text-xs font-semibold tracking-wider uppercase">Template</th>
 			<th scope="col" class="px-4 py-3 text-xs font-semibold tracking-wider uppercase">Status</th>
 			<th scope="col" class="px-4 py-3 text-xs font-semibold tracking-wider uppercase">Memory</th>
 			<th scope="col" class="px-4 py-3 text-xs font-semibold tracking-wider uppercase">CPU</th>
-			<th scope="col" class="px-4 py-3 text-xs font-semibold tracking-wider uppercase"
-				>Auto-Start</th
-			>
-			<th scope="col" class="px-4 py-3 text-right text-xs font-semibold tracking-wider uppercase"
-				>Actions</th
-			>
+			<th scope="col" class="px-4 py-3 text-xs font-semibold tracking-wider uppercase">
+				Auto-Start
+			</th>
+			<th scope="col" class="px-4 py-3 text-right text-xs font-semibold tracking-wider uppercase">
+				Actions
+			</th>
 		</tr>
 	{/snippet}
 
@@ -270,9 +270,9 @@ one at https://mozilla.org/MPL/2.0/.
 							</div>
 							<div class="flex items-center gap-1.5 font-mono text-xs text-muted-foreground">
 								<Server class="h-3 w-3 shrink-0 text-accent-text" />
-								<span class="min-w-0 flex-1 truncate" title={module.serverName || module.serverId}
-									>{module.serverName || module.serverId}</span
-								>
+								<span class="min-w-0 flex-1 truncate" title={module.serverName || module.serverId}>
+									{module.serverName || module.serverId}
+								</span>
 							</div>
 						</div>
 					</td>

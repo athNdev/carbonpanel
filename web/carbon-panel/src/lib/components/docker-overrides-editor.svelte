@@ -325,8 +325,7 @@ one at https://mozilla.org/MPL/2.0/.
 							aria-describedby={jsonError ? 'docker-overrides-json-error' : undefined}
 							class="focus-ring min-h-50 w-full resize-none rounded-none border border-border bg-background px-4 py-2 font-mono text-xs text-foreground placeholder:text-muted-foreground aria-invalid:border-destructive {jsonError
 								? 'border-destructive'
-								: ''}"
-						></textarea>
+								: ''}"></textarea>
 						{#if jsonError}
 							<div
 								id="docker-overrides-json-error"

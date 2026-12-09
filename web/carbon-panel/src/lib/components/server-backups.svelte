@@ -220,11 +220,11 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 						<tr class="border-b border-border font-mono text-foreground">
 							<td class="max-w-[220px] truncate py-2 pr-4" title={backup.name}>
 								{backup.name}{#if backup.locked}
-									<span class="ml-2 border border-warning/50 px-1 text-xs text-warning-text"
-										>LOCKED</span
-									>
-								{/if}</td
-							>
+									<span class="ml-2 border border-warning/50 px-1 text-xs text-warning-text">
+										LOCKED
+									</span>
+								{/if}
+							</td>
 							<td class="py-2 pr-4 whitespace-nowrap">{formatTimestamp(backup.createdAt)}</td>
 							<td class="py-2 pr-4">{formatBytes(backup.sizeBytes)}</td>
 							<td class="py-2 pr-4">{backup.status}</td>

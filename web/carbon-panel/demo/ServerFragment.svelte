@@ -88,8 +88,10 @@
 					class="demo-reset"
 					onclick={reset}
 					aria-label="Reset example"
-					title="Reset example"><RotateCcw size={15} aria-hidden="true" /></button
+					title="Reset example"
 				>
+					<RotateCcw size={15} aria-hidden="true" />
+				</button>
 			</div>
 		</header>
 		<dl class="demo-metrics server-resources" aria-label="Sample server resources">
@@ -112,11 +114,11 @@
 			<ServerLifecycleActions {status} actionLoading={busy} onaction={act} />
 		</div>
 		<details class="server-activity" bind:open={showActivity}>
-			<summary
-				>Activity<span
-					>{busy ? 'In progress' : status === ServerStatus.RUNNING ? '3 online' : 'Stopped'}</span
-				></summary
-			>
+			<summary>
+				Activity<span>
+					{busy ? 'In progress' : status === ServerStatus.RUNNING ? '3 online' : 'Stopped'}
+				</span>
+			</summary>
 			<ol>
 				{#each activity as line (line)}<li>{line}</li>{/each}
 			</ol>

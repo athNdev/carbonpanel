@@ -535,9 +535,9 @@ one at https://mozilla.org/MPL/2.0/.
 							<div class="min-w-0 rounded-none border border-border bg-card p-3">
 								<div class="flex min-w-0 items-center justify-between gap-2">
 									<div class="flex min-w-0 items-center gap-2">
-										<span class="min-w-0 truncate text-sm font-medium text-foreground"
-											>{invite.description || 'Untitled'}</span
-										>
+										<span class="min-w-0 truncate text-sm font-medium text-foreground">
+											{invite.description || 'Untitled'}
+										</span>
 										<CarbonTag type={getStatusTagType(status)} size="sm">
 											{status}
 										</CarbonTag>
@@ -573,20 +573,18 @@ one at https://mozilla.org/MPL/2.0/.
 									</div>
 								</div>
 								<div class="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-									<span
-										>{invite.useCount}{invite.maxUses > 0 ? `/${invite.maxUses}` : '/\u221e'} uses</span
-									>
+									<span>
+										{invite.useCount}{invite.maxUses > 0 ? `/${invite.maxUses}` : '/\u221e'} uses
+									</span>
 									{#if invite.roles && invite.roles.length > 0}
 										<span class="text-muted-foreground/50">|</span>
 										<span>{invite.roles.join(', ')}</span>
 									{/if}
 									{#if invite.expiresAt}
 										<span class="text-muted-foreground/50">|</span>
-										<span
-											>{new Date(
-												Number(invite.expiresAt.seconds) * 1000
-											).toLocaleDateString()}</span
-										>
+										<span>
+											{new Date(Number(invite.expiresAt.seconds) * 1000).toLocaleDateString()}
+										</span>
 									{/if}
 								</div>
 							</div>
@@ -821,8 +819,9 @@ one at https://mozilla.org/MPL/2.0/.
 					class="flex items-center justify-between rounded-none border border-border bg-card p-4"
 				>
 					<div class="space-y-0.5">
-						<label for="edit-active" class="font-sans text-sm text-foreground">Account active</label
-						>
+						<label for="edit-active" class="font-sans text-sm text-foreground">
+							Account active
+						</label>
 						<p class="text-xs text-muted-foreground">Inactive accounts cannot log in</p>
 					</div>
 					<input

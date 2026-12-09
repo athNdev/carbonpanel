@@ -1508,9 +1508,9 @@ one at https://mozilla.org/MPL/2.0/.
 				{/if}
 				<div class="flex flex-wrap gap-2">
 					{#if !loading}
-						<CarbonButton href={resolve('/servers/[id]', { id: createdServer.id })}
-							>Open server</CarbonButton
-						>
+						<CarbonButton href={resolve('/servers/[id]', { id: createdServer.id })}>
+							Open server
+						</CarbonButton>
 						{#if setupTasks.some((task) => task.status === 'failed') || setupError || startError}
 							<CarbonButton kind="secondary" onclick={retrySetup}>
 								{startError ? 'Retry start' : setupError ? 'Retry setup' : 'Retry failed add-ons'}
@@ -1812,9 +1812,9 @@ one at https://mozilla.org/MPL/2.0/.
 										</p>
 										{#if modpackVersions.length > 0 || loadingModpackVersions}
 											<div class="mt-2 flex items-center gap-2">
-												<label for="preset-version" class="font-mono text-xs text-muted-foreground"
-													>Version</label
-												>
+												<label for="preset-version" class="font-mono text-xs text-muted-foreground">
+													Version
+												</label>
 												<select
 													id="preset-version"
 													value={selectedVersionId}
@@ -1867,9 +1867,9 @@ one at https://mozilla.org/MPL/2.0/.
 							for="description"
 							class="block font-mono text-xs font-semibold tracking-wider text-muted-foreground uppercase"
 						>
-							Description <span class="text-xs font-normal text-muted-foreground lowercase"
-								>(optional)</span
-							>
+							Description <span class="text-xs font-normal text-muted-foreground lowercase">
+								(optional)
+							</span>
 						</label>
 						<textarea
 							id="description"
@@ -2577,8 +2577,9 @@ one at https://mozilla.org/MPL/2.0/.
 													: 'border-border bg-background hover:bg-card'}"
 											>
 												<div class="flex items-center justify-between gap-2">
-													<span class="text-sm font-medium text-foreground">{destination.name}</span
-													>
+													<span class="text-sm font-medium text-foreground">
+														{destination.name}
+													</span>
 													{#if selectedNodeId === destination.id}
 														<CarbonTag type="blue" size="sm">SELECTED</CarbonTag>
 													{/if}
@@ -2628,8 +2629,9 @@ one at https://mozilla.org/MPL/2.0/.
 														{#if node.isLocal}
 															<span
 																class="py-0.2 bg-secondary px-1.5 font-mono text-xs text-muted-foreground"
-																>Local</span
 															>
+																Local
+															</span>
 														{/if}
 													</div>
 													<CarbonTag
@@ -2646,9 +2648,9 @@ one at https://mozilla.org/MPL/2.0/.
 													class="mt-1 flex items-center gap-1.5 font-mono text-xs text-muted-foreground"
 												>
 													{#if Number(node.availableMemoryMb) > 0}
-														<span class="text-emerald-400"
-															>{(Number(node.availableMemoryMb) / 1024).toFixed(1)} GB free</span
-														>
+														<span class="text-emerald-400">
+															{(Number(node.availableMemoryMb) / 1024).toFixed(1)} GB free
+														</span>
 													{:else if Number(node.maxMemoryMb) > 0}
 														<span
 															class={Number(node.maxMemoryMb) > Number(node.allocatedMemoryMb)
@@ -2664,9 +2666,9 @@ one at https://mozilla.org/MPL/2.0/.
 														</span>
 													{/if}
 													<span>•</span>
-													<span
-														>{(Number(node.allocatedMemoryMb) / 1024).toFixed(1)} GB allocated</span
-													>
+													<span>
+														{(Number(node.allocatedMemoryMb) / 1024).toFixed(1)} GB allocated
+													</span>
 												</div>
 											</button>
 										{/each}
@@ -2695,9 +2697,9 @@ one at https://mozilla.org/MPL/2.0/.
 								for="docker_image"
 								class="block font-mono text-xs font-semibold tracking-wider text-muted-foreground uppercase"
 							>
-								Docker Image <span class="text-xs font-normal text-muted-foreground lowercase"
-									>(Advanced)</span
-								>
+								Docker Image <span class="text-xs font-normal text-muted-foreground lowercase">
+									(Advanced)
+								</span>
 							</label>
 							<div class="relative">
 								<select
@@ -2746,9 +2748,9 @@ one at https://mozilla.org/MPL/2.0/.
 								/>
 								<div>
 									<span class="block text-xs font-medium text-foreground">Start Immediately</span>
-									<span class="block font-sans text-xs text-muted-foreground"
-										>Boot container upon creation</span
-									>
+									<span class="block font-sans text-xs text-muted-foreground">
+										Boot container upon creation
+									</span>
 								</div>
 							</label>
 
@@ -2767,9 +2769,9 @@ one at https://mozilla.org/MPL/2.0/.
 									/>
 									<div>
 										<span class="block text-xs font-medium text-foreground">Detached Mode</span>
-										<span class="block font-sans text-xs text-muted-foreground"
-											>Persists past daemon stop</span
-										>
+										<span class="block font-sans text-xs text-muted-foreground">
+											Persists past daemon stop
+										</span>
 									</div>
 								</label>
 							{/if}
@@ -2789,9 +2791,9 @@ one at https://mozilla.org/MPL/2.0/.
 								/>
 								<div>
 									<span class="block text-xs font-medium text-foreground">Auto Start</span>
-									<span class="block font-sans text-xs text-muted-foreground"
-										>Start when host daemon starts</span
-									>
+									<span class="block font-sans text-xs text-muted-foreground">
+										Start when host daemon starts
+									</span>
 								</div>
 							</label>
 
@@ -2806,9 +2808,9 @@ one at https://mozilla.org/MPL/2.0/.
 								/>
 								<div>
 									<span class="block text-xs font-medium text-foreground">Freeze on Idle</span>
-									<span class="block font-sans text-xs text-muted-foreground"
-										>Pause container when empty</span
-									>
+									<span class="block font-sans text-xs text-muted-foreground">
+										Pause container when empty
+									</span>
 								</div>
 							</label>
 
@@ -2823,9 +2825,9 @@ one at https://mozilla.org/MPL/2.0/.
 								/>
 								<div>
 									<span class="block text-xs font-medium text-foreground">Deep Sleep on Idle</span>
-									<span class="block font-sans text-xs text-muted-foreground"
-										>Stop container when empty</span
-									>
+									<span class="block font-sans text-xs text-muted-foreground">
+										Stop container when empty
+									</span>
 								</div>
 							</label>
 						</div>
@@ -2939,8 +2941,9 @@ one at https://mozilla.org/MPL/2.0/.
 													<span class="truncate" title={dp.fileName}>{dp.name}</span>
 													<span
 														class="shrink-0 font-mono text-[10px] tracking-wider text-muted-foreground uppercase"
-														>Local upload</span
 													>
+														Local upload
+													</span>
 												</span>
 												<button
 													type="button"
@@ -3009,9 +3012,9 @@ one at https://mozilla.org/MPL/2.0/.
 										{formData.mcVersion}. Required dependencies are checked when you select a
 										release.
 									</p>
-									<CarbonButton kind="secondary" onclick={() => (showModBrowser = true)}
-										>Browse & install</CarbonButton
-									>
+									<CarbonButton kind="secondary" onclick={() => (showModBrowser = true)}>
+										Browse & install
+									</CarbonButton>
 								{:else if selectedModpack}
 									<p class="text-sm text-muted-foreground">
 										The modpack provisions its own mods on first boot. Open the server’s Mods tab
@@ -3022,17 +3025,17 @@ one at https://mozilla.org/MPL/2.0/.
 										Remove the custom Docker game type, Minecraft version, entrypoint, or command to
 										browse compatible mods during setup.
 									</p>
-									<CarbonButton kind="tertiary" onclick={() => goToStep(3)}
-										>Review runtime settings</CarbonButton
-									>
+									<CarbonButton kind="tertiary" onclick={() => goToStep(3)}>
+										Review runtime settings
+									</CarbonButton>
 								{:else}
 									<p class="text-sm text-muted-foreground">
 										Choose Fabric, Forge, NeoForge, or Quilt and a Minecraft version to add mods
 										during setup.
 									</p>
-									<CarbonButton kind="tertiary" onclick={() => goToStep(1)}
-										>Choose game engine</CarbonButton
-									>
+									<CarbonButton kind="tertiary" onclick={() => goToStep(1)}>
+										Choose game engine
+									</CarbonButton>
 								{/if}
 								{#if selectedMods.length > 0}
 									<!-- Same result-row idiom as the browser dialog and the studio:
@@ -3052,13 +3055,13 @@ one at https://mozilla.org/MPL/2.0/.
 												state="queued"
 											>
 												{#snippet badges()}
-													<CarbonTag type="gray" size="sm" class="normal-case"
-														>v{mod.versionLabel}</CarbonTag
-													>
+													<CarbonTag type="gray" size="sm" class="normal-case">
+														v{mod.versionLabel}
+													</CarbonTag>
 													{#if mod.files.length > 1}
-														<CarbonTag type="gray" size="sm" class="normal-case"
-															>{mod.files.length - 1} required dependencies</CarbonTag
-														>
+														<CarbonTag type="gray" size="sm" class="normal-case">
+															{mod.files.length - 1} required dependencies
+														</CarbonTag>
 													{/if}
 												{/snippet}
 												{#snippet actions()}
@@ -3069,8 +3072,10 @@ one at https://mozilla.org/MPL/2.0/.
 														onclick={() =>
 															(selectedMods = selectedMods.filter(
 																(item) => item.project !== mod.project
-															))}>Remove</CarbonButton
+															))}
 													>
+														Remove
+													</CarbonButton>
 												{/snippet}
 											</ModsCatalogResultCard>
 										{/each}
@@ -3086,9 +3091,9 @@ one at https://mozilla.org/MPL/2.0/.
 								<CarbonInlineLoading description="Loading module templates…" />
 							{:else if modulesError}
 								<p class="text-sm text-destructive-text" role="status">{modulesError}</p>
-								<CarbonButton kind="secondary" onclick={loadModules}
-									>Retry module templates</CarbonButton
-								>
+								<CarbonButton kind="secondary" onclick={loadModules}>
+									Retry module templates
+								</CarbonButton>
 							{:else if moduleTemplates.length === 0}
 								<p class="text-sm text-muted-foreground">
 									This panel has no module templates available for setup.
@@ -3265,9 +3270,9 @@ one at https://mozilla.org/MPL/2.0/.
 						: 'No matching modpacks in the library'}
 				</p>
 				<p class="mt-1 text-xs text-muted-foreground">
-					Use the <a href={resolve('/modpacks')} class="text-accent-text underline"
-						>Modpacks Library</a
-					> to sync providers or import a pack.
+					Use the <a href={resolve('/modpacks')} class="text-accent-text underline">
+						Modpacks Library
+					</a> to sync providers or import a pack.
 				</p>
 			</div>
 		{:else}
@@ -3310,27 +3315,29 @@ one at https://mozilla.org/MPL/2.0/.
 			aria-label="Modpack pages"
 			class="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3"
 		>
-			<span class="text-xs text-muted-foreground"
-				>{(libraryPage - 1) * libraryPageSize + 1}–{Math.min(
+			<span class="text-xs text-muted-foreground">
+				{(libraryPage - 1) * libraryPageSize + 1}–{Math.min(
 					libraryPage * libraryPageSize,
 					libraryTotal
-				)} of {libraryTotal}</span
-			>
+				)} of {libraryTotal}
+			</span>
 			<div class="flex gap-2">
 				<CarbonButton
 					kind="tertiary"
 					size="sm"
 					disabled={libraryPage === 1}
 					onclick={() => searchLibraryModpacks(libraryPage - 1, libraryActiveQuery)}
-					>Previous page</CarbonButton
 				>
+					Previous page
+				</CarbonButton>
 				<CarbonButton
 					kind="tertiary"
 					size="sm"
 					disabled={libraryPage * libraryPageSize >= libraryTotal}
 					onclick={() => searchLibraryModpacks(libraryPage + 1, libraryActiveQuery)}
-					>Next page</CarbonButton
 				>
+					Next page
+				</CarbonButton>
 			</div>
 		</nav>
 	{/if}

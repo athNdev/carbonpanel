@@ -82,9 +82,9 @@ one at https://mozilla.org/MPL/2.0/.
 					<span class="item-icon"><Icon size={16} strokeWidth={1.5} aria-hidden="true" /></span>
 					<div class="item-content">
 						<div class="item-meta">
-							<span>{labels[item.kind ?? ''] ?? item.kind ?? 'Change'}</span>{#if item.action}<span
-									>{item.action}</span
-								>{/if}
+							<span>{labels[item.kind ?? ''] ?? item.kind ?? 'Change'}</span>{#if item.action}<span>
+									{item.action}
+								</span>{/if}
 						</div>
 						<p class="item-title">{item.summary}</p>
 						{#if item.before !== undefined && item.after !== undefined}
@@ -103,8 +103,9 @@ one at https://mozilla.org/MPL/2.0/.
 						onclick={() => discardStaged(item.id)}
 						aria-label={`${phase === 'draft' ? 'Remove' : 'Discard'} ${item.summary}`}
 						title={phase === 'draft' ? 'Remove change' : 'Discard change'}
-						><X size={14} aria-hidden="true" /></CarbonButton
 					>
+						<X size={14} aria-hidden="true" />
+					</CarbonButton>
 				</li>
 			{/each}
 		</ul>
@@ -133,32 +134,32 @@ one at https://mozilla.org/MPL/2.0/.
 				<legend><Clock3 size={13} aria-hidden="true" /> Apply window</legend>
 				<div class="window-choices">
 					{#each [{ value: 'next', label: 'Next restart' }, { value: 'idle', label: 'When empty' }, { value: 'time', label: 'Pick a time' }] as option (option.value)}
-						<label class:selected={applyWindow === option.value}
-							><input
+						<label class:selected={applyWindow === option.value}>
+							<input
 								type="radio"
 								name={windowId}
 								value={option.value}
 								bind:group={applyWindow}
-							/><span>{option.label}</span></label
-						>
+							/><span>{option.label}</span>
+						</label>
 					{/each}
 				</div>
 				{#if applyWindow === 'time'}
-					<label class="window-input"
-						>Date and time <span class="window-hint">Local time, saved as UTC</span><input
+					<label class="window-input">
+						Date and time <span class="window-hint">Local time, saved as UTC</span><input
 							type="datetime-local"
 							bind:value={applyAtLocal}
-						/></label
-					>
+						/>
+					</label>
 				{:else if applyWindow === 'idle'}
-					<label class="window-input"
-						>Minutes with nobody online<input
+					<label class="window-input">
+						Minutes with nobody online<input
 							type="number"
 							min="1"
 							step="1"
 							bind:value={idleMinutes}
-						/></label
-					>
+						/>
+					</label>
 				{/if}
 			</fieldset>
 		{/if}
@@ -182,9 +183,9 @@ one at https://mozilla.org/MPL/2.0/.
 	</div>
 	{#if batchOpen || actions}
 		<footer class="inventory-actions">
-			{#if batchOpen}<CarbonButton kind="ghost" size="sm" onclick={() => discardStaged('')}
-					>{phase === 'draft' ? 'Clear batch' : 'Discard batch'}</CarbonButton
-				>{/if}
+			{#if batchOpen}<CarbonButton kind="ghost" size="sm" onclick={() => discardStaged('')}>
+					{phase === 'draft' ? 'Clear batch' : 'Discard batch'}
+				</CarbonButton>{/if}
 			{#if actions}<div class="primary-actions">{@render actions()}</div>{/if}
 		</footer>
 	{/if}

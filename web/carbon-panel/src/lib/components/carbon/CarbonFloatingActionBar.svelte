@@ -768,8 +768,10 @@
 	bind:this={focusAnchor}
 	tabindex="-1"
 	class="schedule-focus-anchor"
-	data-schedule-focus-anchor="bar">Unsaved changes</span
+	data-schedule-focus-anchor="bar"
 >
+	Unsaved changes
+</span>
 
 {#if dirtyCount > 0}
 	<div
@@ -791,14 +793,16 @@
 					role="alert"
 					class="flex min-w-0 flex-wrap items-center gap-2 border-b border-border bg-card px-3 py-2 text-xs text-destructive-text sm:px-4"
 				>
-					<span class="min-w-0 [overflow-wrap:anywhere]"
-						>Could not read scheduled changes. {batch.error}</span
-					>
+					<span class="min-w-0 [overflow-wrap:anywhere]">
+						Could not read scheduled changes. {batch.error}
+					</span>
 					<button
 						type="button"
 						class="focus-ring min-h-8 border border-border bg-background px-2 font-sans text-xs text-foreground hover:bg-accent"
-						onclick={() => serverId && void loadScheduledBatch(serverId)}>Retry</button
+						onclick={() => serverId && void loadScheduledBatch(serverId)}
 					>
+						Retry
+					</button>
 				</div>
 			{/if}
 			<div
@@ -811,10 +815,10 @@
 				>
 					<div class="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
 						<h2 class="text-sm leading-5 font-semibold text-foreground">Unsaved changes</h2>
-						<span class="font-mono text-xs text-accent-text"
-							>{dirtyCount}
-							{dirtyCount === 1 ? 'section' : 'sections'}</span
-						>
+						<span class="font-mono text-xs text-accent-text">
+							{dirtyCount}
+							{dirtyCount === 1 ? 'section' : 'sections'}
+						</span>
 					</div>
 					<div class="flex min-w-0 flex-wrap items-center gap-1.5">
 						{#each dirtyList as entry (entry.id)}
@@ -846,9 +850,9 @@
 										<span>Restart required: {timing.restart.join(', ')}.</span>
 									{/if}
 									{#if timing.blocked && timing.blocked.length > 0}
-										<span data-timing-blocked
-											>Needs server stopped: {timing.blocked.join(', ')}.</span
-										>
+										<span data-timing-blocked>
+											Needs server stopped: {timing.blocked.join(', ')}.
+										</span>
 									{/if}
 									{#if timing.invalid && timing.invalid.length > 0}
 										<span data-timing-invalid>Fix before saving: {timing.invalid.join(', ')}.</span>
@@ -885,9 +889,9 @@
 							onclick={() => (scheduleOpen = true)}
 						>
 							<CalendarClock class="h-3.5 w-3.5" aria-hidden="true" />
-							<span
-								>{scheduleNextRestartOnly ? 'Schedule for next restart' : 'Schedule changes'}</span
-							>
+							<span>
+								{scheduleNextRestartOnly ? 'Schedule for next restart' : 'Schedule changes'}
+							</span>
 						</button>
 					{/if}
 					{#if canAddToBatch}
@@ -952,8 +956,8 @@
 						{:else}
 							<Save class="h-3.5 w-3.5" aria-hidden="true" />
 						{/if}
-						<span
-							>{!canSave
+						<span>
+							{!canSave
 								? 'Save'
 								: pendingBatch
 									? hasUnsavable
@@ -963,8 +967,8 @@
 										? 'Save now'
 										: dirtyCount > 1
 											? 'Save all'
-											: 'Save'}</span
-						>
+											: 'Save'}
+						</span>
 					</button>
 				</div>
 			</div>

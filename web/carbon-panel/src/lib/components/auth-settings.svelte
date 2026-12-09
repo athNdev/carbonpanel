@@ -368,9 +368,9 @@ one at https://mozilla.org/MPL/2.0/.
 					class="flex items-center justify-between rounded-none border border-border bg-card p-3"
 				>
 					<div class="space-y-0.5">
-						<label for="session-timeout-hours" class="font-sans text-sm text-foreground"
-							>Session timeout</label
-						>
+						<label for="session-timeout-hours" class="font-sans text-sm text-foreground">
+							Session timeout
+						</label>
 						<p class="text-xs text-muted-foreground">How long sessions remain valid</p>
 					</div>
 					{#if canEdit}
@@ -570,8 +570,9 @@ one at https://mozilla.org/MPL/2.0/.
 							target="_blank"
 							rel="noopener noreferrer"
 							class="text-accent-text underline hover:text-[var(--tag-blue-text)]"
-							>carbon-panel docs</a
-						>.
+						>
+							carbon-panel docs
+						</a>.
 					</p>
 				{/if}
 			</div>

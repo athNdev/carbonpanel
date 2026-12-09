@@ -946,9 +946,9 @@ one at https://mozilla.org/MPL/2.0/.
 
 			<div class="flex items-center justify-between gap-4 border border-border bg-card p-3">
 				<div class="space-y-0.5 pr-4">
-					<label for="detached" class="cursor-pointer font-sans text-sm text-foreground"
-						>Detached Mode</label
-					>
+					<label for="detached" class="cursor-pointer font-sans text-sm text-foreground">
+						Detached Mode
+					</label>
 					<p class="text-xs text-muted-foreground">
 						Server continues running when Carbon Panel stops (not available for proxied servers)
 					</p>
@@ -978,9 +978,9 @@ one at https://mozilla.org/MPL/2.0/.
 
 			<div class="flex items-center justify-between gap-4 border border-border bg-card p-3">
 				<div class="space-y-0.5 pr-4">
-					<label for="auto_start" class="cursor-pointer font-sans text-sm text-foreground"
-						>Auto Start</label
-					>
+					<label for="auto_start" class="cursor-pointer font-sans text-sm text-foreground">
+						Auto Start
+					</label>
 					<p class="text-xs text-muted-foreground">
 						Automatically start when Carbon Panel starts{formData.detached
 							? ' (disabled for detached servers)'
@@ -1014,9 +1014,9 @@ one at https://mozilla.org/MPL/2.0/.
 
 				<div class="flex items-center justify-between gap-4 border border-border bg-card p-3">
 					<div class="space-y-0.5 pr-4">
-						<label for="auto_hibernate" class="cursor-pointer font-sans text-sm text-foreground"
-							>Freeze on Idle</label
-						>
+						<label for="auto_hibernate" class="cursor-pointer font-sans text-sm text-foreground">
+							Freeze on Idle
+						</label>
 						<p class="text-xs text-muted-foreground">
 							Pause the container after N idle minutes (wakes on player join)
 						</p>
@@ -1046,9 +1046,9 @@ one at https://mozilla.org/MPL/2.0/.
 
 				<div class="flex items-center justify-between gap-4 border border-border bg-card p-3">
 					<div class="space-y-0.5 pr-4">
-						<label for="auto_deep_sleep" class="cursor-pointer font-sans text-sm text-foreground"
-							>Deep Sleep on Idle</label
-						>
+						<label for="auto_deep_sleep" class="cursor-pointer font-sans text-sm text-foreground">
+							Deep Sleep on Idle
+						</label>
 						<p class="text-xs text-muted-foreground">
 							Stop the container after N idle minutes (zero RAM; boots on join, held up to ~25s)
 						</p>
@@ -1113,9 +1113,9 @@ one at https://mozilla.org/MPL/2.0/.
 				<div>
 					<span class="text-muted-foreground">Current Node:</span>
 					<div class="mt-1 flex min-w-0 flex-wrap items-center gap-2">
-						<span class="min-w-0 text-sm font-semibold [overflow-wrap:anywhere] text-foreground"
-							>{server.nodeId || 'unassigned'}</span
-						>
+						<span class="min-w-0 text-sm font-semibold [overflow-wrap:anywhere] text-foreground">
+							{server.nodeId || 'unassigned'}
+						</span>
 						{#if nodes.find((n) => n.id === server.nodeId)?.isLocal}
 							<CarbonTag type="gray" size="sm">Local</CarbonTag>
 						{/if}
@@ -1188,8 +1188,9 @@ one at https://mozilla.org/MPL/2.0/.
 						<label
 							for="force_migrate"
 							class="cursor-pointer font-sans text-xs text-muted-foreground"
-							>Bypass capacity checks</label
 						>
+							Bypass capacity checks
+						</label>
 					</div>
 				</div>
 

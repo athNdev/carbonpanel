@@ -297,9 +297,9 @@ one at https://mozilla.org/MPL/2.0/.
 			</h2>
 			<p class="mt-0.5 font-sans text-xs text-muted-foreground">
 				All ConnectRPC services in the live spec · procedure root
-				<span class="font-mono text-muted-foreground"
-					>/carbonpanel.v1.&lt;Service&gt;/&lt;Method&gt;</span
-				>
+				<span class="font-mono text-muted-foreground">
+					/carbonpanel.v1.&lt;Service&gt;/&lt;Method&gt;
+				</span>
 			</p>
 		</div>
 		<div class="motion-stagger-fade grid gap-px bg-secondary sm:grid-cols-2 lg:grid-cols-3">
@@ -333,28 +333,28 @@ one at https://mozilla.org/MPL/2.0/.
 			<table class="w-full border-collapse text-left font-sans text-sm">
 				<thead class="border-b border-border bg-secondary text-foreground">
 					<tr>
-						<th scope="col" class="px-4 py-2.5 text-xs font-semibold tracking-wider uppercase"
-							>Method</th
-						>
-						<th scope="col" class="px-4 py-2.5 text-xs font-semibold tracking-wider uppercase"
-							>Path</th
-						>
-						<th scope="col" class="px-4 py-2.5 text-xs font-semibold tracking-wider uppercase"
-							>Description</th
-						>
+						<th scope="col" class="px-4 py-2.5 text-xs font-semibold tracking-wider uppercase">
+							Method
+						</th>
+						<th scope="col" class="px-4 py-2.5 text-xs font-semibold tracking-wider uppercase">
+							Path
+						</th>
+						<th scope="col" class="px-4 py-2.5 text-xs font-semibold tracking-wider uppercase">
+							Description
+						</th>
 					</tr>
 				</thead>
 				<tbody class="divide-y divide-border bg-card text-foreground">
 					{#each restEndpoints as endpoint (endpoint.method + endpoint.path)}
 						<tr class="transition-colors hover:bg-accent">
 							<td class="px-4 py-3 align-middle">
-								<CarbonTag type={restTagType(endpoint.method)} size="sm"
-									>{endpoint.method}</CarbonTag
-								>
+								<CarbonTag type={restTagType(endpoint.method)} size="sm">
+									{endpoint.method}
+								</CarbonTag>
 							</td>
-							<td class="px-4 py-3 align-middle font-mono text-xs text-muted-foreground"
-								>{endpoint.path}</td
-							>
+							<td class="px-4 py-3 align-middle font-mono text-xs text-muted-foreground">
+								{endpoint.path}
+							</td>
 							<td class="px-4 py-3 align-middle text-xs text-muted-foreground">{endpoint.blurb}</td>
 						</tr>
 					{/each}

@@ -205,15 +205,14 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	<!-- Stage form -->
 	<div class="space-y-3 rounded-none border border-border bg-background p-3">
 		<div class="space-y-1.5">
-			<label class="text-xs font-normal tracking-[0.32px] text-muted-foreground"
-				>Config diff (JSON, vs live config)</label
-			>
+			<label class="text-xs font-normal tracking-[0.32px] text-muted-foreground">
+				Config diff (JSON, vs live config)
+			</label>
 			<textarea
 				bind:value={stageJson}
 				rows={4}
 				class="w-full rounded-none border-b border-border bg-card p-3 font-mono text-xs text-foreground focus:border-primary focus:outline-none"
-				placeholder={'{"motd": "Event night!"}'}
-			></textarea>
+				placeholder={'{"motd": "Event night!"}'}></textarea>
 		</div>
 		<div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
 			<CarbonSelect label="Apply mode" bind:value={stageMode}>

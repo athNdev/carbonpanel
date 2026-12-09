@@ -363,9 +363,9 @@ one at https://mozilla.org/MPL/2.0/.
 									{/if}
 									<p class="truncate text-sm text-muted-foreground">
 										{module.templateName}{#if module.createdByUsername}
-											<span class="ml-2 text-muted-foreground/60"
-												>by {module.createdByUsername}</span
-											>
+											<span class="ml-2 text-muted-foreground/60">
+												by {module.createdByUsername}
+											</span>
 										{/if}
 									</p>
 								</div>
@@ -459,9 +459,9 @@ one at https://mozilla.org/MPL/2.0/.
 								{/if}
 								{#if module.status === ModuleStatus.RUNNING && module.memoryUsage > 0}
 									<div class="flex items-center gap-3 text-muted-foreground">
-										<span
-											><Cpu class="mr-1 inline h-3 w-3" />{module.memoryUsage.toFixed(0)} MB</span
-										>
+										<span>
+											<Cpu class="mr-1 inline h-3 w-3" />{module.memoryUsage.toFixed(0)} MB
+										</span>
 										<span>CPU: {module.cpuPercent.toFixed(1)}%</span>
 									</div>
 								{/if}
@@ -503,11 +503,9 @@ one at https://mozilla.org/MPL/2.0/.
 									{#if module.eventHooks && module.eventHooks.length > 0}
 										<div class="flex items-center gap-1.5 text-muted-foreground">
 											<Zap class="h-3 w-3" />
-											<span
-												>{module.eventHooks.length} hook{module.eventHooks.length > 1
-													? 's'
-													: ''}</span
-											>
+											<span>
+												{module.eventHooks.length} hook{module.eventHooks.length > 1 ? 's' : ''}
+											</span>
 											<span class="text-muted-foreground/60">
 												({module.eventHooks.map((h) => getEventTypeLabel(h.event)).join(', ')})
 											</span>
