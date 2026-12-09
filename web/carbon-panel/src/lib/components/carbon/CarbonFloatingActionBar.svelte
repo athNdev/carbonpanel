@@ -136,9 +136,20 @@
 	 */
 	const dirtyTimings = $derived(
 		dirtyList.flatMap((entry) => {
-			const timing: DirtySectionSaveTiming | null = entry.saveTiming?.() ?? null;
-			if (!timing || (timing.immediate.length === 0 && timing.restart.length === 0)) return [];
-			return [{ entry, timing }];
+			const registered: DirtySectionSaveTiming | null = entry.saveTiming?.() ?? null;
+			if (!registered) return [];
+			// Sections own the per-field split. A valid restart field stays in
+			// the restart group even while a sibling field (or a missing
+			// capability) withholds the schedule action; only the field's own
+			// invalid value moves it to the fix group. The action gate below is
+			// independent.
+			const visible =
+				registered.immediate.length +
+				registered.restart.length +
+				(registered.blocked?.length ?? 0) +
+				(registered.invalid?.length ?? 0);
+			if (visible === 0) return [];
+			return [{ entry, timing: registered }];
 		})
 	);
 	const hasRestartTiming = $derived(dirtyTimings.some(({ timing }) => timing.restart.length > 0));
@@ -709,6 +720,14 @@
 									{/if}
 									{#if timing.restart.length > 0}
 										<span>Restart required: {timing.restart.join(', ')}.</span>
+									{/if}
+									{#if timing.blocked && timing.blocked.length > 0}
+										<span data-timing-blocked
+											>Needs server stopped: {timing.blocked.join(', ')}.</span
+										>
+									{/if}
+									{#if timing.invalid && timing.invalid.length > 0}
+										<span data-timing-invalid>Fix before saving: {timing.invalid.join(', ')}.</span>
 									{/if}
 								</p>
 							{/each}
