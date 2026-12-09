@@ -391,6 +391,132 @@ func TestCancelExecutionRequiresServerAuthorization(t *testing.T) {
 	assert.Equal(t, storage.ExecutionStatusCancelled, stored.Status)
 }
 
+func TestDeleteTaskRequiresServerAuthorization(t *testing.T) {
+	svc, ownServer, enforcer := setupTaskTestServiceAuthorized(t)
+	otherServer := createTestServer(t, svc.store, "other-delete-server")
+	ctx := taskAdminContext()
+
+	ownTask := createTestTask(t, svc, ctx, ownServer.ID, "own-delete-task")
+	otherTask := createTestTask(t, svc, ctx, otherServer.ID, "other-delete-task")
+
+	require.NoError(t, enforcer.SetPermissionsForRole("scoped-task-deleter", []rbac.Permission{
+		{Resource: rbac.ResourceTasks, Action: rbac.ActionDelete, ObjectID: ownServer.ID},
+	}))
+	scoped := auth.WithUser(context.Background(), &auth.AuthenticatedUser{
+		ID: "u-scoped", Username: "scoped", Roles: []string{"scoped-task-deleter"},
+	})
+
+	// The request only carries the task id, so the owning server must be
+	// resolved from the stored row: another server's task stays denied.
+	_, err := svc.DeleteTask(scoped, connect.NewRequest(&v1.DeleteTaskRequest{Id: otherTask.Id}))
+	require.Error(t, err)
+	assert.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err))
+
+	stored, err := svc.store.GetScheduledTask(context.Background(), otherTask.Id)
+	require.NoError(t, err, "denied delete must not remove the task")
+	assert.Equal(t, "other-delete-task", stored.Name)
+
+	// Positive control: the same caller can delete a task on its own server.
+	_, err = svc.DeleteTask(scoped, connect.NewRequest(&v1.DeleteTaskRequest{Id: ownTask.Id}))
+	require.NoError(t, err)
+
+	_, err = svc.store.GetScheduledTask(context.Background(), ownTask.Id)
+	assert.ErrorIs(t, err, storage.ErrScheduledTaskNotFound)
+}
+
+func TestToggleTaskRequiresServerAuthorization(t *testing.T) {
+	svc, ownServer, enforcer := setupTaskTestServiceAuthorized(t)
+	otherServer := createTestServer(t, svc.store, "other-toggle-server")
+	ctx := taskAdminContext()
+
+	ownTask := createTestTask(t, svc, ctx, ownServer.ID, "own-toggle-task")
+	otherTask := createTestTask(t, svc, ctx, otherServer.ID, "other-toggle-task")
+
+	before, err := svc.store.GetScheduledTask(context.Background(), otherTask.Id)
+	require.NoError(t, err)
+
+	require.NoError(t, enforcer.SetPermissionsForRole("scoped-task-toggler", []rbac.Permission{
+		{Resource: rbac.ResourceTasks, Action: rbac.ActionUpdate, ObjectID: ownServer.ID},
+	}))
+	scoped := auth.WithUser(context.Background(), &auth.AuthenticatedUser{
+		ID: "u-scoped", Username: "scoped", Roles: []string{"scoped-task-toggler"},
+	})
+
+	_, err = svc.ToggleTask(scoped, connect.NewRequest(&v1.ToggleTaskRequest{
+		Id: otherTask.Id, Status: v1.TaskStatus_TASK_STATUS_DISABLED,
+	}))
+	require.Error(t, err)
+	assert.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err))
+
+	stored, err := svc.store.GetScheduledTask(context.Background(), otherTask.Id)
+	require.NoError(t, err)
+	assert.Equal(t, before.Status, stored.Status, "denied toggle must not change the enabled flag")
+
+	// Positive control: the same caller can toggle a task on its own server.
+	res, err := svc.ToggleTask(scoped, connect.NewRequest(&v1.ToggleTaskRequest{
+		Id: ownTask.Id, Status: v1.TaskStatus_TASK_STATUS_DISABLED,
+	}))
+	require.NoError(t, err)
+	assert.Equal(t, v1.TaskStatus_TASK_STATUS_DISABLED, res.Msg.Task.Status)
+
+	stored, err = svc.store.GetScheduledTask(context.Background(), ownTask.Id)
+	require.NoError(t, err)
+	assert.Equal(t, storage.TaskStatusDisabled, stored.Status)
+}
+
+func TestTriggerTaskRequiresServerAuthorization(t *testing.T) {
+	svc, ownServer, enforcer := setupTaskTestServiceAuthorized(t)
+	otherServer := createTestServer(t, svc.store, "other-trigger-server")
+	ctx := taskAdminContext()
+
+	// Command tasks are forced online-only at creation, so on this fixture's
+	// stopped server a permitted manual trigger records a skipped execution
+	// instead of touching Docker. That still proves the trigger was accepted.
+	newCommandTask := func(serverID, name string) *v1.ScheduledTask {
+		res, err := svc.CreateTask(ctx, connect.NewRequest(&v1.CreateTaskRequest{
+			ServerId:     serverID,
+			Name:         name,
+			Schedule:     v1.ScheduleType_SCHEDULE_TYPE_INTERVAL,
+			IntervalSecs: 3600,
+			TaskType:     v1.TaskType_TASK_TYPE_COMMAND,
+			Config:       `{"command":"list"}`,
+		}))
+		require.NoError(t, err)
+		return res.Msg.Task
+	}
+	ownTask := newCommandTask(ownServer.ID, "own-trigger-task")
+	otherTask := newCommandTask(otherServer.ID, "other-trigger-task")
+
+	require.NoError(t, enforcer.SetPermissionsForRole("scoped-task-triggerer", []rbac.Permission{
+		{Resource: rbac.ResourceTasks, Action: rbac.ActionUpdate, ObjectID: ownServer.ID},
+	}))
+	scoped := auth.WithUser(context.Background(), &auth.AuthenticatedUser{
+		ID: "u-scoped", Username: "scoped", Roles: []string{"scoped-task-triggerer"},
+	})
+
+	_, err := svc.TriggerTask(scoped, connect.NewRequest(&v1.TriggerTaskRequest{Id: otherTask.Id}))
+	require.Error(t, err)
+	assert.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err))
+
+	// The denial happens before the scheduler is called, so no execution row
+	// may exist for the other server's task.
+	executions, err := svc.store.ListTaskExecutions(context.Background(), otherTask.Id, 10)
+	require.NoError(t, err)
+	assert.Empty(t, executions, "denied trigger must not start an execution")
+
+	// Positive control: the same caller can trigger a task on its own server.
+	res, err := svc.TriggerTask(scoped, connect.NewRequest(&v1.TriggerTaskRequest{Id: ownTask.Id}))
+	require.NoError(t, err)
+	require.NotNil(t, res.Msg.Execution)
+	assert.Equal(t, ownTask.Id, res.Msg.Execution.TaskId)
+	assert.Equal(t, v1.ExecutionStatus_EXECUTION_STATUS_SKIPPED, res.Msg.Execution.Status)
+
+	executions, err = svc.store.ListTaskExecutions(context.Background(), ownTask.Id, 10)
+	require.NoError(t, err)
+	require.Len(t, executions, 1)
+	assert.Equal(t, storage.ExecutionStatusSkipped, executions[0].Status)
+}
+
 func TestTaskMutationWritesAuditRow(t *testing.T) {
 	svc, server, _ := setupTaskTestServiceAuthorized(t)
 	ctx := taskAdminContext()
