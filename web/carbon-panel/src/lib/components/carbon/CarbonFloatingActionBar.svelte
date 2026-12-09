@@ -16,7 +16,7 @@
 -->
 
 <script lang="ts">
-	import { onMount, tick } from 'svelte';
+	import { onMount, tick, untrack } from 'svelte';
 	import { get } from 'svelte/store';
 	import { fly } from 'svelte/transition';
 	import { cubicOut } from 'svelte/easing';
@@ -82,7 +82,21 @@
 	let scheduleOpen = $state(false);
 	let addingToBatch = $state(false);
 	let shaking = $state(false);
+	type TimingScheduleVoice = 'ready' | 'loading' | 'unavailable';
+
 	let announcement = $state('');
+	/**
+	 * OSS-550: spoken timing state lives outside the reactive graph. Only a
+	 * settled plan change may write to the live region, and an action result
+	 * holds the region until the plan itself changes.
+	 */
+	const timingSettleMs = 700;
+	let announcedTiming = '';
+	let heldTiming: string | null = null;
+	let spokenScheduleVoice: TimingScheduleVoice = 'ready';
+	let timingBaseline = false;
+	let timingTimer: number | undefined;
+	let actionEpoch = 0;
 	let barHost = $state<HTMLDivElement | null>(null);
 	let focusAnchor = $state<HTMLElement | null>(null);
 	let focusTarget = $derived(restoreFocusTo ?? focusAnchor);
@@ -153,6 +167,63 @@
 		})
 	);
 	const hasRestartTiming = $derived(dirtyTimings.some(({ timing }) => timing.restart.length > 0));
+	/** Which schedule-state sentence the visible timing block is showing. */
+	const timingScheduleVoice = $derived<TimingScheduleVoice>(
+		hasRestartTiming
+			? batchError
+				? 'unavailable'
+				: batchLoading && !batchLoaded
+					? 'loading'
+					: 'ready'
+			: 'ready'
+	);
+	/**
+	 * One spoken sentence for the settled field plan, mirroring the visible
+	 * timing copy. Empty when no section reports a timing split, so a fully
+	 * blank draft never produces speech.
+	 */
+	function timingSentenceOf(): string {
+		const sections = dirtyTimings
+			.map(({ entry, timing }) => {
+				const parts: string[] = [];
+				if (timing.immediate.length > 0) parts.push(`Saves now ${timing.immediate.join(', ')}`);
+				if (timing.restart.length > 0) parts.push(`Restart required ${timing.restart.join(', ')}`);
+				if (timing.blocked && timing.blocked.length > 0)
+					parts.push(`Needs server stopped ${timing.blocked.join(', ')}`);
+				if (timing.invalid && timing.invalid.length > 0)
+					parts.push(`Fix before saving ${timing.invalid.join(', ')}`);
+				if (parts.length === 0) return '';
+				return `${entry.label}: ${parts.join('; ')}.`;
+			})
+			.filter((sentence) => sentence !== '');
+		if (sections.length === 0) return '';
+		let sentence = sections.join(' ');
+		if (timingScheduleVoice === 'loading') {
+			sentence +=
+				' Schedule data is still loading. Restart scheduling will be available when it finishes.';
+		} else if (timingScheduleVoice === 'unavailable') {
+			sentence +=
+				' Schedule data is unavailable. Retry scheduled changes before scheduling restart-required edits.';
+		}
+		return sentence;
+	}
+	const timingSentence = $derived(timingSentenceOf());
+
+	/**
+	 * Action results own the live region until the field plan changes again.
+	 * Clearing the pending timer and bumping the epoch keeps an already
+	 * scheduled debounce from overwriting the fresh result.
+	 */
+	function announceAction(message: string) {
+		actionEpoch += 1;
+		if (timingTimer !== undefined) {
+			clearTimeout(timingTimer);
+			timingTimer = undefined;
+		}
+		announcedTiming = '';
+		heldTiming = untrack(() => timingSentence);
+		announcement = message;
+	}
 	/**
 	 * A pending typed Server patch that contains a stop-only runtime field can
 	 * only publish on Next restart. Configuration-only batches keep every
@@ -220,6 +291,57 @@
 				: `${dirtyCount} sections have unsaved changes.`;
 	});
 
+	// OSS-550: speak one settled plan sentence through the single status region.
+	// The first run only records the mount baseline, so the section-count
+	// announcement above is the first thing heard instead of a stale plan. A
+	// quiet window collapses a burst of keystrokes into one sentence, and an
+	// in-flight action pauses speech so its own result is not overwritten.
+	$effect(() => {
+		const sentence = timingSentence;
+		const voice = timingScheduleVoice;
+		const busy = savingAll || anySaving || addingToBatch || scheduleOpen;
+		if (!timingBaseline) {
+			timingBaseline = true;
+			// A settled ready plan at mount is already covered by the section
+			// count above; speaking it would be the stale plan the brief warns
+			// about. Loading or unavailable is a real state that would otherwise
+			// stay silent on a slow read, so let it settle and speak once.
+			if (voice === 'ready') {
+				announcedTiming = sentence;
+				return;
+			}
+		}
+		if (timingTimer !== undefined) {
+			clearTimeout(timingTimer);
+			timingTimer = undefined;
+		}
+		if (busy || sentence === '') return;
+		if (heldTiming !== null) {
+			if (sentence === heldTiming) return;
+			heldTiming = null;
+		}
+		// A loading or unavailable read is spoken once when it appears; edits
+		// made while it is still unresolved do not repeat that state.
+		if (voice !== 'ready' && voice === spokenScheduleVoice) return;
+		if (sentence === announcedTiming) return;
+		const epoch = actionEpoch;
+		timingTimer = window.setTimeout(() => {
+			timingTimer = undefined;
+			if (epoch !== actionEpoch) return;
+			if (savingAll || anySaving || addingToBatch || scheduleOpen) return;
+			if (sentence !== untrack(() => timingSentence)) return;
+			announcedTiming = sentence;
+			spokenScheduleVoice = voice;
+			announcement = sentence;
+		}, timingSettleMs);
+		return () => {
+			if (timingTimer !== undefined) {
+				clearTimeout(timingTimer);
+				timingTimer = undefined;
+			}
+		};
+	});
+
 	// The page refuses a gated action and bumps the shake counter. Re-firing
 	// the attribute from a clean frame keeps repeated refusals visible; under
 	// reduced motion the duration snaps to zero and no reset timer is armed.
@@ -227,7 +349,7 @@
 	// the unsaved-changes context. Focus already inside the bar is kept.
 	$effect(() => {
 		if (!$dirtySectionShakeTick) return;
-		announcement = 'Unsaved changes must be saved or undone first.';
+		announceAction('Unsaved changes must be saved or undone first.');
 		shaking = false;
 		const frame = requestAnimationFrame(() => {
 			shaking = true;
@@ -258,9 +380,11 @@
 		} else if (canAddToBatch) {
 			void addToBatch();
 		} else {
-			announcement = batchError
-				? 'Retry the scheduled changes read before scheduling.'
-				: 'No unsaved changes can be scheduled yet.';
+			announceAction(
+				batchError
+					? 'Retry the scheduled changes read before scheduling.'
+					: 'No unsaved changes can be scheduled yet.'
+			);
 		}
 	});
 
@@ -302,7 +426,7 @@
 			];
 			const reason = reasons.length > 0 ? reasons.join(' ') : 'No changes can be saved.';
 			toast.error(reason);
-			announcement = reason;
+			announceAction(reason);
 			return;
 		}
 		savingAll = true;
@@ -385,20 +509,20 @@
 				// tagged refusal) owns the single visible message. Keep the
 				// aggregate announcement for assistive technology either way.
 				if (!wasRpcErrorToasted(failure.error)) toast.error(message);
-				announcement = message;
+				announceAction(message);
 			} else if (stoppedByServerChange) {
 				// The guard skipped the remaining sections; say so instead of
 				// reporting a partial batch as a completed save.
-				announcement = 'Save all stopped because the server changed.';
+				announceAction('Save all stopped because the server changed.');
 			} else {
 				if (savedLabels.length >= 2) {
 					// Single-section saves keep their own success toasts (restart
 					// hints, staging windows); the aggregate is only worth a toast for
 					// several.
 					toast.success(`Saved ${savedLabels.length} sections.`);
-					announcement = `Saved ${savedLabels.length} sections.`;
+					announceAction(`Saved ${savedLabels.length} sections.`);
 				} else if (savedLabels.length === 1) {
-					announcement = `Saved ${savedLabels[0]}.`;
+					announceAction(`Saved ${savedLabels[0]}.`);
 				}
 				// Name every draft that still needs another action. A section can
 				// keep a schedulable runtime/name draft, a stop-only draft or an
@@ -419,7 +543,7 @@
 				if (remaining.length > 0) {
 					const message = remaining.join(' ');
 					toast.info(message);
-					announcement = announcement ? `${announcement} ${message}` : message;
+					announceAction(announcement ? `${announcement} ${message}` : message);
 				}
 			}
 		} finally {
@@ -436,7 +560,7 @@
 		}.`;
 		for (const entry of dirtyList) entry.undo();
 		toast.success(message);
-		announcement = message;
+		announceAction(message);
 	}
 
 	/**
@@ -525,7 +649,7 @@
 			// No preventScroll: the anchor must be brought on-screen.
 			focusTarget?.focus();
 			toast.success('Changes scheduled');
-			announcement = 'Changes scheduled. They wait for the chosen window.';
+			announceAction('Changes scheduled. They wait for the chosen window.');
 		} catch (error) {
 			// The dialog owns the inline copy. A silent stage leaves the error
 			// untagged, so toast once here; an interceptor toast stays the only
@@ -560,7 +684,7 @@
 			const message =
 				'Scheduled server changes join only a Next restart batch. Change its window in the Scheduled update card, then add again.';
 			toast.error(message);
-			announcement = message;
+			announceAction(message);
 			return;
 		}
 		addingToBatch = true;
@@ -606,13 +730,13 @@
 			// persistent anchor rather than the document body.
 			focusTarget?.focus();
 			toast.success('Added to the scheduled batch');
-			announcement = 'Unsaved changes added to the scheduled batch.';
+			announceAction('Unsaved changes added to the scheduled batch.');
 		} catch (error) {
 			// Direct action, no dialog: this surface owns the single failure
 			// message. A tagged interceptor toast stays the only visible one.
 			const message = inlineRpcMessage(error, 'Could not add the changes to the scheduled batch');
 			if (!wasRpcErrorToasted(error)) toast.error(message);
-			announcement = message;
+			announceAction(message);
 			// Show the replacement batch instead of continuing to offer the old
 			// identity; the dirty edits stay live for the next reviewed attempt.
 			if (serverId === batchServerId) {

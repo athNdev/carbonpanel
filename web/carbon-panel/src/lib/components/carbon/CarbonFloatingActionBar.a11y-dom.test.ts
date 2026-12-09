@@ -281,6 +281,30 @@ function announcement(): string {
 	return barElement()?.querySelector('[role="status"]')?.textContent ?? '';
 }
 
+/**
+ * Watch the single status region and keep every distinct text it shows, so a
+ * test can assert what a screen reader would have heard over time rather than
+ * inspecting when a timer was armed.
+ */
+function recordAnnouncements() {
+	const seen: string[] = [];
+	const read = () => {
+		const text = announcement();
+		if (text !== seen.at(-1)) seen.push(text);
+	};
+	read();
+	const observer = new MutationObserver(read);
+	const region = barElement()?.querySelector('[role="status"]');
+	if (region) observer.observe(region, { childList: true, characterData: true, subtree: true });
+	return {
+		seen,
+		stop() {
+			read();
+			observer.disconnect();
+		}
+	};
+}
+
 function captureToasts() {
 	const originalSuccess = toast.success;
 	const originalError = toast.error;
@@ -1783,6 +1807,208 @@ test('a loading schedule read says it is loading instead of implying availabilit
 			/Schedule data is still loading/
 		);
 		assert.equal(findButton(bar, 'Schedule for next restart'), undefined);
+	} finally {
+		dirtySections.unregister('overview');
+		ui.unmount();
+		resetScheduledBatch();
+	}
+});
+
+test('a restart-only edit is spoken once the field plan settles', async () => {
+	setBatch(closedBatch());
+	const section = makeSection('overview', 'Server Settings', {
+		schedulable: true,
+		eligibility: {
+			canSave: true,
+			partial: true,
+			reason: 'Schedule the remaining changes for the next restart.',
+			nextRestartOnly: true
+		},
+		timing: { immediate: ['Description'], restart: [] }
+	});
+	const ui = mountUi(CarbonFloatingActionBar, { serverId: 'srv-1', onSelectSection: () => {} });
+	try {
+		await flush();
+		assert.doesNotMatch(
+			announcement(),
+			/Saves now|Restart required/,
+			'the first thing heard is the section count, not a plan'
+		);
+
+		section.eligibility = {
+			canSave: false,
+			partial: true,
+			reason: 'Runtime changes can only wait for the next restart.',
+			nextRestartOnly: true
+		};
+		section.timing = { immediate: [], restart: ['Memory'] };
+		publish(section);
+		await flush(900);
+
+		assert.match(
+			announcement(),
+			/Server Settings: Restart required Memory\./,
+			'the restart-only edit is spoken with its field name'
+		);
+	} finally {
+		dirtySections.unregister('overview');
+		ui.unmount();
+		resetScheduledBatch();
+	}
+});
+
+test('typing a plan speaks the settled sentence once and never the intermediate ones', async () => {
+	setBatch(closedBatch());
+	const section = makeSection('overview', 'Server Settings', {
+		timing: { immediate: ['Description'], restart: [] }
+	});
+	const ui = mountUi(CarbonFloatingActionBar, { serverId: 'srv-1', onSelectSection: () => {} });
+	const heard = recordAnnouncements();
+	try {
+		await flush();
+		for (const field of ['Description a', 'Description ab', 'Description abc']) {
+			section.timing = { immediate: [field], restart: [] };
+			publish(section);
+			await flush(120);
+		}
+
+		await flush(300);
+		assert.doesNotMatch(
+			announcement(),
+			/Saves now Description abc\./,
+			'the plan waits for a quiet window before speaking'
+		);
+		assert.ok(
+			!heard.seen.some((text) => /Saves now Description a\./.test(text)),
+			'the single-character plan never reaches the live region'
+		);
+		assert.ok(
+			!heard.seen.some((text) => /Saves now Description ab\./.test(text)),
+			'an intermediate plan never reaches the live region'
+		);
+
+		await flush(500);
+		heard.stop();
+		assert.match(announcement(), /Saves now Description abc\./);
+		assert.equal(
+			heard.seen.filter((text) => /Saves now Description abc\./.test(text)).length,
+			1,
+			'the final plan is spoken exactly once'
+		);
+	} finally {
+		dirtySections.unregister('overview');
+		ui.unmount();
+		resetScheduledBatch();
+	}
+});
+
+test('a fresh action result survives a pending plan change until the plan changes again', async () => {
+	setBatch(closedBatch());
+	const settings = makeSection('overview', 'Server Settings', {
+		timing: { immediate: ['Description'], restart: [] },
+		pendingDraft: true
+	});
+	makeSection('configuration', 'Server Configuration');
+	const ui = mountUi(CarbonFloatingActionBar, { serverId: 'srv-1', onSelectSection: () => {} });
+	try {
+		await flush();
+		settings.timing = { immediate: ['Description', 'Server Name'], restart: [] };
+		publish(settings);
+		await flush(100);
+		assert.doesNotMatch(announcement(), /Saves now/, 'the changed plan is still settling');
+
+		findButton(barElement(), 'Save all')?.click();
+		await flush(100);
+		assert.equal(announcement(), 'Saved Server Configuration.');
+
+		await flush(700);
+		assert.equal(
+			announcement(),
+			'Saved Server Configuration.',
+			'the settled plan does not overwrite the action result'
+		);
+
+		settings.timing = { immediate: ['Description', 'Server Name', 'Port'], restart: [] };
+		publish(settings);
+		await flush(900);
+		assert.match(
+			announcement(),
+			/Server Settings: Saves now Description, Server Name, Port\./,
+			'a later plan change may speak again'
+		);
+	} finally {
+		dirtySections.unregister('overview');
+		dirtySections.unregister('configuration');
+		ui.unmount();
+		resetScheduledBatch();
+	}
+});
+
+test('the loading schedule state is spoken once and not repeated by typing', async () => {
+	setBatch(
+		() =>
+			new Promise<FakeBatch>(() => {
+				// Keep the read unsettled so the loading state persists.
+			})
+	);
+	const section = makeSection('overview', 'Server Settings', {
+		schedulable: true,
+		timing: { immediate: ['Description'], restart: [] }
+	});
+	const ui = mountUi(CarbonFloatingActionBar, { serverId: 'srv-1', onSelectSection: () => {} });
+	const heard = recordAnnouncements();
+	try {
+		await flush(20);
+		// The plan gains a restart field while the read is still in flight; that
+		// is when the visible loading copy appears and needs one spoken form.
+		section.timing = { immediate: ['Description'], restart: ['Memory'] };
+		publish(section);
+		await flush(20);
+		assert.doesNotMatch(
+			announcement(),
+			/Schedule data is still loading/,
+			'the unresolved read is not spoken on the first frame'
+		);
+		await flush(900);
+		assert.match(announcement(), /Schedule data is still loading/);
+
+		section.timing = { immediate: ['Description a'], restart: ['Memory'] };
+		publish(section);
+		await flush(900);
+		heard.stop();
+		assert.equal(
+			heard.seen.filter((text) => /Schedule data is still loading/.test(text)).length,
+			1,
+			'the unresolved read is not re-announced on every edit'
+		);
+	} finally {
+		dirtySections.unregister('overview');
+		ui.unmount();
+		resetScheduledBatch();
+	}
+});
+
+test('a fully blank draft never speaks a plan', async () => {
+	setBatch(closedBatch());
+	makeSection('overview', 'Server Settings', {
+		timing: { immediate: [], restart: [] }
+	});
+	const ui = mountUi(CarbonFloatingActionBar, { serverId: 'srv-1', onSelectSection: () => {} });
+	const heard = recordAnnouncements();
+	try {
+		await flush(900);
+		heard.stop();
+		assert.doesNotMatch(
+			announcement(),
+			/Saves now|Restart required|Needs server stopped|Fix before saving/,
+			'a blank draft leaves the live region to the section count'
+		);
+		assert.ok(
+			!heard.seen.some((text) =>
+				/Saves now|Restart required|Needs server stopped|Fix before saving/.test(text)
+			),
+			'a blank draft produces no timing sentence'
+		);
 	} finally {
 		dirtySections.unregister('overview');
 		ui.unmount();
