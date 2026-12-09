@@ -1,0 +1,244 @@
+# Public demo artifact packaging
+
+This lane packages the browser-only Carbon Panel demo as a read-only,
+host-neutral static artifact from an exact trusted-main commit. It is deliberately
+separate from Stable, docs, Nightly and Pages publication. It does not deploy,
+write a registry alias, create a GitHub release, use a deployment credential, or
+assume a DNS name or public path.
+
+The decision and its consequences are in
+[ADR 0059](adr/0059-public-demo-nightly-artifact.md). The distribution profile is
+named `public-demo`; the foundation selects it at compile time with
+`CARBONPANEL_BUILD_PROFILE=demo` through `scripts/web-demo-build.sh`.
+
+## Build contract
+
+| Input | Contract |
+| --- | --- |
+| Build selector | `CARBONPANEL_BUILD_PROFILE=demo`, set by `scripts/web-demo-build.sh`. |
+| Build script | `scripts/web-demo-build.sh`; it clears the previous output and stamps the demo identity. |
+| Output | `web/carbon-panel/demo-build`. The ordinary `web/carbon-panel/build` is never packaged. |
+| Distribution profile | `public-demo`. |
+| Base path | Empty (`paths.base` remains `""`). The artifact is served at the root of a selected static HTTPS origin. |
+| Routing | SvelteKit `index.html` SPA fallback. The host, not the build, owns the navigation rewrite. |
+| Source | Full 40-hex commit from `refs/heads/main` with an observed completed successful push CI run id for that exact SHA. |
+| Host | No hostname, origin, DNS record or deployment credential is committed. |
+
+The ordinary build refuses `CARBONPANEL_BUILD_PROFILE=demo`, unsets it, and
+embeds only `web/carbon-panel/build`. The demo build writes only
+`web/carbon-panel/demo-build`. A publication tree without the demo identity
+files described below is refused, so the two outputs cannot be confused.
+
+Only the build profile selects the demo. `web/carbon-panel/vite.config.ts` and
+`sveltekit.config.js` no longer read `CARBONPANEL_PUBLIC_DEMO`; the legacy
+selector is retired, not an alternate compile-time path. Both build scripts
+unset an inherited value, and the ordinary build additionally refuses the demo
+profile, so a stale shell variable cannot select demo aliases or demo output.
+See [Retired build selector](#retired-build-selector).
+
+## Exact source and Nightly receipt
+
+Packaging verifies the exact-commit main CI with
+`python3 scripts/release.py verify-main-ci` and checks out the pinned revision;
+a moving branch tip is never trusted. It then reads the public
+`https://carbonpanel.dev/version-index.json` Nightly channel read-only and records
+both the publish-time truth and whether that Nightly commit is the artifact
+source:
+
+- The artifact may be built from a newer main commit than the currently public
+  Nightly. That is a **candidate**, not a promotable artifact.
+- The manifest records the live Nightly commit, digest, promotion state and
+  receipt, plus `matches_source`.
+- Promotion requires a fresh recheck of the live Nightly. The candidate source
+  must still be the live Nightly commit with the expected digest identity.
+  A newer Nightly makes the candidate stale; a Nightly behind main is held until
+  the verified Nightly publication catches up.
+
+At the 2026-12-04 baseline the public Nightly (`173c8964…`, digest
+`sha256:e017d91f…`) was behind main and its Pages rollback artifact had expired.
+That is an existing Pages/Nightly-recovery problem, not something this lane
+repairs. Packaging from main therefore produces a valid candidate with
+`matches_source: false` and `promotion_eligible: false` until the public Nightly
+receipt advances. The existing `/docs/candidate/<sha>/` staging route and every
+`pages-deploy` writer remain owned by the CD/docs lanes and are not changed here.
+
+## Build identity and immutable manifest
+
+A demo build contains two identity files written by
+`scripts/web-demo-build.sh` before packaging:
+
+- `demo.json` — `profile: "public-demo"`, `sourceRevision` (the full source SHA)
+  and the UI `version`.
+- `demo-manifest.json` — the browser gate identity, schema
+  `carbon-panel-demo-gate/v1`: `sourceCommit`, `buildProfile` and `assetDigest`.
+  `assetDigest` is the gate's SHA-256 over sorted `path NUL file bytes NUL`
+  records, excluding `demo-manifest.json` itself.
+
+`package` verifies both files against the pinned source, confirms `demo.json`
+and `version.json` agree, and recomputes the gate digest before copying. It then
+adds the publication manifest and verifies the same identity again.
+
+The artifact root contains:
+
+- the compiled SPA, including `index.html` and `version.json`;
+- `demo.json` and `demo-manifest.json` from the build;
+- `public-demo-manifest.json` — source, build selection, gate identity, demo
+  stamp, Nightly receipt, distribution identity and the complete file list.
+
+`public-demo-manifest.json` records `build_selection` exactly as
+`CARBONPANEL_BUILD_PROFILE=demo`, `scripts/web-demo-build.sh`, and
+`web/carbon-panel/demo-build`. It also records `gate_manifest` and `demo_stamp`
+so a consumer can recover the build identity from the packaged root; the
+comparison must use the explicit exclusion list below.
+
+`source.ci` is structured evidence, not a success claim. It records the exact
+workflow (`ci.yml`), workflow run id, the SHA that CI ran on (which must equal
+`source.commit`), event `push`, ref `refs/heads/main`, status `completed` and
+conclusion `success`. `validate`, `validate-archive` and `recheck` reject a
+missing, mismatched or non-success object, so an unverified manifest cannot be
+read as if it had passed CI.
+
+The digest has two different scopes:
+
+- The gate digest (`demo-manifest.json:assetDigest`) covers sorted
+  `path NUL file bytes NUL` records and explicitly excludes both
+  `demo-manifest.json` and `public-demo-manifest.json`. That is the exclusion
+  list in `scripts/demo-gate/artifact.mjs`, so the browser gate recomputes the
+  same build-stamped digest from a raw demo build (only `demo-manifest.json`
+  present) or a packaged root (both identity files present). Any other added,
+  missing or changed file still changes the digest.
+- The publication tree digest (`public-demo-manifest.json:artifact.asset_sha256`)
+  hashes a canonical, path-sorted JSON listing of every file **except**
+  `public-demo-manifest.json` itself. It therefore includes
+  `demo-manifest.json` and the compiled bytes.
+
+A consumer comparing packaged bytes with the build identity must exclude both
+identity manifests; excluding only `demo-manifest.json` produces a different
+digest. `validate` and `validate-archive` perform both comparisons. The browser
+gate validates the build identity only; it does not verify the publication
+manifest's own file list. The deterministic ZIP is an exact copy of the
+artifact root. Its sidecar receipt (`public-demo-archive.json`) pins the archive
+SHA-256, size, manifest SHA-256, artifact tree SHA-256 and source commit.
+
+A mismatch in any file path, size or hash invalidates the artifact. Paths must be
+POSIX-relative with no `..`, absolute paths or symlinks. The manifest also
+requires:
+
+- `build_profile == "public-demo"` and the exact `build_selection` above;
+- a gate manifest whose source and digest match the packaged bytes;
+- a demo stamp whose source revision and version match the build and source;
+- source ref `refs/heads/main` and a complete exact successful push CI run
+  identity (`workflow`, `run_id`, matching `sha`, `event`, `ref`, `status`,
+  `conclusion`);
+- a full Nightly commit and `sha256:` digest;
+- an empty base path, `spa-fallback` routing and `host_neutral: true`;
+- non-empty `index.html`, `version.json`, `demo.json` and `demo-manifest.json`;
+- the distribution/staging artifact name `public-demo-<full-sha>`.
+
+## Manifest schema migration (v1 to v2)
+
+Only `carbon-panel-public-demo-artifact/v2` is accepted. `validate`,
+`validate-archive` and `recheck` all use the same schema check, so a v1 manifest
+is refused with `manifest schema must be carbon-panel-public-demo-artifact/v2`;
+it is never upgraded in place.
+
+- A v1 artifact must be rebuilt and repackaged from its exact source commit
+  before it can be validated or promoted.
+- A v1 last-good manifest passed to `recheck --last-good-manifest` fails closed:
+  the command raises before producing a decision, so the candidate is not
+  promoted and no last-good identity is recorded. Retain the v2 archive and
+  manifest pair produced by the repackage; a v1 manifest cannot serve as the
+  rollback identity.
+
+## Latest eligible recheck and last-good rollback
+
+Before any future promotion, run the recheck against the live Nightly. It writes a
+decision but performs no deployment:
+
+```sh
+python3 scripts/public_demo_artifact.py recheck \
+  --manifest public-demo-manifest.json \
+  --artifact . \
+  --nightly-url https://carbonpanel.dev/version-index.json \
+  --last-good-manifest previous/public-demo-manifest.json \
+  --require-eligible \
+  --output recheck.json
+```
+
+The promotion decision is a **hold** unless the live Nightly still names the
+candidate source. The last-good demo artifact is retained as its manifest,
+archive and archive receipt, keyed by source commit and archive SHA-256. The
+candidate must descend from that retained last-good commit. On a failed preview,
+header check, route check or later verification, restore the retained last-good
+archive, re-run `validate`/`validate-archive` and re-run the live recheck. Never
+rebuild a historical SHA and present it as proof of the bytes that were
+previously served.
+
+The workflow keeps 90 days of staging artifacts. That is a retention aid, not a
+promotion: a host deployment must still prove its own last-good artifact and
+recheck the public receipt immediately before switching. If the retained archive
+has expired, a deterministic rebuild from the exact SHA with fresh CI evidence
+may produce a candidate, but it is not a rollback source.
+
+## Workflow and commands
+
+`.github/workflows/public-demo-artifact.yml` runs after a successful push CI on
+`main`, or on an explicit dispatch with a full SHA. It has read-only
+`contents`/`actions` permissions, does not join `pages-deploy`, and only uploads
+a workflow artifact. It builds with `scripts/web-demo-build.sh`, asserts that
+`web/carbon-panel/build` stayed absent, and packages
+`web/carbon-panel/demo-build`.
+
+```sh
+CARBONPANEL_BUILD_PROFILE=demo CARBONPANEL_DEMO_SOURCE=<full-sha> \
+  APP_VERSION=public-demo-local bash scripts/web-demo-build.sh
+python3 scripts/public_demo_artifact.py nightly-receipt \
+  --url https://carbonpanel.dev/version-index.json --output nightly.json
+python3 scripts/public_demo_artifact.py package \
+  --site web/carbon-panel/demo-build --output .public-demo/artifact \
+  --source-commit <full-sha> --source-ref refs/heads/main \
+  --ci-workflow ci.yml --ci-run-id <run-id> --ci-sha <full-sha> \
+  --ci-event push --ci-ref refs/heads/main \
+  --ci-status completed --ci-conclusion success \
+  --nightly-receipt nightly.json
+python3 scripts/public_demo_artifact.py validate \
+  --artifact .public-demo/artifact --expect-source-commit <full-sha>
+python3 scripts/public_demo_artifact.py archive \
+  --artifact .public-demo/artifact --output .public-demo/public-demo.zip \
+  --receipt .public-demo/public-demo-archive.json
+python3 scripts/public_demo_artifact.py validate-archive \
+  --archive .public-demo/public-demo.zip --receipt .public-demo/public-demo-archive.json
+```
+
+The focused tests are:
+
+```sh
+python3 -m unittest scripts.test_public_demo_artifact -v
+node --test scripts/web-build-selector.test.mjs
+```
+
+## Retired build selector
+
+The legacy `CARBONPANEL_PUBLIC_DEMO` selector is retired. Only
+`CARBONPANEL_BUILD_PROFILE=demo` selects the demo aliases and the `demo-build`
+output, in both `sveltekit.config.js` and `vite.config.ts`. An inherited legacy
+value is ignored: `scripts/web-build.sh` unsets it and refuses the demo profile,
+and `scripts/web-demo-build.sh` requires the demo profile and unsets the legacy
+value. There is no remaining path that compiles demo modules into the ordinary
+`web/carbon-panel/build` tree.
+
+## CI identity
+
+`package` no longer accepts a bare success flag. It requires the concrete
+`--ci-run-id`, `--ci-sha`, `--ci-event`, `--ci-ref`, `--ci-status` and
+`--ci-conclusion` values, validates them against `--source-commit`, and writes
+the same object to `source.ci`. The public-demo workflow observes the pinned run
+with `gh run list` for the exact SHA and passes those observed values; a missing,
+mismatched or non-success run fails the package step. `validate`,
+`validate-archive` and `recheck` apply the same check to the recorded object.
+
+This is still a caller-supplied observation, not an independent live query inside
+`package`: an offline first run cannot know a future CI run id, so the workflow
+must have a completed, successful `ci.yml` push run for the exact main SHA before
+it can package. If that run is absent, packaging is refused rather than recording
+a generic success claim.
