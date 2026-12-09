@@ -882,6 +882,20 @@ test('focusing the skip anchor never reflows and a following click still lands',
 	}
 });
 
+// Happy DOM does not always evaluate max()/calc() against custom properties.
+// Resolve the expression the way a browser would so the assertions stay strict
+// and numeric instead of silently summing both sides of max().
+function resolvePxLength(value: string): number {
+	const resolved = value.replace(/max\(([^()]*)\)/g, (_match, terms: string) => {
+		const values = terms.split(',').map((term) => resolvePxLength(term));
+		return `${Math.max(...values)}px`;
+	});
+	return [...resolved.matchAll(/(-?\d+(?:\.\d+)?)px/g)].reduce(
+		(sum, term) => sum + Number(term[1]),
+		0
+	);
+}
+
 test('the focused anchor clears the mobile toast band instead of painting over it', async () => {
 	makeSection('overview', 'Server Settings');
 	// Happy DOM resolves media queries against its viewport, which defaults to
@@ -932,6 +946,11 @@ test('the focused anchor clears the mobile toast band instead of painting over i
 		const px = (value: string) =>
 			[...value.matchAll(/(-?\d+(?:\.\d+)?)px/g)].reduce((sum, term) => sum + Number(term[1]), 0);
 		const bottomOffset = px(focused.bottom);
+		assert.equal(
+			resolvePxLength(focused.bottom),
+			68,
+			`with no demo inset the reservation stays at 68px (${focused.bottom})`
+		);
 		const chipHeight = parseFloat(focused.minHeight);
 		const ringExtent = parseFloat(focused.outlineWidth) + parseFloat(focused.outlineOffset);
 		const ring = {
@@ -955,6 +974,113 @@ test('the focused anchor clears the mobile toast band instead of painting over i
 	} finally {
 		dirtySections.unregister('overview');
 		ui.unmount();
+		happyDom?.setViewport?.({ width: 1024, height: 768 });
+	}
+});
+
+test('the demo bottom inset lifts the focused anchor above the toast band', async () => {
+	makeSection('overview', 'Server Settings');
+	const happyDom = (
+		window as unknown as {
+			happyDOM?: { setViewport?: (size: { width: number; height: number }) => void };
+		}
+	).happyDOM;
+	happyDom?.setViewport?.({ width: 390, height: 844 });
+	const ui = mountUi(CarbonFloatingActionBar, { onSelectSection: () => {} });
+	const viewport = { width: 390, height: 844 };
+	try {
+		await flush(0);
+		const anchor = document.querySelector<HTMLElement>('[data-schedule-focus-anchor="bar"]');
+		assert.ok(anchor, 'the persistent focus anchor is mounted');
+
+		// Public-demo state: the bar is gone (clearance 0), but the fixed demo
+		// banner publishes a 49px bottom inset and Sonner lifts the toast band
+		// by it. The chip has to reserve whichever of the two is larger.
+		document.documentElement.style.setProperty('--carbon-floating-bar-clearance', '0px');
+		document.documentElement.style.setProperty('--carbon-bottom-inset', '49px');
+
+		anchor.focus();
+		await flush(20);
+		anchor.classList.toggle('focus-style-refresh');
+		anchor.classList.toggle('focus-style-refresh');
+		const focused = getComputedStyle(anchor);
+
+		// sonner.svelte lifts the band to max(clearance, inset) + 12px and a
+		// toast is 48px tall, so with a 49px inset it occupies 735..783.
+		const toast = {
+			left: 12,
+			top: viewport.height - 49 - 12 - 48,
+			right: 378,
+			bottom: viewport.height - 49 - 12
+		};
+		assert.deepEqual(toast, { left: 12, top: 735, right: 378, bottom: 783 });
+
+		assert.equal(focused.outlineStyle, 'solid', 'the focus ring is painted');
+		assert.equal(focused.outlineWidth, '2px', 'the focus ring keeps its 2px weight');
+		assert.equal(focused.outlineOffset, '2px', 'the focus ring keeps its 2px offset');
+		const ringExtent = parseFloat(focused.outlineWidth) + parseFloat(focused.outlineOffset);
+		assert.equal(ringExtent, 4, 'the ring extends 4px beyond the chip box');
+
+		const bottomOffset = resolvePxLength(focused.bottom);
+		assert.equal(
+			bottomOffset,
+			117,
+			`the demo inset plus the reserved 68px resolves to 117px (${focused.bottom})`
+		);
+		const chipHeight = parseFloat(focused.minHeight);
+		const ring = {
+			top: viewport.height - bottomOffset - chipHeight - ringExtent,
+			bottom: viewport.height - bottomOffset + ringExtent
+		};
+		assert.ok(
+			ring.top >= 0 && ring.bottom <= viewport.height,
+			`the outer ring stays inside the viewport (${ring.top}..${ring.bottom})`
+		);
+		assert.ok(
+			ring.bottom <= toast.top,
+			`the chip sits entirely above the lifted toast band (${ring.bottom} <= ${toast.top})`
+		);
+		const verticalOverlap = (
+			a: { top: number; bottom: number },
+			b: { top: number; bottom: number }
+		) => Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top));
+		assert.equal(
+			verticalOverlap(ring, toast),
+			0,
+			'the focused chip does not intersect the toast box'
+		);
+
+		// With the bar still mounted its 120px clearance wins over the 49px inset
+		// under max() semantics, so the reservation is 120 + 68 rather than the
+		// sum of all three tokens.
+		document.documentElement.style.setProperty('--carbon-floating-bar-clearance', '120px');
+		anchor.classList.toggle('focus-style-refresh');
+		anchor.classList.toggle('focus-style-refresh');
+		const withBar = getComputedStyle(anchor);
+		const barBottomOffset = resolvePxLength(withBar.bottom);
+		assert.equal(
+			barBottomOffset,
+			188,
+			`max(clearance, inset) wins over their sum (${withBar.bottom})`
+		);
+		const barRing = {
+			top: viewport.height - barBottomOffset - chipHeight - ringExtent,
+			bottom: viewport.height - barBottomOffset + ringExtent
+		};
+		assert.ok(
+			barRing.bottom <= toast.top,
+			`the chip stays above the same toast band while the bar is mounted (${barRing.bottom} <= ${toast.top})`
+		);
+		assert.equal(
+			verticalOverlap(barRing, toast),
+			0,
+			'the chip clears the toast band in both bar states'
+		);
+	} finally {
+		dirtySections.unregister('overview');
+		ui.unmount();
+		document.documentElement.style.removeProperty('--carbon-floating-bar-clearance');
+		document.documentElement.style.removeProperty('--carbon-bottom-inset');
 		happyDom?.setViewport?.({ width: 1024, height: 768 });
 	}
 });
