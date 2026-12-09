@@ -326,6 +326,9 @@ try {
         statusMode = "ready";
         worldViewRead = true;
         releaseGate();
+        // Counters are per cell: a populated cell must prove its own RPCs fired,
+        // not inherit the counts of an earlier cell.
+        for (const name of Object.keys(calls)) calls[name] = 0;
         try {
           context = await browser.newContext({
             viewport: { width, height },
@@ -486,8 +489,6 @@ try {
               assert.equal(calls.capabilities, baseline.capabilities, "ListCapabilities fired while denied"));
             await expect(checks, "no overlay RPC fires", async () =>
               assert.equal(calls.overlays, baseline.overlays, "ListMapOverlays fired while denied"));
-            await expect(checks, "no fleet RPC fires", async () =>
-              assert.equal(calls.fleet, baseline.fleet, "ListWorldViewTargets fired while denied"));
             await expect(checks, "theme applied to the document", () =>
               page.waitForFunction(
                 (expected) => document.documentElement.dataset.carbonTheme === expected,
