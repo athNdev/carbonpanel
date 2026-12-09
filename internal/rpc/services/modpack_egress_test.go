@@ -21,6 +21,7 @@ import (
 	"github.com/athNdev/carbon-panel/internal/config"
 	"github.com/athNdev/carbon-panel/pkg/logger"
 	v1 "github.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1"
+	"github.com/athNdev/carbon-panel/pkg/utils"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -30,18 +31,27 @@ import (
 // must not be able to reach RFC1918 targets, even on an installation whose
 // operator enabled the archive flag: a controller-scoped library import has no
 // named destination node to bind that flag to (ADR 0043).
+//
+// The same seam also carries the SPEC-2 redaction guard: the block-path error
+// and log line must only ever quote the redacted URL. The MCP surface
+// deliberately does not accept allow_private_network (family_content_tools.go
+// boundedArgs), so there is no MCP-supplied flag to exercise; the reachable
+// assertion is that the refusal never reflects the raw URL or its secret.
 func TestImportRemoteModpackCallerFlagCannotUnlockPrivateEgress(t *testing.T) {
 	store := setupTestStore(t)
 	t.Cleanup(func() { _ = store.Close() })
 
+	var logOutput bytes.Buffer
+	capturingLog := &logger.Logger{Logger: log.New(&logOutput, "", 0)}
 	cfg := &config.Config{
 		Storage:  config.StorageConfig{DataDir: t.TempDir()},
 		Security: config.SecurityConfig{AllowPrivateArchiveEgress: true},
 	}
-	svc := NewModpackService(store, cfg, nil, logger.New())
+	svc := NewModpackService(store, cfg, nil, capturingLog)
 
+	rawURL := "http://10.0.0.5/pack.zip?token=s3cr3t-egress-token"
 	req := &v1.ImportRemoteModpackRequest{
-		Url:                 "http://10.0.0.5/pack.zip",
+		Url:                 rawURL,
 		Name:                "Private Pack",
 		AllowPrivateNetwork: true,
 	}
@@ -49,6 +59,18 @@ func TestImportRemoteModpackCallerFlagCannotUnlockPrivateEgress(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "archive egress policy blocked")
 	assert.Contains(t, err.Error(), "private network address")
+
+	redacted := utils.RedactURL(rawURL)
+	require.NotEqual(t, rawURL, redacted)
+	assert.Contains(t, err.Error(), redacted)
+	assert.NotContains(t, err.Error(), rawURL)
+	assert.NotContains(t, err.Error(), "s3cr3t-egress-token")
+	// The logger applies its own SanitizeLogMessage pass as well, so the query
+	// value may become ******** rather than <redacted>; either way the raw URL
+	// and its secret must never appear.
+	assert.Contains(t, logOutput.String(), "http://10.0.0.5/pack.zip?token=")
+	assert.NotContains(t, logOutput.String(), rawURL)
+	assert.NotContains(t, logOutput.String(), "s3cr3t-egress-token")
 }
 
 // TestImportRemoteModpackRedactsURLCredentials verifies that neither the

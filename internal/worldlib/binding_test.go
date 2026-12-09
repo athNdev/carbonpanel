@@ -175,6 +175,79 @@ func TestCompletedReplaySurvivesLevelChangeButNewWorkUsesConfiguredLevel(t *test
 	}
 }
 
+// TestBindReplayRefusesConflictingRequest pins the idempotency boundary: a
+// request ID may replay the binding it originally produced, but reusing it for
+// a different revision or level must fail with ErrBindRequestConflict rather
+// than returning an unrelated binding.
+func TestBindReplayRefusesConflictingRequest(t *testing.T) {
+	ctx := context.Background()
+	store := newWorldTestStore(t)
+	root := t.TempDir()
+	dataRoot := filepath.Join(root, "data")
+	libraryRoot := filepath.Join(root, "library")
+	const level = "world"
+	if err := os.MkdirAll(filepath.Join(dataRoot, level), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(libraryRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	archivePath := filepath.Join(libraryRoot, "rev.zip")
+	if err := os.WriteFile(archivePath, multiFamilyTestArchive(t, []string{level}), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	otherArchivePath := filepath.Join(libraryRoot, "rev2.zip")
+	if err := os.WriteFile(otherArchivePath, multiFamilyTestArchive(t, []string{level}), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	server := seedWorldServer(t, store, dataRoot)
+	configured := level
+	if err := store.SaveServerConfig(ctx, &storage.ServerConfig{
+		ID: server.ID, ServerID: server.ID, Level: &configured,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rev := seedRevision(t, store, "wld_replay_guard", archivePath, strings.Repeat("a", 64))
+	otherRev := seedRevision(t, store, "wld_replay_guard_other", otherArchivePath, strings.Repeat("b", 64))
+	binder := NewBinder(store, logger.New(), nodestorage.NewResolver(nil), nil, &fakeLifecycle{}, libraryRoot)
+
+	const requestID = "replay-guard"
+	first, err := binder.Bind(ctx, BindRequest{
+		ServerID: server.ID, LevelName: level, RevisionID: rev.ID,
+		NodeID: "local", Generation: 1, RequestID: requestID, Window: "now",
+	})
+	if err != nil || first.Binding == nil {
+		t.Fatalf("original bind = %+v, %v", first, err)
+	}
+
+	same, err := binder.Bind(ctx, BindRequest{
+		ServerID: server.ID, LevelName: level, RevisionID: rev.ID,
+		NodeID: "local", Generation: 1, RequestID: requestID, Window: "now",
+	})
+	if err != nil || same.Binding == nil || same.Binding.ID != first.Binding.ID {
+		t.Fatalf("identical replay = %+v, %v, want binding %q", same, err, first.Binding.ID)
+	}
+
+	// (a) Same request ID, different revision: the journal entry cannot prove
+	// this binding, so it must be a conflict rather than a fresh bind or a
+	// replay of the old revision.
+	if _, err := binder.Bind(ctx, BindRequest{
+		ServerID: server.ID, LevelName: level, RevisionID: otherRev.ID,
+		NodeID: "local", Generation: 1, RequestID: requestID, Window: "now",
+	}); !errors.Is(err, ErrBindRequestConflict) {
+		t.Fatalf("replay with different revision = %v, want ErrBindRequestConflict", err)
+	}
+
+	// (b) Same request ID, different level: the installed binding is for a
+	// different level, so the journal entry must not be reused.
+	if _, err := binder.Bind(ctx, BindRequest{
+		ServerID: server.ID, LevelName: "other", RevisionID: rev.ID,
+		NodeID: "local", Generation: 1, RequestID: requestID, Window: "now",
+	}); !errors.Is(err, ErrBindRequestConflict) {
+		t.Fatalf("replay with different level = %v, want ErrBindRequestConflict", err)
+	}
+}
+
 func TestLevelChangeAtSharedTransitionBarrierRefusesBeforeStop(t *testing.T) {
 	for _, tc := range []struct {
 		name, newLevel, wantErr string
