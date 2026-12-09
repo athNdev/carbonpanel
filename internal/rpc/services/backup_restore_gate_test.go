@@ -1,0 +1,192 @@
+// SPDX-License-Identifier: MPL-2.0
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+package services
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"connectrpc.com/connect"
+	"github.com/athNdev/carbon-panel/internal/activity"
+	storage "github.com/athNdev/carbon-panel/internal/db"
+	v1 "github.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1"
+)
+
+// TestRestoreRefusedWhileOpenBatchExists pins the staged-batch gate: a restore
+// may not swap data while the owning server has reviewed config or runtime
+// work that the swap would invalidate.
+func TestRestoreRefusedWhileOpenBatchExists(t *testing.T) {
+	svc, store, serverID, serverDataDir := restoreFixture(t)
+	ctx := restoreContext(t)
+
+	if _, err := store.StageConfigChange(ctx, serverID, map[string]any{"motd": "staged"}, storage.StagedApplyOnRestart, ""); err != nil {
+		t.Fatalf("stage config: %v", err)
+	}
+	restoreBackupRecord(t, store, ctx, "b-open-batch", serverID, "motd=Restored\n")
+
+	_, err := svc.RestoreBackup(ctx, connect.NewRequest(&v1.RestoreBackupRequest{Id: "b-open-batch"}))
+	if connect.CodeOf(err) != connect.CodeFailedPrecondition {
+		t.Fatalf("restore code = %v, err = %v; want CodeFailedPrecondition", connect.CodeOf(err), err)
+	}
+	if !errors.Is(err, ErrRestoreBlockedByOpenBatch) {
+		t.Fatalf("restore error = %v; want ErrRestoreBlockedByOpenBatch", err)
+	}
+	if _, statErr := os.Stat(filepath.Join(serverDataDir, "server.properties")); !os.IsNotExist(statErr) {
+		t.Fatalf("restore mutated data despite refusal: %v", statErr)
+	}
+	rec, getErr := store.GetBackupRecord(ctx, "b-open-batch")
+	if getErr != nil || rec.Status != "complete" {
+		t.Fatalf("backup record changed on refusal: %+v, %v", rec, getErr)
+	}
+}
+
+// TestRestoreRefusedWhileTaskExecutionRunning pins the execution gate: a
+// scheduled task recorded as running for the owning server blocks the restore
+// before it stops the container.
+func TestRestoreRefusedWhileTaskExecutionRunning(t *testing.T) {
+	svc, store, serverID, _ := restoreFixture(t)
+	ctx := restoreContext(t)
+
+	task := &storage.ScheduledTask{
+		ID:       "task-restore-gate",
+		ServerID: serverID,
+		Name:     "restore-gate",
+		TaskType: storage.TaskTypeCommand,
+		Status:   storage.TaskStatusEnabled,
+		Schedule: storage.ScheduleTypeOnce,
+	}
+	if err := store.CreateScheduledTask(ctx, task); err != nil {
+		t.Fatalf("create task: %v", err)
+	}
+	if err := store.CreateTaskExecution(ctx, &storage.TaskExecution{
+		ID:        "exec-restore-gate",
+		TaskID:    task.ID,
+		ServerID:  serverID,
+		Status:    storage.ExecutionStatusRunning,
+		StartedAt: time.Now(),
+		Trigger:   "scheduled",
+	}); err != nil {
+		t.Fatalf("create running execution: %v", err)
+	}
+	restoreBackupRecord(t, store, ctx, "b-running-task", serverID, "motd=Restored\n")
+
+	_, err := svc.RestoreBackup(ctx, connect.NewRequest(&v1.RestoreBackupRequest{Id: "b-running-task"}))
+	if connect.CodeOf(err) != connect.CodeFailedPrecondition {
+		t.Fatalf("restore code = %v, err = %v; want CodeFailedPrecondition", connect.CodeOf(err), err)
+	}
+	if !errors.Is(err, ErrRestoreBlockedByRunningExecution) {
+		t.Fatalf("restore error = %v; want ErrRestoreBlockedByRunningExecution", err)
+	}
+	rec, getErr := store.GetBackupRecord(ctx, "b-running-task")
+	if getErr != nil || rec.Status != "complete" {
+		t.Fatalf("backup record changed on refusal: %+v, %v", rec, getErr)
+	}
+}
+
+// TestRestoreAllowsWhenNoBatchOrExecution keeps the gate narrow: a clean server
+// still restores normally and does not leave a staged batch behind.
+func TestRestoreAllowsWhenNoBatchOrExecution(t *testing.T) {
+	svc, store, serverID, serverDataDir := restoreFixture(t)
+	ctx := restoreContext(t)
+
+	restoreBackupRecord(t, store, ctx, "b-clear", serverID, "motd=Restored\n")
+
+	resp, err := svc.RestoreBackup(ctx, connect.NewRequest(&v1.RestoreBackupRequest{Id: "b-clear"}))
+	if err != nil || !resp.Msg.Success {
+		t.Fatalf("restore failed: %v %+v", err, resp)
+	}
+	got, readErr := os.ReadFile(filepath.Join(serverDataDir, "server.properties"))
+	if readErr != nil || string(got) != "motd=Restored\n" {
+		t.Fatalf("restored content = %q, err = %v", got, readErr)
+	}
+	batch, err := store.OpenUpdateBatch(ctx, serverID)
+	if err != nil || batch != nil {
+		t.Fatalf("restore left an open batch: %+v, %v", batch, err)
+	}
+}
+
+// TestRestoreWritesAuditRows pins one refused row and one accepted row for the
+// same backup, including the stable reason code on the refusal.
+func TestRestoreWritesAuditRows(t *testing.T) {
+	svc, store, serverID, _ := restoreFixture(t)
+	ctx := restoreContext(t)
+
+	staged, err := store.StageConfigChange(ctx, serverID, map[string]any{"motd": "staged"}, storage.StagedApplyOnRestart, "")
+	if err != nil {
+		t.Fatalf("stage config: %v", err)
+	}
+	restoreBackupRecord(t, store, ctx, "b-audit", serverID, "motd=Restored\n")
+
+	if _, err := svc.RestoreBackup(ctx, connect.NewRequest(&v1.RestoreBackupRequest{Id: "b-audit"})); connect.CodeOf(err) != connect.CodeFailedPrecondition {
+		t.Fatalf("refusal code = %v, err = %v; want CodeFailedPrecondition", connect.CodeOf(err), err)
+	}
+	refused := restoreAuditRows(t, store, serverID, activity.EventBackupRestoreRefused)
+	if len(refused) != 1 {
+		t.Fatalf("refused rows = %d, want 1: %+v", len(refused), refused)
+	}
+	refusedProps := decodeRestoreAuditProps(t, refused[0])
+	if refusedProps["backup_id"] != "b-audit" || refusedProps["reason"] != "open_staged_batch" {
+		t.Fatalf("refused properties = %+v", refusedProps)
+	}
+	if refused[0].ActorID != "u-admin" || refused[0].SubjectID != serverID {
+		t.Fatalf("refused row identity = actor %q subject %q", refused[0].ActorID, refused[0].SubjectID)
+	}
+
+	if err := store.DiscardStagedConfigChange(ctx, staged.ID); err != nil {
+		t.Fatalf("discard staged config: %v", err)
+	}
+	batch, err := store.OpenUpdateBatch(ctx, serverID)
+	if err != nil {
+		t.Fatalf("open batch after discard: %v", err)
+	}
+	if batch != nil {
+		if err := store.DiscardOpenUpdateBatchExpecting(ctx, serverID, batch.ID, batch.Revision); err != nil {
+			t.Fatalf("discard open batch: %v", err)
+		}
+	}
+	if batch, err := store.OpenUpdateBatch(ctx, serverID); err != nil || batch != nil {
+		t.Fatalf("batch still open after discard: %+v, %v", batch, err)
+	}
+
+	resp, err := svc.RestoreBackup(ctx, connect.NewRequest(&v1.RestoreBackupRequest{Id: "b-audit"}))
+	if err != nil || !resp.Msg.Success {
+		t.Fatalf("accepted restore failed: %v %+v", err, resp)
+	}
+	accepted := restoreAuditRows(t, store, serverID, activity.EventBackupRestore)
+	if len(accepted) != 1 {
+		t.Fatalf("accepted rows = %d, want 1: %+v", len(accepted), accepted)
+	}
+	acceptedProps := decodeRestoreAuditProps(t, accepted[0])
+	if acceptedProps["backup_id"] != "b-audit" {
+		t.Fatalf("accepted properties = %+v", acceptedProps)
+	}
+	if refusedAfter := restoreAuditRows(t, store, serverID, activity.EventBackupRestoreRefused); len(refusedAfter) != 1 {
+		t.Fatalf("refused rows after accepted restore = %d, want 1", len(refusedAfter))
+	}
+}
+
+func restoreAuditRows(t *testing.T, store *storage.Store, serverID, event string) []storage.ActivityLog {
+	t.Helper()
+	var rows []storage.ActivityLog
+	if err := store.DB().Where("server_id = ? AND event = ?", serverID, event).
+		Order("created_at asc, id asc").Find(&rows).Error; err != nil {
+		t.Fatalf("list %s rows: %v", event, err)
+	}
+	return rows
+}
+
+func decodeRestoreAuditProps(t *testing.T, row storage.ActivityLog) map[string]string {
+	t.Helper()
+	var props map[string]string
+	if err := json.Unmarshal([]byte(row.Properties), &props); err != nil {
+		t.Fatalf("decode properties %q: %v", row.Properties, err)
+	}
+	return props
+}

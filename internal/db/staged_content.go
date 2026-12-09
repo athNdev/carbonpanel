@@ -433,6 +433,23 @@ func (s *Store) OpenUpdateBatch(ctx context.Context, serverID string) (*ServerUp
 	return openUpdateBatch(s.db.WithContext(ctx), serverID)
 }
 
+// HasPendingStagedBatch reports whether the server's open update batch still
+// holds staged config or runtime work. A backup restore replaces the server's
+// data outside that batch, so callers must refuse while this is true instead of
+// silently invalidating reviewed work.
+func (s *Store) HasPendingStagedBatch(ctx context.Context, serverID string) (bool, error) {
+	tx := s.db.WithContext(ctx)
+	batch, err := openUpdateBatch(tx, serverID)
+	if err != nil || batch == nil {
+		return false, err
+	}
+	config, err := hasBatchConfig(tx, batch.ID)
+	if err != nil || config {
+		return config, err
+	}
+	return hasPendingBatchRuntime(tx, batch.ID)
+}
+
 func openUpdateBatch(tx *gorm.DB, serverID string) (*ServerUpdateBatch, error) {
 	var batch ServerUpdateBatch
 	err := tx.Where("open_key = ? AND status = ?", serverID, UpdateBatchOpen).First(&batch).Error

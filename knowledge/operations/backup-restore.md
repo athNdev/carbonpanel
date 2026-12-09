@@ -41,6 +41,8 @@ sources:
 - verify, encrypt, upload, retain). The retired builtin-mc-backup sidecar is
 - S3 credentials and any backup keys come from configuration, never from
 - A restore must not overwrite a live world without an explicit confirmation.
+- Each RestoreBackup attempt writes one Activity row: `backup.restore` for an
+  accepted restore and `backup.restore.refused` with a stable reason.
 - total limits, plus 500,000 entries and a 1 MiB manifest. Backup refuses a
 - manifest restore would reject. Existing restore stage/old trees and failed
 - [ADR 0007](../../docs/adr/0007-panel-sqlite-snapshots.md) and
