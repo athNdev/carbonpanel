@@ -73,28 +73,57 @@ jobs:
           python3 scripts/release.py channel-observe --reference nightly |
             jq -e --arg digest "$PRIOR_NIGHTLY_DIGEST" '
               .observations.docker_hub[1].digest == $digest and .observations.ghcr[1].digest == $digest'
-      - name: Upload exact prior Pages tree
-        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+      - name: Upload exact prior Pages archive
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: github-pages-prior
-          path: ${{ env.RESTORE_ROOT }}/site
+          path: ${{ env.RESTORE_ROOT }}/artifact.tar
           retention-days: 7
-      - name: Wait for the rollback artifact to be visible
+          if-no-files-found: error
+      - name: Deploy the exact prior docs bytes
+        id: deploy
+        env:
+          ARTIFACT_ID: ${{ steps.upload.outputs.artifact-id }}
+          ARTIFACT_DIGEST: ${{ steps.upload.outputs.artifact-digest }}
         run: |
           set -euo pipefail
+          [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]
+          ARTIFACT_DIGEST=${ARTIFACT_DIGEST#sha256:}
+          [[ "$ARTIFACT_DIGEST" =~ ^[0-9a-f]{64}$ ]]
+          confirmed=false
           for attempt in {1..12}; do
-            if gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=github-pages-prior" |
-              jq -e '[.artifacts[] | select(.name == "github-pages-prior" and (.expired | not))] | length == 1'; then
-              exit 0
+            if gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID" |
+              jq -e --arg digest "sha256:$ARTIFACT_DIGEST" --arg run "$GITHUB_RUN_ID" '
+                .name == "github-pages-prior" and .expired == false and .digest == $digest
+                and (.workflow_run.id | tostring) == $run'; then
+              confirmed=true
+              break
             fi
             sleep 5
           done
+          test "$confirmed" = true
+          oidc_token=$(curl -fsSL -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL" | jq -re '.value | select(length > 0)')
+          echo "::add-mask::$oidc_token"
+          result=$(OIDC_TOKEN="$oidc_token" jq -n --argjson artifact "$ARTIFACT_ID" \
+            --arg sha "$GITHUB_SHA" '
+            {artifact_id:$artifact, pages_build_version:$sha, oidc_token:env.OIDC_TOKEN, environment:"github-pages"}' |
+            gh api --method POST "repos/$GITHUB_REPOSITORY/pages/deployments" --input -)
+          deployment=$(jq -re '.id // (.status_url | split("/") | last) | tostring' <<< "$result")
+          [[ "$deployment" =~ ^[[:alnum:]-]+$ ]]
+          for attempt in {1..60}; do
+            status=$(gh api "repos/$GITHUB_REPOSITORY/pages/deployments/$deployment" --jq .status)
+            case "$status" in
+              succeed)
+                echo 'page_url=https://carbonpanel.dev/' >> "$GITHUB_OUTPUT"
+                exit 0
+                ;;
+              failed|deployment_failed|deployment_cancelled|deployment_lost|purged) exit 1 ;;
+            esac
+            sleep 5
+          done
           exit 1
-      - name: Deploy the exact prior docs bytes
-        id: deploy
-        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
-        with:
-          artifact_name: github-pages-prior
       - name: Verify served Pages and Nightly parity
         run: |
           set -euo pipefail
