@@ -527,7 +527,7 @@ test('the Overview floating bar schedules 2045 MB from a running 2048 MB server 
 			true,
 			'a running server cannot apply memory immediately'
 		);
-		const schedule = button(ui.barTarget, 'Schedule changes');
+		const schedule = button(ui.barTarget, 'Schedule for next restart');
 		assert.ok(schedule, 'the Overview floating bar offers the memory schedule');
 		assert.equal(schedule.disabled, false);
 		assert.match(
@@ -809,7 +809,7 @@ test('a late typed-schedule adapter install re-enables the footer without remoun
 		assert.ok(after);
 		assert.equal(after.disabled, false, 'the late-installed adapter enables the footer');
 		assert.ok(
-			button(ui.barTarget, 'Schedule changes'),
+			button(ui.barTarget, 'Schedule for next restart'),
 			'the bar follows the same reactive availability'
 		);
 	} finally {
@@ -987,7 +987,16 @@ test('active description plus memory saves only the description and keeps memory
 		type(control(ui.settingsTarget, 'memory'), '2045');
 		await flush();
 
-		const save = button(ui.barTarget, 'Save available');
+		const timing = ui.barTarget.querySelector<HTMLElement>('[data-change-timing="overview"]');
+		assert.ok(timing, 'the bar shows the section plan without a hover');
+		assert.match(timing.textContent ?? '', /Saves now: Description\./);
+		assert.match(timing.textContent ?? '', /Restart required: Memory\./);
+		assert.equal(
+			(timing.textContent?.match(/Description/g) ?? []).length,
+			1,
+			'an immediately saveable field is not repeated as restart-required'
+		);
+		const save = button(ui.barTarget, 'Save now');
 		assert.ok(save, 'the same section exposes its safe subset');
 		assert.equal(save.disabled, false);
 		assert.match(save.title, /Schedule the remaining changes for the next restart/);
@@ -1006,7 +1015,10 @@ test('active description plus memory saves only the description and keeps memory
 		assert.ok(remaining, 'the bar stays for the remaining draft');
 		assert.equal(remaining.disabled, true, 'no second immediate write remains');
 		assert.match(remaining.title, /Schedule the remaining changes/);
-		assert.ok(button(ui.barTarget, 'Schedule changes'), 'the schedule path stays available');
+		assert.ok(
+			button(ui.barTarget, 'Schedule for next restart'),
+			'the schedule path stays available'
+		);
 		assert.equal(stages.length, 0, 'saving metadata never stages the batch');
 	} finally {
 		ui.destroy();
@@ -1085,7 +1097,7 @@ test('a blank name is excluded while the valid description saves and stays edita
 		type(control(ui.settingsTarget, 'description'), 'edited description');
 		await flush();
 
-		const save = button(ui.barTarget, 'Save available');
+		const save = button(ui.barTarget, 'Save now');
 		assert.ok(save);
 		assert.match(save.title, /Save the fields that can be applied now\./);
 		assert.equal(
@@ -1140,7 +1152,7 @@ test('a stopped partial save keeps the excluded invalid name dirty', async () =>
 		type(control(ui.settingsTarget, 'memory'), '8192');
 		await flush();
 
-		const save = button(ui.barTarget, 'Save available');
+		const save = button(ui.barTarget, 'Save now');
 		assert.ok(save, 'the valid memory write is still offered');
 		save.click();
 		await flush();
@@ -1308,7 +1320,7 @@ test('an active Configuration section is never counted as saved by a mixed immed
 		editMotd(configTarget, 'scheduled-only');
 		await flush();
 
-		const save = button(barTarget, 'Save available');
+		const save = button(barTarget, 'Save now');
 		assert.ok(save, 'the mixed action labels its partial scope');
 		assert.match(save.title, /not confirmed stopped/);
 		save.click();

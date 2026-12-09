@@ -30,7 +30,8 @@
 		dirtySectionShakeTick,
 		dirtySections,
 		type DirtySectionEntry,
-		type DirtySectionSaveEligibility
+		type DirtySectionSaveEligibility,
+		type DirtySectionSaveTiming
 	} from '../../stores/dirty-sections.svelte';
 	import {
 		loadScheduledBatch,
@@ -128,6 +129,19 @@
 			)
 		].join(' ')
 	);
+	/**
+	 * Visible timing lines come only from sections that registered their own
+	 * field split. The bar never guesses a timing line for a section without
+	 * a schedule path.
+	 */
+	const dirtyTimings = $derived(
+		dirtyList.flatMap((entry) => {
+			const timing: DirtySectionSaveTiming | null = entry.saveTiming?.() ?? null;
+			if (!timing || (timing.immediate.length === 0 && timing.restart.length === 0)) return [];
+			return [{ entry, timing }];
+		})
+	);
+	const hasRestartTiming = $derived(dirtyTimings.some(({ timing }) => timing.restart.length > 0));
 	/**
 	 * A pending typed Server patch that contains a stop-only runtime field can
 	 * only publish on Next restart. Configuration-only batches keep every
@@ -685,6 +699,32 @@
 							</button>
 						{/each}
 					</div>
+					{#if dirtyTimings.length > 0}
+						<div class="space-y-0.5 text-xs leading-5 text-muted-foreground">
+							{#each dirtyTimings as { entry, timing } (entry.id)}
+								<p data-change-timing={entry.id}>
+									<span class="font-medium text-foreground">{entry.label}:</span>
+									{#if timing.immediate.length > 0}
+										<span>Saves now: {timing.immediate.join(', ')}.</span>
+									{/if}
+									{#if timing.restart.length > 0}
+										<span>Restart required: {timing.restart.join(', ')}.</span>
+									{/if}
+								</p>
+							{/each}
+							{#if hasRestartTiming && batchLoading && !batchLoaded}
+								<p data-timing-schedule="loading">
+									Schedule data is still loading. Restart scheduling will be available when it
+									finishes.
+								</p>
+							{:else if hasRestartTiming && batchError}
+								<p data-timing-schedule="unavailable">
+									Schedule data is unavailable. Retry scheduled changes before scheduling
+									restart-required edits.
+								</p>
+							{/if}
+						</div>
+					{/if}
 				</div>
 				<div
 					class="flex w-full flex-col gap-2 sm:w-auto sm:shrink-0 sm:flex-row sm:items-center sm:justify-end"
@@ -702,7 +742,9 @@
 							onclick={() => (scheduleOpen = true)}
 						>
 							<CalendarClock class="h-3.5 w-3.5" aria-hidden="true" />
-							<span>Schedule changes</span>
+							<span
+								>{scheduleNextRestartOnly ? 'Schedule for next restart' : 'Schedule changes'}</span
+							>
 						</button>
 					{/if}
 					{#if canAddToBatch}
@@ -775,7 +817,7 @@
 										? 'Apply available'
 										: 'Apply now'
 									: hasUnsavable
-										? 'Save available'
+										? 'Save now'
 										: dirtyCount > 1
 											? 'Save all'
 											: 'Save'}</span

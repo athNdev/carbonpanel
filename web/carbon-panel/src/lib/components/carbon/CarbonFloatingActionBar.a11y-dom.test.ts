@@ -12,7 +12,10 @@ import { mock } from 'bun:test';
 import '../../../../test/dom-setup.mjs';
 import type { DirtySectionEntry } from '../../stores/dirty-sections.svelte';
 import type { ScheduleWindowDraft } from '../../features/servers/schedule-window';
-import type { DirtySectionSaveEligibility } from '../../stores/dirty-sections.svelte';
+import type {
+	DirtySectionSaveEligibility,
+	DirtySectionSaveTiming
+} from '../../stores/dirty-sections.svelte';
 
 // The bar reads the shared scheduled-batch store, whose RPC client imports
 // auth/navigation modules. The route harness supplies the same stubs.
@@ -176,6 +179,7 @@ interface SectionFixture {
 	scheduleError: Error | null;
 	scheduleCalls: ScheduleCall[];
 	eligibility: DirtySectionSaveEligibility | null;
+	timing: DirtySectionSaveTiming | undefined;
 	pendingDraft: boolean | undefined;
 }
 
@@ -186,6 +190,7 @@ function makeSection(
 	options: {
 		schedulable?: boolean;
 		eligibility?: DirtySectionSaveEligibility;
+		timing?: DirtySectionSaveTiming;
 		pendingDraft?: boolean;
 	} = {}
 ): SectionFixture {
@@ -200,6 +205,7 @@ function makeSection(
 		scheduleError: null,
 		scheduleCalls: [],
 		eligibility: options.eligibility ?? null,
+		timing: options.timing,
 		pendingDraft: options.pendingDraft
 	};
 	publish(fixture);
@@ -248,6 +254,7 @@ function publish(fixture: SectionFixture) {
 			fixture.undos += 1;
 		},
 		...(fixture.eligibility ? { saveEligibility: () => fixture.eligibility! } : {}),
+		...(fixture.timing ? { saveTiming: () => fixture.timing! } : {}),
 		...(fixture.pendingDraft === undefined ? {} : { hasPendingDraft: () => fixture.pendingDraft! }),
 		...schedule
 	});
@@ -1216,7 +1223,7 @@ test('a section nextRestartOnly eligibility marker locks the batch without a win
 	const ui = mountUi(CarbonFloatingActionBar, { serverId: 'srv-1', onSelectSection: () => {} });
 	try {
 		await flush();
-		const schedule = findButton(barElement(), 'Schedule changes');
+		const schedule = findButton(barElement(), 'Schedule for next restart');
 		assert.ok(schedule, 'the registered schedule action is offered');
 		assert.match(
 			schedule.title,
@@ -1644,7 +1651,146 @@ test('a batch read in flight does not offer a create or append action yet', asyn
 	}
 });
 
-test('a partial same-section save is labelled Save available and is not counted as whole', async () => {
+test('a mixed immediate and restart draft exposes both timing groups without hover', async () => {
+	setBatch(closedBatch());
+	makeSection('overview', 'Server Settings', {
+		schedulable: true,
+		eligibility: {
+			canSave: true,
+			partial: true,
+			reason: 'Schedule the remaining changes for the next restart.',
+			nextRestartOnly: true
+		},
+		timing: {
+			immediate: ['Server Name', 'Description'],
+			restart: ['Memory', 'Minecraft Version']
+		}
+	});
+	const ui = mountUi(CarbonFloatingActionBar, { serverId: 'srv-1', onSelectSection: () => {} });
+	try {
+		await flush();
+		const bar = barElement();
+		assert.ok(bar);
+		const timing = bar.querySelector<HTMLElement>('[data-change-timing="overview"]');
+		assert.ok(timing, 'the timing line is rendered for the section with a field plan');
+		assert.equal(timing.title, '', 'the timing is visible without a hover-only title');
+		assert.match(timing.textContent ?? '', /Saves now: Server Name, Description\./);
+		assert.match(timing.textContent ?? '', /Restart required: Memory, Minecraft Version\./);
+		assert.ok(findButton(bar, 'Save now'), 'the immediate subset has its own explicit label');
+		assert.ok(
+			findButton(bar, 'Schedule for next restart'),
+			'the restart group names its scheduling action'
+		);
+	} finally {
+		dirtySections.unregister('overview');
+		ui.unmount();
+		resetScheduledBatch();
+	}
+});
+
+test('a restart-only plan disables Save instead of presenting an immediate save', async () => {
+	setBatch(closedBatch());
+	makeSection('overview', 'Server Settings', {
+		schedulable: true,
+		eligibility: {
+			canSave: false,
+			partial: true,
+			reason: 'Runtime changes can only wait for the next restart.',
+			nextRestartOnly: true
+		},
+		timing: { immediate: [], restart: ['Memory'] }
+	});
+	const ui = mountUi(CarbonFloatingActionBar, { serverId: 'srv-1', onSelectSection: () => {} });
+	try {
+		await flush();
+		const bar = barElement();
+		assert.ok(bar);
+		assert.equal(findButton(bar, 'Save now'), undefined);
+		const save = findButton(bar, 'Save');
+		assert.ok(save, 'the disabled immediate action keeps its plain label');
+		assert.equal(save.disabled, true, 'no immediate field is presented as available');
+		assert.ok(findButton(bar, 'Schedule for next restart'));
+		assert.match(
+			bar.querySelector('[data-change-timing="overview"]')?.textContent ?? '',
+			/Restart required: Memory\./
+		);
+	} finally {
+		dirtySections.unregister('overview');
+		ui.unmount();
+		resetScheduledBatch();
+	}
+});
+
+test('a failed schedule read is stated honestly without hiding the field timing', async () => {
+	setBatch(async () => {
+		throw new Error('batch read unavailable');
+	});
+	makeSection('overview', 'Server Settings', {
+		schedulable: true,
+		eligibility: {
+			canSave: true,
+			partial: true,
+			reason: 'Schedule the remaining changes for the next restart.',
+			nextRestartOnly: true
+		},
+		timing: { immediate: ['Description'], restart: ['Memory'] }
+	});
+	const originalConsoleError = console.error;
+	console.error = () => {};
+	const ui = mountUi(CarbonFloatingActionBar, { serverId: 'srv-1', onSelectSection: () => {} });
+	try {
+		await flush();
+		const bar = barElement();
+		assert.ok(bar);
+		assert.match(
+			bar.querySelector('[data-change-timing="overview"]')?.textContent ?? '',
+			/Restart required: Memory\./,
+			'the plan timing stays visible while the batch read is down'
+		);
+		assert.match(
+			bar.querySelector('[data-timing-schedule="unavailable"]')?.textContent ?? '',
+			/Schedule data is unavailable\. Retry scheduled changes/
+		);
+		assert.equal(findButton(bar, 'Schedule for next restart'), undefined);
+		assert.ok(findButton(bar, 'Save now'), 'the immediate save remains available');
+	} finally {
+		console.error = originalConsoleError;
+		dirtySections.unregister('overview');
+		ui.unmount();
+		resetScheduledBatch();
+	}
+});
+
+test('a loading schedule read says it is loading instead of implying availability', async () => {
+	setBatch(
+		() =>
+			new Promise<FakeBatch>(() => {
+				// Keep the read unsettled for the duration of the assertion.
+			})
+	);
+	makeSection('overview', 'Server Settings', {
+		schedulable: true,
+		eligibility: { canSave: true, partial: true, reason: 'Schedule Memory for next restart.' },
+		timing: { immediate: ['Description'], restart: ['Memory'] }
+	});
+	const ui = mountUi(CarbonFloatingActionBar, { serverId: 'srv-1', onSelectSection: () => {} });
+	try {
+		await flush(20);
+		const bar = barElement();
+		assert.ok(bar);
+		assert.match(
+			bar.querySelector('[data-timing-schedule="loading"]')?.textContent ?? '',
+			/Schedule data is still loading/
+		);
+		assert.equal(findButton(bar, 'Schedule for next restart'), undefined);
+	} finally {
+		dirtySections.unregister('overview');
+		ui.unmount();
+		resetScheduledBatch();
+	}
+});
+
+test('a partial same-section save is labelled Save now and is not counted as whole', async () => {
 	setBatch(closedBatch());
 	const settings = makeSection('overview', 'Server Settings', {
 		eligibility: {
@@ -1661,7 +1807,7 @@ test('a partial same-section save is labelled Save available and is not counted 
 		await flush();
 		const bar = barElement();
 		assert.ok(bar);
-		const save = findButton(bar, 'Save available');
+		const save = findButton(bar, 'Save now');
 		assert.ok(save, 'the bar names the safe subset instead of a whole-section save');
 		assert.equal(save.disabled, false);
 		assert.match(save.title, /Schedule the remaining changes for the next restart/);
@@ -1841,7 +1987,7 @@ test('a saved section with a stop-only leftover is not counted as saved', async 
 	const ui = mountUi(CarbonFloatingActionBar, { serverId: 'srv-1', onSelectSection: () => {} });
 	try {
 		await flush();
-		findButton(barElement(), 'Save available')?.click();
+		findButton(barElement(), 'Save now')?.click();
 		await flush(100);
 
 		assert.equal(settings.saves, 1);
