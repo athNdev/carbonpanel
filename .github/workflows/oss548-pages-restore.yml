@@ -1,0 +1,114 @@
+# SPDX-License-Identifier: MPL-2.0
+name: Restore OSS-548 Pages baseline
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: Confirm the exact OSS-548 Pages rollback
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: pages-deploy
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  restore:
+    if: github.repository == 'athNdev/carbonpanel' && github.ref == 'refs/heads/main' && inputs.confirm && vars.NIGHTLY_RECOVERY_ACTIVE != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    permissions:
+      contents: read
+      actions: read
+      pages: write
+      id-token: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ORIGIN: https://carbonpanel.dev
+      ARCHIVE_SHA: f7c07b3865d5131149be69b26247b02f2f51e9d589126daa7f2ac11f8ff056b2
+      INCIDENT_INDEX_SHA: 808fb40091efbf2c7a2223467a581e6fb1a2240e92cacc2e900d15021b452406
+      PRIOR_INDEX_SHA: 475c94947708a86f4beedfcf4c8bfca995c029a16c228f9abe453ba8888721e6
+      PRIOR_NIGHTLY_DIGEST: sha256:89d29a6f048a55835fa8815695a4e24367f2562627c91b84796ff7df0a18774a
+      RESTORE_ROOT: ${{ github.workspace }}/.website-build/oss548-pages
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify and unpack the exact rollback artifact
+        run: |
+          set -euo pipefail
+          mkdir -p "$RESTORE_ROOT/site"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16158062427" |
+            jq -e --arg digest "sha256:$ARCHIVE_SHA" '
+              .name == "github-pages-prior" and .expired == false
+              and .workflow_run.id == 48039455688 and .digest == $digest'
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16158062427/zip" > "$RESTORE_ROOT/prior.zip"
+          printf '%s  %s\n' "$ARCHIVE_SHA" "$RESTORE_ROOT/prior.zip" | sha256sum -c
+          unzip -p "$RESTORE_ROOT/prior.zip" artifact.tar > "$RESTORE_ROOT/artifact.tar"
+          python3 -m tarfile --filter data -e "$RESTORE_ROOT/artifact.tar" "$RESTORE_ROOT/site"
+          printf '%s  %s\n' "$PRIOR_INDEX_SHA" "$RESTORE_ROOT/site/version-index.json" | sha256sum -c
+          jq -e --arg digest "$PRIOR_NIGHTLY_DIGEST" '.channels.nightly.image.digest == $digest' "$RESTORE_ROOT/site/version-index.json"
+      - name: Confirm incident state and preserve permanent routes
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 2 "$ORIGIN/version-index.json" > "$RESTORE_ROOT/live-index.json"
+          printf '%s  %s\n' "$INCIDENT_INDEX_SHA" "$RESTORE_ROOT/live-index.json" | sha256sum -c
+          for file in "$RESTORE_ROOT/live-index.json" "$RESTORE_ROOT/site/version-index.json"; do
+            jq -cS '.channels.stable' "$file" > "$file.stable"
+          done
+          cmp "$RESTORE_ROOT/live-index.json.stable" "$RESTORE_ROOT/site/version-index.json.stable"
+          for route in .well-known/microsoft-identity-association.json desktop/privacy/index.html desktop/terms/index.html; do
+            curl -fsSL --retry 2 "$ORIGIN/${route%index.html}" | cmp - "$RESTORE_ROOT/site/$route"
+          done
+          python3 scripts/release.py channel-observe --reference nightly |
+            jq -e --arg digest "$PRIOR_NIGHTLY_DIGEST" '
+              .observations.docker_hub[1].digest == $digest and .observations.ghcr[1].digest == $digest'
+      - name: Upload exact prior Pages tree
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          name: github-pages-prior
+          path: ${{ env.RESTORE_ROOT }}/site
+          retention-days: 7
+      - name: Wait for the rollback artifact to be visible
+        run: |
+          set -euo pipefail
+          for attempt in {1..12}; do
+            if gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=github-pages-prior" |
+              jq -e '[.artifacts[] | select(.name == "github-pages-prior" and (.expired | not))] | length == 1'; then
+              exit 0
+            fi
+            sleep 5
+          done
+          exit 1
+      - name: Deploy the exact prior docs bytes
+        id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+        with:
+          artifact_name: github-pages-prior
+      - name: Verify served Pages and Nightly parity
+        run: |
+          set -euo pipefail
+          served=false
+          for attempt in {1..12}; do
+            if curl -fsSL "$ORIGIN/version-index.json" > "$RESTORE_ROOT/served-index.json" &&
+              cmp "$RESTORE_ROOT/site/version-index.json" "$RESTORE_ROOT/served-index.json" &&
+              python3 scripts/docs_publication_gate.py verify-prior-bytes --site "$RESTORE_ROOT/site" --base-url "$ORIGIN"; then
+              served=true
+              break
+            fi
+            sleep 5
+          done
+          test "$served" = true
+          python3 scripts/release.py channel-observe --reference nightly |
+            jq -e --arg digest "$PRIOR_NIGHTLY_DIGEST" '
+              .observations.docker_hub[1].digest == $digest and .observations.ghcr[1].digest == $digest'
