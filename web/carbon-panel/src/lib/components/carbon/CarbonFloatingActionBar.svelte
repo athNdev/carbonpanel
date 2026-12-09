@@ -1020,14 +1020,16 @@
 			bottom: calc(var(--carbon-floating-bar-clearance, 0px) + 1.5rem);
 		}
 	}
-	/* On a phone the bar can unmount while the toast it triggered stays. A
-	   single Sonner toast is 48px tall, sits 12px above the viewport edge and
-	   needs an 8px gap, so reserve 48 + 8 + 12 = 68px below the chip. The
-	   clearance token still lifts it when the bar remains mounted. In the
+	/* On a phone the bar can unmount while the toast it triggered stays. The
+	   demo's natural toast ('Reverted unsaved changes in 1 section.') wraps to
+	   two lines and measures 68px, and it sits 12px above the viewport edge
+	   with an 8px gap, so reserve 68 + 8 + 12 = 88px below the chip; the 48px
+	   one-line toasts the demo also shows are covered by the same reservation.
+	   The clearance token still lifts it when the bar remains mounted. In the
 	   public demo the fixed banner also publishes --carbon-bottom-inset, and
 	   Sonner lifts its toast band by max(clearance, inset), so the chip must
-	   reserve whichever is larger: max(clearance, inset) + 68px. Production
-	   publishes no inset, so the fallback keeps its output at exactly 68px.
+	   reserve whichever is larger: max(clearance, inset) + 88px. Production
+	   publishes no inset, so the fallback keeps its output at exactly 88px.
 	   This keeps the focused chip above the toast (geometry, not z-index)
 	   instead of painting over the confirmation text. */
 	@media (max-width: 600px) {
@@ -1035,7 +1037,7 @@
 			/* Local aliases keep the max() on one line for Happy DOM's CSS parser. */
 			--carbon-focus-clearance: var(--carbon-floating-bar-clearance, 0px);
 			--carbon-focus-inset: var(--carbon-bottom-inset, 0px);
-			bottom: calc(max(var(--carbon-focus-clearance), var(--carbon-focus-inset)) + 68px);
+			bottom: calc(max(var(--carbon-focus-clearance), var(--carbon-focus-inset)) + 88px);
 		}
 	}
 	:global(.schedule-focus-anchor:focus),
