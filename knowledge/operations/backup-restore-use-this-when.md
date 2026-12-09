@@ -20,13 +20,13 @@ A backup, snapshot, restore or retention change is being made.
   no longer seeded; its template row is removed only while no module
   references it, so existing installs keep working until their owners
   remove them.
-- A backup is not complete until it can be restored. Test the restore path.
 - S3 credentials and any backup keys come from configuration, never from
   tracked source.
 - Retention must not delete the only surviving copy of a world.
 - A restore must not overwrite a live world without an explicit confirmation.
-- RestoreBackup checks World Library bindings under the server journal lock.
-  Unbind all levels on the server, then retry the same archive.
+- RestoreBackup checks World Library bindings under the server journal lock;
+  unbind levels, then retry. It also fails closed while staged config/runtime
+  work or a running task execution remains.
 - Streaming local/shared/worker backups enforce the same 4 GiB/file and 64 GiB
   total limits, plus 500,000 entries and a 1 MiB manifest. Backup refuses a
   manifest restore would reject. Existing restore stage/old trees and failed
