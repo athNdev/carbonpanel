@@ -7,6 +7,8 @@ package db
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -578,36 +580,60 @@ func TestConfigRequiresMatchingIdleIntervalForReviewedContent(t *testing.T) {
 
 func TestConcurrentCronAdmissionCannotJoinTimedModBatch(t *testing.T) {
 	ctx := context.Background()
-	store := newStagedTestStore(t, "srv-cron-race")
-	batch, err := store.SetOpenBatchWindow(ctx, "srv-cron-race", UpdateWindowNextRestart, nil, 0)
-	require.NoError(t, err)
-	// Existing reviewed mod content in the open batch.
-	_, err = store.AddStagedContent(ctx, &StagedContentChange{
-		ID: uuid.NewString(), ServerID: "srv-cron-race", BatchID: batch.ID,
-		Kind: StagedKindMod, Action: StagedActionReplace,
-		TargetPath: "mods/a.jar", StagePath: ".carbon-panel/staged/a/a.jar", FileName: "a.jar",
-		Status: StagedStatusStaged,
-	})
-	require.NoError(t, err)
+	store := newStagedTestStore(t, "srv-cron-race-seed")
 
-	const attempts = 6
-	errs := make([]error, attempts)
-	var wg sync.WaitGroup
-	for i := 0; i < attempts; i++ {
+	// Repeat the race: the loser may be either writer, but the invariant is
+	// absolute. A check-then-insert outside the admission transaction can leave
+	// a cron row and reviewed mod content in the same batch.
+	const rounds = 25
+	for round := 0; round < rounds; round++ {
+		serverID := fmt.Sprintf("srv-cron-race-%d", round)
+		require.NoError(t, store.CreateServer(ctx, &Server{ID: serverID, Name: "cron-race"}))
+		batch, err := store.SetOpenBatchWindow(ctx, serverID, UpdateWindowNextRestart, nil, 0)
+		require.NoError(t, err)
+
+		const cronAttempts = 6
+		cronErrs := make([]error, cronAttempts)
+		contentErr := make(chan error, 1)
+		start := make(chan struct{})
+		var wg sync.WaitGroup
 		wg.Add(1)
-		go func(i int) {
+		go func() {
 			defer wg.Done()
-			_, errs[i] = store.StageConfigChange(ctx, "srv-cron-race",
-				map[string]any{"motd": "nightly"}, StagedApplyScheduled, "0 3 * * *")
-		}(i)
+			<-start
+			contentErr <- store.AddStagedContentToBatch(ctx, &StagedContentChange{
+				ID: uuid.NewString(), ServerID: serverID, BatchID: batch.ID,
+				Kind: StagedKindMod, Action: StagedActionReplace,
+				TargetPath: "mods/a.jar", StagePath: ".carbon-panel/staged/a/a.jar", FileName: "a.jar",
+				Status: StagedStatusStaged,
+			}, batch.ID, UpdateWindowNextRestart, nil, 0)
+		}()
+		for i := 0; i < cronAttempts; i++ {
+			wg.Add(1)
+			go func(i int) {
+				defer wg.Done()
+				<-start
+				_, cronErrs[i] = store.StageConfigChange(ctx, serverID,
+					map[string]any{"motd": "nightly"}, StagedApplyScheduled, "0 3 * * *")
+			}(i)
+		}
+		close(start)
+		wg.Wait()
+
+		// Losing the race is retryable contention, not an unexpected failure.
+		for _, err := range cronErrs {
+			require.True(t, err == nil || errors.Is(err, ErrUpdateBatchConflict), "cron admission failed unexpectedly: %v", err)
+		}
+		contentAdmissionErr := <-contentErr
+		require.True(t, contentAdmissionErr == nil || errors.Is(contentAdmissionErr, ErrUpdateBatchConflict), "content admission failed unexpectedly: %v", contentAdmissionErr)
+
+		content, err := store.ListBatchContent(ctx, batch.ID)
+		require.NoError(t, err)
+		configs, err := store.ListBatchConfig(ctx, batch.ID)
+		require.NoError(t, err)
+		require.False(t, len(content) > 0 && len(configs) > 0,
+			"round %d: batch %s mixed reviewed content with an independent cron config", round, batch.ID)
 	}
-	wg.Wait()
-	for _, err := range errs {
-		require.ErrorIs(t, err, ErrUpdateBatchConflict, "every concurrent cron admission must be refused")
-	}
-	configs, err := store.ListBatchConfig(ctx, batch.ID)
-	require.NoError(t, err)
-	require.Empty(t, configs, "no cron row may be committed into the timed mod batch")
 }
 
 func TestSetOpenBatchWindowPreservesCronScheduledConfigRow(t *testing.T) {
