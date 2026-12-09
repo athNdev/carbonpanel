@@ -239,6 +239,27 @@ func TestScheduledConfigStaysIsolatedFromTimedBatches(t *testing.T) {
 	})
 }
 
+func TestHasPendingStagedBatch(t *testing.T) {
+	ctx := context.Background()
+	const serverID = "srv-pending-batch"
+	store := newStagedTestStore(t, serverID)
+
+	pending, err := store.HasPendingStagedBatch(ctx, serverID)
+	require.NoError(t, err)
+	assert.False(t, pending, "no batch means nothing to invalidate")
+
+	staged, err := store.StageConfigChange(ctx, serverID, map[string]any{"motd": "staged"}, StagedApplyOnRestart, "")
+	require.NoError(t, err)
+	pending, err = store.HasPendingStagedBatch(ctx, serverID)
+	require.NoError(t, err)
+	assert.True(t, pending, "staged config is pending work")
+
+	require.NoError(t, store.DiscardStagedConfigChange(ctx, staged.ID))
+	pending, err = store.HasPendingStagedBatch(ctx, serverID)
+	require.NoError(t, err)
+	assert.False(t, pending, "discarding the only row closes the batch")
+}
+
 func TestScheduledConfigRetargetsEmptyBatchButNotPopulatedOnes(t *testing.T) {
 	ctx := context.Background()
 	when := time.Now().UTC().Add(time.Hour).Truncate(time.Second)

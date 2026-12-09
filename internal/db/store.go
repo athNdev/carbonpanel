@@ -1684,6 +1684,20 @@ func (s *Store) HasRunningExecution(ctx context.Context, taskID string) (bool, e
 	return count > 0, nil
 }
 
+// HasRunningExecutionForServer reports whether any task execution recorded as
+// running belongs to the given server. Callers that stop or replace a server's
+// data (such as a backup restore) use it to refuse while scheduled work owns it.
+func (s *Store) HasRunningExecutionForServer(ctx context.Context, serverID string) (bool, error) {
+	var count int64
+	err := s.db.WithContext(ctx).Model(&TaskExecution{}).
+		Where("server_id = ? AND status = ?", serverID, ExecutionStatusRunning).
+		Count(&count).Error
+	if err != nil {
+		return false, err
+	}
+	return count > 0, nil
+}
+
 // FailOrphanedTaskExecutions marks all task executions currently recorded in
 // the 'running' state as failed with the given reason. This is invoked during
 // scheduler startup to resolve executions left dangling by an unexpected daemon

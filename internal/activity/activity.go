@@ -38,9 +38,14 @@ const (
 	// left in "restoring" by a crash. Properties explain the transition and
 	// request operator review; the row is terminal ("failed") afterwards.
 	EventBackupRestoreInterrupted = "backup.restore.interrupted"
-	EventModInstall               = "mod.install"
-	EventModUpdate                = "mod.update"
-	EventModRemove                = "mod.remove"
+	// EventBackupRestore records a restore that replaced the server's data.
+	// EventBackupRestoreRefused records a restore refused before any stop or
+	// data mutation; properties carry the backup id and a stable reason.
+	EventBackupRestore        = "backup.restore"
+	EventBackupRestoreRefused = "backup.restore.refused"
+	EventModInstall           = "mod.install"
+	EventModUpdate            = "mod.update"
+	EventModRemove            = "mod.remove"
 
 	// EventServerCommand records one attempted console command, including a
 	// failed send. Properties carry only the command verb (bounded to 64
