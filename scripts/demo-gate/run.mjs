@@ -24,8 +24,8 @@
 // The gate never starts a Go controller, Docker, a real Panel or a live
 // environment. It records its own evidence under tmp/demo-gate-output/.
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { launchReviewBrowser } from '../review/browser.mjs';
@@ -990,9 +990,52 @@ export async function runArtifactGate({
   };
 }
 
-function writeReports(result, { target, head, extra = {} }) {
+export function formatCheckResult(status) {
+  if (status === 'passed') return 'pass';
+  if (status === 'skipped') return 'skip';
+  if (status === 'failed') return '**fail**';
+  return typeof status === 'string' && status.length > 0 ? status : 'unknown';
+}
+
+/**
+ * Render a path for the human-readable report without leaking the machine's
+ * absolute layout. Files under the report directory stay outDir-relative; other
+ * files fall back to repo-relative and finally to their basename.
+ */
+export function portablePath(target, outDir) {
+  const absolute = resolve(target);
+  for (const base of [resolve(outDir), resolve(ROOT)]) {
+    const rel = relative(base, absolute);
+    if (rel && !rel.startsWith('..') && !isAbsolute(rel)) return rel.split(sep).join('/');
+  }
+  return basename(absolute);
+}
+
+/**
+ * Screenshots live in the report directory in normal runs. A screenshot from
+ * anywhere else is copied beside the report when it exists, so the markdown
+ * never depends on an absolute host path (and stays portable as an artifact).
+ */
+function reportEvidencePath(file, outDir) {
+  const absolute = resolve(file);
+  const rel = relative(resolve(outDir), absolute);
+  if (rel && !rel.startsWith('..') && !isAbsolute(rel)) return rel.split(sep).join('/');
+
+  const name = basename(absolute);
+  const evidenceDir = join(outDir, 'evidence');
+  if (existsSync(absolute)) {
+    mkdirSync(evidenceDir, { recursive: true });
+    copyFileSync(absolute, join(evidenceDir, name));
+    return `evidence/${name}`;
+  }
+
+  const repoRel = relative(resolve(ROOT), absolute);
+  if (repoRel && !repoRel.startsWith('..') && !isAbsolute(repoRel)) return repoRel.split(sep).join('/');
+  return name;
+}
+
+export function renderReport(result, { target, head, extra = {} }) {
   const { outDir } = result;
-  mkdirSync(outDir, { recursive: true });
   const eligibility = evaluateEligibility({
     target,
     checks: result.checks,
@@ -1000,6 +1043,7 @@ function writeReports(result, { target, head, extra = {} }) {
     head,
     matrix: readMatrix(),
   });
+  const screenshots = (result.shots ?? []).map((shot) => reportEvidencePath(shot, outDir));
   const report = {
     schemaVersion: 1,
     scope: 'public-demo-browser-gate',
@@ -1010,30 +1054,31 @@ function writeReports(result, { target, head, extra = {} }) {
     artifact: result.artifacts ?? null,
     checks: result.checks,
     observations: result.observations ?? [],
-    screenshots: result.shots ?? [],
+    screenshots,
     eligibility,
     limits: result.limits ?? LIMITS,
   };
-  writeFileSync(join(outDir, 'gate.json'), `${JSON.stringify(report, null, 2)}\n`, 'utf8');
-  if (result.driver) {
-    writeFileSync(join(outDir, 'browser.json'), `${JSON.stringify(result.driver, null, 2)}\n`, 'utf8');
-  }
 
+  const [verdict, ...blockers] = formatEligibility(eligibility).split('\n');
   const lines = [
     '# Public demo browser gate',
     '',
     `Target stage: \`${target}\``,
-    result.artifacts ? `Artifact: \`${result.artifacts.root}\`` : 'Artifact: none (baseline self-test)',
+    result.artifacts
+      ? `Artifact: \`${portablePath(result.artifacts.root, outDir)}\``
+      : 'Artifact: none (baseline self-test)',
     result.artifacts ? `Digest: \`${result.artifacts.digest}\`` : null,
     head ? `Head: \`${head}\`` : null,
     '',
-    `**${formatEligibility(eligibility)}**`,
+    `**${verdict}**`,
+    '',
+    ...blockers,
     '',
     '| Check | Stage | Result | Detail |',
     '| --- | --- | --- | --- |',
     ...result.checks.map(
       (check) =>
-        `| ${check.id} | ${check.stage} | ${check.status === 'passed' ? 'pass' : '**fail**'} | ${check.detail.replace(/\|/g, '\\|')} |`,
+        `| ${check.id} | ${check.stage} | ${formatCheckResult(check.status)} | ${String(check.detail ?? '').replace(/\|/g, '\\|')} |`,
     ),
   ].filter((line) => line !== null);
   if ((result.observations ?? []).length > 0) {
@@ -1043,16 +1088,27 @@ function writeReports(result, { target, head, extra = {} }) {
     '',
     '## Screenshots',
     '',
-    (result.shots ?? []).length ? (result.shots ?? []).map((shot) => `- \`${shot}\``).join('\n') : '- none in this stage',
+    screenshots.length ? screenshots.map((shot) => `- \`${shot}\``).join('\n') : '- none in this stage',
     '',
     '## Limits',
     '',
     (result.limits ?? LIMITS).map((limit) => `- ${limit}`).join('\n'),
     '',
   );
-  writeFileSync(join(outDir, 'report.md'), `${lines.join('\n')}\n`, 'utf8');
-  process.stdout.write(`${lines.join('\n')}\n`);
-  return eligibility;
+  return { markdown: `${lines.join('\n')}\n`, report };
+}
+
+function writeReports(result, { target, head, extra = {} }) {
+  const { outDir } = result;
+  mkdirSync(outDir, { recursive: true });
+  const { markdown, report } = renderReport(result, { target, head, extra });
+  writeFileSync(join(outDir, 'gate.json'), `${JSON.stringify(report, null, 2)}\n`, 'utf8');
+  if (result.driver) {
+    writeFileSync(join(outDir, 'browser.json'), `${JSON.stringify(result.driver, null, 2)}\n`, 'utf8');
+  }
+  writeFileSync(join(outDir, 'report.md'), markdown, 'utf8');
+  process.stdout.write(markdown);
+  return report.eligibility;
 }
 
 async function main() {
