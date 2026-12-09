@@ -708,9 +708,7 @@ one at https://mozilla.org/MPL/2.0/.
 				);
 				const invalidFields = new Set([...editPlan.invalid, ...scheduleValueInvalidFields]);
 				const invalid = fieldLabels([...invalidFields]);
-				const restart = fieldLabels(
-					schedulableLeft.filter((field) => !invalidFields.has(field))
-				);
+				const restart = fieldLabels(schedulableLeft.filter((field) => !invalidFields.has(field)));
 				const blocked = fieldLabels(editPlan.blocked);
 				return immediate.length > 0 ||
 					restart.length > 0 ||
