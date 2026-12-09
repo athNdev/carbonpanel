@@ -138,19 +138,18 @@
 		dirtyList.flatMap((entry) => {
 			const registered: DirtySectionSaveTiming | null = entry.saveTiming?.() ?? null;
 			if (!registered) return [];
-			// A section that is not schedule-ready must not claim a
-			// restart-staged group: the bar withholds the schedule action under
-			// the same gate, so an unschedulable or invalid value is described
-			// by its own group instead of being staged implicitly.
-			const restart = entry.scheduleReady?.() === false ? [] : registered.restart;
-			const timing: DirtySectionSaveTiming = { ...registered, restart };
+			// Sections own the per-field split. A valid restart field stays in
+			// the restart group even while a sibling field (or a missing
+			// capability) withholds the schedule action; only the field's own
+			// invalid value moves it to the fix group. The action gate below is
+			// independent.
 			const visible =
-				timing.immediate.length +
-				timing.restart.length +
-				(timing.blocked?.length ?? 0) +
-				(timing.invalid?.length ?? 0);
+				registered.immediate.length +
+				registered.restart.length +
+				(registered.blocked?.length ?? 0) +
+				(registered.invalid?.length ?? 0);
 			if (visible === 0) return [];
-			return [{ entry, timing }];
+			return [{ entry, timing: registered }];
 		})
 	);
 	const hasRestartTiming = $derived(dirtyTimings.some(({ timing }) => timing.restart.length > 0));

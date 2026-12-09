@@ -1850,7 +1850,7 @@ test('an invalid draft is named as needing a fix before saving', async () => {
 	}
 });
 
-test('a not-schedule-ready section never claims a restart-staged group', async () => {
+test('a not-schedule-ready section still shows its valid restart fields', async () => {
 	setBatch(closedBatch());
 	const fixture = makeSection('overview', 'Server Settings', {
 		schedulable: true,
@@ -1860,8 +1860,9 @@ test('a not-schedule-ready section never claims a restart-staged group', async (
 			reason: 'Enter a server name before scheduling.',
 			nextRestartOnly: true
 		},
-		// The section's own plan would call Memory restart-staged; with the
-		// schedule action withheld that claim must not reach the bar.
+		// The section filters its own invalid fields out of the restart group;
+		// a valid Memory draft stays visible while a sibling withholds the
+		// schedule action.
 		timing: { immediate: [], restart: ['Memory'] }
 	});
 	fixture.scheduleReady = false;
@@ -1871,12 +1872,9 @@ test('a not-schedule-ready section never claims a restart-staged group', async (
 		await flush();
 		const bar = barElement();
 		assert.ok(bar);
-		assert.equal(
-			bar.querySelector('[data-change-timing="overview"]'),
-			null,
-			'no restart-staged line is rendered while the schedule action is withheld'
-		);
-		assert.doesNotMatch(bar.textContent ?? '', /Restart required:/);
+		const timing = bar.querySelector<HTMLElement>('[data-change-timing="overview"]');
+		assert.ok(timing, 'a valid restart field renders while the schedule action is withheld');
+		assert.match(timing.textContent ?? '', /Restart required: Memory\./);
 		assert.equal(findButton(bar, 'Schedule for next restart'), undefined);
 	} finally {
 		dirtySections.unregister('overview');

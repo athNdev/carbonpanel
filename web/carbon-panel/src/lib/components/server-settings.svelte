@@ -244,9 +244,11 @@ one at https://mozilla.org/MPL/2.0/.
 		return '';
 	});
 	/**
-	 * One readiness decision shared by the bar's schedule action and its visible
-	 * timing line, so the bar never labels a field "Restart required" while the
-	 * schedule action is withheld.
+	 * Value-level readiness for scheduling: the plan has a schedule path, the
+	 * typed contract is installed, and the current name/memory values parse.
+	 * It deliberately omits the batch read state that `scheduleBlockedReason`
+	 * adds on top; the bar's action gate composes both, while a restart field's
+	 * own validity decides whether its timing line reads "Restart required".
 	 */
 	let scheduleTimingReady = $derived(
 		editPlan.canSchedule &&
@@ -263,7 +265,7 @@ one at https://mozilla.org/MPL/2.0/.
 		editPlan.schedulable.filter((field) => {
 			if (editPlan.immediate.includes(field)) return false;
 			if (field === 'name') return formData.name.trim() === '';
-			if (field === 'memory') return validateServerMemoryMb(formData.memory).value === null;
+			if (field === 'memory') return validateServerMemoryMb(memoryText).value === null;
 			return false;
 		})
 	);
@@ -696,22 +698,19 @@ one at https://mozilla.org/MPL/2.0/.
 			saveEligibility: () => eligibility,
 			// The bar renders one visible timing line from this section's own
 			// plan: fields it may send now, fields that can only join a
-			// next-restart schedule, stop-only drafts, and invalid values. A
-			// restart field is labelled staged only while the schedule action is
-			// available; otherwise its value is named as something to fix.
+			// next-restart schedule, stop-only drafts, and invalid values. The
+			// restart group is per field: a field whose own value is valid stays
+			// visible even while a sibling blocks the section's schedule action.
 			saveTiming: () => {
 				const immediate = fieldLabels(editPlan.immediate);
 				const schedulableLeft = editPlan.schedulable.filter(
 					(field) => !editPlan.immediate.includes(field)
 				);
-				const invalid = fieldLabels([
-					...new Set([...editPlan.invalid, ...scheduleValueInvalidFields])
-				]);
-				const restart = scheduleTimingReady
-					? fieldLabels(
-							schedulableLeft.filter((field) => !scheduleValueInvalidFields.includes(field))
-						)
-					: [];
+				const invalidFields = new Set([...editPlan.invalid, ...scheduleValueInvalidFields]);
+				const invalid = fieldLabels([...invalidFields]);
+				const restart = fieldLabels(
+					schedulableLeft.filter((field) => !invalidFields.has(field))
+				);
 				const blocked = fieldLabels(editPlan.blocked);
 				return immediate.length > 0 ||
 					restart.length > 0 ||

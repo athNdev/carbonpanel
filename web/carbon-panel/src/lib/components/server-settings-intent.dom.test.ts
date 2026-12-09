@@ -980,6 +980,51 @@ test('a whitespace-only Overview name cannot be scheduled', async () => {
 	}
 });
 
+test('a mixed blank name and valid memory shows both timing groups in the bar', async () => {
+	installBase();
+	installStageFixture();
+	const ui = mountBoth();
+	try {
+		await flush();
+		type(control(ui.settingsTarget, 'name'), '   ');
+		type(control(ui.settingsTarget, 'memory'), '2045');
+		await flush();
+
+		const timing = ui.barTarget.querySelector<HTMLElement>('[data-change-timing="overview"]');
+		assert.ok(timing, 'the bar shows the mixed section plan');
+		assert.match(timing.textContent ?? '', /Fix before saving: Server Name\./);
+		assert.match(
+			timing.textContent ?? '',
+			/Restart required: Memory\./,
+			'a valid restart field stays visible beside its invalid sibling'
+		);
+		assert.equal(
+			button(ui.barTarget, 'Schedule for next restart'),
+			undefined,
+			'the invalid name still withholds the schedule action'
+		);
+	} finally {
+		ui.destroy();
+	}
+});
+
+test('a stop-only port change names the stopped server in the bar', async () => {
+	installBase();
+	const ui = mountBoth();
+	try {
+		await flush();
+		type(control(ui.settingsTarget, 'port'), '25566');
+		await flush();
+
+		const timing = ui.barTarget.querySelector<HTMLElement>('[data-change-timing="overview"]');
+		assert.ok(timing, 'the bar shows the stop-only section plan');
+		assert.match(timing.textContent ?? '', /Needs server stopped: Port\./);
+		assert.doesNotMatch(timing.textContent ?? '', /Restart required:/);
+	} finally {
+		ui.destroy();
+	}
+});
+
 test('active description plus memory saves only the description and keeps memory editable', async () => {
 	const updates = installBase();
 	const stages = installStageFixture();
