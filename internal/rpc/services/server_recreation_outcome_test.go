@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -123,6 +124,8 @@ func TestRestartFallbackHonorsStoppedReplacementStartIntent(t *testing.T) {
 
 func TestStagedStartPreflightFailureRestagesConfigWhileOldContainerRuns(t *testing.T) {
 	ctx := context.Background()
+	var mutationsMu sync.Mutex
+	var mutations []string
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
@@ -140,6 +143,11 @@ func TestStagedStartPreflightFailureRestagesConfigWhileOldContainerRuns(t *testi
 		case strings.HasSuffix(r.URL.Path, "/containers/original/json"):
 			_, _ = w.Write([]byte(`{"Id":"original","Name":"/original","State":{"Running":true,"Status":"running"}}`))
 		case r.Method == http.MethodPost || r.Method == http.MethodDelete:
+			if strings.Contains(r.URL.Path, "/containers/original/") {
+				mutationsMu.Lock()
+				mutations = append(mutations, r.Method+" "+r.URL.Path)
+				mutationsMu.Unlock()
+			}
 			w.WriteHeader(http.StatusNoContent)
 		default:
 			http.NotFound(w, r)
@@ -169,6 +177,12 @@ func TestStagedStartPreflightFailureRestagesConfigWhileOldContainerRuns(t *testi
 	}
 	if _, err := svc.StartServer(ctx, connect.NewRequest(&v1.StartServerRequest{Id: server.ID})); err == nil {
 		t.Fatal("StartServer() error = nil, want preflight failure")
+	}
+	mutationsMu.Lock()
+	recorded := append([]string(nil), mutations...)
+	mutationsMu.Unlock()
+	if len(recorded) != 0 {
+		t.Fatalf("refused start mutated the original container: %v", recorded)
 	}
 	got, err := svc.store.GetStagedConfigChange(context.Background(), staged.ID)
 	if err != nil {
