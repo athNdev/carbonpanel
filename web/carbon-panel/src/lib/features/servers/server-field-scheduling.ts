@@ -104,6 +104,15 @@ const retained = (detail: string) =>
  * those may discard the operator's draft or retarget the batch.
  */
 export function runtimeStageErrorMessage(error: unknown): string {
+	return withSingleTerminalPeriod(runtimeStageErrorMessageBody(error));
+}
+
+function withSingleTerminalPeriod(message: string): string {
+	const normalized = message.trimEnd().replace(/([.!?])\1+(?=\s|$)/gu, '$1');
+	return `${normalized.replace(/[.!?]+$/u, '')}.`;
+}
+
+function runtimeStageErrorMessageBody(error: unknown): string {
 	if (error instanceof ServerFieldStageError) return error.message;
 	if (error instanceof ConnectError) {
 		const raw = cleanRaw(error.rawMessage || error.message || '');

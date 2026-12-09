@@ -340,6 +340,30 @@ test('a node capacity refusal names the specific limit and retains the draft', a
 	);
 });
 
+test('a provider message that already ends in a period renders exactly one period', async () => {
+	installServerStub(
+		{},
+		new ConnectError(
+			'cannot verify memory capacity on node local: daemon unavailable.',
+			Code.Unavailable
+		)
+	);
+	await assert.rejects(
+		() =>
+			serverFieldScheduling().stage(
+				intent([{ field: 'memory', value: '8192', original: '2048' }], false, true),
+				nextRestart('', 0)
+			),
+		(error: Error) => {
+			assert.equal(
+				error.message,
+				'Carbon Panel could not verify this change is safe: cannot verify memory capacity on node local: daemon unavailable. Your draft was kept and nothing was staged.'
+			);
+			return true;
+		}
+	);
+});
+
 test('an unverifiable node capacity includes the reason and retains the draft', async () => {
 	installServerStub(
 		{},
