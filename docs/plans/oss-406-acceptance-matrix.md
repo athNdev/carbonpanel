@@ -6,9 +6,12 @@ test or CI job that actually exercises it. It is evidence by reference, not a ve
 row's job/test was read at the head above.
 
 **Freshness:** `scripts/check_acceptance_matrix.py` fails CI when a backticked path in the matrix
-table or the prioritized backlog no longer exists, and reports cited line ranges past EOF. It runs
-in the release-tools job at `.github/workflows/ci.yml` (added 2026-12-10 against `33c31f96c`), so a
-moved or deleted citation cannot rot silently.
+table or the prioritized backlog no longer exists, and reports past-EOF line ranges for the citation
+forms it parses (`path:12`, `path:12-34`, `path:12,34-56`). Tokens it cannot parse, and bare `:NN`
+continuations of a previous citation in the same cell, are skipped, so the guard is a delete/rot
+alarm, not proof that every cited range was bounds-checked; it exits non-zero if it resolves zero
+citations. It runs in the release-tools job at `.github/workflows/ci.yml` (added 2026-12-10 against
+`33c31f96c`), so a deleted path or a stale range fails CI instead of rotting silently.
 
 **Rules for maintaining this table**
 
