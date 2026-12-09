@@ -176,6 +176,33 @@ one at https://mozilla.org/MPL/2.0/.
 		subViewTabs.find((tab) => tab.id === detailUrl.searchParams.get('tab'))?.id ?? 'overview'
 	);
 
+	// A direct `?tab=` link activates the panel, but the initial viewport starts
+	// at the page header, leaving a tall panel below the fold. Scroll the target
+	// into view exactly once after it mounts. Ordinary tab clicks keep the
+	// visitor's scroll position and focus untouched, and the URL state is
+	// unchanged.
+	const deepLinkTab = (() => {
+		const requested = detailUrl.searchParams.get('tab');
+		return requested && requested !== 'overview' && subViewTabs.some((tab) => tab.id === requested)
+			? requested
+			: null;
+	})();
+	let deepLinkScrollSettled = deepLinkTab === null;
+	$effect(() => {
+		if (deepLinkScrollSettled) return;
+		if (activeTab !== deepLinkTab) {
+			deepLinkScrollSettled = true;
+			return;
+		}
+		if (loading || !server) return;
+		const panel = document.getElementById(`server-detail-tabs-panel-${deepLinkTab}`);
+		if (!panel) return;
+		deepLinkScrollSettled = true;
+		void tick().then(() => {
+			if (activeTab === deepLinkTab) panel.scrollIntoView({ block: 'start' });
+		});
+	});
+
 	// OSS-464: the editable sections (Overview → Server Settings, Configuration,
 	// Routing) stay mounted once visited so unsaved edits — and their registry
 	// entries — survive tab switches. Deep links start with their target
@@ -455,9 +482,13 @@ one at https://mozilla.org/MPL/2.0/.
 		}
 	}
 
-	function copyConnection(text: string) {
-		copyText(text);
-		toast.success('Address copied to clipboard');
+	async function copyConnection(text: string) {
+		const copied = await copyText(text);
+		if (copied) {
+			toast.success('Address copied to clipboard');
+		} else {
+			toast.error('Failed to copy address to clipboard');
+		}
 	}
 </script>
 
@@ -962,7 +993,7 @@ one at https://mozilla.org/MPL/2.0/.
 					role="tabpanel"
 					aria-labelledby="server-detail-tabs-tab-overview"
 					hidden={activeTab !== 'overview'}
-					class="focus-ring motion-fade-in flex min-h-0 flex-1 flex-col overflow-hidden"
+					class="server-detail-scroll-target focus-ring motion-fade-in flex min-h-0 flex-1 flex-col overflow-hidden"
 					tabindex="0"
 				>
 					<div class="flex h-full min-h-0 flex-1 flex-col">
@@ -989,7 +1020,7 @@ one at https://mozilla.org/MPL/2.0/.
 					role="tabpanel"
 					aria-labelledby="server-detail-tabs-tab-configuration"
 					hidden={activeTab !== 'configuration'}
-					class="focus-ring motion-fade-in flex min-h-0 flex-1 flex-col overflow-hidden"
+					class="server-detail-scroll-target focus-ring motion-fade-in flex min-h-0 flex-1 flex-col overflow-hidden"
 					tabindex="0"
 				>
 					<div class="flex h-full min-h-0 flex-1 flex-col">
@@ -1009,7 +1040,7 @@ one at https://mozilla.org/MPL/2.0/.
 					role="tabpanel"
 					aria-labelledby="server-detail-tabs-tab-routing"
 					hidden={activeTab !== 'routing'}
-					class="focus-ring motion-fade-in flex min-h-0 flex-1 flex-col overflow-hidden"
+					class="server-detail-scroll-target focus-ring motion-fade-in flex min-h-0 flex-1 flex-col overflow-hidden"
 					tabindex="0"
 				>
 					<div class="flex h-full min-h-0 flex-1 flex-col">
@@ -1028,7 +1059,7 @@ one at https://mozilla.org/MPL/2.0/.
 					id={`server-detail-tabs-panel-${activeTab}`}
 					role="tabpanel"
 					aria-labelledby={`server-detail-tabs-tab-${activeTab}`}
-					class="focus-ring motion-fade-in flex min-h-0 flex-1 flex-col overflow-hidden"
+					class="server-detail-scroll-target focus-ring motion-fade-in flex min-h-0 flex-1 flex-col overflow-hidden"
 					tabindex="0"
 				>
 					<!--
@@ -1239,5 +1270,16 @@ one at https://mozilla.org/MPL/2.0/.
 
 	:global(html[data-carbon-floating-bar-visible] #carbon-main) {
 		scroll-padding-bottom: calc(var(--carbon-floating-bar-clearance, 0px) + var(--carbon-space-4));
+	}
+
+	/*
+	 * The tab bar is sticky at the top of #carbon-main's scrollport. A deep link
+	 * aligns its panel with `scrollIntoView({ block: 'start' })`, so reserve the
+	 * bar's full height (one --carbon-control-md control row plus its 1px bottom
+	 * border) as scroll margin. Without it the opaque bar covers the panel
+	 * header and title at short and mobile viewport heights.
+	 */
+	.server-detail-scroll-target {
+		scroll-margin-top: calc(var(--carbon-control-md) + 1px);
 	}
 </style>

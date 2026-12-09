@@ -1,0 +1,63 @@
+// SPDX-License-Identifier: MPL-2.0
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { assertNoErrorPage } from './run.mjs';
+
+function fakePage({ headings = [], alerts = [] } = {}) {
+  const groups = new Map([
+    ['h1', headings],
+    ['[role="alert"]', alerts],
+  ]);
+  return {
+    locator(selector) {
+      const values = groups.get(selector) ?? [];
+      return {
+        count: async () => values.length,
+        first: () => ({
+          count: async () => (values.length > 0 ? 1 : 0),
+          innerText: async () => values[0] ?? '',
+        }),
+        nth: (index) => ({
+          innerText: async () => values[index] ?? '',
+        }),
+      };
+    },
+  };
+}
+
+test('assertNoErrorPage accepts a loaded view with a benign alert', async () => {
+  await assertNoErrorPage(
+    fakePage({
+      headings: ['Studio Sample Pack'],
+      alerts: ['Scheduled changes are paused while the server restarts.'],
+    }),
+  );
+});
+
+test('assertNoErrorPage still rejects the SvelteKit error headings', async () => {
+  await assert.rejects(
+    assertNoErrorPage(fakePage({ headings: ['Page not found'] })),
+    /route rendered the error page/,
+  );
+});
+
+test('assertNoErrorPage rejects an app-level CarbonErrorState over a 200 shell', async () => {
+  await assert.rejects(
+    assertNoErrorPage(
+      fakePage({
+        headings: [],
+        alerts: ['Failed to load modpack project\nThis modpack is not available in the public demo.'],
+      }),
+    ),
+    /route rendered an app error state/,
+  );
+});
+
+test('assertNoErrorPage rejects the Studio refusal message on its own', async () => {
+  await assert.rejects(
+    assertNoErrorPage(
+      fakePage({ alerts: ['This modpack is not available in the public demo.'] }),
+    ),
+    /route rendered an app error state/,
+  );
+});
