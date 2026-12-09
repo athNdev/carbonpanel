@@ -506,10 +506,10 @@ one at https://mozilla.org/MPL/2.0/.
 			>
 				<div class="flex items-center gap-2">
 					<KeyRound class="h-4 w-4 shrink-0 text-accent-text" />
-					<span
-						>CurseForge Keyless Mode: syncing and browsing modpacks operates through community
-						proxies.</span
-					>
+					<span>
+						CurseForge Keyless Mode: syncing and browsing modpacks operates through community
+						proxies.
+					</span>
 				</div>
 				<CarbonButton
 					kind="ghost"
@@ -620,11 +620,9 @@ one at https://mozilla.org/MPL/2.0/.
 					<span class="font-medium text-foreground">Importing modpack archive…</span>
 					<div class="flex items-center gap-3 font-mono text-muted-foreground">
 						<span>{uploadProgress.percentComplete.toFixed(0)}%</span>
-						<span
-							>{formatBytes(uploadProgress.bytesUploaded)} / {formatBytes(
-								uploadProgress.totalBytes
-							)}</span
-						>
+						<span>
+							{formatBytes(uploadProgress.bytesUploaded)} / {formatBytes(uploadProgress.totalBytes)}
+						</span>
 						<button
 							type="button"
 							onclick={cancelCurrentUpload}
@@ -650,19 +648,21 @@ one at https://mozilla.org/MPL/2.0/.
 				{#snippet header()}
 					<tr>
 						<th scope="col" class="px-3 py-2.5 text-xs font-semibold sm:px-4">Modpack</th>
-						<th scope="col" class="hidden px-3 py-2.5 text-xs font-semibold xl:table-cell"
-							>Provider</th
-						>
-						<th scope="col" class="hidden px-3 py-2.5 text-xs font-semibold lg:table-cell"
-							>Compatibility</th
-						>
+						<th scope="col" class="hidden px-3 py-2.5 text-xs font-semibold xl:table-cell">
+							Provider
+						</th>
+						<th scope="col" class="hidden px-3 py-2.5 text-xs font-semibold lg:table-cell">
+							Compatibility
+						</th>
 						<th
 							scope="col"
 							class="hidden px-3 py-2.5 text-right text-xs font-semibold xl:table-cell"
-							>Downloads</th
 						>
-						<th scope="col" class="px-2 py-2.5 text-right text-xs font-semibold sm:px-4">Actions</th
-						>
+							Downloads
+						</th>
+						<th scope="col" class="px-2 py-2.5 text-right text-xs font-semibold sm:px-4">
+							Actions
+						</th>
 					</tr>
 				{/snippet}
 				{#each displayModpacks as modpack, i (modpack.id)}
@@ -694,12 +694,12 @@ one at https://mozilla.org/MPL/2.0/.
 									</span>
 								{/if}
 								<span class="min-w-0">
-									<span class="block text-sm leading-snug font-semibold [overflow-wrap:anywhere]"
-										>{modpack.name}</span
-									>
-									<span class="mt-0.5 block text-xs font-normal text-muted-foreground xl:hidden"
-										>{providerName(modpack.indexer)}</span
-									>
+									<span class="block text-sm leading-snug font-semibold [overflow-wrap:anywhere]">
+										{modpack.name}
+									</span>
+									<span class="mt-0.5 block text-xs font-normal text-muted-foreground xl:hidden">
+										{providerName(modpack.indexer)}
+									</span>
 								</span>
 							</button>
 						</th>
@@ -710,9 +710,9 @@ one at https://mozilla.org/MPL/2.0/.
 						</td>
 						<td class="hidden min-w-40 px-3 py-2 text-xs lg:table-cell">
 							{#if versions.malformed || loaders.malformed}
-								<span class="text-warning-text" data-testid="modpack-metadata-malformed"
-									>Metadata unreadable</span
-								>
+								<span class="text-warning-text" data-testid="modpack-metadata-malformed">
+									Metadata unreadable
+								</span>
 							{:else}
 								<div class="text-muted-foreground">
 									{loaders.values.slice(0, 2).join(', ') || 'Loader not listed'}

@@ -299,9 +299,9 @@ one at https://mozilla.org/MPL/2.0/.
 								<Mail class="h-3.5 w-3.5 text-muted-foreground" />
 								<span>Email</span>
 							</div>
-							<span class="truncate font-mono text-sm text-foreground" title={user.email ?? ''}
-								>{user.email}</span
-							>
+							<span class="truncate font-mono text-sm text-foreground" title={user.email ?? ''}>
+								{user.email}
+							</span>
 						</div>
 					{/if}
 
@@ -444,9 +444,9 @@ one at https://mozilla.org/MPL/2.0/.
 						>
 							<Key class="mx-auto mb-2 h-6 w-6 text-muted-foreground" />
 							<p class="text-xs text-muted-foreground">
-								This account signs in through <span class="font-semibold text-foreground"
-									>{providerLabel}</span
-								> SSO. Change the password in the identity provider.
+								This account signs in through <span class="font-semibold text-foreground">
+									{providerLabel}
+								</span> SSO. Change the password in the identity provider.
 							</p>
 						</div>
 					{/if}
@@ -465,18 +465,21 @@ one at https://mozilla.org/MPL/2.0/.
 		{#snippet tokenHeader()}
 			<tr>
 				<th scope="col" class="px-4 py-3 text-xs font-semibold tracking-wider uppercase">Name</th>
-				<th scope="col" class="px-4 py-3 text-xs font-semibold tracking-wider uppercase">Created</th
-				>
-				<th scope="col" class="px-4 py-3 text-xs font-semibold tracking-wider uppercase">Expires</th
-				>
-				<th scope="col" class="px-4 py-3 text-xs font-semibold tracking-wider uppercase"
-					>Last used</th
-				>
+				<th scope="col" class="px-4 py-3 text-xs font-semibold tracking-wider uppercase">
+					Created
+				</th>
+				<th scope="col" class="px-4 py-3 text-xs font-semibold tracking-wider uppercase">
+					Expires
+				</th>
+				<th scope="col" class="px-4 py-3 text-xs font-semibold tracking-wider uppercase">
+					Last used
+				</th>
 				<th
 					scope="col"
 					class="w-20 px-4 py-3 text-right text-xs font-semibold tracking-wider uppercase"
-					>Action</th
 				>
+					Action
+				</th>
 			</tr>
 		{/snippet}
 

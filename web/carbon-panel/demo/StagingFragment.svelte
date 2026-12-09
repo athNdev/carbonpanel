@@ -341,11 +341,12 @@
 				<p>Paper · Minecraft 1.21.1</p>
 			</div>
 			<div class="demo-heading-actions">
-				<CarbonTag type={applying ? 'blue' : 'green'}>{applying ? 'Applying' : 'Running'}</CarbonTag
-				>
-				<button class="demo-reset" onclick={reset} aria-label="Reset example" title="Reset example"
-					><RotateCcw size={15} aria-hidden="true" /></button
-				>
+				<CarbonTag type={applying ? 'blue' : 'green'}>
+					{applying ? 'Applying' : 'Running'}
+				</CarbonTag>
+				<button class="demo-reset" onclick={reset} aria-label="Reset example" title="Reset example">
+					<RotateCcw size={15} aria-hidden="true" />
+				</button>
 			</div>
 		</header>
 
@@ -388,9 +389,9 @@
 					<p class="card-window-detail">{applyWindowDetail(staged)}</p>
 				</div>
 				<div class="card-actions">
-					<CarbonButton kind="secondary" size="sm" aria-haspopup="dialog" onclick={openReview}
-						>Review schedule</CarbonButton
-					>
+					<CarbonButton kind="secondary" size="sm" aria-haspopup="dialog" onclick={openReview}>
+						Review schedule
+					</CarbonButton>
 				</div>
 			</CarbonTile>
 		{/if}
@@ -561,9 +562,9 @@
 					</div>
 				</dl>
 				<div class="card-actions">
-					<CarbonButton kind="secondary" size="sm" onclick={nextSample}
-						>Schedule another change</CarbonButton
-					>
+					<CarbonButton kind="secondary" size="sm" onclick={nextSample}>
+						Schedule another change
+					</CarbonButton>
 				</div>
 			</CarbonTile>
 		{/if}
@@ -748,8 +749,9 @@
 												value="at_time"
 												bind:group={choice}
 											/>
-											<span class="choice-icon" aria-hidden="true"><CalendarClock size={16} /></span
-											>
+											<span class="choice-icon" aria-hidden="true">
+												<CalendarClock size={16} />
+											</span>
 											<span class="choice-copy">
 												<strong>Pick a time</strong>
 												<span>Publish once at a local date and time.</span>
@@ -772,11 +774,11 @@
 											bind:value={applyAtLocal}
 											placeholder="Choose a time"
 										/>
-										<small
-											>Saved as UTC{#if windowDraft.applyAtUnix}
+										<small>
+											Saved as UTC{#if windowDraft.applyAtUnix}
 												· {new Date(windowDraft.applyAtUnix * 1000).toUTCString()}{/if}. The panel's
-											timezone is used for this picker.</small
-										>
+											timezone is used for this picker.
+										</small>
 									</label>
 								{/if}
 

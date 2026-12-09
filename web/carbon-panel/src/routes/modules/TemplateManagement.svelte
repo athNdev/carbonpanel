@@ -136,20 +136,20 @@ one at https://mozilla.org/MPL/2.0/.
 
 	{#snippet templateHeader()}
 		<tr>
-			<th scope="col" class="px-4 py-3 text-xs font-semibold tracking-wider uppercase"
-				>Template Name</th
-			>
+			<th scope="col" class="px-4 py-3 text-xs font-semibold tracking-wider uppercase">
+				Template Name
+			</th>
 			<th scope="col" class="px-4 py-3 text-xs font-semibold tracking-wider uppercase">Type</th>
 			<th scope="col" class="px-4 py-3 text-xs font-semibold tracking-wider uppercase">Category</th>
-			<th scope="col" class="px-4 py-3 text-xs font-semibold tracking-wider uppercase"
-				>Docker Image</th
-			>
-			<th scope="col" class="px-4 py-3 text-xs font-semibold tracking-wider uppercase"
-				>Description</th
-			>
-			<th scope="col" class="px-4 py-3 text-right text-xs font-semibold tracking-wider uppercase"
-				>Actions</th
-			>
+			<th scope="col" class="px-4 py-3 text-xs font-semibold tracking-wider uppercase">
+				Docker Image
+			</th>
+			<th scope="col" class="px-4 py-3 text-xs font-semibold tracking-wider uppercase">
+				Description
+			</th>
+			<th scope="col" class="px-4 py-3 text-right text-xs font-semibold tracking-wider uppercase">
+				Actions
+			</th>
 		</tr>
 	{/snippet}
 
@@ -196,9 +196,9 @@ one at https://mozilla.org/MPL/2.0/.
 									fallback="Package"
 								/>
 							</div>
-							<span class="min-w-0 flex-1 truncate text-sm font-semibold" title={template.name}
-								>{template.name}</span
-							>
+							<span class="min-w-0 flex-1 truncate text-sm font-semibold" title={template.name}>
+								{template.name}
+							</span>
 						</div>
 					</td>
 

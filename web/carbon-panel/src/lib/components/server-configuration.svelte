@@ -825,8 +825,10 @@ one at https://mozilla.org/MPL/2.0/.
 							search = '';
 							changesOnly = false;
 							selectCategory('all');
-						}}>Clear filters</CarbonButton
+						}}
 					>
+						Clear filters
+					</CarbonButton>
 				</div>
 			{/if}
 			{#each visibleGroups as group (group.name)}
@@ -878,13 +880,13 @@ one at https://mozilla.org/MPL/2.0/.
 										onchange={(event) => updateValue(prop.key, event.currentTarget.value)}
 									>
 										{#if !prop.options.includes(getDisplayValue(prop))}
-											<option value={getDisplayValue(prop)}
-												>{getDisplayValue(prop) || 'Select…'}</option
-											>
+											<option value={getDisplayValue(prop)}>
+												{getDisplayValue(prop) || 'Select…'}
+											</option>
 										{/if}
-										{#each prop.options as option (option)}<option value={option}
-												>{option || '(empty)'}</option
-											>{/each}
+										{#each prop.options as option (option)}<option value={option}>
+												{option || '(empty)'}
+											</option>{/each}
 									</select>
 								{:else}
 									<CarbonTextInput
@@ -910,9 +912,9 @@ one at https://mozilla.org/MPL/2.0/.
 										{isEnabled ? 'Override' : 'Default'}
 									</button>
 								{:else}
-									<span class="text-xs text-muted-foreground"
-										>{prop.system ? 'Managed' : 'Required'}</span
-									>
+									<span class="text-xs text-muted-foreground">
+										{prop.system ? 'Managed' : 'Required'}
+									</span>
 								{/if}
 							</div>
 							<button

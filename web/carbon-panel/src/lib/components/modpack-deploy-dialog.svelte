@@ -194,8 +194,10 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 							</div>
 							<p class="text-xs text-muted-foreground">
 								Configures container environment with <code
-									class="rounded bg-muted px-1 text-primary">PACKWIZ_URL</code
-								>. The server automatically syncs with Carbon Panel API on every startup.
+									class="rounded bg-muted px-1 text-primary"
+								>
+									PACKWIZ_URL
+								</code>. The server automatically syncs with Carbon Panel API on every startup.
 							</p>
 						</div>
 					</div>

@@ -1168,31 +1168,33 @@ one at https://mozilla.org/MPL/2.0/.
 										{getTaskTypeLabel(taskType)}
 									</Select.Trigger>
 									<Select.Content>
-										<Select.Item value={TaskType.COMMAND.toString()} label="Command"
-											>Command</Select.Item
-										>
-										<Select.Item value={TaskType.BACKUP.toString()} label="Backup"
-											>Backup</Select.Item
-										>
-										<Select.Item value={TaskType.RESTART.toString()} label="Restart Server"
-											>Restart Server</Select.Item
-										>
-										<Select.Item value={TaskType.START.toString()} label="Start Server"
-											>Start Server</Select.Item
-										>
-										<Select.Item value={TaskType.STOP.toString()} label="Stop Server"
-											>Stop Server</Select.Item
-										>
-										<Select.Item value={TaskType.SCRIPT.toString()} label="Script"
-											>Script</Select.Item
-										>
-										<Select.Item value={TaskType.WEBHOOK.toString()} label="Webhook"
-											>Webhook</Select.Item
-										>
+										<Select.Item value={TaskType.COMMAND.toString()} label="Command">
+											Command
+										</Select.Item>
+										<Select.Item value={TaskType.BACKUP.toString()} label="Backup">
+											Backup
+										</Select.Item>
+										<Select.Item value={TaskType.RESTART.toString()} label="Restart Server">
+											Restart Server
+										</Select.Item>
+										<Select.Item value={TaskType.START.toString()} label="Start Server">
+											Start Server
+										</Select.Item>
+										<Select.Item value={TaskType.STOP.toString()} label="Stop Server">
+											Stop Server
+										</Select.Item>
+										<Select.Item value={TaskType.SCRIPT.toString()} label="Script">
+											Script
+										</Select.Item>
+										<Select.Item value={TaskType.WEBHOOK.toString()} label="Webhook">
+											Webhook
+										</Select.Item>
 										<Select.Item
 											value={TaskType.MODPACK_UPDATE.toString()}
-											label="Modpack Auto-Update">Modpack Auto-Update</Select.Item
+											label="Modpack Auto-Update"
 										>
+											Modpack Auto-Update
+										</Select.Item>
 									</Select.Content>
 								</Select.Root>
 							</div>
@@ -1483,8 +1485,10 @@ one at https://mozilla.org/MPL/2.0/.
 											onclick={() => {
 												navigator.clipboard.writeText(variable);
 												toast.success(`Copied ${variable}`);
-											}}>{variable}</button
+											}}
 										>
+											{variable}
+										</button>
 										<span class="font-sans">{description}</span>
 									{/each}
 								</div>
@@ -1504,18 +1508,18 @@ one at https://mozilla.org/MPL/2.0/.
 										{getScheduleTypeLabel(scheduleType)}
 									</Select.Trigger>
 									<Select.Content>
-										<Select.Item value={ScheduleType.EVENT.toString()} label="On Event"
-											>On Event</Select.Item
-										>
-										<Select.Item value={ScheduleType.CRON.toString()} label="Cron Expression"
-											>Cron Expression</Select.Item
-										>
-										<Select.Item value={ScheduleType.INTERVAL.toString()} label="Fixed Interval"
-											>Fixed Interval</Select.Item
-										>
-										<Select.Item value={ScheduleType.ONCE.toString()} label="Run Once"
-											>Run Once</Select.Item
-										>
+										<Select.Item value={ScheduleType.EVENT.toString()} label="On Event">
+											On Event
+										</Select.Item>
+										<Select.Item value={ScheduleType.CRON.toString()} label="Cron Expression">
+											Cron Expression
+										</Select.Item>
+										<Select.Item value={ScheduleType.INTERVAL.toString()} label="Fixed Interval">
+											Fixed Interval
+										</Select.Item>
+										<Select.Item value={ScheduleType.ONCE.toString()} label="Run Once">
+											Run Once
+										</Select.Item>
 									</Select.Content>
 								</Select.Root>
 							</div>
@@ -1751,9 +1755,9 @@ one at https://mozilla.org/MPL/2.0/.
 								</span>
 							</div>
 							{#if execution.duration}
-								<span class="text-xs text-muted-foreground"
-									>{formatDuration(execution.duration)}</span
-								>
+								<span class="text-xs text-muted-foreground">
+									{formatDuration(execution.duration)}
+								</span>
 							{/if}
 						</div>
 						<div class="mb-1 text-xs text-muted-foreground">
@@ -1783,8 +1787,10 @@ one at https://mozilla.org/MPL/2.0/.
 					showHistoryDialog = false;
 					selectedTask = null;
 					taskHistory = [];
-				}}>Close</Button
+				}}
 			>
+				Close
+			</Button>
 		</Dialog.Footer>
 	</Dialog.Content>
 </Dialog.Root>

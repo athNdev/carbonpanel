@@ -629,13 +629,16 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 										<caption class="sr-only">Observed sessions for this identity</caption>
 										<thead class="border-b border-border bg-secondary text-foreground">
 											<tr>
-												<th scope="col" class="px-4 py-2 text-left text-xs font-semibold">Server</th
-												>
-												<th scope="col" class="px-4 py-2 text-left text-xs font-semibold">Joined</th
-												>
+												<th scope="col" class="px-4 py-2 text-left text-xs font-semibold">
+													Server
+												</th>
+												<th scope="col" class="px-4 py-2 text-left text-xs font-semibold">
+													Joined
+												</th>
 												<th scope="col" class="px-4 py-2 text-left text-xs font-semibold">Left</th>
-												<th scope="col" class="px-4 py-2 text-left text-xs font-semibold">Source</th
-												>
+												<th scope="col" class="px-4 py-2 text-left text-xs font-semibold">
+													Source
+												</th>
 												<th scope="col" class="px-4 py-2 text-left text-xs font-semibold">
 													Time estimate
 												</th>
@@ -726,9 +729,9 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 										</CarbonTag>
 									</td>
 									<td class="px-3 py-2 text-xs">{state.mute ? 'Muted' : 'Not muted'}</td>
-									<td class="px-3 py-2"
-										><PlayerProvenance observation={state.observation} compact /></td
-									>
+									<td class="px-3 py-2">
+										<PlayerProvenance observation={state.observation} compact />
+									</td>
 								</tr>
 							{:else}
 								<tr>
@@ -778,9 +781,9 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 							{/snippet}
 							{#each history as entry (entry.id)}
 								<tr>
-									<td class="px-3 py-2 font-mono text-xs"
-										>{formatTimestamp(entry.occurredAt, 'unavailable')}</td
-									>
+									<td class="px-3 py-2 font-mono text-xs">
+										{formatTimestamp(entry.occurredAt, 'unavailable')}
+									</td>
 									<td class="px-3 py-2 text-xs">{entry.action}</td>
 									<td class="px-3 py-2 text-xs">{entry.actorName || '—'}</td>
 									<td class="px-3 py-2 text-xs text-muted-foreground">{entry.reason || '—'}</td>

@@ -1091,8 +1091,9 @@ one at https://mozilla.org/MPL/2.0/.
 			</div>
 		</div>
 		<DialogFooter>
-			<CarbonButton kind="tertiary" onclick={() => (showNewFileDialog = false)}>Cancel</CarbonButton
-			>
+			<CarbonButton kind="tertiary" onclick={() => (showNewFileDialog = false)}>
+				Cancel
+			</CarbonButton>
 			<CarbonButton onclick={createNewFile}>Create</CarbonButton>
 		</DialogFooter>
 	</DialogContent>
@@ -1121,9 +1122,9 @@ one at https://mozilla.org/MPL/2.0/.
 			</div>
 		</div>
 		<DialogFooter>
-			<CarbonButton kind="tertiary" onclick={() => (showNewFolderDialog = false)}
-				>Cancel</CarbonButton
-			>
+			<CarbonButton kind="tertiary" onclick={() => (showNewFolderDialog = false)}>
+				Cancel
+			</CarbonButton>
 			<CarbonButton onclick={createNewFolder}>Create</CarbonButton>
 		</DialogFooter>
 	</DialogContent>

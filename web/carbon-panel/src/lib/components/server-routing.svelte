@@ -616,9 +616,9 @@ one at https://mozilla.org/MPL/2.0/.
 							{#if !hostnameError}
 								{#if hostname}
 									<p class="text-sm text-muted-foreground">
-										Players will connect using: <span class="font-mono"
-											>{getConnectionString()}</span
-										>
+										Players will connect using: <span class="font-mono">
+											{getConnectionString()}
+										</span>
 									</p>
 								{:else}
 									<p class="text-sm text-muted-foreground">
@@ -633,9 +633,9 @@ one at https://mozilla.org/MPL/2.0/.
 								<AlertDescription>
 									<p class="mb-1 font-medium">DNS Configuration Required</p>
 									<p class="text-sm">
-										Make sure to add a DNS record pointing <code class="font-mono"
-											>{getFullHostname()}</code
-										> to your server's IP address.
+										Make sure to add a DNS record pointing <code class="font-mono">
+											{getFullHostname()}
+										</code> to your server's IP address.
 									</p>
 								</AlertDescription>
 							</Alert>

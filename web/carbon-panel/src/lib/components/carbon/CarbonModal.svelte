@@ -319,9 +319,9 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 				>
 					<div>
 						{#if description}
-							<span id={descId} class="font-sans text-xs font-normal text-muted-foreground"
-								>{description}</span
-							>
+							<span id={descId} class="font-sans text-xs font-normal text-muted-foreground">
+								{description}
+							</span>
 						{/if}
 						<h3 id={titleId} class="mt-1 font-sans text-xl font-semibold text-foreground">
 							{title}

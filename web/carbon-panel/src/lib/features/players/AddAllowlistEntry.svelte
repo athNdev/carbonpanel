@@ -152,12 +152,13 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			{#if result?.success}
 				<div class="flex flex-wrap items-center gap-2">
 					<CarbonTag type="green" size="sm">Added</CarbonTag>
-					<span class="text-xs text-foreground">{result.message || 'Allowlist entry applied.'}</span
-					>
+					<span class="text-xs text-foreground">
+						{result.message || 'Allowlist entry applied.'}
+					</span>
 					{#if result.undoSupported}
-						<CarbonButton kind="tertiary" size="sm" disabled={busy} onclick={undo}
-							>Undo</CarbonButton
-						>
+						<CarbonButton kind="tertiary" size="sm" disabled={busy} onclick={undo}>
+							Undo
+						</CarbonButton>
 					{/if}
 				</div>
 			{/if}

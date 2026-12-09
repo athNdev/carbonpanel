@@ -506,9 +506,9 @@ SPDX-License-Identifier: MPL-2.0
 												</td>
 												<td class="px-3 py-2.5 text-xs text-muted-foreground">
 													<span class="block break-all">{revision.provenance || '—'}</span>
-													<span class="block"
-														>{revision.licenseAttestation || 'No attestation'}</span
-													>
+													<span class="block">
+														{revision.licenseAttestation || 'No attestation'}
+													</span>
 												</td>
 												<td class="px-3 py-2.5">
 													<CarbonTag type={revision.bound ? 'yellow' : 'gray'} size="sm">

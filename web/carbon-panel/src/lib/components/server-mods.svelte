@@ -460,9 +460,9 @@ one at https://mozilla.org/MPL/2.0/.
 				<div class="mb-1 flex items-center justify-between">
 					<span class="truncate font-mono text-foreground">Uploading: {currentUploadFilename}</span>
 					<div class="flex items-center gap-2">
-						<span class="font-mono text-accent-text"
-							>{uploadProgress.percentComplete.toFixed(0)}%</span
-						>
+						<span class="font-mono text-accent-text">
+							{uploadProgress.percentComplete.toFixed(0)}%
+						</span>
 						<button
 							type="button"
 							onclick={cancelCurrentUpload}
@@ -530,33 +530,39 @@ one at https://mozilla.org/MPL/2.0/.
 				>
 					{#snippet header()}
 						<tr class="installed-mods-header">
-							<th scope="col" class="px-3 py-2.5 text-xs font-semibold tracking-wider uppercase"
-								>Name</th
-							>
-							<th scope="col" class="px-3 py-2.5 text-xs font-semibold tracking-wider uppercase"
-								>Status</th
-							>
-							<th
-								scope="col"
-								class="detail px-3 py-2.5 text-xs font-semibold tracking-wider uppercase">File</th
-							>
-							<th
-								scope="col"
-								class="detail px-3 py-2.5 text-xs font-semibold tracking-wider uppercase">Size</th
-							>
+							<th scope="col" class="px-3 py-2.5 text-xs font-semibold tracking-wider uppercase">
+								Name
+							</th>
+							<th scope="col" class="px-3 py-2.5 text-xs font-semibold tracking-wider uppercase">
+								Status
+							</th>
 							<th
 								scope="col"
 								class="detail px-3 py-2.5 text-xs font-semibold tracking-wider uppercase"
-								>Updated</th
 							>
-							<th scope="col" class="px-3 py-2.5 text-xs font-semibold tracking-wider uppercase"
-								>Update</th
+								File
+							</th>
+							<th
+								scope="col"
+								class="detail px-3 py-2.5 text-xs font-semibold tracking-wider uppercase"
 							>
+								Size
+							</th>
+							<th
+								scope="col"
+								class="detail px-3 py-2.5 text-xs font-semibold tracking-wider uppercase"
+							>
+								Updated
+							</th>
+							<th scope="col" class="px-3 py-2.5 text-xs font-semibold tracking-wider uppercase">
+								Update
+							</th>
 							<th
 								scope="col"
 								class="px-3 py-2.5 text-right text-xs font-semibold tracking-wider uppercase"
-								>Actions</th
 							>
+								Actions
+							</th>
 						</tr>
 					{/snippet}
 					{#each filteredMods as mod (mod.id)}

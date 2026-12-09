@@ -984,9 +984,9 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 									oncomplete={() => void retry()}
 								/>
 							{:else if canManageModules('modules', 'read')}
-								<CarbonButton kind="secondary" size="sm" href={modulesHref}
-									>Open Modules</CarbonButton
-								>
+								<CarbonButton kind="secondary" size="sm" href={modulesHref}>
+									Open Modules
+								</CarbonButton>
 							{/if}
 						</div>
 					{:else if view === 'error'}
@@ -1020,9 +1020,9 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 								{statusTarget?.freshness?.note || 'The renderer has stopped serving tiles.'}
 							</p>
 							{#if statusTarget?.freshness?.source === 'worldview.discovered.bluemap' && canManageModules('modules', 'read')}
-								<CarbonButton kind="secondary" size="sm" href={modulesHref}
-									>Open Modules</CarbonButton
-								>
+								<CarbonButton kind="secondary" size="sm" href={modulesHref}>
+									Open Modules
+								</CarbonButton>
 							{/if}
 						</div>
 					{:else if view === 'saved'}
@@ -1034,9 +1034,9 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 							{#if statusTarget?.error}
 								<p class="text-muted-foreground">{statusTarget.error}</p>
 								{#if canManageModules('modules', 'read')}
-									<CarbonButton kind="tertiary" size="sm" href={modulesHref}
-										>Open Modules</CarbonButton
-									>
+									<CarbonButton kind="tertiary" size="sm" href={modulesHref}>
+										Open Modules
+									</CarbonButton>
 								{/if}
 							{:else if canManageModules('modules', 'create') && canManageModules('modules', 'start')}
 								{#key statusKey}
@@ -1045,9 +1045,9 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 											if (event.currentTarget.open) blueMapSetupKey = statusKey;
 										}}
 									>
-										<summary class="focus-ring w-fit cursor-pointer text-accent-text"
-											>Set up a 3D map with BlueMap</summary
-										>
+										<summary class="focus-ring w-fit cursor-pointer text-accent-text">
+											Set up a 3D map with BlueMap
+										</summary>
 										{#if blueMapSetupKey === statusKey}
 											<div class="mt-3 space-y-3">
 												<p class="text-muted-foreground">
@@ -1192,9 +1192,9 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 										<span class="text-xs text-foreground">View mode</span>
 										{#each matrix.viewModes() as mode (mode.id)}
 											<div class="flex items-center justify-between gap-2 text-xs">
-												<span class={mode.supported ? 'text-foreground' : 'text-muted-foreground'}
-													>{mode.label}</span
-												>
+												<span class={mode.supported ? 'text-foreground' : 'text-muted-foreground'}>
+													{mode.label}
+												</span>
 												<span
 													class={mode.supported ? 'text-success-text' : 'text-muted-foreground'}
 												>

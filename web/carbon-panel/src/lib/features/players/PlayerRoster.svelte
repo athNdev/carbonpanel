@@ -647,9 +647,9 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 									<CarbonTag type="red" size="sm">Banned</CarbonTag>
 								{/if}
 								{#if !player.operator && !player.whitelisted && !player.banned}
-									<span class="text-xs text-muted-foreground"
-										>{player.accessBand || 'No restriction'}</span
-									>
+									<span class="text-xs text-muted-foreground">
+										{player.accessBand || 'No restriction'}
+									</span>
 								{/if}
 							</div>
 						</td>
@@ -702,12 +702,12 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 														<li
 															class="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-0.5 py-1.5 text-xs sm:grid-cols-[minmax(0,1fr)_auto_auto]"
 														>
-															<span class="min-w-0 font-medium break-words text-foreground"
-																>{alias.name}</span
-															>
-															<time class="text-muted-foreground"
-																>{formatTimestamp(alias.observedAt, 'unavailable')}</time
-															>
+															<span class="min-w-0 font-medium break-words text-foreground">
+																{alias.name}
+															</span>
+															<time class="text-muted-foreground">
+																{formatTimestamp(alias.observedAt, 'unavailable')}
+															</time>
 															<span
 																class="text-muted-foreground max-sm:col-start-1 max-sm:row-start-2"
 															>

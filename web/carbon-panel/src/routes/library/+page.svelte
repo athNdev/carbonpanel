@@ -482,9 +482,9 @@ SPDX-License-Identifier: MPL-2.0
 									>
 										{entry.name || shortId(entry.id)}
 									</a>
-									<span class="mt-0.5 block font-mono text-xs break-all text-muted-foreground"
-										>{entry.id}</span
-									>
+									<span class="mt-0.5 block font-mono text-xs break-all text-muted-foreground">
+										{entry.id}
+									</span>
 									<span
 										class="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground lg:hidden"
 									>
@@ -495,10 +495,10 @@ SPDX-License-Identifier: MPL-2.0
 											<span>{entry.family || '—'}</span>
 										</span>
 										<span>{formatTimestamp(entry.updatedAt)}</span>
-										<span class="min-[360px]:hidden"
-											>{entry.revisionCount}
-											{entry.revisionCount === 1 ? 'revision' : 'revisions'}</span
-										>
+										<span class="min-[360px]:hidden">
+											{entry.revisionCount}
+											{entry.revisionCount === 1 ? 'revision' : 'revisions'}
+										</span>
 									</span>
 								</td>
 								<td class="hidden px-3 py-3.5 md:table-cell">
@@ -676,13 +676,13 @@ SPDX-License-Identifier: MPL-2.0
 										>
 											{server.name || shortId(server.id)}
 										</a>
-										<span class="ml-1 text-xs text-muted-foreground"
-											>· {edition === 'java'
+										<span class="ml-1 text-xs text-muted-foreground">
+											· {edition === 'java'
 												? 'Java'
 												: edition === 'bedrock'
 													? 'Bedrock'
-													: 'Edition unknown'}</span
-										>
+													: 'Edition unknown'}
+										</span>
 									</div>
 									<div class="flex flex-wrap items-center justify-between gap-2">
 										<div class="flex min-w-0 flex-wrap items-center gap-2">
@@ -718,8 +718,10 @@ SPDX-License-Identifier: MPL-2.0
 											<span
 												class="text-xs text-muted-foreground"
 												role="status"
-												data-testid="running-world-map-pending">Loading map...</span
+												data-testid="running-world-map-pending"
 											>
+												Loading map...
+											</span>
 										{:else if ref?.level}
 											<CarbonButton
 												kind="tertiary"

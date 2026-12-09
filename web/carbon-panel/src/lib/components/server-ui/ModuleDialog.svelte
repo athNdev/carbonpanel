@@ -1151,10 +1151,10 @@ one at https://mozilla.org/MPL/2.0/.
 														}}
 													>
 														<SelectTrigger class="h-11 w-64">
-															<span
-																>{serverModules.find((m) => m.id === dep.moduleId)?.name ||
-																	'Select module...'}</span
-															>
+															<span>
+																{serverModules.find((m) => m.id === dep.moduleId)?.name ||
+																	'Select module...'}
+															</span>
 														</SelectTrigger>
 														<SelectContent>
 															{#each serverModules as mod (mod.id)}
@@ -1338,21 +1338,21 @@ one at https://mozilla.org/MPL/2.0/.
 																	<span>{getEventActionLabel(hook.action)}</span>
 																</SelectTrigger>
 																<SelectContent>
-																	<SelectItem value={String(ModuleEventAction.START)}
-																		>Start</SelectItem
-																	>
-																	<SelectItem value={String(ModuleEventAction.STOP)}
-																		>Stop</SelectItem
-																	>
-																	<SelectItem value={String(ModuleEventAction.RESTART)}
-																		>Restart</SelectItem
-																	>
-																	<SelectItem value={String(ModuleEventAction.EXEC)}
-																		>Exec</SelectItem
-																	>
-																	<SelectItem value={String(ModuleEventAction.RCON)}
-																		>RCON</SelectItem
-																	>
+																	<SelectItem value={String(ModuleEventAction.START)}>
+																		Start
+																	</SelectItem>
+																	<SelectItem value={String(ModuleEventAction.STOP)}>
+																		Stop
+																	</SelectItem>
+																	<SelectItem value={String(ModuleEventAction.RESTART)}>
+																		Restart
+																	</SelectItem>
+																	<SelectItem value={String(ModuleEventAction.EXEC)}>
+																		Exec
+																	</SelectItem>
+																	<SelectItem value={String(ModuleEventAction.RCON)}>
+																		RCON
+																	</SelectItem>
 																</SelectContent>
 															</Select>
 														</div>

@@ -600,13 +600,13 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 							{selectedMod ? selectedMod.title : browseHeading}
 						</DialogTitle>
 						<DialogDescription>
-							Loader: <span class="font-semibold text-foreground"
-								>{loaderDisplayName(gameLoader)}</span
-							>
+							Loader: <span class="font-semibold text-foreground">
+								{loaderDisplayName(gameLoader)}
+							</span>
 							{#if filterByVersion && server.mcVersion}
-								· Filtering for MC <span class="font-semibold text-foreground"
-									>{server.mcVersion}</span
-								>
+								· Filtering for MC <span class="font-semibold text-foreground">
+									{server.mcVersion}
+								</span>
 							{:else}
 								· <span class="text-muted-foreground">All MC versions</span>
 							{/if}
@@ -779,9 +779,9 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 										<span>v{entry.version}</span>
 										<span>{entry.depCount} {entry.depCount === 1 ? 'dep' : 'deps'}</span>
 										{#if entry.unresolvedCount > 0}
-											<CarbonTag type="yellow" size="sm"
-												>{entry.unresolvedCount} unresolved</CarbonTag
-											>
+											<CarbonTag type="yellow" size="sm">
+												{entry.unresolvedCount} unresolved
+											</CarbonTag>
 										{/if}
 									</span>
 								</li>
@@ -906,9 +906,9 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 					</div>
 				{:else}
 					<div class="space-y-3">
-						<label class="text-sm font-medium"
-							>Compatible Versions ({versions.length} available)</label
-						>
+						<label class="text-sm font-medium">
+							Compatible Versions ({versions.length} available)
+						</label>
 						<div class="max-h-48 space-y-2 overflow-y-auto rounded-none border p-2">
 							{#each versions as ver (ver.id)}
 								<div
@@ -980,12 +980,12 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 											<CarbonTag type="gray" size="sm" class="font-mono normal-case">
 												{dep.dependency_type}
 											</CarbonTag>
-											<span
-												>{dep.title ||
+											<span>
+												{dep.title ||
 													dep.project_id ||
 													dep.version_id ||
-													'Dependency identity unavailable'}</span
-											>
+													'Dependency identity unavailable'}
+											</span>
 										</div>
 									{/if}
 								{/each}

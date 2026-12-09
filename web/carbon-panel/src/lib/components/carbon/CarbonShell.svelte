@@ -439,9 +439,9 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 									nodes[0].status
 								).label.toLowerCase()}
 							{:else}
-								<span class={fleet.offline ? 'text-warning-text' : 'text-success-text'}
-									>{fleet.online} of {fleet.total} online</span
-								>
+								<span class={fleet.offline ? 'text-warning-text' : 'text-success-text'}>
+									{fleet.online} of {fleet.total} online
+								</span>
 							{/if}
 						</div>
 					</div>
@@ -495,18 +495,21 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 					class="flex items-center justify-between gap-3 rounded-none border border-border bg-background p-3"
 				>
 					<span class="text-xs text-muted-foreground">Username</span>
-					<span class="truncate font-mono text-sm font-medium text-foreground" title={user.username}
-						>{user.username}</span
+					<span
+						class="truncate font-mono text-sm font-medium text-foreground"
+						title={user.username}
 					>
+						{user.username}
+					</span>
 				</div>
 				{#if user.email}
 					<div
 						class="flex items-center justify-between gap-3 rounded-none border border-border bg-background p-3"
 					>
 						<span class="shrink-0 text-xs text-muted-foreground">Email</span>
-						<span class="truncate font-mono text-sm text-foreground" title={user.email ?? ''}
-							>{user.email}</span
-						>
+						<span class="truncate font-mono text-sm text-foreground" title={user.email ?? ''}>
+							{user.email}
+						</span>
 					</div>
 				{/if}
 				<div
@@ -516,8 +519,9 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 					<span
 						class="truncate font-mono text-xs text-muted-foreground"
 						title={(user.roles ?? []).join(', ')}
-						>{(user.roles ?? []).join(', ') || 'No roles'}</span
 					>
+						{(user.roles ?? []).join(', ') || 'No roles'}
+					</span>
 				</div>
 				<a
 					href={resolve('/profile')}

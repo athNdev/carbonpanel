@@ -1348,10 +1348,9 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 									</div>
 									<div class="flex items-center justify-between px-4 py-2.5 font-mono text-xs">
 										<span class="text-foreground">CurseForge-ready (numeric IDs)</span>
-										<span
-											>{contentBreakdown?.curseforgeReady ?? 0} of {contentBreakdown?.total ??
-												0}</span
-										>
+										<span>
+											{contentBreakdown?.curseforgeReady ?? 0} of {contentBreakdown?.total ?? 0}
+										</span>
 									</div>
 									<div class="flex items-center justify-between px-4 py-2.5 font-mono text-xs">
 										<span class="text-foreground">Override files bundled</span>
@@ -1408,9 +1407,9 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 							<!-- Live Serving URL Tile -->
 							<div class="space-y-2 rounded-none border border-border bg-background p-4">
 								<div class="flex items-center justify-between">
-									<span class="text-xs font-semibold text-foreground"
-										>Live Container Bootstrap URL (PACKWIZ_URL)</span
-									>
+									<span class="text-xs font-semibold text-foreground">
+										Live Container Bootstrap URL (PACKWIZ_URL)
+									</span>
 									<CarbonButton
 										kind="ghost"
 										size="sm"
@@ -1628,9 +1627,9 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 								bind:checked={urlModPinned}
 								class="cursor-pointer rounded-none border-border bg-card"
 							/>
-							<label for="urlPin" class="cursor-pointer text-xs text-muted-foreground select-none"
-								>Pin version (prevent automatic updates)</label
-							>
+							<label for="urlPin" class="cursor-pointer text-xs text-muted-foreground select-none">
+								Pin version (prevent automatic updates)
+							</label>
 						</div>
 					</div>
 
@@ -1688,15 +1687,14 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		/>
 
 		<div class="space-y-1.5">
-			<label class="text-xs font-normal tracking-[0.32px] text-muted-foreground"
-				>File Content (Text / JSON / YAML)</label
-			>
+			<label class="text-xs font-normal tracking-[0.32px] text-muted-foreground">
+				File Content (Text / JSON / YAML)
+			</label>
 			<textarea
 				bind:value={uploadFileContent}
 				rows={8}
 				class="w-full rounded-none border-b border-border bg-card p-3 font-mono text-xs text-foreground focus:border-primary focus:outline-none"
-				placeholder="Enter configuration content here..."
-			></textarea>
+				placeholder="Enter configuration content here..."></textarea>
 		</div>
 
 		<div class="flex items-center justify-end gap-3 border-t border-border pt-4">

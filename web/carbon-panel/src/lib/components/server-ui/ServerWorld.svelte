@@ -860,11 +860,9 @@ SPDX-License-Identifier: MPL-2.0
 					{#if selectedRevision}
 						<div class="mt-3 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
 							<ShieldCheck class="h-3.5 w-3.5" />
-							<span
-								>Selected: {shortId(selectedRevision.id)} · {formatBytes(
-									selectedRevision.sizeBytes
-								)}</span
-							>
+							<span>
+								Selected: {shortId(selectedRevision.id)} · {formatBytes(selectedRevision.sizeBytes)}
+							</span>
 						</div>
 					{/if}
 

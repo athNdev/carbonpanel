@@ -161,13 +161,13 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 					<div class="min-w-0 flex-1">
 						<div class="flex items-center gap-2">
 							<span class="truncate font-medium text-foreground">{d.name}</span>
-							<Badge class="border-border bg-muted whitespace-nowrap text-foreground"
-								>datapack</Badge
-							>
+							<Badge class="border-border bg-muted whitespace-nowrap text-foreground">
+								datapack
+							</Badge>
 							{#if d.indexer}
-								<Badge class="border-border bg-card whitespace-nowrap text-muted-foreground"
-									>{d.indexer}</Badge
-								>
+								<Badge class="border-border bg-card whitespace-nowrap text-muted-foreground">
+									{d.indexer}
+								</Badge>
 							{/if}
 						</div>
 						<p class="line-clamp-2 text-xs text-muted-foreground">{d.summary}</p>

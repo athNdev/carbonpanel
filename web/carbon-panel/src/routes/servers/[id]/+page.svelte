@@ -736,15 +736,13 @@ one at https://mozilla.org/MPL/2.0/.
 					<div class="flex items-center justify-between gap-3 py-2">
 						<dt class="font-mono text-xs text-muted-foreground uppercase">Loader</dt>
 						<dd class="flex flex-wrap items-center justify-end gap-1.5 text-right">
-							<CarbonTag type="teal" size="sm"
-								>{enumToString(
-									ModLoader,
-									effectiveLoader(server.modLoader, server.modpackLoader)
-								) || 'vanilla'}</CarbonTag
-							>
-							{#if server.loaderVersion}<span class="font-mono break-all text-foreground"
-									>{server.loaderVersion}</span
-								>{/if}
+							<CarbonTag type="teal" size="sm">
+								{enumToString(ModLoader, effectiveLoader(server.modLoader, server.modpackLoader)) ||
+									'vanilla'}
+							</CarbonTag>
+							{#if server.loaderVersion}<span class="font-mono break-all text-foreground">
+									{server.loaderVersion}
+								</span>{/if}
 						</dd>
 					</div>
 					<div class="flex items-center justify-between gap-3 py-2">

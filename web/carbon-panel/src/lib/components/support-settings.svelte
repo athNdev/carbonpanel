@@ -345,8 +345,10 @@ one at https://mozilla.org/MPL/2.0/.
 									<span class="min-w-0 flex-1">
 										<span
 											class="block truncate font-sans text-sm text-foreground"
-											title={server.name}>{server.name}</span
+											title={server.name}
 										>
+											{server.name}
+										</span>
 										<span class="mt-0.5 block truncate font-mono text-[11px] text-muted-foreground">
 											{server.mcVersion || 'Unknown version'}
 										</span>

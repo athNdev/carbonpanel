@@ -93,8 +93,9 @@ one at https://mozilla.org/MPL/2.0/.
 		<!-- Modified -->
 		<span
 			class="hidden w-24 shrink-0 text-right font-medium tracking-wider uppercase sm:inline-block"
-			>Modified</span
 		>
+			Modified
+		</span>
 	</div>
 
 	<!-- File rows -->

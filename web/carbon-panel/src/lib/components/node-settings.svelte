@@ -924,8 +924,9 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 					<div class="min-w-0">
 						<div class="flex items-center gap-2">
 							<CheckCircle2 class="h-4 w-4 shrink-0 text-success-text" />
-							<span class="truncate font-mono text-xs text-foreground" title={d.host}>{d.host}</span
-							>
+							<span class="truncate font-mono text-xs text-foreground" title={d.host}>
+								{d.host}
+							</span>
 						</div>
 						<p class="mt-0.5 text-xs text-muted-foreground" data-detected-meta>
 							{#if d.latencyMs > 0}responded in {d.latencyMs} ms · {d.source}{:else}{d.source}{/if}
@@ -1083,9 +1084,9 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			{#if newNode.tlsEnabled}
 				<div class="space-y-3 border-t border-border pt-3">
 					<div class="flex items-center justify-between gap-4">
-						<label for="node-skip-verify" class="text-xs text-muted-foreground"
-							>Skip TLS Certificate Verification</label
-						>
+						<label for="node-skip-verify" class="text-xs text-muted-foreground">
+							Skip TLS Certificate Verification
+						</label>
 						<input
 							id="node-skip-verify"
 							type="checkbox"
@@ -1096,9 +1097,9 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 					</div>
 
 					<div class="space-y-1">
-						<label for="node-ca-cert" class="text-xs text-muted-foreground"
-							>CA Certificate (PEM)</label
-						>
+						<label for="node-ca-cert" class="text-xs text-muted-foreground">
+							CA Certificate (PEM)
+						</label>
 						<textarea
 							id="node-ca-cert"
 							placeholder="-----BEGIN CERTIFICATE-----&#10;..."
@@ -1109,9 +1110,9 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 					</div>
 
 					<div class="space-y-1">
-						<label for="node-cert" class="text-xs text-muted-foreground"
-							>Client Certificate (PEM)</label
-						>
+						<label for="node-cert" class="text-xs text-muted-foreground">
+							Client Certificate (PEM)
+						</label>
 						<textarea
 							id="node-cert"
 							placeholder="-----BEGIN CERTIFICATE-----&#10;..."
@@ -1122,9 +1123,9 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 					</div>
 
 					<div class="space-y-1">
-						<label for="node-key" class="text-xs text-muted-foreground"
-							>Client Private Key (PEM)</label
-						>
+						<label for="node-key" class="text-xs text-muted-foreground">
+							Client Private Key (PEM)
+						</label>
 						<textarea
 							id="node-key"
 							placeholder="-----BEGIN RSA PRIVATE KEY-----&#10;..."
@@ -1229,9 +1230,9 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 			<div class="flex items-center justify-between rounded-none border border-border bg-card p-3">
 				<div class="space-y-0.5 pr-4">
-					<label for="edit-node-enabled" class="font-sans text-sm text-foreground"
-						>Enable Node</label
-					>
+					<label for="edit-node-enabled" class="font-sans text-sm text-foreground">
+						Enable Node
+					</label>
 					<p class="text-xs text-muted-foreground">
 						Allow placement engine to assign servers to this Docker node.
 					</p>
@@ -1251,9 +1252,9 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			<div class="space-y-3 rounded-none border border-border bg-card p-3">
 				<div class="flex items-center justify-between gap-4">
 					<div class="space-y-0.5">
-						<label for="edit-node-tls" class="font-sans text-sm text-foreground"
-							>TLS Authentication</label
-						>
+						<label for="edit-node-tls" class="font-sans text-sm text-foreground">
+							TLS Authentication
+						</label>
 						<p class="text-xs text-muted-foreground">
 							Use client certificates for mutual TLS auth.
 						</p>
@@ -1273,9 +1274,9 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 				{#if editingNode.tlsEnabled}
 					<div class="space-y-3 border-t border-border pt-3">
 						<div class="flex items-center justify-between gap-4">
-							<label for="edit-node-skip-verify" class="text-xs text-muted-foreground"
-								>Skip TLS Certificate Verification</label
-							>
+							<label for="edit-node-skip-verify" class="text-xs text-muted-foreground">
+								Skip TLS Certificate Verification
+							</label>
 							<input
 								id="edit-node-skip-verify"
 								type="checkbox"
@@ -1325,9 +1326,9 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 							{#if tlsReplaceIntent === 'replace'}
 								<div class="space-y-3 border-t border-border pt-3">
 									<div class="space-y-1">
-										<label for="edit-node-ca-cert" class="text-xs text-muted-foreground"
-											>CA Certificate (PEM)</label
-										>
+										<label for="edit-node-ca-cert" class="text-xs text-muted-foreground">
+											CA Certificate (PEM)
+										</label>
 										<textarea
 											id="edit-node-ca-cert"
 											placeholder="-----BEGIN CERTIFICATE-----&#10;..."
@@ -1349,9 +1350,9 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 									</div>
 
 									<div class="space-y-1">
-										<label for="edit-node-cert" class="text-xs text-muted-foreground"
-											>Client Certificate (PEM)</label
-										>
+										<label for="edit-node-cert" class="text-xs text-muted-foreground">
+											Client Certificate (PEM)
+										</label>
 										<textarea
 											id="edit-node-cert"
 											placeholder="-----BEGIN CERTIFICATE-----&#10;..."
@@ -1373,9 +1374,9 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 									</div>
 
 									<div class="space-y-1">
-										<label for="edit-node-key" class="text-xs text-muted-foreground"
-											>Client Private Key (PEM)</label
-										>
+										<label for="edit-node-key" class="text-xs text-muted-foreground">
+											Client Private Key (PEM)
+										</label>
 										<textarea
 											id="edit-node-key"
 											placeholder="-----BEGIN RSA PRIVATE KEY-----&#10;..."

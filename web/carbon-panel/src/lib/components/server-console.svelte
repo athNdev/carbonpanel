@@ -715,9 +715,9 @@ one at https://mozilla.org/MPL/2.0/.
 							</select>
 						</div>
 						{#if expanded}
-							<span class="hidden font-mono text-xs text-muted-foreground sm:inline"
-								>Esc closes</span
-							>
+							<span class="hidden font-mono text-xs text-muted-foreground sm:inline">
+								Esc closes
+							</span>
 						{/if}
 					</div>
 					<div class="font-mono text-xs text-muted-foreground">

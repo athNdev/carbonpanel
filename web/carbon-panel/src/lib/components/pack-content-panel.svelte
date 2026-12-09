@@ -774,9 +774,9 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 						{:else if update}
 							<span class="font-mono text-[10px] text-muted-foreground">UP TO DATE</span>
 						{:else}
-							<span class="font-mono text-[10px] text-muted-foreground" title="Run Check Updates"
-								>—</span
-							>
+							<span class="font-mono text-[10px] text-muted-foreground" title="Run Check Updates">
+								—
+							</span>
 						{/if}
 					</span>
 
@@ -1050,9 +1050,9 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 										<span class="truncate text-sm font-medium text-foreground">{result.title}</span>
 										<CarbonTag type="gray" size="sm">{result.author}</CarbonTag>
 									</span>
-									<span class="line-clamp-2 block text-xs text-muted-foreground"
-										>{result.description}</span
-									>
+									<span class="line-clamp-2 block text-xs text-muted-foreground">
+										{result.description}
+									</span>
 								</span>
 								<span class="shrink-0 font-mono text-[10px] text-muted-foreground">
 									{result.downloads.toLocaleString()} DL

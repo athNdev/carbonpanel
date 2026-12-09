@@ -122,9 +122,9 @@ SPDX-License-Identifier: MPL-2.0
 		<p role="status" class="text-sm text-muted-foreground">
 			No saved BlueMap configuration was found.
 		</p>
-		<CarbonButton kind="primary" size="sm" onclick={() => beginSetup(false)}
-			>Install BlueMap</CarbonButton
-		>
+		<CarbonButton kind="primary" size="sm" onclick={() => beginSetup(false)}>
+			Install BlueMap
+		</CarbonButton>
 	{:else if setupProblem}
 		<div class="space-y-2 border-l-2 border-accent-text pl-3">
 			<p class="text-sm font-semibold">BlueMap configuration found</p>

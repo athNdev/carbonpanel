@@ -467,8 +467,9 @@ one at https://mozilla.org/MPL/2.0/.
 													<span class="text-sm font-normal text-foreground">{listener.name}</span>
 													<span
 														class="rounded-none border border-border bg-background px-1.5 py-0.5 font-mono text-xs text-muted-foreground"
-														>:{listener.port}</span
 													>
+														:{listener.port}
+													</span>
 													{#if listener.isDefault}
 														<span
 															class="inline-flex items-center gap-1 rounded-none border border-[var(--tag-blue-text)] bg-[var(--tag-blue-bg)] px-1.5 py-0.5 font-mono text-xs text-[var(--tag-blue-text)]"
@@ -480,8 +481,9 @@ one at https://mozilla.org/MPL/2.0/.
 													{#if !listener.enabled}
 														<span
 															class="rounded-none border border-border bg-transparent px-1.5 py-0.5 font-mono text-xs text-muted-foreground"
-															>Disabled</span
 														>
+															Disabled
+														</span>
 													{/if}
 												</div>
 
