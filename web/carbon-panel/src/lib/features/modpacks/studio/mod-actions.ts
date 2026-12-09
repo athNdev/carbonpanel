@@ -13,6 +13,7 @@
  */
 
 import { ConnectError } from '@connectrpc/connect';
+import { apiErrorMessage } from '$lib/api/response-error';
 import { rpcClient, silentCallOptions } from '$lib/api/rpc-client';
 import type {
 	BrowseModResult,
@@ -97,7 +98,7 @@ export function nextModSide(side: string): 'both' | 'client' | 'server' {
 	return nextSide[side] || 'both';
 }
 
-/** PATCH a mod's side and pinned flag. Throws `HTTP <status>` on failure. */
+/** PATCH a mod's side and pinned flag. Throws the response message on failure. */
 export async function patchMod(
 	packId: string,
 	slug: string,
@@ -110,10 +111,10 @@ export async function patchMod(
 		headers: { 'Content-Type': 'application/json' },
 		body: JSON.stringify({ side, pinned })
 	});
-	if (!res.ok) throw new Error(`HTTP ${res.status}`);
+	if (!res.ok) throw new Error(await apiErrorMessage(res, `HTTP ${res.status}`));
 }
 
-/** DELETE a mod from a pack. Throws `HTTP <status>` on failure. */
+/** DELETE a mod from a pack. Throws the response message on failure. */
 export async function removeModFromPack(
 	packId: string,
 	slug: string,
@@ -122,10 +123,10 @@ export async function removeModFromPack(
 	const res = await apiFetch(`/api/v1/packwiz/packs/${packId}/mods/${slug}`, {
 		method: 'DELETE'
 	});
-	if (!res.ok) throw new Error(`HTTP ${res.status}`);
+	if (!res.ok) throw new Error(await apiErrorMessage(res, `HTTP ${res.status}`));
 }
 
-/** Apply a batch action to a set of slugs. Throws `HTTP <status>` on failure. */
+/** Apply a batch action to a set of slugs. Throws the response message on failure. */
 export async function batchModAction(
 	packId: string,
 	action: BatchModAction,
@@ -138,7 +139,7 @@ export async function batchModAction(
 		headers: { 'Content-Type': 'application/json' },
 		body: JSON.stringify({ action, slugs, side })
 	});
-	if (!res.ok) throw new Error(`HTTP ${res.status}`);
+	if (!res.ok) throw new Error(await apiErrorMessage(res, `HTTP ${res.status}`));
 }
 
 /** Result of an online catalog search: either results or a display error. */
@@ -278,7 +279,7 @@ export function modFromSearch(
 	};
 }
 
-/** POST a new mod into a pack. Throws `HTTP <status>` on failure. */
+/** POST a new mod into a pack. Throws the response message on failure. */
 export async function addModToPack(
 	packId: string,
 	mod: ModItem,
@@ -289,7 +290,7 @@ export async function addModToPack(
 		headers: { 'Content-Type': 'application/json' },
 		body: JSON.stringify(mod)
 	});
-	if (!res.ok) throw new Error(`HTTP ${res.status}`);
+	if (!res.ok) throw new Error(await apiErrorMessage(res, `HTTP ${res.status}`));
 }
 
 /** POST a direct-download URL mod and return the created record. */
@@ -309,9 +310,6 @@ export async function addUrlMod(
 			pinned: input.pinned
 		})
 	});
-	if (!res.ok) {
-		const txt = await res.text();
-		throw new Error(txt || `HTTP ${res.status}`);
-	}
+	if (!res.ok) throw new Error(await apiErrorMessage(res, `HTTP ${res.status}`));
 	return await res.json();
 }
