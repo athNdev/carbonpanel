@@ -41,6 +41,16 @@ export interface DirtySectionSaveEligibility {
 	readonly nextRestartOnly?: boolean;
 }
 
+/**
+ * Optional operator-facing timing split from a section's own field plan.
+ * Labels are already human-readable; the bar only renders them and never
+ * re-classifies a field. Sections without a schedule path omit `restart`.
+ */
+export interface DirtySectionSaveTiming {
+	readonly immediate: readonly string[];
+	readonly restart: readonly string[];
+}
+
 export interface DirtySectionEntry {
 	/** Stable id — doubles as the server-view tab id so bar chips can deep-link. */
 	readonly id: string;
@@ -68,6 +78,12 @@ export interface DirtySectionEntry {
 	 * owning a second field classification.
 	 */
 	readonly saveEligibility?: () => DirtySectionSaveEligibility;
+	/**
+	 * Optional: visible timing split for changed fields that save immediately
+	 * versus fields that wait for the next restart. Derived from the section's
+	 * own field plan; sections without a schedule path never register it.
+	 */
+	readonly saveTiming?: () => DirtySectionSaveTiming | null;
 	/**
 	 * Optional: stage this section's current edits on an apply window without
 	 * applying them. Only sections whose writes the batch can carry register it.

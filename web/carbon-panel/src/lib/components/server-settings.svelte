@@ -664,6 +664,16 @@ one at https://mozilla.org/MPL/2.0/.
 			// changed.
 			saveReady: () => editPlan.canSaveImmediately,
 			saveEligibility: () => eligibility,
+			// The bar renders one visible timing line from this section's own
+			// plan: fields it may send now versus fields that can only join a
+			// next-restart schedule. A plan with neither group has no line.
+			saveTiming: () => {
+				const immediate = fieldLabels(editPlan.immediate);
+				const restart = fieldLabels(
+					editPlan.schedulable.filter((field) => !editPlan.immediate.includes(field))
+				);
+				return immediate.length > 0 || restart.length > 0 ? { immediate, restart } : null;
+			},
 			// The bar must not count this section as fully saved while any change
 			// is still unsaved. `changed` is re-derived after the successful save
 			// re-baselines exactly the sent fields, so a valid edit typed while the
