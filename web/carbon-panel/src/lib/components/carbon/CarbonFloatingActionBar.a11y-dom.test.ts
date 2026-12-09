@@ -392,7 +392,7 @@ test('production mode with a clean server keeps the labelled anchor and no bar',
 test('public-demo mode with a dirty section keeps the bar clear of the demo banner', async () => {
 	demoMode = true;
 	setBatch(closedBatch());
-	const section = makeSection('overview', 'Server Settings');
+	makeSection('overview', 'Server Settings');
 	const ui = mountUi(CarbonFloatingActionBar, { serverId: 'srv-1', onSelectSection: () => {} });
 	try {
 		await flush();
