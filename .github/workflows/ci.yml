@@ -263,10 +263,16 @@ jobs:
   test-race:
     name: Go Race Detector
     runs-on: ubuntu-latest
-    # internal/rpc/services takes 738-947s under -race on green runs and hit a
-    # 1200s timeout on slower runners. Keep every package and test; the 25m
-    # per-binary timeout leaves bounded headroom inside this job limit.
-    timeout-minutes: 40
+    # internal/rpc/services is the long pole under -race: green runs measured
+    # 738-947s earlier, 1365s on 2026-12-09, and the package timed out at the
+    # 1500s (25m) per-binary cap twice on 2026-12-09 (main c37ce2b75 run
+    # 48238977624 and PR #929 run 48241970349 attempt 1). The per-binary
+    # timeout is now 35m, leaving ~1.5x headroom over the slowest green run,
+    # and the job limit is 60m to absorb setup and the rest of the package
+    # set. Keep every package and test unchanged. If internal/rpc/services
+    # passes 30m, the next step is to shard that package rather than raise
+    # this budget again.
+    timeout-minutes: 60
 
     steps:
       - name: Checkout Repository
@@ -286,7 +292,7 @@ jobs:
         run: python3 scripts/go_mod_download.py
 
       - name: Run race detector
-        run: go test -race -timeout 25m -count=1 ./internal/rpc/... ./internal/auth/ ./internal/reconciler/ ./internal/scheduler/ ./internal/docker/ ./internal/activity/ ./internal/metrics/ ./internal/proxy/ ./internal/db/ ./internal/ws/ ./internal/s3/ ./internal/snapshot/ ./internal/module/
+        run: go test -race -timeout 35m -count=1 ./internal/rpc/... ./internal/auth/ ./internal/reconciler/ ./internal/scheduler/ ./internal/docker/ ./internal/activity/ ./internal/metrics/ ./internal/proxy/ ./internal/db/ ./internal/ws/ ./internal/s3/ ./internal/snapshot/ ./internal/module/
 
   lint-proto:
     name: Proto Lint
