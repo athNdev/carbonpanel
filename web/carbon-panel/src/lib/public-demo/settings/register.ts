@@ -111,14 +111,15 @@ export function registerPublicDemoSettings(runtime: PublicDemoRuntime): void {
 	runtime.onReset(() => {
 		// Handlers close over this state object, so replace its fields in place
 		// rather than swapping a new object the registered closures cannot see.
-		Object.assign(
-			session.state,
-			createDemoSettingsSessionState(
-				demoSettingsServerIds(),
-				demoSettingsServerExists(runtime),
-				demoRuntimePatchApplier(runtime),
-				demoNodeMemoryCapacity(runtime)
-			)
+		const next = createDemoSettingsSessionState(
+			demoSettingsServerIds(),
+			demoSettingsServerExists(runtime),
+			demoRuntimePatchApplier(runtime),
+			demoNodeMemoryCapacity(runtime)
 		);
+		// The content bundle owns the datapack apply seam and is reset through a
+		// separate listener; keep its callback attached to the shared state.
+		next.applyStagedDatapack = session.state.applyStagedDatapack;
+		Object.assign(session.state, next);
 	});
 }

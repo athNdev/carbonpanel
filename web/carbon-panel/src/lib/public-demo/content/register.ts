@@ -53,6 +53,7 @@ import {
 } from '$lib/proto/carbonpanel/v1/world_pb';
 import { WorldViewService } from '$lib/proto/carbonpanel/v1/worldview_pb';
 import type { PublicDemoRuntime } from '../runtime';
+import { getDemoSettingsSession } from '../settings/register';
 import { createDemoContentBundle, type DemoContentBundle } from './index';
 import type { DemoWorldLibraryService } from './contracts';
 import { createDemoServerContent, type DemoServerContent } from './server-content';
@@ -64,7 +65,10 @@ const registered = new WeakSet<PublicDemoRuntime>();
 export function getDemoContentBundle(runtime: PublicDemoRuntime): DemoContentBundle {
 	let bundle = bundles.get(runtime);
 	if (!bundle) {
-		bundle = createDemoContentBundle();
+		// Datapack staging and the update batch share one settings session, so
+		// the content bundle must exist against that session's state even when
+		// content registers before settings.
+		bundle = createDemoContentBundle(getDemoSettingsSession(runtime).state);
 		bundles.set(runtime, bundle);
 	}
 	return bundle;

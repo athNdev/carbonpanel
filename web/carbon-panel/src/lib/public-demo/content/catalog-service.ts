@@ -2,6 +2,7 @@
 
 import { create } from '@bufbuild/protobuf';
 import { timestampFromDate } from '@bufbuild/protobuf/wkt';
+import { Code, ConnectError } from '@connectrpc/connect';
 import {
 	DeleteDatapackResponseSchema,
 	InstallDatapackResponseSchema,
@@ -13,6 +14,7 @@ import {
 	type DeleteDatapackResponse,
 	type InstallDatapackRequest,
 	type InstallDatapackResponse,
+	type InstalledDatapack,
 	type ListDatapacksRequest,
 	type ListDatapacksResponse,
 	type SearchDatapacksRequest,
@@ -20,6 +22,7 @@ import {
 	type UploadDatapackRequest,
 	type UploadDatapackResponse
 } from '$lib/proto/carbonpanel/v1/datapack_pb';
+import { ConfigApplyWindow } from '$lib/proto/carbonpanel/v1/config_pb';
 import {
 	GetModVersionsResponseSchema,
 	InstallModsResponseSchema,
@@ -40,6 +43,8 @@ import {
 	DEMO_MOD_VERSIONS
 } from './fixtures/catalog';
 import { DEMO_SERVER_VANILLA_ID } from '../ids';
+import { ensureDemoServerSettings, type DemoSettingsSessionState } from '../settings/state';
+import { nextBatchId, nextItemId, requireReviewedBatch } from '../settings/config';
 
 function normalize(s: string): string {
 	return s.trim().toLowerCase();
@@ -66,13 +71,14 @@ function matchesCompatibility(projectId: string, loader: string, mcVersion: stri
 }
 
 export class DemoCatalogService implements DemoDatapackService, DemoModBrowseService {
-	private installedByServer = new Map<
-		string,
-		ReturnType<typeof create<typeof InstalledDatapackSchema>>[]
-	>();
+	private installedByServer = new Map<string, InstalledDatapack[]>();
 	private installedModsByServer = new Map<string, string[]>();
 
-	constructor() {
+	constructor(private readonly batchState?: DemoSettingsSessionState) {
+		if (batchState) {
+			batchState.applyStagedDatapack = (serverId, datapack) =>
+				this.applyStagedDatapack(serverId, datapack);
+		}
 		this.reset();
 	}
 
@@ -113,6 +119,97 @@ export class DemoCatalogService implements DemoDatapackService, DemoModBrowseSer
 		});
 	}
 
+	/**
+	 * Stage a datapack into the server's one update batch. The batch identity is
+	 * checked before anything is created or mutated, mirroring the production
+	 * fence: a reviewed empty batch is joined, an unreviewed or replaced batch is
+	 * refused, and the live installed list does not change until the batch applies.
+	 */
+	private stageDatapack(
+		serverId: string,
+		installed: InstalledDatapack,
+		action: 'install' | 'upload',
+		expectedBatchId: string,
+		expectedBatchRevision: bigint
+	): void {
+		const state = this.batchState;
+		if (!state) {
+			throw new ConnectError(
+				'datapack staging is unavailable in this demo session',
+				Code.FailedPrecondition
+			);
+		}
+		if (!ensureDemoServerSettings(state, serverId)) {
+			throw new ConnectError('server not found', Code.NotFound);
+		}
+		const reviewedId = (expectedBatchId ?? '').trim();
+		let batch = state.batches.get(serverId);
+		if (!batch) {
+			if (reviewedId !== '') {
+				throw new ConnectError(
+					`reviewed batch ${reviewedId} is no longer open`,
+					Code.FailedPrecondition
+				);
+			}
+			if (expectedBatchRevision !== 0n) {
+				throw new ConnectError('no open batch was reviewed', Code.FailedPrecondition);
+			}
+			batch = {
+				id: nextBatchId(state),
+				serverId,
+				window: ConfigApplyWindow.NEXT_RESTART,
+				applyAtUnix: 0n,
+				idleMinutes: 0,
+				revision: 0n,
+				legacyCron: false,
+				items: []
+			};
+			state.batches.set(serverId, batch);
+		} else {
+			if (reviewedId === '') {
+				throw new ConnectError(
+					`server ${serverId} already has an open batch; refresh the batch before staging`,
+					Code.FailedPrecondition
+				);
+			}
+			requireReviewedBatch(state, serverId, reviewedId, expectedBatchRevision);
+			if (batch.legacyCron) {
+				throw new ConnectError(
+					`batch ${batch.id} has an independently scheduled legacy trigger; apply or discard it before staging datapacks`,
+					Code.FailedPrecondition
+				);
+			}
+		}
+		const existing = batch.items.find(
+			(item) => item.kind === 'datapack' && item.stagedDatapack?.fileName === installed.fileName
+		);
+		if (existing) {
+			existing.action = action;
+			existing.summary = `${action} ${installed.fileName}`;
+			existing.stagedDatapack = installed;
+		} else {
+			batch.items.push({
+				id: nextItemId(state),
+				kind: 'datapack',
+				action,
+				summary: `${action} ${installed.fileName}`,
+				stagedDatapack: installed
+			});
+		}
+		batch.revision += 1n;
+		if (state.lastBatchApplyError?.serverId === serverId) state.lastBatchApplyError = undefined;
+	}
+
+	/** Apply a committed datapack item to the server-local installed list exactly once. */
+	private applyStagedDatapack(serverId: string, datapack: InstalledDatapack): void {
+		const list = this.installedByServer.get(serverId) ?? [];
+		const idx = list.findIndex((d) => d.fileName === datapack.fileName);
+		const installed = create(InstalledDatapackSchema, datapack);
+		if (idx >= 0) list[idx] = installed;
+		else list.push(installed);
+		this.installedByServer.set(serverId, list);
+	}
+
 	async installDatapack(request: InstallDatapackRequest): Promise<InstallDatapackResponse> {
 		const catalog = DEMO_DATAPACK_CATALOG.find((d) => d.id === request.datapackId);
 		const fileName =
@@ -125,7 +222,15 @@ export class DemoCatalogService implements DemoDatapackService, DemoModBrowseSer
 			packFormat: '48',
 			formatWarning: ''
 		});
-		if (!request.stage) {
+		if (request.stage) {
+			this.stageDatapack(
+				request.serverId,
+				installed,
+				'install',
+				request.expectedBatchId,
+				request.expectedBatchRevision
+			);
+		} else {
 			const list = this.installedByServer.get(request.serverId) ?? [];
 			const idx = list.findIndex((d) => d.fileName === installed.fileName);
 			if (idx >= 0) list[idx] = installed;
@@ -145,14 +250,24 @@ export class DemoCatalogService implements DemoDatapackService, DemoModBrowseSer
 			packFormat: '',
 			formatWarning: ''
 		});
-		if (!request.stage) {
+		if (request.stage) {
+			this.stageDatapack(
+				request.serverId,
+				installed,
+				'upload',
+				request.expectedBatchId,
+				request.expectedBatchRevision
+			);
+		} else {
 			const list = this.installedByServer.get(request.serverId) ?? [];
 			list.push(installed);
 			this.installedByServer.set(request.serverId, list);
 		}
 		return create(UploadDatapackResponseSchema, {
 			datapack: installed,
-			message: 'Uploaded to demo fixture store',
+			message: request.stage
+				? 'Datapack staged. The world was not changed.'
+				: 'Uploaded to demo fixture store',
 			staged: !!request.stage
 		});
 	}
@@ -225,6 +340,8 @@ export class DemoCatalogService implements DemoDatapackService, DemoModBrowseSer
 	}
 }
 
-export function createDemoCatalogService(): DemoCatalogService {
-	return new DemoCatalogService();
+export function createDemoCatalogService(
+	batchState?: DemoSettingsSessionState
+): DemoCatalogService {
+	return new DemoCatalogService(batchState);
 }
