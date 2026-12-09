@@ -6,6 +6,13 @@
 **Mode:** read-only acceptance audit. No product code or test was modified.
 **Working tree before this document:** clean (`git status --porcelain` empty).
 
+> **Supersession note (added 2026-12-09 during review):** this audit pins `26c43bab9`.
+> `main` has since gained `3c8074620` (#923 restore gating and restore audit),
+> `efa8ca811` (#924 task server authorization and `task.*` audit) and `83addcd46`
+> (#925 task authorization tests). C3, the restore half of C4/C7 and the single next
+> slice are therefore implemented on `main`; the remaining gaps below still apply.
+> Read this document as the state at `26c43bab9`, not as current state.
+
 Scope audited is the post-OSS-504 remainder named by OSS-507: task definitions, backup
 policies, and eligible Player settings, separated from immediate moderation, job execution
 and destructive restore. This is not a re-review of the config/runtime staging delivered by
