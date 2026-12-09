@@ -1,0 +1,57 @@
+# OSS-406 acceptance coverage matrix
+
+**Reconciled:** 2026-12-09 against `d7a8d8b8dc98d0cd2fca917b7b7effe5ae4621ba` (origin/main). This
+file is the durable index OSS-406 asks for: one row per required dimension, pointing at the recurring
+test or CI job that actually exercises it. It is evidence by reference, not a verification run; each
+row's job/test was read at the head above.
+
+**Rules for maintaining this table**
+
+- A row is **Backed** only when a recurring test, CI job, or scheduled workflow exercises the surface
+  at every merge (or on a fixed schedule). Source presence, unit coverage of a helper, or a one-off
+  manual pass is not backing.
+- A row is **Partial** when some sub-surface is exercised but a required combination is not. Every
+  Partial row must name its gap in the table; the gap is the acceptance residual for this issue.
+- Never promote a row to Backed by editing this file alone: add or extend the cited job/test first,
+  then update the row with its path and the refresh anchor.
+- When a cited path moves or is deleted, update this table in the same change that moves it.
+
+## Matrix
+
+| # | Dimension (issue wording) | Recurring evidence | Gap / remaining work | Status |
+| - | --- | --- | --- | --- |
+| 1 | OS, especially Windows runtime without UAC | `.github/workflows/ci.yml:127-144` runs the native Go suite on `windows-latest`; `.github/workflows/windows-clean-profile.yml:2,21-23` qualifies a clean Windows profile; `docs/testing/windows-verification.md:1-6` records that no UAC, firewall rule, or elevated terminal is required. | None for the stated Windows-without-UAC surface. Broader desktop Linux/macOS guest OSes stay out of scope for this issue. | Backed |
+| 2 | CPU and deployment modes | `internal/docker/runtime_matrix_test.go:42` (`TestRuntimeQualificationMatrix`) and `:338` exercise runtime profiles (rootless, read-only, owner UID, pinned digests); `packaging/node-vm/MATRIX.md:1-3` records the build-target design axis. | No recurring amd64/arm64 panel job and no matrix row for deployment-mode combinations (single-node vs controller+node, compose vs native). `packaging/node-vm/MATRIX.md` is design-only. P1 below. | Partial |
+| 3 | Public contract and auth resource isolation | `internal/auth/oidc_http_test.go:184,269` cover OIDC success/rotation and refusal; `internal/rpc/stream_tenant_revocation_test.go:230` (`TestTwoTenantControllerStreamRevocationAndDelegation`) covers cross-tenant stream revocation and delegation. | None for these surfaces. New auth surfaces must add a row here when introduced. | Backed |
+| 4 | Concurrency, migrations, rollback, failure | `.github/workflows/ci.yml:263-295` runs the race gate (`go test -race -timeout 35m` across rpc/auth/reconciler/scheduler/docker/...); `.github/workflows/upgrade-rehearsal.yml:13-14,47-48` rehearses legacy-to-candidate upgrades weekly; `docs/adr/0044-disposable-upgrade-rehearsal-ci.md:28-69` and `scripts/test_upgrade_rehearsal_ci.py:109,185` pin the fail-closed fixtures. | None for the listed paths; rollback of a partially applied mod/update install is covered by the mods suites, not by the upgrade rehearsal. | Backed |
+| 5 | UI workflows, a11y, responsive, themes, states | `.github/workflows/ci.yml:372-434` runs Chromium accessibility journeys (`a11y-check.mjs`, native map viewport, World View, OIDC linking, diagnostics reconnect); `:440-484` runs Firefox/WebKit smoke; component DOM suites such as `web/carbon-panel/src/lib/components/carbon/a11y-dom.test.ts` assert states and roles. | Theme and phone-width combinations are exercised per journey rather than as a systematic 2-theme × 2-width matrix; new components must bring their own DOM assertions. | Backed |
+| 6 | Supported Minecraft selections | `docs/testing/modpack-compatibility-sweep.md:1-30` records the manual sequential sweep and the hand-maintained pack table; `internal/minecraft/versions_test.go:49-65` tests version parsing and ordering. | The sweep is manual and the version test is parsing-only: there is no recurring runtime job over the supported loader/version selection matrix. P1 below. | Partial |
+| 7 | Packaging and upgrades | `.github/workflows/upgrade-rehearsal.yml`; `.github/workflows/compose-release-qualification.yml:38-47`; `.github/workflows/runtime-artifacts.yml:9,48-113`; the release workflow in `.github/workflows/cd.yml` stages, qualifies and publishes archives/images. | None for packaging and upgrade rehearsal. Artifact boot qualification remains a separate OSS-380 gate, not an OSS-406 gap. | Backed |
+| 8 | Registry and documentation parity | `.github/workflows/dockerhub-description.yml:26-27` syncs the Hub description daily; `scripts/test_docs_publication_gate.py:1074` asserts the workflow wiring; `.github/workflows/ci.yml:499-522` runs knowledge lint and the MCP smoke. | None for the registry/docs surfaces covered by those jobs. | Backed |
+| 9 | Deterministic scale, resource budgets, cancellation | `OSS499-BUDGET.md:1-40` records the race-detector budget and the 30-minute sharding trigger; upload-cancellation tests exist in the mods suites (`web/carbon-panel/src/lib/components/server-mods.dom.test.ts`, `internal/rpc/services/upload_staging_stream_test.go`). | No published per-journey scale/resource budget table and no recurring budget job; cancellation is asserted only inside feature suites. P2 below. | Partial |
+
+**Current result:** six of nine dimensions are backed by recurring evidence; three are partial (CPU and
+deployment modes, supported Minecraft selections, deterministic scale and resource budgets). The three
+partial rows are the truthful residuals — this matrix must not be read as full coverage.
+
+## Prioritized recurring-test backlog
+
+1. **P1 — Multi-architecture panel job.** Extend CI with an amd64+arm64 panel image build and run
+   `TestRuntimeQualificationMatrix` profiles against the built image, not only the test fixture; add
+   the deployment-mode combinations (single-node, controller+node) that today have no row.
+2. **P1 — Supported Minecraft selection sweep as a job.** Turn the manual
+   `docs/testing/modpack-compatibility-sweep.md` table into a scheduled matrix job over the supported
+   loader/version pairs, at minimum proving server-create plus content-resolution for each selection.
+3. **P2 — Per-journey scale and resource budgets.** Publish thresholds for upload, browser listing,
+   and native map tile loading, and add a recurring job that fails on budget regressions and asserts
+   cancellation paths outside the feature suites.
+4. **P2 — Upgrade rehearsal deployment modes.** Add the compose controller+node profile to the weekly
+   upgrade rehearsal so packaging and deployment modes are exercised together.
+5. **P3 — Matrix freshness check.** Add a lightweight lint that fails when a cited workflow/test path
+   in this file no longer exists, so the index cannot silently rot.
+
+## Refresh log
+
+| Date | Head | Change |
+| --- | --- | --- |
+| 2026-12-09 | `d7a8d8b8d` | Initial matrix; six backed, three partial, prioritized backlog added. |
