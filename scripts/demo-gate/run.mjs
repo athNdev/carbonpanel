@@ -24,8 +24,8 @@
 // The gate never starts a Go controller, Docker, a real Panel or a live
 // environment. It records its own evidence under tmp/demo-gate-output/.
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join, relative, resolve, sep } from 'node:path';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { launchReviewBrowser } from '../review/browser.mjs';
@@ -1015,20 +1015,67 @@ export function formatCheckResult(status) {
   if (status === 'passed') return 'pass';
   if (status === 'failed') return 'fail';
   if (status === 'skipped') return 'skipped';
-  return status;
+  return 'unknown';
+}
+
+/**
+ * Render a path for the human-readable report without leaking the machine's
+ * absolute layout. Files under the report directory stay outDir-relative; other
+ * absolute paths fall back to their basename.
+ */
+export function portablePath(target, outDir) {
+  if (!isAbsolute(target)) return target;
+  const rel = relative(resolve(outDir), resolve(target));
+  if (rel && !rel.startsWith('..') && !isAbsolute(rel)) return rel.split(sep).join('/');
+  return basename(target);
+}
+
+/**
+ * Screenshots live in the report directory in normal runs. A screenshot from
+ * anywhere else is copied into <outDir>/evidence when it exists, so the report
+ * never depends on an absolute host path (and stays portable as an artifact).
+ * A basename collision with different content gets a deterministic numbered
+ * name rather than silently overwriting the earlier evidence.
+ */
+function reportEvidencePath(file, outDir) {
+  const absolute = resolve(file);
+  const rel = relative(resolve(outDir), absolute);
+  if (rel && !rel.startsWith('..') && !isAbsolute(rel)) return rel.split(sep).join('/');
+
+  const name = basename(absolute);
+  const evidenceDir = join(outDir, 'evidence');
+  if (existsSync(absolute)) {
+    mkdirSync(evidenceDir, { recursive: true });
+    const source = readFileSync(absolute);
+    const dot = name.lastIndexOf('.');
+    const stem = dot > 0 ? name.slice(0, dot) : name;
+    const suffix = dot > 0 ? name.slice(dot) : '';
+    let target = join(evidenceDir, name);
+    for (let index = 1; existsSync(target) && !readFileSync(target).equals(source); index += 1) {
+      target = join(evidenceDir, `${stem}-${index}${suffix}`);
+    }
+    copyFileSync(absolute, target);
+    return `evidence/${basename(target)}`;
+  }
+
+  const repoRel = relative(resolve(ROOT), absolute);
+  if (repoRel && !repoRel.startsWith('..') && !isAbsolute(repoRel)) return repoRel.split(sep).join('/');
+  return name;
 }
 
 function evidencePaths(shots, outDir) {
-  return shots.map((shot) => relative(outDir, shot).split(sep).join('/'));
+  return shots.map((shot) => reportEvidencePath(shot, outDir));
 }
 
 /**
  * Render the human report from a gate result. Evidence paths are shown relative
  * to the output directory so the report never leaks an absolute temp path.
  */
-export function renderReport(result, { target, head, eligibility }) {
+export function renderReport(
+  result,
+  { target, head, eligibility, screenshots = evidencePaths(result.shots ?? [], result.outDir) },
+) {
   const checks = result.checks ?? [];
-  const screenshots = evidencePaths(result.shots ?? [], result.outDir);
   const exerciseSkipped = checks.some(
     (check) => check.id === 'artifact.exercise' && check.status === 'skipped',
   );
@@ -1037,7 +1084,9 @@ export function renderReport(result, { target, head, eligibility }) {
     '# Public demo browser gate',
     '',
     `Target stage: \`${target}\``,
-    result.artifacts ? `Artifact: \`${result.artifacts.root}\`` : 'Artifact: none (baseline self-test)',
+    result.artifacts
+      ? `Artifact: \`${portablePath(result.artifacts.root, result.outDir)}\``
+      : 'Artifact: none (baseline self-test)',
     result.artifacts ? `Digest: \`${result.artifacts.digest}\`` : null,
     head ? `Head: \`${head}\`` : null,
     '',
@@ -1085,7 +1134,7 @@ export function renderReport(result, { target, head, eligibility }) {
   return lines.join('\n');
 }
 
-function writeReports(result, { target, head, extra = {} }) {
+export function writeReports(result, { target, head, extra = {} }) {
   const { outDir } = result;
   mkdirSync(outDir, { recursive: true });
   const eligibility = evaluateEligibility({
@@ -1095,6 +1144,7 @@ function writeReports(result, { target, head, extra = {} }) {
     head,
     matrix: readMatrix(),
   });
+  const screenshots = evidencePaths(result.shots ?? [], outDir);
   const report = {
     schemaVersion: 1,
     scope: 'public-demo-browser-gate',
@@ -1105,7 +1155,7 @@ function writeReports(result, { target, head, extra = {} }) {
     artifact: result.artifacts ?? null,
     checks: result.checks,
     observations: result.observations ?? [],
-    screenshots: evidencePaths(result.shots ?? [], outDir),
+    screenshots,
     eligibility,
     limits: result.limits ?? LIMITS,
   };
@@ -1114,7 +1164,7 @@ function writeReports(result, { target, head, extra = {} }) {
     writeFileSync(join(outDir, 'browser.json'), `${JSON.stringify(result.driver, null, 2)}\n`, 'utf8');
   }
 
-  const output = renderReport(result, { target, head, eligibility });
+  const output = renderReport(result, { target, head, eligibility, screenshots });
   writeFileSync(join(outDir, 'report.md'), `${output}\n`, 'utf8');
   process.stdout.write(`${output}\n`);
   return eligibility;

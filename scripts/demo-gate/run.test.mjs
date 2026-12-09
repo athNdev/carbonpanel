@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -13,6 +13,7 @@ import {
   demoJourneyName,
   parseArgs,
   renderReport,
+  writeReports,
 } from './run.mjs';
 import { evaluateEligibility } from './eligibility.mjs';
 
@@ -288,5 +289,72 @@ test('report shows evidence paths relative to the output directory, never absolu
   assert.ok(text.includes("All paths are relative to this report's output directory."), text);
   assert.ok(!text.includes(outDir), text);
   assert.doesNotMatch(text, /[A-Za-z]:[\\/]/);
+});
+
+test('screenshots outside the output directory are copied to portable evidence paths', () => {
+  const root = mkdtempSync(join(tmpdir(), 'demo-gate-evidence-'));
+  const outDir = join(root, 'out');
+  const sourceDir = join(root, 'elsewhere');
+  const shot = join(sourceDir, 'outside-shot.png');
+  mkdirSync(sourceDir, { recursive: true });
+  writeFileSync(shot, 'synthetic-image-bytes');
+  try {
+    const checks = [syntheticCheck('baseline.one', 'passed')];
+    const result = {
+      outDir,
+      checks,
+      artifacts: null,
+      observations: [],
+      shots: [shot],
+      limits: ['synthetic limit'],
+      driver: null,
+    };
+    writeReports(result, { target: 'baseline', head: null });
+
+    const markdown = readFileSync(join(outDir, 'report.md'), 'utf8');
+    const gate = JSON.parse(readFileSync(join(outDir, 'gate.json'), 'utf8'));
+    assert.deepEqual(gate.screenshots, ['evidence/outside-shot.png']);
+    assert.ok(markdown.includes('- `evidence/outside-shot.png`'), markdown);
+    const copied = join(outDir, 'evidence', 'outside-shot.png');
+    assert.equal(existsSync(copied), true);
+    assert.equal(readFileSync(copied, 'utf8'), 'synthetic-image-bytes');
+
+    for (const text of [markdown, JSON.stringify(gate)]) {
+      assert.doesNotMatch(text, /[A-Za-z]:[\\/]/, text);
+      assert.doesNotMatch(text, /(^|[\\/])\.\.([\\/]|$)/m, text);
+      assert.ok(!text.includes('file://'), text);
+      assert.ok(!text.includes(root), text);
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('report renders an unrecognised check status as unknown', () => {
+  const outDir = resolve('tmp', 'demo-gate-output', 'synthetic-unknown-status');
+  const checks = [
+    { id: 'baseline.no-status', stage: 'baseline', status: undefined, detail: 'missing status' },
+    { id: 'baseline.mystery', stage: 'baseline', status: 'mystery', detail: 'odd status' },
+  ];
+  const result = {
+    outDir,
+    checks,
+    artifacts: null,
+    observations: [],
+    shots: [],
+    limits: ['synthetic limit'],
+    driver: null,
+  };
+  const eligibility = {
+    eligible: false,
+    target: 'baseline',
+    blockers: [],
+    counts: { passed: 0, failed: 0, skipped: 0 },
+  };
+  const text = renderReport(result, { target: 'baseline', head: null, eligibility });
+  assert.ok(text.includes('| baseline.no-status | baseline | unknown | missing status |'), text);
+  assert.ok(text.includes('| baseline.mystery | baseline | unknown | odd status |'), text);
+  assert.ok(!text.includes('| undefined |'), text);
+  assert.ok(!text.includes('| null |'), text);
 });
 
