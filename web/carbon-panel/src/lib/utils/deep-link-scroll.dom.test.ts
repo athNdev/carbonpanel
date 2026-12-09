@@ -116,14 +116,81 @@ afterEach(() => {
 test('teardown removes the scroll listeners and disconnects the observer', () => {
 	const fixture = mountFixture();
 	try {
-		assert.deepEqual(fixture.added, ['wheel', 'touchmove']);
+		assert.deepEqual(fixture.added, ['wheel', 'touchmove', 'keydown']);
 		assert.deepEqual(fixture.observer.observed, [fixture.panel]);
 
 		fixture.cleanup();
 
-		assert.deepEqual(fixture.removed.sort(), ['touchmove', 'wheel']);
+		assert.deepEqual(fixture.removed.sort(), ['keydown', 'touchmove', 'wheel']);
 		assert.equal(fixture.observer.disconnected, true, 'the observer stops tracking a closed panel');
 	} finally {
+		fixture.scroller.remove();
+	}
+});
+
+test('a scrolling keydown stops tracking and removes the listeners', () => {
+	for (const key of [
+		'End',
+		'PageDown',
+		'PageUp',
+		'Home',
+		'ArrowDown',
+		'ArrowUp',
+		' ',
+		'Spacebar'
+	]) {
+		const fixture = mountFixture();
+		try {
+			const before = fixture.scrolls.length;
+			const event = new KeyboardEvent('keydown', { key, cancelable: true });
+			fixture.scroller.dispatchEvent(event);
+
+			assert.deepEqual(
+				fixture.removed.sort(),
+				['keydown', 'touchmove', 'wheel'],
+				`'${key}' stops tracking and removes every listener`
+			);
+			assert.equal(event.defaultPrevented, false, 'the helper never prevents default scrolling');
+			assert.equal(
+				fixture.observer.disconnected,
+				true,
+				'the observer stops after a keyboard scroll'
+			);
+
+			fixture.observer.trigger();
+			assert.equal(
+				fixture.scrolls.length,
+				before,
+				'no realignment happens after the keyboard scroll'
+			);
+		} finally {
+			fixture.cleanup();
+			fixture.scroller.remove();
+		}
+	}
+});
+
+test('non-scrolling or modified keydowns keep tracking', () => {
+	const fixture = mountFixture();
+	try {
+		const before = fixture.scrolls.length;
+		for (const event of [
+			new KeyboardEvent('keydown', { key: 'a' }),
+			new KeyboardEvent('keydown', { key: 'Enter' }),
+			new KeyboardEvent('keydown', { key: 'End', ctrlKey: true }),
+			new KeyboardEvent('keydown', { key: ' ', altKey: true }),
+			new KeyboardEvent('keydown', { key: 'Home', metaKey: true })
+		]) {
+			fixture.scroller.dispatchEvent(event);
+		}
+
+		assert.deepEqual(fixture.removed, [], 'tracking is still active');
+		assert.equal(fixture.observer.disconnected, false, 'the observer still samples geometry');
+
+		fixture.observer.trigger();
+		assert.ok(fixture.scrolls.length > before, 'alignment still runs for non-scroll keys');
+	} finally {
+		fixture.cleanup();
 		fixture.scroller.remove();
 	}
 });

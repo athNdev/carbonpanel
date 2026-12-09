@@ -28,6 +28,18 @@ export interface DeepLinkScrollOptions {
 	maxTrackMs?: number;
 }
 
+/** Keys that scroll the focused scrollport; other keys must not cancel tracking. */
+const SCROLL_KEYS = new Set([
+	'End',
+	'PageDown',
+	'PageUp',
+	'Home',
+	'ArrowDown',
+	'ArrowUp',
+	' ',
+	'Spacebar'
+]);
+
 /** Align `panel` with the top of `scroller` and track its growth until settled. */
 export function trackDeepLinkPanel({
 	panel,
@@ -43,6 +55,13 @@ export function trackDeepLinkPanel({
 	let observer: ResizeObserver | null = null;
 	let pollTimer: ReturnType<typeof setInterval> | undefined;
 
+	// Modified combos (browser shortcuts, word-wise extents) are not plain
+	// scrolling; leave them to the platform and keep tracking.
+	function onKeyDown(event: KeyboardEvent) {
+		if (event.ctrlKey || event.metaKey || event.altKey) return;
+		if (SCROLL_KEYS.has(event.key)) stop();
+	}
+
 	const stop = () => {
 		if (stopped) return;
 		stopped = true;
@@ -54,6 +73,7 @@ export function trackDeepLinkPanel({
 		}
 		scroller?.removeEventListener('wheel', stop);
 		scroller?.removeEventListener('touchmove', stop);
+		scroller?.removeEventListener('keydown', onKeyDown);
 	};
 
 	const align = () => {
@@ -130,9 +150,11 @@ export function trackDeepLinkPanel({
 		if (now - startedAt >= minTrackMs && now - lastChangeAt >= settleMs) stop();
 	}, pollMs);
 
-	// Never fight a user who starts scrolling before the content settles.
+	// Never fight a user who starts scrolling before the content settles,
+	// whether they scroll with a wheel, touch or the keyboard.
 	scroller.addEventListener('wheel', stop, { passive: true });
 	scroller.addEventListener('touchmove', stop, { passive: true });
+	scroller.addEventListener('keydown', onKeyDown, { passive: true });
 
 	return stop;
 }
