@@ -116,6 +116,15 @@ function button(target: ParentNode, label: string): HTMLButtonElement | undefine
 	) as HTMLButtonElement | undefined;
 }
 
+/**
+ * OSS-523: the bar names its schedule action for the plan it is showing. A
+ * restart-only draft reads "Schedule for next restart"; a draft that can join
+ * a timed or idle window keeps "Schedule changes".
+ */
+function barScheduleButton(target: ParentNode): HTMLButtonElement | undefined {
+	return button(target, 'Schedule changes') ?? button(target, 'Schedule for next restart');
+}
+
 function dialog(title: string): HTMLElement | undefined {
 	return Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"]')).find(
 		(candidate) => candidate.querySelector('h3')?.textContent?.trim() === title
@@ -338,7 +347,7 @@ test('Overview memory and Configuration start one batch on the acknowledged iden
 		);
 		assert.equal(live, 'live', 'the running config is untouched before the trigger');
 
-		button(barTarget, 'Schedule changes')!.click();
+		barScheduleButton(barTarget)!.click();
 		await flush(120);
 		const scheduleDialog = dialog('Schedule changes');
 		assert.ok(scheduleDialog, 'the first-batch dialog is open');
@@ -370,7 +379,7 @@ test('Overview memory and Configuration start one batch on the acknowledged iden
 		);
 		assert.equal(immediateWrites.length, 0, 'scheduling never applies the live configuration');
 		assert.equal(live, 'live', 'the scheduled motd is not written live');
-		assert.equal(button(barTarget, 'Schedule changes'), undefined);
+		assert.equal(barScheduleButton(barTarget), undefined);
 
 		// The refreshed batch is now the append target for another draft.
 		await loadScheduledBatch(server.id);
@@ -444,7 +453,7 @@ test('an open batch on another window refuses a runtime draft and keeps it dirty
 		await flush();
 		editInput(settingsTarget, 'memory', '4096');
 		await flush(40);
-		assert.equal(button(barTarget, 'Schedule changes'), undefined);
+		assert.equal(barScheduleButton(barTarget), undefined);
 		const add = button(barTarget, 'Add to scheduled batch');
 		assert.ok(add, 'the open batch offers an append');
 		add.click();
