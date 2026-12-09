@@ -16,7 +16,10 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/athNdev/carbon-panel/internal/activity"
+	"github.com/athNdev/carbon-panel/internal/auth"
 	storage "github.com/athNdev/carbon-panel/internal/db"
+	"github.com/athNdev/carbon-panel/internal/rbac"
 	"github.com/athNdev/carbon-panel/internal/scheduler"
 	"github.com/athNdev/carbon-panel/pkg/logger"
 	v1 "github.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1"
@@ -40,6 +43,50 @@ func setupTaskTestService(t *testing.T) (*TaskService, *storage.Server) {
 	require.NoError(t, store.CreateServer(context.Background(), server))
 
 	return taskSvc, server
+}
+
+// setupTaskTestServiceAuthorized extends the shared fixture with a real
+// enforcer seeded with the default policies. Tests that mutate an existing
+// task must use this because those handlers fail closed without an enforcer.
+func setupTaskTestServiceAuthorized(t *testing.T) (*TaskService, *storage.Server, *rbac.Enforcer) {
+	t.Helper()
+	svc, server := setupTaskTestService(t)
+	enforcer, err := rbac.NewEnforcer(svc.store.DB())
+	require.NoError(t, err)
+	require.NoError(t, enforcer.SeedDefaultPolicies(false))
+	svc.SetEnforcer(enforcer)
+	return svc, server, enforcer
+}
+
+func taskAdminContext() context.Context {
+	return auth.WithUser(context.Background(), &auth.AuthenticatedUser{
+		ID: "admin-1", Username: "root", Roles: []string{"admin"},
+	})
+}
+
+func createTestTask(t *testing.T, svc *TaskService, ctx context.Context, serverID, name string) *v1.ScheduledTask {
+	t.Helper()
+	res, err := svc.CreateTask(ctx, connect.NewRequest(&v1.CreateTaskRequest{
+		ServerId:     serverID,
+		Name:         name,
+		Schedule:     v1.ScheduleType_SCHEDULE_TYPE_INTERVAL,
+		IntervalSecs: 3600,
+		TaskType:     v1.TaskType_TASK_TYPE_BACKUP,
+	}))
+	require.NoError(t, err)
+	return res.Msg.Task
+}
+
+func createTestServer(t *testing.T, store *storage.Store, name string) *storage.Server {
+	t.Helper()
+	server := &storage.Server{
+		ID:       uuid.New().String(),
+		Name:     name,
+		DataPath: t.TempDir(),
+		Status:   storage.StatusStopped,
+	}
+	require.NoError(t, store.CreateServer(context.Background(), server))
+	return server
 }
 
 func TestTaskService_CreateTask_CronValidation(t *testing.T) {
@@ -152,8 +199,8 @@ func TestTaskService_CreateTask_OnceValidation(t *testing.T) {
 }
 
 func TestTaskService_UpdateTask_CronValidation(t *testing.T) {
-	svc, server := setupTaskTestService(t)
-	ctx := context.Background()
+	svc, server, _ := setupTaskTestServiceAuthorized(t)
+	ctx := taskAdminContext()
 
 	// Create valid initial task
 	res, err := svc.CreateTask(ctx, connect.NewRequest(&v1.CreateTaskRequest{
@@ -228,4 +275,154 @@ func TestTaskService_CreateTask_RequireOnlineDefaults(t *testing.T) {
 	}))
 	require.NoError(t, err)
 	assert.True(t, cmd2.Msg.Task.RequireOnline, "RCON while offline is nonsensical and cannot be configured")
+}
+
+func TestUpdateTaskRequiresServerAuthorization(t *testing.T) {
+	svc, ownServer, enforcer := setupTaskTestServiceAuthorized(t)
+	otherServer := createTestServer(t, svc.store, "other-task-server")
+	ctx := taskAdminContext()
+
+	ownTask := createTestTask(t, svc, ctx, ownServer.ID, "own-task")
+	otherTask := createTestTask(t, svc, ctx, otherServer.ID, "other-task")
+
+	require.NoError(t, enforcer.SetPermissionsForRole("scoped-task-editor", []rbac.Permission{
+		{Resource: rbac.ResourceTasks, Action: rbac.ActionUpdate, ObjectID: ownServer.ID},
+	}))
+	scoped := auth.WithUser(context.Background(), &auth.AuthenticatedUser{
+		ID: "u-scoped", Username: "scoped", Roles: []string{"scoped-task-editor"},
+	})
+
+	// The caller may update tasks on ownServer only. The request carries the
+	// task id, so a client cannot widen access by naming another server.
+	hijacked := "hijacked"
+	_, err := svc.UpdateTask(scoped, connect.NewRequest(&v1.UpdateTaskRequest{
+		Id: otherTask.Id, Name: &hijacked,
+	}))
+	require.Error(t, err)
+	assert.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err))
+
+	stored, err := svc.store.GetScheduledTask(context.Background(), otherTask.Id)
+	require.NoError(t, err)
+	assert.Equal(t, "other-task", stored.Name, "denied update must not persist")
+
+	// Positive control: the same caller can update a task on its own server.
+	renamed := "renamed"
+	res, err := svc.UpdateTask(scoped, connect.NewRequest(&v1.UpdateTaskRequest{
+		Id: ownTask.Id, Name: &renamed,
+	}))
+	require.NoError(t, err)
+	assert.Equal(t, renamed, res.Msg.Task.Name)
+}
+
+func TestTaskMutationsDeniedWithoutEnforcer(t *testing.T) {
+	svc, server := setupTaskTestService(t)
+	ctx := taskAdminContext()
+	task := createTestTask(t, svc, ctx, server.ID, "no-enforcer-task")
+
+	name := "changed"
+	_, err := svc.UpdateTask(ctx, connect.NewRequest(&v1.UpdateTaskRequest{Id: task.Id, Name: &name}))
+	assert.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err))
+
+	_, err = svc.DeleteTask(ctx, connect.NewRequest(&v1.DeleteTaskRequest{Id: task.Id}))
+	assert.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err))
+
+	_, err = svc.ToggleTask(ctx, connect.NewRequest(&v1.ToggleTaskRequest{
+		Id: task.Id, Status: v1.TaskStatus_TASK_STATUS_DISABLED,
+	}))
+	assert.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err))
+
+	_, err = svc.TriggerTask(ctx, connect.NewRequest(&v1.TriggerTaskRequest{Id: task.Id}))
+	assert.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err))
+
+	execution := &storage.TaskExecution{
+		ID:        uuid.New().String(),
+		TaskID:    task.Id,
+		ServerID:  server.ID,
+		Status:    storage.ExecutionStatusRunning,
+		StartedAt: time.Now(),
+	}
+	require.NoError(t, svc.store.CreateTaskExecution(ctx, execution))
+	_, err = svc.CancelExecution(ctx, connect.NewRequest(&v1.CancelExecutionRequest{Id: execution.ID}))
+	assert.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err))
+}
+
+func TestCancelExecutionRequiresServerAuthorization(t *testing.T) {
+	svc, ownServer, enforcer := setupTaskTestServiceAuthorized(t)
+	otherServer := createTestServer(t, svc.store, "other-execution-server")
+	ctx := taskAdminContext()
+
+	ownTask := createTestTask(t, svc, ctx, ownServer.ID, "own-execution-task")
+	otherTask := createTestTask(t, svc, ctx, otherServer.ID, "other-execution-task")
+
+	newExecution := func(taskID, serverID string) *storage.TaskExecution {
+		return &storage.TaskExecution{
+			ID:        uuid.New().String(),
+			TaskID:    taskID,
+			ServerID:  serverID,
+			Status:    storage.ExecutionStatusRunning,
+			StartedAt: time.Now(),
+		}
+	}
+	otherExecution := newExecution(otherTask.Id, otherServer.ID)
+	ownExecution := newExecution(ownTask.Id, ownServer.ID)
+	require.NoError(t, svc.store.CreateTaskExecution(ctx, otherExecution))
+	require.NoError(t, svc.store.CreateTaskExecution(ctx, ownExecution))
+
+	require.NoError(t, enforcer.SetPermissionsForRole("scoped-task-operator", []rbac.Permission{
+		{Resource: rbac.ResourceTasks, Action: rbac.ActionUpdate, ObjectID: ownServer.ID},
+	}))
+	scoped := auth.WithUser(context.Background(), &auth.AuthenticatedUser{
+		ID: "u-scoped", Username: "scoped", Roles: []string{"scoped-task-operator"},
+	})
+
+	_, err := svc.CancelExecution(scoped, connect.NewRequest(&v1.CancelExecutionRequest{Id: otherExecution.ID}))
+	require.Error(t, err)
+	assert.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err))
+
+	stored, err := svc.store.GetTaskExecution(context.Background(), otherExecution.ID)
+	require.NoError(t, err)
+	assert.Equal(t, storage.ExecutionStatusRunning, stored.Status, "denied cancel must not stop the execution")
+
+	// Positive control: the same caller can cancel an execution on its own server.
+	_, err = svc.CancelExecution(scoped, connect.NewRequest(&v1.CancelExecutionRequest{Id: ownExecution.ID}))
+	require.NoError(t, err)
+	stored, err = svc.store.GetTaskExecution(context.Background(), ownExecution.ID)
+	require.NoError(t, err)
+	assert.Equal(t, storage.ExecutionStatusCancelled, stored.Status)
+}
+
+func TestTaskMutationWritesAuditRow(t *testing.T) {
+	svc, server, _ := setupTaskTestServiceAuthorized(t)
+	ctx := taskAdminContext()
+	task := createTestTask(t, svc, ctx, server.ID, "audited-task")
+
+	created := requireOneAdminAuditRow(t, svc.store, activity.EventTaskCreate, "task", task.Id)
+	assert.Equal(t, server.ID, created.ServerID)
+	assert.Equal(t, "audited-task", decodeAdminAuditProperties(t, created)["name"])
+
+	renamed := "audited-task-renamed"
+	_, err := svc.UpdateTask(ctx, connect.NewRequest(&v1.UpdateTaskRequest{Id: task.Id, Name: &renamed}))
+	require.NoError(t, err)
+	updated := requireOneAdminAuditRow(t, svc.store, activity.EventTaskUpdate, "task", task.Id)
+	assert.Equal(t, server.ID, updated.ServerID)
+	assert.Equal(t, renamed, decodeAdminAuditProperties(t, updated)["name"])
+
+	_, err = svc.ToggleTask(ctx, connect.NewRequest(&v1.ToggleTaskRequest{
+		Id: task.Id, Status: v1.TaskStatus_TASK_STATUS_DISABLED,
+	}))
+	require.NoError(t, err)
+	toggled := requireOneAdminAuditRow(t, svc.store, activity.EventTaskToggle, "task", task.Id)
+	assert.Equal(t, server.ID, toggled.ServerID)
+	assert.Equal(t, string(storage.TaskStatusDisabled), decodeAdminAuditProperties(t, toggled)["status"])
+
+	_, err = svc.DeleteTask(ctx, connect.NewRequest(&v1.DeleteTaskRequest{Id: task.Id}))
+	require.NoError(t, err)
+	deleted := requireOneAdminAuditRow(t, svc.store, activity.EventTaskDelete, "task", task.Id)
+	assert.Equal(t, server.ID, deleted.ServerID)
+	assert.Equal(t, "audited-task-renamed", decodeAdminAuditProperties(t, deleted)["name"])
+
+	// One row per successful mutation, not one per request attempt.
+	assert.Len(t, adminAuditRows(t, svc.store, activity.EventTaskUpdate), 1)
+	assert.Len(t, adminAuditRows(t, svc.store, activity.EventTaskToggle), 1)
+	assert.Len(t, adminAuditRows(t, svc.store, activity.EventTaskDelete), 1)
 }

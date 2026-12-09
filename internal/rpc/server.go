@@ -409,6 +409,10 @@ func (s *Server) registerServices(mux connectHandlerMux, opts []connect.HandlerO
 	supportService := services.NewSupportService(s.store, s.docker, s.config, s.log)
 	supportService.SetMetricsCollector(s.metricsCollector)
 	taskService := services.NewTaskService(s.store, s.scheduler, s.log)
+	// Task mutation requests carry a task/execution id rather than a server id,
+	// so the interceptor cannot scope them per-server. Inject the enforcer so
+	// the service can resolve the owning server and enforce against it.
+	taskService.SetEnforcer(s.enforcer)
 	activityService := services.NewActivityService(s.store, s.log)
 	operationService := services.NewOperationService(s.store, s.log)
 	s.operationService = operationService

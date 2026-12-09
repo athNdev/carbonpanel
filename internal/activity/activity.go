@@ -42,6 +42,16 @@ const (
 	EventModUpdate                = "mod.update"
 	EventModRemove                = "mod.remove"
 
+	// Scheduled task definition and manual execution control (OSS-507).
+	// Subject type is "task" for definition changes and "task_execution" for
+	// manual trigger/cancel rows; ServerID carries the owning server.
+	EventTaskCreate  = "task.create"
+	EventTaskUpdate  = "task.update"
+	EventTaskDelete  = "task.delete"
+	EventTaskToggle  = "task.toggle"
+	EventTaskTrigger = "task.trigger"
+	EventTaskCancel  = "task.cancel"
+
 	// EventServerCommand records one attempted console command, including a
 	// failed send. Properties carry only the command verb (bounded to 64
 	// bytes), the original command's byte length, the silent flag and the
