@@ -217,11 +217,12 @@ function createWorldViewService(bundle: DemoContentBundle) {
 		},
 
 		async bindWorld(request: BindWorldRequest) {
-			// The demo library only models an immediate swap. Refuse the deferred
-			// windows here instead of casting them through to the library model.
-			if (request.window !== 'now') {
+			// World binding publishes immediately and has no durable deferral, so
+			// production normalises an empty window to 'now'. Only the deferred
+			// windows are refused here instead of being cast through to the library.
+			if (request.window !== 'now' && request.window !== '') {
 				throw new ConnectError(
-					'Binding a world on the next restart or while idle is not available in the public demo; use an immediate bind instead.',
+					'Binding a world on the next restart or while idle is not supported; world binding publishes immediately, so bind with window now.',
 					Code.FailedPrecondition
 				);
 			}

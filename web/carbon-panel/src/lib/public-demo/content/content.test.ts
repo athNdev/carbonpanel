@@ -68,7 +68,7 @@ import { createDemoSettingsSession } from '../settings';
 import { registerPublicDemoContent } from './register';
 
 const DEFERRED_BIND_REFUSAL =
-	'Binding a world on the next restart or while idle is not available in the public demo; use an immediate bind instead.';
+	'Binding a world on the next restart or while idle is not supported; world binding publishes immediately, so bind with window now.';
 
 function registeredWorldService(runtime: PublicDemoRuntime) {
 	registerPublicDemoContent(runtime);
@@ -814,6 +814,31 @@ test('the registered world service still binds immediately for the now window', 
 	);
 	assert.equal(bindings.bindings.length, 1);
 	assert.equal(bindings.bindings[0]?.revisionId, 'rev-demo-creative-1');
+});
+
+test('the registered world service treats an empty window like now and binds immediately', async () => {
+	const runtime = new PublicDemoRuntime();
+	const world = registeredWorldService(runtime);
+
+	const bound = await world.bindWorld(
+		create(BindWorldRequestSchema, {
+			serverId: DEMO_SERVER_MODDED_ID,
+			levelName: 'world',
+			revisionId: 'rev-demo-creative-1',
+			window: '',
+			requestId: 'bind-empty'
+		})
+	);
+	assert.equal(bound.outcome, 'applied');
+	const bindings = await world.listBindings(
+		create(ListBindingsRequestSchema, { serverId: DEMO_SERVER_MODDED_ID })
+	);
+	assert.equal(bindings.bindings.length, 1);
+	assert.equal(bindings.bindings[0]?.revisionId, 'rev-demo-creative-1');
+	const revision = await world.getRevision(
+		create(GetRevisionRequestSchema, { revisionId: 'rev-demo-creative-1' })
+	);
+	assert.equal(revision.revision?.bound, true);
 });
 
 test('the registered world service refuses deferred bind windows without mutating demo state', async () => {
