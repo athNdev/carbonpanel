@@ -5,6 +5,11 @@ file is the durable index OSS-406 asks for: one row per required dimension, poin
 test or CI job that actually exercises it. It is evidence by reference, not a verification run; each
 row's job/test was read at the head above.
 
+**Freshness:** `scripts/check_acceptance_matrix.py` fails CI when a backticked path in the matrix
+table or the prioritized backlog no longer exists, and reports cited line ranges past EOF. It runs
+in the release-tools job at `.github/workflows/ci.yml` (added 2026-12-10 against `33c31f96c`), so a
+moved or deleted citation cannot rot silently.
+
 **Rules for maintaining this table**
 
 - A row is **Backed** only when a recurring test, CI job, or scheduled workflow exercises the surface
@@ -51,11 +56,15 @@ coverage.
    cancellation paths outside the feature suites.
 5. **P2 — Upgrade rehearsal deployment modes.** Add the compose controller+node profile to the weekly
    upgrade rehearsal so packaging and deployment modes are exercised together.
-6. **P3 — Matrix freshness check.** Add a lightweight lint that fails when a cited workflow/test path
-   in this file no longer exists, so the index cannot silently rot.
+6. **P3 — Matrix freshness check (implemented 2026-12-10).** `scripts/check_acceptance_matrix.py`
+   fails when a cited workflow/test path in this file no longer exists and reports cited line
+   ranges past EOF; `scripts/test_acceptance_matrix.py` covers the real matrix plus a missing-path
+   fixture. Evidence: the release-tools job in `.github/workflows/ci.yml` runs
+   `python3 -m unittest scripts.test_acceptance_matrix`.
 
 ## Refresh log
 
 | Date | Head | Change |
 | --- | --- | --- |
 | 2026-12-09 | `d7a8d8b8d` | Initial matrix; six backed, three partial, prioritized backlog added. |
+| 2026-12-10 | `33c31f96c` | Added the matrix freshness lint (`scripts/check_acceptance_matrix.py`) and fixture tests (`scripts/test_acceptance_matrix.py`), wired into the release-tools CI job; backlog item 6 marked implemented. Dimension rows and statuses unchanged. |
