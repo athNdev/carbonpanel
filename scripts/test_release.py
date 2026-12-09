@@ -2717,7 +2717,11 @@ class ReviewerHighHardeningTests(unittest.TestCase):
         self.assertEqual(by_id["browser_ui"]["run"],
                          "python3 scripts/browser_version_check.py")
         self.assertIn("steps.browser_ui.outcome == 'success'", by_id["final_upload"]["if"])
-        self.assertIn("steps.final_upload.outcome == 'success'", by_id["final_deploy"]["if"])
+        # OSS-552: the canonical deploy waits until the artifact is listed by
+        # the artifacts API; the wait is gated on the upload and the deploy on
+        # the wait, so an upload failure still can never reach deploy-pages.
+        self.assertIn("steps.final_upload.outcome == 'success'", by_id["final_artifact_wait"]["if"])
+        self.assertIn("steps.final_artifact_wait.outcome == 'success'", by_id["final_deploy"]["if"])
 
     def test_cd_uploads_the_final_dual_registry_observation_as_its_receipt(self):
         import yaml
