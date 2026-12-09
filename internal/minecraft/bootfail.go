@@ -178,21 +178,21 @@ func repeatedStackReason(window []logEntry) (string, bool) {
 }
 
 // stackSignature builds the dedup key for a stack anchored at headerIndex:
-// the normalized header plus up to three contiguous stack frames. Whitespace
-// is collapsed so formatting differences do not split one real loop, while
-// different frames still distinguish unrelated stacks sharing a header.
+// the normalized header plus every contiguous stack frame. Whitespace is
+// collapsed so formatting differences do not split one real loop, while
+// stacks that diverge after their first few frames remain distinct. Capping
+// the key at a fixed number of frames would merge those divergent stacks and
+// report a crash loop that never happened.
 func stackSignature(window []logEntry, headerIndex int, header string) string {
 	var b strings.Builder
 	b.WriteString(normalizeStackText(header))
-	frames := 0
-	for i := headerIndex + 1; i < len(window) && frames < 3; i++ {
+	for i := headerIndex + 1; i < len(window); i++ {
 		cleaned := cleanReason(window[i].text)
 		if !isStackFrame(cleaned) {
 			break
 		}
 		b.WriteString("\n")
 		b.WriteString(normalizeStackText(cleaned))
-		frames++
 	}
 	return b.String()
 }

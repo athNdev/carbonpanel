@@ -189,6 +189,36 @@ func TestDetectBootFailureDoesNotMergeStacksSharingAGenericHeader(t *testing.T) 
 	}
 }
 
+func TestDetectBootFailureKeepsStacksThatDivergeLateDistinct(t *testing.T) {
+	// Two stacks share a header and their first three frames but diverge at
+	// the fourth. Each happens twice in the window, so a key capped at three
+	// frames would tally four occurrences and falsely report a crash loop.
+	header := "[main/ERROR]: java.lang.RuntimeException: tick failed"
+	common := []string{
+		"[main/ERROR]: \tat net.minecraft.server.MinecraftServer.runServer(MinecraftServer.java:1234)",
+		"[main/ERROR]: \tat net.minecraft.server.MinecraftServer.tickServer(MinecraftServer.java:1500)",
+		"[main/ERROR]: \tat net.minecraft.server.level.ServerLevel.tick(ServerLevel.java:300)",
+	}
+	levelFrame := "[main/ERROR]: \tat net.minecraft.world.level.Level.tick(Level.java:400)"
+	chunkFrame := "[main/ERROR]: \tat net.minecraft.world.level.chunk.ChunkMap.tick(ChunkMap.java:500)"
+	lines := []string{ts(2, 51) + " [init] Starting the Minecraft server..."}
+	for i := 0; i < 2; i++ {
+		lines = append(lines, ts(3, i)+" "+header)
+		for _, frame := range append(append([]string{}, common...), levelFrame) {
+			lines = append(lines, ts(3, i)+" "+frame)
+		}
+	}
+	for i := 0; i < 2; i++ {
+		lines = append(lines, ts(3, 10+i)+" "+header)
+		for _, frame := range append(append([]string{}, common...), chunkFrame) {
+			lines = append(lines, ts(3, 10+i)+" "+frame)
+		}
+	}
+	if reason, ok := DetectBootFailure(lines, bootStart); ok {
+		t.Fatalf("stacks diverging after the shared prefix are not a repeated identical stack: %q", reason)
+	}
+}
+
 func TestDetectBootFailureToleratesOneOffAndDistinctStacks(t *testing.T) {
 	header := "[main/ERROR]: java.lang.IllegalStateException: incompatible mod set"
 	frame := "[main/ERROR]: \tat net.minecraftforge.fml.ModLoader.gatherAndInitializeMods(ModLoader.java:56)"
