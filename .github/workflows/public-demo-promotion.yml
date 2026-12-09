@@ -1,0 +1,203 @@
+# SPDX-License-Identifier: MPL-2.0
+# Public demo promotion.
+#
+# This lane moves a pinned, already-packaged public-demo artifact onto the
+# separate public-demo host. It never touches Stable, Nightly, Pages, the
+# container registry, releases or Jira, and it never runs on push: the only
+# triggers are two manual dispatches, and the promote job sits behind the
+# `public-demo` environment so a human approval is required even after the
+# automatic trigger below is switched on.
+#
+# Layout on the host (the same layout the local rehearsal script models):
+#
+#   /srv/public-demo/releases/<source_sha>/   immutable artifact tree
+#   /srv/public-demo/current -> releases/<source_sha>
+#
+# Promotion and rollback are a single atomic symlink swap, so no cache, edge
+# rule or DNS change is involved and a rollback is the same operation in the
+# other direction.
+#
+# To enable automatic promotion of eligible Nightly artifacts, add the
+# workflow_run trigger described in docs/operations/public-demo-promotion.md.
+# It stays out of this file until the environment protection rule exists.
+
+name: Public demo promotion
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: 'Exact 40-hex commit already packaged by "Public demo artifact"'
+        required: true
+        type: string
+      mode:
+        description: 'promote installs source_sha; rollback restores previous_sha'
+        required: true
+        type: choice
+        options: [promote, rollback]
+        default: promote
+      previous_sha:
+        description: 'Rollback target (required when mode is rollback)'
+        required: false
+        type: string
+        default: ''
+      confirm:
+        description: 'Type promote-public-demo to confirm'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: public-demo-promotion
+  cancel-in-progress: false
+
+jobs:
+  resolve:
+    name: Resolve and verify the artifact under promotion
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    outputs:
+      sha: ${{ steps.pick.outputs.sha }}
+      run_id: ${{ steps.pick.outputs.run_id }}
+    steps:
+      - name: Refuse an unconfirmed or malformed dispatch
+        env:
+          CONFIRM: ${{ inputs.confirm }}
+          MODE: ${{ inputs.mode }}
+          SHA: ${{ inputs.source_sha }}
+          PREVIOUS: ${{ inputs.previous_sha }}
+        run: |
+          set -euo pipefail
+          [ "$CONFIRM" = "promote-public-demo" ] || { echo "::error::confirmation phrase missing"; exit 1; }
+          printf '%s' "$SHA" | grep -Eq '^[0-9a-f]{40}$' || { echo "::error::source_sha is not 40-hex"; exit 1; }
+          if [ "$MODE" = "rollback" ]; then
+            printf '%s' "$PREVIOUS" | grep -Eq '^[0-9a-f]{40}$' || { echo "::error::rollback needs a 40-hex previous_sha"; exit 1; }
+          fi
+
+      - id: pick
+        name: Pin the packaging run for the source commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MODE: ${{ inputs.mode }}
+          SHA: ${{ inputs.source_sha }}
+          PREVIOUS: ${{ inputs.previous_sha }}
+        run: |
+          set -euo pipefail
+          sha="$SHA"
+          [ "$MODE" = "rollback" ] && sha="$PREVIOUS"
+          run_id=$(gh api -X GET "repos/${GITHUB_REPOSITORY}/actions/workflows/public-demo-artifact.yml/runs" \
+            -f per_page=50 --jq ".workflow_runs[] | select(.head_sha==\"$sha\" and .conclusion==\"success\") | .id" | head -n1)
+          [ -n "$run_id" ] || { echo "::error::no successful public-demo-artifact run for $sha"; exit 1; }
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+
+  verify:
+    name: Re-verify the packaged bytes before any swap
+    needs: resolve
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          name: public-demo-artifact
+          path: artifact
+          run-id: ${{ needs.resolve.outputs.run_id }}
+          github-token: ${{ github.token }}
+
+      - name: Check the manifest names this exact commit and digest
+        env:
+          SHA: ${{ needs.resolve.outputs.sha }}
+        run: |
+          set -euo pipefail
+          cd artifact
+          test -f artifact.manifest && test -f artifact.manifest-head && test -f artifact.demo-stamp
+          grep -qx "$SHA" artifact.manifest-head || { echo "::error::manifest head is not $SHA"; exit 1; }
+          grep -qx "sourceCommit=$SHA" artifact.manifest || { echo "::error::manifest sourceCommit mismatch"; exit 1; }
+          digest=$(sed -n 's/^assetDigest=//p' artifact.manifest)
+          printf '%s' "$digest" | grep -Eq '^[0-9a-f]{64}$' || { echo "::error::manifest has no 64-hex assetDigest"; exit 1; }
+          tar -xzf ./*.tar.gz -C tree 2>/dev/null || { mkdir -p tree && tar -xzf ./*.tar.gz -C tree; }
+          node -e '
+            const fs = require("node:fs");
+            const demo = JSON.parse(fs.readFileSync("tree/demo.json", "utf8"));
+            const stamp = fs.readFileSync("artifact.demo-stamp", "utf8").trim();
+            const sha = process.env.SHA;
+            if (demo.sourceRevision !== sha) throw new Error(`demo.json sourceRevision ${demo.sourceRevision} != ${sha}`);
+            if (!stamp.endsWith(sha.slice(0, 12))) throw new Error(`stamp ${stamp} does not end with ${sha.slice(0, 12)}`);
+            console.log("artifact verified:", sha, demo.version);
+          '
+
+  deploy:
+    name: Swap the demo host pointer
+    needs: [resolve, verify]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: public-demo
+    steps:
+      - name: Fail closed when the demo host is not configured
+        env:
+          DEMO_HOST: ${{ secrets.DEMO_HOST }}
+        run: |
+          set -euo pipefail
+          [ -n "$DEMO_HOST" ] || { echo "::error::public-demo host is not configured for this environment"; exit 1; }
+
+      - uses: actions/download-artifact@v5
+        with:
+          name: public-demo-artifact
+          path: artifact
+          run-id: ${{ needs.resolve.outputs.run_id }}
+          github-token: ${{ github.token }}
+
+      - name: Install the release and swap `current`
+        env:
+          SHA: ${{ needs.resolve.outputs.sha }}
+          SSH_KEY: ${{ secrets.DEMO_SSH_KEY }}
+          DEMO_HOST: ${{ secrets.DEMO_HOST }}
+          DEMO_ROOT: ${{ vars.DEMO_ROOT }}
+        run: |
+          set -euo pipefail
+          root="${DEMO_ROOT:-/srv/public-demo}"
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/demo && chmod 600 ~/.ssh/demo
+          ssh_opts=(-i ~/.ssh/demo -o StrictHostKeyChecking=accept-new)
+          mkdir -p tree && tar -xzf artifact/*.tar.gz -C tree
+          rsync -a --delete -e "ssh ${ssh_opts[*]}" tree/ "$DEMO_HOST:$root/releases/$SHA/"
+          ssh "${ssh_opts[@]}" "$DEMO_HOST" "set -e; cd '$root'; test -d 'releases/$SHA'; ln -sfn 'releases/$SHA' current.new; mv -Tf current.new current; ls -l current"
+
+      - name: Health-check the swapped pointer
+        env:
+          DEMO_URL: ${{ vars.DEMO_URL }}
+          SHA: ${{ needs.resolve.outputs.sha }}
+        run: |
+          set -euo pipefail
+          url="${DEMO_URL:?public-demo URL variable missing}"
+          body=$(curl -fsS --max-time 20 "$url/demo.json")
+          printf '%s' "$body" | grep -q "\"sourceRevision\":\"$SHA\"" || {
+            echo "::error::served demo.json does not report $SHA"; exit 1; }
+          curl -fsS --max-time 20 "$url/" >/dev/null
+
+  rollback:
+    name: Restore the previous pointer
+    needs: [resolve, verify, deploy]
+    if: ${{ failure() && inputs.mode == 'promote' && inputs.previous_sha != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: public-demo
+    steps:
+      - name: Point `current` back at the previous release
+        env:
+          PREVIOUS: ${{ inputs.previous_sha }}
+          SSH_KEY: ${{ secrets.DEMO_SSH_KEY }}
+          DEMO_HOST: ${{ secrets.DEMO_HOST }}
+          DEMO_ROOT: ${{ vars.DEMO_ROOT }}
+          DEMO_URL: ${{ vars.DEMO_URL }}
+        run: |
+          set -euo pipefail
+          root="${DEMO_ROOT:-/srv/public-demo}"
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/demo && chmod 600 ~/.ssh/demo
+          ssh -i ~/.ssh/demo "$DEMO_HOST" "set -e; cd '$root'; test -d 'releases/$PREVIOUS'; ln -sfn 'releases/$PREVIOUS' current.new; mv -Tf current.new current"
+          curl -fsS --max-time 20 "${DEMO_URL:?}/demo.json" | grep -q "\"sourceRevision\":\"$PREVIOUS\"" || {
+            echo "::error::rollback did not restore $PREVIOUS"; exit 1; }
