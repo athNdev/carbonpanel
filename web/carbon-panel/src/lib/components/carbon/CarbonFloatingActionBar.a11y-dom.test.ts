@@ -38,6 +38,16 @@ mock.module('$app/state', () => ({
 	page: { url: new URL('http://localhost/'), params: {}, data: {} }
 }));
 
+// The build alias points this specifier at the public-demo session adapter. The
+// component reads the flag at instantiation, so a mutable closure lets one
+// process mount both modes; the default keeps every other test in production.
+let demoMode = false;
+mock.module('$lib/api/panel-session', () => ({
+	PANEL_SESSION_KIND: demoMode ? 'public-demo' : 'production',
+	isPublicDemoSession: () => demoMode,
+	preparePanelSession: async () => {}
+}));
+
 // The DOM harness above compiles .svelte files only. The bar also pulls in
 // svelte-sonner, whose toast state lives in a `.svelte.js` runes module the
 // plain Bun loader cannot evaluate, so this file extends the harness with the
@@ -333,6 +343,78 @@ test('CarbonFloatingActionBar renders nothing while no section is dirty', async 
 		assert.equal(barElement(), null);
 	} finally {
 		ui.unmount();
+	}
+});
+
+test('public-demo mode with a clean server keeps the focus anchor quiet and mounts no bar', async () => {
+	demoMode = true;
+	const ui = mountUi(CarbonFloatingActionBar);
+	try {
+		await flush(0);
+		const anchor = document.querySelector('[data-schedule-focus-anchor="bar"]');
+		assert.ok(anchor, 'the persistent focus anchor is still mounted');
+		assert.doesNotMatch(
+			anchor.textContent ?? '',
+			/unsaved changes/i,
+			'a clean demo session never claims unsaved changes'
+		);
+		assert.equal(
+			anchor.getAttribute('aria-label'),
+			null,
+			'a clean demo session exposes no unsaved-changes label'
+		);
+		assert.equal(barElement(), null, 'a clean demo session mounts no action bar');
+	} finally {
+		demoMode = false;
+		ui.unmount();
+	}
+});
+
+test('production mode with a clean server keeps the labelled anchor and no bar', async () => {
+	demoMode = false;
+	const ui = mountUi(CarbonFloatingActionBar);
+	try {
+		await flush(0);
+		const anchor = document.querySelector('[data-schedule-focus-anchor="bar"]');
+		assert.ok(anchor, 'the persistent focus anchor is mounted');
+		assert.equal(
+			(anchor.textContent ?? '').trim(),
+			'Unsaved changes',
+			'production keeps the existing focus-target label'
+		);
+		assert.equal(anchor.getAttribute('aria-label'), null);
+		assert.equal(barElement(), null, 'an empty registry still mounts no action bar');
+	} finally {
+		ui.unmount();
+	}
+});
+
+test('public-demo mode with a dirty section keeps the bar clear of the demo banner', async () => {
+	demoMode = true;
+	setBatch(closedBatch());
+	const section = makeSection('overview', 'Server Settings');
+	const ui = mountUi(CarbonFloatingActionBar, { serverId: 'srv-1', onSelectSection: () => {} });
+	try {
+		await flush();
+		const bar = barElement();
+		assert.ok(bar, 'a dirty section still opens the bar in demo mode');
+		assert.match((bar.textContent ?? '').replace(/\s+/g, ' '), /Unsaved changes/);
+		const anchor = document.querySelector('[data-schedule-focus-anchor="bar"]');
+		assert.match(
+			anchor?.textContent ?? '',
+			/Unsaved changes/,
+			'a dirty demo session keeps the focus-target label'
+		);
+		assert.equal(
+			bar.parentElement?.classList.contains('bottom-[var(--carbon-bottom-inset,0px)]'),
+			true,
+			'the bottom layer keeps the demo banner inset rule'
+		);
+	} finally {
+		demoMode = false;
+		dirtySections.unregister('overview');
+		ui.unmount();
+		resetScheduledBatch();
 	}
 });
 
