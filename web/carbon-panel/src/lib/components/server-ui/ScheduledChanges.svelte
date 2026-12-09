@@ -19,6 +19,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		rescheduleScheduledBatch,
 		scheduledBatch
 	} from '$lib/stores/scheduled-batch';
+	import { subscribeScheduledBatchChanges } from '$lib/stores/scheduled-batch-events';
 	import {
 		draftFromStoredWindow,
 		scheduleWindowDetail,
@@ -94,6 +95,12 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 	onMount(() => {
 		void loadScheduledBatch(serverId);
+		// A public-demo lifecycle action can publish or close this server's
+		// batch in the same request. Reload only the server this card shows;
+		// another server's staged card keeps its authoritative state.
+		return subscribeScheduledBatchChanges((changedServerId) => {
+			if (changedServerId === serverId) void loadScheduledBatch(serverId);
+		});
 	});
 
 	let previousServerId = '';
