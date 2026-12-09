@@ -7,7 +7,7 @@ Design baseline: `40bc3a0e09675299195bda5a9083c84289c3cfac`
 
 - Routes: 21
 - Services: 28
-- Generated methods: 256 (124 modeled, 132 unavailable, 0 pending)
+- Generated methods: 257 (124 modeled, 133 unavailable, 0 pending)
 
 ## Stages
 
@@ -242,6 +242,7 @@ Design baseline: `40bc3a0e09675299195bda5a9083c84289c3cfac`
 | `ProxyService.GetServerRouting` | unary | modeled | web/carbon-panel/src/lib/public-demo/proxy/proxy-service.ts#createDemoProxyService.getServerRouting |
 | `ProxyService.GetVelocitySecret` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (proxy configuration is not modeled) |
 | `ProxyService.RotateVelocitySecret` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (proxy configuration is not modeled) |
+| `ProxyService.StageServerRouting` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (proxy configuration is not modeled) |
 | `ProxyService.SyncVelocitySecretToServer` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (proxy configuration is not modeled) |
 | `ProxyService.UpdateProxyConfig` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (proxy configuration is not modeled) |
 | `ProxyService.UpdateProxyListener` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (proxy configuration is not modeled) |

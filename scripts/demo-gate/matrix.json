@@ -1850,6 +1850,15 @@
       "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (proxy configuration is not modeled)"
     },
     {
+      "key": "ProxyService.StageServerRouting",
+      "service": "ProxyService",
+      "method": "StageServerRouting",
+      "proto": "proxy.proto",
+      "stream": "unary",
+      "status": "unavailable",
+      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (proxy configuration is not modeled)"
+    },
+    {
       "key": "ProxyService.SyncVelocitySecretToServer",
       "service": "ProxyService",
       "method": "SyncVelocitySecretToServer",
@@ -3720,6 +3729,10 @@
     "ServerService.StageServerRuntimeUpdate": {
       "status": "modeled",
       "evidence": "web/carbon-panel/src/lib/public-demo/settings/config.ts#createDemoConfigHandlers.stageServerRuntimeUpdate - memory-only next-restart staging; the response joins the reviewed batch with stage- and apply-time node-capacity revalidation, while timed/idle windows, a different pending value and other runtime fields are refused"
+    },
+    "ProxyService.StageServerRouting": {
+      "status": "unavailable",
+      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (proxy configuration is not modeled)"
     }
   },
   "artifact": {
