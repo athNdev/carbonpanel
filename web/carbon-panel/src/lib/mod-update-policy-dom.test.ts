@@ -14,11 +14,12 @@ import {
 
 const { mock } = await import('bun:test' as string);
 type TaskResponse = { task?: ScheduledTask };
+const listExecutionRequests: { taskId?: string }[] = [];
 const taskClient = {
 	listTasks: async (_request: { serverId: string }): Promise<{ tasks: ScheduledTask[] }> => ({
 		tasks: []
 	}),
-	listTaskExecutions: async () => ({ executions: [] }),
+	listTaskExecutions: async (_request: { taskId?: string }) => ({ executions: [] }),
 	updateTask: async (_request: { id: string; config: string }): Promise<TaskResponse> => ({}),
 	createTask: async (_request: { serverId: string; config: string }): Promise<TaskResponse> => ({}),
 	toggleTask: async (_request: { id: string; status: TaskStatus }): Promise<TaskResponse> => ({})
@@ -51,7 +52,10 @@ const originalTaskClient = { ...rpcClient.task };
 const originalModClient = { ...rpcClient.mod };
 Object.assign(rpcClient.task, {
 	listTasks: (request: Parameters<typeof taskClient.listTasks>[0]) => taskClient.listTasks(request),
-	listTaskExecutions: () => taskClient.listTaskExecutions(),
+	listTaskExecutions: (request: { taskId?: string }) => {
+		listExecutionRequests.push(request);
+		return taskClient.listTaskExecutions(request);
+	},
 	updateTask: (request: Parameters<typeof taskClient.updateTask>[0]) =>
 		taskClient.updateTask(request),
 	createTask: (request: Parameters<typeof taskClient.createTask>[0]) =>
@@ -187,6 +191,7 @@ test('mounted policy cannot create while loading and config saves preserve pause
 	for (const status of [TaskStatus.PAUSED, TaskStatus.DISABLED]) {
 		const existing = policy('existing', 'a', status);
 		const initial = deferred<{ tasks: ScheduledTask[] }>();
+		let savedConfig: string | undefined;
 		let listCalls = 0;
 		let updates = 0;
 		let creates = 0;
@@ -197,8 +202,9 @@ test('mounted policy cannot create while loading and config saves preserve pause
 			creates++;
 			return {};
 		};
-		taskClient.updateTask = async ({ id }) => {
+		taskClient.updateTask = async ({ id, config }) => {
 			assert.equal(id, existing.id);
+			savedConfig = config;
 			updates++;
 			return { task: existing };
 		};
@@ -223,6 +229,15 @@ test('mounted policy cannot create while loading and config saves preserve pause
 			assert.equal(updates, 1);
 			assert.equal(toggles, 0);
 			assert.equal(creates, 0);
+			assert.ok(savedConfig, 'save must send a config');
+			const saved = JSON.parse(savedConfig) as {
+				enabled: boolean;
+				window: string;
+				excluded_projects: string[];
+			};
+			assert.equal(saved.enabled, true, 'opt-in must survive the save');
+			assert.equal(saved.window, 'next_restart');
+			assert.deepEqual(saved.excluded_projects, []);
 		} finally {
 			await ui.destroy();
 		}
@@ -232,6 +247,7 @@ test('mounted policy cannot create while loading and config saves preserve pause
 test('mounted policy ignores an old response after navigating away and back', async () => {
 	const oldA = deferred<{ tasks: ScheduledTask[] }>();
 	const newA = policy('latest', 'a', TaskStatus.ENABLED);
+	listExecutionRequests.length = 0;
 	let aLoads = 0;
 	taskClient.listTasks = ({ serverId }) => {
 		if (serverId === 'a' && ++aLoads === 1) return oldA.promise;
@@ -250,6 +266,11 @@ test('mounted policy ignores an old response after navigating away and back', as
 		await settle();
 		assert.equal(ui.optIn().checked, true);
 		assert.match(ui.text(), /Schedule:\s*Enabled/);
+		assert.deepEqual(
+			listExecutionRequests.map((request) => request.taskId),
+			['latest'],
+			'the execution lookup must target the reloaded policy task'
+		);
 	} finally {
 		await ui.destroy();
 	}
@@ -258,6 +279,7 @@ test('mounted policy ignores an old response after navigating away and back', as
 test('a save finishes the captured schedule change without altering the new view', async () => {
 	const old = policy('old', 'a', TaskStatus.DISABLED, false);
 	const pendingSave = deferred<TaskResponse>();
+	listExecutionRequests.length = 0;
 	let saves = 0;
 	const toggles: { id: string; status: TaskStatus }[] = [];
 	taskClient.listTasks = async ({ serverId }) => ({ tasks: serverId === 'a' ? [old] : [] });
@@ -282,6 +304,11 @@ test('a save finishes the captured schedule change without altering the new view
 		pendingSave.resolve({ task: old });
 		await settle();
 		assert.deepEqual(toggles, [{ id: old.id, status: TaskStatus.ENABLED }]);
+		assert.deepEqual(
+			listExecutionRequests.map((request) => request.taskId),
+			['old'],
+			'the execution lookup must target the saved policy task'
+		);
 		assert.equal(ui.save().disabled, false);
 		assert.match(ui.text(), /Schedule:\s*Not scheduled/);
 	} finally {
