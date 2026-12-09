@@ -33,10 +33,22 @@ import {
 	WorldRef_Kind,
 	MapOverlaySchema
 } from '../../proto/carbonpanel/v1/worldview_pb';
+import {
+	BindWorldRequestSchema,
+	GetRevisionRequestSchema,
+	ListBindingsRequestSchema,
+	type BindWorldRequest,
+	type BindWorldResponse,
+	type GetRevisionRequest,
+	type GetRevisionResponse,
+	type ListBindingsRequest,
+	type ListBindingsResponse
+} from '../../proto/carbonpanel/v1/world_pb';
 import { resolveEmbedSrc } from '../../features/worldview/session';
 import { loaderSearchName } from '../../utils/mod-loader';
 import { classifyPublicDemoNavigation, classifyPublicDemoRequest } from '../guard';
 import { createSeedModel } from '../fleet/seed';
+import { PublicDemoRuntime } from '../runtime';
 import {
 	DEMO_SERVER_MODDED_ID,
 	DEMO_SERVER_PAPER_ID,
@@ -53,6 +65,23 @@ import {
 	DEMO_MAP_IMAGE_SVG
 } from './index';
 import { createDemoSettingsSession } from '../settings';
+import { registerPublicDemoContent } from './register';
+
+const DEFERRED_BIND_REFUSAL =
+	'Binding a world on the next restart or while idle is not available in the public demo; use an immediate bind instead.';
+
+function registeredWorldService(runtime: PublicDemoRuntime) {
+	registerPublicDemoContent(runtime);
+	const registration = runtime
+		.getServiceRegistrations()
+		.find((entry) => entry.service.typeName === 'carbonpanel.v1.WorldService');
+	assert.ok(registration, 'WorldService is registered');
+	return registration.implementation as {
+		bindWorld: (request: BindWorldRequest) => Promise<BindWorldResponse>;
+		listBindings: (request: ListBindingsRequest) => Promise<ListBindingsResponse>;
+		getRevision: (request: GetRevisionRequest) => Promise<GetRevisionResponse>;
+	};
+}
 
 test('datapack catalog search is deterministic and filterable', async () => {
 	const svc = createDemoCatalogService();
@@ -764,6 +793,61 @@ test('bound flags follow every binding, including two servers and two revisions'
 		'the last binding of revision 2 clears the flag'
 	);
 	assert.equal((await svc.getRevision('rev-demo-atlas-1'))?.bound, true);
+});
+
+test('the registered world service still binds immediately for the now window', async () => {
+	const runtime = new PublicDemoRuntime();
+	const world = registeredWorldService(runtime);
+
+	const bound = await world.bindWorld(
+		create(BindWorldRequestSchema, {
+			serverId: DEMO_SERVER_MODDED_ID,
+			levelName: 'world',
+			revisionId: 'rev-demo-creative-1',
+			window: 'now',
+			requestId: 'bind-now'
+		})
+	);
+	assert.equal(bound.outcome, 'applied');
+	const bindings = await world.listBindings(
+		create(ListBindingsRequestSchema, { serverId: DEMO_SERVER_MODDED_ID })
+	);
+	assert.equal(bindings.bindings.length, 1);
+	assert.equal(bindings.bindings[0]?.revisionId, 'rev-demo-creative-1');
+});
+
+test('the registered world service refuses deferred bind windows without mutating demo state', async () => {
+	const runtime = new PublicDemoRuntime();
+	const world = registeredWorldService(runtime);
+	const serverId = DEMO_SERVER_MODDED_ID;
+	const revisionId = 'rev-demo-atlas-1';
+
+	for (const window of ['next_restart', 'idle']) {
+		await assert.rejects(
+			() =>
+				world.bindWorld(
+					create(BindWorldRequestSchema, {
+						serverId,
+						levelName: 'world',
+						revisionId,
+						window,
+						requestId: `bind-${window}`
+					})
+				),
+			(error: unknown) =>
+				error instanceof ConnectError &&
+				error.code === Code.FailedPrecondition &&
+				error.rawMessage === DEFERRED_BIND_REFUSAL
+		);
+		const bindings = await world.listBindings(create(ListBindingsRequestSchema, { serverId }));
+		assert.deepEqual(bindings.bindings, [], `the ${window} refusal does not create a binding`);
+		const revision = await world.getRevision(create(GetRevisionRequestSchema, { revisionId }));
+		assert.equal(
+			revision.revision?.bound,
+			false,
+			`the ${window} refusal leaves the revision unbound`
+		);
+	}
 });
 
 test('installed mod state reads back after install and resets with the catalog', async () => {

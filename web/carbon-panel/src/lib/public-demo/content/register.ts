@@ -5,6 +5,7 @@
 // Connect's typed Unimplemented fallback.
 
 import { create } from '@bufbuild/protobuf';
+import { Code, ConnectError } from '@connectrpc/connect';
 import { ActivityService } from '$lib/proto/carbonpanel/v1/activity_pb';
 import { BackupService } from '$lib/proto/carbonpanel/v1/backup_pb';
 import { DatapackService } from '$lib/proto/carbonpanel/v1/datapack_pb';
@@ -216,13 +217,21 @@ function createWorldViewService(bundle: DemoContentBundle) {
 		},
 
 		async bindWorld(request: BindWorldRequest) {
+			// The demo library only models an immediate swap. Refuse the deferred
+			// windows here instead of casting them through to the library model.
+			if (request.window !== 'now') {
+				throw new ConnectError(
+					'Binding a world on the next restart or while idle is not available in the public demo; use an immediate bind instead.',
+					Code.FailedPrecondition
+				);
+			}
 			return create(
 				BindWorldResponseSchema,
 				await library.bindWorld({
 					serverId: request.serverId,
 					levelName: request.levelName,
 					revisionId: request.revisionId,
-					window: request.window as 'now' | 'next_restart' | 'idle',
+					window: 'now',
 					requestId: request.requestId
 				})
 			);
