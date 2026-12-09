@@ -15,6 +15,7 @@ import (
 
 	"github.com/athNdev/carbon-panel/internal/indexers"
 	"github.com/athNdev/carbon-panel/internal/indexers/modrinth"
+	"github.com/athNdev/carbon-panel/pkg/utils"
 	"github.com/stretchr/testify/require"
 )
 
@@ -133,7 +134,7 @@ func TestGuardedDownloadClientStripsCredentialsOnCrossOriginRedirect(t *testing.
 	require.Empty(t, <-redirectedAuthorization, "credentials must be stripped when only the origin port changes")
 }
 
-func TestProviderFetcherVerifiesRealBytesAndEgress(t *testing.T) {
+func TestProviderFetcherVerifiesRealBytesAndStaticEgressPolicy(t *testing.T) {
 	const allowedURL = "https://cdn.modrinth.test/files/mod-2.jar"
 	ctx := context.Background()
 
@@ -174,10 +175,20 @@ func TestProviderFetcherVerifiesRealBytesAndEgress(t *testing.T) {
 		require.Equal(t, "refused_download", outcome, "a definitive 4xx stays a refusal")
 	})
 
-	t.Run("unlisted or incompatible release is refused", func(t *testing.T) {
+	t.Run("unlisted release is refused", func(t *testing.T) {
 		version := candidateVersion(allowedURL, candidateHash("next"))
 		version.Status = "draft"
-		fetcher := providerModCandidateFetcher{versions: versionLookupFixture{version: version}}
+		fetcher := fetcherAgainstServer(t, "next", version)
+		_, _, outcome, err := fetcher.Fetch(ctx, nil, "update", "project", "mod-2.jar", candidateHash("next"), "fabric", "1.21.1", maxModUpdateBytes)
+		require.Error(t, err)
+		require.Equal(t, "refused_provider", outcome)
+	})
+
+	t.Run("incompatible release is refused", func(t *testing.T) {
+		version := candidateVersion(allowedURL, candidateHash("next"))
+		version.Loaders = []string{"forge"}
+		version.GameVersions = []string{"1.20.1"}
+		fetcher := fetcherAgainstServer(t, "next", version)
 		_, _, outcome, err := fetcher.Fetch(ctx, nil, "update", "project", "mod-2.jar", candidateHash("next"), "fabric", "1.21.1", maxModUpdateBytes)
 		require.Error(t, err)
 		require.Equal(t, "refused_provider", outcome)
@@ -198,6 +209,27 @@ func TestProviderFetcherVerifiesRealBytesAndEgress(t *testing.T) {
 		require.Error(t, err)
 		require.True(t, strings.Contains(outcome, "refused_provider"), outcome)
 	})
+}
+
+func TestProviderFetcherGuardedClientRefusesLoopbackDial(t *testing.T) {
+	// The production client is the SSRF-guarded one. Static URL policy cannot
+	// see a provider hostname that resolves to loopback, so assert the
+	// connection-time guard refuses the dial even when the URL looks like a
+	// plain httptest endpoint.
+	t.Setenv("DISCO_ALLOW_LOOPBACK_TEST", "0")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("must-not-be-reached"))
+	}))
+	defer server.Close()
+
+	client := indexers.ProtectCredentialsOnRedirect(utils.NewSafeHTTPClient(2*time.Second, false))
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, server.URL, nil)
+	require.NoError(t, err)
+	resp, err := client.Do(req)
+	if resp != nil {
+		_ = resp.Body.Close()
+	}
+	require.Error(t, err, "guarded client must refuse a loopback dial")
 }
 
 func TestProviderFetcherClassifiesReleaseLookupFailures(t *testing.T) {
