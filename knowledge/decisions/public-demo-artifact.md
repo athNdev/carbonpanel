@@ -43,10 +43,10 @@ sources:
 - Retain the prior qualified manifest, archive and receipt; the candidate must
   descend from it. On failure restore the retained bytes and revalidate, never
   rebuilding a historical SHA.
-- The lane is read-only and independent of `pages-deploy`, Stable scheduling,
-  `/docs/candidate/<sha>/` and every Pages writer. It uploads only a
-  `public-demo-<full-sha>` staging artifact; it performs no deploy, registry alias,
-  release, DNS or credential creation.
+- The read-only lane uploads the staging package and a retained promote/hold/error decision.
+  A repository-pinned artifact must bind real rollback bytes to an acknowledged Workers deployment.
+  Missing checkpoints and stale Nightlies hold; malformed evidence fails. All Pages writers,
+  Stable scheduling, registries, DNS and credentials stay outside this preflight.
 - Cloudflare Workers activation requires explicit numeric 100% traffic, prefers
   deployment ids, rolls back only its candidate, and reconciles ambiguous
   rollbacks read-only; callers serialize; provider and public must agree.

@@ -31,7 +31,7 @@ permissions:
 # The package is immutable per source commit. It does not join the Pages
 # publication queue, so Stable, docs, Nightly and recovery writes are untouched.
 concurrency:
-  group: public-demo-artifact-${{ github.event.workflow_run.head_sha || inputs.source_sha || github.sha }}
+  group: public-demo-artifact-${{ github.event.workflow_run.id || inputs.source_sha || github.sha }}
   cancel-in-progress: true
 
 jobs:
@@ -40,7 +40,8 @@ jobs:
     if: >-
       github.event_name == 'workflow_run' &&
       (github.event.workflow_run.event == 'workflow_run' ||
-       github.event.workflow_run.event == 'push') &&
+       github.event.workflow_run.event == 'schedule' ||
+       github.event.workflow_run.event == 'workflow_dispatch') &&
       github.event.workflow_run.head_branch == 'main' &&
       github.event.workflow_run.head_repository.full_name == github.repository &&
       github.event.workflow_run.conclusion == 'success'
@@ -52,42 +53,20 @@ jobs:
       run_id: ${{ steps.receipt.outputs.run_id }}
       source_commit: ${{ steps.receipt.outputs.source_commit }}
     steps:
-      # The publisher uploads channel-receipt-<sha> only after the live pair has
-      # been verified. Its presence is the publication proof; without an
-      # unexpired copy there is nothing to package against. A re-run can upload
-      # the same name again, so the newest artifact wins deterministically.
-      - name: Require the same-commit channel receipt
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - name: Resolve the verified Nightly publication artifact
         id: receipt
         env:
           GH_TOKEN: ${{ github.token }}
           PUBLICATION_RUN: ${{ github.event.workflow_run.id }}
-          SOURCE_COMMIT: ${{ github.event.workflow_run.head_sha }}
         run: |
-          printf '%s' "$SOURCE_COMMIT" | grep -Eq '^[0-9a-f]{40}$' || {
-            echo "::error::publication source is not a full 40-hex commit"
-            exit 1
-          }
-          listing=$(gh api \
-            "repos/${GITHUB_REPOSITORY}/actions/runs/${PUBLICATION_RUN}/artifacts?name=channel-receipt-${SOURCE_COMMIT}")
-          count=$(printf '%s' "$listing" \
-            | jq '[.artifacts[] | select(.expired == false)] | length')
-          if [ "$count" = "0" ]; then
-            echo "No channel receipt for ${SOURCE_COMMIT}; this was not a Nightly publication run."
-            echo "published=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          artifact_id=$(printf '%s' "$listing" \
-            | jq -r '[.artifacts[] | select(.expired == false)] | sort_by(.id) | last | .id')
-          printf '%s' "$artifact_id" | grep -Eq '^[1-9][0-9]*$' || {
-            echo "::error::channel receipt artifact id is invalid"
-            exit 1
-          }
-          {
-            echo "published=true"
-            echo "artifact_id=$artifact_id"
-            echo "run_id=$PUBLICATION_RUN"
-            echo "source_commit=$SOURCE_COMMIT"
-          } >> "$GITHUB_OUTPUT"
+          gh api --paginate --slurp \
+            "repos/$GITHUB_REPOSITORY/actions/runs/$PUBLICATION_RUN/artifacts?per_page=100" > "$RUNNER_TEMP/receipts.json"
+          python3 -m scripts.public_demo_preflight select-publication --listing "$RUNNER_TEMP/receipts.json" >> "$GITHUB_OUTPUT"
+          echo "run_id=$PUBLICATION_RUN" >> "$GITHUB_OUTPUT"
 
   package:
     name: Package and validate the demo candidate
@@ -108,7 +87,7 @@ jobs:
         id: pinned
         env:
           GH_TOKEN: ${{ github.token }}
-          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_SHA: ${{ needs.qualify.outputs.source_commit }}
           INPUT_SHA: ${{ inputs.source_sha }}
         run: |
           sha="$RUN_SHA"
@@ -390,6 +369,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: public-demo-${{ steps.pinned.outputs.sha }}
+          include-hidden-files: true
           path: |
             .public-demo/artifact
             .public-demo/public-demo-${{ steps.pinned.outputs.sha }}.zip
@@ -404,23 +384,9 @@ jobs:
   verify:
     name: Verify the promotion preflight
     needs: [qualify, package]
-    if: >-
-      always() &&
-      needs.package.result == 'success' &&
-      ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
-       (github.event_name == 'workflow_run' &&
-        github.event.workflow_run.conclusion == 'success' &&
-        github.event.workflow_run.head_branch == 'main' &&
-        github.event.workflow_run.head_repository.full_name == github.repository &&
-        (github.event.workflow_run.event == 'workflow_run' ||
-         github.event.workflow_run.event == 'push') &&
-        needs.qualify.outputs.published == 'true'))
+    if: always() && needs.package.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    outputs:
-      source_commit: ${{ needs.package.outputs.source_commit }}
-      promotion_eligible: ${{ steps.recheck.outputs.eligible }}
-      verification_action: ${{ steps.verify.outputs.action }}
     steps:
       # Verification runs the trusted default-branch verifier, never the
       # candidate's code. The artifact is data only: it is hashed and validated,
@@ -428,7 +394,7 @@ jobs:
       - name: Check out the trusted default-branch verifier
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.repository.default_branch }}
+          ref: ${{ github.workflow_sha }}
           fetch-depth: 0
           persist-credentials: false
 
@@ -438,180 +404,56 @@ jobs:
           artifact-ids: ${{ needs.package.outputs.artifact_id }}
           path: .public-demo/preflight
 
-      # The upload job output is the immutable artifact id. Inside it, only the
-      # archive named for the packaged source commit and its canonical sidecar
-      # receipt are eligible; a second or differently named copy fails closed.
-      - name: Select the exact candidate archive and receipt
-        id: candidate
-        env:
-          SOURCE_SHA: ${{ needs.package.outputs.source_commit }}
-        run: |
-          set -euo pipefail
-          ROOT=.public-demo/preflight
-          select_one() {
-            local label="$1" pattern="$2" matches count
-            matches=$(find "$ROOT" -type f -name "$pattern" -print)
-            count=$(printf '%s\n' "$matches" | sed '/^$/d' | wc -l)
-            if [ "$count" -ne 1 ]; then
-              echo "::error::expected exactly one ${label} (${pattern}), found ${count}"
-              exit 1
-            fi
-            printf '%s\n' "$matches"
-          }
-          archive=$(select_one "candidate archive" "public-demo-${SOURCE_SHA}.zip")
-          receipt=$(select_one "candidate archive receipt" "public-demo-archive.json")
-          manifest=$(select_one "candidate manifest" "public-demo-manifest.json")
-          nightly=$(select_one "candidate Nightly receipt" "nightly-receipt.json")
-          {
-            echo "archive=$archive"
-            echo "receipt=$receipt"
-            echo "manifest=$manifest"
-            echo "artifact=$(dirname "$manifest")"
-            echo "nightly=$nightly"
-          } >> "$GITHUB_OUTPUT"
-
-      # A rollback identity must be real retained v2 bytes, never a rebuilt
-      # historical SHA. Select the newest prior same-repository default-branch
-      # run whose package job succeeded, then its unexpired public-demo artifact
-      # by exact id. The run's overall conclusion is not enough: a failed
-      # preflight must not hide the package bytes it already produced. A first
-      # preflight with no retained bytes fails closed rather than inventing them.
-      # This is a preflight rehearsal only; the host must still supply the bytes
-      # it actually serves before a swap.
-      - name: Resolve the retained last-good package
-        id: last-good
+      # An operator pins a retained bundle for the currently served version
+      # after a confirmed deployment or rollback. Never infer it from staging.
+      - name: Resolve the designated deployment checkpoint
+        id: checkpoint
         env:
           GH_TOKEN: ${{ github.token }}
-          SOURCE_SHA: ${{ needs.package.outputs.source_commit }}
+          CHECKPOINT_ID: ${{ vars.PUBLIC_DEMO_LAST_GOOD_ARTIFACT_ID }}
+          REPOSITORY_ID: ${{ github.event.repository.id }}
         run: |
-          set -euo pipefail
-          runs=$(gh run list --workflow public-demo-artifact.yml --branch main \
-            --limit 50 \
-            --json databaseId,headBranch,event)
-          candidates=$(printf '%s' "$runs" | jq -r --arg source "$SOURCE_SHA" '
-            .[] |
-            select(.headBranch == "main") |
-            select(.event == "workflow_run" or .event == "workflow_dispatch") |
-            .databaseId')
-          while IFS= read -r run_id; do
-            [ -n "$run_id" ] || continue
-            jobs=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}/jobs?per_page=100")
-            packaged=$(printf '%s' "$jobs" | jq -r '
-              [.jobs[] | select(.name == "Package and validate the demo candidate") |
-               select(.conclusion == "success")] | length')
-            [ "$packaged" -gt 0 ] || continue
-            listing=$(gh api \
-              "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}/artifacts?per_page=100")
-            selected=$(printf '%s' "$listing" | jq -r '
-              [.artifacts[] | select(.expired == false) |
-               select(.name | test("^public-demo-[0-9a-f]{40}$"))] |
-              sort_by(.id) | last | [(.id // ""), (.name // "")] | @tsv')
-            IFS=$'\t' read -r artifact_id artifact_name <<< "$selected"
-            run_sha=${artifact_name#public-demo-}
-            if [ -n "$artifact_id" ] && [ -n "$run_sha" ] && [ "$run_sha" != "$SOURCE_SHA" ]; then
-              {
-                echo "run_id=$run_id"
-                echo "source_commit=$run_sha"
-                echo "artifact_id=$artifact_id"
-              } >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-          done <<< "$candidates"
-          echo "::error::no retained last-good public-demo v2 package exists; refusing to assume rollback bytes"
-          exit 1
-
-      - name: Download the exact retained last-good artifact
+          python3 -m scripts.public_demo_preflight checkpoint --id "$CHECKPOINT_ID" \
+            --repository "$GITHUB_REPOSITORY" --repository-id "$REPOSITORY_ID" >> "$GITHUB_OUTPUT"
+      - name: Download the designated deployment checkpoint
+        if: steps.checkpoint.outputs.id != ''
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          artifact-ids: ${{ steps.last-good.outputs.artifact_id }}
+          artifact-ids: ${{ steps.checkpoint.outputs.id }}
           path: .public-demo/last-good
-          run-id: ${{ steps.last-good.outputs.run_id }}
+          run-id: ${{ steps.checkpoint.outputs.run_id }}
           github-token: ${{ github.token }}
-
-      - name: Select the exact last-good archive and receipt
-        id: retained
-        env:
-          LAST_GOOD_SHA: ${{ steps.last-good.outputs.source_commit }}
-        run: |
-          set -euo pipefail
-          ROOT=.public-demo/last-good
-          select_one() {
-            local label="$1" pattern="$2" matches count
-            matches=$(find "$ROOT" -type f -name "$pattern" -print)
-            count=$(printf '%s\n' "$matches" | sed '/^$/d' | wc -l)
-            if [ "$count" -ne 1 ]; then
-              echo "::error::expected exactly one ${label} (${pattern}), found ${count}"
-              exit 1
-            fi
-            printf '%s\n' "$matches"
-          }
-          archive=$(select_one "last-good archive" "public-demo-${LAST_GOOD_SHA}.zip")
-          receipt=$(select_one "last-good archive receipt" "public-demo-archive.json")
-          manifest=$(select_one "last-good manifest" "public-demo-manifest.json")
-          retained=$(select_one "last-good staging receipt" "staging-receipt.json")
-          {
-            echo "archive=$archive"
-            echo "receipt=$receipt"
-            echo "manifest=$manifest"
-            echo "identity=$retained"
-          } >> "$GITHUB_OUTPUT"
-
-      # The live index is still authoritative. A candidate whose Nightly has
-      # advanced, diverged, or lost its qualified receipt is held before the
-      # offline archive verifier is even consulted.
-      - name: Recheck the live Nightly and last-good ancestry
-        id: recheck
-        env:
-          CANDIDATE_ARTIFACT: ${{ steps.candidate.outputs.artifact }}
-          CANDIDATE_MANIFEST: ${{ steps.candidate.outputs.manifest }}
-          LAST_GOOD_MANIFEST: ${{ steps.retained.outputs.manifest }}
-        run: |
-          python3 scripts/public_demo_artifact.py recheck \
-            --manifest "$CANDIDATE_MANIFEST" \
-            --artifact "$CANDIDATE_ARTIFACT" \
-            --nightly-url https://carbonpanel.dev/version-index.json \
-            --last-good-manifest "$LAST_GOOD_MANIFEST" \
-            --require-eligible \
-            --output .public-demo/preflight-recheck.json
-          echo "eligible=$(jq -r .eligible .public-demo/preflight-recheck.json)" >> "$GITHUB_OUTPUT"
-
-      - name: Verify the promotion archive offline
-        id: verify
+      - name: Decide the read-only preflight
         env:
           SOURCE_SHA: ${{ needs.package.outputs.source_commit }}
-          CANDIDATE_ARCHIVE: ${{ steps.candidate.outputs.archive }}
-          CANDIDATE_RECEIPT: ${{ steps.candidate.outputs.receipt }}
-          CANDIDATE_NIGHTLY: ${{ steps.candidate.outputs.nightly }}
-          LAST_GOOD_MANIFEST: ${{ steps.retained.outputs.manifest }}
-          LAST_GOOD_ARCHIVE: ${{ steps.retained.outputs.archive }}
-          LAST_GOOD_RECEIPT: ${{ steps.retained.outputs.receipt }}
-          LAST_GOOD_IDENTITY: ${{ steps.retained.outputs.identity }}
+          CHECKPOINT_ID: ${{ steps.checkpoint.outputs.id }}
+          CHECKPOINT_SOURCE: ${{ steps.checkpoint.outputs.source }}
+          HOLD_REASON: ${{ steps.checkpoint.outputs.hold }}
         run: |
-          python3 scripts/public_demo_artifact.py verify-promotion \
-            --archive "$CANDIDATE_ARCHIVE" \
-            --receipt "$CANDIDATE_RECEIPT" \
-            --source-commit "$SOURCE_SHA" \
-            --nightly-receipt "$CANDIDATE_NIGHTLY" \
-            --last-good-manifest "$LAST_GOOD_MANIFEST" \
-            --last-good-archive "$LAST_GOOD_ARCHIVE" \
-            --last-good-archive-receipt "$LAST_GOOD_RECEIPT" \
-            --last-good-receipt "$LAST_GOOD_IDENTITY" \
-            --output .public-demo/promotion-verification.json
-          echo "action=$(jq -r .action .public-demo/promotion-verification.json)" >> "$GITHUB_OUTPUT"
-
-      - name: Summarize the read-only preflight
+          mkdir -p .public-demo/decision
+          curl --fail --silent --show-error https://carbonpanel.dev/version-index.json -o "$RUNNER_TEMP/live-index.json"
+          args=()
+          if [[ -n "$CHECKPOINT_ID" ]]; then args+=(--retained .public-demo/last-good --retained-source "$CHECKPOINT_SOURCE"); fi
+          python3 -m scripts.public_demo_preflight decide --source-commit "$SOURCE_SHA" \
+            --candidate .public-demo/preflight --live-index "$RUNNER_TEMP/live-index.json" \
+            --hold-reason "$HOLD_REASON" "${args[@]}" --output .public-demo/decision/decision.json
+      - name: Preserve preflight outcome
+        if: always()
+        env:
+          SOURCE_SHA: ${{ needs.package.outputs.source_commit }}
         run: |
-          verification=.public-demo/promotion-verification.json
-          recheck=.public-demo/preflight-recheck.json
-          {
-            echo "## Public demo promotion preflight"
-            echo ""
-            echo "- Candidate: \`$(jq -r .candidate.source_commit "$verification")\`"
-            echo "- Nightly receipt: \`$(jq -r .candidate.nightly_receipt.receipt "$verification")\`"
-            echo "- Rollback source: \`$(jq -r .last_good.source_commit "$verification")\`"
-            echo "- Verification: \`$(jq -r .action "$verification")\`"
-            echo "- Live recheck: $(jq -r .reason "$recheck")"
-            echo ""
-            echo "This lane only verifies local bytes. It does not deploy, activate"
-            echo "a vendor, write Pages/DNS or move a registry alias."
-          } >> "$GITHUB_STEP_SUMMARY"
+          mkdir -p .public-demo/decision
+          result=.public-demo/decision/decision.json
+          if [[ ! -s "$result" ]]; then
+            jq -n --arg sha "$SOURCE_SHA" '{schema:"carbon-panel-public-demo-preflight/v1",source_commit:$sha,action:"error",reason:"A workflow step failed before the preflight decision."}' > "$result"
+          fi
+          jq -r '"Public demo preflight: " + .action + " â€” " + .reason' "$result" >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload preflight decision and verification evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: public-demo-preflight-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .public-demo/decision/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 90

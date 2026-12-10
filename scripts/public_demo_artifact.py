@@ -655,7 +655,7 @@ def read_last_good(path):
     }
 
 
-def check_retained_receipt(receipt, last_good):
+def check_retained_receipt(receipt, last_good, archive_sha256=None):
     """Bind the retained identity to the receipt recorded when it was promoted.
 
     This is independent of the candidate: the receipt is the prior promotion's
@@ -663,6 +663,28 @@ def check_retained_receipt(receipt, last_good):
     retained bytes on disk.
     """
     require(isinstance(receipt, dict), "retained last-good receipt must be a JSON object")
+    require(receipt.get("schema") != "carbon-panel-public-demo-staging/v1"
+            and receipt.get("deployment_performed") is not False,
+            "a staging receipt is not a retained deployment receipt")
+    if receipt.get("schema") == "carbon-panel-public-demo-cf-promotion/v1":
+        candidate = receipt.get("candidate")
+        deployment = receipt.get("deployment")
+        public = receipt.get("public")
+        require(all(isinstance(value, dict) for value in (candidate, deployment, public)),
+                "Workers promotion receipt lacks deployment or public evidence")
+        require(receipt.get("action") == "promote" and receipt.get("profile") == PROFILE
+                and receipt.get("activation") == deployment.get("write") == "acknowledged",
+                "Workers promotion receipt lacks an acknowledged activation")
+        require(receipt.get("source_commit") == deployment.get("source_commit") ==
+                public.get("source_commit") == last_good["source_commit"] and public.get("version"),
+                "Workers promotion receipt disagrees with the retained source")
+        version_id = candidate.get("version_id")
+        require(isinstance(version_id, str) and version_id and deployment.get("version_id") == version_id,
+                "Workers promotion receipt disagrees on the deployed version")
+        require(candidate.get("archive_sha256") == deployment.get("archive_sha256") == archive_sha256
+                and candidate.get("manifest_sha256") == deployment.get("manifest_sha256") == last_good["manifest_sha256"],
+                "Workers promotion receipt disagrees with retained bytes")
+        return deployment
     node = receipt.get("last_good") if isinstance(receipt.get("last_good"), dict) else receipt
     require(node.get("source_commit") == last_good["source_commit"],
             "retained last-good receipt names a different source commit")
@@ -747,7 +769,7 @@ def verify_promotion(args):
             "the last-good manifest must name a different source commit than the candidate")
     retained = None
     if args.last_good_receipt:
-        retained = check_retained_receipt(read_json(args.last_good_receipt), last_good)
+        retained = check_retained_receipt(read_json(args.last_good_receipt), last_good, rollback_archive["sha256"])
 
     result = {
         "schema": VERIFICATION_SCHEMA,

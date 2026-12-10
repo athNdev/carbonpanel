@@ -844,7 +844,8 @@ class PublicDemoArtifactTest(unittest.TestCase):
             encoding="utf-8")
         for expected in ("Docker Hub CD", "workflow_dispatch",
                          "workflow_run.event == 'workflow_run'",
-                         "channel-receipt-", "pin-channel-receipt",
+                         "select-publication", "pin-channel-receipt",
+                         "workflow_run.event == 'schedule'", "workflow_run.event == 'workflow_dispatch'",
                          "--artifact-id",
                          "actions/download-artifact@", "--expect-publication-run",
                          "needs.qualify.outputs.published == 'true'",
@@ -859,15 +860,13 @@ class PublicDemoArtifactTest(unittest.TestCase):
                          "needs: [qualify, package]",
                          "id: upload", "steps.upload.outputs.artifact-id",
                          "artifact-ids: ${{ needs.package.outputs.artifact_id }}",
-                         "github.event.repository.default_branch",
+                         "github.workflow_sha",
                          "persist-credentials: false",
                          "public-demo-${SOURCE_SHA}.zip",
-                         "public-demo-[0-9a-f]{40}",
+                         "scripts.public_demo_preflight checkpoint",
                          "Package and validate the demo candidate",
-                         "--nightly-receipt", "--last-good-manifest",
-                         "--last-good-archive", "--last-good-archive-receipt",
-                         "--last-good-receipt", "--require-eligible",
-                         "verify-promotion"):
+                         "--nightly-receipt", "PUBLIC_DEMO_LAST_GOOD_ARTIFACT_ID",
+                         "scripts.public_demo_preflight decide", "Upload preflight decision"):
             self.assertIn(expected, workflow)
         self.assertNotIn("CARBONPANEL_PUBLIC_DEMO", workflow)
         self.assertNotIn("--ci-verified", workflow)
@@ -876,7 +875,7 @@ class PublicDemoArtifactTest(unittest.TestCase):
             self.assertNotIn(forbidden, workflow)
 
         verify = workflow.split("\n  verify:\n", 1)[1]
-        self.assertIn("github.event.repository.default_branch", verify)
+        self.assertIn("github.workflow_sha", verify)
         self.assertNotIn("github.event.workflow_run.head_sha", verify)
         self.assertNotIn("inputs.source_sha", verify)
         self.assertNotIn("persist-credentials: true", verify)
