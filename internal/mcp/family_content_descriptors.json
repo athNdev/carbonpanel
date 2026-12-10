@@ -1257,7 +1257,7 @@
     "transport": "rest",
     "registered_by": "integration",
     "bounded_args": "operator Studio arguments; fail-closed policy at packwiz.go:106",
-    "source_ref": "internal/rpc/server.go:315-320; internal/rpc/handlers/packwiz.go:106",
+    "source_ref": "internal/rpc/server.go:321; internal/rpc/handlers/packwiz.go:106",
     "equivalent_flow": "packwiz_list_packs / packwiz_get_pack for inventory reads only",
     "description": "Packwiz Studio authoring and deployment REST surface. Mutations, raw content and update checks remain outside the MCP read tools."
   }

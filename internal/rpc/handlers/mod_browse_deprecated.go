@@ -36,6 +36,11 @@ func (h *DeprecatedModBrowseHandler) ServeHTTP(w http.ResponseWriter, r *http.Re
 		http.NotFound(w, r)
 		return
 	}
+	if allow := modBrowseAllow(r.URL.Path); !methodAllowed(r.Method, allow) {
+		w.Header().Set("Allow", allow)
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusGone)
@@ -67,4 +72,22 @@ func modBrowseSuccessor(path string) (string, bool) {
 		return "/carbonpanel.v1.ModBrowseService/InstallMods", true
 	}
 	return "", false
+}
+
+// modBrowseAllow is the Allow value for a retired shape: install was a POST,
+// the two browse routes were GETs (HEAD included for parity with net/http).
+func modBrowseAllow(path string) string {
+	if strings.HasSuffix(strings.Trim(path, "/"), "/install") {
+		return http.MethodPost
+	}
+	return "GET, HEAD"
+}
+
+func methodAllowed(method, allow string) bool {
+	for _, candidate := range strings.Split(allow, ",") {
+		if strings.TrimSpace(candidate) == method {
+			return true
+		}
+	}
+	return false
 }

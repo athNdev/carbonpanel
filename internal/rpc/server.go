@@ -767,12 +767,10 @@ func extractObjectID(req connect.AnyRequest, fieldName string) string {
 	}
 	val := msg.ProtoReflect().Get(fd)
 	str := val.String()
-	// "none" is the ModBrowseService sentinel for the global catalog. The
-	// retired REST adapter mapped it to "*"; normalize it only for those
-	// procedures so no other server-scoped denial is relaxed.
-	if fieldName == "server_id" && str == "none" && strings.HasPrefix(req.Spec().Procedure, "/carbonpanel.v1.ModBrowseService/") {
-		return "*"
-	}
+	// A ModBrowseService sentinel of "none" needs no special case here: the
+	// casbin matcher (internal/rbac/rbac.go:56) already lets a global "*" policy
+	// match a requested "none", and a per-server grant matches neither, so the
+	// retired adapter's "none" -> "*" mapping would change no decision.
 	if str != "" {
 		return str
 	}
