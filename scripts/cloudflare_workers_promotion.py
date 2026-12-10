@@ -74,6 +74,9 @@ VERSION_METADATA_PREFIX = "carbonpanel-public-demo/v1 "
 VERSION_TAG_PREFIX = "public-demo-"
 ACCOUNT = re.compile(r"[0-9a-f]{32}")
 FULL_TRAFFIC = 100
+# A gateway, proxy or rate limiter can produce these responses without a
+# completed request reaching the Worker. They cannot establish a bad version.
+INCONCLUSIVE_PUBLIC_STATUSES = {407, 408, 425, 429, 502, 504, *range(520, 528), 530}
 # Bounded, read-only attempts after an ambiguous rollback write. A mutation is
 # never retried; the adapter only observes whether the first write landed.
 RECONCILE_ATTEMPTS = 2
@@ -731,6 +734,8 @@ class CloudflareWorkersProvider:
         status = response.get("status") if isinstance(response, dict) else None
         if type(status) is not int or not 200 <= status <= 599:
             raise PublicObservationUnavailable(f"public {path} has no HTTP status")
+        if status in INCONCLUSIVE_PUBLIC_STATUSES:
+            raise PublicObservationUnavailable(f"public {path} observation inconclusive after HTTP {status}")
         require_public(status == 200, f"public {path} returned HTTP {status}")
         body = response.get("body")
         if not isinstance(body, (str, bytes)):

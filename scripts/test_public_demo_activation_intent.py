@@ -138,6 +138,19 @@ class ActivationRecoveryTest(unittest.TestCase):
                     intents.matches_public(self.provider, self.intent["candidate"], next(self.durable.glob("*.zip")))
         self.assertEqual(self.provider.activations, [fixtures.VERSION])
 
+    def test_gateway_or_limiter_status_cannot_authorize_revert_or_acknowledgement(self):
+        self.observe_with_response("index.html", lambda: {"status": 504, "body": b"gateway timeout"})
+        with self.assertRaisesRegex(rollout.promotion.PromotionError, "reconcile the retained intent"):
+            self.activate()
+        self.assertFalse((self.args.checkpoint / "promotion-record.json").exists())
+        for status in (407, 408, 425, 429, 502, 504, 520, 521, 522, 523, 524, 525, 526, 527, 530):
+            with self.subTest(status=status):
+                self.observe_with_response("index.html", lambda: {"status": status})
+                outcome = self.observe(restore_owned=True)
+                self.assertEqual(outcome["action"], "hold")
+                self.assertIn(f"HTTP {status}", outcome["reason"])
+        self.assertEqual(self.provider.activations, [fixtures.VERSION])
+
     def test_ownership_change_during_confirmed_http_failure_refuses_restore(self):
         self.activate()
 

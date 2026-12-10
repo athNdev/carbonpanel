@@ -43,4 +43,5 @@ as an immutable artifact, reads them back, and rechecks the previous transaction
 The new deployment carries the intent digest. Recovery binds the direct successor,
 public stamp and index bytes to the archived package and preserves readback provenance.
 Explicit recovery can restore a still-owned unhealthy deployment after a completed
-HTTP or stamp mismatch. An inconclusive public read holds traffic in place.
+HTTP or stamp mismatch. An inconclusive public read, including a rate-limited
+probe or a gateway that cannot reach the origin, holds traffic in place.
