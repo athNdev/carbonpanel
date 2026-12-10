@@ -457,9 +457,13 @@ the selected immutable evidence from its actual producer run, checks the CD
 receipt again, and holds before upload if the checkpoint changed after review.
 The upload binds the resulting Workers version to the archive, manifest and
 reviewed Worker modules. Another live Nightly check precedes activation.
-Rollout serializes changes to the demo Worker and verifies the public source
-and archived version after switching. A failed public identity check uses
-the adapter's ownership-checked rollback. The active origin is Cloudflare
+Rollout serializes changes to the demo Worker. After switching, it verifies
+the public source and version and compares the served `demo.json`,
+`version.json`, and `index.html` byte for byte with the verified archive.
+It records an acknowledgement only after confirming the active transaction,
+intent marker and direct predecessor again. Confirmed content mismatch uses
+the adapter's ownership-checked rollback. An inconclusive read keeps the
+durable intent available for reconciliation. The active origin is Cloudflare
 Workers; Pages, Stable and registry aliases are separate.
 
 An acknowledged promotion retains a new `public-demo-last-good-<sha>` bundle

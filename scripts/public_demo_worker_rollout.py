@@ -135,14 +135,15 @@ def rollout(args, read_live, upload_provider, provider):
         return {"action": "prepared", "source_commit": source, "intent": message}
     promotion.require(durable == intent and message == args.expected_marker,
                       "immutable activation intent does not match requalified approved inputs")
-    intents.bundle(args.intent.parent, durable["candidate"])
+    verified_archive, _, _ = intents.bundle(args.intent.parent, durable["candidate"])
     if not matches_live_nightly(read_live(), qualified["candidate"]):
         return {"action": "hold", "source_commit": source,
                 "reason": "live Nightly changed after upload and before activation"}
     result = promotion.promote(
         qualified, version_id, provider, source, expected_previous_version=last_good_version,
         expected_previous_public_version=last_good_public_version,
-        expected_demo_version=label, intent_message=message, expected_previous_deployment=current["deployment_id"])
+        expected_demo_version=label, intent_message=message, expected_previous_deployment=current["deployment_id"],
+        verify_public=lambda: intents.matches_public(provider, durable["candidate"], verified_archive))
     artifact.write_json(args.checkpoint / "promotion-record.json", result)
     return {"action": "promote", "source_commit": source, "version_id": version_id}
 

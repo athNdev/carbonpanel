@@ -8,6 +8,7 @@ from pathlib import Path
 import unittest
 import shutil
 from unittest.mock import patch
+import zipfile
 
 from scripts import cloudflare_workers_promotion as promotion
 from scripts import public_demo_artifact as artifact
@@ -33,6 +34,8 @@ class Worker:
         self.message = None
         self.uploads = 0
         self.activations = []
+        self.public_files = {}
+        self.public_probes = []
 
     def upload_static_version(self, files, annotations):
         assert "demo.json" in files and "index.html" in files and annotations.get("workers/message")
@@ -68,6 +71,10 @@ class Worker:
     def recent_deployment_ids(self):
         return self.history[:2]
 
+    def public_file_digest(self, path):
+        self.public_probes.append(path)
+        return self.public_files[path]
+
 
 class WorkerRolloutTest(unittest.TestCase):
     def setUp(self):
@@ -91,6 +98,9 @@ class WorkerRolloutTest(unittest.TestCase):
         manifest = artifact.read_json(case.candidate / "artifact" / artifact.MANIFEST_NAME)
         self.provider = Worker(artifact.read_json(self.approved), artifact.read_json(case.record),
                                manifest["demo_stamp"]["version"])
+        with zipfile.ZipFile(self.args.candidate / f"public-demo-{fixtures.COMMIT}.zip") as archive:
+            self.provider.public_files = {f"/{name}": artifact.sha256_bytes(archive.read(name))
+                                          for name in intents.PROBES}
         self.args.phase = "prepare"
         approval = {name: str(index) for index, name in enumerate(intents.APPROVAL_IDS, 1)}
         artifact.write_json(self.args.scratch / "approved-inputs.json",
@@ -113,6 +123,7 @@ class WorkerRolloutTest(unittest.TestCase):
         self.assertEqual(self.execute([self.index, self.index])["action"], "promote")
         self.assertEqual(self.provider.uploads, 1)
         self.assertEqual(self.provider.activations, [VERSION])
+        self.assertEqual(self.provider.public_probes, ["/demo.json", "/version.json", "/index.html"])
         record = artifact.read_json(self.args.checkpoint / "promotion-record.json")
         self.assertEqual(record["deployment"]["version_id"], VERSION)
         self.assertEqual(record["public"]["version"], self.provider.version)
@@ -173,6 +184,50 @@ class WorkerRolloutTest(unittest.TestCase):
         with self.assertRaisesRegex(promotion.PromotionError, "rolled back"):
             self.execute([self.index, self.index])
         self.assertEqual(self.provider.activations, [VERSION, self.provider.previous["version_id"]])
+        self.assertFalse((self.args.checkpoint / "promotion-record.json").exists())
+
+    def test_wrong_index_with_correct_public_stamps_never_acknowledges(self):
+        self.provider.public_files["/index.html"] = artifact.sha256_bytes(b"<html>unrelated</html>")
+        with self.assertRaisesRegex(promotion.PromotionError, "public content disagrees.*rolled back"):
+            self.execute([self.index, self.index])
+        self.assertEqual(self.provider.public_probes, ["/demo.json", "/version.json", "/index.html"])
+        self.assertEqual(self.provider.activations, [VERSION, self.provider.previous["version_id"]])
+        self.assertFalse((self.args.checkpoint / "promotion-record.json").exists())
+
+    def test_inconclusive_public_probe_retains_intent_without_acknowledging_or_reverting(self):
+        with patch.object(self.provider, "public_file_digest", side_effect=promotion.PromotionError("timeout")):
+            with self.assertRaisesRegex(promotion.PromotionError, "reconcile the retained intent"):
+                self.execute([self.index, self.index])
+        self.assertEqual(self.provider.activations, [VERSION])
+        self.assertTrue(self.args.intent.is_file())
+        self.assertFalse((self.args.checkpoint / "promotion-record.json").exists())
+
+    def test_redeployment_of_same_version_during_probe_never_acknowledges(self):
+        probe = self.provider.public_file_digest
+
+        def redeploy(path):
+            if path == "/index.html":
+                self.provider.activate(VERSION, message=self.provider.message)
+            return probe(path)
+
+        with patch.object(self.provider, "public_file_digest", side_effect=redeploy):
+            with self.assertRaisesRegex(promotion.PromotionError, "deployment changed during public verification"):
+                self.execute([self.index, self.index])
+        self.assertEqual(self.provider.activations, [VERSION, VERSION])
+        self.assertFalse((self.args.checkpoint / "promotion-record.json").exists())
+
+    def test_lineage_changed_during_probe_never_acknowledges(self):
+        probe = self.provider.public_file_digest
+
+        def replace_predecessor(path):
+            if path == "/index.html":
+                self.provider.history[1] = "intervening"
+            return probe(path)
+
+        with patch.object(self.provider, "public_file_digest", side_effect=replace_predecessor):
+            with self.assertRaisesRegex(promotion.PromotionError, "deployment changed during public verification"):
+                self.execute([self.index, self.index])
+        self.assertEqual(self.provider.activations, [VERSION])
         self.assertFalse((self.args.checkpoint / "promotion-record.json").exists())
 
     def test_host_transport_refuses_tokens_on_public_origins(self):

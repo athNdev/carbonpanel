@@ -475,7 +475,8 @@ def _rollback_after_failure(provider, pinned, candidate_id, failure,
 
 def promote(qualification, version_id, provider, source_commit, recorded_at=None, *,
             expected_previous_version=None, expected_previous_public_version=None,
-            expected_demo_version=None, intent_message=None, expected_previous_deployment=None):
+            expected_demo_version=None, intent_message=None, expected_previous_deployment=None,
+            verify_public=None):
     """Pin the active version, activate the candidate, and prove both swaps.
 
     The active deployment must already serve the qualification's retained
@@ -483,6 +484,8 @@ def promote(qualification, version_id, provider, source_commit, recorded_at=None
     digests. That is the staleness and rollback-identity gate: if another
     promotion happened after the qualification was written, or the active
     version is the pre-annotation legacy rollout, nothing is activated.
+    Intent-backed activation also verifies public archive bytes and the active
+    transaction immediately before recording an acknowledgement.
     """
     decision = validate_qualification(qualification, source_commit)
     require(isinstance(version_id, str) and version_id.strip() == version_id and version_id,
@@ -490,6 +493,8 @@ def promote(qualification, version_id, provider, source_commit, recorded_at=None
 
     pinned = _deployment(provider.active_deployment(), "active", allow_legacy=True)
     if intent_message is not None:
+        require(callable(verify_public) and isinstance(expected_demo_version, str) and expected_demo_version,
+                "activation intent requires public archive verification")
         require(expected_previous_deployment and pinned["deployment_id"] == expected_previous_deployment,
                 "previous deployment transaction differs from the activation intent")
     require(version_id != pinned["version_id"],
@@ -580,12 +585,13 @@ def promote(qualification, version_id, provider, source_commit, recorded_at=None
                 "activated version archive digest disagrees with the uploaded version")
         require(observed["manifest_sha256"] == candidate["manifest_sha256"],
                 "activated version manifest digest disagrees with the uploaded version")
-        after = _identity(provider.public_identity(), "activated")
-        require(after["source_commit"] == source_commit,
-                f"public demo serves {after['source_commit']}, not {source_commit}")
-        if expected_demo_version is not None:
-            require(after["version"] == expected_demo_version,
-                    "activated public version differs from the candidate archive")
+        if intent_message is None:
+            after = _identity(provider.public_identity(), "activated")
+            require(after["source_commit"] == source_commit,
+                    f"public demo serves {after['source_commit']}, not {source_commit}")
+            if expected_demo_version is not None:
+                require(after["version"] == expected_demo_version,
+                        "activated public version differs from the candidate archive")
     except Exception as error:
         _rollback_after_failure(
             provider, pinned, version_id,
@@ -593,10 +599,22 @@ def promote(qualification, version_id, provider, source_commit, recorded_at=None
             written_deployment_id)
 
     if intent_message is not None:
+        try:
+            healthy = verify_public()
+        except PromotionError as error:
+            raise PromotionError(
+                f"cannot confirm public archive bytes; reconcile the retained intent: {error}") from error
+        if not healthy:
+            _rollback_after_failure(provider, pinned, version_id,
+                                    "activated public content disagrees with the candidate archive",
+                                    written_deployment_id)
+        lineage = provider.recent_deployment_ids()
         final = provider.active_deployment()
-        require(final.get("deployment_id") == written_deployment_id and final.get("message") == intent_message
-                and final.get("version_id") == version_id,
+        require(lineage == [written_deployment_id, expected_previous_deployment]
+                and final.get("message") == intent_message
+                and _deployment(final, "final", allow_legacy=True) == observed,
                 "deployment changed during public verification; reconcile the retained intent")
+        after = {"source_commit": source_commit, "version": expected_demo_version}
     return {
         "schema": SCHEMA,
         "recorded_at": recorded_at or utc_now(),
