@@ -27,6 +27,24 @@ export function isPluginLoader(loader: ModLoader): boolean {
 }
 
 /**
+ * Singular operator-facing noun for a loader's content. Kept beside the
+ * directory so tab copy ("Search installed plugins...") cannot drift from
+ * the directory the files are read from.
+ */
+export function contentNounFor(loader: ModLoader): 'mod' | 'plugin' {
+	return isPluginLoader(loader) ? 'plugin' : 'mod';
+}
+
+/**
+ * False for vanilla and unspecified servers: the tab explains that no external
+ * content can be injected instead of asking the backend for a directory the
+ * server does not have.
+ */
+export function canManageContent(loader: ModLoader): boolean {
+	return loader !== ModLoader.VANILLA && loader !== ModLoader.UNSPECIFIED;
+}
+
+/**
  * Catalogs the mods browser offers for a loader. CurseForge browsing targets
  * its Minecraft "Mods" class, so it is not offered for plugin-capable loaders:
  * there is no verified CurseForge plugin class/loader query to route to, and a

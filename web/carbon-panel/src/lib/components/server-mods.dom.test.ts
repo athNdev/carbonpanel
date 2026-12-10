@@ -142,7 +142,8 @@ const installedMod = create(ModSchema, {
 	description: '',
 	version: '1.0.0',
 	enabled: true,
-	fileSize: 1024n
+	fileSize: 1024n,
+	uploadedAt: { seconds: 1700000000n, nanos: 0 }
 });
 
 type ModClient = {
@@ -260,6 +261,135 @@ for (const variant of [
 		}
 	});
 }
+
+for (const variant of [
+	{ label: 'mod', loader: ModLoader.FABRIC, noun: 'mod', directory: 'mods' },
+	{ label: 'plugin', loader: ModLoader.PAPER, noun: 'plugin', directory: 'plugins' }
+] as const) {
+	test(`the loaded ${variant.label} tab searches with the loader noun`, async () => {
+		stubModClient();
+		const ui = mountUiFor(
+			create(ServerSchema, {
+				id: 'srv-1',
+				name: 'survival',
+				containerId: 'container-1',
+				status: ServerStatus.RUNNING,
+				modLoader: variant.loader
+			})
+		);
+		try {
+			await flush();
+			const search = ui.target.querySelector<HTMLInputElement>('input[type="search"]');
+			assert.ok(search, 'the loaded list exposes a search field');
+			assert.equal(search.getAttribute('placeholder'), `Search installed ${variant.noun}s...`);
+		} finally {
+			ui.unmount();
+		}
+	});
+
+	test(`the empty ${variant.label} tab names the loader noun`, async () => {
+		stubModClient({ listMods: async () => ({ mods: [] }) });
+		const ui = mountUiFor(
+			create(ServerSchema, {
+				id: 'srv-1',
+				name: 'survival',
+				containerId: 'container-1',
+				status: ServerStatus.RUNNING,
+				modLoader: variant.loader
+			})
+		);
+		try {
+			await flush();
+			assert.match(ui.target.textContent ?? '', new RegExp(`No ${variant.noun}s installed`));
+			const chip = ui.target.querySelector('.server-tab-title-row span');
+			assert.ok(chip, 'the directory chip renders for content-capable loaders');
+			assert.equal(chip.textContent?.trim(), `${variant.directory}/`);
+		} finally {
+			ui.unmount();
+		}
+	});
+}
+
+test('a vanilla server suppresses the chip and offers a Configuration link', async () => {
+	stubModClient({ listMods: async () => ({ mods: [] }) });
+	const ui = mountUiFor(
+		create(ServerSchema, {
+			id: 'srv-1',
+			name: 'survival',
+			containerId: 'container-1',
+			status: ServerStatus.RUNNING,
+			modLoader: ModLoader.VANILLA
+		})
+	);
+	try {
+		await flush();
+		assert.equal(
+			ui.target.querySelector('.server-tab-title-row span'),
+			null,
+			'a vanilla server has no content directory to advertise'
+		);
+		const configuration = Array.from(ui.target.querySelectorAll('a')).find((link) =>
+			link.textContent?.includes('Open Configuration')
+		);
+		assert.ok(configuration, 'the vanilla empty state points at Configuration');
+		assert.match(configuration.getAttribute('href') ?? '', /\?tab=configuration$/);
+	} finally {
+		ui.unmount();
+	}
+});
+
+test('a load error shows the retry state without filter counts or search', async () => {
+	stubModClient({
+		listMods: async () => {
+			throw new Error('plain failure');
+		}
+	});
+	const ui = mountUiFor(
+		create(ServerSchema, {
+			id: 'srv-1',
+			name: 'survival',
+			containerId: 'container-1',
+			status: ServerStatus.RUNNING,
+			modLoader: ModLoader.FABRIC
+		})
+	);
+	try {
+		await flush();
+		const text = ui.target.textContent ?? '';
+		assert.match(text, /Couldn't load installed mods/);
+		assert.doesNotMatch(text, /All \(/);
+		assert.doesNotMatch(text, /Enabled \(/);
+		assert.doesNotMatch(text, /Disabled \(/);
+		assert.equal(
+			ui.target.querySelector('input[type="search"]'),
+			null,
+			'there is nothing to search while the list failed to load'
+		);
+		assert.ok(
+			Array.from(ui.target.querySelectorAll('button')).some((button) =>
+				button.textContent?.includes('Retry')
+			),
+			'the error state keeps its retry action'
+		);
+	} finally {
+		ui.unmount();
+	}
+});
+
+test('the compact detail line keeps file, size and update date reachable', async () => {
+	stubModClient();
+	const ui = mountUi();
+	try {
+		await flush();
+		const compact = ui.target.querySelector('.compact-detail');
+		assert.ok(compact, 'the row carries the narrow-layout detail line');
+		assert.match(compact.textContent ?? '', /example\.jar/);
+		assert.match(compact.textContent ?? '', /1 KB/);
+		assert.match(compact.textContent ?? '', /2023/);
+	} finally {
+		ui.unmount();
+	}
+});
 
 test('a tagged mod-listing failure adds no component toast', async () => {
 	stubModClient({
