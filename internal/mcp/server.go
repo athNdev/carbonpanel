@@ -14,8 +14,8 @@ import (
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// ServerVersion is independent of the Carbon Panel product release.
-const ServerVersion = "v0.1.0"
+// DevelopmentVersion identifies binaries built without artifact metadata.
+const DevelopmentVersion = "dev"
 
 // ToolOutput is the structured result for every tool. On failure Error is set
 // and the MCP result is marked IsError; on success Result carries the typed
@@ -31,13 +31,17 @@ type ToolOutput struct {
 // additions. Tools are registered before the first connection so capability
 // inference works.
 func NewServer(clients *Clients) *sdkmcp.Server {
+	return newServer(clients, DevelopmentVersion)
+}
+
+func newServer(clients *Clients, version string) *sdkmcp.Server {
 	if clients == nil {
 		panic("mcp.NewServer: nil clients")
 	}
 	s := sdkmcp.NewServer(
 		&sdkmcp.Implementation{
 			Name:        "carbonpanel-mcp",
-			Version:     ServerVersion,
+			Version:     version,
 			Description: "Read-first MCP access to Carbon Panel operator workflows over generated Connect RPCs.",
 		},
 		&sdkmcp.ServerOptions{
@@ -59,7 +63,7 @@ func NewServer(clients *Clients) *sdkmcp.Server {
 
 // Run starts the stdio MCP server using credentials and endpoint from the
 // environment. Both are required; no anonymous or discovered endpoint is used.
-func Run(ctx context.Context) error {
+func Run(ctx context.Context, version string) error {
 	token, err := TokenFromEnv()
 	if err != nil {
 		return err
@@ -75,7 +79,7 @@ func Run(ctx context.Context) error {
 	if err := clients.Verify(ctx); err != nil {
 		return fmt.Errorf("controller authentication verification failed: %w", err)
 	}
-	if err := NewServer(clients).Run(ctx, &sdkmcp.StdioTransport{}); err != nil {
+	if err := newServer(clients, version).Run(ctx, &sdkmcp.StdioTransport{}); err != nil {
 		return fmt.Errorf("mcp stdio server: %w", err)
 	}
 	return nil

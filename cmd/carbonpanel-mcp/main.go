@@ -27,7 +27,7 @@ import (
 //	-X main.commit=<full source commit>
 //	-X main.buildDate=<RFC3339 build time>
 var (
-	version   = "dev"
+	version   = mcp.DevelopmentVersion
 	commit    = "unknown"
 	buildDate = "unknown"
 )
@@ -43,7 +43,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	if err := mcp.Run(ctx); err != nil {
+	if err := mcp.Run(ctx, version); err != nil {
 		log.Printf("carbonpanel-mcp: %v", err)
 		os.Exit(1)
 	}

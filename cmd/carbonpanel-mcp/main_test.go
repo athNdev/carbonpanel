@@ -28,7 +28,7 @@ import (
 // therefore uses the exact production stdio path without a go build in tests.
 func TestMain(m *testing.M) {
 	if os.Getenv("CP_MCP_HELPER") == "1" {
-		if err := mcp.Run(context.Background()); err != nil {
+		if err := mcp.Run(context.Background(), version); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}

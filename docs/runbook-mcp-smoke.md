@@ -112,7 +112,8 @@ The image entrypoint is the canonical `cmd/carbonpanel-mcp` binary. Its build
 metadata is injected with the **real** main-package variables at core head
 `7e6b1216`: `-X main.version -X main.commit -X main.buildDate`; the binary's
 `-version` flag prints them. The same values are OCI config labels checked in
-section 1.
+section 1. The smoke checks the CLI and the MCP initialize response against
+the requested artifact version before it lists or calls any tools.
 
 The packaged container must be tested as a container. A host Python mock bound
 to runner loopback is **not** reachable from a default-bridge MCP container, so
@@ -130,6 +131,7 @@ docker run -d --name "$fixture" --network "$network" \
   --network-alias panel-fixture "mcp-smoke-fixture:${GITHUB_RUN_ID}"
 # wait for GET /ready on 127.0.0.1:8080 inside the fixture container, then:
 python3 scripts/mcp_stdio_smoke.py --expect-tool list_servers \
+  --expect-version '<PINNED_MCP_VERSION>' \
   --call-tool list_servers --url http://panel-fixture:8080 \
   --evidence mcp-stdio-smoke.json -- \
   docker run -i --rm --network "$network" \
@@ -162,7 +164,9 @@ reports `blocked` with evidence instead of claiming success.
 The build-only report records the local image ID used for the container and
 includes the stdio driver's handshake, tool names and scoped call result under
 `stdio_smoke`. The runner removes its fixture, network and automatically tagged
-images. Cleanup failure fails the smoke and retains the report. Images selected
+images. Pass `--version` to test a specific artifact version, including when
+reusing a previously built image with `--skip-build`.
+Cleanup failure fails the smoke and retains the report. Images selected
 with `--image-tag`, `--mock-tag` or `--skip-build` remain available to the caller.
 
 ## 4. Read-only smoke on a disposable fixture
