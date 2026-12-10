@@ -56,8 +56,10 @@ write was involved.
   [world_preservation_test.go](../../internal/bluemapdiscovery/world_preservation_test.go);
   remote nodes have no controller fallback.
 - OSS-357 remains **In Progress**: renderer-owned process RAM and on-disk tile
-  storage are unmeasured. No renderer binary, container or real tile dataset is
-  available and live host/deployment work is prohibited. This is an exact
+  storage were measured on 2026-12-10 (OSS-357 comment 12017: peak RSS
+  844,165,120 B across the live renderer; 184 tile files / 21,432,319 B on
+  disk). The remaining gate is the live-browser receipt for layers, POIs,
+  regions, dimension switching and coordinate deep links. This is an exact
   blocker, not a passed gate or a universal memory claim.
 
 All browser evidence is fixture-backed: Connect RPC responses and the map iframe
