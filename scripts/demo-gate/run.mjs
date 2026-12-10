@@ -455,6 +455,16 @@ async function waitForCount(page, title, target, timeout) {
   );
 }
 
+/**
+ * The destination a declared redirect route reaches after its client-side
+ * load redirect. `href` may be relative (a route sample) or absolute.
+ */
+export function redirectTarget(route, href) {
+  const { pathname } = new URL(href, 'http://demo.invalid');
+  const id = decodeURIComponent(pathname.split('/')[2] ?? '');
+  return route.redirect.to.replace(':id', encodeURIComponent(id));
+}
+
 async function deepLinkTarget(page, state, origin, route, staticPaths, routeSamples = {}) {
   if (Object.hasOwn(routeSamples, route.path)) return routeSamples[route.path];
   if (!route.dynamic) return route.path;
@@ -650,6 +660,33 @@ export async function runArtifactGate({
         assert(response?.status() === 200, `${route.path} returned ${response?.status()}`);
         await page.locator('#carbon-main, main').first().waitFor({ timeout: 20000 });
         await assertNoErrorPage(page);
+        if (route.redirect) {
+          // adapter-static answers the deep link with the SPA shell (HTTP 200);
+          // the redirect happens in the client router via replaceState, so poll
+          // the location instead of waiting for a navigation event.
+          const target = new URL(redirectTarget(route, href), origin);
+          const expectedSearch = Object.fromEntries(target.searchParams);
+          await page.waitForFunction(
+            ({ pathname, search }) => {
+              if (location.pathname !== pathname) return false;
+              const params = new URLSearchParams(location.search);
+              return Object.entries(search).every(([key, value]) => params.get(key) === value);
+            },
+            { pathname: target.pathname, search: expectedSearch },
+            { timeout: 20000 },
+          );
+          const finalUrl = new URL(page.url());
+          assert(
+            finalUrl.pathname === target.pathname,
+            `${route.path} ended at ${finalUrl.pathname}, expected ${target.pathname}`,
+          );
+          for (const [key, value] of Object.entries(expectedSearch)) {
+            assert(
+              finalUrl.searchParams.get(key) === value,
+              `${route.path} final URL ${finalUrl.pathname}${finalUrl.search} is missing ${key}=${value}`,
+            );
+          }
+        }
         if (route.probe) {
           await page.locator(route.probe).first().waitFor({ state: 'visible', timeout: 20000 });
         }

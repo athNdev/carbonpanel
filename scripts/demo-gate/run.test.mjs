@@ -12,6 +12,7 @@ import {
   assertTargetCompatible,
   demoJourneyName,
   parseArgs,
+  redirectTarget,
   renderReport,
   writeReports,
 } from './run.mjs';
@@ -356,5 +357,24 @@ test('report renders an unrecognised check status as unknown', () => {
   assert.ok(text.includes('| baseline.mystery | baseline | unknown | odd status |'), text);
   assert.ok(!text.includes('| undefined |'), text);
   assert.ok(!text.includes('| null |'), text);
+});
+
+test('redirectTarget substitutes and encodes the visited id', () => {
+  const route = {
+    path: '/servers/:id/players',
+    redirect: { status: 307, to: '/servers/:id?tab=players' },
+  };
+  assert.equal(
+    redirectTarget(route, '/servers/demo-server-vanilla/players'),
+    '/servers/demo-server-vanilla?tab=players',
+  );
+  assert.equal(
+    redirectTarget(route, '/servers/team%20alpha/players'),
+    '/servers/team%20alpha?tab=players',
+  );
+  assert.equal(
+    redirectTarget(route, 'http://127.0.0.1:4321/servers/team%20alpha/players'),
+    '/servers/team%20alpha?tab=players',
+  );
 });
 
