@@ -93,7 +93,7 @@ func sweep(ctx context.Context, store *storage.Store, log *logger.Logger, now ti
 			continue
 		}
 		err = applyBatch(ctx, store, log, server, batch, publish, preflight, resolver)
-		if lockHeld(err) {
+		if !errors.Is(err, ErrCompensationIncomplete) && lockHeld(err) {
 			if log != nil {
 				log.Warn("Staged batch %s for server %s waits because a lifecycle or data-path lock is held", batch.ID, server.ID)
 			}
@@ -682,10 +682,15 @@ func transitionBatchConfig(ctx context.Context, store *storage.Store, id, event 
 	return cfg, nil
 }
 
-// Incomplete compensation keeps the journal lock so recovery restores the
-// remaining applied rows before the scheduler can retry the batch.
+// ErrCompensationIncomplete signals that this attempt retained its journal
+// lock after failing to restore the preceding state.
+var ErrCompensationIncomplete = errors.New("staged batch compensation incomplete")
+
 func compensationOutcome(cause, undoErr error) (bool, error) {
-	return undoErr != nil, errors.Join(cause, undoErr)
+	if undoErr == nil {
+		return false, cause
+	}
+	return true, errors.Join(cause, fmt.Errorf("%w: %w", ErrCompensationIncomplete, undoErr))
 }
 
 func undoApply(ctx context.Context, store *storage.Store, restore func() error, configs []*storage.StagedConfigChange, runtimes []*storage.StagedRuntimeChange, contentIDs []string, routings []*storage.StagedRoutingChange) error {

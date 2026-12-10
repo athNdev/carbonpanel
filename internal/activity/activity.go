@@ -139,8 +139,8 @@ type Entry struct {
 	RequestID  string
 }
 
-// Log appends one audit record. Failures are returned; callers log and
-// continue — auditing must never break the operation being audited.
+// Log appends one audit record and returns any write error. Best-effort callers
+// can log and continue. Transactional callers return the error to abort the commit.
 func Log(db *gorm.DB, e Entry) error {
 	return db.Create(&storage.ActivityLog{
 		ID:         uuid.New().String(),
