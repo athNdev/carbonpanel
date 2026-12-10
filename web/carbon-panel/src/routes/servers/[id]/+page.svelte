@@ -71,7 +71,8 @@ one at https://mozilla.org/MPL/2.0/.
 	import { ServerStatus, ModLoader } from '$lib/proto/carbonpanel/v1/common_pb';
 	import type { GetServerRoutingResponse } from '$lib/proto/carbonpanel/v1/proxy_pb';
 
-	import { enumToString, formatBytes } from '$lib/utils';
+	import { enumToString } from '$lib/utils';
+	import { formatBinaryBytes } from '$lib/utils/format-binary-bytes';
 	import { effectiveLoader, isModpackPlatform } from '$lib/utils/mod-loader';
 	import { copyToClipboard as copyText } from '$lib/utils/clipboard';
 	import {
@@ -788,9 +789,9 @@ one at https://mozilla.org/MPL/2.0/.
 							<span class="text-muted-foreground">RAM</span>
 							<span class="text-foreground">
 								{#if server.status !== ServerStatus.CREATING}
-									{server.memoryUsage ? formatBytes(Number(server.memoryUsage) * 1024 ** 2) : '—'} /
+									{formatBinaryBytes(Number(server.memoryUsage) * 1024 ** 2)} /
 								{/if}
-								{memoryLimit.bytes > 0 ? formatBytes(memoryLimit.bytes) : '—'}
+								{formatBinaryBytes(memoryLimit.bytes)}
 							</span>
 						</div>
 						<div class="telemetry-track mt-1.5" aria-hidden="true">
