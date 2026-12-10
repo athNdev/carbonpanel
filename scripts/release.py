@@ -2603,9 +2603,11 @@ def channel_move_decision(channel, candidate_commit, candidate_digest,
     """Return (action, reason, target_digest) for one channel move.
 
     action is publish (including an idempotent convergence of a partial move),
-    noop (alias already at the verified digest), rollback (preserve the previous
-    verified digest after a failed candidate) or refuse. No action ever
-    overwrites an immutable version tag or deletes a tag.
+    noop (alias already at the verified digest), already-bound (Nightly already
+    publishes this exact commit at the verified digest, so a scheduled rebuild
+    has nothing to move), rollback (preserve the previous verified digest after
+    a failed candidate) or refuse. No action ever overwrites an immutable
+    version tag or deletes a tag.
     """
     if channel not in CHANNEL_MOVABLE:
         return "refuse", "unknown channel", ""
@@ -2730,11 +2732,16 @@ def _channel_alias_transition(channel, candidate_commit, candidate_digest,
     # docs keep the historical refusal: their digest is identity, not a
     # rebuild target.
     if previous_commit == candidate_commit:
-        if channel == "nightly":
+        if channel != "nightly":
+            return "refuse", "previous binding is not a distinct full-SHA commit", bound_digest
+        # Claim already-bound only when every observed registry still holds the
+        # bound digest. A partial move (one registry on the rebuilt candidate) is
+        # not "already published"; it falls through to the convergence path so
+        # the aliases meet on one digest instead of being described as healthy.
+        if set(present) == set(alias_observations) and set(present.values()) == {bound_digest}:
             return ("already-bound",
                     "nightly is already published for this commit at the verified digest",
                     bound_digest)
-        return "refuse", "previous binding is not a distinct full-SHA commit", bound_digest
     checker = ancestry or commit_is_ancestor
     if not checker(previous_commit, candidate_commit):
         return ("refuse",

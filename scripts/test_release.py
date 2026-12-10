@@ -2359,6 +2359,31 @@ class ChannelPromotionTests(unittest.TestCase):
         self.assertEqual(action, "noop")
         self.assertEqual(target, self.DIGEST)
 
+    def test_same_commit_partial_alias_move_converges_instead_of_claiming_already_bound(self):
+        # One registry already holds the rebuilt candidate digest: the channel is
+        # not "already published at the verified digest", so the move converges.
+        aliases = {"docker_hub": ("present", {"digest": self.DIGEST}),
+                   "ghcr": ("present", {"digest": self.PREV_DIGEST})}
+        action, _, target = self.make_move(
+            alias_observations=aliases,
+            previous={"commit": self.CANDIDATE, "digest": self.PREV_DIGEST, "bound": True},
+            ancestry=lambda older, newer: True)
+        self.assertEqual(action, "publish")
+        self.assertEqual(target, self.DIGEST)
+
+    def test_same_commit_with_absent_alias_is_not_already_bound(self):
+        # A registry with no alias observation cannot be described as holding the
+        # bound digest either.
+        aliases = {"docker_hub": ("present", {"digest": self.PREV_DIGEST}),
+                   "ghcr": ("absent", None)}
+        action, _, target = self.make_move(
+            alias_observations=aliases,
+            previous={"commit": self.CANDIDATE, "digest": self.PREV_DIGEST, "bound": True},
+            ancestry=lambda older, newer: True)
+        self.assertNotEqual(action, "already-bound")
+        self.assertEqual(action, "publish")
+        self.assertEqual(target, self.DIGEST)
+
     def test_descendant_commit_publishes_over_bound_previous(self):
         action, reason, target = self.make_move(
             alias_observations=self.aliases(),
