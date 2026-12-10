@@ -143,6 +143,16 @@ jobs:
       - name: Run Windows files and listener tests
         run: go test -count=1 ./pkg/files ./internal/config ./internal/proxy ./internal/module
 
+      # The clean-profile and evidence guards are fixture-only: they parse and
+      # exercise pure helpers, touch no services and require no elevation.
+      - name: No-UAC clean-profile guard
+        shell: pwsh
+        run: ./scripts/test-windows-clean-profile-ci.ps1
+
+      - name: No-UAC verification evidence guard
+        shell: pwsh
+        run: ./scripts/test-windows-verification-evidence.ps1
+
   lint-backend:
     name: Backend Lint & Vet
     runs-on: ubuntu-latest
@@ -420,6 +430,10 @@ jobs:
       - name: World View scope and session recovery (Chromium)
         working-directory: scripts/manual-review/e2e
         run: node worldview-scoped-denial-check.mjs
+
+      - name: World View five-state acceptance matrix (Chromium)
+        working-directory: scripts/manual-review/e2e
+        run: node worldview-five-state-matrix.mjs
 
       - name: Local administrator OIDC linking (Chromium)
         working-directory: web/carbon-panel
