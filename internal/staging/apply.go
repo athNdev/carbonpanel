@@ -183,26 +183,25 @@ func applyBatch(ctx context.Context, store *storage.Store, log *logger.Logger, s
 			}
 			if commitErr != nil {
 				if restore != nil {
-					return false, errors.Join(commitErr, restore())
+					return compensationOutcome(commitErr, restore())
 				}
 				return false, commitErr
 			}
 		}
 		applied := make([]*storage.StagedConfigChange, 0, len(configs))
 		for _, cfg := range configs {
-			rec, applyErr := store.ApplyStagedConfigChange(ctx, cfg.ID)
+			rec, applyErr := transitionBatchConfig(ctx, store, cfg.ID, activity.EventStagedConfigApply)
 			if applyErr != nil {
-				return false, errors.Join(applyErr, undoApply(ctx, store, restore, applied, nil, nil, nil))
+				return compensationOutcome(applyErr, undoApply(ctx, store, restore, applied, nil, nil, nil))
 			}
 			applied = append(applied, rec)
-			recordConfigActivity(ctx, store, rec, activity.EventStagedConfigApply)
 		}
 		runtimeApplied := make([]*storage.StagedRuntimeChange, 0, len(runtimes))
 		runtimeEngineChanged := false
 		for _, runtimeRow := range runtimes {
 			rec, updated, applyErr := store.ApplyStagedRuntimeChange(ctx, runtimeRow.ID)
 			if applyErr != nil {
-				return false, errors.Join(applyErr, undoApply(ctx, store, restore, applied, runtimeApplied, nil, nil))
+				return compensationOutcome(applyErr, undoApply(ctx, store, restore, applied, runtimeApplied, nil, nil))
 			}
 			*server = *updated
 			runtimeApplied = append(runtimeApplied, rec)
@@ -218,7 +217,7 @@ func applyBatch(ctx context.Context, store *storage.Store, log *logger.Logger, s
 		for _, routingRow := range routings {
 			rec, updated, applyErr := store.ApplyStagedRoutingChange(ctx, routingRow.ID)
 			if applyErr != nil {
-				return false, errors.Join(applyErr, undoApply(ctx, store, restore, applied, runtimeApplied, nil, routingApplied))
+				return compensationOutcome(applyErr, undoApply(ctx, store, restore, applied, runtimeApplied, nil, routingApplied))
 			}
 			*server = *updated
 			routingApplied = append(routingApplied, rec)
@@ -228,7 +227,7 @@ func applyBatch(ctx context.Context, store *storage.Store, log *logger.Logger, s
 		}
 		moduleIDs, undoModules, modErr := applyStagedModules(ctx, store, server, content, resolver)
 		if modErr != nil {
-			return false, errors.Join(modErr, undoApply(ctx, store, restore, applied, runtimeApplied, nil, routingApplied))
+			return compensationOutcome(modErr, undoApply(ctx, store, restore, applied, runtimeApplied, nil, routingApplied))
 		}
 		plan := PlanFor(server.Status, len(applied) > 0 || runtimeEngineChanged || routingRecreate)
 		plan.ModuleIDs = moduleIDs
@@ -241,7 +240,7 @@ func applyBatch(ctx context.Context, store *storage.Store, log *logger.Logger, s
 		pendingWork := len(applied) > 0 || len(runtimeApplied) > 0 || len(routingApplied) > 0 || len(content) > 0 || len(moduleIDs) > 0
 		if pendingWork && plan.NeedsPublish() {
 			if publish == nil {
-				return false, errors.Join(errors.New("staged batch needs a container publish"), undoApply(ctx, store, moduleRestore(undoModules, restore), applied, runtimeApplied, nil, routingApplied))
+				return compensationOutcome(errors.New("staged batch needs a container publish"), undoApply(ctx, store, moduleRestore(undoModules, restore), applied, runtimeApplied, nil, routingApplied))
 			}
 			if pubErr := publish(ctx, server, plan); pubErr != nil {
 				if IsUncertainPublish(pubErr) {
@@ -254,7 +253,7 @@ func applyBatch(ctx context.Context, store *storage.Store, log *logger.Logger, s
 					}
 					return true, pubErr
 				}
-				return false, errors.Join(pubErr, undoApply(ctx, store, moduleRestore(undoModules, restore), applied, runtimeApplied, nil, routingApplied))
+				return compensationOutcome(pubErr, undoApply(ctx, store, moduleRestore(undoModules, restore), applied, runtimeApplied, nil, routingApplied))
 			}
 		}
 		for i := range content {
@@ -653,20 +652,40 @@ func stagedModuleConflict(ctx context.Context, store *storage.Store, server *sto
 	return nil
 }
 
-// recordConfigActivity records the database transition even when the later
-// container publish is uncertain. Never include old or new configuration values.
-func recordConfigActivity(ctx context.Context, store *storage.Store, cfg *storage.StagedConfigChange, event string) {
-	properties, _ := json.Marshal(map[string]string{"batch_id": cfg.BatchID})
-	entry := activity.Entry{Event: event, SubjectTyp: "staged_config", SubjectID: cfg.ID, ServerID: cfg.ServerID, Properties: string(properties)}
-	if user := auth.GetUserFromContext(ctx); user != nil {
-		entry.ActorID, entry.ActorName = user.ID, user.Username
+// The audit describes a live database transition even if container publication
+// is uncertain. Both writes must commit together, including during recovery.
+func transitionBatchConfig(ctx context.Context, store *storage.Store, id, event string) (*storage.StagedConfigChange, error) {
+	var cfg *storage.StagedConfigChange
+	err := store.Transaction(ctx, func(tx *storage.Store) error {
+		var err error
+		switch event {
+		case activity.EventStagedConfigApply:
+			cfg, err = tx.ApplyStagedConfigChange(ctx, id)
+		case activity.EventStagedConfigRevert:
+			cfg, err = tx.RevertStagedConfigApplyToStaged(ctx, id)
+		default:
+			return fmt.Errorf("unsupported staged config transition %q", event)
+		}
+		if err != nil {
+			return err
+		}
+		properties, _ := json.Marshal(map[string]string{"batch_id": cfg.BatchID})
+		entry := activity.Entry{Event: event, SubjectTyp: "staged_config", SubjectID: cfg.ID, ServerID: cfg.ServerID, Properties: string(properties)}
+		if user := auth.GetUserFromContext(ctx); user != nil {
+			entry.ActorID, entry.ActorName = user.ID, user.Username
+		}
+		return activity.Log(tx.DB(), entry)
+	})
+	if err != nil {
+		return nil, err
 	}
-	auditCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-	defer cancel()
-	db := store.DB().WithContext(auditCtx)
-	if err := activity.Log(db, entry); err != nil {
-		db.Logger.Warn(auditCtx, "failed to record %s for staged config %s: %v", event, cfg.ID, err)
-	}
+	return cfg, nil
+}
+
+// Incomplete compensation keeps the journal lock so recovery restores the
+// remaining applied rows before the scheduler can retry the batch.
+func compensationOutcome(cause, undoErr error) (bool, error) {
+	return undoErr != nil, errors.Join(cause, undoErr)
 }
 
 func undoApply(ctx context.Context, store *storage.Store, restore func() error, configs []*storage.StagedConfigChange, runtimes []*storage.StagedRuntimeChange, contentIDs []string, routings []*storage.StagedRoutingChange) error {
@@ -675,12 +694,9 @@ func undoApply(ctx context.Context, store *storage.Store, restore func() error, 
 		failed = restore()
 	}
 	for _, cfg := range configs {
-		reverted, err := store.RevertStagedConfigApplyToStaged(ctx, cfg.ID)
-		if err != nil {
+		if _, err := transitionBatchConfig(ctx, store, cfg.ID, activity.EventStagedConfigRevert); err != nil {
 			failed = errors.Join(failed, err)
-			continue
 		}
-		recordConfigActivity(ctx, store, reverted, activity.EventStagedConfigRevert)
 	}
 	for _, runtimeRow := range runtimes {
 		if _, err := store.RevertStagedRuntimeApplyToStaged(ctx, runtimeRow.ID); err != nil {
