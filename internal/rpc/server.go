@@ -309,10 +309,10 @@ func (s *Server) setupHandler() {
 	// Docker daemon auto-detect scan across local network interfaces
 	mux.Handle("/api/v1/nodes/scan", handlers.NewNodeScanHandler(s.store, s.authManager, s.enforcer, s.log))
 
-	// Online mod search and 1-click install endpoints (MINE-25). This legacy
-	// JSON adapter delegates to the same shared operation as the generated
-	// ModBrowseService and is retained for the ADR 0012 deprecation window.
-	mux.Handle("/api/v1/servers/", s.modBrowseManager)
+	// Online mod search and 1-click install endpoints (MINE-25) are retired.
+	// The paths stay mounted for one release so old clients receive 410 Gone
+	// with the generated ModBrowseService successor, never a silent 404.
+	mux.Handle("/api/v1/servers/", handlers.NewDeprecatedModBrowseHandler(s.modBrowseManager))
 
 	// Packwiz Modpack Studio and Server Deployment Engine (MINE-30, MINE-31).
 	// The compatibility adapter and generated PackwizService share one operation.
@@ -766,7 +766,14 @@ func extractObjectID(req connect.AnyRequest, fieldName string) string {
 		return "*"
 	}
 	val := msg.ProtoReflect().Get(fd)
-	if str := val.String(); str != "" {
+	str := val.String()
+	// "none" is the ModBrowseService sentinel for the global catalog. The
+	// retired REST adapter mapped it to "*"; normalize it only for those
+	// procedures so no other server-scoped denial is relaxed.
+	if fieldName == "server_id" && str == "none" && strings.HasPrefix(req.Spec().Procedure, "/carbonpanel.v1.ModBrowseService/") {
+		return "*"
+	}
+	if str != "" {
 		return str
 	}
 	return "*"
