@@ -162,6 +162,10 @@ class WorkerRolloutTest(unittest.TestCase):
                     ".github/workflows/public-demo-worker-rollout.yml").read_text(encoding="utf-8-sig")
         qualify, activate = workflow.split("\n  activate:", 1)
         self.assertIn("vars.PUBLIC_DEMO_AUTOMATIC_ROLLOUT == 'true'", qualify)
+        self.assertIn("${{ github.event.workflow_run.workflow_id }}", qualify)
+        self.assertIn("actions/workflows/public-demo-artifact.yml", qualify)
+        self.assertLess(qualify.index('test "$workflow" = "$PACKAGING_WORKFLOW"'),
+                        qualify.index("actions/download-artifact"))
         self.assertIn("scripts/demo-gate/run.mjs", qualify)
         self.assertNotIn("PUBLIC_DEMO_WORKERS_TOKEN", qualify)
         self.assertNotIn("environment: public-demo", qualify)

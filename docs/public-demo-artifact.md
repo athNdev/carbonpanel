@@ -391,8 +391,9 @@ After packaging, the preflight re-reads the public Nightly index and checks
 candidate ancestry against the deployed rollback source. It reads the
 public demo's source and version anonymously and discovers a
 `public-demo-last-good-<sha>` artifact from a completed, successful, approved
-Worker rollout on this repository's main branch. The run's first attempt must
-have produced the artifact. Conflicting receipts and a changing public
+Worker rollout on this repository's main branch. Discovery checks the
+producer's GitHub workflow ID and requires a successful first attempt.
+Conflicting receipts and a changing public
 identity hold the candidate. The repository variable
 `PUBLIC_DEMO_LAST_GOOD_ARTIFACT_ID` is the optional operator seed for first
 bootstrap or controlled recovery. It is used only when no approved routine
@@ -417,8 +418,9 @@ the preflight passed. This workflow has no deployment step.
 
 ### Protected Worker rollout
 
-A separate `public-demo-worker-rollout.yml` reads the exact successful main
-packaging run. It downloads the decision for that attempt and the immutable
+A separate `public-demo-worker-rollout.yml` verifies the triggering GitHub
+workflow ID before reading the exact successful main packaging run. It
+downloads the decision for that attempt and the immutable
 package for its source commit. The read-only job checks the archive and the
 packaged browser bytes and runs the public gate on a disposable origin. A
 packaging hold or missing qualification evidence leaves activation untouched.

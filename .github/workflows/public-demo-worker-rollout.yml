@@ -22,7 +22,6 @@ jobs:
     if: >-
       vars.PUBLIC_DEMO_AUTOMATIC_ROLLOUT == 'true' &&
       github.run_attempt == '1' &&
-      github.event.workflow_run.path == '.github/workflows/public-demo-artifact.yml' &&
       github.event.workflow_run.head_branch == 'main' &&
       github.event.workflow_run.head_repository.full_name == github.repository &&
       github.event.workflow_run.conclusion == 'success'
@@ -45,7 +44,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PACKAGING_RUN: ${{ github.event.workflow_run.id }}
           PACKAGING_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          PACKAGING_WORKFLOW: ${{ github.event.workflow_run.workflow_id }}
         run: |
+          workflow=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/public-demo-artifact.yml" --jq '.id')
+          [[ "$workflow" =~ ^[1-9][0-9]*$ ]]
+          test "$workflow" = "$PACKAGING_WORKFLOW"
           gh api --paginate --slurp \
             "repos/$GITHUB_REPOSITORY/actions/runs/$PACKAGING_RUN/artifacts?per_page=100" \
             > "$RUNNER_TEMP/packaging-artifacts.json"

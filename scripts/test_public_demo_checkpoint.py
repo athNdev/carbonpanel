@@ -16,7 +16,8 @@ def identity(source):
 
 
 def run(number, **override):
-    return {"id": number, "run_attempt": 1, "path": preflight.ROLLOUT_WORKFLOW,
+    return {"id": number, "run_attempt": 1, "workflow_id": 93,
+            "path": "org/repo/.github/workflows/public-demo-worker-rollout.yml@main",
             "event": "workflow_run", "head_branch": "main", "status": "completed",
             "conclusion": "success", "repository": {"id": 2}, "head_repository": {"id": 2},
             **override}
@@ -43,6 +44,8 @@ class CheckpointDiscoveryTest(unittest.TestCase):
             self.assertTrue(paginate)
             name = path.split("name=", 1)[1].split("&", 1)[0]
             return [{"artifacts": [item]} for item in self.artifacts if item["name"] == name]
+        if path == f"repos/{REPO}/actions/workflows/public-demo-worker-rollout.yml":
+            return {"id": 93}
         number = int(path.split("/runs/", 1)[1].split("/", 1)[0])
         if path.endswith("/attempts/1"):
             return self.runs[number]
@@ -96,7 +99,7 @@ class CheckpointDiscoveryTest(unittest.TestCase):
                           bundle(NEXT, 23, 53, expired=True), bundle(
                               NEXT, 24, 54, workflow_run={
                                   "id": 54, "head_branch": "main", "repository_id": 2, "head_repository_id": 9})]
-        self.runs = {51: run(51), 52: run(52, path=".github/workflows/other.yml")}
+        self.runs = {51: run(51), 52: run(52, workflow_id=94)}
         self.approved_runs = {52, 53, 54}
         self.assertIn("no retained approved checkpoint", self.resolve(NEXT)["hold"])
         self.assertNotIn(f"repos/{REPO}/actions/runs/53/attempts/1", self.api_calls)

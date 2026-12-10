@@ -14,7 +14,7 @@ from scripts import public_demo_artifact as artifact
 
 DEMO_ORIGIN = "https://demo.carbonpanel.dev"
 CHECKPOINT_SCHEMA = "carbon-panel-public-demo-checkpoint-selection/v1"
-ROLLOUT_WORKFLOW = ".github/workflows/public-demo-worker-rollout.yml"
+ROLLOUT_WORKFLOW = "public-demo-worker-rollout.yml"
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -110,6 +110,7 @@ def discover_checkpoint(repository, repository_id, bootstrap_id,
     name = f"public-demo-last-good-{source}"
     pages = github(f"{root}/artifacts?name={name}&per_page=100", paginate=True)
     matches = {}
+    workflow_id = None
     for page in pages:
         for item in page["artifacts"]:
             if item["name"] != name or item["expired"] is not False:
@@ -122,9 +123,13 @@ def discover_checkpoint(repository, repository_id, bootstrap_id,
             artifact.require(type(run_id) is int and run_id > 0 and
                              type(identifier) is int and identifier > 0,
                              "checkpoint artifact has invalid run metadata")
+            if workflow_id is None:
+                workflow_id = github(f"{root}/workflows/{ROLLOUT_WORKFLOW}")["id"]
+                artifact.require(type(workflow_id) is int and workflow_id > 0,
+                                 "checkpoint rollout workflow has invalid metadata")
             attempt = github(f"{root}/runs/{run_id}/attempts/1")
             if not (attempt["id"] == run_id and attempt["run_attempt"] == 1 and
-                    attempt["path"] == ROLLOUT_WORKFLOW and attempt["event"] == "workflow_run" and
+                    attempt["workflow_id"] == workflow_id and attempt["event"] == "workflow_run" and
                     attempt["head_branch"] == "main" and attempt["status"] == "completed" and
                     attempt["conclusion"] == "success" and
                     str(attempt["repository"]["id"]) == repository_id and
