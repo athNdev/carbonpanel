@@ -43,8 +43,8 @@ sources:
 - Retain the prior qualified manifest, archive and receipt; the candidate must
   descend from it. On failure restore the retained bytes and revalidate, never
   rebuilding a historical SHA.
-- The read-only lane uploads only a `public-demo-<full-sha>` staging artifact.
-  It is independent of Pages, Stable scheduling and `/docs/candidate/<sha>/` and performs no deploy, registry alias, release, DNS or credential creation.
+- Read-only packaging retains staged bytes and a decision, separate from Pages, Stable and registry writes.
+  A pinned checkpoint ties retained bytes and public version to an acknowledged deployment. Missing checkpoints and stale Nightlies hold; malformed evidence fails.
 - Cloudflare Workers activation requires explicit numeric 100% traffic, prefers
   deployment ids, rolls back only its candidate, and reconciles ambiguous
   rollbacks read-only; callers serialize; provider and public must agree.

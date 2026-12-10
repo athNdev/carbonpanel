@@ -68,9 +68,10 @@ The workflow's automatic trigger is the completed `Docker Hub CD` run, not the
 mutable index: a publication that succeeds uploads the immutable
 `channel-receipt-<sha>` artifact only after its live version-index verification
 succeeds. A `qualify` job accepts only a successful, same-repository main
-publication run — `Docker Hub CD` itself normally arrives as a `workflow_run`
-completion, so the guard accepts both `workflow_run` and `push` origins — that
-carries an unexpired receipt for the run's exact commit. Any other CD run,
+publication run triggered by successful push CI, the CD schedule or an explicit
+CD dispatch. The unexpired channel receipt in that run names the published SHA,
+which can differ from the workflow's own main tip. Its contents must bind to
+both that SHA and the CD publication run ID. Any other CD run,
 including a verify-only run, produces no artifact, so the demo job is skipped
 rather than built against a stale channel.
 
@@ -379,12 +380,36 @@ python3 -m unittest scripts.test_cloudflare_workers_promotion -v
 
 ## Workflow and commands
 
-`.github/workflows/public-demo-artifact.yml` runs after a successful push CI on
-`main`, or on an explicit dispatch with a full SHA. It has read-only
-`contents`/`actions` permissions, does not join `pages-deploy`, and only uploads
-a workflow artifact. It builds with `scripts/web-demo-build.sh`, asserts that
+`.github/workflows/public-demo-artifact.yml` runs after a qualified main Nightly
+publication, or on explicit main dispatch. It has read-only `contents`/`actions`
+permissions and uploads a staging package plus a separate preflight decision.
+It builds with `scripts/web-demo-build.sh`, asserts that
 `web/carbon-panel/build` stayed absent, and packages
 `web/carbon-panel/demo-build`.
+
+After packaging, the preflight re-reads the public Nightly index and checks
+candidate ancestry against the designated deployed rollback source. The
+repository variable `PUBLIC_DEMO_LAST_GOOD_ARTIFACT_ID` is an operator-maintained
+pointer to an immutable Actions artifact named `public-demo-last-good-<sha>`
+from this repository's main branch. Its bundle must contain exactly one each
+of `public-demo-<sha>.zip`, `public-demo-archive.json`, `public-demo-manifest.json`
+and `promotion-record.json`. The last file must be the Workers adapter's actual
+acknowledged promotion record with matching deployed and public identities.
+The verifier compares its archive and manifest hashes with the retained bytes
+and requires its public version to match the retained archive's verified
+`demo.json` stamp.
+The staging lane cannot issue this record or set the pointer. The deployment
+owner must designate the currently served version after each verified switch
+or restore. A first legacy rollout remains on hold until a qualified v2
+checkpoint exists. The activation adapter must still revalidate the active
+version before any switch.
+
+The run retains `public-demo-preflight-<run>-<attempt>` with `decision.json`
+and any completed recheck or verification evidence. A missing or expired
+checkpoint, stale Nightly or already-served revision produces a successful
+`hold`. Invalid bytes, a staging receipt in the checkpoint, or an operational
+failure produce `error` and fail the job. A `promote` decision indicates that
+the preflight passed. This workflow has no deployment step.
 
 ```sh
 CARBONPANEL_BUILD_PROFILE=demo CARBONPANEL_DEMO_SOURCE=<full-sha> \
