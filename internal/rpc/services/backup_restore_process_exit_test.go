@@ -164,9 +164,25 @@ func TestRestoreProcessExitDuringRemoteDownload(t *testing.T) {
 	t.Log("remote download started with restoring status committed and the world lock held")
 
 	reopened := newRestoreProcessService(t, store, endpoint)
+	operator := NewOperationService(store, logger.New())
+	resolve := func() error {
+		_, err := operator.ResolveOperation(ctx, connect.NewRequest(&v1.ResolveOperationRequest{
+			ServerId: serverID, OperationId: interrupted.ID, Note: "Fixture verified unchanged live world",
+		}))
+		return err
+	}
+	if err := resolve(); connect.CodeOf(err) != connect.CodeFailedPrecondition {
+		t.Fatalf("an unobserved restore must not be released: %v", err)
+	}
 	summary, err := operation.RecoverInterrupted(ctx, store, stoppedRestoreObserver{}, logger.New())
 	if err != nil || summary.NeedsReview != 1 || summary.Recovered != 0 {
 		t.Fatalf("startup recovery should retain the world lock for review: %+v, error=%v", summary, err)
+	}
+	review, err := operator.GetOperation(ctx, connect.NewRequest(&v1.GetOperationRequest{
+		ServerId: serverID, OperationId: interrupted.ID,
+	}))
+	if err != nil || review.Msg.GetOperation().GetNextAction() != string(operation.ActionResolve) {
+		t.Fatalf("interrupted restore should immediately offer operator resolution: %+v, error=%v", review, err)
 	}
 	if recovered, err := reopened.ReconcileInterruptedRestores(ctx); err != nil || recovered != 0 {
 		t.Fatalf("startup must leave the locked restore unsettled: recovered=%d, error=%v", recovered, err)
@@ -184,22 +200,33 @@ func TestRestoreProcessExitDuringRemoteDownload(t *testing.T) {
 		t.Fatalf("locked backup was prematurely settled: %+v", audits)
 	}
 
-	operator := NewOperationService(store, logger.New())
-	if _, err := operator.ResolveOperation(ctx, connect.NewRequest(&v1.ResolveOperationRequest{
-		ServerId: serverID, OperationId: interrupted.ID, Note: "Fixture verified unchanged live world",
-	})); err != nil {
-		t.Fatalf("operator could not resolve the interrupted restore: %v", err)
-	}
-	postResolution, err := store.GetBackupRecord(ctx, backupID)
-	if err != nil {
+	if err := store.DB().Exec(`CREATE TRIGGER fixture_refuse_interruption_audit
+		BEFORE INSERT ON activity_logs WHEN NEW.event = 'backup.restore.interrupted'
+		BEGIN SELECT RAISE(ABORT, 'fixture interruption audit failed'); END`).Error; err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("backup status immediately after operator resolution = %q", postResolution.Status)
-	if _, err := reopened.ReconcileInterruptedRestores(ctx); err != nil {
+	if err := resolve(); connect.CodeOf(err) != connect.CodeInternal {
+		t.Fatalf("expected operator resolution to fail when its audit cannot commit: %v", err)
+	}
+	assertStatus("restoring")
+	stillActive, err = store.GetServerOperation(ctx, interrupted.ID)
+	if err != nil || stillActive.ActiveServer == nil || len(interruptedRestoreAudits(t, store)) != 0 {
+		t.Fatalf("failed resolution changed the lock or audit: %v, error=%v", stillActive, err)
+	}
+	if err := store.DB().Exec("DROP TRIGGER fixture_refuse_interruption_audit").Error; err != nil {
 		t.Fatal(err)
+	}
+	for range 2 {
+		if err := resolve(); err != nil {
+			t.Fatalf("operator could not resolve the interrupted restore: %v", err)
+		}
+	}
+	assertStatus("failed")
+	if err := store.AssertNoServerOperation(ctx, serverID); err != nil {
+		t.Fatalf("successful resolution retained the world lock: %v", err)
 	}
 	if recovered, err := reopened.ReconcileInterruptedRestores(ctx); err != nil || recovered != 0 {
-		t.Fatalf("second reconciliation must have no work: recovered=%d, error=%v", recovered, err)
+		t.Fatalf("startup should find no unsettled restore after resolution: recovered=%d, error=%v", recovered, err)
 	}
 	assertStatus("failed")
 	assertWorld("motd=Live world\n")
@@ -207,7 +234,7 @@ func TestRestoreProcessExitDuringRemoteDownload(t *testing.T) {
 	if len(audits) != 1 || audits[0].SubjectID != backupID || audits[0].ServerID != serverID {
 		t.Fatalf("expected one associated interrupted-restore audit, got %+v", audits)
 	}
-	t.Log("recovery preserved the live world and remote receipt and emitted one audit across two passes")
+	t.Log("failed commit preserved the lock, then repeated resolution settled the backup with one audit")
 
 	retryReady.Store(true)
 	reply, err := reopened.RestoreBackup(ctx, request())

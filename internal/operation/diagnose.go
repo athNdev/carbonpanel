@@ -264,6 +264,9 @@ func DescribeAllAtForNodes(ops []db.ServerOperation, nodes map[string]*db.Node, 
 // the stable reason code. Reason is the human sentence; ReasonCode is what a
 // caller branches on.
 func classify(op *db.ServerOperation, now time.Time) (Outcome, NextAction, ReasonCode, string) {
+	if op.IsInterruptedRestore() {
+		return OutcomeUnknown, ActionResolve, ReasonUncertainEffect, RedactError(op.LastError)
+	}
 	switch op.Phase {
 	case db.ServerOperationComplete:
 		return OutcomeSuccess, ActionNone, ReasonCompleted, "the operation completed and was recorded"
