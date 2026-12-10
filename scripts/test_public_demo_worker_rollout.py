@@ -1,0 +1,141 @@
+# SPDX-License-Identifier: MPL-2.0
+"""Offline checks of the package-to-activation boundary."""
+
+from argparse import Namespace
+from contextlib import redirect_stdout
+from io import StringIO
+from pathlib import Path
+import unittest
+from unittest.mock import patch
+
+from scripts import cloudflare_workers_promotion as promotion
+from scripts import public_demo_artifact as artifact
+from scripts import public_demo_worker_rollout as rollout
+from scripts import test_public_demo_artifact as fixtures
+from scripts import test_public_demo_preflight as preflight_fixtures
+
+VERSION = "12345678-1234-4234-8234-123456789abc"
+
+
+class Worker:
+    def __init__(self, qualification, previous_record, demo_version):
+        self.previous = previous_record["deployment"]
+        self.previous_public = previous_record["public"]
+        self.candidate = qualification["candidate"]
+        self.version = demo_version
+        self.active = self.previous["version_id"]
+        self.uploads = 0
+        self.activations = []
+
+    def upload_static_version(self, files, annotations):
+        assert "demo.json" in files and "index.html" in files and annotations.get("workers/message")
+        self.uploads += 1
+        return {"id": VERSION}
+
+    def version_identity(self, version_id):
+        assert version_id == VERSION
+        return self.active_deployment() if self.active == VERSION else self.candidate_identity()
+
+    def candidate_identity(self):
+        return {"version_id": VERSION, "metadata": "message",
+                **{key: self.candidate[key] for key in
+                   ("source_commit", "archive_sha256", "manifest_sha256")}}
+
+    def active_deployment(self):
+        return self.candidate_identity() if self.active == VERSION else {**self.previous, "metadata": "message"}
+
+    def public_identity(self):
+        current = ({"source_commit": self.candidate["source_commit"], "version": self.version}
+                   if self.active == VERSION else self.previous_public)
+        return {"profile": promotion.PROFILE, **current}
+
+    def activate(self, version_id):
+        self.activations.append(version_id)
+        self.active = version_id
+        return None
+
+
+class WorkerRolloutTest(unittest.TestCase):
+    def setUp(self):
+        case = preflight_fixtures.PreflightTest()
+        case.setUp()
+        self.addCleanup(case.doCleanups)
+        self.assertEqual(case.decide(), (0, "promote"))
+        self.approved = case.output.parent / "promotion-verification.json"
+        self.args = Namespace(
+            source_commit=fixtures.COMMIT, retained_source=fixtures.OTHER_COMMIT,
+            candidate=case.candidate, retained=case.retained, evidence=self.approved.parent,
+            scratch=case.fixture.root / "execution", checkpoint=case.fixture.root / "checkpoint-next",
+        )
+        self.index = artifact.read_json(case.fixture.receipt)
+        manifest = artifact.read_json(case.candidate / "artifact" / artifact.MANIFEST_NAME)
+        self.provider = Worker(artifact.read_json(self.approved), artifact.read_json(case.record),
+                               manifest["demo_stamp"]["version"])
+
+    def execute(self, indexes):
+        remaining = iter(indexes)
+        with redirect_stdout(StringIO()), patch.object(artifact, "ancestor_relation", return_value="first_older"):
+            return rollout.rollout(self.args, lambda: next(remaining), self.provider, self.provider)
+
+    def test_asserts_uploaded_version_and_records_next_rollback_checkpoint(self):
+        self.assertEqual(self.execute([self.index, self.index])["action"], "promote")
+        self.assertEqual(self.provider.uploads, 1)
+        self.assertEqual(self.provider.activations, [VERSION])
+        record = artifact.read_json(self.args.checkpoint / "promotion-record.json")
+        self.assertEqual(record["deployment"]["version_id"], VERSION)
+        self.assertEqual(record["public"]["version"], self.provider.version)
+        _, retained = artifact.verify_retained_rollback(
+            self.args.checkpoint / artifact.MANIFEST_NAME,
+            self.args.checkpoint / f"public-demo-{fixtures.COMMIT}.zip",
+            self.args.checkpoint / artifact.ARCHIVE_RECEIPT_NAME)
+        self.assertEqual(retained["demo_version"], record["public"]["version"])
+
+    def test_nightly_change_after_upload_never_activates_version(self):
+        advanced = fixtures.version_index("f" * 40, fixtures.OTHER_DIGEST)
+        self.assertEqual(self.execute([self.index, advanced])["action"], "hold")
+        self.assertEqual(self.provider.uploads, 1)
+        self.assertEqual(self.provider.activations, [])
+        self.assertFalse((self.args.checkpoint / "promotion-record.json").exists())
+
+    def test_stale_checkpoint_never_uploads(self):
+        self.provider.active = VERSION
+        with self.assertRaisesRegex(promotion.PromotionError, "active Workers version differs"):
+            self.execute([self.index])
+        self.assertEqual(self.provider.uploads, 0)
+        self.assertEqual(self.provider.activations, [])
+
+    def test_fresh_verification_requires_the_approved_archive_identity(self):
+        approved = artifact.read_json(self.approved)
+        approved["candidate"]["archive_sha256"] = "sha256:" + "f" * 64
+        artifact.write_json(self.approved, approved)
+        with self.assertRaisesRegex(promotion.PromotionError, "differs from approved preflight"):
+            self.execute([self.index])
+        self.assertEqual(self.provider.uploads, 0)
+
+    def test_wrong_version_after_activation_restores_checkpoint(self):
+        self.provider.version = "unexpected-public-version"
+        with self.assertRaisesRegex(promotion.PromotionError, "rolled back"):
+            self.execute([self.index, self.index])
+        self.assertEqual(self.provider.activations, [VERSION, self.provider.previous["version_id"]])
+        self.assertFalse((self.args.checkpoint / "promotion-record.json").exists())
+
+    def test_host_transport_refuses_tokens_on_public_origins(self):
+        with self.assertRaisesRegex(promotion.PromotionError, "cannot carry authorization"):
+            rollout.request("GET", rollout.DEMO_ORIGIN + "/demo.json", None, {"Authorization": "fixture"})
+        with self.assertRaisesRegex(promotion.PromotionError, "outside"):
+            rollout.request("GET", "https://other.invalid/", None, {})
+
+    def test_workflow_keeps_approvals_and_credentials_separate_from_browser_gate(self):
+        workflow = (Path(__file__).resolve().parents[1] /
+                    ".github/workflows/public-demo-worker-rollout.yml").read_text(encoding="utf-8-sig")
+        qualify, activate = workflow.split("\n  activate:", 1)
+        self.assertIn("vars.PUBLIC_DEMO_AUTOMATIC_ROLLOUT == 'true'", qualify)
+        self.assertIn("scripts/demo-gate/run.mjs", qualify)
+        self.assertNotIn("PUBLIC_DEMO_WORKERS_TOKEN", qualify)
+        self.assertNotIn("environment: public-demo", qualify)
+        self.assertIn("environment: public-demo", activate)
+        self.assertLess(activate.index("/approvals"), activate.index("secrets.PUBLIC_DEMO_WORKERS_TOKEN"))
+        self.assertIn("run-id: ${{ github.event.workflow_run.id }}", activate)
+        self.assertIn("if: steps.rollout.outputs.action == 'promote'", activate)
+        self.assertNotIn("actions: write", workflow)
+        self.assertNotIn("workflow_dispatch:", workflow)

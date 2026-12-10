@@ -469,7 +469,9 @@ def _rollback_after_failure(provider, pinned, candidate_id, failure,
     )
 
 
-def promote(qualification, version_id, provider, source_commit, recorded_at=None):
+def promote(qualification, version_id, provider, source_commit, recorded_at=None, *,
+            expected_previous_version=None, expected_previous_public_version=None,
+            expected_demo_version=None):
     """Pin the active version, activate the candidate, and prove both swaps.
 
     The active deployment must already serve the qualification's retained
@@ -485,6 +487,9 @@ def promote(qualification, version_id, provider, source_commit, recorded_at=None
     pinned = _deployment(provider.active_deployment(), "active", allow_legacy=True)
     require(version_id != pinned["version_id"],
             "candidate Workers version is already active; nothing to promote")
+    if expected_previous_version is not None:
+        require(pinned["version_id"] == expected_previous_version,
+                "active Workers version differs from the retained checkpoint")
     require(pinned["metadata"] != "legacy",
             "active deployment is the first legacy rollout without v2 version metadata; "
             "refusing to pin a digest-unverified rollback")
@@ -498,6 +503,9 @@ def promote(qualification, version_id, provider, source_commit, recorded_at=None
     require(before["source_commit"] == pinned["source_commit"],
             f"public demo serves {before['source_commit']}, not the active "
             f"deployment {pinned['source_commit']}; refusing to pin")
+    if expected_previous_public_version is not None:
+        require(before["version"] == expected_previous_public_version,
+                "active public version differs from the retained checkpoint")
 
     acknowledged = False
     activation_error = None
@@ -562,6 +570,9 @@ def promote(qualification, version_id, provider, source_commit, recorded_at=None
         after = _identity(provider.public_identity(), "activated")
         require(after["source_commit"] == source_commit,
                 f"public demo serves {after['source_commit']}, not {source_commit}")
+        if expected_demo_version is not None:
+            require(after["version"] == expected_demo_version,
+                    "activated public version differs from the candidate archive")
     except Exception as error:
         _rollback_after_failure(
             provider, pinned, version_id,

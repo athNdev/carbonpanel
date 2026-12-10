@@ -411,6 +411,39 @@ checkpoint, stale Nightly or already-served revision produces a successful
 failure produce `error` and fail the job. A `promote` decision indicates that
 the preflight passed. This workflow has no deployment step.
 
+### Protected Worker rollout
+
+A separate `public-demo-worker-rollout.yml` reads the exact successful main
+packaging run. It downloads the decision for that attempt and the immutable
+package for its source commit. The read-only job checks the archive and the
+packaged browser bytes and runs the public gate on a disposable origin. A
+packaging hold or missing qualification evidence leaves activation untouched.
+
+The workflow is disabled until the repository owner sets
+`PUBLIC_DEMO_AUTOMATIC_ROLLOUT=true`. Configure the `public-demo` environment
+with its required reviewers. Keep `PUBLIC_DEMO_WORKERS_TOKEN` scoped to
+that environment and set
+`PUBLIC_DEMO_WORKERS_ACCOUNT_ID` there. The job verifies configuration before
+requesting approval and requires an explicit approval recorded by GitHub
+before invoking the credentialed adapter. A retry starts with a fresh
+packaging workflow run, so an old rollout approval cannot be reused.
+
+Activation re-downloads the approved immutable inputs, resolves the current
+operator checkpoint again, and checks the live Nightly before uploading.
+The upload binds the resulting Workers version to the archive, manifest and
+reviewed Worker modules. Another live Nightly check precedes activation.
+Rollout serializes changes to the demo Worker and verifies the public source
+and archived version after switching. A failed public identity check uses
+the adapter's ownership-checked rollback. The active origin is Cloudflare
+Workers; Pages, Stable and registry aliases are separate.
+
+An acknowledged promotion retains a new `public-demo-last-good-<sha>` bundle
+and rollout evidence. The deployment owner still updates
+`PUBLIC_DEMO_LAST_GOOD_ARTIFACT_ID` after confirming the new current version.
+The first legacy migration still requires a separately qualified bootstrap.
+If activation is observed but retaining the checkpoint fails, reconcile the
+provider and public identity before changing the pointer or retrying.
+
 ```sh
 CARBONPANEL_BUILD_PROFILE=demo CARBONPANEL_DEMO_SOURCE=<full-sha> \
   APP_VERSION=public-demo-local bash scripts/web-demo-build.sh

@@ -71,6 +71,7 @@
 - [Plugin indexer seam](plugin-indexers.md) — Hangar and Modrinth plugin discovery behind a PluginIndexer registry, gated by one loader-capability predicate.
 - [Policy and schedule adapter boundaries](policy-schedule-adapter-boundaries.md) — Task definitions, backup policies and player access actions stay on their own surfaces until a typed planner has a durable destination, domain grant, concurrency key and inverse.
 - [Product integration gate re-baseline (OSS-365)](product-integration-gate.md) — The three product epics are accepted against current main, with merged-vs-qualified evidence kept distinct and unmeasurable renderer claims recorded as blockers rather than promotions.
+- [Protected public demo Worker rollout](public-demo-worker-rollout.md) — Promote a specific successful Nightly demo package through a protected Worker rollout.
 - [Provider HTTP credentials](provider-http-policy.md) — Provider credentials stay with the configured origin and never accompany keyless fallback or cross-origin redirects.
 - [Public demo browser gate](public-demo-browser-gate.md) — A disposable gate owns the demo coverage matrix, same-origin static request allowlist and atomic baseline/artifact/public eligibility.
 - [Public demo build profile](public-demo-build-profile.md) — The public demo is a separate compile-time build whose demo transport, session, download and socket adapters are selected by exact import aliases.

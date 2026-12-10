@@ -18,14 +18,17 @@ on:
     paths:
       - '.github/workflows/public-demo-artifact.yml'
       - '.github/workflows/public-demo-contract.yml'
+      - '.github/workflows/public-demo-worker-rollout.yml'
       - 'proto/carbonpanel/v1/**'
       - 'scripts/demo-gate/**'
       - 'scripts/manual-review/e2e/bun.lock'
       - 'scripts/manual-review/e2e/package.json'
-      - 'scripts/public_demo_artifact.py'
+      - 'scripts/cloudflare_workers_*.py'
+      - 'scripts/public_demo_*.py'
       - 'scripts/review/browser.mjs'
       - 'scripts/review/setup-browser.mjs'
-      - 'scripts/test_public_demo_artifact.py'
+      - 'scripts/test_cloudflare_workers_*.py'
+      - 'scripts/test_public_demo_*.py'
       - 'scripts/web-build.sh'
       - 'scripts/web-demo-build.sh'
       - 'web/carbon-panel/bun.lock'
@@ -38,14 +41,17 @@ on:
     paths:
       - '.github/workflows/public-demo-artifact.yml'
       - '.github/workflows/public-demo-contract.yml'
+      - '.github/workflows/public-demo-worker-rollout.yml'
       - 'proto/carbonpanel/v1/**'
       - 'scripts/demo-gate/**'
       - 'scripts/manual-review/e2e/bun.lock'
       - 'scripts/manual-review/e2e/package.json'
-      - 'scripts/public_demo_artifact.py'
+      - 'scripts/cloudflare_workers_*.py'
+      - 'scripts/public_demo_*.py'
       - 'scripts/review/browser.mjs'
       - 'scripts/review/setup-browser.mjs'
-      - 'scripts/test_public_demo_artifact.py'
+      - 'scripts/test_cloudflare_workers_*.py'
+      - 'scripts/test_public_demo_*.py'
       - 'scripts/web-build.sh'
       - 'scripts/web-demo-build.sh'
       - 'web/carbon-panel/bun.lock'
@@ -89,7 +95,11 @@ jobs:
         run: bun install --frozen-lockfile
 
       - name: Test the public-demo artifact contract
-        run: python3 -m unittest scripts.test_public_demo_artifact
+        run: |
+          python3 -m unittest \
+            scripts.test_public_demo_artifact scripts.test_public_demo_preflight \
+            scripts.test_cloudflare_workers_promotion scripts.test_cloudflare_workers_version_upload \
+            scripts.test_cloudflare_workers_upload_proof scripts.test_public_demo_worker_rollout
 
       # The full directory run also includes gate-browser.test.mjs, which drives
       # Chromium. This step keeps only the unit suites; the artifact gate below
