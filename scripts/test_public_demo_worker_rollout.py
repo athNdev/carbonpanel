@@ -23,7 +23,7 @@ VERSION = "12345678-1234-4234-8234-123456789abc"
 
 
 class Worker:
-    def __init__(self, qualification, previous_record, demo_version):
+    def __init__(self, qualification, previous_record, demo_version, public_files):
         self.previous = previous_record["deployment"]
         self.previous_public = previous_record["public"]
         self.candidate = qualification["candidate"]
@@ -34,7 +34,7 @@ class Worker:
         self.message = None
         self.uploads = 0
         self.activations = []
-        self.public_files = {}
+        self.public_files = dict(public_files)
         self.public_probes = []
 
     def upload_static_version(self, files, annotations):
@@ -96,11 +96,10 @@ class WorkerRolloutTest(unittest.TestCase):
         artifact.write_json(self.args.checkpoint_selection, self.selection)
         self.index = artifact.read_json(case.fixture.receipt)
         manifest = artifact.read_json(case.candidate / "artifact" / artifact.MANIFEST_NAME)
-        self.provider = Worker(artifact.read_json(self.approved), artifact.read_json(case.record),
-                               manifest["demo_stamp"]["version"])
         with zipfile.ZipFile(self.args.candidate / f"public-demo-{fixtures.COMMIT}.zip") as archive:
-            self.provider.public_files = {f"/{name}": artifact.sha256_bytes(archive.read(name))
-                                          for name in intents.PROBES}
+            public_files = {f"/{name}": artifact.sha256_bytes(archive.read(name)) for name in intents.PROBES}
+        self.provider = Worker(artifact.read_json(self.approved), artifact.read_json(case.record),
+                               manifest["demo_stamp"]["version"], public_files)
         self.args.phase = "prepare"
         approval = {name: str(index) for index, name in enumerate(intents.APPROVAL_IDS, 1)}
         artifact.write_json(self.args.scratch / "approved-inputs.json",

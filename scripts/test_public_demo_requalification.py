@@ -78,7 +78,8 @@ class RequalificationTest(unittest.TestCase):
         job.args.evidence = self.args.output
         job.args.retained = self.new.retained
         job.args.retained_source = "c" * 40
-        job.provider = rollout_tests.Worker(proof, artifact.read_json(self.new.record), job.provider.version)
+        job.provider = rollout_tests.Worker(proof, artifact.read_json(self.new.record), job.provider.version,
+                                            job.provider.public_files)
         self.assertEqual(job.execute([job.index, job.index])["action"], "promote")
         self.assertEqual(job.provider.activations, [rollout_tests.VERSION])
         intent = artifact.read_json(job.args.checkpoint / "activation-intent.json")
