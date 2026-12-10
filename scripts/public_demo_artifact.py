@@ -54,6 +54,11 @@ SHA = re.compile(r"[0-9a-f]{40}")
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 GATE_DIGEST = re.compile(r"[0-9a-f]{64}")
 RUN_ID = re.compile(r"[1-9][0-9]*")
+# Numeric GitHub Actions artifact identity. This is deliberately distinct from
+# the canonical index promotion receipt (`final-<sha>`): the artifact id names
+# the immutable upload, while the semantic receipt names the published channel
+# revision.
+ARTIFACT_ID = re.compile(r"[1-9][0-9]*")
 # Exact-main CI identity recorded in source.ci. Every field is evidence a
 # caller must supply; none is defaulted to a success claim.
 CI_WORKFLOW = "ci.yml"
@@ -272,7 +277,7 @@ def normalize_nightly(document):
     state = promotion.get("state") or node.get("state") or "unknown"
     promoted = promotion.get("promoted", node.get("promoted"))
     receipt = promotion.get("receipt") or node.get("receipt")
-    return {
+    normalized = {
         "channel": "nightly",
         "commit": commit,
         "digest": digest,
@@ -280,6 +285,15 @@ def normalize_nightly(document):
         "promoted": promoted,
         "receipt": receipt,
     }
+    # A pinned channel receipt carries the numeric GitHub artifact identity as
+    # durable provenance. Keep it separate from the semantic receipt above and
+    # only surface it when present, so a live index is normalized unchanged.
+    artifact_id = node.get("artifact_id")
+    if artifact_id is not None:
+        require(isinstance(artifact_id, str) and ARTIFACT_ID.fullmatch(artifact_id),
+                "Nightly receipt artifact id must be a positive numeric id")
+        normalized["artifact_id"] = artifact_id
+    return normalized
 
 
 def fetch_json(source, url=None):
@@ -909,8 +923,10 @@ def pin_channel_receipt(args):
     Automatic packaging must not trust a mutable index or a fresh lookup. The
     publisher uploads ``channel-receipt-<sha>`` only after the live pair has
     been verified, so this helper requires that verified receipt to describe the
-    same commit and digest it is pinned to and records the artifact id itself as
-    the receipt id.
+    same commit and digest it is pinned to. The numeric GitHub artifact id is
+    retained as immutable provenance, while the canonical promotion receipt is
+    the index semantic identity ``final-<sha>``; the two formats are kept
+    separate so later promotion checks compare like with like.
     """
     document = read_json(args.receipt)
     require(isinstance(document, dict), "channel receipt must be a JSON object")
@@ -944,8 +960,15 @@ def pin_channel_receipt(args):
         require(str(run_ids.get("publication")) == str(args.expect_publication_run),
                 "channel receipt publication run is "
                 f"{run_ids.get('publication')}, not {args.expect_publication_run}")
-    receipt_id = (args.receipt_id or "").strip()
-    require(receipt_id, "channel receipt needs the immutable artifact id")
+    artifact_id = (args.artifact_id or "").strip()
+    require(artifact_id, "channel receipt needs the numeric GitHub artifact id")
+    require(ARTIFACT_ID.fullmatch(artifact_id),
+            "channel receipt GitHub artifact id must be a positive numeric id")
+    receipt_id = f"final-{revision}"
+    recorded_receipt = node.get("receipt")
+    if recorded_receipt is not None:
+        require(recorded_receipt == receipt_id,
+                f"channel receipt names {recorded_receipt}, not {receipt_id}")
     result = {
         "channel": "nightly",
         "commit": revision,
@@ -953,10 +976,12 @@ def pin_channel_receipt(args):
         "state": "final",
         "promoted": True,
         "receipt": receipt_id,
+        "artifact_id": artifact_id,
         "source": str(args.receipt),
         "publication": {
             "run_id": run_ids.get("publication"),
-            "artifact_id": receipt_id,
+            "artifact_id": artifact_id,
+            "receipt": receipt_id,
             "seq": seq,
             "timestamp": node.get("timestamp"),
             "registries": sorted(registries),
@@ -985,8 +1010,8 @@ def build_parser():
         help="Pin an immutable Nightly channel receipt for automatic packaging")
     pinned.add_argument("--receipt", required=True,
                         help="Downloaded channel-receipt-<sha> JSON")
-    pinned.add_argument("--receipt-id", required=True,
-                        help="Immutable channel receipt artifact id")
+    pinned.add_argument("--artifact-id", required=True,
+                        help="Numeric GitHub artifact id of the immutable channel receipt")
     pinned.add_argument("--expect-commit")
     pinned.add_argument("--expect-digest")
     pinned.add_argument("--expect-publication-run")

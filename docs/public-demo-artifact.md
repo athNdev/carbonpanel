@@ -65,25 +65,28 @@ receipt advances. The existing `/docs/candidate/<sha>/` staging route and every
 ## Automatic packaging after Nightly publication
 
 The workflow's automatic trigger is the completed `Docker Hub CD` run, not the
-mutable index: a push that publishes Nightly uploads the immutable
+mutable index: a publication that succeeds uploads the immutable
 `channel-receipt-<sha>` artifact only after its live version-index verification
-succeeds. A `qualify` job accepts only a successful, same-repository main push
-that carries an unexpired receipt for the run's exact commit. Any other
-CD run, including a verify-only run, produces no artifact, so the demo job is
-skipped rather than built against a stale channel.
+succeeds. A `qualify` job accepts only a successful, same-repository main
+publication run — `Docker Hub CD` itself normally arrives as a `workflow_run`
+completion, so the guard accepts both `workflow_run` and `push` origins — that
+carries an unexpired receipt for the run's exact commit. Any other CD run,
+including a verify-only run, produces no artifact, so the demo job is skipped
+rather than built against a stale channel.
 
 The downloaded receipt is passed to `pin-channel-receipt`, which refuses it
 unless `channel: nightly`, `verified: true`, a positive `seq`, every registry
 digest equal to the Nightly digest, and (when supplied) the expected commit,
-digest and publication run agree. The artifact id is recorded as the demo
-receipt id and also becomes the packaged `nightly_receipt.receipt`, so later
-`verify-promotion` compares against published evidence rather than a moving
-`final-<sha>` label:
+digest and publication run agree. Two identity formats are kept separate: the
+numeric GitHub artifact id is recorded as immutable provenance, while the
+canonical promotion receipt is the index semantic identity `final-<sha>`. Later
+`verify-promotion` therefore compares against published evidence rather than a
+moving label:
 
 ```sh
 python3 scripts/public_demo_artifact.py pin-channel-receipt \
   --receipt channel-receipt.json \
-  --receipt-id 16358367907 \
+  --artifact-id 16358367907 \
   --expect-commit <sha> \
   --expect-publication-run 48452941845 \
   --output pinned-nightly.json
@@ -92,8 +95,8 @@ python3 scripts/public_demo_artifact.py pin-channel-receipt \
 A manual `workflow_dispatch` is unchanged: it still reads the live index
 read-only into the same local receipt path. Both paths then package, validate,
 archive and recheck with the existing steps; the automatic path additionally
-asserts that the packaged receipt id, commit and digest match the downloaded
-channel receipt before staging.
+asserts that the packaged `final-<sha>` receipt, numeric artifact id, commit and
+digest match the downloaded channel receipt before staging.
 
 ## Build identity and immutable manifest
 

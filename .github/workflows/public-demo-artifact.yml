@@ -39,7 +39,8 @@ jobs:
     name: Qualify the exact-commit Nightly publication
     if: >-
       github.event_name == 'workflow_run' &&
-      github.event.workflow_run.event == 'push' &&
+      (github.event.workflow_run.event == 'workflow_run' ||
+       github.event.workflow_run.event == 'push') &&
       github.event.workflow_run.head_branch == 'main' &&
       github.event.workflow_run.head_repository.full_name == github.repository &&
       github.event.workflow_run.conclusion == 'success'
@@ -236,14 +237,14 @@ jobs:
           github-token: ${{ github.token }}
 
       # The published receipt, not a fresh index read, decides whether an
-      # automatic demo build may proceed. Pinning the artifact id keeps the
-      # packaged receipt immutable for the later promotion check.
+      # automatic demo build may proceed. The numeric artifact id is pinned as
+      # immutable provenance; the canonical index receipt stays `final-<sha>`.
       - name: Pin the exact-commit Nightly channel receipt
         if: github.event_name == 'workflow_run'
         run: |
           python3 scripts/public_demo_artifact.py pin-channel-receipt \
             --receipt .public-demo/channel-receipt/channel-receipt.json \
-            --receipt-id "${{ needs.qualify.outputs.artifact_id }}" \
+            --artifact-id "${{ needs.qualify.outputs.artifact_id }}" \
             --expect-commit "${{ steps.pinned.outputs.sha }}" \
             --expect-publication-run "${{ needs.qualify.outputs.run_id }}" \
             --output .public-demo/nightly-receipt.json
@@ -285,7 +286,8 @@ jobs:
           CHANNEL_RECEIPT: .public-demo/channel-receipt/channel-receipt.json
           MANIFEST: .public-demo/artifact/public-demo-manifest.json
         run: |
-          test "$(jq -r '.nightly_receipt.receipt' "$MANIFEST")" = "$ARTIFACT_ID"
+          test "$(jq -r '.nightly_receipt.receipt' "$MANIFEST")" = "final-${SOURCE_SHA}"
+          test "$(jq -r '.nightly_receipt.artifact_id' "$MANIFEST")" = "$ARTIFACT_ID"
           test "$(jq -r '.nightly_receipt.commit' "$MANIFEST")" = "$SOURCE_SHA"
           test "$(jq -r '.nightly_receipt.digest' "$MANIFEST")" \
             = "$(jq -r '.digest' "$CHANNEL_RECEIPT")"

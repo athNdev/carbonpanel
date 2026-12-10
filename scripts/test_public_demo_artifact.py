@@ -587,7 +587,7 @@ class PublicDemoArtifactTest(unittest.TestCase):
     def pin_args(self, **overrides):
         values = {
             "receipt": str(self.root / "channel-receipt.json"),
-            "receipt_id": "16358367907",
+            "artifact_id": "16358367907",
             "expect_commit": COMMIT,
             "expect_digest": DIGEST,
             "expect_publication_run": "48452941845",
@@ -596,7 +596,7 @@ class PublicDemoArtifactTest(unittest.TestCase):
         values.update(overrides)
         return argparse.Namespace(**values)
 
-    def test_pin_channel_receipt_uses_the_immutable_artifact_identity(self):
+    def test_pin_channel_receipt_separates_artifact_id_from_receipt_id(self):
         self.channel_receipt()
         result = artifact.pin_channel_receipt(self.pin_args())
         self.assertEqual(result["channel"], "nightly")
@@ -604,10 +604,36 @@ class PublicDemoArtifactTest(unittest.TestCase):
         self.assertEqual(result["digest"], DIGEST)
         self.assertEqual(result["state"], "final")
         self.assertTrue(result["promoted"])
-        self.assertEqual(result["receipt"], "16358367907")
+        self.assertEqual(result["receipt"], "final-" + COMMIT)
+        self.assertEqual(result["artifact_id"], "16358367907")
         self.assertEqual(result["publication"]["run_id"], "48452941845")
+        self.assertEqual(result["publication"]["artifact_id"], "16358367907")
+        self.assertEqual(result["publication"]["receipt"], "final-" + COMMIT)
         written = json.loads((self.root / "pinned-nightly.json").read_text(encoding="utf-8"))
         self.assertEqual(written, result)
+
+    def test_pin_channel_receipt_refuses_conflicting_semantic_receipt(self):
+        self.channel_receipt(receipt="final-" + OTHER_COMMIT)
+        with self.assertRaisesRegex(artifact.ArtifactError,
+                                    "channel receipt names"):
+            artifact.pin_channel_receipt(self.pin_args())
+
+    def test_nightly_receipt_keeps_numeric_provenance_out_of_receipt_id(self):
+        document = version_index()
+        document["channels"]["nightly"]["artifact_id"] = "16358367907"
+        path = self.root / "with-provenance.json"
+        path.write_text(json.dumps(document), encoding="utf-8")
+        receipt = artifact.nightly_receipt(argparse.Namespace(
+            receipt=str(path), url=None, expect_commit=COMMIT,
+            expect_digest=DIGEST, output=None))
+        self.assertEqual(receipt["receipt"], "final-" + COMMIT)
+        self.assertEqual(receipt["artifact_id"], "16358367907")
+        document["channels"]["nightly"]["artifact_id"] = "16358367907x"
+        path.write_text(json.dumps(document), encoding="utf-8")
+        with self.assertRaisesRegex(artifact.ArtifactError, "positive numeric id"):
+            artifact.nightly_receipt(argparse.Namespace(
+                receipt=str(path), url=None, expect_commit=None,
+                expect_digest=None, output=None))
 
     def test_pin_channel_receipt_refuses_unqualified_or_mismatched_evidence(self):
         cases = (
@@ -630,8 +656,11 @@ class PublicDemoArtifactTest(unittest.TestCase):
 
         self.channel_receipt()
         with self.assertRaisesRegex(artifact.ArtifactError,
-                                    "needs the immutable artifact id"):
-            artifact.pin_channel_receipt(self.pin_args(receipt_id="  "))
+                                    "needs the numeric GitHub artifact id"):
+            artifact.pin_channel_receipt(self.pin_args(artifact_id="  "))
+        with self.assertRaisesRegex(artifact.ArtifactError,
+                                    "positive numeric id"):
+            artifact.pin_channel_receipt(self.pin_args(artifact_id="16358367907x"))
 
     def test_pinned_channel_receipt_packages_and_verifies_for_promotion(self):
         self.channel_receipt()
@@ -647,9 +676,13 @@ class PublicDemoArtifactTest(unittest.TestCase):
             nightly_receipt=str(pinned), last_good_receipt=str(retained_path)))
         self.assertTrue(result["eligible"])
         self.assertEqual(result["candidate"]["nightly_receipt"]["receipt"],
-                         "16358367907")
+                         "final-" + COMMIT)
         self.assertEqual(result["candidate"]["nightly_receipt"]["commit"], COMMIT)
         self.assertEqual(result["candidate"]["nightly_receipt"]["digest"], DIGEST)
+        manifest = json.loads(
+            (self.root / "artifact" / artifact.MANIFEST_NAME).read_text(encoding="utf-8"))
+        self.assertEqual(manifest["nightly_receipt"]["receipt"], "final-" + COMMIT)
+        self.assertEqual(manifest["nightly_receipt"]["artifact_id"], "16358367907")
 
     def test_verify_promotion_accepts_v2_archive_and_qualified_receipt(self):
         packed = self.write_promotion_archive()
@@ -788,7 +821,9 @@ class PublicDemoArtifactTest(unittest.TestCase):
         workflow = (ROOT / ".github" / "workflows" / "public-demo-artifact.yml").read_text(
             encoding="utf-8")
         for expected in ("Docker Hub CD", "workflow_dispatch",
+                         "workflow_run.event == 'workflow_run'",
                          "channel-receipt-", "pin-channel-receipt",
+                         "--artifact-id",
                          "actions/download-artifact@", "--expect-publication-run",
                          "needs.qualify.outputs.published == 'true'",
                          "CARBONPANEL_BUILD_PROFILE", "scripts/web-demo-build.sh",
