@@ -419,11 +419,13 @@ the preflight passed. This workflow has no deployment step.
 ### Protected Worker rollout
 
 A separate `public-demo-worker-rollout.yml` verifies the triggering GitHub
-workflow ID before reading the exact successful main packaging run. It
-downloads the decision for that attempt and the immutable
-package for its source commit. The read-only job checks the archive and the
-packaged browser bytes and runs the public gate on a disposable origin. A
-packaging hold or missing qualification evidence leaves activation untouched.
+workflow ID before reading the exact successful CD-triggered main packaging
+run. It downloads the decision for that attempt, the immutable package and
+the verified channel receipt from its identified CD publication run. The
+read-only job binds the receipt to the packaged source and digest, checks
+them against current qualified Nightly, and runs the public gate on a
+disposable origin. Manual packaging, a verification-only CD run, a packaging
+hold or an out-of-date publication never enters the activation queue.
 
 The workflow is disabled until the repository owner sets
 `PUBLIC_DEMO_AUTOMATIC_ROLLOUT=true`. Configure the `public-demo` environment
@@ -434,9 +436,12 @@ requesting approval and requires an explicit approval recorded by GitHub
 before invoking the credentialed adapter. A retry starts with a fresh
 packaging workflow run, so an old rollout approval cannot be reused.
 
-Activation re-downloads the approved immutable inputs and resolves the
-checkpoint again. A change from the approved artifact, run or public
-identity holds before upload. It checks the live Nightly before uploading.
+Only eligible activation jobs share the Worker concurrency group. GitHub's
+bounded pending queue retains waiting jobs even when events arrive out of
+order. After queueing and approval, activation re-downloads the approved
+immutable inputs, reconciles the CD receipt with current qualified Nightly
+and resolves the checkpoint again. A changed receipt or checkpoint holds
+before upload. It checks live Nightly before uploading.
 The upload binds the resulting Workers version to the archive, manifest and
 reviewed Worker modules. Another live Nightly check precedes activation.
 Rollout serializes changes to the demo Worker and verifies the public source

@@ -62,7 +62,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PUBLICATION_RUN: ${{ github.event.workflow_run.id }}
+          PUBLICATION_WORKFLOW: ${{ github.event.workflow_run.workflow_id }}
         run: |
+          workflow=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/cd.yml" --jq '.id')
+          [[ "$workflow" =~ ^[1-9][0-9]*$ ]]
+          test "$workflow" = "$PUBLICATION_WORKFLOW"
           gh api --paginate --slurp \
             "repos/$GITHUB_REPOSITORY/actions/runs/$PUBLICATION_RUN/artifacts?per_page=100" > "$RUNNER_TEMP/receipts.json"
           python3 -m scripts.public_demo_preflight select-publication --listing "$RUNNER_TEMP/receipts.json" >> "$GITHUB_OUTPUT"

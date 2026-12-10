@@ -15,11 +15,15 @@ sources:
 # Decision
 
 The rollout workflow is opt-in. Its read-only job binds the exact successful
-main package attempt and browser gate to immutable artifacts. A separate
+CD-triggered main package attempt and browser gate to immutable artifacts.
+The immutable channel receipt must belong to a successful main CD run and
+match the current qualified Nightly source and digest. A separate
 job uses explicit protected-environment approval and a scoped Workers token.
 A rollout rerun cannot reuse an earlier approval. The job rechecks candidate,
 rollback bytes and live Nightly before uploading, then checks Nightly again
-before activating. Worker-only serialization and the adapter's deployment
+before activating. Only qualified activation jobs join the bounded Worker
+queue. An out-of-order event must still match qualified Nightly after waiting.
+Worker-only serialization and the adapter's deployment
 ownership check keep unrelated releases outside the transaction.
 
 Read-only discovery selects an immutable checkpoint from a successful,

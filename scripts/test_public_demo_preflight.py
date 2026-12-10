@@ -5,13 +5,71 @@ import json
 import shutil
 import subprocess
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from scripts import cloudflare_workers_promotion as workers
 from scripts import public_demo_artifact as artifact
 from scripts import public_demo_preflight as preflight
 from scripts import test_cloudflare_workers_promotion as fake
 from scripts import test_public_demo_artifact as fixtures
+
+
+class PublicationReconciliationTest(unittest.TestCase):
+    def setUp(self):
+        self.live = fixtures.version_index(fixtures.COMMIT, fixtures.DIGEST)
+        self.expected = {**artifact.normalize_nightly(self.live), "artifact_id": "23"}
+        self.owner = {"id": 41, "head_branch": "main", "repository_id": 2, "head_repository_id": 2}
+        self.run = {"id": 41, "workflow_id": 17, "head_branch": "main", "event": "workflow_run",
+                    "status": "completed", "conclusion": "success", "repository": {"id": 2},
+                    "head_repository": {"id": 2}}
+        self.bundle = {"id": 23, "expired": False, "name": f"channel-receipt-{fixtures.COMMIT}",
+                       "workflow_run": self.owner}
+        self.api = Mock(side_effect={
+            "repos/org/repo/actions/artifacts/23": self.bundle,
+            "repos/org/repo/actions/workflows/cd.yml": {"id": 17},
+            "repos/org/repo/actions/runs/41": self.run,
+        }.__getitem__)
+
+    def resolve(self, live=None):
+        public = iter(live if live is not None else (self.live, self.live))
+        return preflight.reconcile_publication(self.expected, "org/repo", "2", lambda: next(public), self.api)
+
+    def test_current_cd_receipt_survives_unrelated_or_skipped_run_completions(self):
+        # No run list or latest completion can replace the live matching receipt.
+        for event in preflight.CD_EVENTS:
+            with self.subTest(event=event):
+                self.run["event"] = event
+                self.assertEqual(self.resolve(), {"current": "true", "artifact_id": "23", "run_id": 41})
+
+    def test_manual_package_with_only_a_live_snapshot_cannot_promote(self):
+        del self.expected["artifact_id"]
+        with self.assertRaisesRegex(artifact.ArtifactError, "immutable CD receipt"):
+            self.resolve()
+        self.api.assert_not_called()
+
+    def test_finished_unqualified_run_cannot_supply_a_candidate(self):
+        for key, bad in (("workflow_id", 18), ("conclusion", "skipped"),
+                         ("conclusion", "failure"), ("event", "pull_request")):
+            original = self.run[key]
+            with self.subTest(key=key, bad=bad), self.assertRaisesRegex(artifact.ArtifactError, "trusted main"):
+                self.run[key] = bad
+                self.resolve()
+            self.run[key] = original
+
+    def test_wrong_artifact_name_or_owner_and_expiration_hold_the_workflow(self):
+        for key, bad in (("expired", True), ("name", f"channel-candidate-{fixtures.COMMIT}"),
+                         ("workflow_run", {**self.owner, "head_repository_id": 3})):
+            original = self.bundle[key]
+            with self.subTest(key=key), self.assertRaisesRegex(artifact.ArtifactError, "retained main publication"):
+                self.bundle[key] = bad
+                self.resolve()
+            self.bundle[key] = original
+
+    def test_old_event_or_live_change_during_reconciliation_is_held(self):
+        current = fixtures.version_index(fixtures.OTHER_COMMIT, fixtures.OTHER_DIGEST)
+        self.assertEqual(self.resolve([current]), {"current": "false"})
+        self.api.assert_not_called()
+        self.assertEqual(self.resolve([self.live, current]), {"current": "false"})
 
 
 class PreflightTest(unittest.TestCase):

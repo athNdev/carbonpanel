@@ -15,6 +15,8 @@ from scripts import public_demo_artifact as artifact
 DEMO_ORIGIN = "https://demo.carbonpanel.dev"
 CHECKPOINT_SCHEMA = "carbon-panel-public-demo-checkpoint-selection/v1"
 ROLLOUT_WORKFLOW = "public-demo-worker-rollout.yml"
+CD_WORKFLOW = "cd.yml"
+CD_EVENTS = ("workflow_run", "schedule", "workflow_dispatch")
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -69,15 +71,17 @@ def checkpoint(identifier, repository, repository_id):
     return {"id": identifier, "run_id": run["id"], "source": name[1]}
 
 
+def read_public_json(url):
+    request = Request(url, headers={"Cache-Control": "no-cache"})
+    with build_opener(NoRedirect()).open(request, timeout=20) as response:
+        artifact.require(response.status == 200, "public release identity could not be observed")
+        return json.load(response)
+
+
 def observe_public():
     """Read the public demo identity with no deployment or GitHub credential."""
-    def read(path):
-        request = Request(DEMO_ORIGIN + path, headers={"Cache-Control": "no-cache"})
-        with build_opener(NoRedirect()).open(request, timeout=20) as response:
-            artifact.require(response.status == 200, "public demo identity could not be observed")
-            return json.load(response)
-
-    stamp, version = read("/demo.json"), read("/version.json")
+    stamp = read_public_json(DEMO_ORIGIN + "/demo.json")
+    version = read_public_json(DEMO_ORIGIN + "/version.json")
     source, label = stamp.get("sourceRevision"), stamp.get("version")
     artifact.require(stamp.get("profile") == artifact.PROFILE and
                      isinstance(source, str) and artifact.SHA.fullmatch(source),
@@ -97,6 +101,47 @@ def github_json(path, paginate=False):
                               capture_output=True, text=True, check=False, timeout=30)
     artifact.require(response.returncode == 0, "could not read checkpoint provenance through GitHub")
     return json.loads(response.stdout)
+
+
+def reconcile_publication(expected, repository, repository_id,
+                          read_live=lambda: read_public_json(artifact.DEFAULT_NIGHTLY_URL), github=github_json):
+    """Resolve the immutable CD receipt for the currently qualified Nightly."""
+    artifact.require_qualified_nightly(expected)
+    artifact.require(expected["receipt"] == f"final-{expected['commit']}",
+                     "automatic rollout needs the canonical CD receipt")
+    identifier = expected.get("artifact_id", "")
+    artifact.require(isinstance(identifier, str) and artifact.ARTIFACT_ID.fullmatch(identifier),
+                     "automatic rollout needs the immutable CD receipt artifact ID")
+    live = artifact.normalize_nightly(read_live())
+    if live["state"] != "final" or live["promoted"] is not True or any(
+            live[key] != expected[key] for key in ("commit", "digest", "receipt")):
+        return {"current": "false"}
+
+    root = f"repos/{repository}/actions"
+    item = github(f"{root}/artifacts/{identifier}")
+    owner = item["workflow_run"]
+    artifact.require(str(item["id"]) == identifier and item["expired"] is False and
+                     item["name"] == f"channel-receipt-{expected['commit']}" and
+                     owner["head_branch"] == "main" and all(
+                         str(owner[key]) == repository_id for key in ("repository_id", "head_repository_id")),
+                     "CD artifact does not identify the candidate's retained main publication")
+    run_id = owner["id"]
+    workflow_id = github(f"{root}/workflows/{CD_WORKFLOW}")["id"]
+    artifact.require(type(run_id) is int and run_id > 0 and
+                     type(workflow_id) is int and workflow_id > 0, "invalid CD publication metadata")
+    run = github(f"{root}/runs/{run_id}")
+    artifact.require(run["id"] == run_id and run["workflow_id"] == workflow_id and
+                     run["head_branch"] == "main" and run["event"] in CD_EVENTS and
+                     run["status"] == "completed" and run["conclusion"] == "success" and
+                     str(run["repository"]["id"]) == repository_id and
+                     str(run["head_repository"]["id"]) == repository_id,
+                     "CD receipt producer is not a successful trusted main publication run")
+    # Catch an update while reading Actions metadata as well as a queued older event.
+    final = artifact.normalize_nightly(read_live())
+    if final["promoted"] is not True or any(
+            final[key] != live[key] for key in ("state", "commit", "digest", "receipt")):
+        return {"current": "false"}
+    return {"current": "true", "artifact_id": identifier, "run_id": run_id}
 
 
 def discover_checkpoint(repository, repository_id, bootstrap_id,
@@ -240,6 +285,10 @@ def main(argv=None):
     discover.add_argument("--repository", required=True)
     discover.add_argument("--repository-id", required=True)
     discover.add_argument("--output", type=Path, required=True)
+    reconcile = commands.add_parser("reconcile-publication")
+    reconcile.add_argument("--manifest", type=Path, required=True)
+    reconcile.add_argument("--repository", required=True)
+    reconcile.add_argument("--repository-id", required=True)
     run = commands.add_parser("decide")
     run.add_argument("--candidate", type=Path, required=True)
     run.add_argument("--source-commit", required=True)
@@ -250,6 +299,17 @@ def main(argv=None):
     run.add_argument("--hold-reason")
     run.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(argv)
+    if args.command == "reconcile-publication":
+        try:
+            expected = artifact.manifest_nightly(artifact.read_manifest(args.manifest))
+            publication_state = reconcile_publication(expected, args.repository, args.repository_id)
+        except (artifact.ArtifactError, OSError, ValueError, TypeError, KeyError, AttributeError,
+                subprocess.TimeoutExpired) as error:
+            print(f"could not verify qualified CD publication: {error}", file=sys.stderr)
+            return 1
+        for key, value in publication_state.items():
+            print(f"{key}={value}")
+        return 0
     if args.command == "discover-checkpoint":
         try:
             selection = discover_checkpoint(args.repository, args.repository_id, args.bootstrap_id)
