@@ -199,6 +199,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           APPROVAL_ENVIRONMENT_ID: ${{ needs.qualify.outputs.environment_id }}
+          TRUSTED_WORKFLOW_SHA: ${{ github.workflow_sha }}
+          ROLLOUT_REPOSITORY_ID: ${{ github.event.repository.id }}
           ROLLOUT_ENABLED: ${{ vars.PUBLIC_DEMO_AUTOMATIC_ROLLOUT }}
           APPROVED_PACKAGE: ${{ needs.qualify.outputs.package }}
           APPROVED_EVIDENCE: ${{ needs.qualify.outputs.evidence }}
@@ -212,10 +214,11 @@ jobs:
               'any(.[]; .state=="approved" and any(.environments[]; .id==$id))' > /dev/null
           mkdir -p "$RUNNER_TEMP/rollout-records"
           jq -n --arg run "$GITHUB_RUN_ID" --arg packaging "$PACKAGING_RUN" \
+            --arg repo "$ROLLOUT_REPOSITORY_ID" --arg rev "$TRUSTED_WORKFLOW_SHA" --arg attempt "$GITHUB_RUN_ATTEMPT" \
             --arg package "$APPROVED_PACKAGE" --arg evidence "$APPROVED_EVIDENCE" \
             --arg cd_receipt "$CD_RECEIPT" --arg cd_run "$CD_RUN" \
             --arg environment "$APPROVAL_ENVIRONMENT_ID" \
-            '{rollout_run_id:$run,packaging_run_id:$packaging,package_artifact_id:$package,preflight_artifact_id:$evidence,approval_environment_id:$environment,cd_artifact_id:$cd_receipt,cd_run_id:$cd_run}' \
+            '{repository_id:$repo,workflow_sha:$rev,run_attempt:$attempt,rollout_run_id:$run,packaging_run_id:$packaging,package_artifact_id:$package,preflight_artifact_id:$evidence,approval_environment_id:$environment,cd_artifact_id:$cd_receipt,cd_run_id:$cd_run}' \
             > "$RUNNER_TEMP/rollout-records/approved-inputs.json"
       - name: Download the approved package and evidence
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -264,8 +267,8 @@ jobs:
           path: ${{ runner.temp }}/retained-rollout
           run-id: ${{ steps.retained.outputs.run_id }}
           github-token: ${{ github.token }}
-      - name: Requalify, upload and activate the approved version
-        id: rollout
+      - name: Prepare the verified version and activation intent
+        id: prepare
         if: steps.retained.outputs.id != ''
         env:
           SOURCE: ${{ needs.qualify.outputs.source }}
@@ -275,7 +278,57 @@ jobs:
           PUBLIC_DEMO_WORKERS_ACCOUNT_ID: ${{ vars.PUBLIC_DEMO_WORKERS_ACCOUNT_ID }}
           PUBLIC_DEMO_WORKERS_TOKEN: ${{ secrets.PUBLIC_DEMO_WORKERS_TOKEN }}
         run: |
-          python3 -m scripts.public_demo_worker_rollout \
+          python3 -m scripts.public_demo_worker_rollout --phase prepare \
+            --source-commit "$SOURCE" --retained-source "$RETAINED_SOURCE" \
+            --host-commit "$(git rev-parse HEAD)" --repository . \
+            --candidate "$RUNNER_TEMP/approved-rollout/public-demo-$SOURCE" \
+            --evidence "$RUNNER_TEMP/approved-rollout/public-demo-preflight-$PACKAGING_RUN-$PACKAGING_ATTEMPT" \
+            --retained "$RUNNER_TEMP/retained-rollout" --scratch "$RUNNER_TEMP/rollout-records" \
+            --checkpoint-selection "$RUNNER_TEMP/rollout-records/checkpoint-selection.json" \
+            --checkpoint "$RUNNER_TEMP/next-checkpoint"
+          echo "action=$(jq -er '.action' "$RUNNER_TEMP/rollout-records/rollout.json")" >> "$GITHUB_OUTPUT"
+          if [[ $(jq -r .action "$RUNNER_TEMP/rollout-records/rollout.json") == prepared ]]; then
+            echo "marker=$(jq -er .intent "$RUNNER_TEMP/rollout-records/rollout.json")" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Retain the activation intent and candidate rollback bytes before switching
+        id: intent
+        if: steps.prepare.outputs.action == 'prepared'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: public-demo-activation-intent-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/next-checkpoint
+          if-no-files-found: error
+          retention-days: 90
+      - name: Read the retained intent by immutable artifact ID
+        if: steps.intent.outputs.artifact-id != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ steps.intent.outputs.artifact-id }}
+          path: ${{ runner.temp }}/retained-activation-intent
+          merge-multiple: true
+      - name: Record the immutable intent reference
+        if: steps.intent.outputs.artifact-id != ''
+        env:
+          INTENT_ARTIFACT: ${{ steps.intent.outputs.artifact-id }}
+          INTENT_DIGEST: ${{ steps.intent.outputs.artifact-digest }}
+          MARKER: ${{ steps.prepare.outputs.marker }}
+        run: |
+          printf 'Activation intent artifact %s, SHA-256 %s, transaction marker %s\n' \
+            "$INTENT_ARTIFACT" "$INTENT_DIGEST" "$MARKER" >> "$GITHUB_STEP_SUMMARY"
+      - name: Requalify and activate the durably recorded version
+        id: rollout
+        if: steps.intent.outputs.artifact-id != ''
+        env:
+          EXPECTED_MARKER: ${{ steps.prepare.outputs.marker }}
+          SOURCE: ${{ needs.qualify.outputs.source }}
+          PACKAGING_RUN: ${{ github.event.workflow_run.id }}
+          PACKAGING_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          RETAINED_SOURCE: ${{ steps.retained.outputs.source }}
+          PUBLIC_DEMO_WORKERS_ACCOUNT_ID: ${{ vars.PUBLIC_DEMO_WORKERS_ACCOUNT_ID }}
+          PUBLIC_DEMO_WORKERS_TOKEN: ${{ secrets.PUBLIC_DEMO_WORKERS_TOKEN }}
+        run: |
+          python3 -m scripts.public_demo_worker_rollout --phase activate \
+            --intent "$RUNNER_TEMP/retained-activation-intent/activation-intent.json" --expected-marker "$EXPECTED_MARKER" \
             --source-commit "$SOURCE" --retained-source "$RETAINED_SOURCE" \
             --host-commit "$(git rev-parse HEAD)" --repository . \
             --candidate "$RUNNER_TEMP/approved-rollout/public-demo-$SOURCE" \

@@ -6,10 +6,12 @@ from contextlib import redirect_stdout
 from io import StringIO
 from pathlib import Path
 import unittest
+import shutil
 from unittest.mock import patch
 
 from scripts import cloudflare_workers_promotion as promotion
 from scripts import public_demo_artifact as artifact
+from scripts import public_demo_activation_intent as intents
 from scripts import public_demo_preflight as preflight
 from scripts import public_demo_worker_rollout as rollout
 from scripts import test_public_demo_artifact as fixtures
@@ -26,6 +28,9 @@ class Worker:
         self.candidate = qualification["candidate"]
         self.version = demo_version
         self.active = self.previous["version_id"]
+        self.transaction = "prior-transaction"
+        self.history = [self.transaction]
+        self.message = None
         self.uploads = 0
         self.activations = []
 
@@ -44,17 +49,24 @@ class Worker:
                    ("source_commit", "archive_sha256", "manifest_sha256")}}
 
     def active_deployment(self):
-        return self.candidate_identity() if self.active == VERSION else {**self.previous, "metadata": "message"}
+        identity = self.candidate_identity() if self.active == VERSION else {**self.previous, "metadata": "message"}
+        return {**identity, "deployment_id": self.transaction, "message": self.message}
 
     def public_identity(self):
         current = ({"source_commit": self.candidate["source_commit"], "version": self.version}
                    if self.active == VERSION else self.previous_public)
         return {"profile": promotion.PROFILE, **current}
 
-    def activate(self, version_id):
+    def activate(self, version_id, *, message=None):
         self.activations.append(version_id)
         self.active = version_id
-        return None
+        self.message = message
+        self.transaction = "transaction-" + str(len(self.activations))
+        self.history.insert(0, self.transaction)
+        return self.transaction
+
+    def recent_deployment_ids(self):
+        return self.history[:2]
 
 
 class WorkerRolloutTest(unittest.TestCase):
@@ -79,10 +91,22 @@ class WorkerRolloutTest(unittest.TestCase):
         manifest = artifact.read_json(case.candidate / "artifact" / artifact.MANIFEST_NAME)
         self.provider = Worker(artifact.read_json(self.approved), artifact.read_json(case.record),
                                manifest["demo_stamp"]["version"])
+        self.args.phase = "prepare"
+        approval = {name: str(index) for index, name in enumerate(intents.APPROVAL_IDS, 1)}
+        artifact.write_json(self.args.scratch / "approved-inputs.json",
+                            {**approval, "run_attempt": "1", "workflow_sha": "f" * 40})
 
     def execute(self, indexes):
-        remaining = iter(indexes)
+        remaining = iter([*indexes[:1], *indexes])
         with redirect_stdout(StringIO()), patch.object(artifact, "ancestor_relation", return_value="first_older"):
+            prepared = rollout.rollout(self.args, lambda: next(remaining), self.provider, self.provider)
+            if prepared["action"] != "prepared":
+                return prepared
+            self.args.phase = "activate"
+            durable = self.args.checkpoint.parent / "immutable-intent-artifact"
+            shutil.copytree(self.args.checkpoint, durable)
+            self.args.intent = durable / "activation-intent.json"
+            self.args.expected_marker = prepared["intent"]
             return rollout.rollout(self.args, lambda: next(remaining), self.provider, self.provider)
 
     def test_asserts_uploaded_version_and_records_next_rollback_checkpoint(self):
