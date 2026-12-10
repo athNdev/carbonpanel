@@ -83,16 +83,48 @@ func HoldSaveCommandGuard(ctx context.Context, store *storage.Store, server *sto
 // to rcon-cli; internal whitespace and case are normalized; a multi-line
 // payload is guarded if any line enables saves, so a newline cannot smuggle one
 // past a single-line match.
+//
+// A command that reaches save-on through `execute ... run` is treated as
+// enabling saves too: the console source has permission level 4, so
+// `execute run save-on` is a working invocation that an exact-match check would
+// otherwise miss. A datapack `function` may still hide one; that cannot be
+// resolved here and is documented as out of scope on the issue.
 func EnablesWorldSaves(consoleCommand string) bool {
 	for _, line := range strings.Split(consoleCommand, "\n") {
-		normalized := strings.ToLower(strings.Join(strings.Fields(line), " "))
-		normalized = strings.TrimPrefix(normalized, "/")
-		normalized = strings.TrimSpace(normalized)
+		normalized := normalizeConsoleCommand(line)
 		if normalized == "save-on" || normalized == "save on" {
+			return true
+		}
+		if target, ok := executedCommand(normalized); ok && EnablesWorldSaves(target) {
 			return true
 		}
 	}
 	return false
+}
+
+func normalizeConsoleCommand(line string) string {
+	normalized := strings.ToLower(strings.Join(strings.Fields(line), " "))
+	normalized = strings.TrimPrefix(normalized, "/")
+	return strings.TrimSpace(normalized)
+}
+
+// executedCommand returns the command after `execute ... run`, if the line is
+// an execute invocation that actually runs a nested command. Recursion in
+// EnablesWorldSaves handles nested execute forms.
+func executedCommand(normalized string) (string, bool) {
+	rest, ok := strings.CutPrefix(normalized, "execute ")
+	if !ok {
+		return "", false
+	}
+	if target, ok := strings.CutPrefix(rest, "run "); ok {
+		return target, true
+	}
+	const runSeparator = " run "
+	idx := strings.Index(rest, runSeparator)
+	if idx < 0 {
+		return "", false
+	}
+	return rest[idx+len(runSeparator):], true
 }
 
 // activeBackupOperation returns the backup journal row that currently owns the
