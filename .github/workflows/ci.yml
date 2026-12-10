@@ -421,6 +421,10 @@ jobs:
         working-directory: scripts/manual-review/e2e
         run: node worldview-scoped-denial-check.mjs
 
+      - name: World View five-state acceptance matrix (Chromium)
+        working-directory: scripts/manual-review/e2e
+        run: node worldview-five-state-matrix.mjs
+
       - name: Local administrator OIDC linking (Chromium)
         working-directory: web/carbon-panel
         run: node e2e/oidc-admin-linking.mjs
