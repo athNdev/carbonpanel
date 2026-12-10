@@ -102,6 +102,7 @@ jobs:
     outputs:
       source_commit: ${{ steps.pinned.outputs.sha }}
       promotion_eligible: ${{ steps.recheck.outputs.eligible }}
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
     steps:
       - name: Pin the exact source revision
         id: pinned
@@ -385,6 +386,7 @@ jobs:
           PY
 
       - name: Upload the validated staging artifact
+        id: upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: public-demo-${{ steps.pinned.outputs.sha }}
@@ -398,3 +400,218 @@ jobs:
             .public-demo/summary.md
           if-no-files-found: error
           retention-days: 90
+
+  verify:
+    name: Verify the promotion preflight
+    needs: [qualify, package]
+    if: >-
+      always() &&
+      needs.package.result == 'success' &&
+      ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+       (github.event_name == 'workflow_run' &&
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.head_branch == 'main' &&
+        github.event.workflow_run.head_repository.full_name == github.repository &&
+        (github.event.workflow_run.event == 'workflow_run' ||
+         github.event.workflow_run.event == 'push') &&
+        needs.qualify.outputs.published == 'true'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      source_commit: ${{ needs.package.outputs.source_commit }}
+      promotion_eligible: ${{ steps.recheck.outputs.eligible }}
+      verification_action: ${{ steps.verify.outputs.action }}
+    steps:
+      # Verification runs the trusted default-branch verifier, never the
+      # candidate's code. The artifact is data only: it is hashed and validated,
+      # not executed. No deployment credential or secret is in scope.
+      - name: Check out the trusted default-branch verifier
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Download the exact packaged artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.package.outputs.artifact_id }}
+          path: .public-demo/preflight
+
+      # The upload job output is the immutable artifact id. Inside it, only the
+      # archive named for the packaged source commit and its canonical sidecar
+      # receipt are eligible; a second or differently named copy fails closed.
+      - name: Select the exact candidate archive and receipt
+        id: candidate
+        env:
+          SOURCE_SHA: ${{ needs.package.outputs.source_commit }}
+        run: |
+          set -euo pipefail
+          ROOT=.public-demo/preflight
+          select_one() {
+            local label="$1" pattern="$2" matches count
+            matches=$(find "$ROOT" -type f -name "$pattern" -print)
+            count=$(printf '%s\n' "$matches" | sed '/^$/d' | wc -l)
+            if [ "$count" -ne 1 ]; then
+              echo "::error::expected exactly one ${label} (${pattern}), found ${count}"
+              exit 1
+            fi
+            printf '%s\n' "$matches"
+          }
+          archive=$(select_one "candidate archive" "public-demo-${SOURCE_SHA}.zip")
+          receipt=$(select_one "candidate archive receipt" "public-demo-archive.json")
+          manifest=$(select_one "candidate manifest" "public-demo-manifest.json")
+          nightly=$(select_one "candidate Nightly receipt" "nightly-receipt.json")
+          {
+            echo "archive=$archive"
+            echo "receipt=$receipt"
+            echo "manifest=$manifest"
+            echo "artifact=$(dirname "$manifest")"
+            echo "nightly=$nightly"
+          } >> "$GITHUB_OUTPUT"
+
+      # A rollback identity must be real retained v2 bytes, never a rebuilt
+      # historical SHA. Select the newest prior same-repository default-branch
+      # run whose package job succeeded, then its unexpired public-demo artifact
+      # by exact id. The run's overall conclusion is not enough: a failed
+      # preflight must not hide the package bytes it already produced. A first
+      # preflight with no retained bytes fails closed rather than inventing them.
+      # This is a preflight rehearsal only; the host must still supply the bytes
+      # it actually serves before a swap.
+      - name: Resolve the retained last-good package
+        id: last-good
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: ${{ needs.package.outputs.source_commit }}
+        run: |
+          set -euo pipefail
+          runs=$(gh run list --workflow public-demo-artifact.yml --branch main \
+            --limit 50 \
+            --json databaseId,headBranch,event)
+          candidates=$(printf '%s' "$runs" | jq -r --arg source "$SOURCE_SHA" '
+            .[] |
+            select(.headBranch == "main") |
+            select(.event == "workflow_run" or .event == "workflow_dispatch") |
+            .databaseId')
+          while IFS= read -r run_id; do
+            [ -n "$run_id" ] || continue
+            jobs=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}/jobs?per_page=100")
+            packaged=$(printf '%s' "$jobs" | jq -r '
+              [.jobs[] | select(.name == "Package and validate the demo candidate") |
+               select(.conclusion == "success")] | length')
+            [ "$packaged" -gt 0 ] || continue
+            listing=$(gh api \
+              "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}/artifacts?per_page=100")
+            selected=$(printf '%s' "$listing" | jq -r '
+              [.artifacts[] | select(.expired == false) |
+               select(.name | test("^public-demo-[0-9a-f]{40}$"))] |
+              sort_by(.id) | last | [(.id // ""), (.name // "")] | @tsv')
+            IFS=$'\t' read -r artifact_id artifact_name <<< "$selected"
+            run_sha=${artifact_name#public-demo-}
+            if [ -n "$artifact_id" ] && [ -n "$run_sha" ] && [ "$run_sha" != "$SOURCE_SHA" ]; then
+              {
+                echo "run_id=$run_id"
+                echo "source_commit=$run_sha"
+                echo "artifact_id=$artifact_id"
+              } >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done <<< "$candidates"
+          echo "::error::no retained last-good public-demo v2 package exists; refusing to assume rollback bytes"
+          exit 1
+
+      - name: Download the exact retained last-good artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ steps.last-good.outputs.artifact_id }}
+          path: .public-demo/last-good
+          run-id: ${{ steps.last-good.outputs.run_id }}
+          github-token: ${{ github.token }}
+
+      - name: Select the exact last-good archive and receipt
+        id: retained
+        env:
+          LAST_GOOD_SHA: ${{ steps.last-good.outputs.source_commit }}
+        run: |
+          set -euo pipefail
+          ROOT=.public-demo/last-good
+          select_one() {
+            local label="$1" pattern="$2" matches count
+            matches=$(find "$ROOT" -type f -name "$pattern" -print)
+            count=$(printf '%s\n' "$matches" | sed '/^$/d' | wc -l)
+            if [ "$count" -ne 1 ]; then
+              echo "::error::expected exactly one ${label} (${pattern}), found ${count}"
+              exit 1
+            fi
+            printf '%s\n' "$matches"
+          }
+          archive=$(select_one "last-good archive" "public-demo-${LAST_GOOD_SHA}.zip")
+          receipt=$(select_one "last-good archive receipt" "public-demo-archive.json")
+          manifest=$(select_one "last-good manifest" "public-demo-manifest.json")
+          retained=$(select_one "last-good staging receipt" "staging-receipt.json")
+          {
+            echo "archive=$archive"
+            echo "receipt=$receipt"
+            echo "manifest=$manifest"
+            echo "identity=$retained"
+          } >> "$GITHUB_OUTPUT"
+
+      # The live index is still authoritative. A candidate whose Nightly has
+      # advanced, diverged, or lost its qualified receipt is held before the
+      # offline archive verifier is even consulted.
+      - name: Recheck the live Nightly and last-good ancestry
+        id: recheck
+        env:
+          CANDIDATE_ARTIFACT: ${{ steps.candidate.outputs.artifact }}
+          CANDIDATE_MANIFEST: ${{ steps.candidate.outputs.manifest }}
+          LAST_GOOD_MANIFEST: ${{ steps.retained.outputs.manifest }}
+        run: |
+          python3 scripts/public_demo_artifact.py recheck \
+            --manifest "$CANDIDATE_MANIFEST" \
+            --artifact "$CANDIDATE_ARTIFACT" \
+            --nightly-url https://carbonpanel.dev/version-index.json \
+            --last-good-manifest "$LAST_GOOD_MANIFEST" \
+            --require-eligible \
+            --output .public-demo/preflight-recheck.json
+          echo "eligible=$(jq -r .eligible .public-demo/preflight-recheck.json)" >> "$GITHUB_OUTPUT"
+
+      - name: Verify the promotion archive offline
+        id: verify
+        env:
+          SOURCE_SHA: ${{ needs.package.outputs.source_commit }}
+          CANDIDATE_ARCHIVE: ${{ steps.candidate.outputs.archive }}
+          CANDIDATE_RECEIPT: ${{ steps.candidate.outputs.receipt }}
+          CANDIDATE_NIGHTLY: ${{ steps.candidate.outputs.nightly }}
+          LAST_GOOD_MANIFEST: ${{ steps.retained.outputs.manifest }}
+          LAST_GOOD_ARCHIVE: ${{ steps.retained.outputs.archive }}
+          LAST_GOOD_RECEIPT: ${{ steps.retained.outputs.receipt }}
+          LAST_GOOD_IDENTITY: ${{ steps.retained.outputs.identity }}
+        run: |
+          python3 scripts/public_demo_artifact.py verify-promotion \
+            --archive "$CANDIDATE_ARCHIVE" \
+            --receipt "$CANDIDATE_RECEIPT" \
+            --source-commit "$SOURCE_SHA" \
+            --nightly-receipt "$CANDIDATE_NIGHTLY" \
+            --last-good-manifest "$LAST_GOOD_MANIFEST" \
+            --last-good-archive "$LAST_GOOD_ARCHIVE" \
+            --last-good-archive-receipt "$LAST_GOOD_RECEIPT" \
+            --last-good-receipt "$LAST_GOOD_IDENTITY" \
+            --output .public-demo/promotion-verification.json
+          echo "action=$(jq -r .action .public-demo/promotion-verification.json)" >> "$GITHUB_OUTPUT"
+
+      - name: Summarize the read-only preflight
+        run: |
+          verification=.public-demo/promotion-verification.json
+          recheck=.public-demo/preflight-recheck.json
+          {
+            echo "## Public demo promotion preflight"
+            echo ""
+            echo "- Candidate: \`$(jq -r .candidate.source_commit "$verification")\`"
+            echo "- Nightly receipt: \`$(jq -r .candidate.nightly_receipt.receipt "$verification")\`"
+            echo "- Rollback source: \`$(jq -r .last_good.source_commit "$verification")\`"
+            echo "- Verification: \`$(jq -r .action "$verification")\`"
+            echo "- Live recheck: $(jq -r .reason "$recheck")"
+            echo ""
+            echo "This lane only verifies local bytes. It does not deploy, activate"
+            echo "a vendor, write Pages/DNS or move a registry alias."
+          } >> "$GITHUB_STEP_SUMMARY"
