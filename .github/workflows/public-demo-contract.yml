@@ -133,6 +133,12 @@ jobs:
           test -f web/carbon-panel/demo-build/demo-manifest.json
           test -f web/carbon-panel/demo-build/demo.json
 
+      - name: Build and scan the ordinary artifact
+        timeout-minutes: 20
+        env:
+          DEMO_ARTIFACT_REQUIRED: '1'
+        run: node --test scripts/demo-gate/ordinary-artifact.test.mjs
+
       - name: Install the gate browser harness
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/carbonpanel-demo-gate-browsers
