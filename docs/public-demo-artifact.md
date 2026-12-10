@@ -417,9 +417,14 @@ and public HTTPS only. Activation still verifies the live Worker version.
 
 The run retains `public-demo-preflight-<run>-<attempt>` with `decision.json`
 and any completed recheck or verification evidence. A missing or expired
-checkpoint, stale Nightly or already-served revision produces a successful
-`hold`. Invalid bytes, a staging receipt in the checkpoint, or an operational
-failure produce `error` and fail the job. A `promote` decision indicates that
+checkpoint or stale Nightly produces a `hold`. If the checkpoint and candidate
+share a source, preflight reports `already-served` only when their archive and
+manifest hashes match and the anonymous public readback verifies the candidate's
+source and version plus the exact `demo.json`, `version.json`, and `index.html`
+bytes. It checks the public identity again after reading the files. A mismatch
+or unavailable public observation holds before deployment. Invalid retained
+bytes, a staging receipt in the checkpoint, or an operational failure
+produce `error` and fail the job. A `promote` decision indicates that
 the preflight passed. This workflow has no deployment step.
 
 ### Protected Worker rollout
@@ -448,8 +453,8 @@ approval. An unchanged checkpoint reuses the original preflight. When a
 preceding rollout advanced the checkpoint toward the candidate, one fresh
 preflight can qualify the same archive, manifest and CD receipt against the
 new rollback bytes. The reviewer sees the original and revised artifact IDs.
-A superseded Nightly, an already-served identical archive or an unverified
-checkpoint produces no deployment request. The check runs within the original
+A superseded Nightly, an exact public readback for the approved candidate,
+or an unverified checkpoint produces no deployment request. The check runs within the original
 workflow run and does not enqueue another event.
 
 The queue remains held through approval and activation. Activation downloads

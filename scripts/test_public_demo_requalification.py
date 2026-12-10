@@ -4,9 +4,12 @@
 from argparse import Namespace
 from contextlib import redirect_stdout
 from io import StringIO
+import json
 import unittest
 from unittest.mock import Mock, patch
+import zipfile
 
+from scripts import public_demo_activation_intent as intents
 from scripts import public_demo_artifact as artifact
 from scripts import public_demo_preflight as preflight
 from scripts import public_demo_requalification as refresh
@@ -96,15 +99,104 @@ class RequalificationTest(unittest.TestCase):
         self.assertEqual(self.decide(fixtures.version_index("f" * 40, fixtures.OTHER_DIGEST)), "obsolete")
         self.assertFalse(self.args.output.exists())
 
-    def test_wire_identical_current_candidate_is_already_served(self):
-        # Use the actual rollout output archive and acknowledged checkpoint.
+    def select_acknowledged_candidate(self):
         self.original.args.checkpoint_selection = self.args.selection.with_name("original-selection.json")
         artifact.write_json(self.original.args.checkpoint_selection, self.original.selection)
         self.original.execute([self.original.index, self.original.index])
         self.args.retained = self.original.args.checkpoint
         self.select(artifact.read_json(self.args.retained / "promotion-record.json")["public"])
-        self.assertEqual(self.decide(), "already-served")
-        self.assertFalse((self.args.output / "promotion-verification.json").exists())
+        with zipfile.ZipFile(self.args.retained / f"public-demo-{fixtures.COMMIT}.zip") as archive:
+            return {preflight.DEMO_ORIGIN + "/" + name: archive.read(name) for name in intents.PROBES}
+
+    def packaging_decision(self, live=None):
+        output = self.args.output.parent / "packaging-decision" / "decision.json"
+        index = output.parent / "nightly.json"
+        artifact.write_json(index, live or self.original.index)
+        with redirect_stdout(StringIO()):
+            code = preflight.main([
+                "decide", "--source-commit", self.args.source, "--candidate", str(self.args.package),
+                "--live-index", str(index), "--retained", str(self.args.retained),
+                "--retained-source", self.args.source, "--checkpoint-selection", str(self.args.selection),
+                "--output", str(output)])
+        self.assertEqual(code, 0)
+        return artifact.read_json(output)
+
+    def assert_packaging_and_queue(self, action, fetch_factory):
+        for entry in (self.packaging_decision, self.decide):
+            with self.subTest(entry=entry.__name__), patch.object(
+                    preflight, "read_public_bytes", side_effect=fetch_factory()) as fetch:
+                result = entry()
+                self.assertEqual(result["action"] if isinstance(result, dict) else result, action)
+                self.assertFalse((self.args.output / "promotion-verification.json").exists())
+                if action == "already-served":
+                    observed = [call.args[0] for call in fetch.call_args_list]
+                    self.assertIn(preflight.DEMO_ORIGIN + "/index.html", observed)
+                    self.assertGreaterEqual(observed.count(preflight.DEMO_ORIGIN + "/demo.json"), 2)
+
+    def test_same_source_from_both_paths_requires_all_exact_live_bytes(self):
+        public = self.select_acknowledged_candidate()
+        self.assert_packaging_and_queue("already-served", lambda: public.__getitem__)
+
+    def test_same_source_and_stamps_with_wrong_index_hold_in_both_paths(self):
+        public = self.select_acknowledged_candidate()
+        public[preflight.DEMO_ORIGIN + "/index.html"] = b"<html>wrong build</html>"
+        self.assert_packaging_and_queue("hold", lambda: public.__getitem__)
+
+    def test_semantically_equivalent_stamps_with_different_bytes_hold_in_both_paths(self):
+        public = self.select_acknowledged_candidate()
+        stamp = preflight.DEMO_ORIGIN + "/demo.json"
+        public[stamp] = json.dumps(json.loads(public[stamp]), indent=2).encode("utf-8")
+        self.assert_packaging_and_queue("hold", lambda: public.__getitem__)
+
+    def test_unavailable_probe_holds_in_both_paths(self):
+        public = self.select_acknowledged_candidate()
+
+        def fetch(url):
+            if url.endswith("/index.html"):
+                raise TimeoutError("fixture timeout")
+            return public[url]
+
+        self.assert_packaging_and_queue("hold", lambda: fetch)
+
+    def test_identity_change_during_readback_holds_in_both_paths(self):
+        public = self.select_acknowledged_candidate()
+
+        def observation():
+            stamp_count = 0
+
+            def fetch(url):
+                nonlocal stamp_count
+                if url.endswith("/demo.json"):
+                    stamp_count += 1
+                    if stamp_count == 3:
+                        other = {**json.loads(public[url]), "sourceRevision": "f" * 40}
+                        return json.dumps(other).encode("utf-8")
+                return public[url]
+
+            return fetch
+
+        self.assert_packaging_and_queue("hold", observation)
+
+    def test_same_source_queue_refuses_a_package_different_from_the_approved_candidate(self):
+        self.select_acknowledged_candidate()
+        alternate = fixtures.PublicDemoArtifactTest()
+        alternate.setUp()
+        self.addCleanup(alternate.tearDown)
+        self.args.package = alternate.root
+        artifact.write_json(alternate.root / "nightly-receipt.json", self.original.index)
+        with redirect_stdout(StringIO()):
+            artifact.package(alternate.package_args(run_id="321"))
+            artifact.archive(Namespace(
+                artifact=alternate.root / "artifact",
+                output=alternate.root / f"public-demo-{fixtures.COMMIT}.zip",
+                receipt=alternate.root / artifact.ARCHIVE_RECEIPT_NAME))
+        with patch.object(preflight, "read_public_bytes") as probe:
+            packaged = self.packaging_decision()
+            self.assertEqual(packaged["action"], "hold")
+            self.assertIn("different verified retained archive", packaged["reason"])
+            with self.assertRaisesRegex(artifact.ArtifactError, "different immutable candidate"):
+                self.decide()
+            probe.assert_not_called()
 
     def test_replaced_original_preflight_or_cd_artifact_fails_closed(self):
         self.args.cd_artifact = "999"

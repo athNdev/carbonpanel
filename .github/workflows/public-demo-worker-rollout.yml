@@ -77,6 +77,10 @@ jobs:
             echo "Demo preflight held; no rollout was requested." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
+          if [[ "$action" == already-served ]]; then
+            echo "The exact demo candidate is serving; no rollout was requested." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           test "$action" = promote
           sha=$(jq -er '.source_commit | select(test("^[0-9a-f]{40}$"))' "$result")
           jq -e --arg sha "$sha" '.action=="promote" and .eligible==true and .candidate.source_commit==$sha and .rollback.receipt_checked==true' \
