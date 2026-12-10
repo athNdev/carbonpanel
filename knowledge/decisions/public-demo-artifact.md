@@ -47,9 +47,9 @@ sources:
   `/docs/candidate/<sha>/` and every Pages writer. It uploads only a
   `public-demo-<full-sha>` staging artifact; it performs no deploy, registry alias,
   release, DNS or credential creation.
-- The Cloudflare Workers activation adapter pins the active version, requires the
-  public identity to name the retained last-good commit, activates the annotated
-  candidate, reads both back, and restores the pin on mismatch or stale input.
+- The Cloudflare Workers activation adapter binds pinned and uploaded versions to
+  `workers/message` archive/manifest digests, activates with percentage strategy,
+  and rolls back only the candidate; callers must serialize promotions.
 
 # Read next
 

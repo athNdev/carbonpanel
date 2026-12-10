@@ -57,12 +57,16 @@ evidence that a demo build is currently promotable.
    `/docs/candidate/<sha>/` path and every existing Pages writer. It uploads only
    a workflow staging artifact named `public-demo-<full-sha>`.
 7. A separate activation adapter applies a promotion decision to a Cloudflare
-   Workers Static Assets script. It pins the active version, requires the public
-   identity to still name the retained last-good commit, activates an
-   already-uploaded candidate version annotated with the source commit, and
-   reads the deployment and public identity back. Any mismatch restores the
-   pinned version and re-verifies it; a moved deployment or stale/mismatched
-   qualification fails closed before activation.
+   Workers Static Assets script. It pins the active deployment, requires the
+   retained last-good version's supported `workers/message` metadata to match its
+   archive and manifest digests, preflights the uploaded candidate UUID against
+   the candidate digests, activates it with the documented percentage strategy,
+   and reads the deployment and public identity back. A commit-only `workers/tag`
+   or the pre-annotation first legacy rollout is refused rather than treated as
+   verified. A lost write response is observed before any rollback; rollback is
+   scoped to the candidate still being active and never overwrites an intervening
+   deployment. Observe-then-write is not atomic, so callers must serialize
+   promotions for one script.
 
 ## Consequences
 
@@ -71,11 +75,14 @@ without waiting for Nightly or touching production. It cannot be promoted merely
 because packaging succeeded: the live Nightly recheck and retained last-good
 artifact remain separate gates. The activation adapter is exercised only against
 an injected transport; the live account, version upload, public origin and
-propagation timing remain host-dependent and are not rehearsed here. Its
-read-backs are single-shot and fail closed, so a slow propagation appears as a
-held promotion rather than a silent success. The current stale Nightly or broken
-Pages rollback baseline is reported as a held candidate, not repaired or masked
-by this lane.
+propagation timing remain host-dependent and are not rehearsed here. Its writes
+use the documented percentage strategy and disambiguate a lost response by
+observing the active deployment; its read-backs are single-shot and fail closed,
+so a slow propagation appears as a held promotion rather than a silent success.
+Rollback is confined to the candidate and refuses to overwrite an intervening
+deployment, but observe-then-write is not atomic and callers must serialize
+promotions for one script. The current stale Nightly or broken Pages rollback
+baseline is reported as a held candidate, not repaired or masked by this lane.
 
 Only `CARBONPANEL_BUILD_PROFILE=demo` selects the demo. The retired
 `CARBONPANEL_PUBLIC_DEMO` selector is no longer read by the web configuration:

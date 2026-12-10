@@ -4,7 +4,8 @@
 
 ``scripts/public_demo_artifact.py`` decides *whether* a packaged tree may be
 promoted. This module is the host seam that decides *how* the swap is
-rehearsed: it pins the Workers version that is serving traffic, proves the
+rehearsed: it binds the uploaded Workers version to the digests verified by
+``verify-promotion``, pins the version currently serving traffic, proves the
 public demo identity still names that version, activates the qualified version,
 and proves the public identity changed to the candidate. Any disagreement rolls
 the active deployment back to the pinned version and re-verifies that identity.
@@ -12,10 +13,23 @@ the active deployment back to the pinned version and re-verifies that identity.
 The provider is a port. ``CloudflareWorkersProvider`` speaks the documented
 Workers versions/deployments API through an injected transport, so the seam is
 fully testable offline; the account, token and public origin are host inputs
-that are never read or mutated by the tests. Version identity comes from the
-``carbonpanel/source-commit`` Workers annotation written when the candidate is
-uploaded, so a deployment can be tied back to the exact 40-hex commit without
-trusting a mutable public page alone.
+that are never read or mutated by the tests.
+
+Workers only supports the ``workers/tag``, ``workers/message`` and
+``workers/triggered_by`` version annotations, so source identity is carried in
+``workers/message`` as a versioned JSON document (with a commit-only
+``workers/tag`` fallback for display). A version without that metadata is the
+pre-annotation legacy deployment and is refused as a rollback target: pinning
+it would mean trusting a mutable public page instead of verified bytes.
+
+Two writes exist - the candidate activation and the rollback activation - and
+both use the documented ``strategy: percentage`` deployment body. A write whose
+response was lost is *ambiguous*: the adapter observes the active deployment
+before deciding whether it landed, and only rolls back when the candidate is
+still active. It never overwrites a different deployment that intervened.
+Observe-then-write is still not atomic, so the caller must serialize promotions
+for one script; that remaining requirement is documented rather than pretended
+away.
 """
 
 import argparse
@@ -26,36 +40,42 @@ import re
 import sys
 import urllib.error
 import urllib.request
-from datetime import datetime, timezone
+
+try:  # ``python3 -m unittest scripts...`` and normal imports.
+    from scripts.public_demo_artifact import (
+        ArtifactError,
+        DIGEST,
+        PROFILE,
+        SHA,
+        VERIFICATION_SCHEMA,
+        utc_now,
+        write_json,
+    )
+except ImportError:  # pragma: no cover - direct ``python3 scripts/...`` execution.
+    from public_demo_artifact import (  # type: ignore[no-redef]
+        ArtifactError,
+        DIGEST,
+        PROFILE,
+        SHA,
+        VERIFICATION_SCHEMA,
+        utc_now,
+        write_json,
+    )
 
 SCHEMA = "carbon-panel-public-demo-cf-promotion/v1"
-PROFILE = "public-demo"
 API = "https://api.cloudflare.com/client/v4"
-SOURCE_ANNOTATION = "carbonpanel/source-commit"
-SHA = re.compile(r"[0-9a-f]{40}")
-DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
+VERSION_METADATA_PREFIX = "carbonpanel-public-demo/v1 "
+VERSION_TAG_PREFIX = "public-demo-"
 ACCOUNT = re.compile(r"[0-9a-f]{32}")
 
 
-class PromotionError(Exception):
+class PromotionError(ArtifactError):
     """A qualification, deployment or rollback that does not satisfy the seam."""
 
 
 def require(condition, message):
     if not condition:
         raise PromotionError(message)
-
-
-def utc_now():
-    return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
-
-
-def write_json(path, value):
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(path.name + ".tmp")
-    temporary.write_text(json.dumps(value, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    os.replace(temporary, path)
 
 
 def read_json(path):
@@ -65,15 +85,88 @@ def read_json(path):
         raise PromotionError(f"cannot read JSON from {path}: {error}") from error
 
 
+def version_message(source_commit, archive_sha256, manifest_sha256):
+    """Return the supported ``workers/message`` annotation for a qualified version.
+
+    The value stays well under the 1000-byte Workers message limit and carries
+    all three identities the adapter binds before it will activate the version.
+    """
+    require(isinstance(source_commit, str) and SHA.fullmatch(source_commit),
+            "version metadata source commit must be a full 40-hex SHA")
+    require(isinstance(archive_sha256, str) and DIGEST.fullmatch(archive_sha256),
+            "version metadata archive digest must be a sha256 digest")
+    require(isinstance(manifest_sha256, str) and DIGEST.fullmatch(manifest_sha256),
+            "version metadata manifest digest must be a sha256 digest")
+    payload = {
+        "source_commit": source_commit,
+        "archive_sha256": archive_sha256,
+        "manifest_sha256": manifest_sha256,
+    }
+    return VERSION_METADATA_PREFIX + json.dumps(payload, sort_keys=True, separators=(",", ":"))
+
+
+def _version_metadata(annotations, label):
+    """Parse supported Workers annotations, distinguishing legacy from corrupt."""
+    require(isinstance(annotations, dict), f"{label} has no annotations object")
+
+    message = annotations.get("workers/message")
+    if isinstance(message, str) and message.startswith(VERSION_METADATA_PREFIX):
+        try:
+            metadata = json.loads(message[len(VERSION_METADATA_PREFIX):])
+        except json.JSONDecodeError as error:
+            raise PromotionError(f"{label} has malformed workers/message metadata: {error}") from error
+        require(isinstance(metadata, dict), f"{label} workers/message metadata is not an object")
+        commit = metadata.get("source_commit")
+        archive = metadata.get("archive_sha256")
+        manifest = metadata.get("manifest_sha256")
+        require(isinstance(commit, str) and SHA.fullmatch(commit),
+                f"{label} workers/message has no full 40-hex source commit")
+        require(isinstance(archive, str) and DIGEST.fullmatch(archive),
+                f"{label} workers/message has no archive sha256 digest")
+        require(isinstance(manifest, str) and DIGEST.fullmatch(manifest),
+                f"{label} workers/message has no manifest sha256 digest")
+        return {
+            "source_commit": commit,
+            "archive_sha256": archive,
+            "manifest_sha256": manifest,
+            "metadata": "message",
+        }
+
+    tag = annotations.get("workers/tag")
+    if isinstance(tag, str) and tag.strip() == tag and tag:
+        candidate = tag[len(VERSION_TAG_PREFIX):] if tag.startswith(VERSION_TAG_PREFIX) else tag
+        if SHA.fullmatch(candidate):
+            return {
+                "source_commit": candidate,
+                "archive_sha256": None,
+                "manifest_sha256": None,
+                "metadata": "tag",
+            }
+
+    if not annotations:
+        return {
+            "source_commit": None,
+            "archive_sha256": None,
+            "manifest_sha256": None,
+            "metadata": "legacy",
+        }
+    raise PromotionError(
+        f"{label} has no supported workers/tag or workers/message source identity")
+
+
 def validate_qualification(qualification, source_commit):
     """Return the normalized decision or refuse a stale/mismatched one.
 
     Byte verification belongs to ``verify_promotion``. This adapter re-checks
-    the identity fields it is about to act on: the decision must be eligible,
-    for this exact commit, freshly qualified by that commit's Nightly receipt,
-    and carrying a different retained last-good commit to roll back to.
+    the contract it is about to act on: the decision must be the schema that
+    ``verify-promotion`` produces, eligible, for this exact commit, freshly
+    qualified by that commit's Nightly receipt, and carrying a different
+    retained last-good archive to roll back to. The archive and manifest
+    digests are then bound to the uploaded Workers version before activation.
     """
     require(isinstance(qualification, dict), "qualification must be a JSON object")
+    require(qualification.get("schema") == VERIFICATION_SCHEMA,
+            f"qualification schema is {qualification.get('schema')!r}, not {VERIFICATION_SCHEMA}")
     require(isinstance(source_commit, str) and SHA.fullmatch(source_commit),
             "source commit must be a full 40-hex SHA")
     require(qualification.get("eligible") is True,
@@ -114,9 +207,12 @@ def validate_qualification(qualification, source_commit):
             qualification["last_good"].get("source_commit") == previous_commit,
             "qualification top-level last-good disagrees with its rollback identity")
     archive = rollback.get("archive")
-    require(isinstance(archive, dict) and isinstance(archive.get("sha256"), str) and
-            DIGEST.fullmatch(archive["sha256"]),
+    require(isinstance(archive, dict), "qualification retained last-good archive is missing")
+    require(isinstance(archive.get("sha256"), str) and DIGEST.fullmatch(archive["sha256"]),
             "qualification retained last-good archive digest must be a sha256 digest")
+    require(isinstance(archive.get("manifest_sha256"), str) and
+            DIGEST.fullmatch(archive["manifest_sha256"]),
+            "qualification retained last-good manifest digest must be a sha256 digest")
 
     return {
         "source_commit": source_commit,
@@ -124,18 +220,62 @@ def validate_qualification(qualification, source_commit):
         "manifest_sha256": candidate["manifest_sha256"],
         "nightly_receipt": nightly["receipt"],
         "previous_commit": previous_commit,
+        "previous_archive_sha256": archive["sha256"],
+        "previous_manifest_sha256": archive["manifest_sha256"],
     }
 
 
-def _deployment(value, label):
+def _deployment(value, label, allow_legacy=False):
     require(isinstance(value, dict), f"{label} deployment is not an object")
     version_id = value.get("version_id")
     require(isinstance(version_id, str) and version_id.strip() == version_id and version_id,
             f"{label} deployment has no version id")
+
+    metadata = value.get("metadata")
+    archive = value.get("archive_sha256")
+    manifest = value.get("manifest_sha256")
+    if archive is not None:
+        require(isinstance(archive, str) and DIGEST.fullmatch(archive),
+                f"{label} deployment archive digest is not a sha256 digest")
+    if manifest is not None:
+        require(isinstance(manifest, str) and DIGEST.fullmatch(manifest),
+                f"{label} deployment manifest digest is not a sha256 digest")
+    require((archive is None) == (manifest is None),
+            f"{label} deployment must carry both archive and manifest digests or neither")
+
+    if metadata is None:
+        metadata = "message" if archive and manifest else ("tag" if value.get("source_commit") else "legacy")
+    if metadata == "legacy":
+        require(allow_legacy,
+                f"{label} deployment is the first legacy rollout without supported version metadata")
+        require(value.get("source_commit") is None,
+                f"{label} legacy deployment unexpectedly carries a source commit")
+        return {
+            "version_id": version_id,
+            "source_commit": None,
+            "archive_sha256": None,
+            "manifest_sha256": None,
+            "metadata": "legacy",
+        }
+
+    require(metadata in ("message", "tag"),
+            f"{label} deployment version metadata kind is {metadata!r}, not message/tag")
     commit = value.get("source_commit")
     require(isinstance(commit, str) and SHA.fullmatch(commit),
             f"{label} deployment version is not annotated with a 40-hex source commit")
-    return {"version_id": version_id, "source_commit": commit}
+    if metadata == "message":
+        require(archive is not None and manifest is not None,
+                f"{label} deployment is not bound to archive and manifest digests")
+    else:
+        require(archive is None and manifest is None,
+                f"{label} tag-only deployment unexpectedly carries archive digests")
+    return {
+        "version_id": version_id,
+        "source_commit": commit,
+        "archive_sha256": archive,
+        "manifest_sha256": manifest,
+        "metadata": metadata,
+    }
 
 
 def _identity(value, label):
@@ -151,15 +291,73 @@ def _identity(value, label):
     return {"source_commit": commit, "version": version}
 
 
-def restore(provider, pinned):
-    """Re-activate a pinned version and prove the public identity came back."""
+def _preflight_candidate(provider, version_id, decision):
+    """Bind the uploaded UUID to the verified archive and manifest digests."""
+    raw = provider.version_identity(version_id)
+    candidate = _deployment(raw, "candidate", allow_legacy=True)
+    require(candidate["metadata"] == "message",
+            f"candidate Workers version {version_id} has no workers/message archive and "
+            "manifest digests; refusing to activate a digest-unverified version")
+    require(candidate["source_commit"] == decision["source_commit"],
+            f"uploaded Workers version {version_id} is annotated {candidate['source_commit']}, "
+            f"not {decision['source_commit']}")
+    require(candidate["archive_sha256"] == decision["archive_sha256"],
+            f"uploaded Workers version {version_id} archive digest does not match the "
+            "verified qualification")
+    require(candidate["manifest_sha256"] == decision["manifest_sha256"],
+            f"uploaded Workers version {version_id} manifest digest does not match the "
+            "verified qualification")
+    return candidate
+
+
+def _require_pinned_identity(pinned, decision):
+    """Require the captured rollback target to be the verified retained archive."""
+    require(pinned["metadata"] != "legacy",
+            "active deployment is the first legacy rollout without v2 version metadata; "
+            "refusing to pin a digest-unverified rollback")
+    require(pinned["metadata"] == "message",
+            f"active deployment version {pinned['version_id']} is annotated only with "
+            "workers/tag; refusing to pin a rollback without archive and manifest digests")
+    require(pinned["archive_sha256"] == decision["previous_archive_sha256"],
+            "active deployment archive digest does not match the retained last-good archive")
+    require(pinned["manifest_sha256"] == decision["previous_manifest_sha256"],
+            "active deployment manifest digest does not match the retained last-good archive")
+
+
+def restore(provider, pinned, expected_version_id):
+    """Roll back to the pinned version without clobbering an intervening deployment.
+
+    ``expected_version_id`` is the version this adapter just wrote. The active
+    deployment is read again immediately before the rollback write: if it no
+    longer names that version, a different deployment intervened and the
+    rollback refuses rather than overwriting it. If it already names the pinned
+    version, no second write is made. This narrows the race but cannot remove
+    it; callers must still serialize promotions for one script.
+    """
     pinned = _deployment(pinned, "pinned")
-    provider.activate(pinned["version_id"])
-    deployment = _deployment(provider.active_deployment(), "restored")
+    current = _deployment(provider.active_deployment(), "current", allow_legacy=True)
+    if current["version_id"] == pinned["version_id"]:
+        deployment = current
+    else:
+        require(expected_version_id is not None and current["version_id"] == expected_version_id,
+                f"refusing to roll back over intervening deployment {current['version_id']}; "
+                f"expected {expected_version_id}")
+        try:
+            provider.activate(pinned["version_id"])
+        except Exception as error:
+            raise PromotionError(
+                f"rollback activation write to {pinned['version_id']} was ambiguous: {error}"
+            ) from error
+        deployment = _deployment(provider.active_deployment(), "restored", allow_legacy=True)
+
     require(deployment["version_id"] == pinned["version_id"],
             f"restored deployment is {deployment['version_id']}, not {pinned['version_id']}")
     require(deployment["source_commit"] == pinned["source_commit"],
             "restored deployment source disagrees with the pinned version")
+    require(deployment["archive_sha256"] == pinned["archive_sha256"],
+            "restored deployment archive digest disagrees with the pinned version")
+    require(deployment["manifest_sha256"] == pinned["manifest_sha256"],
+            "restored deployment manifest digest disagrees with the pinned version")
     identity = _identity(provider.public_identity(), "restored")
     require(identity["source_commit"] == pinned["source_commit"],
             f"public demo after rollback serves {identity['source_commit']}, "
@@ -167,59 +365,116 @@ def restore(provider, pinned):
     return {
         "version_id": deployment["version_id"],
         "source_commit": deployment["source_commit"],
+        "archive_sha256": deployment["archive_sha256"],
+        "manifest_sha256": deployment["manifest_sha256"],
         "version": identity["version"],
         "verified": True,
     }
+
+
+def _rollback_after_failure(provider, pinned, candidate_id, failure):
+    try:
+        rolled_back = restore(provider, pinned, candidate_id)
+    except Exception as rollback_error:
+        raise PromotionError(
+            f"{failure}; rollback to {pinned['version_id']} also failed: {rollback_error}"
+        ) from rollback_error
+    raise PromotionError(
+        f"{failure}; rolled back to {pinned['version_id']} "
+        f"({rolled_back['source_commit']})"
+    )
 
 
 def promote(qualification, version_id, provider, source_commit, recorded_at=None):
     """Pin the active version, activate the candidate, and prove both swaps.
 
     The active deployment must already serve the qualification's retained
-    last-good commit. That is the staleness gate: if another promotion happened
-    after the qualification was written, the pin no longer describes the tree
-    the rollback was verified against, so nothing is activated.
+    last-good commit *and* be bound to the retained archive and manifest
+    digests. That is the staleness and rollback-identity gate: if another
+    promotion happened after the qualification was written, or the active
+    version is the pre-annotation legacy rollout, nothing is activated.
     """
     decision = validate_qualification(qualification, source_commit)
     require(isinstance(version_id, str) and version_id.strip() == version_id and version_id,
             "candidate Workers version id is required")
 
-    pinned = _deployment(provider.active_deployment(), "active")
+    pinned = _deployment(provider.active_deployment(), "active", allow_legacy=True)
     require(version_id != pinned["version_id"],
             "candidate Workers version is already active; nothing to promote")
+    require(pinned["metadata"] != "legacy",
+            "active deployment is the first legacy rollout without v2 version metadata; "
+            "refusing to pin a digest-unverified rollback")
     require(pinned["source_commit"] == decision["previous_commit"],
             f"active deployment serves {pinned['source_commit']}, not the qualified "
             f"last-good {decision['previous_commit']}; refusing a stale qualification")
+    _require_pinned_identity(pinned, decision)
+
+    candidate = _preflight_candidate(provider, version_id, decision)
     before = _identity(provider.public_identity(), "active")
     require(before["source_commit"] == pinned["source_commit"],
             f"public demo serves {before['source_commit']}, not the active "
             f"deployment {pinned['source_commit']}; refusing to pin")
 
-    attempted = False
+    acknowledged = False
+    activation_error = None
     try:
-        attempted = True
         provider.activate(version_id)
-        deployed = _deployment(provider.active_deployment(), "activated")
-        require(deployed["version_id"] == version_id,
-                f"activation left {deployed['version_id']} serving, not {version_id}")
-        require(deployed["source_commit"] == source_commit,
-                f"activated version is annotated {deployed['source_commit']}, not {source_commit}")
+        acknowledged = True
+    except Exception as error:
+        activation_error = error
+
+    try:
+        observed = _deployment(provider.active_deployment(), "observed", allow_legacy=True)
+    except Exception as observe_error:
+        write = ("activation was acknowledged" if acknowledged
+                 else f"activation write was ambiguous ({activation_error})")
+        raise PromotionError(
+            f"{write}; cannot observe the active deployment to decide whether rollback is safe: "
+            f"{observe_error}"
+        ) from (activation_error or observe_error)
+
+    if not acknowledged:
+        if observed["version_id"] == pinned["version_id"]:
+            raise PromotionError(
+                f"activation write was ambiguous ({activation_error}) and pinned version "
+                f"{pinned['version_id']} is still active; refusing to retry or roll back a "
+                "write that did not take effect"
+            ) from activation_error
+        if observed["version_id"] != version_id:
+            raise PromotionError(
+                f"activation write was ambiguous ({activation_error}) and active deployment is "
+                f"{observed['version_id']}, not the candidate {version_id}; refusing to "
+                "overwrite an intervening deployment"
+            ) from activation_error
+        _rollback_after_failure(
+            provider, pinned, version_id,
+            f"activation write was ambiguous ({activation_error})")
+
+    if observed["version_id"] == pinned["version_id"]:
+        raise PromotionError(
+            f"activation was acknowledged but {pinned['version_id']} is still active; "
+            "refusing to retry or roll back a deployment that did not switch"
+        )
+    if observed["version_id"] != version_id:
+        raise PromotionError(
+            f"activation was acknowledged but active deployment is {observed['version_id']}, "
+            f"not the candidate {version_id}; refusing to overwrite an intervening deployment"
+        )
+
+    try:
+        require(observed["source_commit"] == source_commit,
+                f"activated version is annotated {observed['source_commit']}, not {source_commit}")
+        require(observed["archive_sha256"] == candidate["archive_sha256"],
+                "activated version archive digest disagrees with the uploaded version")
+        require(observed["manifest_sha256"] == candidate["manifest_sha256"],
+                "activated version manifest digest disagrees with the uploaded version")
         after = _identity(provider.public_identity(), "activated")
         require(after["source_commit"] == source_commit,
                 f"public demo serves {after['source_commit']}, not {source_commit}")
     except Exception as error:
-        if not attempted:
-            raise
-        try:
-            rolled_back = restore(provider, pinned)
-        except Exception as rollback_error:
-            raise PromotionError(
-                f"{error}; rollback to {pinned['version_id']} also failed: {rollback_error}"
-            ) from error
-        raise PromotionError(
-            f"{error}; rolled back to {pinned['version_id']} "
-            f"({rolled_back['source_commit']})"
-        ) from error
+        _rollback_after_failure(
+            provider, pinned, version_id,
+            f"activation was acknowledged but verification failed: {error}")
 
     return {
         "schema": SCHEMA,
@@ -227,20 +482,28 @@ def promote(qualification, version_id, provider, source_commit, recorded_at=None
         "action": "promote",
         "profile": PROFILE,
         "source_commit": source_commit,
+        "activation": "acknowledged",
+        "serialization": "caller",
         "candidate": {
             "version_id": version_id,
-            "archive_sha256": decision["archive_sha256"],
-            "manifest_sha256": decision["manifest_sha256"],
+            "archive_sha256": candidate["archive_sha256"],
+            "manifest_sha256": candidate["manifest_sha256"],
+            "metadata": "workers/message",
             "nightly_receipt": decision["nightly_receipt"],
         },
         "previous": {
             "version_id": pinned["version_id"],
             "source_commit": pinned["source_commit"],
+            "archive_sha256": pinned["archive_sha256"],
+            "manifest_sha256": pinned["manifest_sha256"],
             "version": before["version"],
         },
         "deployment": {
-            "version_id": deployed["version_id"],
-            "source_commit": deployed["source_commit"],
+            "version_id": observed["version_id"],
+            "source_commit": observed["source_commit"],
+            "archive_sha256": observed["archive_sha256"],
+            "manifest_sha256": observed["manifest_sha256"],
+            "write": "acknowledged",
         },
         "public": {
             "source_commit": after["source_commit"],
@@ -249,6 +512,8 @@ def promote(qualification, version_id, provider, source_commit, recorded_at=None
         "rollback": {
             "strategy": "pinned-workers-version",
             "version_id": pinned["version_id"],
+            "archive_sha256": pinned["archive_sha256"],
+            "manifest_sha256": pinned["manifest_sha256"],
             "identity_verified": True,
         },
     }
@@ -314,16 +579,11 @@ class CloudflareWorkersProvider:
         except json.JSONDecodeError as error:
             raise PromotionError(f"public {path} returned invalid JSON: {error}") from error
 
-    def _version_commit(self, version_id):
+    def version_identity(self, version_id):
         version = self._api("GET", f"/versions/{version_id}")
         require(isinstance(version, dict), f"Workers version {version_id} is not an object")
-        annotations = version.get("annotations")
-        require(isinstance(annotations, dict),
-                f"Workers version {version_id} has no annotations")
-        commit = annotations.get(SOURCE_ANNOTATION)
-        require(isinstance(commit, str) and SHA.fullmatch(commit),
-                f"Workers version {version_id} has no {SOURCE_ANNOTATION} annotation")
-        return commit
+        metadata = _version_metadata(version.get("annotations"), f"Workers version {version_id}")
+        return {"version_id": version_id, **metadata}
 
     def active_deployment(self):
         # Cloudflare lists deployments newest first, so per_page=1 is the active one.
@@ -341,11 +601,15 @@ class CloudflareWorkersProvider:
                 "active deployment has no version id")
         require(entry.get("percentage") in (None, 100),
                 f"active deployment gives version {version_id} only {entry.get('percentage')}% of traffic")
-        return {"version_id": version_id, "source_commit": self._version_commit(version_id)}
+        return self.version_identity(version_id)
 
     def activate(self, version_id):
-        self._api("POST", "/deployments",
-                  {"versions": [{"version_id": version_id, "percentage": 100}]})
+        # The deployment strategy is required by the documented API and is used
+        # for the candidate promotion and the rollback POST alike.
+        self._api("POST", "/deployments", {
+            "strategy": "percentage",
+            "versions": [{"version_id": version_id, "percentage": 100}],
+        })
 
     def public_identity(self):
         demo = self._public_json("/demo.json")
@@ -389,7 +653,7 @@ def build_parser():
     promote_parser.add_argument("--source-commit", required=True,
                                 help="Exact 40-hex candidate commit")
     promote_parser.add_argument("--version-id", required=True,
-                                help="Uploaded Workers version id annotated with the candidate commit")
+                                help="Uploaded Workers version bound to the candidate digests")
     promote_parser.add_argument("--account-id", required=True)
     promote_parser.add_argument("--script-name", required=True)
     promote_parser.add_argument("--origin", required=True,

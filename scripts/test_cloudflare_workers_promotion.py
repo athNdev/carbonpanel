@@ -13,25 +13,41 @@ OTHER_COMMIT = "b" * 40
 STRAY_COMMIT = "c" * 40
 OLD_VERSION = "version-old"
 NEW_VERSION = "version-new"
+OTHER_VERSION = "version-other"
 OLD_STAMP = "public-demo-bbbbbbbbbbbb"
 NEW_STAMP = "public-demo-aaaaaaaaaaaa"
 ACCOUNT = "1" * 32
 ORIGIN = "https://demo.example"
+
+CANDIDATE_ARCHIVE = "sha256:" + "d" * 64
+CANDIDATE_MANIFEST = "sha256:" + "e" * 64
+PREVIOUS_ARCHIVE = "sha256:" + "f" * 64
+PREVIOUS_MANIFEST = "sha256:" + "e" * 64
 
 
 def identity(commit=OTHER_COMMIT, version=OLD_STAMP):
     return {"profile": promotion.PROFILE, "source_commit": commit, "version": version}
 
 
+def version_record(version_id, commit, archive=None, manifest=None, metadata="message"):
+    return {
+        "version_id": version_id,
+        "source_commit": commit,
+        "archive_sha256": archive,
+        "manifest_sha256": manifest,
+        "metadata": metadata,
+    }
+
+
 def qualification(source=COMMIT, previous=OTHER_COMMIT, **overrides):
     decision = {
-        "schema": "carbon-panel-public-demo-promotion-verification/v1",
+        "schema": promotion.VERIFICATION_SCHEMA,
         "eligible": True,
         "action": "promote",
         "candidate": {
             "source_commit": source,
-            "archive_sha256": "sha256:" + "d" * 64,
-            "manifest_sha256": "sha256:" + "e" * 64,
+            "archive_sha256": CANDIDATE_ARCHIVE,
+            "manifest_sha256": CANDIDATE_MANIFEST,
             "asset_sha256": "sha256:" + "1" * 64,
             "nightly_receipt": {
                 "commit": source,
@@ -45,8 +61,8 @@ def qualification(source=COMMIT, previous=OTHER_COMMIT, **overrides):
             "last_good": {"source_commit": previous},
             "archive": {
                 "path": "retained.zip",
-                "sha256": "sha256:" + "f" * 64,
-                "manifest_sha256": "sha256:" + "e" * 64,
+                "sha256": PREVIOUS_ARCHIVE,
+                "manifest_sha256": PREVIOUS_MANIFEST,
                 "asset_sha256": "sha256:" + "1" * 64,
             },
             "receipt_checked": True,
@@ -57,38 +73,75 @@ def qualification(source=COMMIT, previous=OTHER_COMMIT, **overrides):
 
 
 class MockWorkers:
-    """In-memory provider that models one active version and its public identity."""
+    """In-memory provider that models versions, deployments and public identity."""
 
     def __init__(self, current_commit=OTHER_COMMIT, candidate_commit=COMMIT,
-                 candidate_identity=None):
-        self.deployment = {"version_id": OLD_VERSION, "source_commit": current_commit}
+                 candidate_identity=None, current_archive=PREVIOUS_ARCHIVE,
+                 current_manifest=PREVIOUS_MANIFEST, current_metadata="message",
+                 candidate_archive=CANDIDATE_ARCHIVE, candidate_manifest=CANDIDATE_MANIFEST,
+                 candidate_metadata="message"):
+        self.deployment = version_record(
+            OLD_VERSION, current_commit, current_archive, current_manifest, current_metadata)
+        self.candidate = version_record(
+            NEW_VERSION, candidate_commit, candidate_archive, candidate_manifest, candidate_metadata)
+        self.other = version_record(
+            OTHER_VERSION, STRAY_COMMIT, "sha256:" + "9" * 64, "sha256:" + "8" * 64)
+        self.activation_metadata = None
         self.public = identity(current_commit)
-        self.candidate = {"version_id": NEW_VERSION, "source_commit": candidate_commit}
         self.candidate_identity = candidate_identity or identity(candidate_commit, NEW_STAMP)
         self.active_id = OLD_VERSION
         self.activations = []
         self.identity_reads = 0
+        self.active_reads = 0
         self.fail_on = set()
+        self.noop_on_activate = set()
         self.raise_on_activate = None
+        self.intervene_on_activate = None
+        self.intervene_on_second_identity = None
+        self.fail_active_after = None
+
+    def version_identity(self, version_id):
+        records = {
+            OLD_VERSION: self.deployment,
+            NEW_VERSION: self.candidate,
+            OTHER_VERSION: self.other,
+        }
+        if version_id not in records:
+            raise RuntimeError(f"unknown version {version_id}")
+        return dict(records[version_id])
 
     def active_deployment(self):
+        self.active_reads += 1
+        if self.fail_active_after is not None and self.active_reads > self.fail_active_after:
+            raise RuntimeError("deployment read lost")
         if self.active_id == NEW_VERSION:
-            return dict(self.candidate)
+            return dict(self.activation_metadata or self.candidate)
+        if self.active_id == OTHER_VERSION:
+            return dict(self.other)
         return dict(self.deployment)
 
     def public_identity(self):
         self.identity_reads += 1
+        if self.intervene_on_second_identity and self.identity_reads == 2:
+            self.active_id = self.intervene_on_second_identity
         if self.active_id == NEW_VERSION:
             return dict(self.candidate_identity)
+        if self.active_id == OTHER_VERSION:
+            return identity(STRAY_COMMIT, NEW_STAMP)
         return dict(self.public)
 
     def activate(self, version_id):
         if version_id in self.fail_on:
             raise RuntimeError(f"cannot activate {version_id}")
         self.activations.append(version_id)
+        if version_id in self.noop_on_activate:
+            return
+        self.active_id = version_id
+        if version_id == self.intervene_on_activate:
+            self.active_id = OTHER_VERSION
+            return
         if version_id == self.raise_on_activate:
             raise RuntimeError("transport lost after the activation was sent")
-        self.active_id = version_id
 
 
 class PromotionTest(unittest.TestCase):
@@ -101,19 +154,46 @@ class PromotionTest(unittest.TestCase):
         self.assertEqual(receipt["schema"], promotion.SCHEMA)
         self.assertEqual(receipt["recorded_at"], "2026-12-10T00:00:00Z")
         self.assertEqual(receipt["source_commit"], COMMIT)
+        self.assertEqual(receipt["activation"], "acknowledged")
+        self.assertEqual(receipt["serialization"], "caller")
+        self.assertEqual(receipt["candidate"], {
+            "version_id": NEW_VERSION,
+            "archive_sha256": CANDIDATE_ARCHIVE,
+            "manifest_sha256": CANDIDATE_MANIFEST,
+            "metadata": "workers/message",
+            "nightly_receipt": "final-" + COMMIT,
+        })
         self.assertEqual(receipt["previous"], {
-            "version_id": OLD_VERSION, "source_commit": OTHER_COMMIT, "version": OLD_STAMP})
+            "version_id": OLD_VERSION,
+            "source_commit": OTHER_COMMIT,
+            "archive_sha256": PREVIOUS_ARCHIVE,
+            "manifest_sha256": PREVIOUS_MANIFEST,
+            "version": OLD_STAMP,
+        })
         self.assertEqual(receipt["deployment"], {
-            "version_id": NEW_VERSION, "source_commit": COMMIT})
+            "version_id": NEW_VERSION,
+            "source_commit": COMMIT,
+            "archive_sha256": CANDIDATE_ARCHIVE,
+            "manifest_sha256": CANDIDATE_MANIFEST,
+            "write": "acknowledged",
+        })
         self.assertEqual(receipt["public"], {
             "source_commit": COMMIT, "version": NEW_STAMP})
         self.assertEqual(receipt["rollback"], {
             "strategy": "pinned-workers-version",
             "version_id": OLD_VERSION,
+            "archive_sha256": PREVIOUS_ARCHIVE,
+            "manifest_sha256": PREVIOUS_MANIFEST,
             "identity_verified": True,
         })
         # One read before the pin and one after activation.
         self.assertEqual(provider.identity_reads, 2)
+
+    def test_refuses_an_unexpected_qualification_schema(self):
+        broken = qualification()
+        broken["schema"] = "carbon-panel-public-demo-promotion-verification/v0"
+        with self.assertRaisesRegex(promotion.PromotionError, "qualification schema"):
+            promotion.promote(broken, NEW_VERSION, MockWorkers(), COMMIT)
 
     def test_refuses_stale_qualification_before_any_activation(self):
         provider = MockWorkers(current_commit=STRAY_COMMIT)
@@ -155,6 +235,12 @@ class PromotionTest(unittest.TestCase):
         with self.assertRaisesRegex(promotion.PromotionError, "archive digest must be a sha256 digest"):
             promotion.promote(broken, NEW_VERSION, MockWorkers(), COMMIT)
 
+    def test_refuses_a_qualification_without_a_rollback_manifest_digest(self):
+        broken = qualification()
+        del broken["rollback"]["archive"]["manifest_sha256"]
+        with self.assertRaisesRegex(promotion.PromotionError, "last-good manifest digest"):
+            promotion.promote(broken, NEW_VERSION, MockWorkers(), COMMIT)
+
     def test_refuses_public_identity_that_disagrees_with_the_pinned_deployment(self):
         provider = MockWorkers()
         provider.public = identity(COMMIT, OLD_STAMP)
@@ -162,9 +248,62 @@ class PromotionTest(unittest.TestCase):
             promotion.promote(qualification(), NEW_VERSION, provider, COMMIT)
         self.assertEqual(provider.activations, [])
 
-    def test_rolls_back_when_activated_version_annotation_disagrees(self):
-        provider = MockWorkers(candidate_commit=STRAY_COMMIT,
-                               candidate_identity=identity(STRAY_COMMIT, NEW_STAMP))
+    def test_refuses_candidate_version_with_a_different_archive_digest(self):
+        provider = MockWorkers(candidate_archive="sha256:" + "0" * 64)
+        with self.assertRaisesRegex(promotion.PromotionError, "archive digest does not match"):
+            promotion.promote(qualification(), NEW_VERSION, provider, COMMIT)
+        self.assertEqual(provider.activations, [])
+
+    def test_refuses_candidate_version_with_a_different_manifest_digest(self):
+        provider = MockWorkers(candidate_manifest="sha256:" + "0" * 64)
+        with self.assertRaisesRegex(promotion.PromotionError, "manifest digest does not match"):
+            promotion.promote(qualification(), NEW_VERSION, provider, COMMIT)
+        self.assertEqual(provider.activations, [])
+
+    def test_refuses_a_tag_only_candidate_version(self):
+        provider = MockWorkers(candidate_metadata="tag",
+                               candidate_archive=None, candidate_manifest=None)
+        with self.assertRaisesRegex(promotion.PromotionError, "no workers/message archive"):
+            promotion.promote(qualification(), NEW_VERSION, provider, COMMIT)
+        self.assertEqual(provider.activations, [])
+
+    def test_refuses_a_legacy_candidate_version(self):
+        provider = MockWorkers(candidate_metadata="legacy", candidate_commit=None,
+                               candidate_archive=None, candidate_manifest=None)
+        with self.assertRaisesRegex(promotion.PromotionError, "no workers/message archive"):
+            promotion.promote(qualification(), NEW_VERSION, provider, COMMIT)
+        self.assertEqual(provider.activations, [])
+
+    def test_distinguishes_the_first_legacy_rollout(self):
+        provider = MockWorkers(current_commit=None, current_metadata="legacy",
+                               current_archive=None, current_manifest=None)
+        with self.assertRaisesRegex(promotion.PromotionError, "first legacy rollout"):
+            promotion.promote(qualification(), NEW_VERSION, provider, COMMIT)
+        self.assertEqual(provider.activations, [])
+
+    def test_refuses_a_tag_only_rollback_version(self):
+        provider = MockWorkers(current_metadata="tag",
+                               current_archive=None, current_manifest=None)
+        with self.assertRaisesRegex(promotion.PromotionError, "annotated only with workers/tag"):
+            promotion.promote(qualification(), NEW_VERSION, provider, COMMIT)
+        self.assertEqual(provider.activations, [])
+
+    def test_refuses_a_rollback_version_with_a_different_archive_digest(self):
+        provider = MockWorkers(current_archive="sha256:" + "0" * 64)
+        with self.assertRaisesRegex(promotion.PromotionError, "retained last-good archive"):
+            promotion.promote(qualification(), NEW_VERSION, provider, COMMIT)
+        self.assertEqual(provider.activations, [])
+
+    def test_refuses_a_rollback_version_with_a_different_manifest_digest(self):
+        provider = MockWorkers(current_manifest="sha256:" + "0" * 64)
+        with self.assertRaisesRegex(promotion.PromotionError, "retained last-good archive"):
+            promotion.promote(qualification(), NEW_VERSION, provider, COMMIT)
+        self.assertEqual(provider.activations, [])
+
+    def test_rolls_back_when_activated_version_metadata_disagrees(self):
+        provider = MockWorkers()
+        provider.activation_metadata = version_record(
+            NEW_VERSION, STRAY_COMMIT, CANDIDATE_ARCHIVE, CANDIDATE_MANIFEST)
         with self.assertRaisesRegex(promotion.PromotionError, "rolled back to version-old"):
             promotion.promote(qualification(), NEW_VERSION, provider, COMMIT)
         self.assertEqual(provider.activations, [NEW_VERSION, OLD_VERSION])
@@ -177,12 +316,49 @@ class PromotionTest(unittest.TestCase):
         self.assertEqual(provider.activations, [NEW_VERSION, OLD_VERSION])
         self.assertEqual(provider.active_id, OLD_VERSION)
 
-    def test_rolls_back_when_activation_transport_fails(self):
+    def test_rolls_back_an_ambiguous_write_that_landed(self):
         workers = MockWorkers()
         workers.raise_on_activate = NEW_VERSION
-        with self.assertRaisesRegex(promotion.PromotionError, "rolled back"):
+        with self.assertRaisesRegex(promotion.PromotionError, "write was ambiguous.*rolled back"):
             promotion.promote(qualification(), NEW_VERSION, workers, COMMIT)
         self.assertEqual(workers.activations, [NEW_VERSION, OLD_VERSION])
+
+    def test_does_not_roll_back_an_ambiguous_write_that_did_not_land(self):
+        workers = MockWorkers()
+        workers.fail_on.add(NEW_VERSION)
+        with self.assertRaisesRegex(promotion.PromotionError, "still active; refusing to retry"):
+            promotion.promote(qualification(), NEW_VERSION, workers, COMMIT)
+        self.assertEqual(workers.activations, [])
+
+    def test_does_not_roll_back_when_an_ambiguous_write_cannot_be_observed(self):
+        workers = MockWorkers()
+        workers.raise_on_activate = NEW_VERSION
+        workers.fail_active_after = 1
+        with self.assertRaisesRegex(promotion.PromotionError, "cannot observe the active deployment"):
+            promotion.promote(qualification(), NEW_VERSION, workers, COMMIT)
+        self.assertEqual(workers.activations, [NEW_VERSION])
+
+    def test_refuses_to_roll_back_a_write_that_did_not_switch(self):
+        workers = MockWorkers()
+        workers.noop_on_activate.add(NEW_VERSION)
+        with self.assertRaisesRegex(promotion.PromotionError, "acknowledged but version-old is still active"):
+            promotion.promote(qualification(), NEW_VERSION, workers, COMMIT)
+        self.assertEqual(workers.activations, [NEW_VERSION])
+
+    def test_refuses_to_clobber_an_intervening_deployment_after_activation(self):
+        workers = MockWorkers()
+        workers.intervene_on_activate = NEW_VERSION
+        with self.assertRaisesRegex(promotion.PromotionError,
+                                    "refusing to overwrite an intervening deployment"):
+            promotion.promote(qualification(), NEW_VERSION, workers, COMMIT)
+        self.assertEqual(workers.activations, [NEW_VERSION])
+
+    def test_refuses_to_clobber_an_intervening_deployment_during_rollback(self):
+        provider = MockWorkers(candidate_identity=identity(OTHER_COMMIT, OLD_STAMP))
+        provider.intervene_on_second_identity = OTHER_VERSION
+        with self.assertRaisesRegex(promotion.PromotionError, "refusing to roll back over intervening"):
+            promotion.promote(qualification(), NEW_VERSION, provider, COMMIT)
+        self.assertEqual(provider.activations, [NEW_VERSION])
 
     def test_reports_a_rollback_that_also_fails(self):
         provider = MockWorkers(candidate_identity=identity(OTHER_COMMIT, OLD_STAMP))
@@ -219,19 +395,29 @@ def public(body, status=200):
     return {"status": status, "body": json.dumps(body)}
 
 
+def annotations(commit=OTHER_COMMIT, archive=PREVIOUS_ARCHIVE, manifest=PREVIOUS_MANIFEST):
+    return {"workers/message": promotion.version_message(commit, archive, manifest)}
+
+
 class CloudflareWorkersProviderTest(unittest.TestCase):
     def provider(self, responses):
         transport = FakeTransport(responses)
         return promotion.CloudflareWorkersProvider(
             ACCOUNT, "carbonpanel-demo", ORIGIN, "token", transport=transport), transport
 
-    def test_reads_the_active_deployment_and_its_source_annotation(self):
+    def test_reads_the_active_deployment_and_its_message_metadata(self):
         provider, transport = self.provider([
             api([{"id": "dep", "versions": [{"version_id": OLD_VERSION, "percentage": 100}]}]),
-            api({"annotations": {promotion.SOURCE_ANNOTATION: OTHER_COMMIT}}),
+            api({"annotations": annotations()}),
         ])
         deployment = provider.active_deployment()
-        self.assertEqual(deployment, {"version_id": OLD_VERSION, "source_commit": OTHER_COMMIT})
+        self.assertEqual(deployment, {
+            "version_id": OLD_VERSION,
+            "source_commit": OTHER_COMMIT,
+            "archive_sha256": PREVIOUS_ARCHIVE,
+            "manifest_sha256": PREVIOUS_MANIFEST,
+            "metadata": "message",
+        })
         self.assertEqual(transport.calls[0]["method"], "GET")
         self.assertEqual(
             transport.calls[0]["url"],
@@ -241,13 +427,79 @@ class CloudflareWorkersProviderTest(unittest.TestCase):
             transport.calls[1]["url"],
             f"{promotion.API}/accounts/{ACCOUNT}/workers/scripts/carbonpanel-demo/versions/{OLD_VERSION}")
 
-    def test_activates_a_single_version_at_full_traffic(self):
+    def test_reads_a_commit_only_workers_tag(self):
+        provider, _ = self.provider([
+            api({"annotations": {"workers/tag": "public-demo-" + OTHER_COMMIT}}),
+        ])
+        self.assertEqual(provider.version_identity(OLD_VERSION), {
+            "version_id": OLD_VERSION,
+            "source_commit": OTHER_COMMIT,
+            "archive_sha256": None,
+            "manifest_sha256": None,
+            "metadata": "tag",
+        })
+
+    def test_distinguishes_an_empty_annotation_set_as_legacy(self):
+        provider, _ = self.provider([api({"annotations": {}})])
+        self.assertEqual(provider.version_identity(OLD_VERSION), {
+            "version_id": OLD_VERSION,
+            "source_commit": None,
+            "archive_sha256": None,
+            "manifest_sha256": None,
+            "metadata": "legacy",
+        })
+
+    def test_refuses_an_unsupported_annotation_key(self):
+        provider, _ = self.provider([
+            api({"annotations": {"carbonpanel/source-commit": OTHER_COMMIT}}),
+        ])
+        with self.assertRaisesRegex(promotion.PromotionError,
+                                    "no supported workers/tag or workers/message"):
+            provider.version_identity(OLD_VERSION)
+
+    def test_refuses_malformed_message_metadata(self):
+        provider, _ = self.provider([
+            api({"annotations": {"workers/message": promotion.VERSION_METADATA_PREFIX + "{"}}),
+        ])
+        with self.assertRaisesRegex(promotion.PromotionError, "malformed workers/message"):
+            provider.version_identity(OLD_VERSION)
+
+    def test_refuses_message_metadata_without_both_digests(self):
+        provider, _ = self.provider([
+            api({"annotations": {"workers/message": promotion.VERSION_METADATA_PREFIX +
+                                 json.dumps({"source_commit": OTHER_COMMIT})}}),
+        ])
+        with self.assertRaisesRegex(promotion.PromotionError, "no archive sha256 digest"):
+            provider.version_identity(OLD_VERSION)
+
+    def test_activates_a_single_version_at_full_traffic_with_percentage_strategy(self):
         provider, transport = self.provider([api({})])
         provider.activate(NEW_VERSION)
         self.assertEqual(transport.calls[0]["method"], "POST")
         self.assertTrue(transport.calls[0]["url"].endswith("/deployments"))
         self.assertEqual(transport.calls[0]["body"], {
-            "versions": [{"version_id": NEW_VERSION, "percentage": 100}]})
+            "strategy": "percentage",
+            "versions": [{"version_id": NEW_VERSION, "percentage": 100}],
+        })
+
+    def test_rollback_post_uses_percentage_strategy(self):
+        provider, transport = self.provider([
+            api([{"versions": [{"version_id": NEW_VERSION, "percentage": 100}]}]),
+            api({"annotations": annotations(COMMIT, CANDIDATE_ARCHIVE, CANDIDATE_MANIFEST)}),
+            api({}),
+            api([{"versions": [{"version_id": OLD_VERSION, "percentage": 100}]}]),
+            api({"annotations": annotations()}),
+            public({"profile": promotion.PROFILE, "sourceRevision": OTHER_COMMIT,
+                    "version": OLD_STAMP}),
+            public({"version": OLD_STAMP}),
+        ])
+        pinned = version_record(OLD_VERSION, OTHER_COMMIT, PREVIOUS_ARCHIVE, PREVIOUS_MANIFEST)
+        result = promotion.restore(provider, pinned, NEW_VERSION)
+        self.assertEqual(transport.calls[2]["body"], {
+            "strategy": "percentage",
+            "versions": [{"version_id": OLD_VERSION, "percentage": 100}],
+        })
+        self.assertTrue(result["verified"])
 
     def test_reads_the_public_demo_identity(self):
         provider, transport = self.provider([
@@ -258,14 +510,6 @@ class CloudflareWorkersProviderTest(unittest.TestCase):
             "profile": promotion.PROFILE, "source_commit": COMMIT, "version": NEW_STAMP})
         self.assertEqual(transport.calls[0]["url"], ORIGIN + "/demo.json")
         self.assertEqual(transport.calls[1]["url"], ORIGIN + "/version.json")
-
-    def test_refuses_a_version_without_the_source_annotation(self):
-        provider, _ = self.provider([
-            api([{"versions": [{"version_id": OLD_VERSION, "percentage": 100}]}]),
-            api({"annotations": {}}),
-        ])
-        with self.assertRaisesRegex(promotion.PromotionError, "has no carbonpanel/source-commit"):
-            provider.active_deployment()
 
     def test_refuses_a_failed_api_envelope(self):
         provider, _ = self.provider([

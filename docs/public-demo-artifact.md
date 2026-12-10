@@ -274,27 +274,51 @@ fails verification, even if the candidate bytes are correct.
 `scripts/cloudflare_workers_promotion.py` applies a `verify-promotion` decision
 to a Cloudflare Workers Static Assets script without making a request in its
 tests. Asset upload and archive packaging stay outside this seam: the candidate
-is an already-uploaded Workers version whose `carbonpanel/source-commit`
-annotation is the exact candidate SHA.
+is an already-uploaded Workers version. Workers supports only `workers/tag`,
+`workers/message` and `workers/triggered_by` annotations, so the uploader writes
+`workers/message` as a versioned JSON document
+(`carbonpanel-public-demo/v1 {...}`) naming the source commit and the verified
+archive and manifest digests. A commit-only `workers/tag` is display metadata,
+not enough to activate or roll back.
 
 `promote` refuses unless:
 
-- the decision is eligible and names the exact `--source-commit`, its packaged
-  Nightly receipt and a different retained last-good commit;
-- the active deployment serves exactly one Workers version at 100% traffic and
-  that version's annotation equals the retained last-good commit, so a
-  deployment that moved after qualification is rejected as stale;
+- the decision has the `verify-promotion` schema, is eligible, and names the
+  exact `--source-commit`, its packaged Nightly receipt and a different retained
+  last-good archive with valid archive and manifest digests;
+- the uploaded version id preflights to `workers/message` metadata whose source
+  commit and archive and manifest digests exactly match that decision; a missing,
+  malformed, tag-only or legacy version is not activated;
+- the active deployment serves exactly one Workers version at 100% traffic, its
+  version carries the retained last-good commit and the retained archive and
+  manifest digests, so a deployment that moved after qualification, a digest
+  mismatch or the pre-annotation legacy rollout is rejected;
 - the public `demo.json` profile and `sourceRevision` still name the pinned
   deployment, and `version.json` agrees with its stamp.
 
-It then activates the candidate version, reads the deployment and public identity
-back, and requires both to name the candidate. Read-backs are single-shot: a
-deployment that has not propagated yet fails closed and is rolled back rather
-than silently retried. Any mismatch rolls the active deployment back to the
-pinned version and re-verifies the public identity; a rollback that also fails is
-reported with both errors. The receipt (`carbon-panel-public-demo-cf-promotion/v1`)
-records both Workers version ids, the previous and candidate public stamps, and
-the verified rollback.
+It then activates the candidate with the documented
+`strategy: percentage` deployment body, reads the deployment metadata and public
+identity back, and requires both to name the candidate. Read-backs are
+single-shot: a deployment that has not propagated yet fails closed and is rolled
+back rather than silently retried.
+
+Both activation POSTs - the candidate and the rollback - use the documented
+percentage strategy. A write whose response is lost is *ambiguous*: the adapter
+observes the active deployment before deciding whether it landed. If the
+candidate landed, it fails closed and rolls back only while that candidate is
+still active; if the pinned version is still active, it reports the ambiguous
+no-op without retrying or rolling back; if a different deployment intervened, it
+refuses to overwrite it. The rollback re-reads the active deployment immediately
+before writing and refuses to proceed unless it is still the candidate (or is
+already the pinned version, in which case no second write is made). A rollback
+that also fails is reported with both errors.
+
+Observe-then-write is not atomic. The caller must serialize promotions for one
+script; the adapter narrows the intervening-deployment race but cannot remove the
+remaining serialization requirement. The receipt
+(`carbon-panel-public-demo-cf-promotion/v1`) records the candidate and previous
+Workers version ids, their archive and manifest digests, the previous and
+candidate public stamps, the acknowledged write and the verified rollback.
 
 ```sh
 python3 scripts/cloudflare_workers_promotion.py promote \
