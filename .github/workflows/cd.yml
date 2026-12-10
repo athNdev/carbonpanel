@@ -1354,8 +1354,14 @@ jobs:
         run: |
           python3 -m scripts.nightly_recovery decide --phase "$RECOVERY_PHASE" \
             --plan-run "$PLAN_RUN" --plan-digest "$PLAN_DIGEST"
+      - name: Wait for the Pages artifact to be listed before deploy-pages
+        id: pages_artifact_wait
+        if: contains(fromJSON('["stage","docs","restore-docs"]'), inputs.recovery)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/wait_pages_artifact.py --name github-pages
       - name: Deploy the selected Pages artifact
-        if: steps.pages_recheck.outputs.action != '' && steps.pages_recheck.outputs.action == steps.decision.outputs.action
+        if: steps.pages_recheck.outputs.action != '' && steps.pages_recheck.outputs.action == steps.decision.outputs.action && steps.pages_artifact_wait.outcome == 'success'
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
 
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0

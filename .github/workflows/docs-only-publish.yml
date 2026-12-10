@@ -455,13 +455,20 @@ jobs:
             --built .public-index.json --live .predeploy-live-index.json
           python3 scripts/docs_publication_gate.py resolve-live-docs-state \
             --path .public-index.json --verify-stable
-      # This marker is the only signal rollback may use: a checkout or recheck
-      # failure before it must never restore bytes that were never overwritten.
+      - name: Wait for the Pages artifact to be listed before deploy-pages
+        id: pages_artifact_wait
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/wait_pages_artifact.py --name github-pages
+      # This marker is the only signal rollback may use: a checkout, recheck or
+      # artifact-wait failure before it must never restore bytes that were never
+      # overwritten.
       - name: Mark the Pages write as attempted
         id: marker
         run: echo "started=true" >> "$GITHUB_OUTPUT"
       - name: Deploy the full preserved site once
         id: deployment
+        if: steps.pages_artifact_wait.outcome == 'success'
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
       - name: Verify public canonical pages and source metadata
         env:
@@ -523,8 +530,19 @@ jobs:
     environment:
       name: github-pages
     steps:
+      - name: Checkout the tested trusted revision for the artifact wait
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+      - name: Wait for the prior Pages artifact to be listed before deploy-pages
+        id: pages_artifact_wait
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/wait_pages_artifact.py --name github-pages-prior
       - name: Deploy the exact prior docs bytes
         id: rollback_deploy
+        if: steps.pages_artifact_wait.outcome == 'success'
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
         with:
           artifact_name: github-pages-prior

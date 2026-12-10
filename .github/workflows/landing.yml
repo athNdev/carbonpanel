@@ -194,8 +194,14 @@ jobs:
           curl -fsSL https://carbonpanel.dev/version-index.json -o .public-index.json
           python3 "$GATE" verify-docs-receipt --built .public-index.json --live .predeploy-live-index.json
           python3 "$GATE" resolve-live-docs-state --path .public-index.json --verify-stable --require-nightly-parity
+      - name: Wait for the Pages artifact to be listed before deploy-pages
+        id: pages_artifact_wait
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/wait_pages_artifact.py --name github-pages
       - name: Deploy to GitHub Pages
         id: deployment
+        if: steps.pages_artifact_wait.outcome == 'success'
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
 
   indexable-changes:
