@@ -1,10 +1,13 @@
 # SPDX-License-Identifier: MPL-2.0
 """Read-only retained checkpoint discovery boundary."""
 
+from argparse import Namespace
 import unittest
 from unittest.mock import patch
+import zipfile
 
 from scripts import cloudflare_workers_promotion as promotion
+from scripts import public_demo_activation_intent as intents
 from scripts import public_demo_artifact as artifact
 from scripts import public_demo_preflight as preflight
 
@@ -164,11 +167,41 @@ class CheckpointRecoveryRolloutTest(unittest.TestCase):
         self.assertEqual(self.case.provider.uploads, 0)
         self.assertEqual(self.case.provider.activations, [])
 
-    def test_vetted_pin_after_matching_worker_identity_and_archive_verification(self):
+    def test_vetted_pin_binds_activation_and_controlled_recovery(self):
         index = self.case.index
         self.assertEqual(self.case.execute([index, index])["action"], "promote")
         self.assertEqual(self.case.provider.uploads, 1)
         self.assertEqual(len(self.case.provider.activations), 1)
+        args = self.case.args
+        durable = artifact.read_json(args.intent)
+        self.assertEqual(durable["checkpoint"], self.selection)
+        self.assertEqual(self.case.provider.message, intents.marker(durable))
+        self.assertEqual(durable["previous"]["version_id"], self.case.provider.previous["version_id"])
+
+        # Model losing the acknowledgement while retaining the immutable intent.
+        def public_digest(path):
+            with zipfile.ZipFile(args.intent.parent / f"public-demo-{args.source_commit}.zip") as archive:
+                return artifact.sha256_bytes(archive.read(path.lstrip("/")))
+
+        with patch.object(self.case.provider, "public_file_digest", side_effect=public_digest, create=True):
+            recovered = intents.recover(durable, args.expected_marker, args.intent.parent, args.retained,
+                                        self.case.provider)
+        self.assertEqual(recovered["deployment_id"], self.case.provider.transaction)
+        bundle = args.checkpoint.parent / "verified-recovery"
+        intents.retain_recovered(bundle, args.intent.parent, recovered, durable)
+        self.assertEqual(artifact.read_json(bundle / "recovery-record.json")["schema"], intents.RECOVERY_SCHEMA)
+        self.assertEqual(len(self.case.provider.activations), 1)
+
+        # Relabeling the evidence cannot turn the readback into an ordinary acknowledgement.
+        (bundle / "recovery-record.json").rename(bundle / "promotion-record.json")
+        next_preflight = Namespace(
+            candidate=args.candidate, source_commit=args.source_commit,
+            live_index=args.scratch / "live-index.json", retained=bundle,
+            retained_source=args.source_commit, hold_reason=None,
+            output=args.scratch / "recovered-preflight" / "decision.json")
+        with self.assertRaisesRegex(artifact.ArtifactError, "acknowledged Workers promotion record"):
+            preflight.preflight(next_preflight)
+        self.assertFalse(next_preflight.output.exists())
 
     def test_another_vetted_pin_while_waiting_requires_new_qualification(self):
         artifact.write_json(self.case.args.checkpoint_selection, self.select("43"))

@@ -4,8 +4,10 @@ title: Protected public demo Worker rollout
 description: Promote a specific successful Nightly demo package through a protected Worker rollout.
 status: stable
 owners: [oss-runtime]
-code_refs: [.github/workflows/public-demo-worker-rollout.yml, scripts/public_demo_worker_rollout.py, scripts/test_public_demo_worker_rollout.py]
+code_refs: [.github/workflows/public-demo-worker-rollout.yml, scripts/public_demo_worker_rollout.py, scripts/public_demo_activation_intent.py, scripts/test_public_demo_worker_rollout.py, scripts/test_public_demo_activation_intent.py]
 sources:
+  - title: Interrupted activation recovery
+    resource: ../../docs/public-demo-activation-recovery.md
   - title: Public demo artifact and rollout
     resource: ../../docs/public-demo-artifact.md
   - title: Public demo Nightly artifact ADR
@@ -33,3 +35,8 @@ approved receipts require a pin from the vetted set. The protected job
 re-resolves the selection and checks the Worker UUID, source and archive and
 manifest hashes against the retained receipt before upload. An absent or
 stale checkpoint holds the rollout.
+
+Before traffic activation, the workflow retains the candidate bytes and intent
+as an immutable artifact, reads them back, and rechecks the previous transaction.
+The new deployment carries the intent digest. Recovery binds the direct successor,
+public stamp and index bytes to the archived package and preserves readback provenance.

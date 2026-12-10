@@ -466,8 +466,10 @@ next preflight holds. An operator must reconcile the active Worker UUID,
 archive and manifest hashes, and public stamp. Recover the genuine
 acknowledged record and designate it as an immutable recovery seed, or
 restore the previous verified checkpoint through the existing controlled
-procedure. The first legacy migration still requires separate qualification
-and an operator-provided seed.
+procedure. The [interrupted activation recovery procedure](public-demo-activation-recovery.md)
+explains how to verify the original durable intent and recover separate
+readback evidence. The first legacy migration still requires separate
+qualification and an operator-provided seed.
 
 ```sh
 CARBONPANEL_BUILD_PROFILE=demo CARBONPANEL_DEMO_SOURCE=<full-sha> \

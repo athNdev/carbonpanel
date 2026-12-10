@@ -37,6 +37,7 @@ pretended away.
 """
 
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -474,7 +475,7 @@ def _rollback_after_failure(provider, pinned, candidate_id, failure,
 
 def promote(qualification, version_id, provider, source_commit, recorded_at=None, *,
             expected_previous_version=None, expected_previous_public_version=None,
-            expected_demo_version=None):
+            expected_demo_version=None, intent_message=None, expected_previous_deployment=None):
     """Pin the active version, activate the candidate, and prove both swaps.
 
     The active deployment must already serve the qualification's retained
@@ -488,6 +489,9 @@ def promote(qualification, version_id, provider, source_commit, recorded_at=None
             "candidate Workers version id is required")
 
     pinned = _deployment(provider.active_deployment(), "active", allow_legacy=True)
+    if intent_message is not None:
+        require(expected_previous_deployment and pinned["deployment_id"] == expected_previous_deployment,
+                "previous deployment transaction differs from the activation intent")
     require(version_id != pinned["version_id"],
             "candidate Workers version is already active; nothing to promote")
     if expected_previous_version is not None:
@@ -508,13 +512,17 @@ def promote(qualification, version_id, provider, source_commit, recorded_at=None
     activation_error = None
     written_deployment_id = None
     try:
-        written_deployment_id = provider.activate(version_id)
+        if intent_message is None:
+            written_deployment_id = provider.activate(version_id)
+        else:
+            written_deployment_id = provider.activate(version_id, message=intent_message)
         acknowledged = True
     except Exception as error:
         activation_error = error
 
     try:
-        observed = _deployment(provider.active_deployment(), "observed", allow_legacy=True)
+        active = provider.active_deployment()
+        observed = _deployment(active, "observed", allow_legacy=True)
     except Exception as observe_error:
         write = ("activation was acknowledged" if acknowledged
                  else f"activation write was ambiguous ({activation_error})")
@@ -522,6 +530,14 @@ def promote(qualification, version_id, provider, source_commit, recorded_at=None
             f"{write}; cannot observe the active deployment to decide whether rollback is safe: "
             f"{observe_error}"
         ) from (activation_error or observe_error)
+
+    if intent_message is not None and observed["version_id"] == version_id:
+        require(active.get("message") == intent_message and observed["deployment_id"],
+                "active deployment does not confirm the durable intent; hold for reconciliation")
+        require(acknowledged and written_deployment_id == observed["deployment_id"],
+                "activation response lacks the confirmed transaction ID; reconcile the retained intent")
+        require(provider.recent_deployment_ids() == [written_deployment_id, expected_previous_deployment],
+                "another deployment intervened before the intended switch; reconcile the retained intent")
 
     if not acknowledged:
         if observed["version_id"] == pinned["version_id"]:
@@ -576,6 +592,11 @@ def promote(qualification, version_id, provider, source_commit, recorded_at=None
             f"activation was acknowledged but verification failed: {error}",
             written_deployment_id)
 
+    if intent_message is not None:
+        final = provider.active_deployment()
+        require(final.get("deployment_id") == written_deployment_id and final.get("message") == intent_message
+                and final.get("version_id") == version_id,
+                "deployment changed during public verification; reconcile the retained intent")
     return {
         "schema": SCHEMA,
         "recorded_at": recorded_at or utc_now(),
@@ -600,6 +621,8 @@ def promote(qualification, version_id, provider, source_commit, recorded_at=None
         },
         "deployment": {
             "version_id": observed["version_id"],
+            **({"deployment_id": observed["deployment_id"], "intent": intent_message}
+               if intent_message is not None else {}),
             "source_commit": observed["source_commit"],
             "archive_sha256": observed["archive_sha256"],
             "manifest_sha256": observed["manifest_sha256"],
@@ -711,9 +734,27 @@ class CloudflareWorkersProvider:
             require(isinstance(deployment_id, str) and
                     deployment_id.strip() == deployment_id and deployment_id,
                     "active deployment id must be a non-empty string")
-        return {**self.version_identity(version_id), "deployment_id": deployment_id}
+        active = {**self.version_identity(version_id), "deployment_id": deployment_id}
+        if deployment.get("annotations"):
+            active["message"] = deployment["annotations"].get("workers/message")
+        return active
 
-    def activate(self, version_id):
+    def recent_deployment_ids(self):
+        result = self._api("GET", "/deployments?per_page=2")
+        entries = result.get("deployments") if isinstance(result, dict) else result
+        require(isinstance(entries, list) and entries, "Workers deployment history is unavailable")
+        return [row["id"] for row in entries[:2]]
+
+    def public_file_digest(self, path):
+        require(path in ("/demo.json", "/version.json", "/index.html"), "unknown public recovery probe")
+        response = self.transport("GET", self.origin + path, None, {"Cache-Control": "no-cache"})
+        require(response.get("status") == 200, f"public {path} did not return 200")
+        body = response["body"]
+        if isinstance(body, str):
+            body = body.encode("utf-8")
+        return "sha256:" + hashlib.sha256(body).hexdigest()
+
+    def activate(self, version_id, *, message=None):
         # The deployment strategy is required by the documented API and is used
         # for the candidate promotion and the rollback POST alike. Return the
         # deployment id when the response carries one so ownership checks can
@@ -721,6 +762,7 @@ class CloudflareWorkersProvider:
         result = self._api("POST", "/deployments", {
             "strategy": "percentage",
             "versions": [{"version_id": version_id, "percentage": FULL_TRAFFIC}],
+            **({"annotations": {"workers/message": message}} if message is not None else {}),
         })
         if isinstance(result, dict):
             deployment_id = result.get("id")
