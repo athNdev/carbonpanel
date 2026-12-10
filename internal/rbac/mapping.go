@@ -154,7 +154,8 @@ var ProcedurePermissions = map[string]ProcedurePermission{
 
 	// ModBrowseService uses the same mods/read (browse, versions) and
 	// mods/create (install) actions. Both transports authorize the server in
-	// the request (with "none"/empty meaning the global "*" object), so a
+	// the request (an empty id means the global "*" object; "none" is a
+	// literal object that only a "*" policy matches), so a
 	// per-server subuser grant now works identically on proto and never widens
 	// to another server.
 	"/carbonpanel.v1.ModBrowseService/SearchMods":     {Resource: ResourceMods, Action: ActionRead, ObjectIDField: "server_id"},

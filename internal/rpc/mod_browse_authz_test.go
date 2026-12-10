@@ -124,7 +124,7 @@ func TestGeneratedModBrowseAuthorizationMatchesCompatibilityScope(t *testing.T) 
 			{name: "global grant on none sentinel", serverID: "none", anonymous: true, global: true},
 			// A per-server grant must not be widened by the global "none"
 			// sentinel: "none" is its own object, so only a "*" policy matches.
-			{name: "per-server grant denied on none sentinel", serverID: "none", anonymous: true, global: false, code: connect.CodePermissionDenied},
+			{name: "per-server grant denied on none sentinel", serverID: "none", anonymous: true, scoped: true, code: connect.CodePermissionDenied},
 			{name: "explicit no-auth admin", serverID: "srv-1", noAuth: true},
 			{name: "missing enforcer", serverID: "srv-1", noAuth: true, nilEnforcer: true, code: connect.CodePermissionDenied},
 		} {
