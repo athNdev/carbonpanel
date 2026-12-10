@@ -25,6 +25,11 @@ type session struct {
 	discovered bool
 }
 
+// maxSessions bounds the in-memory registry so repeated session issuance
+// cannot grow without limit. At the ceiling new keys are refused rather than
+// evicting another user's live session.
+const maxSessions = 4096
+
 // SessionRegistry is a mutex-protected, in-memory registry with lazy expiry
 // cleanup. Lazy cleanup avoids an unowned background goroutine while expired
 // keys are still removed on every Issue and Resolve.
@@ -32,14 +37,17 @@ type SessionRegistry struct {
 	mu    sync.Mutex
 	byKey map[string]*session
 	now   func() time.Time
+	limit int
 }
 
 func NewSessionRegistry() *SessionRegistry {
-	return &SessionRegistry{byKey: make(map[string]*session), now: time.Now}
+	return &SessionRegistry{byKey: make(map[string]*session), now: time.Now, limit: maxSessions}
 }
 
 // Issue creates a new key. serverID/userID must be non-empty; callers derive
-// them from the authenticated RPC context rather than from request input.
+// them from the authenticated RPC context rather than from request input. It
+// returns an empty key when key entropy is unavailable or the registry is at
+// capacity; existing sessions remain resolvable until they expire.
 func (r *SessionRegistry) Issue(serverID, worldKey, userID string, ttl time.Duration) (string, time.Time) {
 	return r.issue(serverID, worldKey, userID, ttl, nativeScope{}, false)
 }
@@ -63,6 +71,9 @@ func (r *SessionRegistry) issue(serverID, worldKey, userID string, ttl time.Dura
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.cleanupLocked(now)
+	if r.limit > 0 && len(r.byKey) >= r.limit {
+		return "", time.Time{}
+	}
 	r.byKey[key] = s
 	return key, s.Expires
 }
