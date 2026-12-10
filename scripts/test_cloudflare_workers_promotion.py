@@ -556,6 +556,35 @@ class CloudflareWorkersProviderTest(unittest.TestCase):
             promotion.restore(provider, pinned, NEW_VERSION, "deployment-ours")
         self.assertEqual([call for call in transport.calls if call["method"] == "POST"], [])
 
+    def test_restore_requires_both_known_transaction_id_and_expected_version(self):
+        pinned = version_record(OLD_VERSION, OTHER_COMMIT, PREVIOUS_ARCHIVE, PREVIOUS_MANIFEST)
+        for version_id, deployment_id in [(NEW_VERSION, None), ("other-version", "ours")]:
+            with self.subTest(version_id=version_id, deployment_id=deployment_id):
+                provider, transport = self.provider([
+                    deployment(version_id, deployment_id=deployment_id),
+                    api({"annotations": annotations(COMMIT, CANDIDATE_ARCHIVE, CANDIDATE_MANIFEST)}),
+                ])
+                with self.assertRaisesRegex(promotion.PromotionError, "intervening deployment"):
+                    promotion.restore(provider, pinned, NEW_VERSION, "ours")
+                self.assertTrue(all(call["method"] == "GET" for call in transport.calls))
+
+    def test_ambiguous_activation_keeps_first_observed_transaction_id_for_rollback(self):
+        candidate = api({"annotations": annotations(COMMIT, CANDIDATE_ARCHIVE, CANDIDATE_MANIFEST)})
+        provider, transport = self.provider([
+            deployment(OLD_VERSION, deployment_id="old"),
+            api({"annotations": annotations()}),
+            candidate,
+            *public_identity(),
+            OSError("connection reset after the activation POST"),
+            deployment(NEW_VERSION, deployment_id="first-observed"),
+            candidate,
+            deployment(NEW_VERSION, deployment_id="another-deployment"),
+            candidate,
+        ])
+        with self.assertRaisesRegex(promotion.PromotionError, "intervening deployment"):
+            promotion.promote(qualification(), NEW_VERSION, provider, COMMIT)
+        self.assertEqual(len([call for call in transport.calls if call["method"] == "POST"]), 1)
+
     def test_reconciles_an_ambiguous_rollback_write_that_landed(self):
         provider, transport = self.provider([
             deployment(NEW_VERSION, deployment_id="deployment-candidate"),

@@ -299,14 +299,11 @@ def _deployment(value, label, allow_legacy=False):
 def _is_owned(deployment, version_id, deployment_id):
     """Report whether an observed deployment is the write this adapter made.
 
-    Deployment ids are unique per write, so prefer them when both the observed
-    deployment and the acknowledged write know one. Fall back to the version id
-    only when the API did not return a deployment id.
+    Always match the version. If a previous acknowledgement or observation
+    supplied a deployment id, require the same id on this observation.
     """
-    observed_id = deployment.get("deployment_id")
-    if deployment_id is not None and observed_id is not None:
-        return observed_id == deployment_id
-    return deployment["version_id"] == version_id
+    return (deployment["version_id"] == version_id and
+            (deployment_id is None or deployment.get("deployment_id") == deployment_id))
 
 
 def _identity(value, label):
@@ -536,7 +533,8 @@ def promote(qualification, version_id, provider, source_commit, recorded_at=None
             ) from activation_error
         _rollback_after_failure(
             provider, pinned, version_id,
-            f"activation write was ambiguous ({activation_error})")
+            f"activation write was ambiguous ({activation_error})",
+            observed["deployment_id"])
 
     if observed["version_id"] == pinned["version_id"]:
         raise PromotionError(
