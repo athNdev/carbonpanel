@@ -28,6 +28,7 @@ from datetime import datetime, timezone
 SCHEMA = "carbon-panel-public-demo-artifact/v2"
 ARCHIVE_SCHEMA = "carbon-panel-public-demo-archive/v1"
 RECHECK_SCHEMA = "carbon-panel-public-demo-recheck/v1"
+VERIFICATION_SCHEMA = "carbon-panel-public-demo-promotion-verification/v1"
 MANIFEST_NAME = "public-demo-manifest.json"
 ARCHIVE_RECEIPT_NAME = "public-demo-archive.json"
 PROFILE = "public-demo"
@@ -565,8 +566,14 @@ def archive(args):
 
 
 def validate_archive(args):
-    archive_path = Path(args.archive)
-    receipt = read_json(args.receipt)
+    result = validate_archive_files(Path(args.archive), Path(args.receipt))
+    print(json.dumps(result, indent=2, sort_keys=True))
+    return result
+
+
+def validate_archive_files(archive_path, receipt_path):
+    """Validate a v2 archive and return the embedded manifest evidence."""
+    receipt = read_json(receipt_path)
     require(receipt.get("schema") == ARCHIVE_SCHEMA, f"archive receipt schema must be {ARCHIVE_SCHEMA}")
     require(receipt.get("archive", {}).get("sha256") == sha256_file(archive_path),
             "archive hash disagrees with the receipt")
@@ -596,7 +603,128 @@ def validate_archive(args):
             manifest_path, root, expected_source=receipt["source_commit"],
             expect_nightly_commit=manifest.get("nightly_receipt", {}).get("commit"),
             expect_nightly_digest=manifest.get("nightly_receipt", {}).get("digest"))
-    result = {"valid": True, "archive_sha256": sha256_file(archive_path), **validation}
+    return {"valid": True, "archive_sha256": sha256_file(archive_path), **validation,
+            "nightly_receipt": manifest.get("nightly_receipt")}
+
+
+def require_qualified_nightly(receipt):
+    """Require an explicit, eligible, immutable Nightly promotion identity.
+
+    ``normalize_nightly`` only checks field shapes, so a mutable index can name
+    a candidate that was never promoted. A promotion decision needs the
+    qualified receipt instead: final state, recorded as promoted, and a receipt
+    id that the packaged artifact can be bound to.
+    """
+    require(receipt["state"] == "final",
+            "Nightly receipt state must be final, not " + repr(receipt["state"]))
+    require(receipt["promoted"] is True,
+            "Nightly receipt must be recorded as promoted")
+    qualified = receipt["receipt"]
+    require(isinstance(qualified, str) and qualified.strip() and qualified == qualified.strip(),
+            "Nightly receipt needs a non-empty qualified receipt id")
+    return receipt
+
+
+def read_last_good(path):
+    """Describe the retained rollback identity, refusing anything but a v2 pair."""
+    previous = read_manifest(path)
+    _, previous_commit = manifest_source(previous)
+    previous_nightly = manifest_nightly(previous)
+    asset_sha256 = previous.get("artifact", {}).get("asset_sha256")
+    require(isinstance(asset_sha256, str) and DIGEST.fullmatch(asset_sha256),
+            "last-good manifest needs the artifact asset_sha256")
+    return {
+        "source_commit": previous_commit,
+        "asset_sha256": asset_sha256,
+        "manifest_sha256": sha256_file(path),
+        "nightly_commit": previous_nightly["commit"],
+    }
+
+
+def check_retained_receipt(receipt, last_good):
+    """Bind the retained identity to the receipt recorded when it was promoted.
+
+    This is independent of the candidate: the receipt is the prior promotion's
+    record, while the manifest hash and asset hash are re-derived from the
+    retained bytes on disk.
+    """
+    require(isinstance(receipt, dict), "retained last-good receipt must be a JSON object")
+    node = receipt.get("last_good") if isinstance(receipt.get("last_good"), dict) else receipt
+    require(node.get("source_commit") == last_good["source_commit"],
+            "retained last-good receipt names a different source commit")
+    require(node.get("asset_sha256") == last_good["asset_sha256"],
+            "retained last-good receipt asset digest disagrees with the retained manifest")
+    require(node.get("manifest_sha256") == last_good["manifest_sha256"],
+            "retained last-good receipt manifest digest disagrees with the retained manifest")
+    return node
+
+
+def verify_promotion(args):
+    """Pure/offline promotion verification over a v2 archive and qualified receipt.
+
+    No network fetch and no deployment: every input is a local file. The
+    candidate archive, its receipt, the embedded manifest, the explicit Nightly
+    receipt and the retained last-good identity must all agree before this
+    reports ``promote``. Any disagreement raises ``ArtifactError``.
+    """
+    source_commit = args.source_commit
+    require(isinstance(source_commit, str) and SHA.fullmatch(source_commit),
+            "source commit must be a full 40-hex SHA")
+    require(args.last_good_manifest, "--last-good-manifest is required for promotion")
+
+    archive_path = Path(args.archive)
+    archive = validate_archive_files(archive_path, Path(args.receipt))
+    require(archive["source_commit"] == source_commit,
+            f"archive source {archive['source_commit']} is not expected {source_commit}")
+
+    nightly = require_qualified_nightly(
+        normalize_nightly(read_json(args.nightly_receipt)))
+    require(nightly["commit"] == source_commit,
+            f"candidate source {source_commit} is not the Nightly revision {nightly['commit']}")
+    require(archive["nightly_commit"] == nightly["commit"],
+            "the packaged Nightly commit disagrees with the qualified receipt")
+    require(archive["nightly_digest"] == nightly["digest"],
+            "the packaged Nightly digest disagrees with the qualified receipt")
+
+    packaged = normalize_nightly(archive["nightly_receipt"])
+    require(packaged["receipt"] == nightly["receipt"],
+            "the packaged Nightly receipt id disagrees with the qualified receipt")
+
+    last_good = read_last_good(args.last_good_manifest)
+    require(last_good["source_commit"] != source_commit,
+            "the last-good manifest must name a different source commit than the candidate")
+    retained = None
+    if args.last_good_receipt:
+        retained = check_retained_receipt(read_json(args.last_good_receipt), last_good)
+
+    result = {
+        "schema": VERIFICATION_SCHEMA,
+        "verified_at": args.verified_at or utc_now(),
+        "eligible": True,
+        "action": "promote",
+        "candidate": {
+            "source_commit": source_commit,
+            "archive_sha256": archive["archive_sha256"],
+            "manifest_sha256": archive["manifest_sha256"],
+            "asset_sha256": archive["asset_sha256"],
+            "nightly_receipt": {
+                "commit": nightly["commit"],
+                "digest": nightly["digest"],
+                "receipt": nightly["receipt"],
+            },
+        },
+        "nightly": {**nightly, "source": str(args.nightly_receipt)},
+        "last_good": last_good,
+        "rollback": {
+            "strategy": "restore-retained-last-good",
+            "last_good": last_good,
+            "receipt_checked": retained is not None,
+        },
+        "note": ("Offline verification only. No live Nightly fetch, no deployment; "
+                 "the swap still must re-run recheck against the live index."),
+    }
+    if args.output:
+        write_json(args.output, result)
     print(json.dumps(result, indent=2, sort_keys=True))
     return result
 
@@ -813,6 +941,24 @@ def build_parser():
     recheck_parser.add_argument("--require-eligible", action="store_true")
     recheck_parser.add_argument("--output")
     recheck_parser.set_defaults(function=recheck)
+
+    verify_parser = commands.add_parser(
+        "verify-promotion",
+        help="Offline verification of a v2 archive, qualified Nightly receipt and retained rollback identity")
+    verify_parser.add_argument("--archive", required=True)
+    verify_parser.add_argument("--receipt", required=True,
+                               help="Archive receipt written by the archive subcommand")
+    verify_parser.add_argument("--source-commit", required=True,
+                               help="Expected candidate source commit (external anchor)")
+    verify_parser.add_argument("--nightly-receipt", required=True,
+                               help="Explicit immutable Nightly receipt; never fetched")
+    verify_parser.add_argument("--last-good-manifest", required=True,
+                               help="Retained last-good v2 manifest used for rollback")
+    verify_parser.add_argument("--last-good-receipt",
+                               help="Optional receipt recorded when the last-good artifact was promoted")
+    verify_parser.add_argument("--verified-at")
+    verify_parser.add_argument("--output")
+    verify_parser.set_defaults(function=verify_promotion)
     return parser
 
 

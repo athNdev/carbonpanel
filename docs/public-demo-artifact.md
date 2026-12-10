@@ -180,6 +180,33 @@ recheck the public receipt immediately before switching. If the retained archive
 has expired, a deterministic rebuild from the exact SHA with fresh CI evidence
 may produce a candidate, but it is not a rollback source.
 
+## Offline promotion verification
+
+`verify-promotion` binds an already-built v2 archive to an explicit qualified
+Nightly receipt and to the retained last-good rollback identity. It never
+fetches the index and never deploys: every input is a local file, so a
+disagreement fails closed before any swap.
+
+```sh
+python3 scripts/public_demo_artifact.py verify-promotion \
+  --archive public-demo-<sha>.zip \
+  --receipt public-demo-archive.json \
+  --source-commit <sha> \
+  --nightly-receipt qualified-nightly-receipt.json \
+  --last-good-manifest current/public-demo-manifest.json \
+  --last-good-receipt receipts/last-good.json \
+  --output promotion-verification.json
+```
+
+The Nightly receipt must be `state: final`, `promoted: true` and carry a
+non-empty receipt id; its commit must equal `--source-commit`, and its digest
+and receipt id must match what the archive's embedded manifest recorded. The
+last-good manifest must name a different v2 commit; when `--last-good-receipt`
+is supplied, its `source_commit`, `asset_sha256` and `manifest_sha256` must
+match the retained manifest, whose hash is re-derived from disk. A `promote`
+decision here is still offline: re-run `recheck` against the live index
+immediately before switching, and never rebuild a historical SHA as proof.
+
 ## Workflow and commands
 
 `.github/workflows/public-demo-artifact.yml` runs after a successful push CI on

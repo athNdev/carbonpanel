@@ -502,6 +502,151 @@ class PublicDemoArtifactTest(unittest.TestCase):
         with self.assertRaisesRegex(artifact.ArtifactError, "manifest schema must be"):
             artifact.recheck(self.recheck_args(last_good_manifest=str(previous)))
 
+    def verify_args(self, **overrides):
+        values = {
+            "archive": str(self.root / "bundle.zip"),
+            "receipt": str(self.root / "bundle.json"),
+            "source_commit": COMMIT,
+            "nightly_receipt": str(self.receipt),
+            "last_good_manifest": str(self.root / "previous-manifest.json"),
+            "last_good_receipt": None,
+            "verified_at": "2026-12-10T00:00:00Z",
+            "output": str(self.root / "verification.json"),
+        }
+        values.update(overrides)
+        return argparse.Namespace(**values)
+
+    def write_last_good(self):
+        manifest = {
+            "schema": artifact.SCHEMA,
+            "build_profile": artifact.PROFILE,
+            "source": {
+                "commit": OTHER_COMMIT,
+                "ref": "refs/heads/main",
+                "ci": {
+                    "workflow": "ci.yml",
+                    "run_id": "9876543210",
+                    "sha": OTHER_COMMIT,
+                    "event": "push",
+                    "ref": "refs/heads/main",
+                    "status": "completed",
+                    "conclusion": "success",
+                },
+            },
+            "nightly_receipt": {
+                "commit": OTHER_COMMIT,
+                "digest": OTHER_DIGEST,
+                "state": "final",
+                "promoted": True,
+                "receipt": "final-" + OTHER_COMMIT,
+            },
+            "artifact": {"asset_sha256": "sha256:" + "4" * 64},
+        }
+        path = self.root / "previous-manifest.json"
+        path.write_text(json.dumps(manifest), encoding="utf-8")
+        receipt = {
+            "schema": "carbon-panel-public-demo-promotion/v1",
+            "action": "promote",
+            "source_commit": OTHER_COMMIT,
+            "asset_sha256": manifest["artifact"]["asset_sha256"],
+            "manifest_sha256": artifact.sha256_file(path),
+        }
+        receipt_path = self.root / "previous-receipt.json"
+        receipt_path.write_text(json.dumps(receipt), encoding="utf-8")
+        return path, receipt_path, receipt
+
+    def write_promotion_archive(self):
+        artifact.package(self.package_args())
+        return artifact.archive(argparse.Namespace(
+            artifact=str(self.root / "artifact"),
+            output=str(self.root / "bundle.zip"),
+            receipt=str(self.root / "bundle.json")))
+
+    def write_nightly_variant(self, name, **changes):
+        index = version_index()
+        index["channels"]["nightly"].update(changes)
+        path = self.root / name
+        path.write_text(json.dumps(index), encoding="utf-8")
+        return path
+
+    def test_verify_promotion_accepts_v2_archive_and_qualified_receipt(self):
+        packed = self.write_promotion_archive()
+        _, receipt_path, retained = self.write_last_good()
+        result = artifact.verify_promotion(self.verify_args(last_good_receipt=str(receipt_path)))
+        self.assertTrue(result["eligible"])
+        self.assertEqual(result["action"], "promote")
+        self.assertEqual(result["candidate"]["source_commit"], COMMIT)
+        self.assertEqual(result["candidate"]["archive_sha256"], packed["archive"]["sha256"])
+        self.assertEqual(result["candidate"]["nightly_receipt"]["receipt"], "final-" + COMMIT)
+        self.assertEqual(result["last_good"]["source_commit"], OTHER_COMMIT)
+        self.assertEqual(result["last_good"]["manifest_sha256"], retained["manifest_sha256"])
+        self.assertTrue(result["rollback"]["receipt_checked"])
+        self.assertTrue((self.root / "verification.json").is_file())
+
+    def test_verify_promotion_refuses_unqualified_nightly_receipts(self):
+        self.write_promotion_archive()
+        self.write_last_good()
+        for promotion, message in (
+            ({"state": "candidate", "promoted": False}, "state must be final"),
+            ({"state": "final", "promoted": False}, "recorded as promoted"),
+            ({"state": "final", "promoted": True}, "qualified receipt id"),
+            ({"state": "final", "promoted": True, "receipt": "  "}, "qualified receipt id"),
+        ):
+            with self.subTest(promotion=promotion):
+                path = self.write_nightly_variant(
+                    "variant.json", promotion=promotion)
+                with self.assertRaisesRegex(artifact.ArtifactError, message):
+                    artifact.verify_promotion(self.verify_args(nightly_receipt=str(path)))
+
+    def test_verify_promotion_refuses_a_nightly_that_names_another_commit(self):
+        self.write_promotion_archive()
+        self.write_last_good()
+        other = self.write_nightly_variant(
+            "other-nightly.json", commit=OTHER_COMMIT,
+            image={"digest": OTHER_DIGEST, "revision": OTHER_COMMIT})
+        with self.assertRaisesRegex(artifact.ArtifactError, "is not the Nightly revision"):
+            artifact.verify_promotion(self.verify_args(nightly_receipt=str(other)))
+
+    def test_verify_promotion_refuses_packaged_receipt_drift(self):
+        self.write_promotion_archive()
+        self.write_last_good()
+        drifted = self.write_nightly_variant(
+            "drifted.json", image={"digest": OTHER_DIGEST, "revision": COMMIT})
+        with self.assertRaisesRegex(artifact.ArtifactError, "packaged Nightly digest"):
+            artifact.verify_promotion(self.verify_args(nightly_receipt=str(drifted)))
+
+        rebound = self.write_nightly_variant(
+            "rebound.json", promotion={"state": "final", "promoted": True,
+                                       "receipt": "final-elsewhere"})
+        with self.assertRaisesRegex(artifact.ArtifactError, "receipt id disagrees"):
+            artifact.verify_promotion(self.verify_args(nightly_receipt=str(rebound)))
+
+    def test_verify_promotion_refuses_retained_receipt_identity_drift(self):
+        self.write_promotion_archive()
+        _, receipt_path, retained = self.write_last_good()
+        for field in ("source_commit", "asset_sha256", "manifest_sha256"):
+            with self.subTest(field=field):
+                drifted = dict(retained)
+                drifted[field] = "c" * 40 if field == "source_commit" else "sha256:" + "5" * 64
+                receipt_path.write_text(json.dumps(drifted), encoding="utf-8")
+                with self.assertRaisesRegex(artifact.ArtifactError,
+                                            "retained last-good receipt"):
+                    artifact.verify_promotion(
+                        self.verify_args(last_good_receipt=str(receipt_path)))
+
+    def test_verify_promotion_refuses_tampered_archive_and_reused_last_good(self):
+        self.write_promotion_archive()
+        self.write_last_good()
+        with open(self.root / "bundle.zip", "ab") as stream:
+            stream.write(b"tamper")
+        with self.assertRaisesRegex(artifact.ArtifactError, "archive hash"):
+            artifact.verify_promotion(self.verify_args())
+
+        self.write_promotion_archive()
+        with self.assertRaisesRegex(artifact.ArtifactError, "different source commit"):
+            artifact.verify_promotion(self.verify_args(
+                last_good_manifest=str(self.root / "artifact" / artifact.MANIFEST_NAME)))
+
     def test_workflow_uses_the_demo_profile_and_stays_read_only(self):
         workflow = (ROOT / ".github" / "workflows" / "public-demo-artifact.yml").read_text(
             encoding="utf-8")
