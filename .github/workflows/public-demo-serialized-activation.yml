@@ -250,13 +250,16 @@ jobs:
           echo "action=$(jq -er '.action' "$RUNNER_TEMP/rollout-records/rollout.json")" >> "$GITHUB_OUTPUT"
           if [[ $(jq -r .action "$RUNNER_TEMP/rollout-records/rollout.json") == prepared ]]; then
             echo "marker=$(jq -er .intent "$RUNNER_TEMP/rollout-records/rollout.json")" >> "$GITHUB_OUTPUT"
+            name=$(python3 -m scripts.public_demo_pending_checkpoint intent-name \
+              --intent "$RUNNER_TEMP/next-checkpoint/activation-intent.json")
+            echo "intent_name=$name" >> "$GITHUB_OUTPUT"
           fi
       - name: Retain the activation intent and candidate rollback bytes before switching
         id: intent
         if: steps.prepare.outputs.action == 'prepared'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: public-demo-activation-intent-${{ github.run_id }}-${{ github.run_attempt }}
+          name: ${{ steps.prepare.outputs.intent_name }}
           path: ${{ runner.temp }}/next-checkpoint
           if-no-files-found: error
           retention-days: 90
