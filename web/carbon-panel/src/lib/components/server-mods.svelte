@@ -382,7 +382,7 @@ one at https://mozilla.org/MPL/2.0/.
 		{/if}
 	{/snippet}
 	{#snippet toolbar()}
-		{#if canHaveMods() && !loading && !loadError && mods.length > 0}
+		{#if canHaveMods() && !loading && !loadError}
 			<div
 				class="flex flex-col items-stretch justify-between gap-3 p-3 sm:flex-row sm:items-center"
 			>

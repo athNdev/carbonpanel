@@ -301,6 +301,10 @@ for (const variant of [
 		try {
 			await flush();
 			assert.match(ui.target.textContent ?? '', new RegExp(`No ${variant.noun}s installed`));
+			assert.ok(
+				ui.target.querySelector<HTMLInputElement>('input[type="search"]'),
+				'a successfully loaded empty list still offers the search field'
+			);
 			const chip = ui.target.querySelector('.server-tab-title-row span');
 			assert.ok(chip, 'the directory chip renders for content-capable loaders');
 			assert.equal(chip.textContent?.trim(), `${variant.directory}/`);
