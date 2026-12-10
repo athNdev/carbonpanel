@@ -376,5 +376,13 @@ test('redirectTarget substitutes and encodes the visited id', () => {
     redirectTarget(route, 'http://127.0.0.1:4321/servers/team%20alpha/players'),
     '/servers/team%20alpha?tab=players',
   );
+  // The id index follows the route template, not a fixed position.
+  assert.equal(
+    redirectTarget(
+      { path: '/:id/players', redirect: { status: 307, to: '/:id?tab=players' } },
+      '/team%20one/players',
+    ),
+    '/team%20one?tab=players',
+  );
 });
 

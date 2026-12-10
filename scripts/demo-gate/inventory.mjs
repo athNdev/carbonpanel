@@ -272,7 +272,9 @@ export function defaultArtifactConfig() {
     manifestFiles: [...ARTIFACT_METADATA_FILES],
     badge: { selector: '[data-demo-badge]', text: ['Demo'] },
     reset: { selector: '[data-demo-reset]' },
-    routeSamples: {},
+    // The redirect route has no parent link that reaches it, so bootstrap
+    // regeneration still needs an explicit destination sample to gate on.
+    routeSamples: { '/servers/:id/players': '/servers/demo-server-vanilla/players' },
     mutation: {
       name: 'start a seeded stopped server',
       path: '/servers',
@@ -323,6 +325,31 @@ export function buildMatrix({ root, existing }) {
   };
 }
 
+function templateSegments(value) {
+  // Ignore one optional trailing slash so `/servers/x/players/` still counts as
+  // four segments rather than five.
+  const trimmed = value.length > 1 ? value.replace(/\/$/, '') : value;
+  return trimmed.split('/');
+}
+
+/**
+ * A redirect sample must point at the redirect route itself, not at the
+ * destination it redirects to. Otherwise the deep-link check visits an ordinary
+ * page, passes, and never exercises the redirect.
+ */
+function routeSampleMatchesTemplate(sample, template) {
+  const { pathname } = new URL(sample, 'http://demo.invalid');
+  const actual = templateSegments(pathname);
+  const expected = templateSegments(template);
+  if (actual.length !== expected.length) return false;
+  return expected.every((segment, index) => {
+    if (segment.startsWith(':') || segment.startsWith('*')) {
+      return actual[index].length > 0;
+    }
+    return actual[index] === segment;
+  });
+}
+
 /**
  * Structural problems with a matrix. Empty means it is safe to gate on.
  * Pass `root` to also require each non-pending evidence path to exist.
@@ -350,6 +377,10 @@ export function validateMatrix(matrix, { root = null } = {}) {
       } else {
         if (typeof redirect.to !== 'string' || !redirect.to.startsWith('/')) {
           issues.push(`route ${route.path} redirect target must start with /: ${redirect.to}`);
+        } else if (redirect.to.startsWith('//')) {
+          issues.push(
+            `route ${route.path} redirect target must not be protocol-relative: ${redirect.to}`,
+          );
         }
         if (!REDIRECT_STATUSES.has(redirect.status)) {
           issues.push(`route ${route.path} has unsupported redirect status ${redirect.status}`);
@@ -360,6 +391,10 @@ export function validateMatrix(matrix, { root = null } = {}) {
         if (typeof sample !== 'string' || sample.trim() === '') {
           issues.push(
             `route ${route.path} needs a non-empty artifact.routeSamples.${route.path}`,
+          );
+        } else if (!routeSampleMatchesTemplate(sample, route.path)) {
+          issues.push(
+            `route ${route.path} artifact.routeSamples.${route.path} ${JSON.stringify(sample)} must match the route path template, not its redirect destination`,
           );
         }
       }

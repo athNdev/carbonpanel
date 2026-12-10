@@ -461,7 +461,10 @@ async function waitForCount(page, title, target, timeout) {
  */
 export function redirectTarget(route, href) {
   const { pathname } = new URL(href, 'http://demo.invalid');
-  const id = decodeURIComponent(pathname.split('/')[2] ?? '');
+  // Derive the id position from the route template so a differently shaped
+  // redirect route does not read the wrong segment.
+  const idIndex = route.path.split('/').indexOf(':id');
+  const id = decodeURIComponent(pathname.split('/')[idIndex] ?? '');
   return route.redirect.to.replace(':id', encodeURIComponent(id));
 }
 
@@ -665,6 +668,13 @@ export async function runArtifactGate({
           // the redirect happens in the client router via replaceState, so poll
           // the location instead of waiting for a navigation event.
           const target = new URL(redirectTarget(route, href), origin);
+          // A redirect must change the URL. If the sample already points at the
+          // destination, waiting would pass without visiting the redirect route.
+          const visited = new URL(href, origin);
+          assert(
+            visited.pathname !== target.pathname,
+            `${route.path} visited ${visited.pathname}, which is already the redirect destination ${target.pathname}; the sample must visit the redirect route itself`,
+          );
           const expectedSearch = Object.fromEntries(target.searchParams);
           await page.waitForFunction(
             ({ pathname, search }) => {

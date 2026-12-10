@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import {
   buildMatrix,
   declarationEvidencePath,
+  defaultArtifactConfig,
   MATRIX_DOC_PATH,
   MATRIX_PATH,
   METHOD_STATUSES,
@@ -234,11 +235,17 @@ test('load-only page files are routes and a component plus load file is emitted 
     writeFileSync(join(routesDir, 'b', '+page.ts'), 'export const load = () => ({});');
     mkdirSync(join(routesDir, 'c'), { recursive: true });
     writeFileSync(join(routesDir, 'c', '+page.js'), 'export const load = () => ({});');
+    // /d has both leaves with +page.js sorting first, so the load row is set
+    // before the component overwrites it. This exercises the overwrite branch
+    // that the /a ordering never reaches.
+    mkdirSync(join(routesDir, 'd'), { recursive: true });
+    writeFileSync(join(routesDir, 'd', '+page.js'), 'export const load = () => ({});');
+    writeFileSync(join(routesDir, 'd', '+page.svelte'), '<!-- component -->');
     const routes = scanRoutes(root).filter((route) => !route.redirect);
-    // /a has both leaves: the component wins and the route appears exactly once.
+    // /a and /d have both leaves: the component wins and each appears once.
     assert.deepEqual(
       routes.map((route) => route.path),
-      ['/a', '/b', '/c'],
+      ['/a', '/b', '/c', '/d'],
     );
     for (const route of routes) {
       assert.equal(route.dynamic, false, route.path);
@@ -269,6 +276,29 @@ test('a redirect route with a missing or blank route sample is rejected', () => 
   }
 });
 
+test('a redirect route sample must visit the redirect route, not its destination', () => {
+  const matrix = readMatrix();
+  const committed = matrix.artifact.routeSamples['/servers/:id/players'];
+  assert.equal(committed, '/servers/demo-server-vanilla/players');
+  assert.deepEqual(validateMatrix(matrix), []);
+  const copy = structuredClone(matrix);
+  copy.artifact.routeSamples['/servers/:id/players'] =
+    '/servers/demo-server-vanilla?tab=players';
+  assert.ok(
+    validateMatrix(copy).some(
+      (issue) =>
+        issue.includes('/servers/:id/players') &&
+        issue.includes('/servers/demo-server-vanilla?tab=players') &&
+        issue.includes('route path template'),
+    ),
+  );
+});
+
+test('bootstrap config includes the redirect sample so regeneration validates', () => {
+  const committed = readMatrix().artifact.routeSamples['/servers/:id/players'];
+  assert.equal(defaultArtifactConfig().routeSamples['/servers/:id/players'], committed);
+});
+
 test('a redirect declaration must name a supported status and an absolute target', () => {
   const matrix = readMatrix();
   const index = matrix.routes.findIndex((route) => route.path === '/servers/:id/players');
@@ -283,6 +313,13 @@ test('a redirect declaration must name a supported status and an absolute target
   assert.ok(
     validateMatrix(badTarget).some((issue) =>
       issue.includes('redirect target must start with /'),
+    ),
+  );
+  const protocolRelative = structuredClone(matrix);
+  protocolRelative.routes[index].redirect = { status: 307, to: '//evil.example/servers/:id' };
+  assert.ok(
+    validateMatrix(protocolRelative).some((issue) =>
+      issue.includes('must not be protocol-relative'),
     ),
   );
 });
