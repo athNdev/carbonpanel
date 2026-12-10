@@ -5,7 +5,7 @@
  * One run drives the map dialog on the server detail route through the five
  * product states the acceptance names:
  *
- *   populated  GetWorldViewStatus returns a READY renderer and the embed mounts
+ *   populated  both product entry points open a READY renderer and its embed
  *   loading    the status RPC is held open; only the busy indicator may render
  *   empty      the world exists but no renderer is configured ("Set up a map")
  *   denied     the account has no world_view/read grant; no map RPC may fire
@@ -91,6 +91,8 @@ const copy = {
 const emptyCopy = ["No world-view access", "Set up a map", "No worlds available", "Map status unavailable"];
 
 const fixtureSession = "fixture-worldview-session";
+const fixtureServerName = "Fixture Survival Server";
+const fixtureWorldName = target.name;
 const packed = [2, "srv-1", "survival", "", ""];
 const key = "w1." + Buffer.from(JSON.stringify(packed)).toString("base64url");
 const routePath = `/servers/srv-1?map=${key}&dimension=overworld`;
@@ -138,7 +140,7 @@ async function installFixture(page) {
     if (method === "ListServers")
       return reply({
         servers: [
-          { id: "srv-1", name: "Fixture Survival Server" },
+          { id: "srv-1", name: fixtureServerName },
           { id: "srv-2", name: "Fixture Creative Server" },
         ],
       });
@@ -146,7 +148,7 @@ async function installFixture(page) {
       return reply({
         server: {
           id: payload.id === "srv-2" ? "srv-2" : "srv-1",
-          name: payload.id === "srv-2" ? "Fixture Creative Server" : "Fixture Survival Server",
+          name: payload.id === "srv-2" ? "Fixture Creative Server" : fixtureServerName,
           status: "SERVER_STATUS_RUNNING",
         },
       });
@@ -389,14 +391,34 @@ try {
               page.getByRole("region", { name: /World map/ }).waitFor({ timeout: 30000 }),
             );
           } else if (state === "populated") {
-            if (statusMode !== "ready") statusMode = "ready";
-            await page.goto(base + routePath);
-            await page.getByTestId("showcase-world-map-content").waitFor({ timeout: 60000 });
+            await page.goto(base + "/servers/srv-1");
+            const serverHeading = page.getByRole("heading", { name: fixtureServerName, exact: true });
+            await expect(checks, "server detail shows the configured server name", () =>
+              serverHeading.waitFor({ timeout: 60000 }),
+            );
+            await expect(checks, "World tab opens from server detail", async () => {
+              const worldTab = page.getByRole("tab", { name: "World", exact: true });
+              await worldTab.click();
+              assert.equal(await worldTab.getAttribute("aria-selected"), "true");
+            });
+            const serverEntryScreenshot = path.join(evidence, `${label}-server-world-tab.png`);
+            await expect(checks, "Open map from the World tab launches the map", async () => {
+              const openMap = page.getByRole("button", { name: "Open map", exact: true });
+              await openMap.waitFor({ timeout: 60000 });
+              await page.screenshot({ path: serverEntryScreenshot, animations: "disabled", fullPage: true });
+              await openMap.click();
+              await page.waitForURL((url) =>
+                url.pathname === "/servers/srv-1" &&
+                url.searchParams.get("tab") === "world" &&
+                url.searchParams.get("map") === key,
+              );
+              await page.getByTestId("showcase-world-map-content").waitFor({ timeout: 60000 });
+            });
             await expect(checks, "dialog titled World map", () =>
               page.getByRole("dialog", { name: "World map" }).waitFor({ timeout: 30000 }),
             );
             await expect(checks, "world name heading renders", () =>
-              page.getByRole("heading", { name: "Fixture Overworld", exact: true }).waitFor(),
+              page.getByRole("heading", { name: fixtureWorldName, exact: true }).waitFor(),
             );
             await expect(checks, "map region renders", () =>
               page.getByRole("region", { name: /World map/ }).waitFor({ timeout: 30000 }),
@@ -430,6 +452,61 @@ try {
             );
             observed = await observe(page);
             await page.screenshot({ path: screenshot, animations: "disabled" });
+
+            await page.goto(base + "/worlds");
+            const inventory = page.getByTestId("showcase-worlds-content");
+            const mapLink = inventory.getByRole("link", {
+              name: `Open map for ${fixtureWorldName} on ${fixtureServerName}`,
+              exact: true,
+            });
+            const inventoryScreenshot = path.join(evidence, `${label}-world-view-inventory.png`);
+            const inventoryMapScreenshot = path.join(evidence, `${label}-world-view-map.png`);
+            await expect(checks, "World View card shows the world and configured server name", async () => {
+              await mapLink.getByText(fixtureWorldName, { exact: true }).waitFor({ timeout: 60000 });
+              await mapLink.getByText(`${fixtureServerName} · overworld`, { exact: true }).waitFor();
+              assert.equal(await page.locator("html").getAttribute("data-carbon-theme"), theme);
+              assert.equal(
+                await page.locator("html").evaluate((element) => element.scrollWidth > element.clientWidth),
+                false,
+                "World View inventory fits the viewport",
+              );
+              await page.screenshot({ path: inventoryScreenshot, animations: "disabled" });
+            });
+            const sessionCallsBeforeInventoryOpen = calls.session;
+            await expect(checks, "World View card opens the matching world and renderer", async () => {
+              await mapLink.click();
+              await page.waitForURL((url) =>
+                url.pathname === `/worlds/srv-1/${key}` &&
+                url.searchParams.get("dimension") === "overworld",
+              );
+              await page.getByRole("heading", { name: fixtureWorldName, exact: true }).waitFor();
+              const map = page.getByRole("region", { name: /World map/ });
+              await map
+                .frameLocator('iframe[src*="/fixture-key/"]')
+                .getByText("fixture map", { exact: true })
+                .waitFor({ timeout: 20000 });
+              assert.ok(calls.session > sessionCallsBeforeInventoryOpen, "expected a session for the inventory map");
+              assert.equal(await page.locator("html").getAttribute("data-carbon-theme"), theme);
+              assert.equal(
+                await page.locator("html").evaluate((element) => element.scrollWidth > element.clientWidth),
+                false,
+                "World View map fits the viewport",
+              );
+              await page.screenshot({ path: inventoryMapScreenshot, animations: "disabled" });
+            });
+            observed.entrypoints = {
+              serverWorldTab: {
+                serverName: fixtureServerName,
+                screenshot: path.relative(evidence, serverEntryScreenshot),
+                mapScreenshot: path.relative(evidence, screenshot),
+              },
+              worldViewInventory: {
+                serverName: fixtureServerName,
+                screenshot: path.relative(evidence, inventoryScreenshot),
+                mapUrl: page.url(),
+                mapScreenshot: path.relative(evidence, inventoryMapScreenshot),
+              },
+            };
           } else if (state === "empty") {
             statusMode = "setup";
             await page.goto(base + routePath);
@@ -441,7 +518,7 @@ try {
               page.getByText(copy.setupDescription, { exact: true }).waitFor(),
             );
             await expect(checks, "world name heading still renders", () =>
-              page.getByRole("heading", { name: "Fixture Overworld", exact: true }).waitFor(),
+              page.getByRole("heading", { name: fixtureWorldName, exact: true }).waitFor(),
             );
             await expect(checks, "actionable install control renders", () =>
               page.getByRole("button", { name: "Install BlueMap", exact: true }).waitFor(),
