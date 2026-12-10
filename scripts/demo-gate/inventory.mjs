@@ -12,7 +12,7 @@
 // the committed matrix.json and are preserved across regeneration.
 
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
-import { join, relative, sep } from 'node:path';
+import { basename, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { ARTIFACT_METADATA_FILES, DEMO_MANIFEST_FILE } from './artifact.mjs';
@@ -84,12 +84,30 @@ const ROUTE_PROBES = Object.freeze({
   '/profile': '[data-testid="showcase-profile-content"]',
   '/servers': '[data-testid="showcase-servers-content"]',
   '/servers/:id': '[data-testid="showcase-server-detail"]',
+  // The players deep link renders the detail page's Players tab after its
+  // client-side redirect, so the probe names the destination panel.
+  '/servers/:id/players':
+    '[data-testid="showcase-server-detail"] #server-detail-tabs-panel-players',
   '/servers/new': '[data-testid="server-new-page"]',
   '/settings': '[data-testid="showcase-settings-content"]',
   '/worlds': '[data-testid="showcase-worlds-content"]',
   '/worlds/:server/:world':
     '[data-testid="showcase-world-map-content"][data-demo-world-state="ready"]',
 });
+
+// Routes whose page entry is load-only (`+page.ts`/`+page.js`) have no DOM of
+// their own. Their contract is declared here because the generated route rows
+// are rebuilt wholesale; redirect metadata stored only in matrix.json would be
+// dropped by the next regeneration.
+export const REDIRECT_ROUTES = Object.freeze({
+  '/servers/:id/players': Object.freeze({
+    status: 307,
+    to: '/servers/:id?tab=players',
+  }),
+});
+
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+const PAGE_FILES = new Set(['+page.svelte', '+page.ts', '+page.js']);
 
 export const METHOD_STATUSES = Object.freeze(['pending', 'modeled', 'unavailable']);
 
@@ -120,7 +138,7 @@ function walkRoutes(directory) {
   for (const entry of readdirSync(directory).sort()) {
     const absolute = join(directory, entry);
     if (statSync(absolute).isDirectory()) files.push(...walkRoutes(absolute));
-    else if (entry === '+page.svelte') files.push(absolute);
+    else if (PAGE_FILES.has(entry)) files.push(absolute);
   }
   return files;
 }
@@ -142,28 +160,54 @@ function routePath(file, routesDir) {
   return segments.length === 0 ? '/' : `/${segments.join('/')}`;
 }
 
+function routeRow(path, redirect = null) {
+  const segments = path.split('/').filter(Boolean);
+  const firstDynamic = segments.findIndex(
+    (segment) => segment.startsWith(':') || segment.startsWith('*'),
+  );
+  const dynamic = firstDynamic >= 0;
+  const staticPrefix =
+    firstDynamic < 0 ? null : `/${segments.slice(0, firstDynamic).join('/')}/`;
+  return {
+    path,
+    dynamic,
+    linkPrefix: dynamic ? staticPrefix : null,
+    stage: 'artifact',
+    probe: ROUTE_PROBES[path] ?? null,
+    evidence: redirect ? 'artifact.deep-link.redirect' : 'artifact.deep-link',
+    ...(redirect ? { redirect } : {}),
+  };
+}
+
 /** Every navigable route in the compiled SvelteKit tree. */
 export function scanRoutes(root) {
   const routesDir = join(root, 'web', 'carbon-panel', 'src', 'routes');
-  return walkRoutes(routesDir)
-    .map((file) => {
-      const path = routePath(file, routesDir);
-      const segments = path.split('/').filter(Boolean);
-      const firstDynamic = segments.findIndex(
-        (segment) => segment.startsWith(':') || segment.startsWith('*'),
-      );
-      const dynamic = firstDynamic >= 0;
-      const staticPrefix =
-        firstDynamic < 0 ? null : `/${segments.slice(0, firstDynamic).join('/')}/`;
-      return {
-        path,
-        dynamic,
-        linkPrefix: dynamic ? staticPrefix : null,
-        stage: 'artifact',
-        probe: ROUTE_PROBES[path] ?? null,
-        evidence: 'artifact.deep-link',
+  // A route directory can hold both a component and its load function. The
+  // component owns the rendered DOM, so it wins and the route is emitted once.
+  const rows = new Map();
+  for (const file of walkRoutes(routesDir)) {
+    const path = routePath(file, routesDir);
+    const component = basename(file) === '+page.svelte';
+    const existing = rows.get(path);
+    if (existing && !(component && !existing.component)) continue;
+    rows.set(path, { component, route: routeRow(path) });
+  }
+  // Merge declared redirect contracts, including onto a discovered row so a
+  // component-less route can never be dropped or duplicated.
+  for (const [path, redirect] of Object.entries(REDIRECT_ROUTES)) {
+    const existing = rows.get(path);
+    if (existing) {
+      existing.route = {
+        ...existing.route,
+        evidence: 'artifact.deep-link.redirect',
+        redirect,
       };
-    })
+    } else {
+      rows.set(path, { component: false, route: routeRow(path, redirect) });
+    }
+  }
+  return [...rows.values()]
+    .map((entry) => entry.route)
     .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 }
 
@@ -298,6 +342,27 @@ export function validateMatrix(matrix, { root = null } = {}) {
     if (route.stage !== 'artifact') issues.push(`route ${route.path} has unknown stage ${route.stage}`);
     if (typeof route.probe !== 'string' || route.probe.trim() === '') {
       issues.push(`route ${route.path} has no probe`);
+    }
+    if (route.redirect !== undefined) {
+      const redirect = route.redirect;
+      if (!redirect || typeof redirect !== 'object' || Array.isArray(redirect)) {
+        issues.push(`route ${route.path} has an invalid redirect declaration`);
+      } else {
+        if (typeof redirect.to !== 'string' || !redirect.to.startsWith('/')) {
+          issues.push(`route ${route.path} redirect target must start with /: ${redirect.to}`);
+        }
+        if (!REDIRECT_STATUSES.has(redirect.status)) {
+          issues.push(`route ${route.path} has unsupported redirect status ${redirect.status}`);
+        }
+        // Without an explicit sample the deep-link check discovers the parent
+        // link and passes without ever visiting the redirect route.
+        const sample = matrix?.artifact?.routeSamples?.[route.path];
+        if (typeof sample !== 'string' || sample.trim() === '') {
+          issues.push(
+            `route ${route.path} needs a non-empty artifact.routeSamples.${route.path}`,
+          );
+        }
+      }
     }
   }
   const methods = matrix?.methods ?? [];

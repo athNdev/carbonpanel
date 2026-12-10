@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -12,6 +13,7 @@ import {
   METHOD_STATUSES,
   pendingMethods,
   readMatrix,
+  REDIRECT_ROUTES,
   renderMatrixMarkdown,
   scanProto,
   scanRoutes,
@@ -200,4 +202,100 @@ test('a declaration that does not match a generated method is rejected', () => {
   const copy = structuredClone(matrix);
   copy.declarations = { 'ServerService.MadeUpMethod': { status: 'unavailable', evidence: 'x' } };
   assert.ok(validateMatrix(copy).some((issue) => issue.includes('does not match a generated method')));
+});
+
+test('the players redirect route is inventoried once with its declared contract', () => {
+  assert.deepEqual(REDIRECT_ROUTES['/servers/:id/players'], {
+    status: 307,
+    to: '/servers/:id?tab=players',
+  });
+  const routes = scanRoutes(ROOT).filter((route) => route.path === '/servers/:id/players');
+  assert.equal(routes.length, 1);
+  assert.deepEqual(routes[0], {
+    path: '/servers/:id/players',
+    dynamic: true,
+    linkPrefix: '/servers/',
+    stage: 'artifact',
+    probe: '[data-testid="showcase-server-detail"] #server-detail-tabs-panel-players',
+    evidence: 'artifact.deep-link.redirect',
+    redirect: { status: 307, to: '/servers/:id?tab=players' },
+  });
+  assert.deepEqual(validateMatrix(readMatrix()), []);
+});
+
+test('load-only page files are routes and a component plus load file is emitted once', () => {
+  const root = mkdtempSync(join(tmpdir(), 'demo-gate-routes-'));
+  const routesDir = join(root, 'web', 'carbon-panel', 'src', 'routes');
+  try {
+    mkdirSync(join(routesDir, 'a'), { recursive: true });
+    writeFileSync(join(routesDir, 'a', '+page.svelte'), '<!-- component -->');
+    writeFileSync(join(routesDir, 'a', '+page.ts'), 'export const load = () => ({});');
+    mkdirSync(join(routesDir, 'b'), { recursive: true });
+    writeFileSync(join(routesDir, 'b', '+page.ts'), 'export const load = () => ({});');
+    mkdirSync(join(routesDir, 'c'), { recursive: true });
+    writeFileSync(join(routesDir, 'c', '+page.js'), 'export const load = () => ({});');
+    const routes = scanRoutes(root).filter((route) => !route.redirect);
+    // /a has both leaves: the component wins and the route appears exactly once.
+    assert.deepEqual(
+      routes.map((route) => route.path),
+      ['/a', '/b', '/c'],
+    );
+    for (const route of routes) {
+      assert.equal(route.dynamic, false, route.path);
+      assert.equal(route.evidence, 'artifact.deep-link', route.path);
+      assert.equal('redirect' in route, false, route.path);
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('a redirect route with a missing or blank route sample is rejected', () => {
+  const matrix = readMatrix();
+  assert.deepEqual(validateMatrix(matrix), []);
+  for (const sample of [undefined, null, '', '   ']) {
+    const copy = structuredClone(matrix);
+    if (sample === undefined) delete copy.artifact.routeSamples['/servers/:id/players'];
+    else copy.artifact.routeSamples['/servers/:id/players'] = sample;
+    const issues = validateMatrix(copy);
+    assert.ok(
+      issues.some(
+        (issue) =>
+          issue.includes('/servers/:id/players') &&
+          issue.includes('needs a non-empty artifact.routeSamples.'),
+      ),
+      `${String(sample)} sample should be rejected: ${issues.join('; ')}`,
+    );
+  }
+});
+
+test('a redirect declaration must name a supported status and an absolute target', () => {
+  const matrix = readMatrix();
+  const index = matrix.routes.findIndex((route) => route.path === '/servers/:id/players');
+  assert.ok(index >= 0, 'redirect route exists');
+  const badStatus = structuredClone(matrix);
+  badStatus.routes[index].redirect = { status: 200, to: '/servers/:id?tab=players' };
+  assert.ok(
+    validateMatrix(badStatus).some((issue) => issue.includes('unsupported redirect status 200')),
+  );
+  const badTarget = structuredClone(matrix);
+  badTarget.routes[index].redirect = { status: 307, to: 'servers/:id?tab=players' };
+  assert.ok(
+    validateMatrix(badTarget).some((issue) =>
+      issue.includes('redirect target must start with /'),
+    ),
+  );
+});
+
+test('the matrix reports the 22-route detail while services and methods stay unchanged', () => {
+  const matrix = readMatrix();
+  const built = buildMatrix({ root: ROOT, existing: matrix });
+  assert.equal(
+    `${built.routes.length} routes, ${built.services.length} services, ${built.methods.length} methods`,
+    '22 routes, 28 services, 257 methods',
+  );
+  assert.ok(
+    readFileSync(MATRIX_DOC_PATH, 'utf8').includes('- Routes: 22'),
+    'matrix.md route count',
+  );
 });

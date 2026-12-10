@@ -139,6 +139,18 @@
       "evidence": "artifact.deep-link"
     },
     {
+      "path": "/servers/:id/players",
+      "dynamic": true,
+      "linkPrefix": "/servers/",
+      "stage": "artifact",
+      "probe": "[data-testid=\"showcase-server-detail\"] #server-detail-tabs-panel-players",
+      "evidence": "artifact.deep-link.redirect",
+      "redirect": {
+        "status": 307,
+        "to": "/servers/:id?tab=players"
+      }
+    },
+    {
       "path": "/servers/new",
       "dynamic": false,
       "linkPrefix": null,
@@ -3760,6 +3772,7 @@
       "/modpacks/studio/:id": "/modpacks/studio/sample",
       "/players/:key": "/players/demo_ada",
       "/servers/:id": "/servers/demo-server-vanilla",
+      "/servers/:id/players": "/servers/demo-server-vanilla/players",
       "/worlds/:server/:world": "/worlds/demo-server-vanilla/w1.WzIsImRlbW8tc2VydmVyLXZhbmlsbGEiLCJ3b3JsZCIsIiIsIiJd"
     },
     "mutation": {

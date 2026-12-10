@@ -5,7 +5,7 @@ Generated from `proto/carbonpanel/v1` and `web/carbon-panel/src/routes` by
 
 Design baseline: `40bc3a0e09675299195bda5a9083c84289c3cfac`
 
-- Routes: 21
+- Routes: 22
 - Services: 28
 - Generated methods: 257 (124 modeled, 133 unavailable, 0 pending)
 
@@ -38,6 +38,7 @@ Design baseline: `40bc3a0e09675299195bda5a9083c84289c3cfac`
 | `/profile` | static | artifact | artifact.deep-link | [data-testid="showcase-profile-content"] |
 | `/servers` | static | artifact | artifact.deep-link | [data-testid="showcase-servers-content"] |
 | `/servers/:id` | dynamic | artifact | artifact.deep-link | [data-testid="showcase-server-detail"] |
+| `/servers/:id/players` | dynamic | artifact | artifact.deep-link.redirect | [data-testid="showcase-server-detail"] #server-detail-tabs-panel-players |
 | `/servers/new` | static | artifact | artifact.deep-link | [data-testid="server-new-page"] |
 | `/settings` | static | artifact | artifact.deep-link | [data-testid="showcase-settings-content"] |
 | `/worlds` | static | artifact | artifact.deep-link | [data-testid="showcase-worlds-content"] |
