@@ -59,13 +59,18 @@ evidence that a demo build is currently promotable.
 7. A separate activation adapter applies a promotion decision to a Cloudflare
    Workers Static Assets script. It pins the active deployment, requires the
    retained last-good version's supported `workers/message` metadata to match its
-   archive and manifest digests, preflights the uploaded candidate UUID against
-   the candidate digests, activates it with the documented percentage strategy,
-   and reads the deployment and public identity back. A commit-only `workers/tag`
-   or the pre-annotation first legacy rollout is refused rather than treated as
+   archive and manifest digests, requires an explicit numeric 100% active
+   percentage, preflights the uploaded candidate UUID against the candidate
+   digests, activates it with the documented percentage strategy, and reads the
+   deployment and public identity back. A commit-only `workers/tag` or the
+   pre-annotation first legacy rollout is refused rather than treated as
    verified. A lost write response is observed before any rollback; rollback is
-   scoped to the candidate still being active and never overwrites an intervening
-   deployment. Observe-then-write is not atomic, so callers must serialize
+   scoped to the candidate still being active, prefers the acknowledged
+   deployment id for ownership, and never overwrites an intervening deployment.
+   An ambiguous rollback response gets a bounded authenticated read-only
+   reconciliation (never a retried mutation) and is reported restored only when
+   the provider deployment and public identity independently match the pinned
+   version. Observe-then-write is not atomic, so callers must serialize
    promotions for one script.
 
 ## Consequences
@@ -77,9 +82,11 @@ artifact remain separate gates. The activation adapter is exercised only against
 an injected transport; the live account, version upload, public origin and
 propagation timing remain host-dependent and are not rehearsed here. Its writes
 use the documented percentage strategy and disambiguate a lost response by
-observing the active deployment; its read-backs are single-shot and fail closed,
-so a slow propagation appears as a held promotion rather than a silent success.
-Rollback is confined to the candidate and refuses to overwrite an intervening
+observing the active deployment; its ordinary read-backs are single-shot and
+fail closed, so a slow propagation appears as a held promotion rather than a
+silent success. Only an ambiguous rollback write gets the bounded read-only
+reconciliation described above. Rollback is confined to the candidate, prefers
+deployment ids when available, and refuses to overwrite an intervening
 deployment, but observe-then-write is not atomic and callers must serialize
 promotions for one script. The current stale Nightly or broken Pages rollback
 baseline is reported as a held candidate, not repaired or masked by this lane.

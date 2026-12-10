@@ -26,10 +26,14 @@ Two writes exist - the candidate activation and the rollback activation - and
 both use the documented ``strategy: percentage`` deployment body. A write whose
 response was lost is *ambiguous*: the adapter observes the active deployment
 before deciding whether it landed, and only rolls back when the candidate is
-still active. It never overwrites a different deployment that intervened.
-Observe-then-write is still not atomic, so the caller must serialize promotions
-for one script; that remaining requirement is documented rather than pretended
-away.
+still active. It never overwrites a different deployment that intervened, and it
+prefers the acknowledged deployment id over the version id when the API returns
+one. An ambiguous rollback response is reconciled with a bounded authenticated
+read-only re-read (never a retried mutation); restoration is reported only when
+the provider deployment and the public identity independently match the pinned
+version. Observe-then-write is still not atomic, so the caller must serialize
+promotions for one script; that remaining requirement is documented rather than
+pretended away.
 """
 
 import argparse
@@ -67,6 +71,10 @@ API = "https://api.cloudflare.com/client/v4"
 VERSION_METADATA_PREFIX = "carbonpanel-public-demo/v1 "
 VERSION_TAG_PREFIX = "public-demo-"
 ACCOUNT = re.compile(r"[0-9a-f]{32}")
+FULL_TRAFFIC = 100
+# Bounded, read-only attempts after an ambiguous rollback write. A mutation is
+# never retried; the adapter only observes whether the first write landed.
+RECONCILE_ATTEMPTS = 2
 
 
 class PromotionError(ArtifactError):
@@ -231,6 +239,14 @@ def _deployment(value, label, allow_legacy=False):
     require(isinstance(version_id, str) and version_id.strip() == version_id and version_id,
             f"{label} deployment has no version id")
 
+    deployment_id = value.get("deployment_id")
+    if deployment_id is None:
+        deployment_id = value.get("id")
+    if deployment_id is not None:
+        require(isinstance(deployment_id, str) and
+                deployment_id.strip() == deployment_id and deployment_id,
+                f"{label} deployment id must be a non-empty string")
+
     metadata = value.get("metadata")
     archive = value.get("archive_sha256")
     manifest = value.get("manifest_sha256")
@@ -252,6 +268,7 @@ def _deployment(value, label, allow_legacy=False):
                 f"{label} legacy deployment unexpectedly carries a source commit")
         return {
             "version_id": version_id,
+            "deployment_id": deployment_id,
             "source_commit": None,
             "archive_sha256": None,
             "manifest_sha256": None,
@@ -271,11 +288,25 @@ def _deployment(value, label, allow_legacy=False):
                 f"{label} tag-only deployment unexpectedly carries archive digests")
     return {
         "version_id": version_id,
+        "deployment_id": deployment_id,
         "source_commit": commit,
         "archive_sha256": archive,
         "manifest_sha256": manifest,
         "metadata": metadata,
     }
+
+
+def _is_owned(deployment, version_id, deployment_id):
+    """Report whether an observed deployment is the write this adapter made.
+
+    Deployment ids are unique per write, so prefer them when both the observed
+    deployment and the acknowledged write know one. Fall back to the version id
+    only when the API did not return a deployment id.
+    """
+    observed_id = deployment.get("deployment_id")
+    if deployment_id is not None and observed_id is not None:
+        return observed_id == deployment_id
+    return deployment["version_id"] == version_id
 
 
 def _identity(value, label):
@@ -324,44 +355,7 @@ def _require_pinned_identity(pinned, decision):
             "active deployment manifest digest does not match the retained last-good archive")
 
 
-def restore(provider, pinned, expected_version_id):
-    """Roll back to the pinned version without clobbering an intervening deployment.
-
-    ``expected_version_id`` is the version this adapter just wrote. The active
-    deployment is read again immediately before the rollback write: if it no
-    longer names that version, a different deployment intervened and the
-    rollback refuses rather than overwriting it. If it already names the pinned
-    version, no second write is made. This narrows the race but cannot remove
-    it; callers must still serialize promotions for one script.
-    """
-    pinned = _deployment(pinned, "pinned")
-    current = _deployment(provider.active_deployment(), "current", allow_legacy=True)
-    if current["version_id"] == pinned["version_id"]:
-        deployment = current
-    else:
-        require(expected_version_id is not None and current["version_id"] == expected_version_id,
-                f"refusing to roll back over intervening deployment {current['version_id']}; "
-                f"expected {expected_version_id}")
-        try:
-            provider.activate(pinned["version_id"])
-        except Exception as error:
-            raise PromotionError(
-                f"rollback activation write to {pinned['version_id']} was ambiguous: {error}"
-            ) from error
-        deployment = _deployment(provider.active_deployment(), "restored", allow_legacy=True)
-
-    require(deployment["version_id"] == pinned["version_id"],
-            f"restored deployment is {deployment['version_id']}, not {pinned['version_id']}")
-    require(deployment["source_commit"] == pinned["source_commit"],
-            "restored deployment source disagrees with the pinned version")
-    require(deployment["archive_sha256"] == pinned["archive_sha256"],
-            "restored deployment archive digest disagrees with the pinned version")
-    require(deployment["manifest_sha256"] == pinned["manifest_sha256"],
-            "restored deployment manifest digest disagrees with the pinned version")
-    identity = _identity(provider.public_identity(), "restored")
-    require(identity["source_commit"] == pinned["source_commit"],
-            f"public demo after rollback serves {identity['source_commit']}, "
-            f"not {pinned['source_commit']}")
+def _restored_result(deployment, identity):
     return {
         "version_id": deployment["version_id"],
         "source_commit": deployment["source_commit"],
@@ -372,9 +366,102 @@ def restore(provider, pinned, expected_version_id):
     }
 
 
-def _rollback_after_failure(provider, pinned, candidate_id, failure):
+def _matches_pinned(deployment, identity, pinned):
+    return (
+        deployment["version_id"] == pinned["version_id"] and
+        deployment["source_commit"] == pinned["source_commit"] and
+        deployment["archive_sha256"] == pinned["archive_sha256"] and
+        deployment["manifest_sha256"] == pinned["manifest_sha256"] and
+        identity["source_commit"] == pinned["source_commit"]
+    )
+
+
+def _reconcile_rollback(provider, pinned):
+    """Bounded authenticated read-only check after an ambiguous rollback write.
+
+    The mutation is never retried. Only GETs are made, at most
+    ``RECONCILE_ATTEMPTS`` times, and the rollback is reported restored only
+    when the provider deployment and the public identity independently match the
+    pinned version.
+    """
+    last_error = None
+    for _ in range(RECONCILE_ATTEMPTS):
+        try:
+            deployment = _deployment(
+                provider.active_deployment(), "reconciled", allow_legacy=True)
+            identity = _identity(provider.public_identity(), "reconciled")
+        except Exception as error:
+            last_error = error
+            continue
+        if _matches_pinned(deployment, identity, pinned):
+            return deployment, identity, None
+        last_error = PromotionError(
+            f"reconciled deployment serves {deployment['version_id']} "
+            f"({deployment['source_commit']}) and the public demo serves "
+            f"{identity['source_commit']}, not the pinned {pinned['version_id']} "
+            f"({pinned['source_commit']})")
+    return None, None, last_error
+
+
+def restore(provider, pinned, expected_version_id, expected_deployment_id=None):
+    """Roll back to the pinned version without clobbering an intervening deployment.
+
+    ``expected_version_id`` and, when the API returned one, the acknowledged
+    ``expected_deployment_id`` identify the write this adapter just made. The
+    active deployment is read again immediately before the rollback write: if it
+    is no longer that write, a different deployment intervened and the rollback
+    refuses rather than overwriting it. If it already names the pinned version,
+    no second write is made. An ambiguous rollback response triggers a bounded
+    read-only reconciliation (never a retried mutation), and restoration is
+    reported only when the deployment and public identity independently match
+    the pinned version. This narrows the race but cannot remove it; callers must
+    still serialize promotions for one script.
+    """
+    pinned = _deployment(pinned, "pinned")
+    current = _deployment(provider.active_deployment(), "current", allow_legacy=True)
+    if current["version_id"] == pinned["version_id"]:
+        deployment = current
+        identity = _identity(provider.public_identity(), "restored")
+    else:
+        require(expected_version_id is not None and
+                _is_owned(current, expected_version_id, expected_deployment_id),
+                "refusing to roll back over intervening deployment "
+                f"{current.get('deployment_id') or current['version_id']}; expected "
+                f"{expected_deployment_id or expected_version_id}")
+        try:
+            provider.activate(pinned["version_id"])
+        except Exception as error:
+            deployment, identity, reconcile_error = _reconcile_rollback(provider, pinned)
+            if deployment is None:
+                raise PromotionError(
+                    f"rollback activation write to {pinned['version_id']} was ambiguous "
+                    f"({error}); read-only reconciliation could not confirm the pinned "
+                    f"version is restored: {reconcile_error}"
+                ) from error
+        else:
+            deployment = _deployment(provider.active_deployment(), "restored", allow_legacy=True)
+            identity = _identity(provider.public_identity(), "restored")
+
+    require(deployment["version_id"] == pinned["version_id"],
+            f"restored deployment is {deployment['version_id']}, not {pinned['version_id']}")
+    require(deployment["source_commit"] == pinned["source_commit"],
+            "restored deployment source disagrees with the pinned version")
+    require(deployment["archive_sha256"] == pinned["archive_sha256"],
+            "restored deployment archive digest disagrees with the pinned version")
+    require(deployment["manifest_sha256"] == pinned["manifest_sha256"],
+            "restored deployment manifest digest disagrees with the pinned version")
+    require(identity["source_commit"] == pinned["source_commit"],
+            f"public demo after rollback serves {identity['source_commit']}, "
+            f"not {pinned['source_commit']}")
+    require(_matches_pinned(deployment, identity, pinned),
+            "restored deployment and public identity do not both match the pinned version")
+    return _restored_result(deployment, identity)
+
+
+def _rollback_after_failure(provider, pinned, candidate_id, failure,
+                            candidate_deployment_id=None):
     try:
-        rolled_back = restore(provider, pinned, candidate_id)
+        rolled_back = restore(provider, pinned, candidate_id, candidate_deployment_id)
     except Exception as rollback_error:
         raise PromotionError(
             f"{failure}; rollback to {pinned['version_id']} also failed: {rollback_error}"
@@ -417,8 +504,9 @@ def promote(qualification, version_id, provider, source_commit, recorded_at=None
 
     acknowledged = False
     activation_error = None
+    written_deployment_id = None
     try:
-        provider.activate(version_id)
+        written_deployment_id = provider.activate(version_id)
         acknowledged = True
     except Exception as error:
         activation_error = error
@@ -460,6 +548,11 @@ def promote(qualification, version_id, provider, source_commit, recorded_at=None
             f"activation was acknowledged but active deployment is {observed['version_id']}, "
             f"not the candidate {version_id}; refusing to overwrite an intervening deployment"
         )
+    require(_is_owned(observed, version_id, written_deployment_id),
+            "active deployment "
+            f"{observed.get('deployment_id') or observed['version_id']} is not the "
+            f"deployment this adapter activated ({written_deployment_id}); refusing to "
+            "overwrite an intervening deployment")
 
     try:
         require(observed["source_commit"] == source_commit,
@@ -474,7 +567,8 @@ def promote(qualification, version_id, provider, source_commit, recorded_at=None
     except Exception as error:
         _rollback_after_failure(
             provider, pinned, version_id,
-            f"activation was acknowledged but verification failed: {error}")
+            f"activation was acknowledged but verification failed: {error}",
+            written_deployment_id)
 
     return {
         "schema": SCHEMA,
@@ -591,25 +685,43 @@ class CloudflareWorkersProvider:
         deployments = result.get("deployments") if isinstance(result, dict) else result
         require(isinstance(deployments, list) and deployments,
                 "Workers script has no active deployment to pin")
-        require(isinstance(deployments[0], dict), "active deployment is not an object")
-        versions = deployments[0].get("versions") or []
+        deployment = deployments[0]
+        require(isinstance(deployment, dict), "active deployment is not an object")
+        versions = deployment.get("versions") or []
         require(len(versions) == 1,
                 "active deployment does not serve exactly one version")
         entry = versions[0]
+        require(isinstance(entry, dict), "active deployment version is not an object")
         version_id = entry.get("version_id")
         require(isinstance(version_id, str) and version_id.strip(),
                 "active deployment has no version id")
-        require(entry.get("percentage") in (None, 100),
-                f"active deployment gives version {version_id} only {entry.get('percentage')}% of traffic")
-        return self.version_identity(version_id)
+        percentage = entry.get("percentage")
+        require(isinstance(percentage, (int, float)) and not isinstance(percentage, bool)
+                and percentage == FULL_TRAFFIC,
+                f"active deployment gives version {version_id} {percentage!r}% of traffic; "
+                "refusing unless it is explicitly 100")
+        deployment_id = deployment.get("id")
+        if deployment_id is not None:
+            require(isinstance(deployment_id, str) and
+                    deployment_id.strip() == deployment_id and deployment_id,
+                    "active deployment id must be a non-empty string")
+        return {**self.version_identity(version_id), "deployment_id": deployment_id}
 
     def activate(self, version_id):
         # The deployment strategy is required by the documented API and is used
-        # for the candidate promotion and the rollback POST alike.
-        self._api("POST", "/deployments", {
+        # for the candidate promotion and the rollback POST alike. Return the
+        # deployment id when the response carries one so ownership checks can
+        # prefer it over the version id.
+        result = self._api("POST", "/deployments", {
             "strategy": "percentage",
-            "versions": [{"version_id": version_id, "percentage": 100}],
+            "versions": [{"version_id": version_id, "percentage": FULL_TRAFFIC}],
         })
+        if isinstance(result, dict):
+            deployment_id = result.get("id")
+            if (isinstance(deployment_id, str) and
+                    deployment_id.strip() == deployment_id and deployment_id):
+                return deployment_id
+        return None
 
     def public_identity(self):
         demo = self._public_json("/demo.json")

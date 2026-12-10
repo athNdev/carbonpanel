@@ -384,7 +384,10 @@ class FakeTransport:
 
     def __call__(self, method, url, body, headers):
         self.calls.append({"method": method, "url": url, "body": body, "headers": headers})
-        return self.responses.pop(0)
+        response = self.responses.pop(0)
+        if isinstance(response, Exception):
+            raise response
+        return response
 
 
 def api(result, status=200):
@@ -393,6 +396,24 @@ def api(result, status=200):
 
 def public(body, status=200):
     return {"status": status, "body": json.dumps(body)}
+
+
+def deployment(version_id=OLD_VERSION, percentage=100, deployment_id=None,
+               omit_percentage=False):
+    entry = {"version_id": version_id}
+    if not omit_percentage:
+        entry["percentage"] = percentage
+    record = {"versions": [entry]}
+    if deployment_id is not None:
+        record["id"] = deployment_id
+    return api([record])
+
+
+def public_identity(commit=OTHER_COMMIT, version=OLD_STAMP):
+    return [
+        public({"profile": promotion.PROFILE, "sourceRevision": commit, "version": version}),
+        public({"version": version}),
+    ]
 
 
 def annotations(commit=OTHER_COMMIT, archive=PREVIOUS_ARCHIVE, manifest=PREVIOUS_MANIFEST):
@@ -407,12 +428,13 @@ class CloudflareWorkersProviderTest(unittest.TestCase):
 
     def test_reads_the_active_deployment_and_its_message_metadata(self):
         provider, transport = self.provider([
-            api([{"id": "dep", "versions": [{"version_id": OLD_VERSION, "percentage": 100}]}]),
+            deployment(deployment_id="dep"),
             api({"annotations": annotations()}),
         ])
-        deployment = provider.active_deployment()
-        self.assertEqual(deployment, {
+        active = provider.active_deployment()
+        self.assertEqual(active, {
             "version_id": OLD_VERSION,
+            "deployment_id": "dep",
             "source_commit": OTHER_COMMIT,
             "archive_sha256": PREVIOUS_ARCHIVE,
             "manifest_sha256": PREVIOUS_MANIFEST,
@@ -426,6 +448,26 @@ class CloudflareWorkersProviderTest(unittest.TestCase):
         self.assertEqual(
             transport.calls[1]["url"],
             f"{promotion.API}/accounts/{ACCOUNT}/workers/scripts/carbonpanel-demo/versions/{OLD_VERSION}")
+
+    def test_refuses_an_omitted_active_percentage(self):
+        provider, _ = self.provider([deployment(omit_percentage=True)])
+        with self.assertRaisesRegex(promotion.PromotionError, "explicitly 100"):
+            provider.active_deployment()
+
+    def test_refuses_a_null_active_percentage(self):
+        provider, _ = self.provider([deployment(percentage=None)])
+        with self.assertRaisesRegex(promotion.PromotionError, "explicitly 100"):
+            provider.active_deployment()
+
+    def test_refuses_a_non_numeric_active_percentage(self):
+        provider, _ = self.provider([deployment(percentage="100")])
+        with self.assertRaisesRegex(promotion.PromotionError, "explicitly 100"):
+            provider.active_deployment()
+
+    def test_refuses_partial_active_traffic(self):
+        provider, _ = self.provider([deployment(percentage=99)])
+        with self.assertRaisesRegex(promotion.PromotionError, "explicitly 100"):
+            provider.active_deployment()
 
     def test_reads_a_commit_only_workers_tag(self):
         provider, _ = self.provider([
@@ -474,7 +516,7 @@ class CloudflareWorkersProviderTest(unittest.TestCase):
 
     def test_activates_a_single_version_at_full_traffic_with_percentage_strategy(self):
         provider, transport = self.provider([api({})])
-        provider.activate(NEW_VERSION)
+        self.assertIsNone(provider.activate(NEW_VERSION))
         self.assertEqual(transport.calls[0]["method"], "POST")
         self.assertTrue(transport.calls[0]["url"].endswith("/deployments"))
         self.assertEqual(transport.calls[0]["body"], {
@@ -482,16 +524,18 @@ class CloudflareWorkersProviderTest(unittest.TestCase):
             "versions": [{"version_id": NEW_VERSION, "percentage": 100}],
         })
 
+    def test_returns_the_acknowledged_deployment_id(self):
+        provider, _ = self.provider([api({"id": "deployment-new"})])
+        self.assertEqual(provider.activate(NEW_VERSION), "deployment-new")
+
     def test_rollback_post_uses_percentage_strategy(self):
         provider, transport = self.provider([
-            api([{"versions": [{"version_id": NEW_VERSION, "percentage": 100}]}]),
+            deployment(NEW_VERSION),
             api({"annotations": annotations(COMMIT, CANDIDATE_ARCHIVE, CANDIDATE_MANIFEST)}),
             api({}),
-            api([{"versions": [{"version_id": OLD_VERSION, "percentage": 100}]}]),
+            deployment(OLD_VERSION),
             api({"annotations": annotations()}),
-            public({"profile": promotion.PROFILE, "sourceRevision": OTHER_COMMIT,
-                    "version": OLD_STAMP}),
-            public({"version": OLD_STAMP}),
+            *public_identity(),
         ])
         pinned = version_record(OLD_VERSION, OTHER_COMMIT, PREVIOUS_ARCHIVE, PREVIOUS_MANIFEST)
         result = promotion.restore(provider, pinned, NEW_VERSION)
@@ -500,6 +544,85 @@ class CloudflareWorkersProviderTest(unittest.TestCase):
             "versions": [{"version_id": OLD_VERSION, "percentage": 100}],
         })
         self.assertTrue(result["verified"])
+
+    def test_refuses_to_roll_back_a_foreign_deployment_id(self):
+        provider, transport = self.provider([
+            deployment(NEW_VERSION, deployment_id="deployment-foreign"),
+            api({"annotations": annotations(COMMIT, CANDIDATE_ARCHIVE, CANDIDATE_MANIFEST)}),
+        ])
+        pinned = version_record(OLD_VERSION, OTHER_COMMIT, PREVIOUS_ARCHIVE, PREVIOUS_MANIFEST)
+        with self.assertRaisesRegex(promotion.PromotionError,
+                                    "refusing to roll back over intervening"):
+            promotion.restore(provider, pinned, NEW_VERSION, "deployment-ours")
+        self.assertEqual([call for call in transport.calls if call["method"] == "POST"], [])
+
+    def test_reconciles_an_ambiguous_rollback_write_that_landed(self):
+        provider, transport = self.provider([
+            deployment(NEW_VERSION, deployment_id="deployment-candidate"),
+            api({"annotations": annotations(COMMIT, CANDIDATE_ARCHIVE, CANDIDATE_MANIFEST)}),
+            OSError("connection reset after the rollback POST"),
+            deployment(OLD_VERSION, deployment_id="deployment-restored"),
+            api({"annotations": annotations()}),
+            *public_identity(),
+        ])
+        pinned = version_record(OLD_VERSION, OTHER_COMMIT, PREVIOUS_ARCHIVE, PREVIOUS_MANIFEST)
+        result = promotion.restore(provider, pinned, NEW_VERSION, "deployment-candidate")
+        posts = [call for call in transport.calls if call["method"] == "POST"]
+        self.assertEqual(len(posts), 1)
+        self.assertEqual(posts[0]["body"]["versions"][0]["version_id"], OLD_VERSION)
+        self.assertTrue(result["verified"])
+        self.assertEqual(result["version"], OLD_STAMP)
+
+    def test_does_not_retry_an_ambiguous_rollback_that_did_not_land(self):
+        provider, transport = self.provider([
+            deployment(NEW_VERSION, deployment_id="deployment-candidate"),
+            api({"annotations": annotations(COMMIT, CANDIDATE_ARCHIVE, CANDIDATE_MANIFEST)}),
+            OSError("connection reset after the rollback POST"),
+            deployment(NEW_VERSION, deployment_id="deployment-candidate"),
+            api({"annotations": annotations(COMMIT, CANDIDATE_ARCHIVE, CANDIDATE_MANIFEST)}),
+            *public_identity(COMMIT, NEW_STAMP),
+            deployment(NEW_VERSION, deployment_id="deployment-candidate"),
+            api({"annotations": annotations(COMMIT, CANDIDATE_ARCHIVE, CANDIDATE_MANIFEST)}),
+            *public_identity(COMMIT, NEW_STAMP),
+        ])
+        pinned = version_record(OLD_VERSION, OTHER_COMMIT, PREVIOUS_ARCHIVE, PREVIOUS_MANIFEST)
+        with self.assertRaisesRegex(promotion.PromotionError,
+                                    "read-only reconciliation could not confirm"):
+            promotion.restore(provider, pinned, NEW_VERSION, "deployment-candidate")
+        self.assertEqual(len([call for call in transport.calls if call["method"] == "POST"]), 1)
+
+    def test_reconciliation_requires_the_public_identity_to_match(self):
+        provider, transport = self.provider([
+            deployment(NEW_VERSION, deployment_id="deployment-candidate"),
+            api({"annotations": annotations(COMMIT, CANDIDATE_ARCHIVE, CANDIDATE_MANIFEST)}),
+            OSError("connection reset after the rollback POST"),
+            deployment(OLD_VERSION, deployment_id="deployment-restored"),
+            api({"annotations": annotations()}),
+            *public_identity(STRAY_COMMIT, OLD_STAMP),
+            deployment(OLD_VERSION, deployment_id="deployment-restored"),
+            api({"annotations": annotations()}),
+            *public_identity(STRAY_COMMIT, OLD_STAMP),
+        ])
+        pinned = version_record(OLD_VERSION, OTHER_COMMIT, PREVIOUS_ARCHIVE, PREVIOUS_MANIFEST)
+        with self.assertRaisesRegex(promotion.PromotionError,
+                                    "read-only reconciliation could not confirm"):
+            promotion.restore(provider, pinned, NEW_VERSION, "deployment-candidate")
+        self.assertEqual(len([call for call in transport.calls if call["method"] == "POST"]), 1)
+
+    def test_promotion_refuses_an_activation_owned_by_a_foreign_deployment_id(self):
+        provider, transport = self.provider([
+            deployment(OLD_VERSION, deployment_id="deployment-old"),
+            api({"annotations": annotations()}),
+            api({"annotations": annotations(COMMIT, CANDIDATE_ARCHIVE, CANDIDATE_MANIFEST)}),
+            *public_identity(),
+            api({"id": "deployment-ours"}),
+            deployment(NEW_VERSION, deployment_id="deployment-foreign"),
+            api({"annotations": annotations(COMMIT, CANDIDATE_ARCHIVE, CANDIDATE_MANIFEST)}),
+        ])
+        with self.assertRaisesRegex(promotion.PromotionError,
+                                    "not the deployment this adapter activated"):
+            promotion.promote(qualification(), NEW_VERSION, provider, COMMIT)
+        self.assertEqual(len([call for call in transport.calls if call["method"] == "POST"]), 1)
 
     def test_reads_the_public_demo_identity(self):
         provider, transport = self.provider([

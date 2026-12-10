@@ -289,10 +289,11 @@ not enough to activate or roll back.
 - the uploaded version id preflights to `workers/message` metadata whose source
   commit and archive and manifest digests exactly match that decision; a missing,
   malformed, tag-only or legacy version is not activated;
-- the active deployment serves exactly one Workers version at 100% traffic, its
-  version carries the retained last-good commit and the retained archive and
-  manifest digests, so a deployment that moved after qualification, a digest
-  mismatch or the pre-annotation legacy rollout is rejected;
+- the active deployment serves exactly one Workers version at an explicit
+  numeric percentage of 100, its version carries the retained last-good commit
+  and the retained archive and manifest digests, so a deployment that moved
+  after qualification, a digest mismatch, a missing/null/non-numeric percentage
+  or the pre-annotation legacy rollout is rejected;
 - the public `demo.json` profile and `sourceRevision` still name the pinned
   deployment, and `version.json` agrees with its stamp.
 
@@ -309,13 +310,19 @@ candidate landed, it fails closed and rolls back only while that candidate is
 still active; if the pinned version is still active, it reports the ambiguous
 no-op without retrying or rolling back; if a different deployment intervened, it
 refuses to overwrite it. The rollback re-reads the active deployment immediately
-before writing and refuses to proceed unless it is still the candidate (or is
-already the pinned version, in which case no second write is made). A rollback
-that also fails is reported with both errors.
+before writing and refuses to proceed unless it is still this adapter's write
+(matching the acknowledged deployment id when the API returns one, otherwise the
+candidate version) or is already the pinned version, in which case no second
+write is made. If the rollback POST itself raises an ambiguous outcome, the
+adapter performs a bounded authenticated read-only reconciliation instead of
+retrying the mutation; it reports the deployment restored only when the provider
+deployment and the public identity independently match the pinned version. A
+rollback that also fails is reported with both errors.
 
 Observe-then-write is not atomic. The caller must serialize promotions for one
-script; the adapter narrows the intervening-deployment race but cannot remove the
-remaining serialization requirement. The receipt
+script; the adapter narrows the intervening-deployment race and prefers
+deployment ids for ownership but cannot remove the remaining external-writer
+serialization requirement or take a distributed lock. The receipt
 (`carbon-panel-public-demo-cf-promotion/v1`) records the candidate and previous
 Workers version ids, their archive and manifest digests, the previous and
 candidate public stamps, the acknowledged write and the verified rollback.
