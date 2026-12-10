@@ -4380,24 +4380,15 @@ func (s *ServerService) SendCommand(ctx context.Context, req *connect.Request[v1
 
 	// A backup owns the server for its whole run and keeps world saves off
 	// until it has flushed and archived. An operator save-on in the middle
-	// would race the archive. Claim the same lifecycle transition the backup
-	// holds before reading the journal, so a backup cannot start between the
-	// check and delivery, and hold it across dispatch.
-	if enablesWorldSaves(req.Msg.Command) {
-		transition, claimErr := docker.TryBeginServerTransition(server.ID)
-		if claimErr != nil {
-			return nil, s.refuseSavesCommand(ctx, server, claimErr)
-		}
-		defer transition.Release()
-
-		backup, journalErr := s.activeBackupOperation(ctx, server.ID)
-		if journalErr != nil {
-			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("could not verify whether a backup owns server %q: %w", server.Name, journalErr))
-		}
-		if backup != nil {
-			return nil, connect.NewError(connect.CodeFailedPrecondition, backupOwnsServerError(server.Name, backup.ID))
-		}
+	// would race the archive. The shared guard claims the same lifecycle
+	// transition the backup holds before reading the journal, so a backup
+	// cannot start between the check and delivery, and holds it across
+	// dispatch. The WebSocket console uses the same guard.
+	guard, guardErr := command.HoldSaveCommandGuard(ctx, s.store, server, req.Msg.Command)
+	if guardErr != nil {
+		return nil, saveGuardConnectError(guardErr)
 	}
+	defer guard.Release()
 
 	// Add command to log stream if available
 	commandTime := time.Now()
@@ -4429,45 +4420,14 @@ func (s *ServerService) SendCommand(ctx context.Context, req *connect.Request[v1
 	}), nil
 }
 
-// enableWorldSavesCommands lists the normalized console commands that turn
-// world saving back on. The comparison ignores case and internal whitespace so
-// "save-on", "Save-On" and "save on" cannot slip past the backup guard.
-func enablesWorldSaves(command string) bool {
-	normalized := strings.ToLower(strings.Join(strings.Fields(command), " "))
-	return normalized == "save-on" || normalized == "save on"
-}
-
-// activeBackupOperation returns the backup journal row that currently owns the
-// server, if any. Reading the journal is the database half of the guard; the
-// lifecycle transition is the in-process half.
-func (s *ServerService) activeBackupOperation(ctx context.Context, serverID string) (*storage.ServerOperation, error) {
-	ops, err := s.store.ListActiveServerOperations(ctx)
-	if err != nil {
-		return nil, err
+// saveGuardConnectError maps the shared save-command guard's refusals to
+// connect codes. A journal read failure is internal; every other guard error
+// is a precondition the operator can act on.
+func saveGuardConnectError(err error) *connect.Error {
+	if errors.Is(err, command.ErrSaveGuardCheckFailed) {
+		return connect.NewError(connect.CodeInternal, err)
 	}
-	for i := range ops {
-		if ops[i].ServerID == serverID && ops[i].Kind == "backup" && ops[i].ActiveServer != nil {
-			return &ops[i], nil
-		}
-	}
-	return nil, nil
-}
-
-// refuseSavesCommand turns a held lifecycle transition into the refusal for a
-// saves-enabling console command. An active backup journal names the backup;
-// any other holder is another lifecycle operation.
-func (s *ServerService) refuseSavesCommand(ctx context.Context, server *storage.Server, claimErr error) error {
-	backup, journalErr := s.activeBackupOperation(ctx, server.ID)
-	if journalErr == nil && backup != nil {
-		return connect.NewError(connect.CodeFailedPrecondition, backupOwnsServerError(server.Name, backup.ID))
-	}
-	return connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("another lifecycle operation is in progress for server %q; retry when it finishes: %w", server.Name, claimErr))
-}
-
-// backupOwnsServerError is the operator-facing refusal while a backup journal
-// row owns the server. It names the backup and states the save state.
-func backupOwnsServerError(serverName, backupID string) error {
-	return fmt.Errorf("backup %s owns server %q; world saves stay off until the backup finishes", backupID, serverName)
+	return connect.NewError(connect.CodeFailedPrecondition, err)
 }
 
 // commandBlockedReason renders the refusal for a console command a server
