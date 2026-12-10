@@ -63,13 +63,27 @@ def bundle(root, expected):
     return archive, manifest, sidecar
 
 
-def matches_public(provider, expected, archive):
+def verify_public(provider, expected, archive):
     public = promotion._identity(provider.public_identity(), "reconciliation")
-    if public != {"source_commit": expected["source_commit"], "version": expected["version"]}:
-        return False
+    promotion.require_public(public == {"source_commit": expected["source_commit"], "version": expected["version"]},
+                             "public stamps differ from the retained archive")
     with zipfile.ZipFile(archive) as files:
-        return all(provider.public_file_digest("/" + name) == artifact.sha256_bytes(files.read(name))
-                   for name in PROBES)
+        for name in PROBES:
+            expected_digest = artifact.sha256_bytes(files.read(name))
+            observed = provider.public_file_digest("/" + name)
+            if not isinstance(observed, str) or not artifact.DIGEST.fullmatch(observed):
+                raise promotion.PublicObservationUnavailable(f"public /{name} digest is unavailable")
+            promotion.require_public(observed == expected_digest,
+                                     f"public /{name} bytes differ from the retained archive")
+
+
+def matches_public(provider, expected, archive):
+    """Return False for a confirmed mismatch. An inconclusive public read raises."""
+    try:
+        verify_public(provider, expected, archive)
+    except promotion.PublicResponseMismatch:
+        return False
+    return True
 
 
 def matches_identity(active, expected):
@@ -86,9 +100,13 @@ def recover(intent, expected_marker, candidate_root, retained_root, provider, *,
     active = provider.active_deployment()
     deployment = active.get("deployment_id")
     if deployment == previous["deployment_id"] and matches_identity(active, previous):
-        if matches_public(provider, previous, prior_archive) and active == provider.active_deployment():
+        try:
+            verify_public(provider, previous, prior_archive)
+        except (promotion.PublicObservationUnavailable, promotion.PublicResponseMismatch) as error:
+            return {"action": "hold", "reason": str(error)}
+        if active == provider.active_deployment():
             return {"action": "previous", "deployment_id": deployment}
-        return {"action": "hold", "reason": "previous deployment public evidence disagrees"}
+        return {"action": "hold", "reason": "previous deployment changed during observation"}
     if not (deployment and active.get("message") == expected_marker and matches_identity(active, candidate)):
         return {"action": "hold", "reason": "active transaction differs from the intended switch"}
     if acknowledged is not None and acknowledged != deployment:
@@ -96,8 +114,14 @@ def recover(intent, expected_marker, candidate_root, retained_root, provider, *,
     lineage = [deployment, previous["deployment_id"]]
     if provider.recent_deployment_ids() != lineage:
         return {"action": "hold", "reason": "the active transaction is not the direct successor"}
-    if not matches_public(provider, candidate, archive):
+    try:
+        verify_public(provider, candidate, archive)
+    except promotion.PublicObservationUnavailable as error:
+        return {"action": "hold", "reason": str(error)}
+    except promotion.PublicResponseMismatch as error:
         if restore_owned:
+            if active != provider.active_deployment() or provider.recent_deployment_ids() != lineage:
+                return {"action": "hold", "reason": "deployment changed during the failed public probe"}
             pinned = {**previous, "metadata": "message"}
             promotion.restore(provider, pinned, candidate["version_id"], deployment)
             restored = provider.active_deployment()
@@ -105,7 +129,7 @@ def recover(intent, expected_marker, candidate_root, retained_root, provider, *,
                     and restored == provider.active_deployment(), "restored public bytes disagree with rollback archive")
             return {"action": "restored", "deployment_id": restored["deployment_id"],
                     "from_deployment_id": deployment, "intent": expected_marker}
-        return {"action": "hold", "reason": "candidate public content disagrees; inspect owned rollback"}
+        return {"action": "hold", "reason": str(error)}
     if active != provider.active_deployment() or provider.recent_deployment_ids() != lineage:
         return {"action": "hold", "reason": "deployment changed during recovery"}
     return {"schema": RECOVERY_SCHEMA, "action": "recover", "proof": "provider-and-public-readback",

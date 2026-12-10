@@ -2,11 +2,13 @@
 """Crash-window tests with real archive bytes and an in-memory provider."""
 
 from contextlib import redirect_stdout
+from http.client import IncompleteRead
 from io import StringIO
 import json
 import shutil
 import unittest
 from unittest.mock import Mock, patch
+from urllib.parse import urlsplit
 import zipfile
 
 from scripts import public_demo_activation_intent as intents
@@ -69,6 +71,83 @@ class ActivationRecoveryTest(unittest.TestCase):
         self.args.expected_marker = self.marker
         with redirect_stdout(StringIO()):
             return rollout.rollout(self.args, lambda: self.job.index, self.provider, self.provider)
+
+    def observe_with_response(self, path, response):
+        """Use the actual provider's public readers and serve the archived prior bytes after restore."""
+        def transport(method, url, body, headers):
+            self.assertEqual(method, "GET")
+            self.assertIsNone(body)
+            self.assertNotIn("Authorization", headers)
+            name = urlsplit(url).path.lstrip("/")
+            if self.provider.active == fixtures.VERSION and name == path:
+                return response()
+            root = self.durable if self.provider.active == fixtures.VERSION else self.args.retained
+            archive, = root.glob("*.zip")
+            with zipfile.ZipFile(archive) as files:
+                return {"status": 200, "body": files.read(name)}
+        reader = rollout.promotion.CloudflareWorkersProvider(
+            "a" * 32, "fixture", "https://fixture.invalid", "fixture-token", transport)
+        self.provider.public_identity = reader.public_identity
+        self.provider.public_file_digest = reader.public_file_digest
+
+    def test_failed_index_http_response_permits_only_explicit_owned_recovery(self):
+        self.activate()
+        self.observe_with_response("index.html", lambda: {"status": 503, "body": b""})
+        outcome = self.observe()
+        self.assertEqual(outcome["action"], "hold")
+        self.assertIn("/index.html returned HTTP 503", outcome["reason"])
+        self.assertEqual(self.provider.activations, [fixtures.VERSION])
+        self.assertEqual(self.observe(restore_owned=True)["action"], "restored")
+        self.assertEqual(self.provider.activations, [fixtures.VERSION, self.intent["previous"]["version_id"]])
+
+    def test_completed_malformed_stamps_are_confirmed_public_failures(self):
+        self.activate()
+        for path, response, error in (
+                ("demo.json", {"status": 404}, "HTTP 404"),
+                ("demo.json", {"status": 302}, "HTTP 302"),
+                ("demo.json", {"status": 200, "body": b"<html/>"}, "invalid JSON"),
+                ("demo.json", {"status": 200, "body": b'"\xff"'}, "invalid JSON"),
+                ("demo.json", {"status": 200, "body": b"[]"}, "JSON object"),
+                ("demo.json", {"status": 200, "body": b'{"profile":"public-demo"}'}, "source commit"),
+                ("version.json", {"status": 200, "body": b'{"version":"other"}'}, "disagree")):
+            with self.subTest(path=path, expected=error):
+                self.observe_with_response(path, lambda: response)
+                outcome = self.observe()
+                self.assertEqual(outcome["action"], "hold")
+                self.assertIn(error, outcome["reason"])
+                self.assertFalse(intents.matches_public(self.provider, self.intent["candidate"],
+                                                       next(self.durable.glob("*.zip"))))
+        self.assertEqual(self.provider.activations, [fixtures.VERSION])
+        self.assertEqual(self.observe(restore_owned=True)["action"], "restored")
+
+    def test_inconclusive_reads_hold_even_when_owner_requested_restore(self):
+        self.activate()
+        for path, response in (
+                ("demo.json", Mock(side_effect=TimeoutError("fixture"))),
+                ("version.json", Mock(side_effect=ConnectionResetError("fixture"))),
+                ("index.html", Mock(side_effect=IncompleteRead(b"partial"))),
+                ("index.html", lambda: {"status": None, "body": b"proxy"}),
+                ("demo.json", lambda: {"status": 200})):
+            with self.subTest(path=path):
+                self.observe_with_response(path, response)
+                for restore in (False, True):
+                    outcome = self.observe(restore_owned=restore)
+                    self.assertEqual(outcome["action"], "hold")
+                    self.assertIn("/" + path, outcome["reason"])
+                with self.assertRaises(rollout.promotion.PublicObservationUnavailable):
+                    intents.matches_public(self.provider, self.intent["candidate"], next(self.durable.glob("*.zip")))
+        self.assertEqual(self.provider.activations, [fixtures.VERSION])
+
+    def test_ownership_change_during_confirmed_http_failure_refuses_restore(self):
+        self.activate()
+
+        def intervening_deployment():
+            self.provider.transaction = "someone-else-redeployed-the-same-version"
+            return {"status": 404}
+
+        self.observe_with_response("index.html", intervening_deployment)
+        self.assertEqual(self.observe(restore_owned=True)["action"], "hold")
+        self.assertEqual(self.provider.activations, [fixtures.VERSION])
 
     def test_crash_before_activation_preserves_prior_checkpoint(self):
         self.assertEqual(self.observe()["action"], "previous")
@@ -134,7 +213,8 @@ class ActivationRecoveryTest(unittest.TestCase):
     def test_wrong_served_bytes_require_explicit_rollback_and_verify_prior_bytes(self):
         self.activate()
         self.provider.public_file_digest.side_effect = lambda path: (
-            "wrong" if self.provider.active == fixtures.VERSION else self.public_digest(path))
+            artifact.sha256_bytes(b"unrelated bytes") if self.provider.active == fixtures.VERSION
+            else self.public_digest(path))
         self.assertEqual(self.observe()["action"], "hold")
         self.assertEqual(len(self.provider.activations), 1)
         self.assertEqual(self.observe(restore_owned=True)["action"], "restored")

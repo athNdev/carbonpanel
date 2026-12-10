@@ -38,6 +38,7 @@ pretended away.
 
 import argparse
 import hashlib
+from http.client import HTTPException
 import json
 import os
 from pathlib import Path
@@ -80,6 +81,19 @@ RECONCILE_ATTEMPTS = 2
 
 class PromotionError(ArtifactError):
     """A qualification, deployment or rollback that does not satisfy the seam."""
+
+
+class PublicResponseMismatch(PromotionError):
+    """A completed public response failed the expected HTTP or content contract."""
+
+
+class PublicObservationUnavailable(PromotionError):
+    """The public probe did not supply a usable HTTP response."""
+
+
+def require_public(condition, message):
+    if not condition:
+        raise PublicResponseMismatch(message)
 
 
 def require(condition, message):
@@ -308,15 +322,14 @@ def _is_owned(deployment, version_id, deployment_id):
 
 
 def _identity(value, label):
-    require(isinstance(value, dict), f"{label} public identity is not an object")
-    require(value.get("profile") == PROFILE,
-            f"{label} public profile is {value.get('profile')!r}, not {PROFILE}")
+    require_public(isinstance(value, dict), f"{label} public identity is not an object")
+    require_public(value.get("profile") == PROFILE, f"{label} public profile differs from {PROFILE}")
     commit = value.get("source_commit")
-    require(isinstance(commit, str) and SHA.fullmatch(commit),
-            f"{label} public identity has no 40-hex source commit")
+    require_public(isinstance(commit, str) and SHA.fullmatch(commit),
+                   f"{label} public identity has no 40-hex source commit")
     version = value.get("version")
-    require(isinstance(version, str) and version.strip() == version and version,
-            f"{label} public identity has no version")
+    require_public(isinstance(version, str) and version.strip() == version and version,
+                   f"{label} public identity has no version")
     return {"source_commit": commit, "version": version}
 
 
@@ -665,7 +678,7 @@ def _http(method, url, body, headers):
     request = urllib.request.Request(url, data=data, method=method, headers=headers)
     try:
         with urllib.request.urlopen(request, timeout=30) as response:
-            return {"status": response.status, "body": response.read().decode("utf-8")}
+            return {"status": response.status, "body": response.read()}
     except urllib.error.HTTPError as error:
         return {"status": error.code, "body": error.read().decode("utf-8", "replace")}
     except OSError as error:
@@ -709,16 +722,27 @@ class CloudflareWorkersProvider:
                 f"Workers API {method} {path} failed: {payload.get('errors')}")
         return payload.get("result")
 
-    def _public_json(self, path):
-        response = self.transport(
-            "GET", self.origin + path, None,
-            {"User-Agent": "carbonpanel-public-demo-promotion"})
-        require(response.get("status") == 200,
-                f"public {path} returned HTTP {response.get('status')}")
+    def _public_body(self, path):
         try:
-            return json.loads(response.get("body") or "")
-        except json.JSONDecodeError as error:
-            raise PromotionError(f"public {path} returned invalid JSON: {error}") from error
+            response = self.transport("GET", self.origin + path, None, {
+                "Cache-Control": "no-cache", "User-Agent": "carbonpanel-public-demo-promotion"})
+        except (OSError, HTTPException, PromotionError) as error:
+            raise PublicObservationUnavailable(f"public {path} could not be observed") from error
+        status = response.get("status") if isinstance(response, dict) else None
+        if type(status) is not int or not 200 <= status <= 599:
+            raise PublicObservationUnavailable(f"public {path} has no HTTP status")
+        require_public(status == 200, f"public {path} returned HTTP {status}")
+        body = response.get("body")
+        if not isinstance(body, (str, bytes)):
+            raise PublicObservationUnavailable(f"public {path} response body is unavailable")
+        return body.encode("utf-8") if isinstance(body, str) else body
+
+    def _public_json(self, path):
+        body = self._public_body(path)
+        try:
+            return json.loads(body.decode("utf-8"))
+        except (UnicodeError, json.JSONDecodeError) as error:
+            raise PublicResponseMismatch(f"public {path} returned invalid JSON") from error
 
     def version_identity(self, version_id):
         version = self._api("GET", f"/versions/{version_id}")
@@ -765,12 +789,7 @@ class CloudflareWorkersProvider:
 
     def public_file_digest(self, path):
         require(path in ("/demo.json", "/version.json", "/index.html"), "unknown public recovery probe")
-        response = self.transport("GET", self.origin + path, None, {"Cache-Control": "no-cache"})
-        require(response.get("status") == 200, f"public {path} did not return 200")
-        body = response["body"]
-        if isinstance(body, str):
-            body = body.encode("utf-8")
-        return "sha256:" + hashlib.sha256(body).hexdigest()
+        return "sha256:" + hashlib.sha256(self._public_body(path)).hexdigest()
 
     def activate(self, version_id, *, message=None):
         # The deployment strategy is required by the documented API and is used
@@ -791,20 +810,14 @@ class CloudflareWorkersProvider:
 
     def public_identity(self):
         demo = self._public_json("/demo.json")
+        require_public(isinstance(demo, dict), "public demo.json must be a JSON object")
+        identity = {"profile": demo.get("profile"), "source_commit": demo.get("sourceRevision"),
+                    "version": demo.get("version")}
+        _identity(identity, "demo.json")
         version = self._public_json("/version.json")
-        require(isinstance(demo, dict) and isinstance(version, dict),
-                "public identity documents must be JSON objects")
-        require(demo.get("profile") == PROFILE,
-                f"public demo.json profile is {demo.get('profile')!r}, not {PROFILE}")
-        commit = demo.get("sourceRevision")
-        require(isinstance(commit, str) and SHA.fullmatch(commit),
-                "public demo.json sourceRevision must be a full 40-hex SHA")
-        stamp_version = demo.get("version")
-        require(isinstance(stamp_version, str) and stamp_version.strip() == stamp_version and stamp_version,
-                "public demo.json version must be a non-empty string")
-        require(version.get("version") == stamp_version,
-                "public demo.json and version.json disagree")
-        return {"profile": PROFILE, "source_commit": commit, "version": stamp_version}
+        require_public(isinstance(version, dict), "public version.json must be a JSON object")
+        require_public(version.get("version") == identity["version"], "public demo.json and version.json disagree")
+        return identity
 
 
 def promote_command(args):
