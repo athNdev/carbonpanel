@@ -927,30 +927,48 @@ test('the focused anchor clears the mobile toast band instead of painting over i
 		// is geometric: keep the 2px ring at its 2px offset, but place the whole
 		// chip above Sonner's mobile band. Happy DOM has no layout engine, so the
 		// box is reconstructed from the resolved fixed offset, the chip's minimum
-		// height and the outline's outer extent. The mobile reservation is 88px:
-		// a 12px viewport inset, the 68px two-line toast the demo shows and an
-		// 8px gap. One-line 48px toasts are covered by the same reservation.
+		// height and the outline's outer extent. The mobile reservation is 112px:
+		// the tallest observed toast is the 89px two-line unsaved-change validation
+		// message, plus a 12px edge gap and the 4px ring extent (105px), rounded up
+		// to 112px with 7px slack. The 68px two-line and 48px one-line bands are
+		// shorter and covered by the same reservation.
 		assert.equal(focused.outlineStyle, 'solid', 'the focus ring is painted');
 		assert.equal(focused.outlineWidth, '2px', 'the focus ring keeps its 2px weight');
 		assert.equal(focused.outlineOffset, '2px', 'the focus ring keeps its 2px offset');
 		assert.equal(focused.overflow, 'visible', 'the ring is not clipped by the anchor box');
 
 		const viewport = { width: 390, height: 844 };
-		const toast = {
-			left: 12,
-			top: viewport.height - 12 - 48,
-			right: 378,
-			bottom: viewport.height - 12
+		const toastBands = {
+			tallest: {
+				left: 12,
+				top: viewport.height - 12 - 89,
+				right: 378,
+				bottom: viewport.height - 12
+			},
+			twoLine: {
+				left: 12,
+				top: viewport.height - 12 - 68,
+				right: 378,
+				bottom: viewport.height - 12
+			},
+			oneLine: {
+				left: 12,
+				top: viewport.height - 12 - 48,
+				right: 378,
+				bottom: viewport.height - 12
+			}
 		};
-		assert.deepEqual(toast, { left: 12, top: 784, right: 378, bottom: 832 });
+		assert.deepEqual(toastBands.tallest, { left: 12, top: 743, right: 378, bottom: 832 });
+		assert.deepEqual(toastBands.twoLine, { left: 12, top: 764, right: 378, bottom: 832 });
+		assert.deepEqual(toastBands.oneLine, { left: 12, top: 784, right: 378, bottom: 832 });
 
 		const px = (value: string) =>
 			[...value.matchAll(/(-?\d+(?:\.\d+)?)px/g)].reduce((sum, term) => sum + Number(term[1]), 0);
 		const bottomOffset = px(focused.bottom);
 		assert.equal(
 			resolvePxLength(focused.bottom),
-			88,
-			`with no demo inset the reservation stays at 88px (${focused.bottom})`
+			112,
+			`with no demo inset the reservation is the 112px mobile toast band (${focused.bottom})`
 		);
 		const chipHeight = parseFloat(focused.minHeight);
 		const ringExtent = parseFloat(focused.outlineWidth) + parseFloat(focused.outlineOffset);
@@ -958,20 +976,31 @@ test('the focused anchor clears the mobile toast band instead of painting over i
 			top: viewport.height - bottomOffset - chipHeight - ringExtent,
 			bottom: viewport.height - bottomOffset + ringExtent
 		};
+		assert.equal(ring.bottom, 736, 'the ring bottom sits 112px above the toast baseline');
 
 		assert.ok(
 			ring.top >= 0 && ring.bottom <= viewport.height,
 			`the outer ring stays inside the viewport (${ring.top}..${ring.bottom})`
 		);
-		assert.ok(
-			ring.bottom <= toast.top,
-			`the chip sits entirely above the toast band (${ring.bottom} <= ${toast.top})`
-		);
-		const verticalOverlap = Math.max(
-			0,
-			Math.min(ring.bottom, toast.bottom) - Math.max(ring.top, toast.top)
-		);
-		assert.equal(verticalOverlap, 0, 'the focused chip does not intersect the toast box');
+		const verticalOverlap = (
+			a: { top: number; bottom: number },
+			b: { top: number; bottom: number }
+		) => Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top));
+		for (const [label, toast] of [
+			['tallest 89px', toastBands.tallest],
+			['two-line 68px', toastBands.twoLine],
+			['one-line 48px', toastBands.oneLine]
+		] as const) {
+			assert.ok(
+				ring.bottom <= toast.top,
+				`the chip sits entirely above the ${label} toast band (${ring.bottom} <= ${toast.top})`
+			);
+			assert.equal(
+				verticalOverlap(ring, toast),
+				0,
+				`the focused chip does not intersect the ${label} toast box`
+			);
+		}
 	} finally {
 		dirtySections.unregister('overview');
 		ui.unmount();
@@ -1006,10 +1035,17 @@ test('the demo bottom inset lifts the focused anchor above the toast band', asyn
 		anchor.classList.toggle('focus-style-refresh');
 		const focused = getComputedStyle(anchor);
 
-		// sonner.svelte lifts the band to max(clearance, inset) + 12px. The demo
-		// toast ('Reverted unsaved changes in 1 section.') wraps to two lines and
-		// measures 68px, occupying 715..783; the one-line success copy is 48px,
-		// occupying 735..783. The chip must clear the taller of the two.
+		// sonner.svelte lifts the band to max(clearance, inset) + 12px. The tallest
+		// observed toast is the 89px two-line unsaved-change validation message,
+		// occupying 694..783 in this inset state; the demo toast ('Reverted unsaved
+		// changes in 1 section.') is a 68px two-line band at 715..783 and the
+		// one-line success copy is 48px at 735..783. The chip must clear all three.
+		const tallestToast = {
+			left: 12,
+			top: viewport.height - 49 - 12 - 89,
+			right: 378,
+			bottom: viewport.height - 49 - 12
+		};
 		const twoLineToast = {
 			left: 12,
 			top: viewport.height - 49 - 12 - 68,
@@ -1022,6 +1058,7 @@ test('the demo bottom inset lifts the focused anchor above the toast band', asyn
 			right: 378,
 			bottom: viewport.height - 49 - 12
 		};
+		assert.deepEqual(tallestToast, { left: 12, top: 694, right: 378, bottom: 783 });
 		assert.deepEqual(twoLineToast, { left: 12, top: 715, right: 378, bottom: 783 });
 		assert.deepEqual(oneLineToast, { left: 12, top: 735, right: 378, bottom: 783 });
 
@@ -1034,14 +1071,15 @@ test('the demo bottom inset lifts the focused anchor above the toast band', asyn
 		const bottomOffset = resolvePxLength(focused.bottom);
 		assert.equal(
 			bottomOffset,
-			137,
-			`the demo inset plus the reserved 88px resolves to 137px (${focused.bottom})`
+			161,
+			`the demo inset plus the reserved 112px resolves to 161px (${focused.bottom})`
 		);
 		const chipHeight = parseFloat(focused.minHeight);
 		const ring = {
 			top: viewport.height - bottomOffset - chipHeight - ringExtent,
 			bottom: viewport.height - bottomOffset + ringExtent
 		};
+		assert.equal(ring.bottom, 687, 'the ring bottom sits 49 + 112px above the toast baseline');
 		assert.ok(
 			ring.top >= 0 && ring.bottom <= viewport.height,
 			`the outer ring stays inside the viewport (${ring.top}..${ring.bottom})`
@@ -1051,8 +1089,9 @@ test('the demo bottom inset lifts the focused anchor above the toast band', asyn
 			b: { top: number; bottom: number }
 		) => Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top));
 		for (const [label, toast] of [
-			['two-line', twoLineToast],
-			['one-line', oneLineToast]
+			['tallest 89px', tallestToast],
+			['two-line 68px', twoLineToast],
+			['one-line 48px', oneLineToast]
 		] as const) {
 			assert.ok(
 				ring.bottom <= toast.top,
@@ -1066,7 +1105,7 @@ test('the demo bottom inset lifts the focused anchor above the toast band', asyn
 		}
 
 		// With the bar still mounted its 120px clearance wins over the 49px inset
-		// under max() semantics, so the reservation is 120 + 88 rather than the
+		// under max() semantics, so the reservation is 120 + 112 rather than the
 		// sum of all three tokens.
 		document.documentElement.style.setProperty('--carbon-floating-bar-clearance', '120px');
 		anchor.classList.toggle('focus-style-refresh');
@@ -1075,16 +1114,17 @@ test('the demo bottom inset lifts the focused anchor above the toast band', asyn
 		const barBottomOffset = resolvePxLength(withBar.bottom);
 		assert.equal(
 			barBottomOffset,
-			208,
-			`max(clearance, inset) wins over their sum (${withBar.bottom})`
+			232,
+			`max(clearance, inset) plus the 112px band wins over their sum (${withBar.bottom})`
 		);
 		const barRing = {
 			top: viewport.height - barBottomOffset - chipHeight - ringExtent,
 			bottom: viewport.height - barBottomOffset + ringExtent
 		};
 		for (const [label, toast] of [
-			['two-line', twoLineToast],
-			['one-line', oneLineToast]
+			['tallest 89px', tallestToast],
+			['two-line 68px', twoLineToast],
+			['one-line 48px', oneLineToast]
 		] as const) {
 			assert.ok(
 				barRing.bottom <= toast.top,

@@ -247,6 +247,41 @@ test('the floating bar focus anchor clears the page heading and the bar', () => 
 	assert.match(idle, /pointer-events:\s*none/);
 	assert.match(focused, /clip-path:\s*none/);
 	assert.match(focused, /outline:\s*2px solid/);
+
+	// F1: on a phone the focused ring must stay at or above the toast band.
+	// Model the tallest observed toast (the 89px two-line validation message)
+	// plus Sonner's 12px edge gap (--carbon-space-3) and the ring extent
+	// (2px outline + 2px offset). The narrow reserve has to cover that sum.
+	const narrow =
+		/@media \(max-width: 600px\)\s*\{\s*:global\(\.schedule-focus-anchor\)\s*\{([^}]*)\}/.exec(
+			source
+		)?.[1] ?? '';
+	const narrowReserve = /\+ (\d+)px\)/.exec(narrow)?.[1];
+	assert.equal(
+		narrowReserve,
+		'112',
+		'the <=600px anchor reserves the modeled toast band and ring extent'
+	);
+	const toastHeightPx = 89;
+	const toastGapPx = 12;
+	const ringExtentPx = 4;
+	assert.ok(
+		Number(narrowReserve) >= toastHeightPx + toastGapPx + ringExtentPx,
+		'ring bottom stays above an 89px toast at the 12px edge gap'
+	);
+	assert.match(
+		narrow,
+		/bottom:\s*calc\(\s*max\(var\(--carbon-focus-clearance\), var\(--carbon-focus-inset\)\) \+ 112px\)/,
+		'both the bar clearance and the demo banner inset feed the narrow reserve'
+	);
+	// Desktop geometry stays byte-for-byte: 1440px never matches this block,
+	// and the 48rem rule keeps the original 1.5rem inset.
+	assert.match(idle, /bottom:\s*calc\(var\(--carbon-floating-bar-clearance, 0px\) \+ 0\.75rem\)/);
+	assert.match(
+		source,
+		/@media \(min-width: 48rem\)\s*\{\s*:global\(\.schedule-focus-anchor\)\s*\{[^}]*bottom:\s*calc\(var\(--carbon-floating-bar-clearance, 0px\) \+ 1\.5rem\)/s,
+		'the desktop anchor keeps its 1.5rem inset'
+	);
 });
 
 test('server-detail forms reserve the floating bar clearance', () => {

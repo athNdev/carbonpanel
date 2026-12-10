@@ -1021,15 +1021,18 @@
 		}
 	}
 	/* On a phone the bar can unmount while the toast it triggered stays. The
-	   demo's natural toast ('Reverted unsaved changes in 1 section.') wraps to
-	   two lines and measures 68px, and it sits 12px above the viewport edge
-	   with an 8px gap, so reserve 68 + 8 + 12 = 88px below the chip; the 48px
-	   one-line toasts the demo also shows are covered by the same reservation.
+	   tallest observed toast is the two-line validation message
+	   ('Save or undo your changes in Server Configuration before starting the
+	   server.'), which measures 89px. Sonner places it 12px above the viewport
+	   edge (--carbon-space-3) and the focused chip's ring extends 4px past its
+	   box (2px outline + 2px offset), so the chip must reserve
+	   89 + 12 + 4 = 105px. Reserve 112px, which covers that model with 7px of
+	   slack; the 48px one-line toasts are covered by the same reservation.
 	   The clearance token still lifts it when the bar remains mounted. In the
 	   public demo the fixed banner also publishes --carbon-bottom-inset, and
 	   Sonner lifts its toast band by max(clearance, inset), so the chip must
-	   reserve whichever is larger: max(clearance, inset) + 88px. Production
-	   publishes no inset, so the fallback keeps its output at exactly 88px.
+	   reserve whichever is larger: max(clearance, inset) + 112px. Production
+	   publishes no inset, so the fallback keeps its output at exactly 112px.
 	   This keeps the focused chip above the toast (geometry, not z-index)
 	   instead of painting over the confirmation text. */
 	@media (max-width: 600px) {
@@ -1037,7 +1040,7 @@
 			/* Local aliases keep the max() on one line for Happy DOM's CSS parser. */
 			--carbon-focus-clearance: var(--carbon-floating-bar-clearance, 0px);
 			--carbon-focus-inset: var(--carbon-bottom-inset, 0px);
-			bottom: calc(max(var(--carbon-focus-clearance), var(--carbon-focus-inset)) + 88px);
+			bottom: calc(max(var(--carbon-focus-clearance), var(--carbon-focus-inset)) + 112px);
 		}
 	}
 	:global(.schedule-focus-anchor:focus),
