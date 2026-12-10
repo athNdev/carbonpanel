@@ -10,7 +10,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 import zipfile
 
 from scripts import cloudflare_workers_promotion as promotion
@@ -22,8 +22,11 @@ from scripts import test_public_demo_artifact as fixtures
 
 ACCOUNT = "0" * 32
 VERSION = "aedcbeaa-2576-41fe-aac3-a2d14481ded9"
-ANNOTATIONS = {"workers/message": promotion.version_message("a" * 40, "sha256:" + "1" * 64,
-                                                           "sha256:" + "2" * 64)}
+
+
+def annotations(source_commit):
+    return {"workers/message": promotion.version_message(source_commit, "sha256:" + "1" * 64,
+                                                         "sha256:" + "2" * 64)}
 
 
 def envelope(result, status=200):
@@ -37,11 +40,53 @@ def decode_parts(body, headers):
 
 
 class VersionUploadTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        temporary = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(temporary.cleanup)
+        cls.repository = Path(temporary.name)
+        gate = cls.repository / upload.GATE
+        gate.mkdir(parents=True)
+
+        def git(*args):
+            return subprocess.run(["git", "-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid",
+                                   "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false", *args],
+                                  cwd=cls.repository, capture_output=True, check=True).stdout.decode().strip()
+
+        git("init")
+        paths = ["/", "/library/:id", "/servers/:id", "/worlds/:server/:world"]
+        (gate / "matrix.json").write_text(json.dumps({"routes": [{"path": path} for path in paths]}),
+                                          encoding="utf-8")
+        git("add", ".")
+        git("commit", "-m", "candidate routes")
+        cls.source_commit = git("rev-parse", "HEAD")
+        # The qualified candidate may predate the host adapter. The reviewed
+        # host revision and ambient checkout deliberately have other routes.
+        (gate / "matrix.json").unlink()
+        source = Path(__file__).resolve().parent / "demo-gate"
+        for name in ("workers-static-host.mjs", "allowlist.mjs"):
+            (gate / name).write_bytes((source / name).read_bytes())
+        git("add", "-A")
+        git("commit", "-m", "trusted host")
+        cls.host_commit = git("rev-parse", "HEAD")
+        (gate / "matrix.json").write_text('{"routes": [{"path": null}]}', encoding="utf-8")
+        git("add", ".")
+        git("commit", "-m", "invalid routes")
+        cls.invalid_routes_commit = git("rev-parse", "HEAD")
+        (gate / "workers-static-host.mjs").write_text("throw Error('dirty checkout')", encoding="utf-8")
+        cls.annotations = annotations(cls.source_commit)
+
+    def provider(self, transport):
+        return upload.VersionUploadProvider(ACCOUNT, "demo", transport,
+                                            repository=self.repository, host_commit=self.host_commit)
+
     def test_qualified_archive_to_new_version_and_authenticated_readback(self):
         fixture = fixtures.PublicDemoArtifactTest()
         fixture.setUp()
         self.addCleanup(fixture.tearDown)
-        with redirect_stdout(io.StringIO()):
+        fixtures.write_demo_build(fixture.site, source=self.source_commit)
+        fixture.receipt.write_text(json.dumps(fixtures.version_index(commit=self.source_commit)), encoding="utf-8")
+        with redirect_stdout(io.StringIO()), patch.object(fixtures, "COMMIT", self.source_commit):
             fixture.write_promotion_archive()
             fixture.write_last_good()
             args = fixture.verify_args()
@@ -77,8 +122,12 @@ class VersionUploadTest(unittest.TestCase):
                 return envelope({})
             if (method, url) == ("POST", script + "/versions"):
                 parts = decode_parts(body, headers)
-                self.assertEqual(set(parts), {"metadata", "index.js", "generated.js"})
+                self.assertEqual(set(parts), {"metadata", "index.js", "allowlist.mjs", "generated.js"})
                 metadata.update(json.loads(parts["metadata"].get_payload(decode=True)))
+                message = metadata["annotations"]["workers/message"]
+                identity = json.loads(message.removeprefix(promotion.VERSION_METADATA_PREFIX))
+                self.assertEqual(identity["source_commit"], self.source_commit)
+                self.assertEqual(identity["host_source_commit"], self.host_commit)
                 self.assertEqual(metadata["assets"], {"jwt": "completion", "config": {
                     "run_worker_first": True, "html_handling": "none", "not_found_handling": "none"}})
                 self.assertEqual(metadata["bindings"], [{"type": "assets", "name": "ASSETS"}])
@@ -88,7 +137,7 @@ class VersionUploadTest(unittest.TestCase):
             return envelope({"id": VERSION, "annotations": metadata["annotations"]})
 
         metadata = {}
-        provider = upload.VersionUploadProvider(ACCOUNT, "demo", transport)
+        provider = self.provider(transport)
         version = proof.upload_qualified_version(qualification, args.source_commit, args.archive, args.receipt,
                                                  fixture.root / "artifact" / artifact.MANIFEST_NAME, provider)
         self.assertEqual(version, VERSION)
@@ -97,8 +146,8 @@ class VersionUploadTest(unittest.TestCase):
     def test_asset_reuse_skips_bucket_upload(self):
         transport = Mock(side_effect=[envelope({"buckets": [], "jwt": "reuse"}),
                                       envelope({"id": VERSION})])
-        provider = upload.VersionUploadProvider(ACCOUNT, "demo", transport)
-        self.assertEqual(provider.upload_static_version({"index.html": b"index"}, ANNOTATIONS)["id"], VERSION)
+        provider = self.provider(transport)
+        self.assertEqual(provider.upload_static_version({"index.html": b"index"}, self.annotations)["id"], VERSION)
         self.assertEqual(transport.call_count, 2)
         method, url, body, headers = transport.call_args.args
         self.assertEqual((method, url.rsplit("/", 1)[-1]), ("POST", "versions"))
@@ -111,33 +160,57 @@ class VersionUploadTest(unittest.TestCase):
         for buckets, extra in [([["unknown"]], []), ([[key], [key]], []), ([[key]], [envelope({})])]:
             with self.subTest(buckets=buckets):
                 transport = Mock(side_effect=[envelope({"buckets": buckets, "jwt": "session"}), *extra])
-                provider = upload.VersionUploadProvider(ACCOUNT, "demo", transport)
+                provider = self.provider(transport)
                 with self.assertRaises(promotion.PromotionError):
-                    provider.upload_static_version(files, ANNOTATIONS)
+                    provider.upload_static_version(files, self.annotations)
                 self.assertFalse(any(c.args[1].endswith("/versions") for c in transport.call_args_list))
 
     def test_readback_requires_matching_response_id(self):
-        provider = upload.VersionUploadProvider(ACCOUNT, "demo", Mock(return_value=envelope({
-            "id": "different", "annotations": ANNOTATIONS})))
+        provider = self.provider(Mock(return_value=envelope({
+            "id": "different", "annotations": self.annotations})))
         with self.assertRaisesRegex(promotion.PromotionError, "read-back version ID"):
             provider.version_identity(VERSION)
+
+    def test_readback_requires_reviewed_host_revision(self):
+        for host_pin in (None, self.source_commit):
+            with self.subTest(host_pin=host_pin):
+                message = json.loads(self.annotations["workers/message"].removeprefix(promotion.VERSION_METADATA_PREFIX))
+                if host_pin is not None:
+                    message["host_source_commit"] = host_pin
+                recorded = {"workers/message": promotion.VERSION_METADATA_PREFIX + json.dumps(message)}
+                provider = self.provider(Mock(return_value=envelope({"id": VERSION, "annotations": recorded})))
+                with self.assertRaisesRegex(promotion.PromotionError, "host revision"):
+                    provider.version_identity(VERSION)
+
+    def test_invalid_or_missing_pinned_inputs_refuse_before_registration(self):
+        for candidate, host in [(self.host_commit, self.host_commit), (self.source_commit, self.source_commit),
+                                (self.invalid_routes_commit, self.host_commit),
+                                ("f" * 40, self.host_commit), (self.source_commit, "HEAD")]:
+            with self.subTest(candidate=candidate, host=host):
+                transport = Mock()
+                with self.assertRaises(promotion.PromotionError):
+                    provider = upload.VersionUploadProvider(ACCOUNT, "demo", transport, repository=self.repository,
+                                                            host_commit=host)
+                    provider.upload_static_version({"index.html": b"index"}, annotations(candidate))
+                transport.assert_not_called()
 
     def test_invalid_asset_url_fails_before_registration(self):
         for path in ("a/../index.html", "a%2fb", "a?x", "//other.com/p"):
             with self.subTest(path=path):
                 transport = Mock()
-                provider = upload.VersionUploadProvider(ACCOUNT, "demo", transport)
+                provider = self.provider(transport)
                 with self.assertRaises(artifact.ArtifactError):
-                    provider.upload_static_version({"index.html": b"index", path: b"alias"}, ANNOTATIONS)
+                    provider.upload_static_version({"index.html": b"index", path: b"alias"}, self.annotations)
                 transport.assert_not_called()
 
     def test_generated_worker_routes_and_csp_without_network(self):
         files = {"index.html": b"<script>boot()</script>", "version.json": b"{}", "plain": b"plain",
+                 "library/present.pdf": b"fixture",
                  "données/example image.webp": b"picture"}
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "package.json").write_text('{"type":"module"}', encoding="utf8")
-            for name, _, _, data in upload.host_modules(files):
+            for name, _, _, data in upload.host_modules(files, self.repository, self.source_commit, self.host_commit):
                 (root / name).write_bytes(data)
             subprocess.run(["node", "--input-type=module", "-e", """
                 import assert from 'node:assert/strict';
@@ -152,6 +225,10 @@ class VersionUploadTest(unittest.TestCase):
                 }}};
                 for (const [path, method, status, asset] of [
                   ['/', 'GET', 200, '/index.html'], ['/servers/abc', 'GET', 200, '/index.html'],
+                  ['/library/missing.pdf', 'GET', 404], ['/library/missing.pdf', 'HEAD', 404],
+                  ['/library/present.pdf', 'GET', 200, '/library/present.pdf'],
+                  ['/worlds/demo/w1.YWJj', 'GET', 200, '/index.html'],
+                  ['/worlds/demo/not.a.world.key', 'GET', 404],
                   ['/version.json', 'HEAD', 200, '/version.json'], ['/plain', 'GET', 200, '/plain'],
                   ['/donn%C3%A9es/example%20image.webp', 'GET', 200, '/donn%C3%A9es/example%20image.webp'],
                   ['/ws', 'GET', 404], ['/unknown', 'GET', 404], ['/absent.js', 'GET', 404],

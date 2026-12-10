@@ -14,6 +14,7 @@
 // fallback is closed: only a known UI route receives the SPA shell; every
 // other extensionless path is a JSON 404 rather than silent HTML.
 
+import { isReservedPath, isSpaFallbackPath, normalizeRequestPath } from './allowlist.mjs';
 import {
   ASSET_PATHS,
   FRAME_SCRIPT_HASHES,
@@ -22,51 +23,6 @@ import {
 } from './generated.js';
 
 const assetPaths = new Set(ASSET_PATHS.map((path) => new URL(path, 'https://demo.invalid').pathname));
-
-const RESERVED_PREFIXES = Object.freeze([
-  '/api',
-  '/ws',
-  '/rpc',
-  '/connect',
-  '/grpc',
-  '/healthz',
-  '/readyz',
-  '/metrics',
-  '/openapi',
-  '/carbonpanel.',
-  '/api.v1.',
-]);
-
-const STATIC_EXTENSIONS = new Set([
-  '.html',
-  '.js',
-  '.mjs',
-  '.css',
-  '.map',
-  '.json',
-  '.webmanifest',
-  '.txt',
-  '.xml',
-  '.svg',
-  '.png',
-  '.jpg',
-  '.jpeg',
-  '.gif',
-  '.webp',
-  '.avif',
-  '.ico',
-  '.woff',
-  '.woff2',
-  '.ttf',
-  '.otf',
-  '.eot',
-  '.wasm',
-  '.prbm',
-  '.bin',
-  '.zip',
-  '.gz',
-  '.br',
-]);
 
 const CSP_DIRECTIVES = [
   "default-src 'self'",
@@ -99,60 +55,6 @@ const HOST_HEADERS = Object.freeze({
   'Cross-Origin-Resource-Policy': 'same-origin',
   'Permissions-Policy': 'geolocation=(), camera=(), microphone=(), interest-cohort=()',
 });
-
-/**
- * Decode a request target to the pathname a browser would route on, failing
- * closed on ambiguous encodings. This is the worker-side mirror of
- * `normalizeRequestPath` in `scripts/demo-gate/allowlist.mjs`.
- */
-function normalizePath(target) {
-  let path = String(target ?? '/');
-  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(path)) {
-    try {
-      path = new URL(path).pathname;
-    } catch {
-      return null;
-    }
-  }
-  path = path.split('?')[0].split('#')[0];
-  let stable = false;
-  for (let round = 0; round < 4; round++) {
-    const separated = path.replace(/\\/g, '/');
-    let next;
-    try {
-      next = decodeURIComponent(separated);
-    } catch {
-      return null;
-    }
-    if (next.includes('\0')) return null;
-    if (next === path) {
-      stable = true;
-      break;
-    }
-    path = next;
-  }
-  if (!stable) return null;
-  const collapsed = `/${path}`.replace(/^\/+/, '/');
-  try {
-    return new URL(`http://demo.invalid${collapsed}`).pathname;
-  } catch {
-    return null;
-  }
-}
-
-function isReservedPath(pathname) {
-  const candidate = pathname.toLowerCase();
-  return RESERVED_PREFIXES.some((prefix) => {
-    if (prefix.endsWith('.')) return candidate.startsWith(prefix);
-    return candidate === prefix || candidate.startsWith(`${prefix}/`) || candidate.startsWith(`${prefix}.`);
-  });
-}
-
-function isStaticPath(pathname) {
-  const dot = pathname.lastIndexOf('.');
-  if (dot < 0) return false;
-  return STATIC_EXTENSIONS.has(pathname.slice(dot).toLowerCase());
-}
 
 function routeSegments(route) {
   return route === '/' ? [] : route.split('/').filter(Boolean);
@@ -229,7 +131,7 @@ export default {
       return jsonResponse(method, 405, { error: 'method_not_allowed' }, { Allow: 'GET, HEAD' });
     }
 
-    let pathname = normalizePath(new URL(request.url).pathname);
+    const pathname = normalizeRequestPath(new URL(request.url).pathname);
     if (pathname === null) {
       return jsonResponse(method, 400, { error: 'bad_request' });
     }
@@ -250,11 +152,7 @@ export default {
       }
       return served;
     }
-    if (isStaticPath(pathname)) {
-      return jsonResponse(method, 404, { error: 'not_found' });
-    }
-
-    if (matchesUiRoute(routePath)) {
+    if (isSpaFallbackPath(pathname) && matchesUiRoute(routePath)) {
       return fetchIndex(env, request, method);
     }
 

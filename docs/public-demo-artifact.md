@@ -286,9 +286,15 @@ The version packages the reviewed static host with one `ASSETS` binding.
 Worker-first routing gives the host control of GET, HEAD, reserved paths and
 the SPA fallback. The uploaded file set supplies exact static paths and inline
 CSP hashes. The checked-in browser-gate matrix supplies the allowed UI routes.
-Use the matrix from the candidate checkout when assembling its host. Asset
+The caller passes a local Git repository and a trusted full host commit to
+`VersionUploadProvider`. Before registering assets, the uploader reads the
+matrix from the qualified candidate commit and the Worker and routing helper
+from the host commit's Git objects. The authenticated version readback must
+also name the pinned host commit in `workers/message`. Asset
 binding redirects and provider-level fallback are disabled, so an absent
-asset or unknown route returns the host's JSON 404. The transport tests also
+asset or unknown route returns the host's JSON 404. Missing dotted filenames
+receive the same response, with an explicit SPA exception for world keys.
+The transport tests also
 execute the generated host in Node with a local asset binding.
 
 ## Cloudflare Workers activation adapter (offline)

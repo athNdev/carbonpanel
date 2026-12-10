@@ -14,7 +14,9 @@ import { createHash } from 'node:crypto';
 import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { extname, join, resolve, sep } from 'node:path';
-import { isReservedPath, normalizeRequestPath } from './allowlist.mjs';
+import { isReservedPath, isSpaFallbackPath, normalizeRequestPath } from './allowlist.mjs';
+
+export { isSpaFallbackPath } from './allowlist.mjs';
 
 const MIME = new Map([
   ['.html', 'text/html; charset=utf-8'],
@@ -99,21 +101,6 @@ const HOST_HEADERS = Object.freeze({
   'Cross-Origin-Resource-Policy': 'same-origin',
   'Permissions-Policy': 'geolocation=(), camera=(), microphone=(), interest-cohort=()',
 });
-
-// A dot in the final segment normally names a static asset, so a miss is a
-// 404 rather than the SPA shell. The opaque world key is the one UI route shape
-// that legitimately carries a dot: `/worlds/<server>/w1.<base64url>`. Keep this
-// an explicit allowlist so `/assets/x.js`, `/x.php` and unknown dot paths stay
-// missing assets.
-const DOT_BEARING_UI_ROUTES = Object.freeze([
-  /^\/worlds\/[^/]+\/w1\.[A-Za-z0-9_-]+$/,
-]);
-
-/** True when a path is a UI route that must receive the SPA shell. */
-export function isSpaFallbackPath(pathname) {
-  if (!extname(pathname)) return true;
-  return DOT_BEARING_UI_ROUTES.some((pattern) => pattern.test(pathname));
-}
 
 function hasTraversalSegment(target) {
   let path = String(target ?? '').split('?')[0].split('#')[0];

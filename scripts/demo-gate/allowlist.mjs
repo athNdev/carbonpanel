@@ -137,6 +137,14 @@ export function isStaticPath(pathname) {
   return STATIC_SUFFIXES.has(pathname.slice(dot).toLowerCase());
 }
 
+// A missing file with a dotted leaf stays missing. The one dotted UI route
+// carries an opaque world key. Ignore leading dots as path.extname does.
+export function isSpaFallbackPath(pathname) {
+  const leaf = pathname.replace(/\/+$/, '').split('/').at(-1);
+  return leaf === '..' || leaf.lastIndexOf('.') <= 0 ||
+    /^\/worlds\/[^/]+\/w1\.[A-Za-z0-9_-]+$/.test(pathname);
+}
+
 function violation(kind, detail, request) {
   return { allowed: false, kind, detail, request };
 }

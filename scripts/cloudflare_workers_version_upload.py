@@ -7,13 +7,14 @@ import json
 import mimetypes
 from pathlib import Path, PurePosixPath
 import re
+import subprocess
 from uuid import UUID, uuid4
 
 from scripts import cloudflare_workers_promotion as promotion
 from scripts import public_demo_artifact as artifact
 
 
-GATE = Path(__file__).resolve().parent / "demo-gate"
+GATE = "scripts/demo-gate"
 MIME = mimetypes.MimeTypes()
 for extension, mime in {".js": "text/javascript", ".mjs": "text/javascript", ".wasm": "application/wasm",
                         ".webmanifest": "application/manifest+json", ".woff2": "font/woff2",
@@ -56,8 +57,21 @@ def asset_manifest(files):
     return manifest, objects
 
 
-def host_modules(files):
-    """Build routing and CSP constants from the reviewed route table and uploaded bytes."""
+def pinned_blob(repository, revision, filename):
+    promotion.require(isinstance(revision, str) and promotion.SHA.fullmatch(revision),
+                      "host and route inputs require full commit SHAs")
+    git = ["git", "--no-replace-objects", "--no-lazy-fetch", "-C", str(repository), "cat-file"]
+    try:
+        kind = subprocess.run([*git, "-t", revision], capture_output=True, check=True).stdout.strip()
+        promotion.require(kind == b"commit", "host and route pins must name commits")
+        return subprocess.run([*git, "blob", f"{revision}:{GATE}/{filename}"],
+                              capture_output=True, check=True).stdout
+    except (OSError, subprocess.CalledProcessError) as error:
+        raise promotion.PromotionError(f"could not read pinned {filename} at {revision}") from error
+
+
+def host_modules(files, repository, source_commit, host_commit):
+    """Assemble candidate routes and reviewed Worker modules from immutable Git objects."""
     def script_hash(body):
         return base64.b64encode(hashlib.sha256(body).digest()).decode("ascii")
 
@@ -74,14 +88,22 @@ def host_modules(files):
             if b"createApiReference" in body:
                 for dark in (b"true", b"false"):
                     frame.add(script_hash(body.replace(b"${e}", dark)))
-    matrix = json.loads((GATE / "matrix.json").read_bytes())
+    matrix = json.loads(pinned_blob(repository, source_commit, "matrix.json"))
+    routes = matrix.get("routes") if isinstance(matrix, dict) else None
+    promotion.require(isinstance(routes, list) and all(
+        isinstance(route, dict) and isinstance(route.get("path"), str) and route["path"].startswith("/")
+        for route in routes), "pinned matrix must declare UI route paths")
+    patterns = [route["path"] for route in routes]
+    promotion.require("/" in patterns, "pinned matrix lacks the root UI route")
     constants = {"INLINE_SCRIPT_HASHES": sorted(inline), "FRAME_SCRIPT_HASHES": sorted(frame),
-                 "ROUTE_PATTERNS": [route["path"] for route in matrix["routes"]],
+                 "ROUTE_PATTERNS": patterns,
                  "ASSET_PATHS": ["/" + path for path in sorted(files)]}
     generated = "".join(f"export const {name} = {json.dumps(value)};\n"
                         for name, value in constants.items()).encode()
     return [("index.js", "index.js", "application/javascript+module",
-             (GATE / "workers-static-host.mjs").read_bytes()),
+             pinned_blob(repository, host_commit, "workers-static-host.mjs")),
+            ("allowlist.mjs", "allowlist.mjs", "application/javascript+module",
+             pinned_blob(repository, host_commit, "allowlist.mjs")),
             ("generated.js", "generated.js", "application/javascript+module", generated)]
 
 
@@ -92,14 +114,18 @@ class VersionUploadProvider:
     buckets use the session bearer instead. There is no default network client.
     """
 
-    def __init__(self, account_id, script_name, transport):
+    def __init__(self, account_id, script_name, transport, *, repository, host_commit):
         promotion.require(isinstance(account_id, str) and promotion.ACCOUNT.fullmatch(account_id),
                           "invalid Workers account ID")
         promotion.require(isinstance(script_name, str) and re.fullmatch("[a-z0-9][a-z0-9-]{0,62}", script_name),
                           "invalid Workers script name")
+        promotion.require(isinstance(host_commit, str) and promotion.SHA.fullmatch(host_commit),
+                          "trusted host pin must be a full commit SHA")
         self.root = f"{promotion.API}/accounts/{account_id}/workers"
         self.script = f"{self.root}/scripts/{script_name}"
         self.transport = transport
+        self.repository = Path(repository)
+        self.host_commit = host_commit
 
     def _request(self, method, url, body=None, headers=None):
         response = self.transport(method, url, body, headers or {})
@@ -117,9 +143,11 @@ class VersionUploadProvider:
         metadata = promotion._version_metadata(annotations, "upload")
         promotion.require(metadata["metadata"] == "message" and set(annotations) == {"workers/message"},
                           "qualified version metadata is required")
-        annotations = dict(annotations)
+        message = json.loads(annotations["workers/message"][len(promotion.VERSION_METADATA_PREFIX):])
+        message["host_source_commit"] = self.host_commit
+        annotations = {"workers/message": promotion.VERSION_METADATA_PREFIX + artifact.canonical_json(message)}
         manifest, objects = asset_manifest(files)
-        modules = host_modules(files)
+        modules = host_modules(files, self.repository, metadata["source_commit"], self.host_commit)
         _, session = self._request("POST", self.script + "/assets-upload-session",
                                    json.dumps({"manifest": manifest}).encode(),
                                    {"Content-Type": "application/json"})
@@ -160,4 +188,10 @@ class VersionUploadProvider:
         _, result = self._request("GET", self.script + "/versions/" + version_id)
         promotion.require(isinstance(result, dict) and result.get("id") == version_id,
                           "read-back version ID differs from the upload")
-        return {"version_id": version_id, **promotion._version_metadata(result.get("annotations"), "read-back")}
+        annotations = result.get("annotations")
+        metadata = promotion._version_metadata(annotations, "read-back")
+        promotion.require(metadata["metadata"] == "message", "read-back lacks the pinned host identity")
+        message = json.loads(annotations["workers/message"][len(promotion.VERSION_METADATA_PREFIX):])
+        promotion.require(message.get("host_source_commit") == self.host_commit,
+                          "read-back host revision differs from the trusted pin")
+        return {"version_id": version_id, **metadata}

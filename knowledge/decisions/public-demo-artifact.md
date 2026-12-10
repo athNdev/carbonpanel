@@ -49,7 +49,7 @@ sources:
   deployment ids, rolls back only its candidate, and reconciles ambiguous
   rollbacks read-only; callers serialize; provider and public must agree.
 - Version creation uploads verified assets and reads back the UUID and annotations through an injected transport.
-  Worker-first routing uses one ASSETS binding, matrix UI routes and candidate-derived CSP hashes.
+  Worker-first routing uses one ASSETS binding, routes from the candidate Git commit and candidate-derived CSP hashes. The uploader reads executable modules from the trusted host commit and verifies that pin on version readback.
 
 # Read next
 
