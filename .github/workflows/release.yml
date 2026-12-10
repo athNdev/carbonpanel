@@ -1289,6 +1289,13 @@ jobs:
 
       # Compensation for a failed dual-registry stable alias write: restore
       # the stable alias and the EXACT prior docs bytes, then fail the run.
+      - name: Check out the trusted workflow revision for the artifact wait
+        if: always() && needs.plan.outputs.channel == 'stable'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          path: .trusted-release
       - name: Restore prior stable alias after a failed dual-registry write
         id: stable_compensate
         if: always() && needs.plan.outputs.channel == 'stable' && (steps.stable_aliases.outcome != 'success' || steps.alias_verify.outcome != 'success')
@@ -1303,7 +1310,7 @@ jobs:
         if: always() && steps.stable_compensate.outcome == 'success'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/wait_pages_artifact.py --name github-pages-prior-stable
+        run: python3 .trusted-release/scripts/wait_pages_artifact.py --name github-pages-prior-stable
       - name: Deploy the exact prior stable docs bytes
         id: stable_compensate_docs
         if: always() && steps.stable_compensate.outcome == 'success' && steps.compensate_artifact_wait.outcome == 'success'

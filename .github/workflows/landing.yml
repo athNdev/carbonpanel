@@ -176,6 +176,8 @@ jobs:
       contents: read
       pages: write
       id-token: write
+      # The artifact wait queries this run's Actions artifacts.
+      actions: read
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

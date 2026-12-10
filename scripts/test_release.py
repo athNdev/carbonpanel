@@ -4539,6 +4539,45 @@ class PagesArtifactWaitTests(unittest.TestCase):
                       promoted["stable_compensate_docs"]["if"])
         self.assertIn("--name github-pages-prior-stable", promoted["compensate_artifact_wait"]["run"])
 
+    def test_each_wait_job_can_list_artifacts_and_reach_its_helper(self):
+        # Job-level permissions replace the workflow map, so a wait job without
+        # its own actions: read is denied by the artifacts REST endpoint. And a
+        # wait must never run a helper from a candidate checkout that may
+        # predate the script, so anything outside .trusted-release has to come
+        # from the workflow revision.
+        for path in sorted(self.workflows.glob("*.y*ml")):
+            workflow = self._workflow(path.name)
+            workflow_permissions = workflow.get("permissions") or {}
+            for job_name, job in workflow["jobs"].items():
+                steps = job.get("steps") or []
+                waits = [step for step in steps
+                         if "wait_pages_artifact.py" in str(step.get("run", ""))]
+                if not waits:
+                    continue
+                with self.subTest(workflow=path.name, job=job_name):
+                    job_permissions = job.get("permissions")
+                    effective = (workflow_permissions if job_permissions is None
+                                 else job_permissions)
+                    self.assertEqual(
+                        effective.get("actions"), "read",
+                        "the artifacts REST list needs actions: read on the wait job")
+                    checkouts = [step for step in steps
+                                 if str(step.get("uses", "")).startswith("actions/checkout@")]
+                    for wait in waits:
+                        run = str(wait["run"])
+                        if ".trusted-release/scripts/" in run:
+                            self.assertTrue(
+                                any((step.get("with") or {}).get("path") == ".trusted-release"
+                                    for step in checkouts),
+                                "a .trusted-release helper needs that checkout in the job")
+                            continue
+                        first_ref = ((checkouts[0].get("with") or {}).get("ref")
+                                     if checkouts else None)
+                        self.assertTrue(
+                            first_ref in (None, "${{ github.sha }}"),
+                            "the wait would load its helper from a revision that may "
+                            "predate it; check out github.sha or use .trusted-release")
+
     def test_docs_only_write_waits_before_it_is_marked_as_attempted(self):
         workflow = self._workflow("docs-only-publish.yml")
         steps = workflow["jobs"]["deploy"]["steps"]

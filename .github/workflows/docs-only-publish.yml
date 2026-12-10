@@ -428,6 +428,9 @@ jobs:
       contents: read
       pages: write
       id-token: write
+      # The artifact wait queries the run's Actions artifacts; a job-level
+      # permissions block replaces the workflow map, so this must be explicit.
+      actions: read
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
@@ -439,6 +442,15 @@ jobs:
         with:
           ref: ${{ github.event.workflow_run.head_sha }}
           fetch-depth: 0
+      # The tested revision may predate the artifact-wait helper; keep a second
+      # checkout of the workflow revision so the wait never depends on it.
+      - name: Check out the trusted workflow revision for the artifact wait
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          path: .trusted-release
+          persist-credentials: false
       # Recheck the exact trusted pin immediately before the Pages write; a
       # main move between artifact upload and deploy must not publish stale.
       - name: Recheck the exact trusted main revision before the Pages write
@@ -459,7 +471,9 @@ jobs:
         id: pages_artifact_wait
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/wait_pages_artifact.py --name github-pages
+        # The deploy checkout is the tested revision, which may predate this
+        # workflow's helper script; run the wait from the trusted revision.
+        run: python3 .trusted-release/scripts/wait_pages_artifact.py --name github-pages
       # This marker is the only signal rollback may use: a checkout, recheck or
       # artifact-wait failure before it must never restore bytes that were never
       # overwritten.
@@ -527,13 +541,16 @@ jobs:
       contents: read
       pages: write
       id-token: write
+      # The artifact wait queries the run's Actions artifacts; a job-level
+      # permissions block replaces the workflow map, so this must be explicit.
+      actions: read
     environment:
       name: github-pages
     steps:
-      - name: Checkout the tested trusted revision for the artifact wait
+      - name: Checkout the trusted workflow revision for the artifact wait
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.workflow_run.head_sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
       - name: Wait for the prior Pages artifact to be listed before deploy-pages
         id: pages_artifact_wait
