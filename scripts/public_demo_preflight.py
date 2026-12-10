@@ -2,6 +2,7 @@
 """Read-only public-demo workflow plumbing. A missing rollback checkpoint is a hold."""
 
 import argparse
+from http.client import HTTPException
 import json
 from pathlib import Path
 import re
@@ -10,6 +11,7 @@ import sys
 import zipfile
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+from scripts import public_demo_activation_intent as intents
 from scripts import public_demo_artifact as artifact
 
 DEMO_ORIGIN = "https://demo.carbonpanel.dev"
@@ -71,17 +73,23 @@ def checkpoint(identifier, repository, repository_id):
     return {"id": identifier, "run_id": run["id"], "source": name[1]}
 
 
-def read_public_json(url):
+def read_public_bytes(url):
     request = Request(url, headers={"Cache-Control": "no-cache"})
     with build_opener(NoRedirect()).open(request, timeout=20) as response:
         artifact.require(response.status == 200, "public release identity could not be observed")
-        return json.load(response)
+        return response.read()
+
+
+def read_public_json(url):
+    return json.loads(read_public_bytes(url))
 
 
 def observe_public():
     """Read the public demo identity with no deployment or GitHub credential."""
     stamp = read_public_json(DEMO_ORIGIN + "/demo.json")
     version = read_public_json(DEMO_ORIGIN + "/version.json")
+    artifact.require(isinstance(stamp, dict) and isinstance(version, dict),
+                     "public demo stamps must be JSON objects")
     source, label = stamp.get("sourceRevision"), stamp.get("version")
     artifact.require(stamp.get("profile") == artifact.PROFILE and
                      isinstance(source, str) and artifact.SHA.fullmatch(source),
@@ -93,6 +101,29 @@ def observe_public():
     if companion != label:
         return None  # A deployment can change between the two anonymous reads.
     return {"source_commit": source, "version": label}
+
+
+class AnonymousDemoObservation:
+    def public_identity(self):
+        observed = observe_public()
+        artifact.require(observed is not None, "public demo identity stamps disagree")
+        return {"profile": artifact.PROFILE, **observed}
+
+    def public_file_digest(self, path):
+        return artifact.sha256_bytes(read_public_bytes(DEMO_ORIGIN + path))
+
+
+def verify_already_served(archive, candidate, retained):
+    if (candidate["archive_sha256"] != retained["sha256"] or
+            candidate["manifest_sha256"] != retained["manifest_sha256"]):
+        return "hold", "The same source has a different verified retained archive."
+    expected = {"source_commit": candidate["source_commit"], "version": candidate["demo_stamp"]["version"]}
+    try:
+        intents.verify_public(AnonymousDemoObservation(), expected, archive)
+        artifact.require(observe_public() == expected, "public demo identity changed during archive verification")
+    except (artifact.ArtifactError, HTTPException, OSError, ValueError) as error:
+        return "hold", f"Could not verify the exact public candidate: {error}"
+    return "already-served", "The public identity and all archived probes match the exact candidate."
 
 
 def github_json(path, paginate=False):
@@ -259,14 +290,14 @@ def preflight(args):
         output=args.output.parent / "preflight-recheck.json"))
     if not retained:
         return "hold", args.hold_reason or "No retained deployment checkpoint has been designated."
-    if previous_sha == sha:
-        return "hold", "The retained deployment already serves this source commit."
     if not check["eligible"]:
         return "hold", check["reason"]
     # The old recheck supports candidate-only packaging. A promotion requires all
     # three live Nightly identity fields to match the qualified receipt.
     if any(captured[key] != check["live_nightly"][key] for key in ("commit", "digest", "receipt")):
         return "hold", "The qualified receipt differs from the current live Nightly identity."
+    if previous_sha == sha:
+        return verify_already_served(archive, candidate, verified)
     artifact.verify_promotion(argparse.Namespace(
         archive=archive, receipt=sidecar, source_commit=sha, nightly_receipt=nightly,
         last_good_manifest=previous_manifest, last_good_archive=previous_archive,

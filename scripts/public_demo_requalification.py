@@ -50,22 +50,21 @@ def requalify(args, live):
         return "unchanged", "The original preflight still names the served checkpoint."
     if selected["mode"] != "rollout" or old_key[0] == current_key[0] or old_key[2] == current_key[2]:
         return "hold", "The changed checkpoint does not identify a new unambiguous approved rollout."
+    current_source = current_key[2]
+    if current_source == args.source:
+        archive = preflight.unique(package, f"public-demo-{args.source}.zip")
+        artifact.require(artifact.sha256_file(archive) == original_decision["archive_sha256"] and
+                         artifact.sha256_file(manifest) == original_decision["manifest_sha256"],
+                         "already-served check would use a different immutable candidate")
     output.mkdir(parents=True, exist_ok=False)
     live_path = output / "nightly.json"
     artifact.write_json(live_path, live)
-    current_source = current_key[2]
     action, reason = preflight.preflight(argparse.Namespace(
         candidate=package, source_commit=args.source, live_index=live_path,
         retained=args.retained, retained_source=current_source, checkpoint_selection=args.selection,
         hold_reason=None, output=output / "decision.json"))
-    if current_source == args.source:
-        # Identical sources can have different build inputs or bytes.
-        archive = preflight.unique(args.retained, f"public-demo-{args.source}.zip")
-        retained_manifest = preflight.unique(args.retained, artifact.MANIFEST_NAME)
-        if (artifact.sha256_file(archive) == original_decision["archive_sha256"] and
-                artifact.sha256_file(retained_manifest) == original_decision["manifest_sha256"]):
-            return "already-served", "The current checkpoint contains the exact candidate archive."
-        return "hold", "The same source is serving a different archive."
+    if action == "already-served":
+        return action, reason
     if action != "promote":
         return "hold", reason
     if (artifact.ancestor_relation(old_key[2], current_source) != "first_older" or
