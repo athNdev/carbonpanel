@@ -8,8 +8,18 @@ import re
 import subprocess
 import sys
 import zipfile
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from scripts import public_demo_artifact as artifact
+
+DEMO_ORIGIN = "https://demo.carbonpanel.dev"
+CHECKPOINT_SCHEMA = "carbon-panel-public-demo-checkpoint-selection/v1"
+ROLLOUT_WORKFLOW = ".github/workflows/public-demo-worker-rollout.yml"
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
 
 
 def publication(pages):
@@ -59,6 +69,104 @@ def checkpoint(identifier, repository, repository_id):
     return {"id": identifier, "run_id": run["id"], "source": name[1]}
 
 
+def observe_public():
+    """Read the public demo identity with no deployment or GitHub credential."""
+    def read(path):
+        request = Request(DEMO_ORIGIN + path, headers={"Cache-Control": "no-cache"})
+        with build_opener(NoRedirect()).open(request, timeout=20) as response:
+            artifact.require(response.status == 200, "public demo identity could not be observed")
+            return json.load(response)
+
+    stamp, version = read("/demo.json"), read("/version.json")
+    source, label = stamp.get("sourceRevision"), stamp.get("version")
+    artifact.require(stamp.get("profile") == artifact.PROFILE and
+                     isinstance(source, str) and artifact.SHA.fullmatch(source),
+                     "public demo has no verified source stamp")
+    companion = version.get("version")
+    artifact.require(isinstance(label, str) and label and label.strip() == label and
+                     isinstance(companion, str) and companion and companion.strip() == companion,
+                     "public demo has an invalid version stamp")
+    if companion != label:
+        return None  # A deployment can change between the two anonymous reads.
+    return {"source_commit": source, "version": label}
+
+
+def github_json(path, paginate=False):
+    options = ["--paginate", "--slurp"] if paginate else []
+    response = subprocess.run(["gh", "api", *options, path],
+                              capture_output=True, text=True, check=False, timeout=30)
+    artifact.require(response.returncode == 0, "could not read checkpoint provenance through GitHub")
+    return json.loads(response.stdout)
+
+
+def discover_checkpoint(repository, repository_id, bootstrap_id,
+                        public=observe_public, github=github_json, seed=checkpoint):
+    """Select a verified rollout for the observed source, with an explicit initial seed."""
+    observed = public()
+    if observed is None:
+        return {"hold": "The public demo identity stamps disagree; retry after the deployment settles."}
+    source = observed["source_commit"]
+    root = f"repos/{repository}/actions"
+    name = f"public-demo-last-good-{source}"
+    pages = github(f"{root}/artifacts?name={name}&per_page=100", paginate=True)
+    matches = {}
+    for page in pages:
+        for item in page["artifacts"]:
+            if item["name"] != name or item["expired"] is not False:
+                continue
+            owner = item["workflow_run"]
+            if owner["head_branch"] != "main" or any(
+                    str(owner[key]) != repository_id for key in ("repository_id", "head_repository_id")):
+                continue
+            run_id, identifier = owner["id"], item["id"]
+            artifact.require(type(run_id) is int and run_id > 0 and
+                             type(identifier) is int and identifier > 0,
+                             "checkpoint artifact has invalid run metadata")
+            attempt = github(f"{root}/runs/{run_id}/attempts/1")
+            if not (attempt["id"] == run_id and attempt["run_attempt"] == 1 and
+                    attempt["path"] == ROLLOUT_WORKFLOW and attempt["event"] == "workflow_run" and
+                    attempt["head_branch"] == "main" and attempt["status"] == "completed" and
+                    attempt["conclusion"] == "success" and
+                    str(attempt["repository"]["id"]) == repository_id and
+                    str(attempt["head_repository"]["id"]) == repository_id):
+                continue
+            approvals = github(f"{root}/runs/{run_id}/approvals")
+            if not any(review["state"] == "approved" and
+                       any(env["name"] == "public-demo" for env in review["environments"])
+                       for review in approvals):
+                continue
+            matches[identifier] = {"id": str(identifier), "run_id": run_id, "source": source}
+
+    if len(matches) > 1:
+        return {"hold": "Multiple approved checkpoints match the public source; resolve the active version."}
+    if matches:
+        selected = next(iter(matches.values()))
+        mode = "rollout"
+    else:
+        selected = seed(bootstrap_id, repository, repository_id)
+        if selected.get("source") != source:
+            return {"hold": "The public demo has no retained approved checkpoint or matching bootstrap seed."}
+        mode = "bootstrap"
+    if public() != observed:
+        return {"hold": "The public demo changed during checkpoint discovery."}
+    return {"schema": CHECKPOINT_SCHEMA, **selected, "mode": mode, "public": observed}
+
+
+def checkpoint_identity(selection):
+    artifact.require(selection.get("schema") == CHECKPOINT_SCHEMA and
+                     selection.get("mode") in ("rollout", "bootstrap"),
+                     "checkpoint selection is missing or invalid")
+    public = selection.get("public", {})
+    source, label = selection.get("source"), public.get("version")
+    artifact.require(isinstance(source, str) and artifact.SHA.fullmatch(source) and
+                     public.get("source_commit") == source and isinstance(label, str) and
+                     label and label.strip() == label, "checkpoint selection and public stamp disagree")
+    identifier, run_id = selection.get("id"), selection.get("run_id")
+    artifact.require(isinstance(identifier, str) and artifact.ARTIFACT_ID.fullmatch(identifier) and
+                     type(run_id) is int and run_id > 0, "checkpoint selection has invalid metadata")
+    return identifier, run_id, source, label
+
+
 def preflight(args):
     root = args.candidate
     sha = args.source_commit
@@ -86,6 +194,11 @@ def preflight(args):
         previous_sidecar = unique(retained, artifact.ARCHIVE_RECEIPT_NAME)
         last_good, verified = artifact.verify_retained_rollback(previous_manifest, previous_archive, previous_sidecar)
         artifact.check_retained_receipt(proof, last_good, verified)
+        selection = getattr(args, "checkpoint_selection", None)
+        if selection:
+            _, _, selected_source, public_version = checkpoint_identity(artifact.read_json(selection))
+            artifact.require(selected_source == previous_sha and public_version == verified["demo_version"],
+                             "deployed checkpoint does not match the observed public demo version")
     check = artifact.recheck(argparse.Namespace(
         manifest=manifest, artifact=manifest.parent, nightly_receipt=args.live_index, nightly_url=None,
         last_good_manifest=previous_manifest, checked_at=None, require_eligible=False,
@@ -117,15 +230,33 @@ def main(argv=None):
     lookup.add_argument("--id", required=True)
     lookup.add_argument("--repository", required=True)
     lookup.add_argument("--repository-id", required=True)
+    discover = commands.add_parser("discover-checkpoint")
+    discover.add_argument("--bootstrap-id", required=True)
+    discover.add_argument("--repository", required=True)
+    discover.add_argument("--repository-id", required=True)
+    discover.add_argument("--output", type=Path, required=True)
     run = commands.add_parser("decide")
     run.add_argument("--candidate", type=Path, required=True)
     run.add_argument("--source-commit", required=True)
     run.add_argument("--live-index", type=Path, required=True)
     run.add_argument("--retained", type=Path)
     run.add_argument("--retained-source")
+    run.add_argument("--checkpoint-selection", type=Path)
     run.add_argument("--hold-reason")
     run.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(argv)
+    if args.command == "discover-checkpoint":
+        try:
+            selection = discover_checkpoint(args.repository, args.repository_id, args.bootstrap_id)
+        except (artifact.ArtifactError, OSError, ValueError, TypeError, KeyError, AttributeError,
+                subprocess.TimeoutExpired) as error:
+            print(f"could not discover the current demo checkpoint: {error}", file=sys.stderr)
+            return 1
+        artifact.write_json(args.output, selection)
+        for key in ("id", "run_id", "source", "hold"):
+            if key in selection:
+                print(f"{key}={selection[key]}")
+        return 0
     if args.command in ("select-publication", "checkpoint"):
         fields = (publication(artifact.read_json(args.listing)) if args.command == "select-publication"
                   else checkpoint(args.id, args.repository, args.repository_id))

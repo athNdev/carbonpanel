@@ -22,6 +22,9 @@ rollback bytes and live Nightly before uploading, then checks Nightly again
 before activating. Worker-only serialization and the adapter's deployment
 ownership check keep unrelated releases outside the transaction.
 
-The owner designates an acknowledged checkpoint after observing the new
-public version. Legacy bootstrap requires separate qualification. A stale
-candidate or checkpoint must not move traffic.
+Read-only discovery selects an immutable checkpoint from a successful,
+approved rollout whose record matches the observed public source and version.
+The operator seed is reserved for bootstrap or controlled recovery. An absent
+or ambiguous checkpoint holds. The protected job re-resolves the selection
+and verifies live Worker ownership. A stale candidate or checkpoint must
+not move traffic.

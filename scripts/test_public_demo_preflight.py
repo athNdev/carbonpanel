@@ -47,11 +47,13 @@ class PreflightTest(unittest.TestCase):
         artifact.write_json(self.record, workers.promote(decision, fake.NEW_VERSION, provider, previous))
         self.output = root / "decision" / "decision.json"
 
-    def decide(self, retained=True):
+    def decide(self, retained=True, checkpoint_selection=None):
         args = ["decide", "--source-commit", fixtures.COMMIT, "--candidate", str(self.candidate),
                 "--live-index", str(self.fixture.receipt), "--output", str(self.output)]
         if retained:
             args += ["--retained", str(self.retained), "--retained-source", fixtures.OTHER_COMMIT]
+        if checkpoint_selection:
+            args += ["--checkpoint-selection", str(checkpoint_selection)]
         with patch.object(artifact, "ancestor_relation", return_value="first_older"), redirect_stdout(io.StringIO()):
             code = preflight.main(args)
         return code, artifact.read_json(self.output)["action"]
@@ -74,6 +76,18 @@ class PreflightTest(unittest.TestCase):
                 decision = artifact.read_json(self.output)
                 self.assertIn("public version disagrees with the retained demo stamp", decision["reason"])
                 self.assertFalse((self.output.parent / "promotion-verification.json").exists())
+
+    def test_selected_checkpoint_must_match_anonymously_observed_version(self):
+        selection = self.fixture.root / "checkpoint.json"
+        selected = {"schema": preflight.CHECKPOINT_SCHEMA, "mode": "rollout",
+                    "id": "42", "run_id": 88, "source": fixtures.OTHER_COMMIT,
+                    "public": {"source_commit": fixtures.OTHER_COMMIT, "version": "stale-version"}}
+        artifact.write_json(selection, selected)
+        self.assertEqual(self.decide(checkpoint_selection=selection), (1, "error"))
+        self.assertIn("observed public demo version", artifact.read_json(self.output)["reason"])
+        selected["public"] = artifact.read_json(self.record)["public"]
+        artifact.write_json(selection, selected)
+        self.assertEqual(self.decide(checkpoint_selection=selection), (0, "promote"))
 
     def test_missing_checkpoint_and_stale_nightly_hold_with_receipt(self):
         self.assertEqual(self.decide(retained=False), (0, "hold"))

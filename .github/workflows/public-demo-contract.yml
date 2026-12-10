@@ -97,7 +97,7 @@ jobs:
       - name: Test the public-demo artifact contract
         run: |
           python3 -m unittest \
-            scripts.test_public_demo_artifact scripts.test_public_demo_preflight \
+            scripts.test_public_demo_artifact scripts.test_public_demo_preflight scripts.test_public_demo_checkpoint \
             scripts.test_cloudflare_workers_promotion scripts.test_cloudflare_workers_version_upload \
             scripts.test_cloudflare_workers_upload_proof scripts.test_public_demo_worker_rollout
 

@@ -388,21 +388,25 @@ It builds with `scripts/web-demo-build.sh`, asserts that
 `web/carbon-panel/demo-build`.
 
 After packaging, the preflight re-reads the public Nightly index and checks
-candidate ancestry against the designated deployed rollback source. The
-repository variable `PUBLIC_DEMO_LAST_GOOD_ARTIFACT_ID` is an operator-maintained
-pointer to an immutable Actions artifact named `public-demo-last-good-<sha>`
-from this repository's main branch. Its bundle must contain exactly one each
-of `public-demo-<sha>.zip`, `public-demo-archive.json`, `public-demo-manifest.json`
-and `promotion-record.json`. The last file must be the Workers adapter's actual
-acknowledged promotion record with matching deployed and public identities.
-The verifier compares its archive and manifest hashes with the retained bytes
-and requires its public version to match the retained archive's verified
-`demo.json` stamp.
-The staging lane cannot issue this record or set the pointer. The deployment
-owner must designate the currently served version after each verified switch
-or restore. A first legacy rollout remains on hold until a qualified v2
-checkpoint exists. The activation adapter must still revalidate the active
-version before any switch.
+candidate ancestry against the deployed rollback source. It reads the
+public demo's source and version anonymously and discovers a
+`public-demo-last-good-<sha>` artifact from a completed, successful, approved
+Worker rollout on this repository's main branch. The run's first attempt must
+have produced the artifact. Conflicting receipts and a changing public
+identity hold the candidate. The repository variable
+`PUBLIC_DEMO_LAST_GOOD_ARTIFACT_ID` is the optional operator seed for first
+bootstrap or controlled recovery. It is used only when no approved routine
+receipt qualifies and its source matches the public demo.
+
+The bundle must contain exactly one each of `public-demo-<sha>.zip`,
+`public-demo-archive.json`, `public-demo-manifest.json` and
+`promotion-record.json`. The Workers adapter's acknowledged record must
+match the retained archive and manifest hashes and the verified
+`demo.json` stamp. The selected checkpoint must also report the same public
+version observed during discovery. Preflight records the immutable artifact
+and run IDs with that public identity. A first legacy rollout remains on hold
+until a qualified v2 checkpoint exists. Discovery uses Actions read access
+and public HTTPS only. Activation still verifies the live Worker version.
 
 The run retains `public-demo-preflight-<run>-<attempt>` with `decision.json`
 and any completed recheck or verification evidence. A missing or expired
@@ -428,8 +432,9 @@ requesting approval and requires an explicit approval recorded by GitHub
 before invoking the credentialed adapter. A retry starts with a fresh
 packaging workflow run, so an old rollout approval cannot be reused.
 
-Activation re-downloads the approved immutable inputs, resolves the current
-operator checkpoint again, and checks the live Nightly before uploading.
+Activation re-downloads the approved immutable inputs and resolves the
+checkpoint again. A change from the approved artifact, run or public
+identity holds before upload. It checks the live Nightly before uploading.
 The upload binds the resulting Workers version to the archive, manifest and
 reviewed Worker modules. Another live Nightly check precedes activation.
 Rollout serializes changes to the demo Worker and verifies the public source
@@ -438,11 +443,18 @@ the adapter's ownership-checked rollback. The active origin is Cloudflare
 Workers; Pages, Stable and registry aliases are separate.
 
 An acknowledged promotion retains a new `public-demo-last-good-<sha>` bundle
-and rollout evidence. The deployment owner still updates
-`PUBLIC_DEMO_LAST_GOOD_ARTIFACT_ID` after confirming the new current version.
-The first legacy migration still requires a separately qualified bootstrap.
-If activation is observed but retaining the checkpoint fails, reconcile the
-provider and public identity before changing the pointer or retrying.
+and rollout evidence. Routine selection advances to that immutable receipt
+when its run completes successfully and the public identity matches. A
+rollback to a previously deployed source uses the receipt for the version
+actually served. There is no repository-variable update in either path.
+
+If traffic moves but the receipt is lost or its artifact producer fails, the
+next preflight holds. An operator must reconcile the active Worker UUID,
+archive and manifest hashes, and public stamp. Recover the genuine
+acknowledged record and designate it as an immutable recovery seed, or
+restore the previous verified checkpoint through the existing controlled
+procedure. The first legacy migration still requires separate qualification
+and an operator-provided seed.
 
 ```sh
 CARBONPANEL_BUILD_PROFILE=demo CARBONPANEL_DEMO_SOURCE=<full-sha> \

@@ -10,8 +10,10 @@ from unittest.mock import patch
 
 from scripts import cloudflare_workers_promotion as promotion
 from scripts import public_demo_artifact as artifact
+from scripts import public_demo_preflight as preflight
 from scripts import public_demo_worker_rollout as rollout
 from scripts import test_public_demo_artifact as fixtures
+from scripts import test_public_demo_checkpoint as discovery_fixtures
 from scripts import test_public_demo_preflight as preflight_fixtures
 
 VERSION = "12345678-1234-4234-8234-123456789abc"
@@ -66,7 +68,13 @@ class WorkerRolloutTest(unittest.TestCase):
             source_commit=fixtures.COMMIT, retained_source=fixtures.OTHER_COMMIT,
             candidate=case.candidate, retained=case.retained, evidence=self.approved.parent,
             scratch=case.fixture.root / "execution", checkpoint=case.fixture.root / "checkpoint-next",
+            checkpoint_selection=case.fixture.root / "current-checkpoint.json",
         )
+        observed = artifact.read_json(case.record)["public"]
+        self.selection = {"schema": preflight.CHECKPOINT_SCHEMA, "id": "42", "run_id": 88,
+                          "mode": "rollout", "source": observed["source_commit"], "public": observed}
+        artifact.write_json(self.approved.parent / "checkpoint.json", self.selection)
+        artifact.write_json(self.args.checkpoint_selection, self.selection)
         self.index = artifact.read_json(case.fixture.receipt)
         manifest = artifact.read_json(case.candidate / "artifact" / artifact.MANIFEST_NAME)
         self.provider = Worker(artifact.read_json(self.approved), artifact.read_json(case.record),
@@ -90,6 +98,22 @@ class WorkerRolloutTest(unittest.TestCase):
             self.args.checkpoint / artifact.ARCHIVE_RECEIPT_NAME)
         self.assertEqual(retained["demo_version"], record["public"]["version"])
 
+        # The next routine package consumes the newly acknowledged checkpoint
+        # using only anonymous public identity and immutable Actions metadata.
+        resolver = discovery_fixtures.CheckpointDiscoveryTest()
+        resolver.setUp()
+        resolver.artifacts = [discovery_fixtures.bundle(fixtures.COMMIT, 63, 90)]
+        resolver.runs = {90: discovery_fixtures.run(90)}
+        resolver.approved_runs = {90}
+        visible = self.provider.public_identity()
+        selection = preflight.discover_checkpoint(
+            discovery_fixtures.REPO, "2", "11",
+            lambda: {"source_commit": visible["source_commit"], "version": visible["version"]},
+            resolver.github, resolver.seed)
+        self.assertEqual(preflight.checkpoint_identity(selection),
+                         ("63", 90, fixtures.COMMIT, retained["demo_version"]))
+        self.assertEqual(resolver.seed_calls, [])
+
     def test_nightly_change_after_upload_never_activates_version(self):
         advanced = fixtures.version_index("f" * 40, fixtures.OTHER_DIGEST)
         self.assertEqual(self.execute([self.index, advanced])["action"], "hold")
@@ -101,6 +125,14 @@ class WorkerRolloutTest(unittest.TestCase):
         self.provider.active = VERSION
         with self.assertRaisesRegex(promotion.PromotionError, "active Workers version differs"):
             self.execute([self.index])
+        self.assertEqual(self.provider.uploads, 0)
+        self.assertEqual(self.provider.activations, [])
+
+    def test_concurrent_checkpoint_change_after_packaging_holds_before_upload(self):
+        artifact.write_json(self.args.checkpoint_selection, {**self.selection, "id": "43", "run_id": 89})
+        result = self.execute([])
+        self.assertEqual(result["action"], "hold")
+        self.assertIn("changed after packaging", result["reason"])
         self.assertEqual(self.provider.uploads, 0)
         self.assertEqual(self.provider.activations, [])
 

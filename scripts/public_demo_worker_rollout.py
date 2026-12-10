@@ -10,7 +10,7 @@ import sys
 import zipfile
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.request import Request, build_opener
 
 from scripts import cloudflare_workers_promotion as promotion
 from scripts import cloudflare_workers_upload_proof as upload
@@ -18,15 +18,10 @@ from scripts import cloudflare_workers_version_upload as versions
 from scripts import public_demo_artifact as artifact
 from scripts import public_demo_preflight as preflight
 
-DEMO_ORIGIN = "https://demo.carbonpanel.dev"
+DEMO_ORIGIN = preflight.DEMO_ORIGIN
 DEMO_WORKER = "carbonpanel-demo-static-host"
 NIGHTLY_INDEX = "https://carbonpanel.dev/version-index.json"
 API_HOST = urlsplit(promotion.API).netloc
-
-
-class NoRedirect(HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
 
 
 def request(method, url, body, headers):
@@ -42,7 +37,7 @@ def request(method, url, body, headers):
     data = json.dumps(body).encode() if isinstance(body, dict) else body
     http = Request(url, method=method, headers=headers, data=data)
     try:
-        with build_opener(NoRedirect()).open(http, timeout=30) as response:
+        with build_opener(preflight.NoRedirect()).open(http, timeout=30) as response:
             return {"status": response.status, "body": response.read().decode("utf-8")}
     except HTTPError as error:
         return {"status": error.code, "body": ""}
@@ -82,6 +77,11 @@ def matches_live_nightly(document, candidate):
 def rollout(args, read_live, upload_provider, provider):
     """Requalify the approved bytes, upload a version, then activate only it."""
     source = args.source_commit
+    approved_checkpoint = artifact.read_json(preflight.unique(args.evidence, "checkpoint.json"))
+    current_checkpoint = artifact.read_json(args.checkpoint_selection)
+    if preflight.checkpoint_identity(approved_checkpoint) != preflight.checkpoint_identity(current_checkpoint):
+        return {"action": "hold", "source_commit": source,
+                "reason": "the served rollback checkpoint changed after packaging; requalify the candidate"}
     upstream = artifact.read_json(preflight.unique(args.evidence, "promotion-verification.json"))
     identity = qualification_identity(upstream, source)
     args.scratch.mkdir(parents=True, exist_ok=True)
@@ -90,7 +90,7 @@ def rollout(args, read_live, upload_provider, provider):
     action, reason = preflight.preflight(argparse.Namespace(
         candidate=args.candidate, source_commit=source, live_index=live_index_path,
         retained=args.retained, retained_source=args.retained_source, hold_reason=None,
-        output=args.scratch / "decision.json"))
+        checkpoint_selection=args.checkpoint_selection, output=args.scratch / "decision.json"))
     if action != "promote":
         return {"action": "hold", "source_commit": source, "reason": reason}
 
@@ -138,6 +138,7 @@ def main(argv=None):
     parser.add_argument("--source-commit", required=True)
     parser.add_argument("--retained-source", required=True)
     parser.add_argument("--host-commit", required=True)
+    parser.add_argument("--checkpoint-selection", type=Path, required=True)
     for name in ("candidate", "evidence", "retained", "repository", "scratch", "checkpoint"):
         parser.add_argument("--" + name, type=Path, required=True)
     args = parser.parse_args(argv)

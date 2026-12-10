@@ -863,7 +863,8 @@ class PublicDemoArtifactTest(unittest.TestCase):
                          "github.workflow_sha",
                          "persist-credentials: false",
                          "public-demo-${SOURCE_SHA}.zip",
-                         "scripts.public_demo_preflight checkpoint",
+                         "scripts.public_demo_preflight discover-checkpoint",
+                         "--checkpoint-selection .public-demo/decision/checkpoint.json",
                          "Package and validate the demo candidate",
                          "--nightly-receipt", "PUBLIC_DEMO_LAST_GOOD_ARTIFACT_ID",
                          "scripts.public_demo_preflight decide", "Upload preflight decision"):

@@ -404,18 +404,19 @@ jobs:
           artifact-ids: ${{ needs.package.outputs.artifact_id }}
           path: .public-demo/preflight
 
-      # An operator pins a retained bundle for the currently served version
-      # after a confirmed deployment or rollback. Never infer it from staging.
-      - name: Resolve the designated deployment checkpoint
+      # Discover a checkpoint produced by the approved rollout workflow. The
+      # operator variable is only the initial seed or a controlled recovery.
+      - name: Resolve the currently served deployment checkpoint
         id: checkpoint
         env:
           GH_TOKEN: ${{ github.token }}
-          CHECKPOINT_ID: ${{ vars.PUBLIC_DEMO_LAST_GOOD_ARTIFACT_ID }}
+          BOOTSTRAP_ID: ${{ vars.PUBLIC_DEMO_LAST_GOOD_ARTIFACT_ID }}
           REPOSITORY_ID: ${{ github.event.repository.id }}
         run: |
-          python3 -m scripts.public_demo_preflight checkpoint --id "$CHECKPOINT_ID" \
-            --repository "$GITHUB_REPOSITORY" --repository-id "$REPOSITORY_ID" >> "$GITHUB_OUTPUT"
-      - name: Download the designated deployment checkpoint
+          python3 -m scripts.public_demo_preflight discover-checkpoint --bootstrap-id "$BOOTSTRAP_ID" \
+            --repository "$GITHUB_REPOSITORY" --repository-id "$REPOSITORY_ID" \
+            --output .public-demo/decision/checkpoint.json >> "$GITHUB_OUTPUT"
+      - name: Download the selected immutable deployment checkpoint
         if: steps.checkpoint.outputs.id != ''
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -436,7 +437,8 @@ jobs:
           if [[ -n "$CHECKPOINT_ID" ]]; then args+=(--retained .public-demo/last-good --retained-source "$CHECKPOINT_SOURCE"); fi
           python3 -m scripts.public_demo_preflight decide --source-commit "$SOURCE_SHA" \
             --candidate .public-demo/preflight --live-index "$RUNNER_TEMP/live-index.json" \
-            --hold-reason "$HOLD_REASON" "${args[@]}" --output .public-demo/decision/decision.json
+            --hold-reason "$HOLD_REASON" "${args[@]}" --checkpoint-selection .public-demo/decision/checkpoint.json \
+            --output .public-demo/decision/decision.json
       - name: Preserve preflight outcome
         if: always()
         env:
