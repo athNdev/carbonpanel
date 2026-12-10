@@ -43,13 +43,13 @@ func TestTailContainerLogsPreservesTimeline(t *testing.T) {
 					w.Header().Set("API-Version", "1.45")
 				case "/v1.45/containers/game/json":
 					w.Header().Set("Content-Type", "application/json")
-					fmt.Fprintf(w, `{"Config":{"Tty":%t}}`, tc.tty)
+					_, _ = fmt.Fprintf(w, `{"Config":{"Tty":%t}}`, tc.tty)
 				case "/v1.45/containers/game/logs":
 					query := r.URL.Query()
 					if query.Get("stdout") != "1" || query.Get("stderr") != "1" || query.Get("timestamps") != "1" || query.Get("tail") != "3" || query.Get("follow") == "1" {
 						t.Errorf("unexpected one-shot log request: %v", query)
 					}
-					w.Write([]byte(tc.body))
+					_, _ = w.Write([]byte(tc.body))
 				default:
 					http.NotFound(w, r)
 				}
