@@ -14,6 +14,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/athNdev/carbon-panel/internal/activity"
+	"github.com/athNdev/carbon-panel/internal/auth"
 	storage "github.com/athNdev/carbon-panel/internal/db"
 	"github.com/athNdev/carbon-panel/internal/module"
 	"github.com/athNdev/carbon-panel/internal/nodestorage"
@@ -193,6 +195,7 @@ func applyBatch(ctx context.Context, store *storage.Store, log *logger.Logger, s
 				return false, errors.Join(applyErr, undoApply(ctx, store, restore, applied, nil, nil, nil))
 			}
 			applied = append(applied, rec)
+			recordConfigActivity(ctx, store, rec, activity.EventStagedConfigApply)
 		}
 		runtimeApplied := make([]*storage.StagedRuntimeChange, 0, len(runtimes))
 		runtimeEngineChanged := false
@@ -650,15 +653,34 @@ func stagedModuleConflict(ctx context.Context, store *storage.Store, server *sto
 	return nil
 }
 
+// recordConfigActivity records the database transition even when the later
+// container publish is uncertain. Never include old or new configuration values.
+func recordConfigActivity(ctx context.Context, store *storage.Store, cfg *storage.StagedConfigChange, event string) {
+	properties, _ := json.Marshal(map[string]string{"batch_id": cfg.BatchID})
+	entry := activity.Entry{Event: event, SubjectTyp: "staged_config", SubjectID: cfg.ID, ServerID: cfg.ServerID, Properties: string(properties)}
+	if user := auth.GetUserFromContext(ctx); user != nil {
+		entry.ActorID, entry.ActorName = user.ID, user.Username
+	}
+	auditCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	db := store.DB().WithContext(auditCtx)
+	if err := activity.Log(db, entry); err != nil {
+		db.Logger.Warn(auditCtx, "failed to record %s for staged config %s: %v", event, cfg.ID, err)
+	}
+}
+
 func undoApply(ctx context.Context, store *storage.Store, restore func() error, configs []*storage.StagedConfigChange, runtimes []*storage.StagedRuntimeChange, contentIDs []string, routings []*storage.StagedRoutingChange) error {
 	var failed error
 	if restore != nil {
 		failed = restore()
 	}
 	for _, cfg := range configs {
-		if _, err := store.RevertStagedConfigApplyToStaged(ctx, cfg.ID); err != nil {
+		reverted, err := store.RevertStagedConfigApplyToStaged(ctx, cfg.ID)
+		if err != nil {
 			failed = errors.Join(failed, err)
+			continue
 		}
+		recordConfigActivity(ctx, store, reverted, activity.EventStagedConfigRevert)
 	}
 	for _, runtimeRow := range runtimes {
 		if _, err := store.RevertStagedRuntimeApplyToStaged(ctx, runtimeRow.ID); err != nil {

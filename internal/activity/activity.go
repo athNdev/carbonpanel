@@ -57,6 +57,11 @@ const (
 	EventTaskTrigger = "task.trigger"
 	EventTaskCancel  = "task.cancel"
 
+	// These events describe committed changes to the live config row during a
+	// due batch. A revert restores the prior values and makes the item retryable.
+	EventStagedConfigApply  = "staged_config.apply"
+	EventStagedConfigRevert = "staged_config.revert"
+
 	// EventServerCommand records one attempted console command, including a
 	// failed send. Properties carry only the command verb (bounded to 64
 	// bytes), the original command's byte length, the silent flag and the

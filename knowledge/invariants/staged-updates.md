@@ -27,6 +27,7 @@ finishes that target before releasing the lease. An unconsumed applied engine ro
 
 # Publisher outcome
 
+A due batch records `staged_config.apply` when a config row reaches the live database and `staged_config.revert` when the same attempt restores it. Each event links the config, batch and server. An authenticated caller supplies the actor. Background sweeps leave it empty.
 A due batch publisher returns a typed definite or uncertain outcome. A rejected publish or a proven
 pre-acceptance failure compensates files, config, module rows and the undo snapshot exactly as
 before, keeps rows staged and leaves the batch open. Once any module container in the batch has been
