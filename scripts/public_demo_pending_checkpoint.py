@@ -96,11 +96,11 @@ def initial_checkpoint(args, lookup=preflight.discover_checkpoint, public=prefli
             return {"hold": "The packaged CD publication is no longer current."}
         if public() != observed:
             return {"hold": "Public demo identity changed while resolving the pending receipt."}
-        if producer is not None:
+        if producer is not None or final_lookup:
             selection = lookup(args.repository, args.repository_id, args.seed)
             if "id" in selection:
-                if (selection["mode"] == "rollout" and selection["run_id"] == producer["run_id"] and
-                        selection["public"] == observed):
+                if (selection["mode"] == "rollout" and selection["public"] == observed and
+                        (producer is None or selection["run_id"] == producer["run_id"])):
                     return selection
                 return {"hold": "The selected checkpoint differs from the expected pending producer."}
             if selection.get("hold") != PENDING:
@@ -112,12 +112,12 @@ def initial_checkpoint(args, lookup=preflight.discover_checkpoint, public=prefli
         evidence = pending(args.repository, args.repository_id, observed)
         if evidence and "hold" in evidence:
             return evidence
-        if evidence is None and producer is not None:
-            # The run may have completed between discovery and the status read.
-            # Check its receipt once more, without sleeping or accepting another producer.
+        if evidence is None:
+            # Completion can precede even the first in-progress observation.
+            # Recheck the trusted receipt once without waiting; preserve any known producer.
             final_lookup = True
             continue
-        if evidence is None or (producer is not None and evidence != producer):
+        if producer is not None and evidence != producer:
             return selection
         producer = evidence
         wait(WAIT_SECONDS)

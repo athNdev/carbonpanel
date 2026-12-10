@@ -68,6 +68,17 @@ class InitialCheckpointTest(unittest.TestCase):
     def finish(self):
         self.owner.update(status="completed", conclusion="success")
 
+    def test_producer_finishes_before_first_pending_probe(self):
+        def finish_before_probe(*args):
+            self.finish()
+            self.publish()
+            return self.pending(*args)
+
+        result = pending.initial_checkpoint(self.args, self.lookup, lambda: self.observed,
+                                            finish_before_probe, self.cd, self.wait)
+        self.assertEqual((result["mode"], result["run_id"], result["id"]), ("rollout", 81, "82"))
+        self.wait.assert_not_called()
+
     def test_waits_for_receipt_and_approved_first_attempt_to_finish(self):
         def tick(seconds):
             self.assertEqual(seconds, pending.WAIT_SECONDS)
