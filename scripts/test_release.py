@@ -2735,8 +2735,17 @@ class ReviewerHighHardeningTests(unittest.TestCase):
             self.assertIn(f"artifacts?name={artifact}", wait["run"])
             self.assertIn("--jq .total_count 2>/dev/null || true", wait["run"])
             self.assertIn("COUNT=${COUNT:-0}", wait["run"])
+            # A failed or non-numeric query must not reach the integer test.
+            self.assertIn("''|*[!0-9]*) COUNT=0 ;;", wait["run"])
             self.assertEqual(wait["run"].rstrip().splitlines()[-1], "sleep 20")
             self.assertIn(f"{upload_id}.outcome == 'success'", wait["if"])
+            # The settle must be reachable: a wait that succeeds while skipping
+            # the settle is exactly the OSS-553 regression, so pin the loop exit
+            # (break, never exit 0) and that it precedes the settle.
+            loop_body = wait["run"].split("sleep 20")[0]
+            self.assertNotIn("exit 0", wait["run"])
+            self.assertIn("break", loop_body)
+            self.assertIn("exit 1", loop_body)
         self.assertIn("steps.probe_artifact_wait.outcome == 'success'", by_id["deploy"]["if"])
         self.assertIn("steps.rollback_artifact_wait.outcome == 'success'",
                       by_id["rollback_deploy"]["if"])
