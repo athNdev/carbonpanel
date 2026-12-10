@@ -2720,7 +2720,20 @@ def _channel_alias_transition(channel, candidate_commit, candidate_digest,
     if not previous or not previous.get("bound") or previous.get("digest") != bound_digest:
         return "refuse", "alias digest has no verified previous binding", bound_digest
     previous_commit = previous.get("commit", "")
-    if not valid_commit(previous_commit) or previous_commit == candidate_commit:
+    if not valid_commit(previous_commit):
+        return "refuse", "previous binding is not a distinct full-SHA commit", bound_digest
+    # Same-commit rebuild (OSS-554): the channel already publishes this exact
+    # revision at the verified bound digest. A scheduled run that rebuilds an
+    # unchanged main produces a new digest, but the legal end state is
+    # "this commit is already Nightly": there is no alias to move and no
+    # publication to claim. This is NOT a rollback or a refusal. Stable and
+    # docs keep the historical refusal: their digest is identity, not a
+    # rebuild target.
+    if previous_commit == candidate_commit:
+        if channel == "nightly":
+            return ("already-bound",
+                    "nightly is already published for this commit at the verified digest",
+                    bound_digest)
         return "refuse", "previous binding is not a distinct full-SHA commit", bound_digest
     checker = ancestry or commit_is_ancestor
     if not checker(previous_commit, candidate_commit):
