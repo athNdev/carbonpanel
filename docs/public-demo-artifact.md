@@ -269,6 +269,55 @@ reached `state: final` and recorded a promotion receipt. Packaging the candidate
 before that final publication records an unqualified or different receipt and
 fails verification, even if the candidate bytes are correct.
 
+## Cloudflare Workers activation adapter (offline)
+
+`scripts/cloudflare_workers_promotion.py` applies a `verify-promotion` decision
+to a Cloudflare Workers Static Assets script without making a request in its
+tests. Asset upload and archive packaging stay outside this seam: the candidate
+is an already-uploaded Workers version whose `carbonpanel/source-commit`
+annotation is the exact candidate SHA.
+
+`promote` refuses unless:
+
+- the decision is eligible and names the exact `--source-commit`, its packaged
+  Nightly receipt and a different retained last-good commit;
+- the active deployment serves exactly one Workers version at 100% traffic and
+  that version's annotation equals the retained last-good commit, so a
+  deployment that moved after qualification is rejected as stale;
+- the public `demo.json` profile and `sourceRevision` still name the pinned
+  deployment, and `version.json` agrees with its stamp.
+
+It then activates the candidate version, reads the deployment and public identity
+back, and requires both to name the candidate. Read-backs are single-shot: a
+deployment that has not propagated yet fails closed and is rolled back rather
+than silently retried. Any mismatch rolls the active deployment back to the
+pinned version and re-verifies the public identity; a rollback that also fails is
+reported with both errors. The receipt (`carbon-panel-public-demo-cf-promotion/v1`)
+records both Workers version ids, the previous and candidate public stamps, and
+the verified rollback.
+
+```sh
+python3 scripts/cloudflare_workers_promotion.py promote \
+  --qualification promotion-verification.json \
+  --source-commit <full-sha> --version-id <workers-version-id> \
+  --account-id <32-hex> --script-name carbonpanel-demo \
+  --origin https://<demo-host> --output promotion-record.json
+```
+
+The API token is read from `CLOUDFLARE_API_TOKEN`. The host-dependent gate that
+this checkout cannot rehearse is the live account and token, the version upload
+that writes the source annotation, the public HTTPS origin and its propagation
+timing. Every test injects a transport, so no account, network or deployment is
+touched. A legacy deployment without the annotation cannot be pinned and fails
+closed.
+
+The focused tests for the contract and adapter are:
+
+```sh
+python3 -m unittest scripts.test_public_demo_artifact -v
+python3 -m unittest scripts.test_cloudflare_workers_promotion -v
+```
+
 ## Workflow and commands
 
 `.github/workflows/public-demo-artifact.yml` runs after a successful push CI on
