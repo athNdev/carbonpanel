@@ -40,6 +40,23 @@ const SCROLL_KEYS = new Set([
 	'Spacebar'
 ]);
 
+/** True for text-entry targets where Home/End and friends move a caret, not the scroller. */
+function isEditableTarget(target: EventTarget | null): boolean {
+	if (!(target instanceof Element)) return false;
+	if (target.closest('input, textarea, select')) return true;
+	return target.closest('[contenteditable]:not([contenteditable="false"])') !== null;
+}
+
+/** True for controls that activate on Space instead of scrolling the scrollport. */
+function activatesOnSpace(target: EventTarget | null): boolean {
+	if (!(target instanceof Element)) return false;
+	return (
+		target.closest(
+			'button, summary, input[type="button"], input[type="submit"], input[type="reset"], input[type="checkbox"], input[type="radio"], [role="button"]'
+		) !== null
+	);
+}
+
 /** Align `panel` with the top of `scroller` and track its growth until settled. */
 export function trackDeepLinkPanel({
 	panel,
@@ -56,10 +73,18 @@ export function trackDeepLinkPanel({
 	let pollTimer: ReturnType<typeof setInterval> | undefined;
 
 	// Modified combos (browser shortcuts, word-wise extents) are not plain
-	// scrolling; leave them to the platform and keep tracking.
+	// scrolling; leave them to the platform and keep tracking. A key a closer
+	// handler already consumed never scrolled the scrollport, and Home/End in an
+	// editable field or Space on a button act on that control instead
+	// (OSS-547). Only a genuine scroller PageDown, Shift+Space or similar key
+	// should stop alignment; never focus or preventDefault here.
 	function onKeyDown(event: KeyboardEvent) {
+		if (event.defaultPrevented) return;
 		if (event.ctrlKey || event.metaKey || event.altKey) return;
-		if (SCROLL_KEYS.has(event.key)) stop();
+		if (!SCROLL_KEYS.has(event.key)) return;
+		if (isEditableTarget(event.target)) return;
+		if ((event.key === ' ' || event.key === 'Spacebar') && activatesOnSpace(event.target)) return;
+		stop();
 	}
 
 	const stop = () => {

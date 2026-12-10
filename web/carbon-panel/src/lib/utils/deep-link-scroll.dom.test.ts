@@ -170,6 +170,110 @@ test('a scrolling keydown stops tracking and removes the listeners', () => {
 	}
 });
 
+test('Shift+Space on the scrollport still stops tracking', () => {
+	const fixture = mountFixture();
+	try {
+		const event = new KeyboardEvent('keydown', {
+			key: ' ',
+			shiftKey: true,
+			cancelable: true
+		});
+		fixture.scroller.dispatchEvent(event);
+
+		assert.deepEqual(
+			fixture.removed.sort(),
+			['keydown', 'touchmove', 'wheel'],
+			'Shift+Space scrolls up and stops tracking'
+		);
+		assert.equal(event.defaultPrevented, false, 'the helper never prevents default scrolling');
+	} finally {
+		fixture.cleanup();
+		fixture.scroller.remove();
+	}
+});
+
+test('a keydown consumed by a descendant keeps tracking', () => {
+	const fixture = mountFixture();
+	try {
+		const control = document.createElement('div');
+		control.addEventListener('keydown', (event) => event.preventDefault());
+		fixture.panel.appendChild(control);
+		const before = fixture.scrolls.length;
+
+		const event = new KeyboardEvent('keydown', {
+			key: 'PageDown',
+			cancelable: true,
+			bubbles: true
+		});
+		control.dispatchEvent(event);
+
+		assert.equal(event.defaultPrevented, true, 'the descendant consumed the key');
+		assert.deepEqual(fixture.removed, [], 'a consumed key does not stop tracking');
+		assert.equal(fixture.observer.disconnected, false, 'the observer keeps sampling geometry');
+
+		fixture.observer.trigger();
+		assert.ok(fixture.scrolls.length > before, 'alignment still runs after the consumed key');
+	} finally {
+		fixture.cleanup();
+		fixture.scroller.remove();
+	}
+});
+
+test('Home/End inside an editable descendant keeps tracking without moving focus', () => {
+	const fixture = mountFixture();
+	try {
+		const input = document.createElement('input');
+		fixture.panel.appendChild(input);
+		input.focus();
+		const focused = document.activeElement;
+		const before = fixture.scrolls.length;
+
+		for (const key of ['Home', 'End', 'ArrowDown', 'ArrowUp']) {
+			const event = new KeyboardEvent('keydown', { key, cancelable: true, bubbles: true });
+			input.dispatchEvent(event);
+			assert.equal(event.defaultPrevented, false, `'${key}' is left to the editable field`);
+		}
+
+		assert.deepEqual(fixture.removed, [], 'editing keys do not stop tracking');
+		assert.equal(fixture.observer.disconnected, false, 'the observer keeps sampling geometry');
+		assert.equal(document.activeElement, focused, 'the helper does not move focus');
+
+		fixture.observer.trigger();
+		assert.ok(fixture.scrolls.length > before, 'alignment still runs after editing keys');
+	} finally {
+		fixture.cleanup();
+		fixture.scroller.remove();
+	}
+});
+
+test('Space on a button keeps tracking without moving focus', () => {
+	const fixture = mountFixture();
+	try {
+		const button = document.createElement('button');
+		button.type = 'button';
+		fixture.panel.appendChild(button);
+		button.focus();
+		const focused = document.activeElement;
+		const before = fixture.scrolls.length;
+
+		for (const key of [' ', 'Spacebar']) {
+			const event = new KeyboardEvent('keydown', { key, cancelable: true, bubbles: true });
+			button.dispatchEvent(event);
+			assert.equal(event.defaultPrevented, false, `'${key}' is left to the button`);
+		}
+
+		assert.deepEqual(fixture.removed, [], 'Space activation does not stop tracking');
+		assert.equal(fixture.observer.disconnected, false, 'the observer keeps sampling geometry');
+		assert.equal(document.activeElement, focused, 'the helper does not move focus');
+
+		fixture.observer.trigger();
+		assert.ok(fixture.scrolls.length > before, 'alignment still runs after Space on a button');
+	} finally {
+		fixture.cleanup();
+		fixture.scroller.remove();
+	}
+});
+
 test('non-scrolling or modified keydowns keep tracking', () => {
 	const fixture = mountFixture();
 	try {
