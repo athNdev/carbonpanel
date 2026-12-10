@@ -6,6 +6,7 @@
 package worldview
 
 import (
+	"errors"
 	"testing"
 	"time"
 )
@@ -69,6 +70,11 @@ func TestSessionRegistryCapacityFixture(t *testing.T) {
 	}
 	if key, expires := r.Issue("srv-c", "world-c", "user-c", time.Minute); key != "" || !expires.IsZero() {
 		t.Fatalf("issue beyond ceiling = %q, %v; want empty refusal", key, expires)
+	}
+	// The internal path keeps the refusal typed so the RPC handler can map it
+	// to resource-exhausted instead of an indistinguishable empty key.
+	if key, expires, err := r.issue("srv-c", "world-c", "user-c", time.Minute, nativeScope{}, false); key != "" || !expires.IsZero() || !errors.Is(err, ErrSessionCapacity) {
+		t.Fatalf("internal issue beyond ceiling = %q, %v, %v; want ErrSessionCapacity", key, expires, err)
 	}
 	if r.Len() != 2 {
 		t.Fatalf("registry len = %d, want 2 after refusal", r.Len())

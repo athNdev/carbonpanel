@@ -8,8 +8,19 @@ package worldview
 import (
 	"crypto/rand"
 	"encoding/base64"
+	"errors"
 	"sync"
 	"time"
+)
+
+var (
+	// ErrSessionCapacity reports that the registry is at its live-session
+	// ceiling and refused to issue a new map key. Callers should surface this
+	// as a retryable resource-exhausted condition, not an internal failure.
+	ErrSessionCapacity = errors.New("worldview: map session capacity reached")
+	// errSessionKeyGeneration reports that key entropy was unavailable. It is a
+	// hard failure distinct from a capacity refusal.
+	errSessionKeyGeneration = errors.New("worldview: map session key generation failed")
 )
 
 // session binds an opaque map key to one user and one concrete world. The key
@@ -47,20 +58,25 @@ func NewSessionRegistry() *SessionRegistry {
 // Issue creates a new key. serverID/userID must be non-empty; callers derive
 // them from the authenticated RPC context rather than from request input. It
 // returns an empty key when key entropy is unavailable or the registry is at
-// capacity; existing sessions remain resolvable until they expire.
+// capacity; existing sessions remain resolvable until they expire. Callers
+// that need to distinguish the two failures can use issue.
 func (r *SessionRegistry) Issue(serverID, worldKey, userID string, ttl time.Duration) (string, time.Time) {
-	return r.issue(serverID, worldKey, userID, ttl, nativeScope{}, false)
+	key, expires, _ := r.issue(serverID, worldKey, userID, ttl, nativeScope{}, false)
+	return key, expires
 }
 
-func (r *SessionRegistry) issue(serverID, worldKey, userID string, ttl time.Duration, native nativeScope, discovered bool) (string, time.Time) {
+// issue is the internal issuance path. It reports ErrSessionCapacity when the
+// registry is full and errSessionKeyGeneration when key entropy is unavailable
+// so the RPC handler can map each to the right client-visible code.
+func (r *SessionRegistry) issue(serverID, worldKey, userID string, ttl time.Duration, native nativeScope, discovered bool) (string, time.Time, error) {
 	if ttl <= 0 {
 		ttl = DefaultSessionTTL
 	}
 	buf := make([]byte, 32)
 	if _, err := rand.Read(buf); err != nil {
-		// crypto/rand failure is a hard failure; return an empty key so the
-		// caller reports an unavailable session rather than a predictable one.
-		return "", time.Time{}
+		// crypto/rand failure is a hard failure; return no key so the caller
+		// reports an unavailable session rather than a predictable one.
+		return "", time.Time{}, errSessionKeyGeneration
 	}
 	key := base64.RawURLEncoding.EncodeToString(buf)
 	now := r.currentTime()
@@ -72,10 +88,10 @@ func (r *SessionRegistry) issue(serverID, worldKey, userID string, ttl time.Dura
 	defer r.mu.Unlock()
 	r.cleanupLocked(now)
 	if r.limit > 0 && len(r.byKey) >= r.limit {
-		return "", time.Time{}
+		return "", time.Time{}, ErrSessionCapacity
 	}
 	r.byKey[key] = s
-	return key, s.Expires
+	return key, s.Expires, nil
 }
 
 // Resolve returns a live session or ok=false. Expired keys are removed and
