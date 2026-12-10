@@ -157,7 +157,7 @@ var FamilyStreamAudit = []FamilyStreamSurface{
 		Sources: []string{
 			"internal/rpc/server.go:315:mux.Handle(\"/api/v1/servers/\"",
 			"internal/rpc/handlers/mod_browse_deprecated.go:33:func (h *DeprecatedModBrowseHandler) ServeHTTP",
-			"internal/rbac/mapping.go:160:ObjectIDField: \"server_id\"",
+			"internal/rbac/mapping.go:161:ObjectIDField: \"server_id\"",
 		},
 	},
 	{
@@ -169,7 +169,7 @@ var FamilyStreamAudit = []FamilyStreamSurface{
 		Sources: []string{
 			"internal/rpc/server.go:315:mux.Handle(\"/api/v1/servers/\"",
 			"internal/rpc/handlers/mod_browse_deprecated.go:33:func (h *DeprecatedModBrowseHandler) ServeHTTP",
-			"internal/rbac/mapping.go:161:ObjectIDField: \"server_id\"",
+			"internal/rbac/mapping.go:162:ObjectIDField: \"server_id\"",
 		},
 	},
 	{
@@ -181,7 +181,7 @@ var FamilyStreamAudit = []FamilyStreamSurface{
 		Sources: []string{
 			"internal/rpc/server.go:315:mux.Handle(\"/api/v1/servers/\"",
 			"internal/rpc/handlers/mod_browse_deprecated.go:33:func (h *DeprecatedModBrowseHandler) ServeHTTP",
-			"internal/rbac/mapping.go:162:ObjectIDField: \"server_id\"",
+			"internal/rbac/mapping.go:163:ObjectIDField: \"server_id\"",
 		},
 	},
 	{
