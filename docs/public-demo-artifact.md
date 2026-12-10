@@ -269,6 +269,28 @@ reached `state: final` and recorded a promotion receipt. Packaging the candidate
 before that final publication records an unqualified or different receipt and
 fails verification, even if the candidate bytes are correct.
 
+## Cloudflare Workers version upload (offline)
+
+`scripts/cloudflare_workers_version_upload.py` supplies the provider used by
+`upload_qualified_version` in `scripts/cloudflare_workers_upload_proof.py`.
+It requires an injected HTTP transport. It registers every qualified static
+file in one asset manifest, uploads the requested hash buckets using the
+session bearer, and attaches the resulting completion token to a new version.
+The upload proof then reads the UUID and annotations back from the same
+account and script. Creating a version leaves the active deployment in place.
+[Direct uploads](https://developers.cloudflare.com/workers/static-assets/direct-upload/)
+and [version creation](https://developers.cloudflare.com/api/workers/legacy/scripts/versions/methods/create/)
+describe the wire contract.
+
+The version packages the reviewed static host with one `ASSETS` binding.
+Worker-first routing gives the host control of GET, HEAD, reserved paths and
+the SPA fallback. The uploaded file set supplies exact static paths and inline
+CSP hashes. The checked-in browser-gate matrix supplies the allowed UI routes.
+Use the matrix from the candidate checkout when assembling its host. Asset
+binding redirects and provider-level fallback are disabled, so an absent
+asset or unknown route returns the host's JSON 404. The transport tests also
+execute the generated host in Node with a local asset binding.
+
 ## Cloudflare Workers activation adapter (offline)
 
 `scripts/cloudflare_workers_promotion.py` applies a `verify-promotion` decision

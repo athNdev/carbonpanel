@@ -8,16 +8,16 @@ code_refs:
   - .github/workflows/public-demo-artifact.yml
   - scripts/public_demo_artifact.py
   - scripts/cloudflare_workers_promotion.py
+  - scripts/cloudflare_workers_version_upload.py
+  - scripts/demo-gate/workers-static-host.mjs
   - scripts/test_public_demo_artifact.py
   - scripts/test_cloudflare_workers_promotion.py
   - scripts/web-demo-build.sh
   - scripts/demo-gate/write-manifest.mjs
   - docs/public-demo-artifact.md
 sources:
-  - title: Public demo artifact contract
-    resource: ../../docs/public-demo-artifact.md
-  - title: ADR 0059
-    resource: ../../docs/adr/0059-public-demo-nightly-artifact.md
+  - { title: Public demo artifact contract, resource: ../../docs/public-demo-artifact.md }
+  - { title: ADR 0059, resource: ../../docs/adr/0059-public-demo-nightly-artifact.md }
 ---
 
 # Decision
@@ -43,13 +43,13 @@ sources:
 - Retain the prior qualified manifest, archive and receipt; the candidate must
   descend from it. On failure restore the retained bytes and revalidate, never
   rebuilding a historical SHA.
-- The lane is read-only and independent of `pages-deploy`, Stable scheduling,
-  `/docs/candidate/<sha>/` and every Pages writer. It uploads only a
-  `public-demo-<full-sha>` staging artifact; it performs no deploy, registry alias,
-  release, DNS or credential creation.
+- The read-only lane uploads only a `public-demo-<full-sha>` staging artifact.
+  It is independent of Pages, Stable scheduling and `/docs/candidate/<sha>/` and performs no deploy, registry alias, release, DNS or credential creation.
 - Cloudflare Workers activation requires explicit numeric 100% traffic, prefers
   deployment ids, rolls back only its candidate, and reconciles ambiguous
   rollbacks read-only; callers serialize; provider and public must agree.
+- Version creation uploads verified assets and reads back the UUID and annotations through an injected transport.
+  Worker-first routing uses one ASSETS binding, matrix UI routes and candidate-derived CSP hashes.
 
 # Read next
 
