@@ -416,9 +416,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           BOOTSTRAP_ID: ${{ vars.PUBLIC_DEMO_LAST_GOOD_ARTIFACT_ID }}
           REPOSITORY_ID: ${{ github.event.repository.id }}
+          CD_RUN: ${{ needs.qualify.outputs.run_id }}
+          CD_ARTIFACT: ${{ needs.qualify.outputs.artifact_id }}
         run: |
-          python3 -m scripts.public_demo_preflight discover-checkpoint --bootstrap-id "$BOOTSTRAP_ID" \
+          python3 -m scripts.public_demo_pending_checkpoint resolve --seed "$BOOTSTRAP_ID" \
+            --attempt "$GITHUB_RUN_ATTEMPT" --cd-run "$CD_RUN" --cd-artifact "$CD_ARTIFACT" \
             --repository "$GITHUB_REPOSITORY" --repository-id "$REPOSITORY_ID" \
+            --package .public-demo/preflight \
             --output .public-demo/decision/checkpoint.json >> "$GITHUB_OUTPUT"
       - name: Download the selected immutable deployment checkpoint
         if: steps.checkpoint.outputs.id != ''

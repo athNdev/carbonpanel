@@ -400,6 +400,16 @@ When multiple approved receipts match the public source, discovery holds
 until the operator pins one of those vetted immutable artifacts. With no
 approved routine receipt, the explicit seed must match the public source.
 
+The first CD-triggered packaging attempt can observe a new public version
+while its approved rollout is still retaining the checkpoint. It waits up to
+six five-second intervals when one immutable activation intent identifies the
+exact public source and version and the approved rollout's activation step
+has started. Each lookup checks the original CD publication and public stamp.
+Only the successful first attempt of that same rollout can supply the receipt.
+Missing intent evidence, multiple plausible producers, stale Nightly, or an
+expired wait leaves the package on hold. All lookups run in the original
+read-only packaging job.
+
 The bundle must contain exactly one each of `public-demo-<sha>.zip`,
 `public-demo-archive.json`, `public-demo-manifest.json` and
 `promotion-record.json`. The Workers adapter's acknowledged record must

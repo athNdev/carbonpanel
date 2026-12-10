@@ -102,7 +102,8 @@ jobs:
             scripts.test_public_demo_artifact scripts.test_public_demo_preflight scripts.test_public_demo_checkpoint \
             scripts.test_cloudflare_workers_promotion scripts.test_cloudflare_workers_version_upload \
             scripts.test_cloudflare_workers_upload_proof scripts.test_public_demo_worker_rollout \
-            scripts.test_public_demo_activation_intent scripts.test_public_demo_requalification
+            scripts.test_public_demo_activation_intent scripts.test_public_demo_requalification \
+            scripts.test_public_demo_pending_checkpoint
 
       # The full directory run also includes gate-browser.test.mjs, which drives
       # Chromium. This step keeps only the unit suites; the artifact gate below
