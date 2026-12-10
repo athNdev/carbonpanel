@@ -4,7 +4,7 @@ title: Protected public demo Worker rollout
 description: Promote a specific successful Nightly demo package through a protected Worker rollout.
 status: stable
 owners: [oss-runtime]
-code_refs: [.github/workflows/public-demo-worker-rollout.yml, scripts/public_demo_worker_rollout.py, scripts/public_demo_activation_intent.py, scripts/test_public_demo_worker_rollout.py, scripts/test_public_demo_activation_intent.py]
+code_refs: [.github/workflows/public-demo-worker-rollout.yml, .github/workflows/public-demo-serialized-activation.yml, scripts/public_demo_requalification.py, scripts/public_demo_worker_rollout.py, scripts/public_demo_activation_intent.py, scripts/test_public_demo_worker_rollout.py, scripts/test_public_demo_activation_intent.py]
 sources:
   - title: Interrupted activation recovery
     resource: ../../docs/public-demo-activation-recovery.md
@@ -23,8 +23,10 @@ match the current qualified Nightly source and digest. A separate
 job uses explicit protected-environment approval and a scoped Workers token.
 A rollout rerun cannot reuse an earlier approval. The job rechecks candidate,
 rollback bytes and live Nightly before uploading, then checks Nightly again
-before activating. Only qualified activation jobs join the bounded Worker
-queue. An out-of-order event must still match qualified Nightly after waiting.
+before activating. Only qualified packages join the bounded Worker queue,
+which covers requalification, environment review and activation. A newly served
+checkpoint permits one preflight on the same CD receipt and archive before
+approval. An out-of-order event must still match qualified Nightly after waiting.
 Worker-only serialization and the adapter's deployment
 ownership check keep unrelated releases outside the transaction.
 

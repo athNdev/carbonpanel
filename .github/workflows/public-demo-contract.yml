@@ -19,6 +19,7 @@ on:
       - '.github/workflows/public-demo-artifact.yml'
       - '.github/workflows/public-demo-contract.yml'
       - '.github/workflows/public-demo-worker-rollout.yml'
+      - '.github/workflows/public-demo-serialized-activation.yml'
       - 'proto/carbonpanel/v1/**'
       - 'scripts/demo-gate/**'
       - 'scripts/manual-review/e2e/bun.lock'
@@ -42,6 +43,7 @@ on:
       - '.github/workflows/public-demo-artifact.yml'
       - '.github/workflows/public-demo-contract.yml'
       - '.github/workflows/public-demo-worker-rollout.yml'
+      - '.github/workflows/public-demo-serialized-activation.yml'
       - 'proto/carbonpanel/v1/**'
       - 'scripts/demo-gate/**'
       - 'scripts/manual-review/e2e/bun.lock'
@@ -100,7 +102,7 @@ jobs:
             scripts.test_public_demo_artifact scripts.test_public_demo_preflight scripts.test_public_demo_checkpoint \
             scripts.test_cloudflare_workers_promotion scripts.test_cloudflare_workers_version_upload \
             scripts.test_cloudflare_workers_upload_proof scripts.test_public_demo_worker_rollout \
-            scripts.test_public_demo_activation_intent
+            scripts.test_public_demo_activation_intent scripts.test_public_demo_requalification
 
       # The full directory run also includes gate-browser.test.mjs, which drives
       # Chromium. This step keeps only the unit suites; the artifact gate below

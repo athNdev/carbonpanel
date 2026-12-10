@@ -184,7 +184,10 @@ class WorkerRolloutTest(unittest.TestCase):
     def test_workflow_keeps_approvals_and_credentials_separate_from_browser_gate(self):
         workflow = (Path(__file__).resolve().parents[1] /
                     ".github/workflows/public-demo-worker-rollout.yml").read_text(encoding="utf-8-sig")
-        qualify, activate = workflow.split("\n  activate:", 1)
+        qualify, queue = workflow.split("\n  activate:", 1)
+        serialized = (Path(__file__).resolve().parents[1] /
+                      ".github/workflows/public-demo-serialized-activation.yml").read_text(encoding="utf-8-sig")
+        refresh, activate = serialized.split("\n  activate:", 1)
         self.assertIn("vars.PUBLIC_DEMO_AUTOMATIC_ROLLOUT == 'true'", qualify)
         self.assertIn("${{ github.event.workflow_run.workflow_id }}", qualify)
         self.assertIn("github.event.workflow_run.event == 'workflow_run'", qualify)
@@ -195,7 +198,11 @@ class WorkerRolloutTest(unittest.TestCase):
         self.assertNotIn("PUBLIC_DEMO_WORKERS_TOKEN", qualify)
         self.assertNotIn("environment: public-demo", qualify)
         self.assertNotIn("concurrency:", qualify)
-        self.assertIn("queue: max", activate)
+        self.assertIn("queue: max", queue)
+        self.assertIn("uses: ./.github/workflows/public-demo-serialized-activation.yml", queue)
+        self.assertNotIn("PUBLIC_DEMO_WORKERS_TOKEN", refresh)
+        self.assertNotIn("concurrency:", activate)
+        self.assertIn("needs.refresh.outputs.evidence", activate)
         self.assertIn("steps.publication.outputs.current == 'true'", qualify)
         self.assertIn("pin-channel-receipt", qualify)
         self.assertLess(activate.index("reconcile-publication"), activate.index("secrets.PUBLIC_DEMO_WORKERS_TOKEN"))
@@ -203,5 +210,5 @@ class WorkerRolloutTest(unittest.TestCase):
         self.assertLess(activate.index("/approvals"), activate.index("secrets.PUBLIC_DEMO_WORKERS_TOKEN"))
         self.assertIn("run-id: ${{ github.event.workflow_run.id }}", activate)
         self.assertIn("if: steps.rollout.outputs.action == 'promote'", activate)
-        self.assertNotIn("actions: write", workflow)
-        self.assertNotIn("workflow_dispatch:", workflow)
+        self.assertNotIn("actions: write", workflow + serialized)
+        self.assertNotIn("workflow_dispatch:", workflow + serialized)

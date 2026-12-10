@@ -439,15 +439,22 @@ with its required reviewers. Keep `PUBLIC_DEMO_WORKERS_TOKEN` scoped to
 that environment and set
 `PUBLIC_DEMO_WORKERS_ACCOUNT_ID` there. The job verifies configuration before
 requesting approval and requires an explicit approval recorded by GitHub
-before invoking the credentialed adapter. A retry starts with a fresh
-packaging workflow run, so an old rollout approval cannot be reused.
+before invoking the credentialed adapter. Approval covers the selected
+preflight artifact and its immutable package.
 
-Only eligible activation jobs share the Worker concurrency group. GitHub's
-bounded pending queue retains waiting jobs even when events arrive out of
-order. After queueing and approval, activation re-downloads the approved
-immutable inputs, reconciles the CD receipt with current qualified Nightly
-and resolves the checkpoint again. A changed receipt or checkpoint holds
-before upload. It checks live Nightly before uploading.
+Only eligible packages enter the bounded Worker queue. The serialized
+workflow checks current Nightly and the served checkpoint before requesting
+approval. An unchanged checkpoint reuses the original preflight. When a
+preceding rollout advanced the checkpoint toward the candidate, one fresh
+preflight can qualify the same archive, manifest and CD receipt against the
+new rollback bytes. The reviewer sees the original and revised artifact IDs.
+A superseded Nightly, an already-served identical archive or an unverified
+checkpoint produces no deployment request. The check runs within the original
+workflow run and does not enqueue another event.
+
+The queue remains held through approval and activation. Activation downloads
+the selected immutable evidence from its actual producer run, checks the CD
+receipt again, and holds before upload if the checkpoint changed after review.
 The upload binds the resulting Workers version to the archive, manifest and
 reviewed Worker modules. Another live Nightly check precedes activation.
 Rollout serializes changes to the demo Worker and verifies the public source
