@@ -43,10 +43,10 @@ sources:
 - Retain the prior qualified manifest, archive and receipt; the candidate must
   descend from it. On failure restore the retained bytes and revalidate, never
   rebuilding a historical SHA.
-- The read-only lane uploads the staging package and a retained promote/hold/error decision.
-  A repository-pinned artifact must bind real rollback bytes to an acknowledged Workers deployment.
-  Missing checkpoints and stale Nightlies hold; malformed evidence fails. All Pages writers,
-  Stable scheduling, registries, DNS and credentials stay outside this preflight.
+- The read-only lane retains a staging package and a promote/hold/error decision.
+  A pinned checkpoint binds verified rollback bytes and their public demo version to an
+  acknowledged Workers deployment. Missing checkpoints and stale Nightlies hold; malformed
+  evidence fails. Pages, Stable scheduling, registries, DNS and credentials stay outside preflight.
 - Cloudflare Workers activation requires explicit numeric 100% traffic, prefers
   deployment ids, rolls back only its candidate, and reconciles ambiguous
   rollbacks read-only; callers serialize; provider and public must agree.

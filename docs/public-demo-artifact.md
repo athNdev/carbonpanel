@@ -367,7 +367,9 @@ from this repository's main branch. Its bundle must contain exactly one each
 of `public-demo-<sha>.zip`, `public-demo-archive.json`, `public-demo-manifest.json`
 and `promotion-record.json`. The last file must be the Workers adapter's actual
 acknowledged promotion record with matching deployed and public identities.
-The verifier compares its archive and manifest hashes with the retained bytes.
+The verifier compares its archive and manifest hashes with the retained bytes
+and requires its public version to match the retained archive's verified
+`demo.json` stamp.
 The staging lane cannot issue this record or set the pointer. The deployment
 owner must designate the currently served version after each verified switch
 or restore. A first legacy rollout remains on hold until a qualified v2

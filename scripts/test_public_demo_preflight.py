@@ -39,8 +39,10 @@ class PreflightTest(unittest.TestCase):
         prior = "d" * 40
         decision = fake.qualification(previous, prior)
         decision["candidate"].update(archive_sha256=archive_digest, manifest_sha256=manifest_digest)
+        demo_version = artifact.read_json(manifest)["demo_stamp"]["version"]
         provider = fake.MockWorkers(current_commit=prior, candidate_commit=previous,
-                                    candidate_archive=archive_digest, candidate_manifest=manifest_digest)
+                                    candidate_archive=archive_digest, candidate_manifest=manifest_digest,
+                                    candidate_identity=fake.identity(previous, demo_version))
         self.record = self.retained / "promotion-record.json"
         artifact.write_json(self.record, workers.promote(decision, fake.NEW_VERSION, provider, previous))
         self.output = root / "decision" / "decision.json"
@@ -59,6 +61,19 @@ class PreflightTest(unittest.TestCase):
         checked = artifact.read_json(self.output.parent / "promotion-verification.json")
         self.assertTrue(checked["rollback"]["receipt_checked"])
         self.assertEqual(checked["last_good"]["source_commit"], fixtures.OTHER_COMMIT)
+        self.assertEqual(checked["rollback"]["archive"]["demo_version"],
+                         artifact.read_json(self.record)["public"]["version"])
+
+    def test_checkpoint_refuses_a_public_version_that_disagrees_with_archived_demo(self):
+        original = artifact.read_json(self.record)
+        for version in ("different-public-demo-version", {"version": original["public"]["version"]}):
+            with self.subTest(version=version):
+                record = {**original, "public": {**original["public"], "version": version}}
+                artifact.write_json(self.record, record)
+                self.assertEqual(self.decide(), (1, "error"))
+                decision = artifact.read_json(self.output)
+                self.assertIn("public version disagrees with the retained demo stamp", decision["reason"])
+                self.assertFalse((self.output.parent / "promotion-verification.json").exists())
 
     def test_missing_checkpoint_and_stale_nightly_hold_with_receipt(self):
         self.assertEqual(self.decide(retained=False), (0, "hold"))

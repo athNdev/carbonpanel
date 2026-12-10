@@ -85,7 +85,7 @@ def preflight(args):
         previous_archive = unique(retained, f"public-demo-{previous_sha}.zip")
         previous_sidecar = unique(retained, artifact.ARCHIVE_RECEIPT_NAME)
         last_good, verified = artifact.verify_retained_rollback(previous_manifest, previous_archive, previous_sidecar)
-        artifact.check_retained_receipt(proof, last_good, verified["sha256"])
+        artifact.check_retained_receipt(proof, last_good, verified)
     check = artifact.recheck(argparse.Namespace(
         manifest=manifest, artifact=manifest.parent, nightly_receipt=args.live_index, nightly_url=None,
         last_good_manifest=previous_manifest, checked_at=None, require_eligible=False,
