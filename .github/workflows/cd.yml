@@ -799,16 +799,21 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # deploy-pages resolves artifact_name against the run's artifact list.
-          # Immediately after finalize that list can still be stale and the
-          # action fails with "No artifacts named ... were found" (OSS-552:
-          # the 04:05 AEDT Nightly transaction lost the final deploy this way).
-          # Poll the API until the artifact is listed.
+          # deploy-pages does not resolve artifact_name through this REST list: it
+          # asks the Actions artifact service (twirp ListArtifacts), which lags the
+          # REST list by a few seconds. Polling REST alone proves too little, and
+          # deploy-pages then fails with "No artifacts named ... were found"
+          # (OSS-552). So poll REST until the artifact is listed, then let the
+          # artifact service settle before the deploy reads it (OSS-553: run
+          # 48468307698 listed the probe over REST at 04:04:05Z, deploy-pages saw
+          # only the dockerbuild artifact one second later, and github-pages-prior
+          # deployed 4s after its own upload).
           for attempt in 1 2 3 4 5 6; do
-            COUNT=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts?name=github-pages-nightly-probe" --jq .total_count)
+            COUNT=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts?name=github-pages-nightly-probe" --jq .total_count 2>/dev/null || true)
+            COUNT=${COUNT:-0}
             if [ "$COUNT" -ge 1 ]; then
               echo "github-pages-nightly-probe is visible to the artifacts API (attempt $attempt)"
-              exit 0
+              break
             fi
             if [ "$attempt" -eq 6 ]; then
               echo "::error::artifact github-pages-nightly-probe was not visible to the artifacts API after 6 attempts (~60s); refusing to call deploy-pages against a stale artifact list"
@@ -817,6 +822,7 @@ jobs:
             echo "::warning::github-pages-nightly-probe not yet listed (total_count=${COUNT}); retrying in 10s"
             sleep 10
           done
+          sleep 20
       - name: Deploy the off-path Nightly candidate probe
         id: deploy
         if: steps.probe_artifact_wait.outcome == 'success'
@@ -968,17 +974,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # deploy-pages resolves artifact_name against the run's artifact list.
-          # Immediately after finalize that list can still be stale and the
-          # action fails with "No artifacts named ... were found" (OSS-552: the
-          # 04:05 AEDT Nightly transaction lost the final deploy this way, 0.8s
-          # after finalize). Poll the API until the default github-pages
-          # artifact is listed.
+          # Same two-phase wait as the probe: REST visibility, then a bounded
+          # settle for the Actions artifact service that deploy-pages actually
+          # reads (OSS-552, OSS-553).
           for attempt in 1 2 3 4 5 6; do
-            COUNT=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts?name=github-pages" --jq .total_count)
+            COUNT=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts?name=github-pages" --jq .total_count 2>/dev/null || true)
+            COUNT=${COUNT:-0}
             if [ "$COUNT" -ge 1 ]; then
               echo "github-pages is visible to the artifacts API (attempt $attempt)"
-              exit 0
+              break
             fi
             if [ "$attempt" -eq 6 ]; then
               echo "::error::artifact github-pages was not visible to the artifacts API after 6 attempts (~60s); refusing to call deploy-pages against a stale artifact list"
@@ -987,6 +991,7 @@ jobs:
             echo "::warning::github-pages not yet listed (total_count=${COUNT}); retrying in 10s"
             sleep 10
           done
+          sleep 20
       - name: Deploy the final canonical artifact
         id: final_deploy
         if: steps.final_artifact_wait.outcome == 'success'
@@ -1094,15 +1099,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # deploy-pages resolves artifact_name against the run's artifact list.
-          # Immediately after finalize that list can still be stale and the
-          # action fails with "No artifacts named ... were found" (OSS-538:
-          # 0.47s after finalize). Poll the API until the artifact is listed.
+          # Same two-phase wait as the probe and canonical seams, including the
+          # bounded settle for the artifact service deploy-pages reads (OSS-538,
+          # OSS-553). This lane runs after a failure, so a transient REST error
+          # must not abort it.
           for attempt in 1 2 3 4 5 6; do
-            COUNT=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts?name=github-pages-prior" --jq .total_count)
-            if [ "$COUNT" -eq 1 ]; then
+            COUNT=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts?name=github-pages-prior" --jq .total_count 2>/dev/null || true)
+            COUNT=${COUNT:-0}
+            if [ "$COUNT" -ge 1 ]; then
               echo "github-pages-prior is visible to the artifacts API (attempt $attempt)"
-              exit 0
+              break
             fi
             if [ "$attempt" -eq 6 ]; then
               echo "::error::artifact github-pages-prior was not visible to the artifacts API after 6 attempts (~60s); refusing to call deploy-pages against a stale artifact list"
@@ -1111,6 +1117,7 @@ jobs:
             echo "::warning::github-pages-prior not yet listed (total_count=${COUNT}); retrying in 10s"
             sleep 10
           done
+          sleep 20
       - name: Deploy the exact prior docs bytes
         id: rollback_deploy
         if: always() && steps.rollback_artifact_wait.outcome == 'success'
