@@ -508,7 +508,9 @@ class PublicDemoArtifactTest(unittest.TestCase):
             "receipt": str(self.root / "bundle.json"),
             "source_commit": COMMIT,
             "nightly_receipt": str(self.receipt),
-            "last_good_manifest": str(self.root / "previous-manifest.json"),
+            "last_good_manifest": str(self.root / "previous-artifact" / artifact.MANIFEST_NAME),
+            "last_good_archive": str(self.root / "previous.zip"),
+            "last_good_archive_receipt": str(self.root / "previous-archive.json"),
             "last_good_receipt": None,
             "verified_at": "2026-12-10T00:00:00Z",
             "output": str(self.root / "verification.json"),
@@ -517,39 +519,28 @@ class PublicDemoArtifactTest(unittest.TestCase):
         return argparse.Namespace(**values)
 
     def write_last_good(self):
-        manifest = {
-            "schema": artifact.SCHEMA,
-            "build_profile": artifact.PROFILE,
-            "source": {
-                "commit": OTHER_COMMIT,
-                "ref": "refs/heads/main",
-                "ci": {
-                    "workflow": "ci.yml",
-                    "run_id": "9876543210",
-                    "sha": OTHER_COMMIT,
-                    "event": "push",
-                    "ref": "refs/heads/main",
-                    "status": "completed",
-                    "conclusion": "success",
-                },
-            },
-            "nightly_receipt": {
-                "commit": OTHER_COMMIT,
-                "digest": OTHER_DIGEST,
-                "state": "final",
-                "promoted": True,
-                "receipt": "final-" + OTHER_COMMIT,
-            },
-            "artifact": {"asset_sha256": "sha256:" + "4" * 64},
-        }
-        path = self.root / "previous-manifest.json"
-        path.write_text(json.dumps(manifest), encoding="utf-8")
+        # A real retained v2 artifact: package and archive a different commit so
+        # the rollback bytes can be re-hashed rather than assumed.
+        site = self.root / "previous-site"
+        write_demo_build(site, source=OTHER_COMMIT)
+        nightly = self.root / "previous-nightly.json"
+        nightly.write_text(json.dumps(version_index(commit=OTHER_COMMIT, digest=OTHER_DIGEST)),
+                           encoding="utf-8")
+        output = self.root / "previous-artifact"
+        artifact.package(self.package_args(
+            site=str(site), output=str(output), source_commit=OTHER_COMMIT,
+            ci_sha=OTHER_COMMIT, ci_run_id="9876543210",
+            nightly_receipt=str(nightly)))
+        packed = artifact.archive(argparse.Namespace(
+            artifact=str(output), output=str(self.root / "previous.zip"),
+            receipt=str(self.root / "previous-archive.json")))
+        path = output / artifact.MANIFEST_NAME
         receipt = {
             "schema": "carbon-panel-public-demo-promotion/v1",
             "action": "promote",
             "source_commit": OTHER_COMMIT,
-            "asset_sha256": manifest["artifact"]["asset_sha256"],
-            "manifest_sha256": artifact.sha256_file(path),
+            "asset_sha256": packed["artifact"]["asset_sha256"],
+            "manifest_sha256": packed["manifest"]["sha256"],
         }
         receipt_path = self.root / "previous-receipt.json"
         receipt_path.write_text(json.dumps(receipt), encoding="utf-8")
@@ -580,6 +571,10 @@ class PublicDemoArtifactTest(unittest.TestCase):
         self.assertEqual(result["candidate"]["nightly_receipt"]["receipt"], "final-" + COMMIT)
         self.assertEqual(result["last_good"]["source_commit"], OTHER_COMMIT)
         self.assertEqual(result["last_good"]["manifest_sha256"], retained["manifest_sha256"])
+        self.assertEqual(result["rollback"]["archive"]["sha256"],
+                         artifact.sha256_file(self.root / "previous.zip"))
+        self.assertEqual(result["rollback"]["archive"]["manifest_sha256"],
+                         retained["manifest_sha256"])
         self.assertTrue(result["rollback"]["receipt_checked"])
         self.assertTrue((self.root / "verification.json").is_file())
 
@@ -634,6 +629,55 @@ class PublicDemoArtifactTest(unittest.TestCase):
                     artifact.verify_promotion(
                         self.verify_args(last_good_receipt=str(receipt_path)))
 
+    def test_verify_promotion_requires_retained_archive_bytes(self):
+        self.write_promotion_archive()
+        self.write_last_good()
+        archive_path = self.root / "previous.zip"
+        archive_path.unlink()
+        with self.assertRaisesRegex(artifact.ArtifactError,
+                                    "retained last-good archive does not exist"):
+            artifact.verify_promotion(self.verify_args())
+        self.assertFalse(archive_path.exists(),
+                         "verification must not synthesize a rollback archive")
+
+    def test_verify_promotion_requires_retained_archive_flags(self):
+        self.write_promotion_archive()
+        self.write_last_good()
+        for field, message in (
+            ("last_good_archive", "--last-good-archive is required"),
+            ("last_good_archive_receipt", "--last-good-archive-receipt is required"),
+        ):
+            with self.subTest(field=field):
+                with self.assertRaisesRegex(artifact.ArtifactError, message):
+                    artifact.verify_promotion(self.verify_args(**{field: None}))
+
+    def test_verify_promotion_refuses_retained_archive_tampering(self):
+        self.write_promotion_archive()
+        self.write_last_good()
+        with open(self.root / "previous.zip", "ab") as stream:
+            stream.write(b"tamper")
+        with self.assertRaisesRegex(artifact.ArtifactError, "archive hash disagrees"):
+            artifact.verify_promotion(self.verify_args())
+
+    def test_verify_promotion_refuses_retained_manifest_drift(self):
+        self.write_promotion_archive()
+        manifest_path, _, _ = self.write_last_good()
+        manifest = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
+        # Same identity, different bytes: the retained archive pins the original
+        # manifest hash, so the separately retained manifest must stay identical.
+        Path(manifest_path).write_text(json.dumps(manifest, indent=4) + "\n", encoding="utf-8")
+        with self.assertRaisesRegex(artifact.ArtifactError, "archive manifest disagrees"):
+            artifact.verify_promotion(self.verify_args())
+
+    def test_verify_promotion_refuses_archive_for_another_commit(self):
+        self.write_promotion_archive()
+        self.write_last_good()
+        # The candidate archive cannot double as the retained rollback pair.
+        with self.assertRaisesRegex(artifact.ArtifactError, "archive source disagrees"):
+            artifact.verify_promotion(self.verify_args(
+                last_good_archive=str(self.root / "bundle.zip"),
+                last_good_archive_receipt=str(self.root / "bundle.json")))
+
     def test_verify_promotion_refuses_tampered_archive_and_reused_last_good(self):
         self.write_promotion_archive()
         self.write_last_good()
@@ -645,7 +689,9 @@ class PublicDemoArtifactTest(unittest.TestCase):
         self.write_promotion_archive()
         with self.assertRaisesRegex(artifact.ArtifactError, "different source commit"):
             artifact.verify_promotion(self.verify_args(
-                last_good_manifest=str(self.root / "artifact" / artifact.MANIFEST_NAME)))
+                last_good_manifest=str(self.root / "artifact" / artifact.MANIFEST_NAME),
+                last_good_archive=str(self.root / "bundle.zip"),
+                last_good_archive_receipt=str(self.root / "bundle.json")))
 
     def test_workflow_uses_the_demo_profile_and_stays_read_only(self):
         workflow = (ROOT / ".github" / "workflows" / "public-demo-artifact.yml").read_text(

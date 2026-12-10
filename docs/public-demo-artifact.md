@@ -194,6 +194,8 @@ python3 scripts/public_demo_artifact.py verify-promotion \
   --source-commit <sha> \
   --nightly-receipt qualified-nightly-receipt.json \
   --last-good-manifest current/public-demo-manifest.json \
+  --last-good-archive current/public-demo-<previous-sha>.zip \
+  --last-good-archive-receipt current/public-demo-archive.json \
   --last-good-receipt receipts/last-good.json \
   --output promotion-verification.json
 ```
@@ -206,6 +208,30 @@ is supplied, its `source_commit`, `asset_sha256` and `manifest_sha256` must
 match the retained manifest, whose hash is re-derived from disk. A `promote`
 decision here is still offline: re-run `recheck` against the live index
 immediately before switching, and never rebuild a historical SHA as proof.
+
+The rollback side is proven from bytes, not assumed. `--last-good-archive` and
+`--last-good-archive-receipt` are required and are checked through the same
+`validate-archive` path used for any v2 archive: the receipt must pin the
+archive SHA-256 and size, the embedded manifest must re-validate against the
+extracted files, and the separately retained `--last-good-manifest` must be the
+byte-identical file the archive carries. Its source commit, manifest SHA-256 and
+artifact tree SHA-256 must all equal the retained manifest's. A missing,
+truncated or altered last-good archive, a mismatched receipt, or a re-serialized
+manifest fails verification. Verification never writes, rebuilds or synthesizes
+a rollback archive; if the bytes were not retained, the check fails closed.
+
+The currently deployed legacy demo predates the v2 archive lane and has no
+retained v2 archive/receipt pair. It therefore cannot serve as the rollback
+identity: do not fabricate a zip for the legacy bytes. Retain a real v2
+manifest, archive and archive receipt for the next last-good demo before it can
+back a later promotion.
+
+Packaging order matters for the same reason. `verify-promotion` requires the
+candidate archive's embedded Nightly receipt id to equal the explicit qualified
+receipt, so `package` must run only after the same-SHA Nightly publication has
+reached `state: final` and recorded a promotion receipt. Packaging the candidate
+before that final publication records an unqualified or different receipt and
+fails verification, even if the candidate bytes are correct.
 
 ## Workflow and commands
 

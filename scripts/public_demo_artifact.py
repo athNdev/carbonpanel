@@ -659,18 +659,55 @@ def check_retained_receipt(receipt, last_good):
     return node
 
 
+def verify_retained_rollback(manifest_path, archive_path, receipt_path):
+    """Prove the retained rollback bytes match the retained v2 manifest pair.
+
+    The archive is validated through the same path as ``validate-archive``: its
+    sidecar archive receipt pins the archive hash and size, and the embedded
+    manifest is re-validated against the extracted bytes. The canonical
+    retained manifest must then be the same file the archive carries, so the
+    manifest hash, artifact tree hash and source commit all agree. Missing
+    bytes are refused outright; a legacy or unretained demo is never synthesized
+    into a rollback archive.
+    """
+    manifest_path = Path(manifest_path)
+    archive_path = Path(archive_path)
+    last_good = read_last_good(manifest_path)
+    require(archive_path.is_file(),
+            f"retained last-good archive does not exist: {archive_path}")
+    archived = validate_archive_files(archive_path, Path(receipt_path))
+    require(archived["source_commit"] == last_good["source_commit"],
+            "retained last-good archive source disagrees with the retained manifest")
+    require(archived["manifest_sha256"] == last_good["manifest_sha256"],
+            "retained last-good archive manifest disagrees with the retained manifest")
+    require(archived["asset_sha256"] == last_good["asset_sha256"],
+            "retained last-good archive artifact digest disagrees with the retained manifest")
+    return last_good, {
+        "path": str(archive_path),
+        "sha256": archived["archive_sha256"],
+        "manifest_sha256": archived["manifest_sha256"],
+        "asset_sha256": archived["asset_sha256"],
+    }
+
+
 def verify_promotion(args):
     """Pure/offline promotion verification over a v2 archive and qualified receipt.
 
     No network fetch and no deployment: every input is a local file. The
     candidate archive, its receipt, the embedded manifest, the explicit Nightly
-    receipt and the retained last-good identity must all agree before this
-    reports ``promote``. Any disagreement raises ``ArtifactError``.
+    receipt and the retained last-good manifest/archive/receipt trio must all
+    agree before this reports ``promote``. Any disagreement raises
+    ``ArtifactError``; in particular the retained rollback bytes are re-hashed
+    here, so a missing or mismatched last-good archive fails closed instead of
+    being assumed.
     """
     source_commit = args.source_commit
     require(isinstance(source_commit, str) and SHA.fullmatch(source_commit),
             "source commit must be a full 40-hex SHA")
     require(args.last_good_manifest, "--last-good-manifest is required for promotion")
+    require(args.last_good_archive, "--last-good-archive is required for promotion")
+    require(args.last_good_archive_receipt,
+            "--last-good-archive-receipt is required for promotion")
 
     archive_path = Path(args.archive)
     archive = validate_archive_files(archive_path, Path(args.receipt))
@@ -690,7 +727,8 @@ def verify_promotion(args):
     require(packaged["receipt"] == nightly["receipt"],
             "the packaged Nightly receipt id disagrees with the qualified receipt")
 
-    last_good = read_last_good(args.last_good_manifest)
+    last_good, rollback_archive = verify_retained_rollback(
+        args.last_good_manifest, args.last_good_archive, args.last_good_archive_receipt)
     require(last_good["source_commit"] != source_commit,
             "the last-good manifest must name a different source commit than the candidate")
     retained = None
@@ -718,6 +756,7 @@ def verify_promotion(args):
         "rollback": {
             "strategy": "restore-retained-last-good",
             "last_good": last_good,
+            "archive": rollback_archive,
             "receipt_checked": retained is not None,
         },
         "note": ("Offline verification only. No live Nightly fetch, no deployment; "
@@ -954,6 +993,10 @@ def build_parser():
                                help="Explicit immutable Nightly receipt; never fetched")
     verify_parser.add_argument("--last-good-manifest", required=True,
                                help="Retained last-good v2 manifest used for rollback")
+    verify_parser.add_argument("--last-good-archive", required=True,
+                               help="Retained last-good v2 zip; its bytes are re-hashed, never rebuilt")
+    verify_parser.add_argument("--last-good-archive-receipt", required=True,
+                               help="Archive receipt written when the last-good zip was produced")
     verify_parser.add_argument("--last-good-receipt",
                                help="Optional receipt recorded when the last-good artifact was promoted")
     verify_parser.add_argument("--verified-at")
