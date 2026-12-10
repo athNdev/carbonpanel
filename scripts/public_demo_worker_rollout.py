@@ -39,7 +39,8 @@ def request(method, url, body, headers):
     http = Request(url, method=method, headers=headers, data=data)
     try:
         with build_opener(preflight.NoRedirect()).open(http, timeout=30) as response:
-            return {"status": response.status, "body": response.read().decode("utf-8")}
+            body = response.read()
+            return {"status": response.status, "body": body.decode("utf-8") if target.netloc == API_HOST else body}
     except HTTPError as error:
         return {"status": error.code, "body": ""}
     except OSError as error:
