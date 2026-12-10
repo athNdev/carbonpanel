@@ -88,6 +88,16 @@ class PlanTests(unittest.TestCase):
             cleanup.plan_cleanup(BASE_TAGS, ["does-not-exist"])
         self.assertIn("not present", str(ctx.exception))
 
+    def test_exact_image_versions_are_preserved_and_cannot_be_allowlisted(self):
+        versions = ["1.0.40", "2.2.1", "4.12.7-alpha.3", "4.12.7-beta.1", "4.12.7-rc.2"]
+        tags = BASE_TAGS + tags_fixture(*versions)
+        plan = cleanup.plan_cleanup(tags, ["sha-deadbeef"])
+        self.assertEqual(set(plan["preserved"]), set(cleanup.PRESERVED_TAGS) | set(versions))
+        self.assertEqual(plan["delete"], ["sha-deadbeef"])
+        for tag in versions:
+            with self.subTest(tag=tag), self.assertRaisesRegex(cleanup.CleanupError, "preserved"):
+                cleanup.plan_cleanup(tags, [tag])
+
     def test_duplicate_allowlist_fails_closed(self):
         with self.assertRaises(cleanup.CleanupError):
             cleanup.plan_cleanup(BASE_TAGS, ["v1.0.40", "v1.0.40"])
@@ -280,6 +290,20 @@ class ExecuteTests(unittest.TestCase):
 
 
 class HubApiTests(unittest.TestCase):
+    def test_version_refusal_precedes_credentials_and_http(self):
+        for tag in ("1.0.40", "3.4.5", "3.4.5-rc.9"):
+            with self.subTest(tag=tag), mock.patch.object(cleanup, "hub_login") as login, \
+                 mock.patch.object(cleanup, "verify_stable_release_guard", side_effect=AssertionError) as guard, \
+                 mock.patch.object(cleanup, "_json_request") as request:
+                rc = cleanup.main(["execute", "--delete", "--i-understand-delete-tag-refs-only",
+                                   "--allow-tag", "sha-deadbeef", "--allow-tag", tag])
+                self.assertEqual(rc, 2)
+                with self.assertRaisesRegex(cleanup.CleanupError, "preserved"):
+                    cleanup.delete_tag_reference(tag, token="unused")
+                guard.assert_not_called()
+                login.assert_not_called()
+                request.assert_not_called()
+
     def test_delete_tag_reference_uses_delete_method_and_encoded_path(self):
         seen = {}
         class FakeResp:

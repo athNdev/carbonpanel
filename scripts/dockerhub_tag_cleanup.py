@@ -5,7 +5,7 @@
 This tool only deletes Docker Hub *tag references* through the Hub repository
 tag API. It never touches GHCR, never touches any other repository, never uses
 the OCI distribution manifest-by-digest delete endpoint, and never moves or
-deletes the preserved channel tags stable/nightly/latest.
+deletes the preserved channel tags stable/nightly/latest or exact product version tags.
 
 Real deletions are action-time only: the script requires explicit --delete,
 explicit --allow-tag values, a verified current Stable release, a verified
@@ -33,7 +33,7 @@ from scripts import release as release_contract
 REPOSITORY = "atharvnaphade/carbonpanel"
 NAMESPACE = "atharvnaphade"
 REPO_NAME = "carbonpanel"
-PRESERVED_TAGS = ("latest", "nightly", "stable")
+PRESERVED_TAGS = tuple(sorted(release_contract.DOCKER_HUB_CHANNEL_TAGS))
 HUB_API = "https://hub.docker.com"
 HUB_LOGIN_URL = HUB_API + "/v2/auth/token"
 HUB_TAGS_URL = HUB_API + "/v2/namespaces/{namespace}/repositories/{name}/tags"
@@ -69,7 +69,7 @@ def parse_allow_tags(values):
         tag = normalize_tag(value)
         if tag in seen:
             raise CleanupError("duplicate --allow-tag: " + tag)
-        if tag in PRESERVED_TAGS:
+        if release_contract.protected_dockerhub_tag(tag):
             raise CleanupError("preserved tag cannot be deleted: " + tag)
         seen.add(tag)
         tags.append(tag)
@@ -151,9 +151,9 @@ def enumerate_tags(*, repository=REPOSITORY, opener=None, timeout=30, page_size=
 
 def delete_tag_reference(tag, *, repository=REPOSITORY, token, opener=None, timeout=30):
     validate_repository(repository)
-    if tag in PRESERVED_TAGS:
-        raise CleanupError("preserved tag cannot be deleted: " + tag)
     encoded = encode_tag(tag)
+    if release_contract.protected_dockerhub_tag(tag):
+        raise CleanupError("preserved tag cannot be deleted: " + tag)
     url = HUB_TAG_URL.format(namespace=NAMESPACE, name=REPO_NAME, tag=encoded)
     _json_request(url, method="DELETE", token=token, opener=opener, timeout=timeout)
     return {"tag": tag, "url": url, "method": "DELETE", "deleted": True}
@@ -187,10 +187,11 @@ def plan_cleanup(tags, allowed_tags):
     if unknown:
         raise CleanupError("allowlisted tags are not present in the repository: " + ", ".join(unknown))
     deletable = []
-    skipped_preserved = [tag for tag in PRESERVED_TAGS if tag in present]
+    skipped_preserved = []
     ignored = []
     for name in sorted(present):
-        if name in PRESERVED_TAGS:
+        if release_contract.protected_dockerhub_tag(name):
+            skipped_preserved.append(name)
             continue
         if name in allowed:
             deletable.append(name)
