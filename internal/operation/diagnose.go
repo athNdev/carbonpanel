@@ -171,6 +171,12 @@ func DescribeAtForNode(op *db.ServerOperation, node *db.Node, now time.Time) Vie
 		return View{}
 	}
 	outcome, action, code, reason := classify(op, now)
+	if op.IsInterruptedRestore() {
+		outcome, action, code, reason = OutcomeUnknown, ActionResolve, ReasonUncertainEffect, RedactError(op.LastError)
+	} else if op.Kind == "restore" && op.ActiveServer != nil && action == ActionResolve {
+		action = ActionContactOperator
+		reason = "check the restore on the controller; only startup recovery can mark its lock as interrupted"
+	}
 	return View{
 		ID:                 op.ID,
 		ServerID:           op.ServerID,
@@ -264,9 +270,6 @@ func DescribeAllAtForNodes(ops []db.ServerOperation, nodes map[string]*db.Node, 
 // the stable reason code. Reason is the human sentence; ReasonCode is what a
 // caller branches on.
 func classify(op *db.ServerOperation, now time.Time) (Outcome, NextAction, ReasonCode, string) {
-	if op.IsInterruptedRestore() {
-		return OutcomeUnknown, ActionResolve, ReasonUncertainEffect, RedactError(op.LastError)
-	}
 	switch op.Phase {
 	case db.ServerOperationComplete:
 		return OutcomeSuccess, ActionNone, ReasonCompleted, "the operation completed and was recorded"
