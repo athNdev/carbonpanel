@@ -1,5 +1,19 @@
 # MINE-249 live acceptance matrix
 
+## OSS-20 qualification status, 2026-12-10
+
+At Panel commit `7b6758b9e`, Jira lists 17 direct children of OSS-20. Fourteen are Done and three are In Review. A Jira child count measures tracker progress. Runtime acceptance for J01–J07 still requires the journey evidence specified in the [feature completeness matrix](oss-feature-completeness-matrix.md).
+
+| Child in review | Evidence already available | Next acceptance evidence |
+|---|---|---|
+| OSS-239, resource limits | PRs [#421](https://github.com/athNdev/carbonpanel/pull/421), [#770](https://github.com/athNdev/carbonpanel/pull/770) and [#890](https://github.com/athNdev/carbonpanel/pull/890) cover effective-limit reporting, controller-side world measurement and disk accounting. | Exercise configured limits on a disposable workload, capture effective cgroup limits and exit cause, and measure the world-quota boundary. |
+| OSS-246, release qualification | The [Compose qualification workflow](../../.github/workflows/compose-release-qualification.yml) covers Linux host and bridge networking. | Attach release-specific receipts for the remaining supported modes, including the effective configuration after upgrade and the restored data after rollback. |
+| OSS-247, advertised workflows | The [feature completeness matrix](oss-feature-completeness-matrix.md) records implementation and test coverage by capability. | Record the outcome for each remaining user journey, including a real client join and restored-world hash where required. |
+
+The remaining direct children marked Done are OSS-222, OSS-233, OSS-238, OSS-241–243, OSS-245 and OSS-248–254. The Plane inventory below records the earlier October review.
+
+## Historical Plane review
+
 **Reconciled:** 2026-10-23 against native `plane_homelab` reads. **Code base before this follow-up:** `096432cf743fdc6184ea567c62197b1b6fa1ce62`; follow-up implementation evidence is finalized in the commit and CI recorded in the PR. Epic remains open. The live Epic has 23 children: MINE-250–271 plus MINE-224. MINE-224 remains Todo; the other 22 remain Backlog.
 
 Each live acceptance sentence is a separate row. `Unqualified` means source presence or unit coverage does not establish the stated runtime journey. The three earlier planning documents remain source inventory and research inputs; their 2026-10-22 source snapshots are historical, and this table supersedes them for current implementation status.
