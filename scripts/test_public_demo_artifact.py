@@ -817,6 +817,28 @@ class PublicDemoArtifactTest(unittest.TestCase):
                 last_good_archive=str(self.root / "bundle.zip"),
                 last_good_archive_receipt=str(self.root / "bundle.json")))
 
+    def test_promotion_preflight_holds_a_stale_or_invalid_live_nightly(self):
+        self.write_promotion_archive()
+        live = self.root / "live-nightly.json"
+        live.write_text(json.dumps(version_index(commit=OTHER_COMMIT, digest=OTHER_DIGEST)),
+                        encoding="utf-8")
+        with patch.object(artifact, "ancestor_relation", return_value="first_older"):
+            stale = artifact.recheck(self.recheck_args(nightly_receipt=str(live)))
+        self.assertFalse(stale["eligible"])
+        self.assertEqual(stale["promotion"]["action"], "hold")
+        self.assertIn("stale", stale["reason"])
+        with self.assertRaisesRegex(artifact.ArtifactError, "not eligible"):
+            with patch.object(artifact, "ancestor_relation", return_value="first_older"):
+                artifact.recheck(self.recheck_args(
+                    nightly_receipt=str(live), require_eligible=True))
+
+        invalid = version_index()
+        invalid["channels"]["nightly"]["promotion"] = {
+            "state": "final", "promoted": True, "receipt": "final-elsewhere"}
+        live.write_text(json.dumps(invalid), encoding="utf-8")
+        with self.assertRaisesRegex(artifact.ArtifactError, "receipt id disagrees"):
+            artifact.verify_promotion(self.verify_args(nightly_receipt=str(live)))
+
     def test_workflow_uses_the_demo_profile_and_stays_read_only(self):
         workflow = (ROOT / ".github" / "workflows" / "public-demo-artifact.yml").read_text(
             encoding="utf-8")
@@ -832,13 +854,32 @@ class PublicDemoArtifactTest(unittest.TestCase):
                          "scripts/public_demo_artifact.py", "--ci-run-id",
                          "--ci-sha", "--ci-event", "--ci-ref", "--ci-status",
                          "--ci-conclusion", "gh run list",
-                         "recheck", "actions/upload-artifact@"):
+                         "recheck", "actions/upload-artifact@",
+                         "name: Verify the promotion preflight",
+                         "needs: [qualify, package]",
+                         "id: upload", "steps.upload.outputs.artifact-id",
+                         "artifact-ids: ${{ needs.package.outputs.artifact_id }}",
+                         "github.event.repository.default_branch",
+                         "persist-credentials: false",
+                         "public-demo-${SOURCE_SHA}.zip",
+                         "public-demo-[0-9a-f]{40}",
+                         "Package and validate the demo candidate",
+                         "--nightly-receipt", "--last-good-manifest",
+                         "--last-good-archive", "--last-good-archive-receipt",
+                         "--last-good-receipt", "--require-eligible",
+                         "verify-promotion"):
             self.assertIn(expected, workflow)
         self.assertNotIn("CARBONPANEL_PUBLIC_DEMO", workflow)
         self.assertNotIn("--ci-verified", workflow)
         for forbidden in ("pages-deploy", "deploy-pages", "upload-pages-artifact",
                           "contents: write", "secrets.", "environment:"):
             self.assertNotIn(forbidden, workflow)
+
+        verify = workflow.split("\n  verify:\n", 1)[1]
+        self.assertIn("github.event.repository.default_branch", verify)
+        self.assertNotIn("github.event.workflow_run.head_sha", verify)
+        self.assertNotIn("inputs.source_sha", verify)
+        self.assertNotIn("persist-credentials: true", verify)
 
 
 if __name__ == "__main__":
