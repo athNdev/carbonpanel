@@ -19,6 +19,7 @@ import (
 	storage "github.com/athNdev/carbon-panel/internal/db"
 	"github.com/athNdev/carbon-panel/internal/nodestorage"
 	"github.com/athNdev/carbon-panel/internal/operation"
+	"github.com/athNdev/carbon-panel/internal/worldlib"
 	v1 "github.com/athNdev/carbon-panel/pkg/proto/carbonpanel/v1"
 	"github.com/stretchr/testify/require"
 )
@@ -67,11 +68,23 @@ func TestBindWorldProcessExitBeforeNetherPromotion(t *testing.T) {
 
 	root := t.TempDir()
 	libraryRoot := filepath.Join(root, "library")
+	require.NoError(t, os.Mkdir(libraryRoot, 0o755))
 	seed := openStore(root, true)
-	server, revision := seedWorldRPC(t, seed, filepath.Join(root, "data"), libraryRoot, 7)
-	server.ContainerID = "fixture-world-container"
-	require.NoError(t, seed.UpdateServer(ctx, server))
-	seedLiveWorldFamilies(t, server.DataPath, revision.StoragePath)
+	server := &storage.Server{
+		ID: "swap-target", Name: "Swap target", NodeID: "local", Status: storage.StatusStopped,
+		ContainerID: "fixture-world-container", DataPath: filepath.Join(root, "data"),
+	}
+	require.NoError(t, seed.CreateServer(ctx, server))
+	source := filepath.Join(root, "two-families.zip")
+	seedLiveWorldFamilies(t, server.DataPath, source)
+	regionDir := filepath.Join(server.DataPath, "world_nether", "region")
+	require.NoError(t, os.MkdirAll(regionDir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(regionDir, "r.0.0.mca"), []byte("saved-nether-region"), 0o644))
+	imported, err := worldlib.NewLocalImporter(seed, libraryRoot).ImportLocal(ctx, worldlib.ImportRequest{
+		SHA256Checksum: sha256Hex(readFileBytes(t, source)), LicenseAttestation: "Synthetic test fixture",
+	}, source)
+	require.NoError(t, err)
+	revision := imported.Revision
 	require.NoError(t, seed.Close())
 
 	executable, err := os.Executable()
@@ -124,10 +137,11 @@ func TestBindWorldProcessExitBeforeNetherPromotion(t *testing.T) {
 	stageID := strings.TrimPrefix(path.Base(old[0]), "old-")
 	staged := path.Join(".world-library", "stage-"+stageID, "extracted")
 	for name, want := range map[string]string{
-		"world/level.dat":                           "new-world",
-		path.Join(old[0], "world/level.dat"):        "old-world",
-		path.Join(old[0], "world_nether/level.dat"): "old-world_nether",
-		path.Join(staged, "world_nether/level.dat"): "new-world_nether",
+		"world/level.dat":                                  "new-world",
+		path.Join(old[0], "world/level.dat"):               "old-world",
+		path.Join(old[0], "world_nether/level.dat"):        "old-world_nether",
+		path.Join(old[0], "world_nether/region/r.0.0.mca"): "saved-nether-region",
+		path.Join(staged, "world_nether/level.dat"):        "new-world_nether",
 	} {
 		got, err := fs.ReadFile(data, name)
 		require.NoError(t, err, "%s", name)
