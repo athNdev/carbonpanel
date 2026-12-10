@@ -1,15 +1,17 @@
 # SPDX-License-Identifier: MPL-2.0
 # Read-only public-demo packaging. This lane never deploys, writes Pages or a
-# registry, creates a release or uses a deployment credential. It builds the
-# separate public-demo profile from an exact trusted-main commit, pins the
-# compiled bytes in an immutable manifest/archive pair, and records whether the
-# source is still the latest eligible public Nightly.
+# registry, creates a release or uses a deployment credential. Automatically it
+# runs only for a completed Nightly publication that carries the same-commit
+# immutable channel receipt; a manual dispatch keeps the live-index behavior. It
+# builds the separate public-demo profile from an exact trusted-main commit,
+# pins the compiled bytes in an immutable manifest/archive pair, and records
+# whether the source is still the latest eligible public Nightly.
 
 name: Public demo artifact
 
 on:
   workflow_run:
-    workflows: ["Continuous Integration"]
+    workflows: ["Docker Hub CD"]
     types:
       - completed
     branches:
@@ -33,14 +35,67 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  qualify:
+    name: Qualify the exact-commit Nightly publication
+    if: >-
+      github.event_name == 'workflow_run' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      published: ${{ steps.receipt.outputs.published }}
+      artifact_id: ${{ steps.receipt.outputs.artifact_id }}
+      run_id: ${{ steps.receipt.outputs.run_id }}
+      source_commit: ${{ steps.receipt.outputs.source_commit }}
+    steps:
+      # The publisher uploads channel-receipt-<sha> only after the live pair has
+      # been verified. Its presence is the publication proof; without an
+      # unexpired copy there is nothing to package against. A re-run can upload
+      # the same name again, so the newest artifact wins deterministically.
+      - name: Require the same-commit channel receipt
+        id: receipt
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUBLICATION_RUN: ${{ github.event.workflow_run.id }}
+          SOURCE_COMMIT: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          printf '%s' "$SOURCE_COMMIT" | grep -Eq '^[0-9a-f]{40}$' || {
+            echo "::error::publication source is not a full 40-hex commit"
+            exit 1
+          }
+          listing=$(gh api \
+            "repos/${GITHUB_REPOSITORY}/actions/runs/${PUBLICATION_RUN}/artifacts?name=channel-receipt-${SOURCE_COMMIT}")
+          count=$(printf '%s' "$listing" \
+            | jq '[.artifacts[] | select(.expired == false)] | length')
+          if [ "$count" = "0" ]; then
+            echo "No channel receipt for ${SOURCE_COMMIT}; this was not a Nightly publication run."
+            echo "published=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          artifact_id=$(printf '%s' "$listing" \
+            | jq -r '[.artifacts[] | select(.expired == false)] | sort_by(.id) | last | .id')
+          printf '%s' "$artifact_id" | grep -Eq '^[1-9][0-9]*$' || {
+            echo "::error::channel receipt artifact id is invalid"
+            exit 1
+          }
+          {
+            echo "published=true"
+            echo "artifact_id=$artifact_id"
+            echo "run_id=$PUBLICATION_RUN"
+            echo "source_commit=$SOURCE_COMMIT"
+          } >> "$GITHUB_OUTPUT"
+
   package:
     name: Package and validate the demo candidate
+    needs: qualify
     if: >-
-      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
-      (github.event.workflow_run.event == 'push' &&
-       github.event.workflow_run.head_branch == 'main' &&
-       github.event.workflow_run.head_repository.full_name == github.repository &&
-       github.event.workflow_run.conclusion == 'success')
+      always() &&
+      ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+       (github.event_name == 'workflow_run' &&
+        needs.qualify.outputs.published == 'true'))
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     outputs:
@@ -165,9 +220,32 @@ jobs:
           test -f web/carbon-panel/demo-build/demo.json
 
       - name: Capture the live Nightly receipt read-only
+        if: github.event_name == 'workflow_dispatch'
         run: |
           python3 scripts/public_demo_artifact.py nightly-receipt \
             --url https://carbonpanel.dev/version-index.json \
+            --output .public-demo/nightly-receipt.json
+
+      - name: Download the exact-commit Nightly channel receipt
+        if: github.event_name == 'workflow_run'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.qualify.outputs.artifact_id }}
+          path: .public-demo/channel-receipt
+          run-id: ${{ needs.qualify.outputs.run_id }}
+          github-token: ${{ github.token }}
+
+      # The published receipt, not a fresh index read, decides whether an
+      # automatic demo build may proceed. Pinning the artifact id keeps the
+      # packaged receipt immutable for the later promotion check.
+      - name: Pin the exact-commit Nightly channel receipt
+        if: github.event_name == 'workflow_run'
+        run: |
+          python3 scripts/public_demo_artifact.py pin-channel-receipt \
+            --receipt .public-demo/channel-receipt/channel-receipt.json \
+            --receipt-id "${{ needs.qualify.outputs.artifact_id }}" \
+            --expect-commit "${{ steps.pinned.outputs.sha }}" \
+            --expect-publication-run "${{ needs.qualify.outputs.run_id }}" \
             --output .public-demo/nightly-receipt.json
 
       - name: Package the immutable manifest
@@ -198,6 +276,19 @@ jobs:
             --run-attempt "$GITHUB_RUN_ATTEMPT" \
             --workflow-ref "$GITHUB_WORKFLOW_REF" \
             --replace
+
+      - name: Assert the packaged receipt is the published channel receipt
+        if: github.event_name == 'workflow_run'
+        env:
+          ARTIFACT_ID: ${{ needs.qualify.outputs.artifact_id }}
+          SOURCE_SHA: ${{ steps.pinned.outputs.sha }}
+          CHANNEL_RECEIPT: .public-demo/channel-receipt/channel-receipt.json
+          MANIFEST: .public-demo/artifact/public-demo-manifest.json
+        run: |
+          test "$(jq -r '.nightly_receipt.receipt' "$MANIFEST")" = "$ARTIFACT_ID"
+          test "$(jq -r '.nightly_receipt.commit' "$MANIFEST")" = "$SOURCE_SHA"
+          test "$(jq -r '.nightly_receipt.digest' "$MANIFEST")" \
+            = "$(jq -r '.digest' "$CHANNEL_RECEIPT")"
 
       - name: Validate the extracted artifact
         env:

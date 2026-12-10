@@ -560,6 +560,97 @@ class PublicDemoArtifactTest(unittest.TestCase):
         path.write_text(json.dumps(index), encoding="utf-8")
         return path
 
+    def channel_receipt(self, name="channel-receipt.json", **changes):
+        receipt = {
+            "channel": "nightly",
+            "revision": COMMIT,
+            "digest": DIGEST,
+            "docs_artifact_hash": "docs-hash",
+            "docs_commit": COMMIT,
+            "docs_digest": DIGEST,
+            "registries": {
+                "docker.io/athndev/carbonpanel": DIGEST,
+                "ghcr.io/athndev/carbonpanel": DIGEST,
+            },
+            "before": {"commit": OTHER_COMMIT, "digest": OTHER_DIGEST},
+            "marker_urls": {"index": "https://carbonpanel.dev/version-index.json"},
+            "run_ids": {"publication": "48452941845", "ci": "16358367900"},
+            "seq": 12,
+            "timestamp": "2026-12-10T00:00:00Z",
+            "verified": True,
+        }
+        receipt.update(changes)
+        path = self.root / name
+        path.write_text(json.dumps(receipt), encoding="utf-8")
+        return path
+
+    def pin_args(self, **overrides):
+        values = {
+            "receipt": str(self.root / "channel-receipt.json"),
+            "receipt_id": "16358367907",
+            "expect_commit": COMMIT,
+            "expect_digest": DIGEST,
+            "expect_publication_run": "48452941845",
+            "output": str(self.root / "pinned-nightly.json"),
+        }
+        values.update(overrides)
+        return argparse.Namespace(**values)
+
+    def test_pin_channel_receipt_uses_the_immutable_artifact_identity(self):
+        self.channel_receipt()
+        result = artifact.pin_channel_receipt(self.pin_args())
+        self.assertEqual(result["channel"], "nightly")
+        self.assertEqual(result["commit"], COMMIT)
+        self.assertEqual(result["digest"], DIGEST)
+        self.assertEqual(result["state"], "final")
+        self.assertTrue(result["promoted"])
+        self.assertEqual(result["receipt"], "16358367907")
+        self.assertEqual(result["publication"]["run_id"], "48452941845")
+        written = json.loads((self.root / "pinned-nightly.json").read_text(encoding="utf-8"))
+        self.assertEqual(written, result)
+
+    def test_pin_channel_receipt_refuses_unqualified_or_mismatched_evidence(self):
+        cases = (
+            ({"channel": "stable"}, "nightly channel"),
+            ({"verified": False}, "must be verified"),
+            ({"revision": OTHER_COMMIT}, "channel receipt is for"),
+            ({"digest": OTHER_DIGEST}, "channel receipt digest is"),
+            ({"seq": 0}, "positive integer"),
+            ({"registries": {}}, "no registry digests"),
+            ({"registries": {"docker.io/athndev/carbonpanel": OTHER_DIGEST}},
+             "disagrees with the Nightly digest"),
+            ({"run_ids": {"publication": "1"}}, "publication run"),
+        )
+        for change, message in cases:
+            with self.subTest(change=change):
+                path = self.channel_receipt("variant.json", **change)
+                with self.assertRaises(artifact.ArtifactError) as caught:
+                    artifact.pin_channel_receipt(self.pin_args(receipt=str(path)))
+                self.assertIn(message, str(caught.exception))
+
+        self.channel_receipt()
+        with self.assertRaisesRegex(artifact.ArtifactError,
+                                    "needs the immutable artifact id"):
+            artifact.pin_channel_receipt(self.pin_args(receipt_id="  "))
+
+    def test_pinned_channel_receipt_packages_and_verifies_for_promotion(self):
+        self.channel_receipt()
+        pinned = self.root / "pinned-nightly.json"
+        artifact.pin_channel_receipt(self.pin_args(output=str(pinned)))
+        artifact.package(self.package_args(nightly_receipt=str(pinned)))
+        artifact.archive(argparse.Namespace(
+            artifact=str(self.root / "artifact"),
+            output=str(self.root / "bundle.zip"),
+            receipt=str(self.root / "bundle.json")))
+        _, retained_path, _ = self.write_last_good()
+        result = artifact.verify_promotion(self.verify_args(
+            nightly_receipt=str(pinned), last_good_receipt=str(retained_path)))
+        self.assertTrue(result["eligible"])
+        self.assertEqual(result["candidate"]["nightly_receipt"]["receipt"],
+                         "16358367907")
+        self.assertEqual(result["candidate"]["nightly_receipt"]["commit"], COMMIT)
+        self.assertEqual(result["candidate"]["nightly_receipt"]["digest"], DIGEST)
+
     def test_verify_promotion_accepts_v2_archive_and_qualified_receipt(self):
         packed = self.write_promotion_archive()
         _, receipt_path, retained = self.write_last_good()
@@ -696,7 +787,10 @@ class PublicDemoArtifactTest(unittest.TestCase):
     def test_workflow_uses_the_demo_profile_and_stays_read_only(self):
         workflow = (ROOT / ".github" / "workflows" / "public-demo-artifact.yml").read_text(
             encoding="utf-8")
-        for expected in ("Continuous Integration", "workflow_dispatch",
+        for expected in ("Docker Hub CD", "workflow_dispatch",
+                         "channel-receipt-", "pin-channel-receipt",
+                         "actions/download-artifact@", "--expect-publication-run",
+                         "needs.qualify.outputs.published == 'true'",
                          "CARBONPANEL_BUILD_PROFILE", "scripts/web-demo-build.sh",
                          "web/carbon-panel/demo-build", "web/carbon-panel/build",
                          "demo-manifest.json", "public-demo-manifest.json",

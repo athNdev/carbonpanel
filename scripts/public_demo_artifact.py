@@ -903,6 +903,71 @@ def nightly_receipt(args):
     return result
 
 
+def pin_channel_receipt(args):
+    """Pin one immutable Nightly channel receipt as the demo receipt.
+
+    Automatic packaging must not trust a mutable index or a fresh lookup. The
+    publisher uploads ``channel-receipt-<sha>`` only after the live pair has
+    been verified, so this helper requires that verified receipt to describe the
+    same commit and digest it is pinned to and records the artifact id itself as
+    the receipt id.
+    """
+    document = read_json(args.receipt)
+    require(isinstance(document, dict), "channel receipt must be a JSON object")
+    node = document.get("receipt") if isinstance(document.get("receipt"), dict) else document
+    require(node.get("channel") == "nightly",
+            "channel receipt must name the nightly channel")
+    require(node.get("verified") is True, "channel receipt must be verified")
+    revision = node.get("revision")
+    digest = node.get("digest")
+    require(isinstance(revision, str) and SHA.fullmatch(revision),
+            "channel receipt revision must be a full 40-hex commit")
+    require(isinstance(digest, str) and DIGEST.fullmatch(digest),
+            "channel receipt digest must be a sha256 digest")
+    if args.expect_commit:
+        require(revision == args.expect_commit,
+                f"channel receipt is for {revision}, not {args.expect_commit}")
+    if args.expect_digest:
+        require(digest == args.expect_digest,
+                f"channel receipt digest is {digest}, not {args.expect_digest}")
+    seq = node.get("seq")
+    require(isinstance(seq, int) and not isinstance(seq, bool) and seq >= 1,
+            "channel receipt sequence must be a positive integer")
+    registries = node.get("registries")
+    require(isinstance(registries, dict) and registries,
+            "channel receipt has no registry digests")
+    for registry, recorded in registries.items():
+        require(recorded == digest,
+                f"channel receipt {registry} digest disagrees with the Nightly digest")
+    run_ids = node.get("run_ids") if isinstance(node.get("run_ids"), dict) else {}
+    if args.expect_publication_run:
+        require(str(run_ids.get("publication")) == str(args.expect_publication_run),
+                "channel receipt publication run is "
+                f"{run_ids.get('publication')}, not {args.expect_publication_run}")
+    receipt_id = (args.receipt_id or "").strip()
+    require(receipt_id, "channel receipt needs the immutable artifact id")
+    result = {
+        "channel": "nightly",
+        "commit": revision,
+        "digest": digest,
+        "state": "final",
+        "promoted": True,
+        "receipt": receipt_id,
+        "source": str(args.receipt),
+        "publication": {
+            "run_id": run_ids.get("publication"),
+            "artifact_id": receipt_id,
+            "seq": seq,
+            "timestamp": node.get("timestamp"),
+            "registries": sorted(registries),
+        },
+    }
+    if args.output:
+        write_json(args.output, result)
+    print(json.dumps(result, indent=2, sort_keys=True))
+    return result
+
+
 def build_parser():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -914,6 +979,19 @@ def build_parser():
     nightly.add_argument("--expect-digest")
     nightly.add_argument("--output")
     nightly.set_defaults(function=nightly_receipt)
+
+    pinned = commands.add_parser(
+        "pin-channel-receipt",
+        help="Pin an immutable Nightly channel receipt for automatic packaging")
+    pinned.add_argument("--receipt", required=True,
+                        help="Downloaded channel-receipt-<sha> JSON")
+    pinned.add_argument("--receipt-id", required=True,
+                        help="Immutable channel receipt artifact id")
+    pinned.add_argument("--expect-commit")
+    pinned.add_argument("--expect-digest")
+    pinned.add_argument("--expect-publication-run")
+    pinned.add_argument("--output", required=True)
+    pinned.set_defaults(function=pin_channel_receipt)
 
     package_parser = commands.add_parser("package", help="Copy a built demo tree and write its manifest")
     package_parser.add_argument("--site", required=True)
