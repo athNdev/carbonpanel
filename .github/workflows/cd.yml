@@ -807,7 +807,7 @@ jobs:
           # until the artifact is listed, then let the artifact service settle
           # (OSS-553: in run 48468307698 the probe was listed over REST at
           # 04:04:05Z, deploy-pages still saw only the dockerbuild artifact one
-          # second later, while github-pages-prior was already listed about one
+          # second later, while github-pages-prior was REST-listed about one
           # second after its own upload finished). The lag is therefore real but
           # has no measured ceiling: this bounded settle is a mitigation, not a
           # proof, and the deploy can still lose the race.
