@@ -343,6 +343,9 @@ def _require_pinned_identity(pinned, decision):
     require(pinned["metadata"] != "legacy",
             "active deployment is the first legacy rollout without v2 version metadata; "
             "refusing to pin a digest-unverified rollback")
+    require(pinned["source_commit"] == decision["previous_commit"],
+            f"active deployment serves {pinned['source_commit']}, not the qualified "
+            f"last-good {decision['previous_commit']}; refusing a stale qualification")
     require(pinned["metadata"] == "message",
             f"active deployment version {pinned['version_id']} is annotated only with "
             "workers/tag; refusing to pin a rollback without archive and manifest digests")
@@ -490,12 +493,6 @@ def promote(qualification, version_id, provider, source_commit, recorded_at=None
     if expected_previous_version is not None:
         require(pinned["version_id"] == expected_previous_version,
                 "active Workers version differs from the retained checkpoint")
-    require(pinned["metadata"] != "legacy",
-            "active deployment is the first legacy rollout without v2 version metadata; "
-            "refusing to pin a digest-unverified rollback")
-    require(pinned["source_commit"] == decision["previous_commit"],
-            f"active deployment serves {pinned['source_commit']}, not the qualified "
-            f"last-good {decision['previous_commit']}; refusing a stale qualification")
     _require_pinned_identity(pinned, decision)
 
     candidate = _preflight_candidate(provider, version_id, decision)

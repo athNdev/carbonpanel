@@ -146,7 +146,7 @@ def reconcile_publication(expected, repository, repository_id,
 
 def discover_checkpoint(repository, repository_id, bootstrap_id,
                         public=observe_public, github=github_json, seed=checkpoint):
-    """Select a verified rollout for the observed source, with an explicit initial seed."""
+    """Select a verified rollout for the observed source or an explicit operator seed."""
     observed = public()
     if observed is None:
         return {"hold": "The public demo identity stamps disagree; retry after the deployment settles."}
@@ -185,11 +185,15 @@ def discover_checkpoint(repository, repository_id, bootstrap_id,
                        any(env["name"] == "public-demo" for env in review["environments"])
                        for review in approvals):
                 continue
-            matches[identifier] = {"id": str(identifier), "run_id": run_id, "source": source}
+            identifier = str(identifier)
+            matches[identifier] = {"id": identifier, "run_id": run_id, "source": source}
 
     if len(matches) > 1:
-        return {"hold": "Multiple approved checkpoints match the public source; resolve the active version."}
-    if matches:
+        selected = matches.get(bootstrap_id)
+        if selected is None:
+            return {"hold": "Multiple approved checkpoints match the public source; pin a matching artifact."}
+        mode = "recovery"
+    elif matches:
         selected = next(iter(matches.values()))
         mode = "rollout"
     else:
@@ -204,7 +208,7 @@ def discover_checkpoint(repository, repository_id, bootstrap_id,
 
 def checkpoint_identity(selection):
     artifact.require(selection.get("schema") == CHECKPOINT_SCHEMA and
-                     selection.get("mode") in ("rollout", "bootstrap"),
+                     selection.get("mode") in ("rollout", "bootstrap", "recovery"),
                      "checkpoint selection is missing or invalid")
     public = selection.get("public", {})
     source, label = selection.get("source"), public.get("version")

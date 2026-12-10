@@ -28,7 +28,8 @@ ownership check keep unrelated releases outside the transaction.
 
 Read-only discovery selects an immutable checkpoint from a successful,
 approved rollout whose record matches the observed public source and version.
-The operator seed is reserved for bootstrap or controlled recovery. An absent
-or ambiguous checkpoint holds. The protected job re-resolves the selection
-and verifies live Worker ownership. A stale candidate or checkpoint must
-not move traffic.
+The operator seed is reserved for bootstrap or controlled recovery. Ambiguous
+approved receipts require a pin from the vetted set. The protected job
+re-resolves the selection and checks the Worker UUID, source and archive and
+manifest hashes against the retained receipt before upload. An absent or
+stale checkpoint holds the rollout.

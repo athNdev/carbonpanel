@@ -2,7 +2,10 @@
 """Read-only retained checkpoint discovery boundary."""
 
 import unittest
+from unittest.mock import patch
 
+from scripts import cloudflare_workers_promotion as promotion
+from scripts import public_demo_artifact as artifact
 from scripts import public_demo_preflight as preflight
 
 
@@ -57,9 +60,9 @@ class CheckpointDiscoveryTest(unittest.TestCase):
         self.seed_calls.append((identifier, repository, repository_id))
         return self.seed_result
 
-    def resolve(self, source, after=None):
+    def resolve(self, source, after=None, pin="11"):
         observations = iter([identity(source), identity(after or source)])
-        return preflight.discover_checkpoint(REPO, "2", "11", lambda: next(observations),
+        return preflight.discover_checkpoint(REPO, "2", pin, lambda: next(observations),
                                              self.github, self.seed)
 
     def test_bootstrap_requires_the_initial_seed_for_the_current_public_source(self):
@@ -119,3 +122,83 @@ class CheckpointDiscoveryTest(unittest.TestCase):
         self.assertEqual(self.seed_calls, [])
         self.artifacts.pop()
         self.assertIn("public demo changed", self.resolve(NEXT, after=FIRST)["hold"])
+
+    def test_ambiguous_checkpoint_requires_a_pin_in_the_vetted_set(self):
+        self.artifacts = [bundle(NEXT, 21, 51), bundle(NEXT, 22, 52), bundle(NEXT, 23, 53),
+                          bundle(NEXT, 24, 54, expired=True)]
+        self.runs = {51: run(51), 52: run(52), 53: run(53)}
+        self.approved_runs = {51, 52, 54}
+        selected = self.resolve(NEXT, pin="22")
+        self.assertEqual(selected["mode"], "recovery")
+        self.assertEqual(preflight.checkpoint_identity(selected), ("22", 52, NEXT, identity(NEXT)["version"]))
+        for pin in ("", "11", "23", "24"):
+            with self.subTest(pin=pin):
+                self.assertIn("Multiple approved checkpoints", self.resolve(NEXT, pin=pin)["hold"])
+        self.assertEqual(self.seed_calls, [])
+        self.assertIn("public demo changed", self.resolve(NEXT, after=FIRST, pin="22")["hold"])
+
+
+class CheckpointRecoveryRolloutTest(unittest.TestCase):
+    def setUp(self):
+        # Reuse the protected rollout fixture, including real candidate and retained archive bytes.
+        from scripts import test_public_demo_worker_rollout as worker
+        self.case = worker.WorkerRolloutTest()
+        self.case.setUp()
+        self.addCleanup(self.case.doCleanups)
+        self.discovery = CheckpointDiscoveryTest()
+        self.discovery.setUp()
+        source = self.case.args.retained_source
+        self.discovery.artifacts = [bundle(source, 42, 88), bundle(source, 43, 89)]
+        self.discovery.runs = {88: run(88), 89: run(89)}
+        self.discovery.approved_runs = {88, 89}
+        self.selection = self.select("42")
+        self.assertEqual(self.selection["mode"], "recovery")
+        artifact.write_json(self.case.approved.parent / "checkpoint.json", self.selection)
+        artifact.write_json(self.case.args.checkpoint_selection, self.selection)
+
+    def select(self, pin):
+        return preflight.discover_checkpoint(REPO, "2", pin, lambda: self.case.selection["public"],
+                                             self.discovery.github, self.discovery.seed)
+
+    def assert_no_mutation(self):
+        self.assertEqual(self.case.provider.uploads, 0)
+        self.assertEqual(self.case.provider.activations, [])
+
+    def test_vetted_pin_after_matching_worker_identity_and_archive_verification(self):
+        index = self.case.index
+        self.assertEqual(self.case.execute([index, index])["action"], "promote")
+        self.assertEqual(self.case.provider.uploads, 1)
+        self.assertEqual(len(self.case.provider.activations), 1)
+
+    def test_another_vetted_pin_while_waiting_requires_new_qualification(self):
+        artifact.write_json(self.case.args.checkpoint_selection, self.select("43"))
+        result = self.case.execute([])
+        self.assertEqual(result["action"], "hold")
+        self.assertIn("changed after packaging", result["reason"])
+        self.assert_no_mutation()
+
+    def test_stale_pin_with_same_public_source_and_version_cannot_upload(self):
+        active = self.case.provider.active_deployment()
+        active["version_id"] = "30aa385a-e24d-424d-8a8d-d547041ad6ba"
+        with patch.object(self.case.provider, "active_deployment", return_value=active):
+            with self.assertRaisesRegex(promotion.PromotionError, "active Workers version differs"):
+                self.case.execute([self.case.index])
+        self.assert_no_mutation()
+
+    def test_active_source_and_digests_must_match_the_pinned_archive(self):
+        for key, wrong, message in (
+                ("source_commit", FIRST, "refusing a stale qualification"),
+                ("archive_sha256", "sha256:" + FIRST + "a" * 24, "archive digest does not match"),
+                ("manifest_sha256", "sha256:" + FIRST + "a" * 24, "manifest digest does not match")):
+            active = {**self.case.provider.active_deployment(), key: wrong}
+            with self.subTest(key=key), patch.object(self.case.provider, "active_deployment", return_value=active):
+                with self.assertRaisesRegex(promotion.PromotionError, message):
+                    self.case.execute([self.case.index])
+                self.assert_no_mutation()
+
+    def test_pin_never_bypasses_archive_integrity(self):
+        retained = self.case.args.retained
+        (retained / f"public-demo-{self.case.args.retained_source}.zip").write_bytes(b"invalid retained bytes")
+        with self.assertRaisesRegex(artifact.ArtifactError, "archive hash disagrees"):
+            self.case.execute([self.case.index])
+        self.assert_no_mutation()

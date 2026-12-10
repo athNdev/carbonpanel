@@ -393,11 +393,12 @@ public demo's source and version anonymously and discovers a
 `public-demo-last-good-<sha>` artifact from a completed, successful, approved
 Worker rollout on this repository's main branch. Discovery checks the
 producer's GitHub workflow ID and requires a successful first attempt.
-Conflicting receipts and a changing public
-identity hold the candidate. The repository variable
-`PUBLIC_DEMO_LAST_GOOD_ARTIFACT_ID` is the optional operator seed for first
-bootstrap or controlled recovery. It is used only when no approved routine
-receipt qualifies and its source matches the public demo.
+A changing public identity holds the candidate. The repository variable
+`PUBLIC_DEMO_LAST_GOOD_ARTIFACT_ID` is the optional operator pin for first
+bootstrap or controlled recovery. A single approved receipt takes precedence.
+When multiple approved receipts match the public source, discovery holds
+until the operator pins one of those vetted immutable artifacts. With no
+approved routine receipt, the explicit seed must match the public source.
 
 The bundle must contain exactly one each of `public-demo-<sha>.zip`,
 `public-demo-archive.json`, `public-demo-manifest.json` and
@@ -405,7 +406,12 @@ The bundle must contain exactly one each of `public-demo-<sha>.zip`,
 match the retained archive and manifest hashes and the verified
 `demo.json` stamp. The selected checkpoint must also report the same public
 version observed during discovery. Preflight records the immutable artifact
-and run IDs with that public identity. A first legacy rollout remains on hold
+and run IDs with that public identity. For ambiguity recovery, choose the
+artifact whose acknowledged deployment matches the actual active Worker UUID,
+source and archive and manifest hashes. The protected rollout verifies that
+identity and the public version before upload. A stale pin holds or fails
+before upload, including when both versions report the same public source.
+A first legacy rollout remains on hold
 until a qualified v2 checkpoint exists. Discovery uses Actions read access
 and public HTTPS only. Activation still verifies the live Worker version.
 
