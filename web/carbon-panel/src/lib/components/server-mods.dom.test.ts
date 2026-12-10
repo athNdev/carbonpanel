@@ -449,6 +449,86 @@ test('the compact detail line keeps file, size and update date reachable', async
 	}
 });
 
+for (const width of [1440, 390]) {
+	test(`the installed row names Download and Delete at ${width}px`, async () => {
+		stubModClient();
+		const ui = mountUi();
+		ui.target.style.width = `${width}px`;
+		try {
+			await flush();
+			const download = ui.target.querySelector<HTMLButtonElement>(
+				'button[aria-label="Download example.jar"]'
+			);
+			assert.ok(download, 'the download icon button carries its accessible name');
+			assert.equal(download.getAttribute('title'), 'Download mod file');
+			const remove = ui.target.querySelector<HTMLButtonElement>(
+				'button[aria-label="Delete Example"]'
+			);
+			assert.ok(remove, 'the delete icon button carries its accessible name');
+			assert.equal(remove.getAttribute('title'), 'Delete Example');
+		} finally {
+			ui.unmount();
+		}
+	});
+}
+
+test('the delete icon button still opens the confirmation instead of deleting', async () => {
+	let deletes = 0;
+	stubModClient({
+		deleteMod: async () => {
+			deletes += 1;
+			return {};
+		}
+	});
+	const ui = mountUi();
+	try {
+		await flush();
+		const remove = ui.target.querySelector<HTMLButtonElement>(
+			'button[aria-label="Delete Example"]'
+		);
+		assert.ok(remove, 'the delete icon button carries its accessible name');
+		remove.click();
+		await flush();
+		assert.equal(deletes, 0, 'the row action must not delete before confirmation');
+		const dialog = document.querySelector('[role="dialog"]');
+		assert.ok(dialog, 'the delete confirmation opens');
+		assert.match(dialog.textContent ?? '', /Delete mod\?/);
+		assert.ok(
+			Array.from(dialog.querySelectorAll('button')).some((button) =>
+				button.textContent?.includes('Delete Mod')
+			),
+			'the confirmation keeps its explicit delete action'
+		);
+	} finally {
+		ui.unmount();
+	}
+});
+
+test('the compact detail and table keep a contiguous heading outline with no new focus stops', async () => {
+	stubModClient();
+	const ui = mountUi();
+	try {
+		await flush();
+		const levels = Array.from(
+			ui.target.querySelectorAll<HTMLHeadingElement>('h1, h2, h3, h4, h5, h6')
+		).map((heading) => Number(heading.tagName.slice(1)));
+		assert.deepEqual(
+			levels,
+			[2, 3, 4],
+			'the panel, table title and row names run 2 -> 3 -> 4 without a skipped level'
+		);
+		const compact = ui.target.querySelector('.compact-detail');
+		assert.ok(compact, 'the row carries the narrow-layout detail line');
+		assert.equal(
+			compact.querySelector('a, button, input, select, textarea, [tabindex]'),
+			null,
+			'the compact detail adds no focus stop inside the row'
+		);
+	} finally {
+		ui.unmount();
+	}
+});
+
 test('a tagged mod-listing failure adds no component toast', async () => {
 	stubModClient({
 		listMods: async () => {
@@ -595,6 +675,11 @@ test('a failed update check keeps the installed rows and reports on the strip (i
 		);
 		const status = ui.target.querySelector('[role="status"]');
 		assert.ok(status, 'the status strip renders');
+		assert.equal(
+			status.querySelector('h1, h2, h3, h4, h5, h6'),
+			null,
+			'the status strip adds no heading level'
+		);
 		assert.match(
 			status.textContent ?? '',
 			/Update check failed/,

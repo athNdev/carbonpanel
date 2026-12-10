@@ -21,6 +21,8 @@ SPDX-License-Identifier: MPL-2.0
 		searching?: boolean;
 		placeholder?: string;
 		searchLabel?: string;
+		/** Accessible name for the input; defaults to the placeholder's section noun. */
+		inputLabel?: string;
 		loadingLabel?: string;
 		onsubmit: () => void;
 	}
@@ -33,9 +35,15 @@ SPDX-License-Identifier: MPL-2.0
 		searching = false,
 		placeholder = 'Search mods...',
 		searchLabel = 'Search',
+		inputLabel = undefined,
 		loadingLabel = 'Searching',
 		onsubmit
 	}: Props = $props();
+
+	// The placeholder is the only section noun this shared bar receives, and a
+	// narrow catalog surface can clip it completely. Keep the same words as a
+	// persistent accessible name so the icon box still announces its purpose.
+	let inputName = $derived(inputLabel || placeholder.replace(/\.\.\.$/, '') || searchLabel);
 
 	function selectPlatform(id: string) {
 		if (onplatformchange) {
@@ -71,6 +79,7 @@ SPDX-License-Identifier: MPL-2.0
 		/>
 		<input
 			type="search"
+			aria-label={inputName}
 			bind:value={query}
 			{placeholder}
 			onkeydown={(event) => {
