@@ -386,8 +386,12 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	const FAILURE_SUMMARY_LIMIT = 3;
 	const FAILURE_REASON_LIMIT = 80;
 
-	function failureSummary(rows: InstallOutcomeRow[]): string {
-		const failed = rows.filter((row) => row.tone === 'red');
+	function failedRows(rows: InstallOutcomeRow[]): InstallOutcomeRow[] {
+		return rows.filter((row) => row.tone === 'red');
+	}
+
+	function failureRowsSummary(rows: InstallOutcomeRow[]): string {
+		const failed = failedRows(rows);
 		if (failed.length === 0) return '';
 		const named = failed.slice(0, FAILURE_SUMMARY_LIMIT).map((row) => {
 			const detail = (row.detail ?? '').replace(/\s+/g, ' ').trim();
@@ -400,7 +404,42 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		});
 		const remaining = failed.length - named.length;
 		if (remaining > 0) named.push(`+${remaining} more`);
-		return `Failed: ${named.join('; ')}`;
+		return named.join('; ');
+	}
+
+	function failureToastContent(
+		rows: InstallOutcomeRow[],
+		message: string,
+		errors: string[]
+	): { title: string; description: string | undefined } {
+		const count = failedRows(rows).length;
+		const reason = message.trim() || 'Failed to install mod';
+		const title =
+			count > 0 ? `${reason} (${count} ${count === 1 ? 'item' : 'items'} failed)` : reason;
+		return {
+			title,
+			// The outcome rows already carry each raw server error; keep the
+			// first error only as a fallback when no row could attribute it.
+			description: failureRowsSummary(rows) || errors[0]
+		};
+	}
+
+	// A failed install leaves the dialog open. Keep its toast above the modal
+	// (top-center, clear of the footer actions) and let Escape dismiss the toast
+	// without reaching the dialog's escape layer.
+	let failureToastId: string | number | undefined;
+
+	function dismissFailureToast(): boolean {
+		if (failureToastId === undefined) return false;
+		toast.dismiss(failureToastId);
+		failureToastId = undefined;
+		return true;
+	}
+
+	function onWindowKeydown(event: KeyboardEvent): void {
+		if (event.key !== 'Escape' || !dismissFailureToast()) return;
+		event.preventDefault();
+		event.stopPropagation();
 	}
 
 	async function installMod() {
@@ -515,12 +554,22 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 				}
 				store.closeDetail();
 			} else {
-				const detail = response.errors.join('; ');
-				const base = detail
-					? `${response.message} ${detail}`
-					: response.message || 'Failed to install mod';
-				const summary = failureSummary(store.installOutcomes);
-				toast.error(summary ? `${base} ${summary}` : base);
+				const { title, description } = failureToastContent(
+					store.installOutcomes,
+					response.message,
+					response.errors
+				);
+				const id = toast.error(title, {
+					description,
+					position: 'top-center',
+					onDismiss: () => {
+						if (failureToastId === id) failureToastId = undefined;
+					},
+					onAutoClose: () => {
+						if (failureToastId === id) failureToastId = undefined;
+					}
+				});
+				failureToastId = id;
 			}
 		} catch (err) {
 			if (staleAfter()) {
@@ -600,9 +649,12 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	});
 </script>
 
+<svelte:window onkeydowncapture={onWindowKeydown} />
+
 <DialogPrimitive.Root bind:open>
 	<DialogContent
 		class="flex max-h-[90vh] !max-w-4xl flex-col overflow-x-hidden overflow-y-auto p-4 sm:overflow-hidden sm:p-6"
+		preventBodyPointerEvents={false}
 	>
 		<DialogHeader>
 			<!-- Reserve the absolutely positioned close button's corner on narrow
