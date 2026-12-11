@@ -185,6 +185,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Wait on the artifact first so the main-tip recheck below is the last
+      # thing before the Pages write, keeping the stale-publication window at
+      # zero rather than extending it by the settle time.
+      - name: Wait for the Pages artifact to be listed before deploy-pages
+        id: pages_artifact_wait
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/wait_pages_artifact.py --name github-pages
       - name: Recheck the exact main pin and live channel receipt before the Pages write
         env:
           GH_TOKEN: ${{ github.token }}
@@ -196,11 +204,6 @@ jobs:
           curl -fsSL https://carbonpanel.dev/version-index.json -o .public-index.json
           python3 "$GATE" verify-docs-receipt --built .public-index.json --live .predeploy-live-index.json
           python3 "$GATE" resolve-live-docs-state --path .public-index.json --verify-stable --require-nightly-parity
-      - name: Wait for the Pages artifact to be listed before deploy-pages
-        id: pages_artifact_wait
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/wait_pages_artifact.py --name github-pages
       - name: Deploy to GitHub Pages
         id: deployment
         if: steps.pages_artifact_wait.outcome == 'success'

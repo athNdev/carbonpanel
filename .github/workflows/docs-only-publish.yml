@@ -451,6 +451,15 @@ jobs:
           fetch-depth: 0
           path: .trusted-release
           persist-credentials: false
+      # Wait on the artifact first; the recheck below must remain the final
+      # step before the write so a main move cannot be masked by the settle.
+      - name: Wait for the Pages artifact to be listed before deploy-pages
+        id: pages_artifact_wait
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # The deploy checkout is the tested revision, which may predate this
+        # workflow's helper script; run the wait from the trusted revision.
+        run: python3 .trusted-release/scripts/wait_pages_artifact.py --name github-pages
       # Recheck the exact trusted pin immediately before the Pages write; a
       # main move between artifact upload and deploy must not publish stale.
       - name: Recheck the exact trusted main revision before the Pages write
@@ -467,13 +476,6 @@ jobs:
             --built .public-index.json --live .predeploy-live-index.json
           python3 scripts/docs_publication_gate.py resolve-live-docs-state \
             --path .public-index.json --verify-stable
-      - name: Wait for the Pages artifact to be listed before deploy-pages
-        id: pages_artifact_wait
-        env:
-          GH_TOKEN: ${{ github.token }}
-        # The deploy checkout is the tested revision, which may predate this
-        # workflow's helper script; run the wait from the trusted revision.
-        run: python3 .trusted-release/scripts/wait_pages_artifact.py --name github-pages
       # This marker is the only signal rollback may use: a checkout, recheck or
       # artifact-wait failure before it must never restore bytes that were never
       # overwritten.

@@ -1025,9 +1025,18 @@ jobs:
       # If the new stable marker was deployed but qualification/decision did not
       # authorize alias promotion, restore the exact prior docs bytes so the
       # public marker cannot stay ahead of unchanged aliases.
+      # The wait is only needed on that compensation path: on a qualified
+      # promotion it would add a needless failure point before the alias move.
       - name: Wait for the prior Stable artifact to be listed before deploy-pages
         id: compensate_artifact_wait
-        if: always() && (steps.deploy_probe.outcome == 'success' || steps.deploy.outcome == 'success')
+        if: >-
+          always() && (steps.deploy_probe.outcome == 'success' || steps.deploy.outcome == 'success') &&
+          (steps.marker.outcome != 'success' || steps.transaction.outcome != 'success' ||
+           steps.action_gate.outcome != 'success' ||
+           steps.transaction.outputs.action == 'refuse' ||
+           steps.transaction.outputs.action == 'rollback' ||
+           steps.transaction.outputs.action == 'reconcile' ||
+           steps.transaction.outputs.action == '')
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 .trusted-release/scripts/wait_pages_artifact.py --name github-pages-prior-stable
@@ -1296,6 +1305,7 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
           path: .trusted-release
+          persist-credentials: false
       - name: Restore prior stable alias after a failed dual-registry write
         id: stable_compensate
         if: always() && needs.plan.outputs.channel == 'stable' && (steps.stable_aliases.outcome != 'success' || steps.alias_verify.outcome != 'success')

@@ -34,6 +34,10 @@ import time
 ATTEMPTS = 6
 POLL_SECONDS = 10
 SETTLE_SECONDS = 20
+# Bound each REST query so a stalled API call cannot hold the job (and the
+# shared pages-deploy queue) past the retry budget. Worst case the wait is
+# 6 * (30 + 10) + 20 = 260s, still far below any job timeout.
+QUERY_TIMEOUT_SECONDS = 30
 
 
 def visible_count(repository: str, run_id: str, name: str) -> int:
@@ -50,8 +54,9 @@ def visible_count(repository: str, run_id: str, name: str) -> int:
             capture_output=True,
             text=True,
             check=False,
+            timeout=QUERY_TIMEOUT_SECONDS,
         )
-    except OSError as error:
+    except (OSError, subprocess.TimeoutExpired) as error:
         print(f"::warning::artifact query for {name} could not run: {error}", file=sys.stderr)
         return 0
     if completed.returncode != 0:

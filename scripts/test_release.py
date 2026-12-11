@@ -4650,6 +4650,15 @@ class PagesArtifactWaitTests(unittest.TestCase):
         self.assertIn("repos/o/r/actions/runs/7/artifacts?name=github-pages", command)
         self.assertIn("--jq", command)
 
+    def test_a_hung_query_is_bounded_and_counted_as_a_failure(self):
+        with patch.object(
+            self.wait.subprocess,
+            "run",
+            side_effect=subprocess.TimeoutExpired(["gh"], self.wait.QUERY_TIMEOUT_SECONDS),
+        ) as run:
+            self.assertEqual(self.wait.visible_count("o/r", "7", "github-pages"), 0)
+        self.assertEqual(run.call_args.kwargs["timeout"], self.wait.QUERY_TIMEOUT_SECONDS)
+
     def test_wait_keeps_the_shipped_budget(self):
         self.assertEqual((self.wait.ATTEMPTS, self.wait.POLL_SECONDS, self.wait.SETTLE_SECONDS),
                          (6, 10, 20))
