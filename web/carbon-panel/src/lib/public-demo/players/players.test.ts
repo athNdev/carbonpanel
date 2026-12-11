@@ -440,8 +440,7 @@ test('mutating player procedures refuse with a specific public-demo sentence', a
 		},
 		{
 			method: 'bulkPlayerAction',
-			message:
-				'Bulk player actions are unavailable in the public demo; no player was changed.',
+			message: 'Bulk player actions are unavailable in the public demo; no player was changed.',
 			call: () =>
 				client.bulkPlayerAction(
 					create(BulkPlayerActionRequestSchema, { serverId: 'demo-server-vanilla', kind: 'ban' })
