@@ -43,6 +43,7 @@ one at https://mozilla.org/MPL/2.0/.
 	} from '@lucide/svelte';
 	import { create } from '@bufbuild/protobuf';
 	import { rpcClient } from '$lib/api/rpc-client';
+	import { isPublicDemoSession } from '$lib/api/panel-session';
 	import type { User, Role } from '$lib/proto/carbonpanel/v1/common_pb';
 	import type { RegistrationInvite } from '$lib/proto/carbonpanel/v1/auth_pb';
 	import {
@@ -68,6 +69,16 @@ one at https://mozilla.org/MPL/2.0/.
 		| 'gray'
 		| 'warm-gray'
 		| 'cool-gray';
+
+	interface Props {
+		/**
+		 * The public demo uses seeded, read-only identities. Defaulting to the
+		 * compile-time session keeps the ordinary panel free of demo branches.
+		 */
+		demoMode?: boolean;
+	}
+
+	let { demoMode = isPublicDemoSession() }: Props = $props();
 
 	let users = $state<User[]>([]);
 	let availableRoles = $state<Role[]>([]);
@@ -158,6 +169,13 @@ one at https://mozilla.org/MPL/2.0/.
 	}
 
 	async function loadInvites() {
+		if (demoMode) {
+			// Invite creation is intentionally outside the public-demo boundary,
+			// so do not call an RPC that can only fail.
+			invites = [];
+			invitesLoading = false;
+			return;
+		}
 		invitesLoading = true;
 		try {
 			const resp = await rpcClient.auth.listInvites({});
@@ -362,15 +380,35 @@ one at https://mozilla.org/MPL/2.0/.
 </script>
 
 <div class="space-y-4">
+	{#if demoMode}
+		<div
+			role="status"
+			data-demo-readonly="users"
+			class="flex gap-3 rounded-none border border-border bg-card p-4 text-muted-foreground"
+		>
+			<Shield class="mt-0.5 h-4 w-4 shrink-0 text-accent-text" />
+			<p class="text-xs leading-relaxed">
+				Users are seeded synthetic demo accounts. Account creation, invites, enrollment, role
+				changes, and deletion are not available in the public demo.
+			</p>
+		</div>
+	{/if}
 	<div class="flex flex-wrap items-center justify-between gap-3">
 		<p class="text-sm text-muted-foreground">
-			Manage user accounts, role assignments, and invite links
+			{#if demoMode}
+				Read-only synthetic users, role assignments, and invite availability
+			{:else}
+				Manage user accounts, role assignments, and invite links
+			{/if}
 		</p>
 		<div class="flex flex-wrap items-center gap-2">
 			{#if canCreate}
 				<CarbonButton
 					kind="tertiary"
+					disabled={demoMode}
+					title={demoMode ? 'Not available in the public demo' : undefined}
 					onclick={() => {
+						if (demoMode) return;
 						fetchRoles();
 						showCreateInviteDialog = true;
 					}}
@@ -379,7 +417,10 @@ one at https://mozilla.org/MPL/2.0/.
 					Create Invite
 				</CarbonButton>
 				<CarbonButton
+					disabled={demoMode}
+					title={demoMode ? 'Not available in the public demo' : undefined}
 					onclick={() => {
+						if (demoMode) return;
 						fetchRoles();
 						showCreateDialog = true;
 					}}
@@ -475,7 +516,12 @@ one at https://mozilla.org/MPL/2.0/.
 											size="sm"
 											kind="tertiary"
 											aria-label={`Edit ${user.username}`}
-											onclick={() => openEditDialog(user)}
+											disabled={demoMode}
+											title={demoMode ? 'Not available in the public demo' : undefined}
+											onclick={() => {
+												if (demoMode) return;
+												openEditDialog(user);
+											}}
 										>
 											<Edit class="h-4 w-4" />
 										</CarbonButton>
@@ -485,8 +531,12 @@ one at https://mozilla.org/MPL/2.0/.
 											size="sm"
 											kind="tertiary"
 											aria-label={`Delete ${user.username}`}
-											onclick={() => deleteUser(user)}
-											disabled={user.id === $authStore.user?.id}
+											onclick={() => {
+												if (demoMode) return;
+												deleteUser(user);
+											}}
+											disabled={demoMode || user.id === $authStore.user?.id}
+											title={demoMode ? 'Not available in the public demo' : undefined}
 										>
 											<Trash2 class="h-4 w-4" />
 										</CarbonButton>
@@ -517,7 +567,17 @@ one at https://mozilla.org/MPL/2.0/.
 				</div>
 			</div>
 			<div class="p-5">
-				{#if invitesLoading}
+				{#if demoMode}
+					<div
+						role="status"
+						class="rounded-none border border-dashed border-border bg-card p-6 text-center"
+					>
+						<TicketPlus class="mx-auto mb-2 h-8 w-8 text-muted-foreground" />
+						<p class="text-sm text-muted-foreground">
+							Invite links and controlled registration are not available in the public demo.
+						</p>
+					</div>
+				{:else if invitesLoading}
 					<div class="flex items-center justify-center py-8">
 						<CarbonInlineLoading description="Loading invites…" />
 					</div>
