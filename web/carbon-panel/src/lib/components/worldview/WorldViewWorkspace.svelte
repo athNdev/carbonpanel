@@ -1087,7 +1087,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 									markersUnavailable={Boolean(
 										overlaysError && overlayErrorDimension === nativeDimension
 									)}
-									serverRunning={serverRunning}
+									{serverRunning}
 									onReopen={() => void loadSession()}
 								/>
 							{/key}
