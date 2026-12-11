@@ -252,7 +252,12 @@ test('backend lint gate compares against a git base instead of the PR diff API',
   const ifLine = (step) => (step.match(/^        if:\s*(.+)$/m) ?? [])[1] ?? '';
 
   assert.equal(steps.length, 3, 'expected event-specific lint gate steps');
-  for (const step of steps) assert.match(step, /version: v2\.13\.2/);
+  for (const step of steps) {
+    // The linter must be compiled by the pinned Go toolchain: the prebuilt
+    // release binary cannot read export data from a newer Go patch release.
+    assert.match(step, /version: v2\.16\.0/);
+    assert.match(step, /install-mode:\s*goinstall/);
+  }
 
   // Pull requests use the exact base commit, not the action's diff API (which
   // rejects PRs over 20,000 lines before linting starts).
