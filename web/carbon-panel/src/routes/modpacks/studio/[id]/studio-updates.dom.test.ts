@@ -75,6 +75,7 @@ const updateRow: UpdateRow = {
 
 let packMcVersion = '1.21.1';
 let updates: UpdateRow[] = [];
+let updateGate: Promise<void> | null = null;
 let modPostBody: Record<string, unknown> | null = null;
 let packPutBody: Record<string, unknown> | null = null;
 const requests: string[] = [];
@@ -128,7 +129,10 @@ async function fakeApiFetch(input: RequestInfo | URL, init: RequestInit = {}): P
 	if (url.endsWith('/pack.toml')) {
 		return { ok: true, status: 200, text: async () => '', json: async () => ({}) } as Response;
 	}
-	if (url.endsWith('/updates')) return json({ updates });
+	if (url.endsWith('/updates')) {
+		if (updateGate) await updateGate;
+		return json({ updates });
+	}
 	if (url.endsWith('/refresh')) return json({});
 	if (url.endsWith('/mods') && method === 'POST') {
 		modPostBody = JSON.parse(String(init.body)) as Record<string, unknown>;
@@ -169,7 +173,9 @@ const searchResult = {
 };
 
 // Ordered like the catalog returns them: newest beta first, then a stable
-// release. The default choice must be the release, not versions[0].
+// release, then an older alpha. The default choice must be the release (not
+// versions[0]). The test deliberately picks the alpha, so neither an "always
+// versions[0]" nor an "always default" build can satisfy the assertion.
 const versionRows = [
 	{
 		id: 'v-beta',
@@ -188,6 +194,16 @@ const versionRows = [
 		versionType: 'release',
 		fileName: 'beta-mod-1.5.0.jar',
 		downloadUrl: 'https://cdn.example/beta-mod-1.5.0.jar',
+		fileSize: 1n,
+		dependencies: []
+	},
+	{
+		id: 'v-alpha',
+		name: '0.9.0-alpha',
+		versionNumber: '0.9.0-alpha',
+		versionType: 'alpha',
+		fileName: 'beta-mod-0.9.0-alpha.jar',
+		downloadUrl: 'https://cdn.example/beta-mod-0.9.0-alpha.jar',
 		fileSize: 1n,
 		dependencies: []
 	}
@@ -219,6 +235,12 @@ function buttonWithText(text: string): HTMLButtonElement {
 		(candidate.textContent ?? '').includes(text)
 	);
 	assert.ok(button, `expected a button containing "${text}"`);
+	return button;
+}
+
+function buttonByLabel(label: string): HTMLButtonElement {
+	const button = document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+	assert.ok(button, `expected a button labelled "${label}"`);
 	return button;
 }
 
@@ -324,6 +346,87 @@ test('changing the Minecraft version clears stale update results', async () => {
 	assert.ok(buttonWithText('Updates (1)'));
 });
 
+test('changing only the mod loader clears stale update results', async () => {
+	updates = [updateRow];
+	await mountPage();
+
+	buttonWithText('Check Updates').click();
+	await flush();
+	assert.match(bodyText(), /Update Ready/);
+
+	// Same MC version, different loader: candidate filtering depends on both.
+	const loaderSelect = selectForLabel('Mod Loader');
+	loaderSelect.value = 'neoforge';
+	loaderSelect.dispatchEvent(new Event('change', { bubbles: true }));
+	await flush(0);
+	buttonWithText('Save Settings').click();
+	await flush();
+
+	assert.equal(packPutBody?.mod_loader, 'neoforge');
+	assert.equal(packPutBody?.mc_version, '1.21.1');
+
+	clickTab('mods');
+	await flush();
+	assert.doesNotMatch(bodyText(), /Update Ready/);
+	assert.ok(buttonWithText('Updates (0)'));
+});
+
+test('pinning a mod clears stale update results', async () => {
+	updates = [updateRow];
+	await mountPage();
+
+	buttonWithText('Check Updates').click();
+	await flush();
+	assert.ok(buttonWithText('Updates (1)'));
+
+	buttonByLabel('Pin version for Alpha').click();
+	await flush();
+
+	clickTab('mods');
+	await flush();
+	assert.doesNotMatch(bodyText(), /Update Ready/);
+	assert.ok(buttonWithText('Updates (0)'));
+});
+
+test('removing a mod drops its stale update from the badge', async () => {
+	updates = [updateRow];
+	await mountPage();
+
+	buttonWithText('Check Updates').click();
+	await flush();
+	assert.ok(buttonWithText('Updates (1)'));
+
+	buttonByLabel('Remove Alpha').click();
+	await flush();
+
+	clickTab('mods');
+	await flush();
+	assert.doesNotMatch(bodyText(), /Update Ready/);
+	assert.ok(buttonWithText('Updates (0)'));
+});
+
+test('a check-updates response that resolves after invalidation is dropped', async () => {
+	updates = [updateRow];
+	await mountPage();
+
+	let release!: () => void;
+	updateGate = new Promise<void>((resolve) => (release = resolve));
+	buttonWithText('Check Updates').click();
+	await flush(0);
+
+	// Pin toggles invalidate the cached results while the request is in flight.
+	buttonByLabel('Pin version for Alpha').click();
+	await flush();
+	release();
+	updateGate = null;
+	await flush();
+
+	clickTab('mods');
+	await flush();
+	assert.doesNotMatch(bodyText(), /Update Ready/);
+	assert.ok(buttonWithText('Updates (0)'));
+});
+
 test('the operator can install a non-default compatible version', async () => {
 	modBrowse.searchMods = async () => ({ results: [searchResult] });
 	modBrowse.getModVersions = async () => ({ versions: versionRows });
@@ -351,7 +454,8 @@ test('the operator can install a non-default compatible version', async () => {
 	assert.ok(versionSelect, 'expected the version picker');
 	assert.equal(versionSelect.value, 'v-release', 'release version is preselected');
 
-	versionSelect.value = 'v-beta';
+	// Pick an entry that is neither the default release nor versions[0].
+	versionSelect.value = 'v-alpha';
 	versionSelect.dispatchEvent(new Event('change', { bubbles: true }));
 	await flush(0);
 
@@ -359,8 +463,13 @@ test('the operator can install a non-default compatible version', async () => {
 	await flush();
 
 	assert.ok(modPostBody, 'expected the chosen mod to be POSTed');
-	assert.equal(modPostBody.version_id, 'v-beta');
-	assert.equal(modPostBody.file_name, 'beta-mod-2.0.0-beta.jar');
+	assert.notEqual(
+		modPostBody.version_id,
+		versionRows[0].id,
+		'the first catalog entry must not be installed when another version is chosen'
+	);
+	assert.equal(modPostBody.version_id, 'v-alpha');
+	assert.equal(modPostBody.file_name, 'beta-mod-0.9.0-alpha.jar');
 	assert.equal(modPostBody.slug, 'beta-mod');
 	assert.equal(modPostBody.side, 'client');
 });

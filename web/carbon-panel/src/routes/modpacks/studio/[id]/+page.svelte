@@ -105,9 +105,12 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	let pack = $state<Pack | null>(null);
 	let loading = $state(true);
 	let saving = $state(false);
-	// MC version the pack had when last loaded/saved — used to detect an MC
-	// version change that marks installed mods stale (ticket: stale + resolve).
+	// MC version and loader the pack had when last loaded/saved — used to
+	// detect a content-runtime change that marks cached update results stale
+	// (ticket: stale + resolve). Update candidate filtering depends on both.
 	let loadedMCVersion = $state('');
+	let loadedModLoader = $state('');
+	let loadedLoaderVersion = $state('');
 	let availableLoaderVersions = $state<string[]>(['latest']);
 	let loadingLoaderVersions = $state(false);
 	let exportDialogOpen = $state(false);
@@ -148,14 +151,20 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	// Update Engine State
 	let checkingUpdates = $state(false);
 	let updatesMap = $state<Record<string, ModUpdateInfo>>({});
+	// In-flight Check updates responses can cross an invalidate or a pack
+	// switch; bumping the sequence makes them stale so they are dropped.
+	const updateCheckSequence = createRequestSequence();
 
 	/**
 	 * Drop cached update availability. Called when a pack is (re)loaded and when
-	 * its MC version changes, because the previous results described the old
-	 * pack/version. `checkUpdates` is the only writer of fresh results.
+	 * its MC version, loader or loader version changes, because the previous
+	 * results described the old pack/runtime. `checkUpdates` is the only writer
+	 * of fresh results.
 	 */
 	function invalidateUpdateResults() {
 		updatesMap = {};
+		updateCheckSequence.next();
+		checkingUpdates = false;
 	}
 
 	// Overrides / Files State
@@ -297,6 +306,8 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			const data = await fetchStudioPack(packId, apiFetch);
 			pack = data;
 			loadedMCVersion = data?.mc_version || '';
+			loadedModLoader = data?.mod_loader || '';
+			loadedLoaderVersion = data?.loader_version || '';
 			invalidateUpdateResults();
 		} catch (err) {
 			console.error('Failed to load pack:', err);
@@ -310,15 +321,24 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	async function saveMetadata() {
 		if (!pack) return;
 		const mcChanged = isMcVersionChanged(loadedMCVersion, pack.mc_version);
+		// Update results are filtered server-side by both MC version and loader,
+		// so a loader or loader-version change invalidates them too.
+		const loaderChanged =
+			loadedModLoader !== '' &&
+			(loadedModLoader !== pack.mod_loader || loadedLoaderVersion !== pack.loader_version);
 		saving = true;
 		try {
 			await saveStudioPack(packId!, pack, apiFetch);
+			loadedMCVersion = pack.mc_version;
+			loadedModLoader = pack.mod_loader;
+			loadedLoaderVersion = pack.loader_version;
+			if (mcChanged || loaderChanged) {
+				invalidateUpdateResults();
+			}
 			if (mcChanged) {
 				// MC version change marks installed mods stale: jump to the
 				// migration tab and simulate so the user can update & resolve
 				// conflicts in one flow.
-				loadedMCVersion = pack.mc_version;
-				invalidateUpdateResults();
 				migrateMC = pack.mc_version;
 				activeTab = 'migrate';
 				toast.warning(
@@ -355,6 +375,9 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		try {
 			await patchMod(packId!, mod.slug, mod.side, newPinned, apiFetch);
 			mod.pinned = newPinned;
+			// Pinned mods are excluded from update checks and unpinning re-opens
+			// them, so either direction invalidates cached availability.
+			invalidateUpdateResults();
 			toast.success(newPinned ? `Pinned ${mod.name}` : `Unpinned ${mod.name}`);
 		} catch (err) {
 			console.error('Failed to update mod pin:', err);
@@ -390,16 +413,22 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 	async function checkUpdates() {
 		if (!pack) return;
+		const seq = updateCheckSequence.next();
+		const requestPackId = packId;
 		checkingUpdates = true;
 		try {
 			const { updates, availableCount } = await fetchPackUpdates(packId!, apiFetch);
+			// Drop responses that belong to a previous pack or to results that
+			// were invalidated while this request was in flight.
+			if (!updateCheckSequence.isCurrent(seq) || requestPackId !== packId) return;
 			updatesMap = updates;
 			toast.success(`Checked updates: ${availableCount} newer versions available`);
 		} catch (err) {
+			if (!updateCheckSequence.isCurrent(seq) || requestPackId !== packId) return;
 			console.error('Check updates failed:', err);
 			toast.error('Failed to check mod updates');
 		} finally {
-			checkingUpdates = false;
+			if (updateCheckSequence.isCurrent(seq)) checkingUpdates = false;
 		}
 	}
 
@@ -684,10 +713,21 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 	let contentBreakdown = $derived(pack ? summarizePackContent(pack.mods, packFiles.length) : null);
 
+	// Only count updates for mods that are still in the pack. Removing a mod
+	// mutates pack.mods locally without reloading, so a leftover updatesMap
+	// entry must not inflate the Updates badge.
+	let availableUpdateCount = $derived(
+		(pack?.mods ?? []).filter((m) => updatesMap[m.slug]?.update_available).length
+	);
+
 	let prevLoadedId = $state<string | undefined>(undefined);
 	$effect(() => {
 		if (packId && packId !== prevLoadedId) {
 			prevLoadedId = packId;
+			// A picker opened for the previous pack must not confirm against the
+			// new one (its catalog ids belong to the old pack).
+			pendingModAdd = null;
+			versionPickerOpen = false;
 			loadPack();
 			loadFiles();
 			loadRawTomls();
@@ -816,7 +856,13 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 						{/each}
 					</CarbonSelect>
 
-					<CarbonSelect label="Mod Loader" bind:value={pack.mod_loader}>
+					<CarbonSelect
+						label="Mod Loader"
+						value={pack.mod_loader}
+						onchange={(event) => {
+							if (pack) pack.mod_loader = event.currentTarget.value;
+						}}
+					>
 						<option value="fabric">Fabric</option>
 						<option value="neoforge">NeoForge</option>
 						<option value="forge">Forge</option>
@@ -988,7 +1034,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 									class="rounded-none"
 									onclick={() => (sideFilter = 'updates')}
 								>
-									Updates ({Object.values(updatesMap).filter((u) => u.update_available).length})
+									Updates ({availableUpdateCount})
 								</CarbonButton>
 							</div>
 
@@ -1729,7 +1775,8 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		<div class="space-y-3">
 			<CarbonSelect
 				label="Version"
-				bind:value={pendingModAdd.selectedVersionId}
+				value={pendingModAdd.selectedVersionId}
+				onchange={(event) => (pendingModAdd!.selectedVersionId = event.currentTarget.value)}
 				data-testid="studio-add-version"
 			>
 				{#each pendingModAdd.versions as v (v.id)}
