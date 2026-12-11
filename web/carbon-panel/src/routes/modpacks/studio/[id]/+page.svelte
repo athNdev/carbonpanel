@@ -76,6 +76,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		removeModFromPack,
 		searchOnlineMods,
 		type ModItem,
+		type ModVersionChoice,
 		type SearchModResult
 	} from '$lib/features/modpacks/studio/mod-actions';
 	import {
@@ -104,9 +105,12 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	let pack = $state<Pack | null>(null);
 	let loading = $state(true);
 	let saving = $state(false);
-	// MC version the pack had when last loaded/saved — used to detect an MC
-	// version change that marks installed mods stale (ticket: stale + resolve).
+	// MC version and loader the pack had when last loaded/saved — used to
+	// detect a content-runtime change that marks cached update results stale
+	// (ticket: stale + resolve). Update candidate filtering depends on both.
 	let loadedMCVersion = $state('');
+	let loadedModLoader = $state('');
+	let loadedLoaderVersion = $state('');
 	let availableLoaderVersions = $state<string[]>(['latest']);
 	let loadingLoaderVersions = $state(false);
 	let exportDialogOpen = $state(false);
@@ -147,6 +151,21 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	// Update Engine State
 	let checkingUpdates = $state(false);
 	let updatesMap = $state<Record<string, ModUpdateInfo>>({});
+	// In-flight Check updates responses can cross an invalidate or a pack
+	// switch; bumping the sequence makes them stale so they are dropped.
+	const updateCheckSequence = createRequestSequence();
+
+	/**
+	 * Drop cached update availability. Called when a pack is (re)loaded and when
+	 * its MC version, loader or loader version changes, because the previous
+	 * results described the old pack/runtime. `checkUpdates` is the only writer
+	 * of fresh results.
+	 */
+	function invalidateUpdateResults() {
+		updatesMap = {};
+		updateCheckSequence.next();
+		checkingUpdates = false;
+	}
 
 	// Overrides / Files State
 	let loadingFiles = $state(false);
@@ -210,6 +229,17 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	const searchSequence = createRequestSequence();
 	// E16: per-row pending state so double-clicks cannot double-POST a mod.
 	let addingSlugs = $state<Record<string, 'both' | 'client' | 'server'>>({});
+	// OSS-448: once compatible versions are resolved the operator confirms which
+	// one to install instead of silently taking the catalog's first entry.
+	type PendingModAdd = {
+		item: SearchModResult;
+		side: 'both' | 'client' | 'server';
+		versions: ModVersionChoice[];
+		selectedVersionId: string;
+	};
+	let versionPickerOpen = $state(false);
+	let pendingModAdd = $state<PendingModAdd | null>(null);
+	let addingVersion = $state(false);
 	// E17: batch removal is destructive and needs an explicit confirmation.
 	let batchRemoveConfirmOpen = $state(false);
 	let batchRemoving = $state(false);
@@ -276,6 +306,9 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			const data = await fetchStudioPack(packId, apiFetch);
 			pack = data;
 			loadedMCVersion = data?.mc_version || '';
+			loadedModLoader = data?.mod_loader || '';
+			loadedLoaderVersion = data?.loader_version || '';
+			invalidateUpdateResults();
 		} catch (err) {
 			console.error('Failed to load pack:', err);
 			loadError = err instanceof Error ? err.message : 'Failed to load modpack project';
@@ -288,14 +321,24 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	async function saveMetadata() {
 		if (!pack) return;
 		const mcChanged = isMcVersionChanged(loadedMCVersion, pack.mc_version);
+		// Update results are filtered server-side by both MC version and loader,
+		// so a loader or loader-version change invalidates them too.
+		const loaderChanged =
+			loadedModLoader !== '' &&
+			(loadedModLoader !== pack.mod_loader || loadedLoaderVersion !== pack.loader_version);
 		saving = true;
 		try {
 			await saveStudioPack(packId!, pack, apiFetch);
+			loadedMCVersion = pack.mc_version;
+			loadedModLoader = pack.mod_loader;
+			loadedLoaderVersion = pack.loader_version;
+			if (mcChanged || loaderChanged) {
+				invalidateUpdateResults();
+			}
 			if (mcChanged) {
 				// MC version change marks installed mods stale: jump to the
 				// migration tab and simulate so the user can update & resolve
 				// conflicts in one flow.
-				loadedMCVersion = pack.mc_version;
 				migrateMC = pack.mc_version;
 				activeTab = 'migrate';
 				toast.warning(
@@ -332,6 +375,9 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		try {
 			await patchMod(packId!, mod.slug, mod.side, newPinned, apiFetch);
 			mod.pinned = newPinned;
+			// Pinned mods are excluded from update checks and unpinning re-opens
+			// them, so either direction invalidates cached availability.
+			invalidateUpdateResults();
 			toast.success(newPinned ? `Pinned ${mod.name}` : `Unpinned ${mod.name}`);
 		} catch (err) {
 			console.error('Failed to update mod pin:', err);
@@ -367,16 +413,22 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 	async function checkUpdates() {
 		if (!pack) return;
+		const seq = updateCheckSequence.next();
+		const requestPackId = packId;
 		checkingUpdates = true;
 		try {
 			const { updates, availableCount } = await fetchPackUpdates(packId!, apiFetch);
+			// Drop responses that belong to a previous pack or to results that
+			// were invalidated while this request was in flight.
+			if (!updateCheckSequence.isCurrent(seq) || requestPackId !== packId) return;
 			updatesMap = updates;
 			toast.success(`Checked updates: ${availableCount} newer versions available`);
 		} catch (err) {
+			if (!updateCheckSequence.isCurrent(seq) || requestPackId !== packId) return;
 			console.error('Check updates failed:', err);
 			toast.error('Failed to check mod updates');
 		} finally {
-			checkingUpdates = false;
+			if (updateCheckSequence.isCurrent(seq)) checkingUpdates = false;
 		}
 	}
 
@@ -515,6 +567,12 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 		}
 	}
 
+	/** Prefer the first release-channel version; fall back to the first entry. */
+	function defaultVersionId(versions: ModVersionChoice[]): string {
+		const release = versions.find((v) => (v.version_type || '').toLowerCase() === 'release');
+		return (release ?? versions[0]).id;
+	}
+
 	async function addModToPack(item: SearchModResult, side: 'both' | 'client' | 'server' = 'both') {
 		if (!pack || addingSlugs[item.id]) return;
 		addingSlugs = { ...addingSlugs, [item.id]: side };
@@ -527,7 +585,31 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 				return;
 			}
 
-			const selectedVer = versions[0];
+			pendingModAdd = {
+				item,
+				side,
+				versions,
+				selectedVersionId: defaultVersionId(versions)
+			};
+			versionPickerOpen = true;
+		} catch (err) {
+			console.error('Failed to resolve mod versions:', err);
+			toast.error(
+				(err instanceof Error ? err.message : undefined) || 'Failed to resolve mod versions'
+			);
+		} finally {
+			const { [item.id]: _settled, ...rest } = addingSlugs;
+			addingSlugs = rest;
+		}
+	}
+
+	async function confirmAddMod() {
+		if (!pack || !pendingModAdd || addingVersion) return;
+		const { item, side, versions, selectedVersionId } = pendingModAdd;
+		const selectedVer = versions.find((v) => v.id === selectedVersionId) ?? versions[0];
+		addingVersion = true;
+		addingSlugs = { ...addingSlugs, [item.id]: side };
+		try {
 			const newMod = modFromSearch(item, selectedVer, side);
 			await postMod(packId!, newMod, apiFetch);
 
@@ -556,11 +638,14 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			} catch (depErr) {
 				console.warn('Dependency auto-resolve failed (non-fatal):', depErr);
 			}
+			versionPickerOpen = false;
+			pendingModAdd = null;
 			await loadPack();
 		} catch (err) {
 			console.error('Failed to add mod:', err);
 			toast.error((err instanceof Error ? err.message : undefined) || 'Failed to add mod to pack');
 		} finally {
+			addingVersion = false;
 			const { [item.id]: _settled, ...rest } = addingSlugs;
 			addingSlugs = rest;
 		}
@@ -628,10 +713,21 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 	let contentBreakdown = $derived(pack ? summarizePackContent(pack.mods, packFiles.length) : null);
 
+	// Only count updates for mods that are still in the pack. Removing a mod
+	// mutates pack.mods locally without reloading, so a leftover updatesMap
+	// entry must not inflate the Updates badge.
+	let availableUpdateCount = $derived(
+		(pack?.mods ?? []).filter((m) => updatesMap[m.slug]?.update_available).length
+	);
+
 	let prevLoadedId = $state<string | undefined>(undefined);
 	$effect(() => {
 		if (packId && packId !== prevLoadedId) {
 			prevLoadedId = packId;
+			// A picker opened for the previous pack must not confirm against the
+			// new one (its catalog ids belong to the old pack).
+			pendingModAdd = null;
+			versionPickerOpen = false;
 			loadPack();
 			loadFiles();
 			loadRawTomls();
@@ -760,7 +856,13 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 						{/each}
 					</CarbonSelect>
 
-					<CarbonSelect label="Mod Loader" bind:value={pack.mod_loader}>
+					<CarbonSelect
+						label="Mod Loader"
+						value={pack.mod_loader}
+						onchange={(event) => {
+							if (pack) pack.mod_loader = event.currentTarget.value;
+						}}
+					>
 						<option value="fabric">Fabric</option>
 						<option value="neoforge">NeoForge</option>
 						<option value="forge">Forge</option>
@@ -932,7 +1034,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 									class="rounded-none"
 									onclick={() => (sideFilter = 'updates')}
 								>
-									Updates ({Object.values(updatesMap).filter((u) => u.update_available).length})
+									Updates ({availableUpdateCount})
 								</CarbonButton>
 							</div>
 
@@ -1650,6 +1752,45 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 			{/if}
 		</div>
 	</div>
+</CarbonModal>
+
+<!-- Version picker: install a specific compatible version instead of silently
+     always taking the catalog's first entry (OSS-448). -->
+<CarbonModal
+	bind:open={versionPickerOpen}
+	title={pendingModAdd ? `Choose a version of ${pendingModAdd.item.title}` : 'Choose a version'}
+	description={pendingModAdd
+		? `${pendingModAdd.versions.length} compatible version${
+				pendingModAdd.versions.length === 1 ? '' : 's'
+			} for ${pack?.mod_loader?.toUpperCase() ?? ''} MC ${pack?.mc_version ?? ''}`
+		: ''}
+	primaryButtonText="Add to Pack"
+	secondaryButtonText="Cancel"
+	size="lg"
+	beforeClose={() => !addingVersion}
+	onclose={() => (pendingModAdd = null)}
+	onprimary={confirmAddMod}
+>
+	{#if pendingModAdd}
+		<div class="space-y-3">
+			<CarbonSelect
+				label="Version"
+				value={pendingModAdd.selectedVersionId}
+				onchange={(event) => (pendingModAdd!.selectedVersionId = event.currentTarget.value)}
+				data-testid="studio-add-version"
+			>
+				{#each pendingModAdd.versions as v (v.id)}
+					<option value={v.id}>
+						{v.version_number || v.name || v.id}{v.version_type ? ` (${v.version_type})` : ''}
+					</option>
+				{/each}
+			</CarbonSelect>
+			<p class="text-xs text-muted-foreground">
+				Release-channel versions are selected by default. Choose another entry to install a beta,
+				alpha, or older compatible build.
+			</p>
+		</div>
+	{/if}
 </CarbonModal>
 
 <DatapackBrowserDialog
