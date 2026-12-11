@@ -149,6 +149,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 	let rendererControlsAvailable = $derived(
 		view === 'ready' || view === 'stale' || view === 'saved'
 	);
+	let serverRunning = $derived(!statusUnavailable && view !== 'stopped' && view !== 'unknown');
 
 	let canRead = $derived(checkPermission(auth.permissions, 'world_view', 'read', serverId));
 	let canObserve = $derived(
@@ -1086,6 +1087,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 									markersUnavailable={Boolean(
 										overlaysError && overlayErrorDimension === nativeDimension
 									)}
+									serverRunning={serverRunning}
 									onReopen={() => void loadSession()}
 								/>
 							{/key}
