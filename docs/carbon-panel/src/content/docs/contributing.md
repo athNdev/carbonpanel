@@ -18,7 +18,7 @@ documentation fixes are welcome.
 
 ## Prerequisites
 
-- Go 1.26 for the backend.
+- Go 1.27 for the backend.
 - Node.js and Bun 1.4.2 for the console.
 - Docker for anything that starts a server container or exercises the daemon.
 - Buf 1.50.0 for protobuf changes.
