@@ -791,6 +791,7 @@ jobs:
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           name: github-pages-nightly-probe
+          retention-days: 90
           path: .website-build/site
           include-hidden-files: true
       - name: Wait until the probe Pages artifact is visible to the artifacts API
@@ -972,6 +973,7 @@ jobs:
         if: steps.browser_ui.outcome == 'success'
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
+          retention-days: 90
           path: .website-build/site
           include-hidden-files: true
       - name: Wait until the final canonical artifact is visible to the artifacts API
@@ -1101,6 +1103,7 @@ jobs:
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           name: github-pages-prior
+          retention-days: 90
           path: .website-build/prior-site
           include-hidden-files: true
       - name: Wait until the prior docs artifact is visible to the artifacts API
@@ -1347,7 +1350,7 @@ jobs:
         with:
           path: .nightly-recovery/${{ steps.decision.outputs.pages_tree }}
           include-hidden-files: true
-          retention-days: 30
+          retention-days: 90
       - name: Check live state again before Pages deployment
         if: contains(fromJSON('["stage","final","prior"]'), steps.decision.outputs.action)
         id: pages_recheck

@@ -767,7 +767,7 @@ jobs:
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           name: github-pages-prior-stable
-          retention-days: 30
+          retention-days: 90
           path: .website-build/prior-site
           include-hidden-files: true
       - name: Render both channels from the release and the verified live Nightly
@@ -836,7 +836,7 @@ jobs:
             --live "$INDEX" --revision "$CARBONPANEL_STABLE_REVISION"
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
-          retention-days: 30
+          retention-days: 90
           path: .website-build/site
           include-hidden-files: true
       - name: Provision Chromium and pin expectations for stable live browser QA
@@ -942,6 +942,7 @@ jobs:
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           name: github-pages-stable-probe
+          retention-days: 90
           path: .website-build/probe-site
           include-hidden-files: true
       - name: Wait for the Stable candidate probe artifact to be listed before deploy-pages

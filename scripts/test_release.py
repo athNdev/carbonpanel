@@ -156,6 +156,16 @@ class ReleaseTests(unittest.TestCase):
         self.assertIn("github.event.workflow_run.event == 'push'", source)
         self.assertIn("github.event.workflow_run.conclusion == 'success'", source)
 
+    def test_every_pages_artifact_pins_retention_past_the_preserve_window(self):
+        # upload-pages-artifact defaults to one day. The preserve gate reads the
+        # prior deployment's artifact on a later run, so every Pages upload must
+        # explicitly outlive that window (OSS-548).
+        for name in ("cd.yml", "landing.yml", "release.yml", "docs-only-publish.yml"):
+            source = (release.ROOT / ".github/workflows" / name).read_text(encoding="utf-8")
+            uploads = source.count("uses: actions/upload-pages-artifact@")
+            self.assertGreater(uploads, 0, name)
+            self.assertEqual(source.count("retention-days: 90"), uploads, name)
+
     def test_github_package_namespace_matches_the_repository(self):
         self.assertEqual(release.github_image("v3.0.0-alpha.1", "Owner/Fork"),
                          "ghcr.io/owner/fork:3.0.0-alpha.1")
