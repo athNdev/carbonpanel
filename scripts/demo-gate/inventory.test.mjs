@@ -179,6 +179,100 @@ test('dynamic deep-link samples point at real fixtures, including an opaque worl
   assert.equal(samples['/modpacks/studio/:id'], '/modpacks/studio/sample');
 });
 
+test('every artifact input the gate consumes is validated at its matrix field', () => {
+  const matrix = readMatrix();
+  assert.deepEqual(validateMatrix(matrix), []);
+
+  const empty = structuredClone(matrix);
+  empty.artifact.viewports = [];
+  empty.artifact.themes = [];
+  const emptyIssues = validateMatrix(empty);
+  assert.ok(
+    emptyIssues.includes('artifact.viewports must be a non-empty array of viewport objects'),
+    emptyIssues.join('; '),
+  );
+  assert.ok(
+    emptyIssues.includes('artifact.themes must be a non-empty array of unique non-empty strings'),
+    emptyIssues.join('; '),
+  );
+
+  const viewport = structuredClone(matrix);
+  viewport.artifact.viewports = [
+    { name: 'desktop', width: 0, height: 900.5 },
+    { name: 'desktop', width: 390, height: 844 },
+    { name: '  ', width: 1, height: 1 },
+    null,
+  ];
+  const viewportIssues = validateMatrix(viewport);
+  assert.ok(viewportIssues.includes('artifact.viewports[0].width must be a positive integer'));
+  assert.ok(viewportIssues.includes('artifact.viewports[0].height must be a positive integer'));
+  assert.ok(
+    viewportIssues.includes('artifact.viewports[1].name duplicates viewport name "desktop"'),
+  );
+  assert.ok(viewportIssues.includes('artifact.viewports[2].name must be a non-empty string'));
+  assert.ok(viewportIssues.includes('artifact.viewports[3] must be an object'));
+
+  const theme = structuredClone(matrix);
+  theme.artifact.themes = ['light', 'light', '  '];
+  const themeIssues = validateMatrix(theme);
+  assert.ok(themeIssues.includes('artifact.themes[1] duplicates theme "light"'));
+  assert.ok(themeIssues.includes('artifact.themes[2] must be a non-empty string'));
+
+  const surfaces = structuredClone(matrix);
+  surfaces.artifact.badge.selector = ' ';
+  surfaces.artifact.badge.text = [];
+  surfaces.artifact.reset.selector = '';
+  surfaces.artifact.buildProfiles = ['demo', ''];
+  surfaces.artifact.manifestFile = '';
+  surfaces.artifact.manifestFiles = ['demo-manifest.json'];
+  const surfaceIssues = validateMatrix(surfaces);
+  for (const issue of [
+    'artifact.badge.selector must be a non-empty string',
+    'artifact.badge.text must be a non-empty array of non-empty strings',
+    'artifact.reset.selector must be a non-empty string',
+    'artifact.buildProfiles[1] must be a non-empty string',
+    'artifact.manifestFile must be a non-empty string',
+    'artifact.manifestFiles is missing: public-demo-manifest.json',
+  ]) {
+    assert.ok(surfaceIssues.includes(issue), `${issue}: ${surfaceIssues.join('; ')}`);
+  }
+
+  const missing = structuredClone(matrix);
+  delete missing.artifact;
+  assert.ok(validateMatrix(missing).includes('artifact must be an object'));
+});
+
+test('routeSamples must name declared routes with non-empty values', () => {
+  const matrix = readMatrix();
+  assert.deepEqual(validateMatrix(matrix), []);
+
+  const unknown = structuredClone(matrix);
+  unknown.artifact.routeSamples['/not-a-route'] = '/whatever';
+  assert.ok(
+    validateMatrix(unknown).includes(
+      'artifact.routeSamples./not-a-route does not name a declared route',
+    ),
+  );
+
+  const emptyValue = structuredClone(matrix);
+  emptyValue.artifact.routeSamples['/library/:id'] = '';
+  assert.ok(
+    validateMatrix(emptyValue).includes(
+      'artifact.routeSamples./library/:id must be a non-empty string',
+    ),
+  );
+
+  // Redirect-specific template matching is unchanged.
+  const redirect = structuredClone(matrix);
+  redirect.artifact.routeSamples['/servers/:id/players'] =
+    '/servers/demo-server-vanilla?tab=players';
+  assert.ok(
+    validateMatrix(redirect).some((issue) =>
+      issue.includes('must match the route path template'),
+    ),
+  );
+});
+
 test('the Studio probe requires loaded pack content, not just the workspace shell', () => {
   const route = readMatrix().routes.find((item) => item.path === '/modpacks/studio/:id');
   assert.ok(route?.probe, 'Studio detail has a content probe');

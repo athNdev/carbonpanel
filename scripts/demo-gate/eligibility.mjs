@@ -21,10 +21,21 @@ function checkStages(checks) {
   return new Set(checks.map((check) => check.stage));
 }
 
-// A check without an id must still be nameable in a blocker. Empty ids are
-// ignored by duplicate detection, but an unknown stage is always reported.
+// A check without an id must still be nameable in a blocker. Blank ids are
+// blockers themselves: they are never silently skipped or folded into an
+// anonymous row that can pass the gate.
+function checkId(check) {
+  return typeof check.id === 'string' && check.id.trim() !== '' ? check.id : null;
+}
+
 function notSet(id) {
-  return typeof id === 'string' && id.length > 0 ? id : '(unnamed check)';
+  return typeof id === 'string' && id.trim() !== '' ? id : '(unnamed check)';
+}
+
+function countStatuses(checks) {
+  const counts = { passed: 0, failed: 0, skipped: 0 };
+  for (const check of checks) counts[check.status] = (counts[check.status] ?? 0) + 1;
+  return counts;
 }
 
 /**
@@ -34,6 +45,7 @@ function notSet(id) {
  * @param {{digest:string,manifest:object}|null} options.artifact
  * @param {string|null} options.head source commit the gate was invoked for
  * @param {object|null} options.matrix coverage matrix, for pending-method checks
+ * @param {string[]|null} options.expectedChecks exact ids this mode must record
  */
 export function evaluateEligibility({
   target = 'baseline',
@@ -41,18 +53,41 @@ export function evaluateEligibility({
   artifact = null,
   head = null,
   matrix = null,
+  expectedChecks = null,
 } = {}) {
   const blockers = [];
   const targetIndex = stageIndex(target);
   if (targetIndex < 0) {
-    return { eligible: false, target, blockers: [`unknown stage ${target}`], counts: {} };
+    return {
+      eligible: false,
+      target,
+      blockers: [`unknown stage ${target}`],
+      counts: {},
+      considered: { total: 0, passed: 0, failed: 0, skipped: 0 },
+      excluded: { total: 0, passed: 0, failed: 0, skipped: 0, ids: [] },
+      expectedChecks: [],
+    };
   }
+
+  const indexes = checks.map((check) => stageIndex(check.stage));
+  const consideredChecks = checks.filter(
+    (check, index) => indexes[index] >= 0 && indexes[index] <= targetIndex,
+  );
+  const excludedChecks = checks.filter((check, index) => indexes[index] > targetIndex);
 
   const present = checkStages(checks);
   const requiredStages = STAGE_ORDER.slice(0, targetIndex + 1);
   for (const stage of requiredStages) {
     if (!present.has(stage)) blockers.push(`no ${stage} checks were recorded`);
   }
+
+  // Identity is mandatory. A stage row with no id cannot prove which check it
+  // satisfied, so it blocks instead of disappearing from duplicate detection.
+  checks.forEach((check, index) => {
+    if (checkId(check) === null) {
+      blockers.push(`check ${index + 1} has no id (stage ${check.stage ?? '(missing)'})`);
+    }
+  });
 
   // A stage outside STAGE_ORDER is never silently skipped: an evidence file
   // must not be able to hide a check behind a typo.
@@ -64,25 +99,70 @@ export function evaluateEligibility({
 
   const idCounts = new Map();
   for (const check of checks) {
-    if (typeof check.id !== 'string' || check.id.length === 0) continue;
-    idCounts.set(check.id, (idCounts.get(check.id) ?? 0) + 1);
+    const id = checkId(check);
+    if (id === null) continue;
+    idCounts.set(id, (idCounts.get(id) ?? 0) + 1);
   }
   for (const [id, occurrences] of idCounts) {
     if (occurrences > 1) blockers.push(`check id ${id} was recorded more than once`);
   }
 
-  for (const check of checks) {
-    const index = stageIndex(check.stage);
-    if (index < 0 || index > targetIndex) continue;
-    if (check.status !== 'passed') {
-      blockers.push(`${check.id} is ${check.status}${check.detail ? `: ${check.detail}` : ''}`);
+  // Artifact and public eligibility must be judged against an explicit set of
+  // required ids, not whatever the run happened to record. A mode that
+  // legitimately records fewer checks passes its own exact set.
+  const expected = [];
+  if (expectedChecks === null || expectedChecks === undefined) {
+    if (targetIndex >= stageIndex('artifact')) {
+      blockers.push(`no expected check set was supplied for ${target} eligibility`);
     }
-    if (artifact?.digest && check.artifactDigest && check.artifactDigest !== artifact.digest) {
-      blockers.push(`${check.id} was recorded against a different artifact digest`);
+  } else if (!Array.isArray(expectedChecks)) {
+    blockers.push('expectedChecks must be an array of check ids');
+  } else {
+    if (expectedChecks.length === 0 && targetIndex >= stageIndex('artifact')) {
+      blockers.push(`no expected check set was supplied for ${target} eligibility`);
+    }
+    const consideredIds = new Set(consideredChecks.map(checkId).filter(Boolean));
+    const presentIds = new Set(checks.map(checkId).filter(Boolean));
+    const seen = new Set();
+    for (const rawId of expectedChecks) {
+      if (typeof rawId !== 'string' || rawId.trim() === '') {
+        blockers.push('expectedChecks must contain only non-empty strings');
+        continue;
+      }
+      if (seen.has(rawId)) continue;
+      seen.add(rawId);
+      expected.push(rawId);
+      if (!consideredIds.has(rawId)) {
+        blockers.push(
+          presentIds.has(rawId)
+            ? `expected check ${rawId} was recorded outside the ${target} target`
+            : `missing expected check ${rawId}`,
+        );
+      }
+    }
+  }
+
+  for (const check of consideredChecks) {
+    if (check.status !== 'passed') {
+      blockers.push(
+        `${notSet(check.id)} is ${check.status}${check.detail ? `: ${check.detail}` : ''}`,
+      );
     }
   }
 
   if (targetIndex >= stageIndex('artifact')) {
+    // Every artifact-stage and public-stage row must carry the digest of the
+    // artifact this run evaluated. A missing digest is a blocker, never a
+    // silently skipped comparison.
+    for (const check of consideredChecks) {
+      if (check.stage === 'baseline') continue;
+      if (typeof check.artifactDigest !== 'string' || check.artifactDigest.trim() === '') {
+        blockers.push(`${notSet(check.id)} has no artifact digest`);
+      } else if (artifact?.digest && check.artifactDigest !== artifact.digest) {
+        blockers.push(`${notSet(check.id)} was recorded against a different artifact digest`);
+      }
+    }
+
     if (!artifact?.digest) {
       blockers.push('no artifact digest was computed');
     }
@@ -119,21 +199,37 @@ export function evaluateEligibility({
 
   // Count only the checks this target actually considers. A baseline verdict
   // must never sit above failed or skipped artifact-stage rows: those rows were
-  // not part of the decision and are reported in the table for context.
-  const counts = { passed: 0, failed: 0, skipped: 0 };
-  for (const check of checks) {
-    const index = stageIndex(check.stage);
-    if (index < 0 || index > targetIndex) continue;
-    counts[check.status] = (counts[check.status] ?? 0) + 1;
-  }
-  return { eligible: blockers.length === 0, target, blockers, counts };
+  // not part of the decision and are reported separately as excluded.
+  const counts = countStatuses(consideredChecks);
+  const considered = { total: consideredChecks.length, ...counts };
+  const excluded = {
+    total: excludedChecks.length,
+    ...countStatuses(excludedChecks),
+    ids: excludedChecks.map((check) => notSet(check.id)),
+  };
+  return { eligible: blockers.length === 0, target, blockers, counts, considered, excluded, expectedChecks: expected };
 }
 
 export function formatEligibility(result) {
   const verdict = result.eligible ? 'ELIGIBLE' : 'INELIGIBLE';
   const counts = result.counts ?? {};
-  const summary = `${counts.passed ?? 0} passed, ${counts.failed ?? 0} failed, ${counts.skipped ?? 0} skipped`;
-  const lines = [`${verdict} for stage ${result.target}`, `Checks: ${summary}`];
+  const considered = result.considered ?? {};
+  const passed = counts.passed ?? 0;
+  const failed = counts.failed ?? 0;
+  const skipped = counts.skipped ?? 0;
+  const total = considered.total ?? passed + failed + skipped;
+  const summary =
+    failed + skipped === 0
+      ? `${passed} passed of ${total} considered`
+      : `${passed} passed, ${failed} failed, ${skipped} skipped of ${total} considered`;
+  let checksLine = `Checks: ${summary}`;
+  const excluded = result.excluded ?? {};
+  if ((excluded.total ?? 0) > 0) {
+    const rows = excluded.total === 1 ? 'row' : 'rows';
+    checksLine += `; ${excluded.total} ${rows} outside ${result.target} target`;
+    if ((excluded.ids ?? []).length > 0) checksLine += ` (${excluded.ids.join(', ')})`;
+  }
+  const lines = [`${verdict} for stage ${result.target}`, checksLine];
   for (const blocker of result.blockers) lines.push(`- ${blocker}`);
   if (result.blockers.length === 0) lines.push('- every required check passed in this run');
   return lines.join('\n');

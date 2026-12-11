@@ -75,6 +75,64 @@ const LIMITS = [
   'Modelled bytes, provider content and real Minecraft behavior are outside this gate.',
 ];
 
+/**
+ * Exact baseline ids `--self-test` records. Passing this set (instead of
+ * weakening the eligibility predicate) keeps a partial self-test ineligible.
+ */
+export function expectedSelfTestChecks() {
+  return [
+    'baseline.matrix-drift',
+    'baseline.host.reserved-paths',
+    'baseline.host.headers',
+    ...FIXTURES.map((fixture) => `baseline.fixture.${fixture.name}`),
+    'baseline.two-context-isolation',
+    'baseline.no-credentials',
+  ];
+}
+
+/**
+ * Exact ids an artifact run must record for `target`, derived from the same
+ * matrix configuration the gate consumes. Public rows are only required when
+ * the run is evaluated at the public stage; artifact-stage runs record them as
+ * context and report them as excluded.
+ */
+export function expectedArtifactChecks({ matrix = readMatrix(), target = 'artifact' } = {}) {
+  const config = matrix?.artifact ?? {};
+  const routes = Array.isArray(matrix?.routes) ? matrix.routes : [];
+  const viewports = Array.isArray(config.viewports) ? config.viewports : [];
+  const themes = Array.isArray(config.themes) ? config.themes : [];
+  const ids = [
+    'baseline.matrix-drift',
+    'artifact.manifest',
+    'artifact.manifest-head',
+    'artifact.demo-stamp',
+    'artifact.first-visit',
+    'artifact.badge',
+    'artifact.demo-stamp.rendered',
+  ];
+  for (const route of routes) {
+    ids.push(`artifact.deep-link.${route.path}`, `artifact.route-network.${route.path}`);
+  }
+  ids.push(
+    'artifact.isolation.declared-visit',
+    'artifact.isolation.two-contexts',
+    'artifact.journey.create',
+    'artifact.reset',
+    'artifact.reserved-paths',
+    'artifact.storage',
+  );
+  for (const viewport of viewports) {
+    for (const theme of themes) {
+      ids.push(`artifact.responsive.${viewport.name}.${theme}`);
+    }
+  }
+  ids.push('artifact.errors', 'artifact.network');
+  if (stageIndex(target) >= stageIndex('public')) {
+    ids.push('public.manifest-head', 'public.method-declarations');
+  }
+  return ids;
+}
+
 const ALLOWED_OPTIONS = new Set(['self-test', 'update-matrix', 'artifact', 'out', 'head', 'target']);
 
 export function parseArgs(argv) {
@@ -1127,6 +1185,9 @@ export function renderReport(
     (check) => check.id === 'artifact.exercise' && check.status === 'skipped',
   );
   const [verdict, ...eligibilityDetail] = formatEligibility(eligibility).split('\n');
+  const expectedChecks = Array.isArray(eligibility?.expectedChecks)
+    ? eligibility.expectedChecks
+    : [];
   const lines = [
     '# Public demo browser gate',
     '',
@@ -1141,6 +1202,9 @@ export function renderReport(
     '',
     ...eligibilityDetail,
     '',
+    ...(expectedChecks.length > 0
+      ? ['## Expected checks', '', ...expectedChecks.map((id) => `- \`${id}\``), '']
+      : []),
     '| Check | Stage | Result | Detail |',
     '| --- | --- | --- | --- |',
     ...checks.map(
@@ -1181,7 +1245,10 @@ export function renderReport(
   return lines.join('\n');
 }
 
-export function writeReports(result, { target, head, extra = {} }) {
+export function writeReports(
+  result,
+  { target, head, extra = {}, expectedChecks = null, matrix = readMatrix() },
+) {
   const { outDir } = result;
   mkdirSync(outDir, { recursive: true });
   const eligibility = evaluateEligibility({
@@ -1189,7 +1256,8 @@ export function writeReports(result, { target, head, extra = {} }) {
     checks: result.checks,
     artifact: result.artifacts ?? null,
     head,
-    matrix: readMatrix(),
+    matrix,
+    expectedChecks,
   });
   const screenshots = evidencePaths(result.shots ?? [], outDir);
   const report = {
@@ -1200,6 +1268,7 @@ export function writeReports(result, { target, head, extra = {} }) {
     ...extra,
     driver: result.driver,
     artifact: result.artifacts ?? null,
+    expectedChecks: eligibility.expectedChecks,
     checks: result.checks,
     observations: result.observations ?? [],
     screenshots,
@@ -1230,6 +1299,7 @@ async function main() {
       target: 'baseline',
       head,
       extra: { mode: 'self-test' },
+      expectedChecks: expectedSelfTestChecks(),
     });
     process.exitCode = eligibility.eligible ? 0 : 1;
     return;
@@ -1244,15 +1314,19 @@ async function main() {
     // A rejected invocation must not leave an empty directory behind, so the
     // output directory is created only after the target guard has passed.
     mkdirSync(outDir, { recursive: true });
+    const matrix = readMatrix();
     const result = await runArtifactGate({
       artifactDir: args.artifact,
       outDir,
       head,
+      matrix,
     });
     const eligibility = writeReports(result, {
       target,
       head,
       extra: { mode: 'artifact' },
+      expectedChecks: expectedArtifactChecks({ matrix, target }),
+      matrix,
     });
     process.exitCode = eligibility.eligible ? 0 : 1;
     return;

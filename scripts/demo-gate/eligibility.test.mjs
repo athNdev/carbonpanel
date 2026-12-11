@@ -24,6 +24,9 @@ const artifactChecks = [
 const publicChecks = [
   { id: 'public.one', stage: 'public', status: 'passed', artifactDigest: DIGEST },
 ];
+const expectedBaseline = ['baseline.one'];
+const expectedArtifact = ['baseline.one', 'artifact.one'];
+const expectedPublic = [...expectedArtifact, 'public.one'];
 
 test('baseline is eligible only when every baseline check passed', () => {
   assert.equal(evaluateEligibility({ target: 'baseline', checks: baseline }).eligible, true);
@@ -39,10 +42,15 @@ test('artifact eligibility needs a manifest, matching digest and artifact checks
     target: 'artifact',
     checks: [...baseline, ...artifactChecks],
     artifact: { digest: DIGEST, manifest, buildProfiles: ['public-demo'] },
+    expectedChecks: expectedArtifact,
   });
   assert.equal(result.eligible, true, result.blockers.join('; '));
 
-  const noArtifact = evaluateEligibility({ target: 'artifact', checks: [...baseline, ...artifactChecks] });
+  const noArtifact = evaluateEligibility({
+    target: 'artifact',
+    checks: [...baseline, ...artifactChecks],
+    expectedChecks: expectedArtifact,
+  });
   assert.equal(noArtifact.eligible, false);
   assert.match(noArtifact.blockers.join(' '), /no artifact digest/);
 
@@ -50,6 +58,7 @@ test('artifact eligibility needs a manifest, matching digest and artifact checks
     target: 'artifact',
     checks: [...baseline, { ...artifactChecks[0], artifactDigest: 'c'.repeat(64) }],
     artifact: { digest: DIGEST, manifest, buildProfiles: ['public-demo'] },
+    expectedChecks: expectedArtifact,
   });
   assert.equal(mismatched.eligible, false);
   assert.match(mismatched.blockers.join(' '), /different artifact digest/);
@@ -58,6 +67,7 @@ test('artifact eligibility needs a manifest, matching digest and artifact checks
     target: 'artifact',
     checks: [...baseline, ...artifactChecks],
     artifact: { digest: DIGEST, manifest: { ...manifest, assetDigest: 'c'.repeat(64) }, buildProfiles: ['public-demo'] },
+    expectedChecks: expectedArtifact,
   });
   assert.equal(wrongAsset.eligible, false);
   assert.match(wrongAsset.blockers.join(' '), /does not match artifact/);
@@ -67,6 +77,7 @@ test('public eligibility additionally requires head identity and no pending meth
   const eligible = evaluateEligibility({
     target: 'public',
     checks: [...baseline, ...artifactChecks, ...publicChecks],
+    expectedChecks: expectedPublic,
     artifact: { digest: DIGEST, manifest, buildProfiles: ['public-demo'] },
     head: COMMIT,
     matrix,
@@ -76,6 +87,7 @@ test('public eligibility additionally requires head identity and no pending meth
   const stale = evaluateEligibility({
     target: 'public',
     checks: [...baseline, ...artifactChecks, ...publicChecks],
+    expectedChecks: expectedPublic,
     artifact: { digest: DIGEST, manifest, buildProfiles: ['public-demo'] },
     head: 'd'.repeat(40),
     matrix,
@@ -86,6 +98,7 @@ test('public eligibility additionally requires head identity and no pending meth
   const pending = evaluateEligibility({
     target: 'public',
     checks: [...baseline, ...artifactChecks, ...publicChecks],
+    expectedChecks: expectedPublic,
     artifact: { digest: DIGEST, manifest, buildProfiles: ['public-demo'] },
     head: COMMIT,
     matrix: { methods: [{ key: 'FileService.ReadFile', status: 'pending' }] },
@@ -96,6 +109,7 @@ test('public eligibility additionally requires head identity and no pending meth
   const noHead = evaluateEligibility({
     target: 'public',
     checks: [...baseline, ...artifactChecks, ...publicChecks],
+    expectedChecks: expectedPublic,
     artifact: { digest: DIGEST, manifest, buildProfiles: ['public-demo'] },
     matrix,
   });
@@ -107,6 +121,7 @@ test('the committed matrix does not block public eligibility on pending disposit
   const result = evaluateEligibility({
     target: 'public',
     checks: [...baseline, ...artifactChecks, ...publicChecks],
+    expectedChecks: expectedPublic,
     artifact: { digest: DIGEST, manifest, buildProfiles: ['public-demo'] },
     head: COMMIT,
     matrix: readMatrix(),
@@ -119,14 +134,16 @@ test('counts only include checks considered by the target stage', () => {
   const checks = [
     { id: 'baseline.one', stage: 'baseline', status: 'passed' },
     { id: 'artifact.one', stage: 'artifact', status: 'failed', artifactDigest: DIGEST },
-    { id: 'artifact.two', stage: 'artifact', status: 'skipped' },
-    { id: 'public.one', stage: 'public', status: 'failed' },
+    { id: 'artifact.two', stage: 'artifact', status: 'skipped', artifactDigest: DIGEST },
+    { id: 'public.one', stage: 'public', status: 'failed', artifactDigest: DIGEST },
   ];
 
   const baselineResult = evaluateEligibility({ target: 'baseline', checks });
   assert.equal(baselineResult.eligible, true, baselineResult.blockers.join('; '));
   assert.deepEqual(baselineResult.counts, { passed: 1, failed: 0, skipped: 0 });
-  assert.ok(formatEligibility(baselineResult).includes('Checks: 1 passed, 0 failed, 0 skipped'));
+  assert.ok(formatEligibility(baselineResult).includes('Checks: 1 passed of 1 considered'));
+  assert.deepEqual(baselineResult.considered, { total: 1, passed: 1, failed: 0, skipped: 0 });
+  assert.deepEqual(baselineResult.excluded.ids, ['artifact.one', 'artifact.two', 'public.one']);
 
   const blockedBaseline = evaluateEligibility({
     target: 'baseline',
@@ -135,33 +152,49 @@ test('counts only include checks considered by the target stage', () => {
   assert.equal(blockedBaseline.eligible, false);
   assert.deepEqual(blockedBaseline.counts, { passed: 1, failed: 1, skipped: 0 });
 
-  const artifactResult = evaluateEligibility({ target: 'artifact', checks });
+  const artifactResult = evaluateEligibility({
+    target: 'artifact',
+    checks,
+    expectedChecks: ['baseline.one', 'artifact.one', 'artifact.two'],
+  });
   assert.equal(artifactResult.eligible, false);
   assert.deepEqual(artifactResult.counts, { passed: 1, failed: 1, skipped: 1 });
+  assert.deepEqual(artifactResult.excluded.ids, ['public.one']);
 
-  const publicResult = evaluateEligibility({ target: 'public', checks });
+  const publicResult = evaluateEligibility({
+    target: 'public',
+    checks,
+    expectedChecks: ['baseline.one', 'artifact.one', 'artifact.two', 'public.one'],
+  });
   assert.deepEqual(publicResult.counts, { passed: 1, failed: 2, skipped: 1 });
+  assert.equal(publicResult.excluded.total, 0);
 });
 
 test('artifact and public targets consider 61 and 63 checks across a full run', () => {
+  const artifactIds = Array.from({ length: 60 }, (_, index) => `artifact.${index}`);
   const checks = [
     { id: 'baseline.one', stage: 'baseline', status: 'passed' },
-    ...Array.from({ length: 60 }, (_, index) => ({
-      id: `artifact.${index}`,
+    ...artifactIds.map((id) => ({
+      id,
       stage: 'artifact',
       status: 'passed',
       artifactDigest: DIGEST,
     })),
-    { id: 'public.manifest-head', stage: 'public', status: 'failed' },
-    { id: 'public.method-declarations', stage: 'public', status: 'passed' },
+    { id: 'public.manifest-head', stage: 'public', status: 'failed', artifactDigest: DIGEST },
+    { id: 'public.method-declarations', stage: 'public', status: 'passed', artifactDigest: DIGEST },
   ];
   const artifactResult = evaluateEligibility({
     target: 'artifact',
     checks,
     artifact: { digest: DIGEST, manifest, buildProfiles: ['public-demo'] },
+    expectedChecks: ['baseline.one', ...artifactIds],
   });
   assert.equal(artifactResult.eligible, true, artifactResult.blockers.join('; '));
   assert.deepEqual(artifactResult.counts, { passed: 61, failed: 0, skipped: 0 });
+  assert.deepEqual(artifactResult.excluded.ids, [
+    'public.manifest-head',
+    'public.method-declarations',
+  ]);
 
   const publicResult = evaluateEligibility({
     target: 'public',
@@ -169,6 +202,12 @@ test('artifact and public targets consider 61 and 63 checks across a full run', 
     artifact: { digest: DIGEST, manifest, buildProfiles: ['public-demo'] },
     head: COMMIT,
     matrix,
+    expectedChecks: [
+      'baseline.one',
+      ...artifactIds,
+      'public.manifest-head',
+      'public.method-declarations',
+    ],
   });
   assert.equal(publicResult.eligible, false);
   assert.deepEqual(publicResult.counts, { passed: 62, failed: 1, skipped: 0 });
@@ -180,6 +219,7 @@ test('a skipped or missing required stage blocks the whole target', () => {
     target: 'artifact',
     checks: [...baseline, { ...artifactChecks[0], status: 'skipped' }],
     artifact: { digest: DIGEST, manifest, buildProfiles: ['public-demo'] },
+    expectedChecks: expectedArtifact,
   });
   assert.equal(skipped.eligible, false);
   assert.match(skipped.blockers.join(' '), /is skipped/);
@@ -188,9 +228,11 @@ test('a skipped or missing required stage blocks the whole target', () => {
     target: 'artifact',
     checks: baseline,
     artifact: { digest: DIGEST, manifest, buildProfiles: ['public-demo'] },
+    expectedChecks: expectedArtifact,
   });
   assert.equal(missing.eligible, false);
   assert.match(missing.blockers.join(' '), /no artifact checks/);
+  assert.match(missing.blockers.join(' '), /missing expected check artifact\.one/);
 });
 
 test('unknown targets are rejected instead of silently passing', () => {
@@ -206,6 +248,7 @@ test('a check with an unknown stage blocks the gate and is not counted', () => {
       { id: 'artifact.typo', stage: 'artifactt', status: 'failed' },
     ],
     artifact: { digest: DIGEST, manifest, buildProfiles: ['public-demo'] },
+    expectedChecks: expectedArtifact,
   });
   assert.equal(result.eligible, false);
   assert.ok(
@@ -247,6 +290,7 @@ test('a valid all-stage manifest stays eligible with the same counts', () => {
   const result = evaluateEligibility({
     target: 'public',
     checks,
+    expectedChecks: expectedPublic,
     artifact: { digest: DIGEST, manifest, buildProfiles: ['public-demo'] },
     head: COMMIT,
     matrix,
@@ -267,19 +311,19 @@ test('formatted summary labels all-pass, skip, fail and skip+fail distinctly', (
       name: 'all-pass',
       checks: [baselineCheck('baseline.one', 'passed'), baselineCheck('baseline.two', 'passed')],
       eligible: true,
-      counts: '2 passed, 0 failed, 0 skipped',
+      counts: '2 passed of 2 considered',
     },
     {
       name: 'one-skip',
       checks: [baselineCheck('baseline.one', 'passed'), baselineCheck('baseline.two', 'skipped')],
       eligible: false,
-      counts: '1 passed, 0 failed, 1 skipped',
+      counts: '1 passed, 0 failed, 1 skipped of 2 considered',
     },
     {
       name: 'one-fail',
       checks: [baselineCheck('baseline.one', 'passed'), baselineCheck('baseline.two', 'failed')],
       eligible: false,
-      counts: '1 passed, 1 failed, 0 skipped',
+      counts: '1 passed, 1 failed, 0 skipped of 2 considered',
     },
     {
       name: 'skip+fail',
@@ -289,7 +333,7 @@ test('formatted summary labels all-pass, skip, fail and skip+fail distinctly', (
         baselineCheck('baseline.three', 'failed'),
       ],
       eligible: false,
-      counts: '1 passed, 1 failed, 1 skipped',
+      counts: '1 passed, 1 failed, 1 skipped of 3 considered',
     },
   ];
 
@@ -313,5 +357,120 @@ test('formatted summary labels all-pass, skip, fail and skip+fail distinctly', (
       }
     }
   }
+});
+
+test('a two-check fake run is ineligible and names every missing expected id', () => {
+  const checks = [
+    { id: 'baseline.matrix-drift', stage: 'baseline', status: 'passed' },
+    { id: 'artifact.manifest', stage: 'artifact', status: 'passed', artifactDigest: DIGEST },
+  ];
+  const options = {
+    target: 'artifact',
+    checks,
+    artifact: { digest: DIGEST, manifest, buildProfiles: ['public-demo'] },
+    expectedChecks: [
+      'baseline.matrix-drift',
+      'artifact.manifest',
+      'artifact.badge',
+      'artifact.network',
+    ],
+  };
+  const result = evaluateEligibility(options);
+  assert.equal(result.eligible, false);
+  assert.match(result.blockers.join(' '), /missing expected check artifact\.badge/);
+  assert.match(result.blockers.join(' '), /missing expected check artifact\.network/);
+  assert.equal(result.considered.total, 2);
+
+  const noExpected = evaluateEligibility({ ...options, expectedChecks: undefined });
+  assert.equal(noExpected.eligible, false);
+  assert.match(noExpected.blockers.join(' '), /no expected check set was supplied for artifact/);
+
+  const emptyExpected = evaluateEligibility({ ...options, expectedChecks: [] });
+  assert.equal(emptyExpected.eligible, false);
+  assert.match(emptyExpected.blockers.join(' '), /no expected check set was supplied for artifact/);
+});
+
+test('a check with a missing or blank id is a blocker, not a skipped row', () => {
+  for (const id of [undefined, '', '   ']) {
+    const unnamed = { stage: 'baseline', status: 'passed' };
+    if (id !== undefined) unnamed.id = id;
+    const result = evaluateEligibility({
+      target: 'baseline',
+      checks: [baseline[0], unnamed],
+    });
+    assert.equal(result.eligible, false, `accepted ${JSON.stringify(id)}`);
+    assert.match(result.blockers.join(' '), /check 2 has no id/, result.blockers.join('; '));
+  }
+});
+
+test('an artifact check without an artifact digest is ineligible', () => {
+  const { artifactDigest, ...withoutDigest } = artifactChecks[0];
+  const result = evaluateEligibility({
+    target: 'artifact',
+    checks: [baseline[0], withoutDigest],
+    artifact: { digest: DIGEST, manifest, buildProfiles: ['public-demo'] },
+    expectedChecks: expectedArtifact,
+  });
+  assert.equal(result.eligible, false);
+  assert.match(result.blockers.join(' '), /artifact\.one has no artifact digest/);
+  assert.ok(artifactDigest, 'fixture carries the digest being removed');
+});
+
+test('63 real passes with 2 public rows reports considered and excluded truthfully', () => {
+  const expected = [
+    'baseline.matrix-drift',
+    ...Array.from({ length: 62 }, (_, index) => `artifact.check-${index}`),
+  ];
+  const checks = [
+    { id: 'baseline.matrix-drift', stage: 'baseline', status: 'passed' },
+    ...expected.slice(1).map((id) => ({
+      id,
+      stage: 'artifact',
+      status: 'passed',
+      artifactDigest: DIGEST,
+    })),
+    { id: 'public.manifest-head', stage: 'public', status: 'passed', artifactDigest: DIGEST },
+    {
+      id: 'public.method-declarations',
+      stage: 'public',
+      status: 'passed',
+      artifactDigest: DIGEST,
+    },
+  ];
+  const result = evaluateEligibility({
+    target: 'artifact',
+    checks,
+    artifact: { digest: DIGEST, manifest, buildProfiles: ['public-demo'] },
+    expectedChecks: expected,
+  });
+  assert.equal(result.eligible, true, result.blockers.join('; '));
+  assert.deepEqual(result.counts, { passed: 63, failed: 0, skipped: 0 });
+  assert.deepEqual(result.considered, { total: 63, passed: 63, failed: 0, skipped: 0 });
+  assert.equal(result.excluded.total, 2);
+  assert.deepEqual(result.excluded.ids, [
+    'public.manifest-head',
+    'public.method-declarations',
+  ]);
+  const summary = formatEligibility(result);
+  assert.ok(
+    summary.includes(
+      'Checks: 63 passed of 63 considered; 2 rows outside artifact target (public.manifest-head, public.method-declarations)',
+    ),
+    summary,
+  );
+  assert.ok(!summary.includes('63 of 65'), summary);
+});
+
+test('a run with its full expected set remains eligible and exposes the set', () => {
+  const result = evaluateEligibility({
+    target: 'artifact',
+    checks: [...baseline, ...artifactChecks],
+    artifact: { digest: DIGEST, manifest, buildProfiles: ['public-demo'] },
+    expectedChecks: expectedArtifact,
+  });
+  assert.equal(result.eligible, true, result.blockers.join('; '));
+  assert.deepEqual(result.expectedChecks, expectedArtifact);
+  assert.equal(result.excluded.total, 0);
+  assert.ok(!formatEligibility(result).includes('rows outside'));
 });
 

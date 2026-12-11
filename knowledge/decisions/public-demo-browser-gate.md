@@ -34,12 +34,11 @@ and therefore modeled with evidence saying it refuses. Non-pending evidence
 names a repo path and exact handler anchor; a missing path, wrong anchor or
 stale registration fails. No checked-in method may remain `pending`.
 
-Eligibility is atomic per stage: `baseline` needs harness/matrix evidence, while
-`artifact` adds first visit, badge, deep links, keyboard create, write read-back,
-two visitors, reset-by-name, reserved-path refusal, storage and responsive
-checks. Identity requires present, non-empty, equal `demo.json`/`version.json`
-versions (and `demo-manifest.json` when set) plus rendered `[data-demo-banner]`
-provenance `Source <head12>` at desktop width, so restamped JSON cannot pass
+Eligibility is atomic per stage: `baseline` needs harness/matrix evidence, while `artifact` adds first visit,
+badge, deep links, keyboard create, write read-back, two visitors, reset-by-name, reserved-path refusal,
+storage and responsive checks. It is judged against an explicit expected id set derived from the matrix,
+so stage presence alone cannot pass: blank ids and artifact rows without the digest block, and reports count
+considered rows apart from out-of-target rows. Identity requires present, non-empty, equal `demo.json`/`version.json` versions (and `demo-manifest.json` when set) plus rendered `[data-demo-banner]` provenance `Source <head12>` at desktop width, so restamped JSON cannot pass
 while the SPA shows another revision. Routes end with zero external requests and
 socket attempts; dynamic samples resolve seeded content, including the opaque
 `w1.` key, and the host serves it and extensionless routes as the SPA shell while

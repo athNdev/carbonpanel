@@ -15,7 +15,11 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { basename, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { ARTIFACT_METADATA_FILES, DEMO_MANIFEST_FILE } from './artifact.mjs';
+import {
+  ARTIFACT_METADATA_FILES,
+  DEMO_MANIFEST_FILE,
+  validateManifestFiles,
+} from './artifact.mjs';
 import {
   declarationRegistrationIssues,
   handlerName,
@@ -384,6 +388,122 @@ function routeSampleMatchesTemplate(sample, template) {
   });
 }
 
+function nonEmptyString(value) {
+  return typeof value === 'string' && value.trim() !== '';
+}
+
+/**
+ * Validate every artifact input the gate actually consumes. Structural drift
+ * here would otherwise let a matrix omit a viewport, theme or badge and still
+ * produce an ELIGIBLE report from a smaller run than the gate promises.
+ */
+function artifactConfigIssues(artifact, routePaths) {
+  if (!artifact || typeof artifact !== 'object' || Array.isArray(artifact)) {
+    return ['artifact must be an object'];
+  }
+  const issues = [];
+
+  if (!Array.isArray(artifact.buildProfiles) || artifact.buildProfiles.length === 0) {
+    issues.push('artifact.buildProfiles must be a non-empty array of non-empty strings');
+  } else {
+    artifact.buildProfiles.forEach((profile, index) => {
+      if (!nonEmptyString(profile)) {
+        issues.push(`artifact.buildProfiles[${index}] must be a non-empty string`);
+      }
+    });
+  }
+
+  if (!nonEmptyString(artifact.manifestFile)) {
+    issues.push('artifact.manifestFile must be a non-empty string');
+  }
+  issues.push(...validateManifestFiles(artifact.manifestFiles));
+
+  if (!artifact.badge || typeof artifact.badge !== 'object' || Array.isArray(artifact.badge)) {
+    issues.push('artifact.badge must be an object');
+  } else {
+    if (!nonEmptyString(artifact.badge.selector)) {
+      issues.push('artifact.badge.selector must be a non-empty string');
+    }
+    if (!Array.isArray(artifact.badge.text) || artifact.badge.text.length === 0) {
+      issues.push('artifact.badge.text must be a non-empty array of non-empty strings');
+    } else {
+      artifact.badge.text.forEach((value, index) => {
+        if (!nonEmptyString(value)) {
+          issues.push(`artifact.badge.text[${index}] must be a non-empty string`);
+        }
+      });
+    }
+  }
+
+  if (!artifact.reset || typeof artifact.reset !== 'object' || Array.isArray(artifact.reset)) {
+    issues.push('artifact.reset must be an object');
+  } else if (!nonEmptyString(artifact.reset.selector)) {
+    issues.push('artifact.reset.selector must be a non-empty string');
+  }
+
+  if (!Array.isArray(artifact.viewports) || artifact.viewports.length === 0) {
+    issues.push('artifact.viewports must be a non-empty array of viewport objects');
+  } else {
+    const names = new Set();
+    artifact.viewports.forEach((viewport, index) => {
+      const label = `artifact.viewports[${index}]`;
+      if (!viewport || typeof viewport !== 'object' || Array.isArray(viewport)) {
+        issues.push(`${label} must be an object`);
+        return;
+      }
+      if (!nonEmptyString(viewport.name)) {
+        issues.push(`${label}.name must be a non-empty string`);
+      } else if (names.has(viewport.name.trim())) {
+        issues.push(`${label}.name duplicates viewport name ${JSON.stringify(viewport.name)}`);
+      } else {
+        names.add(viewport.name.trim());
+      }
+      for (const dimension of ['width', 'height']) {
+        const value = viewport[dimension];
+        if (!Number.isInteger(value) || value <= 0) {
+          issues.push(`${label}.${dimension} must be a positive integer`);
+        }
+      }
+    });
+  }
+
+  if (!Array.isArray(artifact.themes) || artifact.themes.length === 0) {
+    issues.push('artifact.themes must be a non-empty array of unique non-empty strings');
+  } else {
+    const themes = new Set();
+    artifact.themes.forEach((theme, index) => {
+      if (!nonEmptyString(theme)) {
+        issues.push(`artifact.themes[${index}] must be a non-empty string`);
+      } else if (themes.has(theme)) {
+        issues.push(`artifact.themes[${index}] duplicates theme ${JSON.stringify(theme)}`);
+      } else {
+        themes.add(theme);
+      }
+    });
+  }
+
+  if (artifact.routeSamples !== undefined) {
+    if (
+      !artifact.routeSamples ||
+      typeof artifact.routeSamples !== 'object' ||
+      Array.isArray(artifact.routeSamples)
+    ) {
+      issues.push('artifact.routeSamples must be an object');
+    } else {
+      for (const [key, value] of Object.entries(artifact.routeSamples)) {
+        if (!routePaths.has(key)) {
+          issues.push(`artifact.routeSamples.${key} does not name a declared route`);
+        }
+        if (!nonEmptyString(value)) {
+          issues.push(`artifact.routeSamples.${key} must be a non-empty string`);
+        }
+      }
+    }
+  }
+
+  return issues;
+}
+
 /**
  * Structural problems with a matrix. Empty means it is safe to gate on.
  * Pass `root` to also require each non-pending evidence path to exist.
@@ -449,6 +569,7 @@ export function validateMatrix(matrix, { root = null } = {}) {
       }
     }
   }
+  issues.push(...artifactConfigIssues(matrix?.artifact, routePaths));
   const methods = matrix?.methods ?? [];
   const declarations = matrix?.declarations ?? {};
   const methodKeys = new Set();

@@ -11,6 +11,8 @@ import {
   assertNoErrorPage,
   assertTargetCompatible,
   demoJourneyName,
+  expectedArtifactChecks,
+  expectedSelfTestChecks,
   parseArgs,
   redirectTarget,
   renderReport,
@@ -172,21 +174,21 @@ test('report renders all-pass, skip, fail and skip+fail as distinct outcomes', (
       name: 'all-pass',
       checks: [syntheticCheck('baseline.one', 'passed'), syntheticCheck('baseline.two', 'passed')],
       eligible: true,
-      counts: '2 passed, 0 failed, 0 skipped',
+      counts: '2 passed of 2 considered',
       labels: ['| pass |', '| pass |'],
     },
     {
       name: 'one-skip',
       checks: [syntheticCheck('baseline.one', 'passed'), syntheticCheck('baseline.two', 'skipped')],
       eligible: false,
-      counts: '1 passed, 0 failed, 1 skipped',
+      counts: '1 passed, 0 failed, 1 skipped of 2 considered',
       labels: ['| pass |', '| skipped |'],
     },
     {
       name: 'one-fail',
       checks: [syntheticCheck('baseline.one', 'passed'), syntheticCheck('baseline.two', 'failed')],
       eligible: false,
-      counts: '1 passed, 1 failed, 0 skipped',
+      counts: '1 passed, 1 failed, 0 skipped of 2 considered',
       labels: ['| pass |', '| fail |'],
     },
     {
@@ -197,7 +199,7 @@ test('report renders all-pass, skip, fail and skip+fail as distinct outcomes', (
         syntheticCheck('baseline.three', 'failed'),
       ],
       eligible: false,
-      counts: '1 passed, 1 failed, 1 skipped',
+      counts: '1 passed, 1 failed, 1 skipped of 3 considered',
       labels: ['| pass |', '| skipped |', '| fail |'],
     },
   ];
@@ -357,6 +359,58 @@ test('report renders an unrecognised check status as unknown', () => {
   assert.ok(text.includes('| baseline.mystery | baseline | unknown | odd status |'), text);
   assert.ok(!text.includes('| undefined |'), text);
   assert.ok(!text.includes('| null |'), text);
+});
+
+test('expected check sets come from the matrix and are exposed in gate.json and the report', () => {
+  const self = expectedSelfTestChecks();
+  assert.equal(self.length, 11);
+  assert.equal(new Set(self).size, self.length);
+  const artifact = expectedArtifactChecks();
+  assert.equal(artifact.length, 63);
+  assert.equal(new Set(artifact).size, 63);
+  const publicSet = expectedArtifactChecks({ target: 'public' });
+  assert.equal(publicSet.length, 65);
+  assert.deepEqual(publicSet.slice(-2), [
+    'public.manifest-head',
+    'public.method-declarations',
+  ]);
+  assert.ok(!artifact.includes('public.manifest-head'));
+
+  const outDir = resolve('tmp', 'demo-gate-output', 'synthetic-expected');
+  const digest = 'a'.repeat(64);
+  const checks = [
+    { id: 'baseline.one', stage: 'baseline', status: 'passed' },
+    { id: 'artifact.one', stage: 'artifact', status: 'passed', artifactDigest: digest },
+  ];
+  const result = {
+    outDir,
+    checks,
+    artifacts: {
+      root: join(outDir, 'artifact'),
+      digest,
+      manifest: {
+        sourceCommit: 'b'.repeat(40),
+        buildProfile: 'public-demo',
+        assetDigest: digest,
+      },
+      manifestPath: join(outDir, 'artifact', 'demo-manifest.json'),
+    },
+    observations: [],
+    shots: [],
+    limits: ['synthetic limit'],
+    driver: null,
+  };
+  writeReports(result, {
+    target: 'artifact',
+    head: null,
+    expectedChecks: ['baseline.one', 'artifact.one'],
+  });
+  const gate = JSON.parse(readFileSync(join(outDir, 'gate.json'), 'utf8'));
+  assert.deepEqual(gate.expectedChecks, ['baseline.one', 'artifact.one']);
+  assert.deepEqual(gate.eligibility.expectedChecks, ['baseline.one', 'artifact.one']);
+  const markdown = readFileSync(join(outDir, 'report.md'), 'utf8');
+  assert.ok(markdown.includes('## Expected checks'), markdown);
+  assert.ok(markdown.includes('- `artifact.one`'), markdown);
 });
 
 test('redirectTarget substitutes and encodes the visited id', () => {

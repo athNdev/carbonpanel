@@ -64,11 +64,15 @@ overrides the directory. Exit code is `0` when the requested stage is eligible,
 | `artifact` | Baseline plus: anonymous first visit, visible demo badge, the rendered banner provenance paragraph `Source <head12>` matching the compiled bytes, every route direct-loads and shows its content probe, a real create journey submitted from the keyboard (focus `Previous`, `Tab` to the `Create Server` submit, `Enter`) with detail and inventory read-back, a representative write reads back, two visitors stay independent across reload and a fresh context never sees the created server, reset by name removes the created server and restores the seed, reserved paths fail closed, no cookies or token storage, desktop/narrow and light/dark render without overflow, and every navigated route has a settled network window with zero external requests and zero socket attempts. |
 | `public` | Artifact plus: every generated method has a modeled or explicitly unavailable disposition and the manifest source commit still matches the head under promotion. |
 
-Eligibility is atomic: every check required by the target stage must be present
-and `passed` in the same run, artifact-stage checks must carry the artifact's
-computed digest, and the manifest must name that digest. A missing, failed or
-skipped check makes the whole target ineligible; there is no partial pass. See
-`eligibility.mjs` and `eligibility.test.mjs`.
+Eligibility is atomic: the run is judged against an explicit expected id set
+derived from the same matrix configuration the gate consumes, not against
+whatever the run happened to record. Every expected check must be present and
+`passed`, every considered row must carry an id, artifact-stage and public-stage
+rows must carry the artifact's computed digest, and the manifest must name that
+digest. A missing, blank, failed or skipped check makes the whole target
+ineligible; there is no partial pass. The report counts considered rows against
+the target and lists out-of-target rows separately. See `eligibility.mjs` and
+`eligibility.test.mjs`.
 
 ## What the baseline proves
 
