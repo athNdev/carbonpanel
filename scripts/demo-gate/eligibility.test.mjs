@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { evaluateEligibility, formatEligibility } from './eligibility.mjs';
 import { readMatrix } from './inventory.mjs';
+import { expectedArtifactChecks } from './run.mjs';
 
 const DIGEST = 'a'.repeat(64);
 const COMMIT = 'b'.repeat(40);
@@ -388,6 +389,79 @@ test('a two-check fake run is ineligible and names every missing expected id', (
   const emptyExpected = evaluateEligibility({ ...options, expectedChecks: [] });
   assert.equal(emptyExpected.eligible, false);
   assert.match(emptyExpected.blockers.join(' '), /no expected check set was supplied for artifact/);
+});
+
+function derivedCheck(id, digest) {
+  return {
+    id,
+    stage: id.startsWith('baseline.')
+      ? 'baseline'
+      : id.startsWith('public.')
+        ? 'public'
+        : 'artifact',
+    status: 'passed',
+    ...(id.startsWith('baseline.') ? {} : { artifactDigest: digest }),
+  };
+}
+
+test('public eligibility rejects a strict subset of the matrix-derived expected set', () => {
+  const artifactIds = expectedArtifactChecks({ target: 'artifact' });
+  const publicIds = expectedArtifactChecks({ target: 'public' });
+  // The public set is the canonical artifact-stage set plus exactly the public
+  // rows. The ids derive from the same matrix the gate consumes; pinning 65
+  // makes a matrix change visible here without copying the id list.
+  assert.deepEqual(publicIds, [
+    ...artifactIds,
+    'public.manifest-head',
+    'public.method-declarations',
+  ]);
+  assert.equal(publicIds.length, 65);
+
+  const digest = DIGEST;
+  const artifact = {
+    digest,
+    manifest: { ...manifest, sourceCommit: COMMIT },
+    buildProfiles: ['public-demo'],
+  };
+  const options = {
+    target: 'public',
+    artifact,
+    head: COMMIT,
+    matrix: readMatrix(),
+    expectedChecks: publicIds,
+  };
+
+  const full = evaluateEligibility({
+    ...options,
+    checks: publicIds.map((id) => derivedCheck(id, digest)),
+  });
+  assert.equal(full.eligible, true, full.blockers.join('; '));
+  assert.deepEqual(full.expectedChecks, publicIds);
+
+  const publicOnly = evaluateEligibility({
+    ...options,
+    checks: publicIds
+      .filter((id) => id.startsWith('public.'))
+      .map((id) => derivedCheck(id, digest)),
+  });
+  assert.equal(publicOnly.eligible, false);
+  assert.ok(
+    publicOnly.blockers.includes('missing expected check artifact.manifest'),
+    publicOnly.blockers.join('; '),
+  );
+
+  const missingId = 'artifact.manifest';
+  const minusOne = evaluateEligibility({
+    ...options,
+    checks: publicIds
+      .filter((id) => id !== missingId)
+      .map((id) => derivedCheck(id, digest)),
+  });
+  assert.equal(minusOne.eligible, false);
+  assert.ok(
+    minusOne.blockers.includes(`missing expected check ${missingId}`),
+    minusOne.blockers.join('; '),
+  );
 });
 
 test('a check with a missing or blank id is a blocker, not a skipped row', () => {
