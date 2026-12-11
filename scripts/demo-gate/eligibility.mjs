@@ -21,6 +21,12 @@ function checkStages(checks) {
   return new Set(checks.map((check) => check.stage));
 }
 
+// A check without an id must still be nameable in a blocker. Empty ids are
+// ignored by duplicate detection, but an unknown stage is always reported.
+function notSet(id) {
+  return typeof id === 'string' && id.length > 0 ? id : '(unnamed check)';
+}
+
 /**
  * @param {object} options
  * @param {'baseline'|'artifact'|'public'} options.target
@@ -46,6 +52,23 @@ export function evaluateEligibility({
   const requiredStages = STAGE_ORDER.slice(0, targetIndex + 1);
   for (const stage of requiredStages) {
     if (!present.has(stage)) blockers.push(`no ${stage} checks were recorded`);
+  }
+
+  // A stage outside STAGE_ORDER is never silently skipped: an evidence file
+  // must not be able to hide a check behind a typo.
+  for (const check of checks) {
+    if (stageIndex(check.stage) < 0) {
+      blockers.push(`${notSet(check.id)}: unknown stage ${check.stage}`);
+    }
+  }
+
+  const idCounts = new Map();
+  for (const check of checks) {
+    if (typeof check.id !== 'string' || check.id.length === 0) continue;
+    idCounts.set(check.id, (idCounts.get(check.id) ?? 0) + 1);
+  }
+  for (const [id, occurrences] of idCounts) {
+    if (occurrences > 1) blockers.push(`check id ${id} was recorded more than once`);
   }
 
   for (const check of checks) {

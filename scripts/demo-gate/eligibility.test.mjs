@@ -197,6 +197,66 @@ test('unknown targets are rejected instead of silently passing', () => {
   assert.equal(evaluateEligibility({ target: 'nightly', checks: baseline }).eligible, false);
 });
 
+test('a check with an unknown stage blocks the gate and is not counted', () => {
+  const result = evaluateEligibility({
+    target: 'artifact',
+    checks: [
+      ...baseline,
+      ...artifactChecks,
+      { id: 'artifact.typo', stage: 'artifactt', status: 'failed' },
+    ],
+    artifact: { digest: DIGEST, manifest, buildProfiles: ['public-demo'] },
+  });
+  assert.equal(result.eligible, false);
+  assert.ok(
+    result.blockers.includes('artifact.typo: unknown stage artifactt'),
+    result.blockers.join('; '),
+  );
+  assert.deepEqual(result.counts, { passed: 2, failed: 0, skipped: 0 });
+  assert.match(formatEligibility(result), /^INELIGIBLE for stage artifact$/m);
+
+  const unnamed = evaluateEligibility({
+    target: 'baseline',
+    checks: [{ stage: 'artifactt', status: 'passed' }],
+  });
+  assert.equal(unnamed.eligible, false);
+  assert.ok(
+    unnamed.blockers.includes('(unnamed check): unknown stage artifactt'),
+    unnamed.blockers.join('; '),
+  );
+});
+
+test('two checks with the same id block the gate', () => {
+  const result = evaluateEligibility({
+    target: 'baseline',
+    checks: [
+      { id: 'baseline.one', stage: 'baseline', status: 'passed' },
+      { id: 'baseline.one', stage: 'baseline', status: 'passed' },
+    ],
+  });
+  assert.equal(result.eligible, false);
+  assert.ok(
+    result.blockers.includes('check id baseline.one was recorded more than once'),
+    result.blockers.join('; '),
+  );
+  assert.match(formatEligibility(result), /^INELIGIBLE for stage baseline$/m);
+});
+
+test('a valid all-stage manifest stays eligible with the same counts', () => {
+  const checks = [...baseline, ...artifactChecks, ...publicChecks];
+  const result = evaluateEligibility({
+    target: 'public',
+    checks,
+    artifact: { digest: DIGEST, manifest, buildProfiles: ['public-demo'] },
+    head: COMMIT,
+    matrix,
+  });
+  assert.equal(result.eligible, true, result.blockers.join('; '));
+  assert.deepEqual(result.counts, { passed: 3, failed: 0, skipped: 0 });
+  assert.match(formatEligibility(result), /^ELIGIBLE for stage public$/m);
+  assert.ok(!result.blockers.some((blocker) => /unknown stage|recorded more than once/.test(blocker)));
+});
+
 function baselineCheck(id, status) {
   return { id, stage: 'baseline', status, detail: `${status} detail` };
 }
