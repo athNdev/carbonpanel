@@ -406,11 +406,80 @@ test('expected check sets come from the matrix and are exposed in gate.json and 
     expectedChecks: ['baseline.one', 'artifact.one'],
   });
   const gate = JSON.parse(readFileSync(join(outDir, 'gate.json'), 'utf8'));
-  assert.deepEqual(gate.expectedChecks, ['baseline.one', 'artifact.one']);
-  assert.deepEqual(gate.eligibility.expectedChecks, ['baseline.one', 'artifact.one']);
+  const canonical = expectedArtifactChecks();
+  // A caller-supplied subset cannot narrow an artifact run: the report carries
+  // the canonical ids derived from the matrix.
+  assert.deepEqual(gate.expectedChecks, canonical);
+  assert.deepEqual(gate.eligibility.expectedChecks, canonical);
   const markdown = readFileSync(join(outDir, 'report.md'), 'utf8');
   assert.ok(markdown.includes('## Expected checks'), markdown);
-  assert.ok(markdown.includes('- `artifact.one`'), markdown);
+  assert.ok(markdown.includes('- `artifact.manifest`'), markdown);
+});
+
+test('artifact reports reject a caller-supplied subset and name the missing expected ids', () => {
+  const root = resolve('tmp', 'demo-gate-output', 'synthetic-subset');
+  const canonical = expectedArtifactChecks();
+  const digest = 'c'.repeat(64);
+  const artifact = {
+    root: join(root, 'artifact'),
+    digest,
+    manifest: {
+      sourceCommit: 'd'.repeat(40),
+      buildProfile: 'public-demo',
+      assetDigest: digest,
+    },
+    manifestPath: join(root, 'artifact', 'demo-manifest.json'),
+  };
+  const checkFor = (id) => ({
+    id,
+    stage: id.startsWith('baseline.')
+      ? 'baseline'
+      : id.startsWith('public.')
+        ? 'public'
+        : 'artifact',
+    status: 'passed',
+    ...(id.startsWith('baseline.') ? {} : { artifactDigest: digest }),
+  });
+  const partialIds = ['baseline.matrix-drift', 'artifact.manifest'];
+  const partial = {
+    outDir: join(root, 'partial'),
+    checks: partialIds.map(checkFor),
+    artifacts: artifact,
+    observations: [],
+    shots: [],
+    limits: ['synthetic limit'],
+    driver: null,
+  };
+  const eligibility = writeReports(partial, {
+    target: 'artifact',
+    head: null,
+    expectedChecks: partialIds,
+  });
+  assert.equal(eligibility.eligible, false);
+  assert.deepEqual(eligibility.expectedChecks, canonical);
+  const missing = canonical.filter((id) => !partialIds.includes(id));
+  assert.ok(
+    eligibility.blockers.includes(`missing expected check ${missing[0]}`),
+    `${missing[0]}: ${eligibility.blockers.join('; ')}`,
+  );
+  const gate = JSON.parse(readFileSync(join(partial.outDir, 'gate.json'), 'utf8'));
+  assert.deepEqual(gate.expectedChecks, canonical);
+  assert.deepEqual(gate.eligibility.expectedChecks, canonical);
+  const markdown = readFileSync(join(partial.outDir, 'report.md'), 'utf8');
+  assert.ok(markdown.includes(`- \`${missing[0]}\``), markdown);
+
+  const full = {
+    ...partial,
+    outDir: join(root, 'full'),
+    checks: canonical.map(checkFor),
+  };
+  const fullEligibility = writeReports(full, {
+    target: 'artifact',
+    head: null,
+    expectedChecks: partialIds,
+  });
+  assert.equal(fullEligibility.eligible, true, fullEligibility.blockers.join('; '));
+  assert.deepEqual(fullEligibility.expectedChecks, canonical);
 });
 
 test('redirectTarget substitutes and encodes the visited id', () => {

@@ -1251,13 +1251,20 @@ export function writeReports(
 ) {
   const { outDir } = result;
   mkdirSync(outDir, { recursive: true });
+  // Artifact and public reports must be judged against the canonical set derived
+  // from the same matrix the run consumed. A caller-supplied subset would let a
+  // partial run pass, so it is ignored here instead of trusted at the boundary.
+  // Baseline keeps the exact self-test set the caller supplies: those ids are
+  // not artifact ids and cannot be derived from the matrix.
+  const requiredChecks =
+    target === 'baseline' ? expectedChecks : expectedArtifactChecks({ matrix, target });
   const eligibility = evaluateEligibility({
     target,
     checks: result.checks,
     artifact: result.artifacts ?? null,
     head,
     matrix,
-    expectedChecks,
+    expectedChecks: requiredChecks,
   });
   const screenshots = evidencePaths(result.shots ?? [], outDir);
   const report = {

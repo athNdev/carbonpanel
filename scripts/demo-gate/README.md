@@ -67,12 +67,13 @@ overrides the directory. Exit code is `0` when the requested stage is eligible,
 Eligibility is atomic: the run is judged against an explicit expected id set
 derived from the same matrix configuration the gate consumes, not against
 whatever the run happened to record. Every expected check must be present and
-`passed`, every considered row must carry an id, artifact-stage and public-stage
-rows must carry the artifact's computed digest, and the manifest must name that
-digest. A missing, blank, failed or skipped check makes the whole target
-ineligible; there is no partial pass. The report counts considered rows against
-the target and lists out-of-target rows separately. See `eligibility.mjs` and
-`eligibility.test.mjs`.
+`passed`, every considered row must carry an id, every considered non-baseline
+row must carry the artifact's computed digest, and the manifest must name that
+digest. Public rows are excluded during an artifact-target run: they are not
+considered and their digests are not checked. A missing, blank, failed or
+skipped check makes the whole target ineligible; there is no partial pass. The
+report counts considered rows against the target and lists out-of-target rows
+separately. See `eligibility.mjs` and `eligibility.test.mjs`.
 
 ## What the baseline proves
 

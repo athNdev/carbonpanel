@@ -273,6 +273,59 @@ test('routeSamples must name declared routes with non-empty values', () => {
   );
 });
 
+test('mutation configs must name a declared route and be safe to drive', () => {
+  const matrix = readMatrix();
+  assert.deepEqual(validateMatrix(matrix), []);
+
+  const missing = structuredClone(matrix);
+  delete missing.artifact.mutation;
+  assert.ok(validateMatrix(missing).includes('artifact.mutation must be an object'));
+
+  for (const field of ['name', 'path', 'click', 'startSelector', 'stopSelector']) {
+    const blank = structuredClone(matrix);
+    blank.artifact.mutation[field] = '  ';
+    assert.ok(
+      validateMatrix(blank).includes(`artifact.mutation.${field} must be a non-empty string`),
+      field,
+    );
+  }
+
+  for (const settleMs of [0, -1, 1.5]) {
+    const settle = structuredClone(matrix);
+    settle.artifact.mutation.settleMs = settleMs;
+    assert.ok(
+      validateMatrix(settle).includes('artifact.mutation.settleMs must be a positive integer'),
+      `settleMs ${settleMs}`,
+    );
+  }
+
+  const undeclared = structuredClone(matrix);
+  undeclared.artifact.mutation.path = '/not-a-route';
+  assert.ok(
+    validateMatrix(undeclared).some(
+      (issue) =>
+        issue.includes('artifact.mutation.path') &&
+        issue.includes('does not match a declared route template'),
+    ),
+  );
+
+  // A concrete sample is accepted when it matches a declared route template.
+  const sample = structuredClone(matrix);
+  sample.artifact.mutation.path = sample.artifact.routeSamples['/servers/:id/players'];
+  assert.deepEqual(validateMatrix(sample), []);
+});
+
+test('artifact.manifestFile must be a member of artifact.manifestFiles', () => {
+  const matrix = readMatrix();
+  assert.deepEqual(validateMatrix(matrix), []);
+
+  const unlisted = structuredClone(matrix);
+  unlisted.artifact.manifestFile = 'other-manifest.json';
+  assert.ok(
+    validateMatrix(unlisted).includes('artifact.manifestFile must be one of artifact.manifestFiles'),
+  );
+});
+
 test('the Studio probe requires loaded pack content, not just the workspace shell', () => {
   const route = readMatrix().routes.find((item) => item.path === '/modpacks/studio/:id');
   assert.ok(route?.probe, 'Studio detail has a content probe');

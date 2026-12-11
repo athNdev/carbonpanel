@@ -415,6 +415,11 @@ function artifactConfigIssues(artifact, routePaths) {
 
   if (!nonEmptyString(artifact.manifestFile)) {
     issues.push('artifact.manifestFile must be a non-empty string');
+  } else if (
+    Array.isArray(artifact.manifestFiles) &&
+    !artifact.manifestFiles.includes(artifact.manifestFile)
+  ) {
+    issues.push('artifact.manifestFile must be one of artifact.manifestFiles');
   }
   issues.push(...validateManifestFiles(artifact.manifestFiles));
 
@@ -439,6 +444,36 @@ function artifactConfigIssues(artifact, routePaths) {
     issues.push('artifact.reset must be an object');
   } else if (!nonEmptyString(artifact.reset.selector)) {
     issues.push('artifact.reset.selector must be a non-empty string');
+  }
+
+  if (
+    !artifact.mutation ||
+    typeof artifact.mutation !== 'object' ||
+    Array.isArray(artifact.mutation)
+  ) {
+    issues.push('artifact.mutation must be an object');
+  } else {
+    const mutation = artifact.mutation;
+    for (const field of ['name', 'path', 'click', 'startSelector', 'stopSelector']) {
+      if (!nonEmptyString(mutation[field])) {
+        issues.push(`artifact.mutation.${field} must be a non-empty string`);
+      }
+    }
+    if (!Number.isInteger(mutation.settleMs) || mutation.settleMs <= 0) {
+      issues.push('artifact.mutation.settleMs must be a positive integer');
+    }
+    if (nonEmptyString(mutation.path)) {
+      const pathIssue = routeSamplePathIssue(mutation.path);
+      if (pathIssue) {
+        issues.push(`artifact.mutation.path ${JSON.stringify(mutation.path)} ${pathIssue}`);
+      } else if (
+        ![...routePaths].some((template) => routeSampleMatchesTemplate(mutation.path, template))
+      ) {
+        issues.push(
+          `artifact.mutation.path ${JSON.stringify(mutation.path)} does not match a declared route template`,
+        );
+      }
+    }
   }
 
   if (!Array.isArray(artifact.viewports) || artifact.viewports.length === 0) {
