@@ -60,10 +60,10 @@ func TestRemoteConsoleStreamsAndReplaysRequestedTail(t *testing.T) {
 			w.Header().Set("API-Version", "1.45")
 		case strings.HasSuffix(r.URL.Path, "/networks"):
 			w.Header().Set("Content-Type", "application/json")
-			io.WriteString(w, `[{"Name":"carbon-panel-network"}]`)
+			_, _ = io.WriteString(w, `[{"Name":"carbon-panel-network"}]`)
 		case strings.HasSuffix(r.URL.Path, "/containers/game/json"):
 			w.Header().Set("Content-Type", "application/json")
-			io.WriteString(w, `{"Config":{"Tty":true}}`)
+			_, _ = io.WriteString(w, `{"Config":{"Tty":true}}`)
 		case strings.HasSuffix(r.URL.Path, "/containers/game/logs"):
 			remoteStreams.Add(1)
 			select {
@@ -71,8 +71,8 @@ func TestRemoteConsoleStreamsAndReplaysRequestedTail(t *testing.T) {
 			case <-r.Context().Done():
 				return
 			}
-			fmt.Fprintln(w, "node B starting")
-			fmt.Fprintln(w, "node B ready")
+			_, _ = fmt.Fprintln(w, "node B starting")
+			_, _ = fmt.Fprintln(w, "node B ready")
 			w.(http.Flusher).Flush()
 			<-r.Context().Done()
 		default:
@@ -97,7 +97,7 @@ func TestRemoteConsoleStreamsAndReplaysRequestedTail(t *testing.T) {
 
 	read := func(conn *websocket.Conn) *v1.WebSocketServerMessage {
 		t.Helper()
-		conn.SetReadDeadline(time.Now().Add(8 * time.Second))
+		_ = conn.SetReadDeadline(time.Now().Add(8 * time.Second))
 		_, data, err := conn.ReadMessage()
 		if err != nil {
 			t.Fatal(err)
@@ -138,7 +138,7 @@ func TestRemoteConsoleStreamsAndReplaysRequestedTail(t *testing.T) {
 			t.Fatalf("console message = %v, want %q for s1", msg, want)
 		}
 	}
-	first.Close()
+	_ = first.Close()
 	_, history = subscribe(1)
 	if len(history) != 1 || history[0].GetMessage() != "node B ready" {
 		t.Fatalf("reconnected tail = %v", history)
