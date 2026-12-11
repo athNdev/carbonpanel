@@ -2339,12 +2339,112 @@ class ChannelPromotionTests(unittest.TestCase):
             ancestry=lambda older, newer: False)
         self.assertEqual(action, "refuse")
         self.assertIn("out-of-order", reason)
-        # A candidate equal to the previous commit is not an advance.
-        action, _, _ = self.make_move(
+
+    def test_same_commit_rebuild_is_already_bound(self):
+        # OSS-554: main's Nightly commit is already bound at the verified
+        # digest; a rebuilt candidate digest is not an advance and not a
+        # rollback. The channel stays on the bound digest.
+        action, reason, target = self.make_move(
+            alias_observations=self.aliases(),
+            previous={"commit": self.CANDIDATE, "digest": self.PREV_DIGEST, "bound": True},
+            ancestry=lambda older, newer: True)
+        self.assertEqual(action, "already-bound")
+        self.assertEqual(target, self.PREV_DIGEST)
+        self.assertIn("already published", reason)
+
+    def test_same_commit_identical_digest_remains_noop(self):
+        action, _, target = self.make_move(
+            alias_observations=self.aliases(self.DIGEST),
+            previous={"commit": self.CANDIDATE, "digest": self.DIGEST, "bound": True})
+        self.assertEqual(action, "noop")
+        self.assertEqual(target, self.DIGEST)
+
+    def test_same_commit_partial_alias_move_converges_instead_of_claiming_already_bound(self):
+        # One registry already holds the rebuilt candidate digest: the channel is
+        # not "already published at the verified digest", so the move converges.
+        aliases = {"docker_hub": ("present", {"digest": self.DIGEST}),
+                   "ghcr": ("present", {"digest": self.PREV_DIGEST})}
+        action, _, target = self.make_move(
             alias_observations=aliases,
             previous={"commit": self.CANDIDATE, "digest": self.PREV_DIGEST, "bound": True},
             ancestry=lambda older, newer: True)
+        self.assertEqual(action, "publish")
+        self.assertEqual(target, self.DIGEST)
+
+    def test_same_commit_with_absent_alias_is_not_already_bound(self):
+        # A registry with no alias observation cannot be described as holding the
+        # bound digest either.
+        aliases = {"docker_hub": ("present", {"digest": self.PREV_DIGEST}),
+                   "ghcr": ("absent", None)}
+        action, _, target = self.make_move(
+            alias_observations=aliases,
+            previous={"commit": self.CANDIDATE, "digest": self.PREV_DIGEST, "bound": True},
+            ancestry=lambda older, newer: True)
+        self.assertNotEqual(action, "already-bound")
+        self.assertEqual(action, "publish")
+        self.assertEqual(target, self.DIGEST)
+
+    def test_descendant_commit_publishes_over_bound_previous(self):
+        action, reason, target = self.make_move(
+            alias_observations=self.aliases(),
+            previous={"commit": self.PREVIOUS, "digest": self.PREV_DIGEST, "bound": True},
+            ancestry=lambda older, newer: older == self.PREVIOUS and newer == self.CANDIDATE)
+        self.assertEqual(action, "publish")
+        self.assertEqual(target, self.DIGEST)
+        self.assertIn("advance from the verified previous digest", reason)
+
+    def test_conflicting_cross_registry_alias_digests_are_refused(self):
+        other_digest = "sha256:" + "f" * 64
+        aliases = {"docker_hub": ("present", {"digest": self.PREV_DIGEST}),
+                   "ghcr": ("present", {"digest": other_digest})}
+        action, reason, _ = self.make_move(
+            alias_observations=aliases,
+            previous={"commit": self.PREVIOUS, "digest": self.PREV_DIGEST, "bound": True})
         self.assertEqual(action, "refuse")
+        self.assertIn("conflict across registries", reason)
+
+    def test_unknown_alias_state_is_refused(self):
+        aliases = {"docker_hub": ("unknown", None),
+                   "ghcr": ("present", {"digest": self.PREV_DIGEST})}
+        action, reason, _ = self.make_move(alias_observations=aliases)
+        self.assertEqual(action, "refuse")
+        self.assertIn("alias state is unknown", reason)
+
+    def test_stable_same_commit_is_still_refused(self):
+        # The OSS-554 already-bound decision is Nightly-only: a Stable digest is
+        # identity, not a rebuild target.
+        action, reason, _ = self.make_move(
+            channel="stable", candidate_commit=release.LEGACY_STABLE_COMMIT,
+            candidate_digest=release.LEGACY_STABLE_DIGEST,
+            immutable_observations=self.immutable(
+                commit=release.LEGACY_STABLE_COMMIT, digest=release.LEGACY_STABLE_DIGEST),
+            alias_observations=self.aliases(),
+            previous={"commit": release.LEGACY_STABLE_COMMIT,
+                      "digest": self.PREV_DIGEST, "bound": True},
+            ancestry=lambda older, newer: True)
+        self.assertEqual(action, "refuse")
+        self.assertEqual(reason, "previous binding is not a distinct full-SHA commit")
+
+    def test_scheduled_nightly_rebuild_of_2026_12_10_is_already_bound(self):
+        # Exact reproduction of run 48501269592 (schedule, 2026-12-10T08:04:56Z):
+        # main 7b6758b9... was already Nightly at sha256:b6617e4d..., and the
+        # scheduled run rebuilt the same commit as sha256:adb0c3de....
+        # The ticket quotes both digests truncated; zero-pad to valid sha256.
+        commit = "7b6758b9" + "0" * 32
+        previous_digest = "sha256:b6617e4d" + "0" * 56
+        candidate_digest = "sha256:adb0c3de" + "0" * 56
+        action, reason, target = self.make_move(
+            candidate_commit=commit, candidate_digest=candidate_digest,
+            immutable_observations=self.immutable(commit, candidate_digest),
+            alias_observations=self.aliases(previous_digest),
+            previous={"commit": commit, "digest": previous_digest, "bound": True},
+            ancestry=lambda older, newer: False)
+        self.assertEqual(action, "already-bound")
+        self.assertEqual(target, previous_digest)
+        self.assertEqual(reason,
+                         "nightly is already published for this commit at the verified digest")
+        self.assertNotEqual(action, "refuse")
+        self.assertNotEqual(action, "rollback")
 
     def test_unbound_alias_digest_is_refused(self):
         action, reason, _ = self.make_move(alias_observations=self.aliases())
@@ -2472,6 +2572,29 @@ class ChannelPromotionTests(unittest.TestCase):
             release.main()
         self.assertEqual(json.loads(out.getvalue())["action"], "publish")
 
+    def test_cli_channel_promote_apply_is_a_noop_for_already_bound(self):
+        # OSS-554: even with --apply, an already-bound Nightly rebuild must not
+        # touch either alias (no registry write).
+        info = {"digest": self.DIGEST,
+                "platforms": [["linux", "amd64"], ["linux", "arm64"]],
+                "revision": self.CANDIDATE}
+        immutable = json.dumps({"docker_hub": ["present", info],
+                                "ghcr": ["present", info]})
+        aliases = json.dumps({"docker_hub": ["present", {"digest": self.PREV_DIGEST}],
+                              "ghcr": ["present", {"digest": self.PREV_DIGEST}]})
+        out = io.StringIO()
+        with patch("sys.argv", ["release.py", "channel-promote", "--channel", "nightly",
+                                "--commit", self.CANDIDATE, "--digest", self.DIGEST,
+                                "--ci-verified", "true", "--immutable", immutable,
+                                "--aliases", aliases,
+                                "--previous-commit", self.CANDIDATE,
+                                "--previous-digest", self.PREV_DIGEST,
+                                "--previous-binding", "true", "--apply"]), \
+             redirect_stdout(out), patch.object(release.subprocess, "run",
+                                                side_effect=AssertionError("registry write")):
+            release.main()
+        self.assertEqual(json.loads(out.getvalue())["action"], "already-bound")
+
     def test_workflows_wire_channel_gates_without_new_dispatch_or_writes_in_tests(self):
         import yaml
         cd = (release.ROOT / ".github/workflows/cd.yml").read_text(encoding="utf-8")
@@ -2529,6 +2652,29 @@ class ChannelPromotionTests(unittest.TestCase):
         self.assertIn("steps.final_upload.outcome == 'failure'", rollback["if"])
         self.assertIn("steps.preserve_prior.outputs.hash",
                       str(doc["jobs"]["channel-transaction"]["steps"]))
+
+    def test_cd_skips_alias_move_and_rollback_when_nightly_already_bound(self):
+        import yaml
+        doc = yaml.safe_load((release.ROOT / ".github/workflows/cd.yml").read_text(
+            encoding="utf-8"))
+        tx = doc["jobs"]["channel-transaction"]
+        steps = {step.get("id"): step for step in tx["steps"] if step.get("id")}
+        notice = steps["already_bound"]
+        self.assertEqual(notice["if"], "steps.alias_move.outputs.action == 'already-bound'")
+        self.assertIn("Nightly already published for this commit", notice["run"])
+        self.assertNotIn("--apply", notice["run"])
+        self.assertIn("steps.alias_move.outputs.action != 'already-bound'",
+                      steps["final_artifact"]["if"])
+        self.assertIn("steps.alias_move.outputs.action != 'already-bound'",
+                      steps["rollback"]["if"])
+        rolled_back = next(step for step in tx["steps"]
+                           if step.get("name", "").startswith(
+                               "Fail the run when a rollback was required"))
+        self.assertEqual(rolled_back["if"], "always() && steps.rollback.outcome == 'success'")
+        explicit = next(step for step in tx["steps"]
+                        if step.get("name", "").startswith(
+                            "Fail when an explicit Nightly transaction was requested"))
+        self.assertIn("steps.alias_move.outputs.action != 'already-bound'", explicit["if"])
 
     def test_manual_nightly_dispatch_uses_qualified_channel_transaction(self):
         import yaml

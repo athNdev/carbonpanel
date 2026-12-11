@@ -919,12 +919,28 @@ jobs:
             --previous-commit "$PREVIOUS_COMMIT" --previous-digest "$PREVIOUS_DIGEST" \
             --previous-binding true --apply
 
+      # OSS-554: a scheduled run can rebuild a commit that Nightly already
+      # publishes. The verified alias is already correct, so there is nothing
+      # to move, nothing to publish, and nothing to roll back.
+      - name: Note that Nightly is already published for this commit
+        id: already_bound
+        if: steps.alias_move.outputs.action == 'already-bound'
+        run: |
+          echo "Nightly already published for this commit ${{ steps.pinned.outputs.sha }} at ${{ steps.alias_move.outputs.target_digest }}; skipping the alias move and claiming no publication."
+          {
+            echo "### Nightly already published for this commit"
+            echo ""
+            echo "Commit \`${{ steps.pinned.outputs.sha }}\` is already the verified Nightly revision at \`${{ steps.alias_move.outputs.target_digest }}\`."
+            echo "The scheduled rebuild digest \`${{ steps.stage.outputs.digest }}\` was not promoted; no alias was moved and no rollback was required."
+          } >> "$GITHUB_STEP_SUMMARY"
+
       # Reconcile the public canonical site with the NEW aliases only after both
       # registry moves succeed. Before this point the canonical docs stay at the
       # active receipt, so no interval can disagree with the registries.
+      # An already-bound Nightly commit has no new aliases to reconcile.
       - name: Build and validate the final canonical artifact from the exact pair
         id: final_artifact
-        if: steps.alias_move.outcome == 'success'
+        if: steps.alias_move.outcome == 'success' && steps.alias_move.outputs.action != 'already-bound'
         env:
           CHANNEL_COMMIT: ${{ steps.pinned.outputs.sha }}
           CHANNEL_DIGEST: ${{ steps.stage.outputs.digest }}
@@ -1077,6 +1093,7 @@ jobs:
         id: rollback
         if: >-
           always() && steps.stage_decision.outputs.action == 'stage' &&
+          steps.alias_move.outputs.action != 'already-bound' &&
           (steps.markers.outcome == 'failure' || steps.deploy.outcome == 'failure' ||
            steps.probe.outcome == 'failure' || steps.canonical.outcome == 'failure' ||
            steps.commit_decision.outcome == 'failure' ||
@@ -1169,7 +1186,7 @@ jobs:
           if-no-files-found: error
           retention-days: 30
       - name: Fail when an explicit Nightly transaction was requested but not completed
-        if: always() && github.event_name == 'workflow_dispatch' && inputs.nightly && inputs.recovery == 'off' && steps.final_verify.outcome != 'success' && steps.stage_decision.outputs.action != 'noop' && steps.commit_decision.outputs.action != 'noop'
+        if: always() && github.event_name == 'workflow_dispatch' && inputs.nightly && inputs.recovery == 'off' && steps.final_verify.outcome != 'success' && steps.stage_decision.outputs.action != 'noop' && steps.commit_decision.outputs.action != 'noop' && steps.alias_move.outputs.action != 'already-bound'
         run: |
           echo "::error::explicit Nightly transaction was requested but did not complete"
           exit 1
