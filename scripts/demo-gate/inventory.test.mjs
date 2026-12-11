@@ -294,6 +294,26 @@ test('a redirect route sample must visit the redirect route, not its destination
   );
 });
 
+test('a redirect route sample must stay on the demo origin', () => {
+  const matrix = readMatrix();
+  const key = '/servers/:id/players';
+  assert.equal(matrix.artifact.routeSamples[key], '/servers/demo-server-vanilla/players');
+  assert.deepEqual(validateMatrix(matrix), []);
+  for (const sample of [
+    'https://evil.example/servers/demo-server-vanilla/players',
+    '//evil.example/servers/demo-server-vanilla/players',
+    '/\\evil.example/servers/demo-server-vanilla/players',
+  ]) {
+    const copy = structuredClone(matrix);
+    copy.artifact.routeSamples[key] = sample;
+    const issues = validateMatrix(copy);
+    assert.ok(
+      issues.some((issue) => issue.includes(key) && issue.includes(JSON.stringify(sample))),
+      `${sample} sample should be rejected: ${issues.join('; ')}`,
+    );
+  }
+});
+
 test('bootstrap config includes the redirect sample so regeneration validates', () => {
   const committed = readMatrix().artifact.routeSamples['/servers/:id/players'];
   assert.equal(defaultArtifactConfig().routeSamples['/servers/:id/players'], committed);
@@ -322,6 +342,16 @@ test('a redirect declaration must name a supported status and an absolute target
       issue.includes('must not be protocol-relative'),
     ),
   );
+  const backslash = structuredClone(matrix);
+  backslash.routes[index].redirect = { status: 307, to: '/\\evil.example/servers/:id' };
+  assert.ok(
+    validateMatrix(backslash).some(
+      (issue) => issue.includes('/servers/:id/players') && issue.includes('backslash'),
+    ),
+  );
+  const accepted = structuredClone(matrix);
+  accepted.routes[index].redirect = { status: 307, to: '/servers/:id?tab=players' };
+  assert.deepEqual(validateMatrix(accepted), []);
 });
 
 test('the matrix reports the 22-route detail while services and methods stay unchanged', () => {

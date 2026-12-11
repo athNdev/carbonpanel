@@ -332,6 +332,40 @@ function templateSegments(value) {
   return trimmed.split('/');
 }
 
+// Samples and redirect targets are navigated by the gate, so they must stay on
+// the demo origin. Resolving against a fixed base exposes the same normalization
+// (a backslash becomes a path separator) the browser would apply.
+const DEMO_ORIGIN = 'http://demo.invalid';
+
+/**
+ * A route sample must be a root-relative path on the demo origin. `new URL`
+ * alone would accept `https://evil.example/...` or `//evil.example/...` and let
+ * the gate navigate off-origin, so reject those shapes before template matching.
+ */
+function routeSamplePathIssue(sample) {
+  if (!sample.startsWith('/')) return 'must start with /';
+  if (sample.startsWith('//')) return 'must not be protocol-relative';
+  if (sample.includes('\\')) return 'must not contain a backslash';
+  const url = new URL(sample, DEMO_ORIGIN);
+  if (url.origin !== DEMO_ORIGIN) return 'must resolve same-origin';
+  return null;
+}
+
+/**
+ * A redirect target must also be a root-relative same-origin path. WHATWG
+ * parsing treats `\` as a path separator, so `/\evil.example/servers/:id`
+ * resolves to a foreign origin even though it starts with a single `/`.
+ */
+function redirectTargetPathIssue(target) {
+  if (!target.startsWith('/')) return 'must start with /';
+  if (target.startsWith('//')) return 'must not be protocol-relative';
+  if (target.includes('\\')) return 'must not contain a backslash';
+  const url = new URL(target, DEMO_ORIGIN);
+  if (url.origin !== DEMO_ORIGIN) return 'must resolve same-origin';
+  if (url.pathname.length === 0) return 'must resolve to a non-empty pathname';
+  return null;
+}
+
 /**
  * A redirect sample must point at the redirect route itself, not at the
  * destination it redirects to. Otherwise the deep-link check visits an ordinary
@@ -377,10 +411,17 @@ export function validateMatrix(matrix, { root = null } = {}) {
       } else {
         if (typeof redirect.to !== 'string' || !redirect.to.startsWith('/')) {
           issues.push(`route ${route.path} redirect target must start with /: ${redirect.to}`);
-        } else if (redirect.to.startsWith('//')) {
-          issues.push(
-            `route ${route.path} redirect target must not be protocol-relative: ${redirect.to}`,
-          );
+        } else {
+          const targetIssue = redirectTargetPathIssue(redirect.to);
+          if (targetIssue === 'must not be protocol-relative') {
+            issues.push(
+              `route ${route.path} redirect target must not be protocol-relative: ${redirect.to}`,
+            );
+          } else if (targetIssue) {
+            issues.push(
+              `route ${route.path} redirect target ${targetIssue}: ${redirect.to}`,
+            );
+          }
         }
         if (!REDIRECT_STATUSES.has(redirect.status)) {
           issues.push(`route ${route.path} has unsupported redirect status ${redirect.status}`);
@@ -388,9 +429,17 @@ export function validateMatrix(matrix, { root = null } = {}) {
         // Without an explicit sample the deep-link check discovers the parent
         // link and passes without ever visiting the redirect route.
         const sample = matrix?.artifact?.routeSamples?.[route.path];
+        const samplePathIssue =
+          typeof sample === 'string' && sample.trim() !== ''
+            ? routeSamplePathIssue(sample)
+            : null;
         if (typeof sample !== 'string' || sample.trim() === '') {
           issues.push(
             `route ${route.path} needs a non-empty artifact.routeSamples.${route.path}`,
+          );
+        } else if (samplePathIssue) {
+          issues.push(
+            `route ${route.path} artifact.routeSamples.${route.path} ${JSON.stringify(sample)} ${samplePathIssue}`,
           );
         } else if (!routeSampleMatchesTemplate(sample, route.path)) {
           issues.push(
