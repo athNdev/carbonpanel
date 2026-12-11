@@ -112,11 +112,17 @@ def run_smoke(command: list[str], env: dict[str, str], expect_tool: str,
             "protocolVersion": init["result"].get("protocolVersion"),
             "serverInfo": init["result"].get("serverInfo"),
         }
-        if expected_version:
-            server_info = report["initialize"]["serverInfo"]
-            version = server_info.get("version") if isinstance(server_info, dict) else None
-            if version != expected_version:
-                raise RuntimeError(f"MCP initialize version {version!r}, expected {expected_version!r}")
+        server_info = report["initialize"]["serverInfo"]
+        server_version = server_info.get("version") if isinstance(server_info, dict) else None
+        # An empty or "unknown" version is a broken artifact, not a value to
+        # skip. This holds even when --expect-version is omitted so an empty
+        # ldflag cannot slip through as status "ok".
+        if (not isinstance(server_version, str) or not server_version.strip()
+                or server_version.strip().lower() == "unknown"):
+            raise RuntimeError(
+                f"MCP initialize version {server_version!r} is not a concrete artifact version")
+        if expected_version and server_version != expected_version:
+            raise RuntimeError(f"MCP initialize version {server_version!r}, expected {expected_version!r}")
 
         send({"jsonrpc": "2.0", "method": "notifications/initialized", "params": {}})
         send({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}})

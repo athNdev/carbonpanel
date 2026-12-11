@@ -45,7 +45,7 @@ for line in sys.stdin:
     if method == "initialize":
         out = {"jsonrpc":"2.0","id":msg.get("id"),"result":{
             "protocolVersion":"2025-06-18",
-            "serverInfo":{"name":"fixture-mcp","version":"v0.0.0-fixture"}}}
+            "serverInfo":{"name":"fixture-mcp","version":os.environ.get("FIXTURE_SERVER_VERSION", "v0.0.0-fixture")}}}
     elif method == "tools/list":
         out = {"jsonrpc":"2.0","id":msg.get("id"),"result":{
             "tools":[{"name":name,"description":"fixture read-only tool"} for name in read_only]}}
@@ -83,6 +83,30 @@ class StdioSmokeDriverTests(unittest.TestCase):
                 report = mcp_stdio_smoke.run_smoke(command, env, "list_servers", expected_version=expected)
                 self.assertEqual(report["status"], "failed", report)
                 self.assertIn(failed_probe, report["error"])
+                self.assertNotIn("tool_names", report)
+
+    def test_empty_or_unknown_initialize_version_fails_without_expectation(self):
+        # Regression for the empty-ldflag hole: a blank server version must fail
+        # even when the caller does not pass --expect-version.
+        for server_version in ("", "   ", "unknown", "UNKNOWN", " Unknown "):
+            with self.subTest(server_version=server_version):
+                command, env = fixture_command({"FIXTURE_SERVER_VERSION": server_version})
+                report = mcp_stdio_smoke.run_smoke(command, env, "list_servers")
+                self.assertEqual(report["status"], "failed", report)
+                self.assertIn("not a concrete artifact version", report["error"])
+                self.assertEqual(report["initialize"]["serverInfo"]["version"], server_version)
+                self.assertNotIn("tool_names", report)
+
+    def test_unknown_expected_version_is_rejected(self):
+        for expected in ("", "unknown", "UNKNOWN"):
+            with self.subTest(expected=expected):
+                command, env = fixture_command({
+                    "FIXTURE_SERVER_VERSION": expected,
+                    "FIXTURE_CLI_VERSION": expected,
+                })
+                report = mcp_stdio_smoke.run_smoke(command, env, "list_servers", expected_version=expected)
+                self.assertEqual(report["status"], "failed", report)
+                self.assertIn("not a concrete artifact version", report["error"])
                 self.assertNotIn("tool_names", report)
 
     def test_real_stdio_exchange_with_read_only_fixture(self):

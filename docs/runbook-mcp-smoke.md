@@ -112,8 +112,14 @@ The image entrypoint is the canonical `cmd/carbonpanel-mcp` binary. Its build
 metadata is injected with the **real** main-package variables at core head
 `7e6b1216`: `-X main.version -X main.commit -X main.buildDate`; the binary's
 `-version` flag prints them. The same values are OCI config labels checked in
-section 1. The smoke checks the CLI and the MCP initialize response against
-the requested artifact version before it lists or calls any tools.
+section 1. `MCP_ARTIFACT_VERSION` is a mandatory Docker build argument: the
+image build fails when it is empty, whitespace or `unknown`, so no image can
+carry a blank or fabricated version. A binary linked with an empty
+`-X main.version` refuses to start with an error on stderr; it never answers
+initialize with a blank version. The smoke checks the CLI and the MCP
+initialize response against the requested artifact version, and rejects an
+empty or `unknown` version even when `--expect-version` is omitted, before it
+lists or calls any tools.
 
 The packaged container must be tested as a container. A host Python mock bound
 to runner loopback is **not** reachable from a default-bridge MCP container, so
@@ -165,7 +171,9 @@ The build-only report records the local image ID used for the container and
 includes the stdio driver's handshake, tool names and scoped call result under
 `stdio_smoke`. The runner removes its fixture, network and automatically tagged
 images. Pass `--version` to test a specific artifact version, including when
-reusing a previously built image with `--skip-build`.
+reusing a previously built image with `--skip-build`. The script always passes
+a non-empty `MCP_ARTIFACT_VERSION`; an empty or `unknown` version is refused by
+both the image build and the stdio smoke rather than reported as success.
 Cleanup failure fails the smoke and retains the report. Images selected
 with `--image-tag`, `--mock-tag` or `--skip-build` remain available to the caller.
 
