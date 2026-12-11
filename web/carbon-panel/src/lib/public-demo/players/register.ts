@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
-// OSS-520 registration adapter. Only the read side of PlayerService is mounted;
-// banning, kicking, operator/allowlist writes, bulk actions, undo and skin
-// refresh stay unmapped so Connect returns a typed Unimplemented refusal.
+// OSS-520 registration adapter. The read side of PlayerService is mounted with
+// synthetic data; banning, kicking, operator/allowlist writes, bulk actions,
+// undo and skin refresh are mounted as explicit FailedPrecondition refusals
+// whose sentences name the consequence without touching demo state.
 
 import { PlayerService } from '$lib/proto/carbonpanel/v1/player_pb';
 import { findDemoFleet } from '../fleet/registry';

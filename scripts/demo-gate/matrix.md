@@ -7,7 +7,7 @@ Design baseline: `40bc3a0e09675299195bda5a9083c84289c3cfac`
 
 - Routes: 22
 - Services: 28
-- Generated methods: 257 (124 modeled, 133 unavailable, 0 pending)
+- Generated methods: 257 (132 modeled, 125 unavailable, 0 pending)
 
 ## Stages
 
@@ -218,23 +218,23 @@ Design baseline: `40bc3a0e09675299195bda5a9083c84289c3cfac`
 | `PackwizService.ListPacks` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (packwiz pack editing is not modeled) |
 | `PackwizService.RefreshPack` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (packwiz pack editing is not modeled) |
 | `PackwizService.UpdatePackMod` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (packwiz pack editing is not modeled) |
-| `PlayerService.BanPlayer` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (player administration is not modeled) |
-| `PlayerService.BulkPlayerAction` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (player administration is not modeled) |
+| `PlayerService.BanPlayer` | unary | modeled | web/carbon-panel/src/lib/public-demo/players/service.ts#createDemoPlayerService.banPlayer — typed FailedPrecondition refusal; no demo state is changed |
+| `PlayerService.BulkPlayerAction` | unary | modeled | web/carbon-panel/src/lib/public-demo/players/service.ts#createDemoPlayerService.bulkPlayerAction — typed FailedPrecondition refusal; no demo state is changed |
 | `PlayerService.GetPlayer` | unary | modeled | web/carbon-panel/src/lib/public-demo/players/service.ts#createDemoPlayerService.getPlayer |
 | `PlayerService.GetPlayerDeepData` | unary | modeled | web/carbon-panel/src/lib/public-demo/players/service.ts#createDemoPlayerService.getPlayerDeepData |
 | `PlayerService.GetPlayerSkin` | unary | modeled | web/carbon-panel/src/lib/public-demo/players/service.ts#createDemoPlayerService.getPlayerSkin |
-| `PlayerService.KickPlayer` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (player administration is not modeled) |
+| `PlayerService.KickPlayer` | unary | modeled | web/carbon-panel/src/lib/public-demo/players/service.ts#createDemoPlayerService.kickPlayer — typed FailedPrecondition refusal; no demo state is changed |
 | `PlayerService.ListPlayerAccess` | unary | modeled | web/carbon-panel/src/lib/public-demo/players/service.ts#createDemoPlayerService.listPlayerAccess |
 | `PlayerService.ListPlayerCapabilities` | unary | modeled | web/carbon-panel/src/lib/public-demo/players/service.ts#createDemoPlayerService.listPlayerCapabilities |
 | `PlayerService.ListPlayerHistory` | unary | modeled | web/carbon-panel/src/lib/public-demo/players/service.ts#createDemoPlayerService.listPlayerHistory |
 | `PlayerService.ListPlayerSessions` | unary | modeled | web/carbon-panel/src/lib/public-demo/players/service.ts#createDemoPlayerService.listPlayerSessions |
 | `PlayerService.ListPlayers` | unary | modeled | web/carbon-panel/src/lib/public-demo/players/service.ts#createDemoPlayerService.listPlayers |
 | `PlayerService.LookupPlayer` | unary | modeled | web/carbon-panel/src/lib/public-demo/players/service.ts#createDemoPlayerService.lookupPlayer |
-| `PlayerService.PardonPlayer` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (player administration is not modeled) |
-| `PlayerService.RefreshPlayerSkin` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (player administration is not modeled) |
-| `PlayerService.SetOperator` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (player administration is not modeled) |
-| `PlayerService.SetWhitelistEntry` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (player administration is not modeled) |
-| `PlayerService.UndoPlayerAction` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (player administration is not modeled) |
+| `PlayerService.PardonPlayer` | unary | modeled | web/carbon-panel/src/lib/public-demo/players/service.ts#createDemoPlayerService.pardonPlayer — typed FailedPrecondition refusal; no demo state is changed |
+| `PlayerService.RefreshPlayerSkin` | unary | modeled | web/carbon-panel/src/lib/public-demo/players/service.ts#createDemoPlayerService.refreshPlayerSkin — typed FailedPrecondition refusal; no demo state is changed |
+| `PlayerService.SetOperator` | unary | modeled | web/carbon-panel/src/lib/public-demo/players/service.ts#createDemoPlayerService.setOperator — typed FailedPrecondition refusal; no demo state is changed |
+| `PlayerService.SetWhitelistEntry` | unary | modeled | web/carbon-panel/src/lib/public-demo/players/service.ts#createDemoPlayerService.setWhitelistEntry — typed FailedPrecondition refusal; no demo state is changed |
+| `PlayerService.UndoPlayerAction` | unary | modeled | web/carbon-panel/src/lib/public-demo/players/service.ts#createDemoPlayerService.undoPlayerAction — typed FailedPrecondition refusal; no demo state is changed |
 | `ProxyService.CreateProxyListener` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (proxy configuration is not modeled) |
 | `ProxyService.DeleteProxyListener` | unary | unavailable | web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (proxy configuration is not modeled) |
 | `ProxyService.GetProxyListeners` | unary | modeled | web/carbon-panel/src/lib/public-demo/proxy/proxy-service.ts#createDemoProxyService.getProxyListeners |

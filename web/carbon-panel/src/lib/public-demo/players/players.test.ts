@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
-// Focused contract for the public demo's read-only PlayerService surface.
-// These exercise the same typed handlers the demo runtime mounts, including
-// the fleet player sample and the typed refusal of every mutation.
+// Focused contract for the public demo's PlayerService: synthetic reads plus
+// an explicit refusal for every mutation. These exercise the same typed
+// handlers the demo runtime mounts, including the fleet player sample.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -363,13 +363,14 @@ test('skin assets are bundled PNG bytes with no external URL', () => {
 	);
 });
 
-test('mutating player procedures stay typed Unimplemented', async () => {
+test('mutating player procedures refuse with a specific public-demo sentence', async () => {
 	const runtime = new PublicDemoRuntime();
 	registerPublicDemoPlayers(runtime);
 	const registration = runtime
 		.getServiceRegistrations()
 		.find((entry) => entry.service.typeName === PlayerService.typeName);
 	assert.ok(registration);
+	const service = registration.implementation as unknown as DemoPlayerService;
 	const transport = createRouterTransport((router) => {
 		router.service(
 			PlayerService,
@@ -377,101 +378,116 @@ test('mutating player procedures stay typed Unimplemented', async () => {
 		);
 	});
 	const client = createClient(PlayerService, transport);
-	const unimplemented = (error: unknown) =>
-		error instanceof ConnectError && error.code === Code.Unimplemented;
 
-	await assert.rejects(
-		() =>
-			client.banPlayer(
-				create(BanPlayerRequestSchema, {
-					serverId: 'demo-server-vanilla',
-					identityKey: 'demo_bren'
-				})
-			),
-		unimplemented
-	);
-	await assert.rejects(
-		() =>
-			client.kickPlayer(
-				create(KickPlayerRequestSchema, {
-					serverId: 'demo-server-vanilla',
-					identityKey: 'demo_alex'
-				})
-			),
-		unimplemented
-	);
-	await assert.rejects(
-		() =>
-			client.pardonPlayer(
-				create(PardonPlayerRequestSchema, {
-					serverId: 'demo-server-vanilla',
-					identityKey: 'demo_bren'
-				})
-			),
-		unimplemented
-	);
-	await assert.rejects(
-		() =>
-			client.setOperator(
-				create(SetOperatorRequestSchema, {
-					serverId: 'demo-server-vanilla',
-					identityKey: 'demo_alex'
-				})
-			),
-		unimplemented
-	);
-	await assert.rejects(
-		() =>
-			client.setWhitelistEntry(
-				create(SetWhitelistEntryRequestSchema, {
-					serverId: 'demo-server-vanilla',
-					playerQuery: 'NewName'
-				})
-			),
-		unimplemented
-	);
-	await assert.rejects(
-		() =>
-			client.bulkPlayerAction(
-				create(BulkPlayerActionRequestSchema, { serverId: 'demo-server-vanilla', kind: 'ban' })
-			),
-		unimplemented
-	);
-	await assert.rejects(
-		() =>
-			client.undoPlayerAction(
-				create(UndoPlayerActionRequestSchema, {
-					serverId: 'demo-server-vanilla',
-					undoToken: 'demo-token'
-				})
-			),
-		unimplemented
-	);
-	await assert.rejects(
-		() =>
-			client.refreshPlayerSkin(
-				create(RefreshPlayerSkinRequestSchema, {
-					serverId: 'demo-server-vanilla',
-					identityKey: 'demo_alex'
-				})
-			),
-		unimplemented
-	);
+	const refusals = [
+		{
+			method: 'kickPlayer',
+			message: 'Kicking players is unavailable in the public demo; no player was changed.',
+			call: () =>
+				client.kickPlayer(
+					create(KickPlayerRequestSchema, {
+						serverId: 'demo-server-vanilla',
+						identityKey: 'demo_alex'
+					})
+				)
+		},
+		{
+			method: 'banPlayer',
+			message: 'Banning players is unavailable in the public demo; no ban was recorded.',
+			call: () =>
+				client.banPlayer(
+					create(BanPlayerRequestSchema, {
+						serverId: 'demo-server-vanilla',
+						identityKey: 'demo_bren'
+					})
+				)
+		},
+		{
+			method: 'pardonPlayer',
+			message: 'Pardoning players is unavailable in the public demo; no ban was lifted.',
+			call: () =>
+				client.pardonPlayer(
+					create(PardonPlayerRequestSchema, {
+						serverId: 'demo-server-vanilla',
+						identityKey: 'demo_bren'
+					})
+				)
+		},
+		{
+			method: 'setOperator',
+			message:
+				'Changing operator status is unavailable in the public demo; no permission was changed.',
+			call: () =>
+				client.setOperator(
+					create(SetOperatorRequestSchema, {
+						serverId: 'demo-server-vanilla',
+						identityKey: 'demo_alex',
+						remove: false
+					})
+				)
+		},
+		{
+			method: 'setWhitelistEntry',
+			message:
+				'Changing the allowlist is unavailable in the public demo; no allowlist entry was changed.',
+			call: () =>
+				client.setWhitelistEntry(
+					create(SetWhitelistEntryRequestSchema, {
+						serverId: 'demo-server-vanilla',
+						playerQuery: 'NewName'
+					})
+				)
+		},
+		{
+			method: 'bulkPlayerAction',
+			message:
+				'Bulk player actions are unavailable in the public demo; no player was changed.',
+			call: () =>
+				client.bulkPlayerAction(
+					create(BulkPlayerActionRequestSchema, { serverId: 'demo-server-vanilla', kind: 'ban' })
+				)
+		},
+		{
+			method: 'undoPlayerAction',
+			message: 'Undoing player actions is unavailable in the public demo; nothing was changed.',
+			call: () =>
+				client.undoPlayerAction(
+					create(UndoPlayerActionRequestSchema, {
+						serverId: 'demo-server-vanilla',
+						undoToken: 'demo-token'
+					})
+				)
+		},
+		{
+			method: 'refreshPlayerSkin',
+			message:
+				'Refreshing player skins is unavailable in the public demo; no external profile was contacted.',
+			call: () =>
+				client.refreshPlayerSkin(
+					create(RefreshPlayerSkinRequestSchema, {
+						serverId: 'demo-server-vanilla',
+						identityKey: 'demo_alex'
+					})
+				)
+		}
+	];
+
+	const before = summarySnapshot(service);
+	for (const { method, message, call } of refusals) {
+		await assert.rejects(call, (error: unknown) => {
+			assert.ok(error instanceof ConnectError, `${method} rejects with a ConnectError`);
+			assert.equal(error.code, Code.FailedPrecondition, `${method} refuses, not Unimplemented`);
+			assert.equal(error.rawMessage, message, `${method} uses the bounded demo sentence`);
+			return true;
+		});
+	}
+	assert.deepEqual(summarySnapshot(service), before, 'refusals leave the player roster unchanged');
 
 	const implemented = runtime
 		.properties()
 		.services.find((entry) => entry.typeName === PlayerService.typeName)?.implemented;
-	for (const method of [
-		'banPlayer',
-		'kickPlayer',
-		'pardonPlayer',
-		'setOperator',
-		'setWhitelistEntry',
-		'bulkPlayerAction',
-		'undoPlayerAction',
-		'refreshPlayerSkin'
-	]) {
-		assert.ok(!implemented?.includes(method), `${method} must not be registered`);
+	for (const { method } of refusals) {
+		assert.ok(implemented?.includes(method), `${method} is mounted as a typed refusal`);
 	}
 });
 

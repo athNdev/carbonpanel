@@ -1642,8 +1642,8 @@
       "method": "BanPlayer",
       "proto": "player.proto",
       "stream": "unary",
-      "status": "unavailable",
-      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (player administration is not modeled)"
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/players/service.ts#createDemoPlayerService.banPlayer — typed FailedPrecondition refusal; no demo state is changed"
     },
     {
       "key": "PlayerService.BulkPlayerAction",
@@ -1651,8 +1651,8 @@
       "method": "BulkPlayerAction",
       "proto": "player.proto",
       "stream": "unary",
-      "status": "unavailable",
-      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (player administration is not modeled)"
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/players/service.ts#createDemoPlayerService.bulkPlayerAction — typed FailedPrecondition refusal; no demo state is changed"
     },
     {
       "key": "PlayerService.GetPlayer",
@@ -1687,8 +1687,8 @@
       "method": "KickPlayer",
       "proto": "player.proto",
       "stream": "unary",
-      "status": "unavailable",
-      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (player administration is not modeled)"
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/players/service.ts#createDemoPlayerService.kickPlayer — typed FailedPrecondition refusal; no demo state is changed"
     },
     {
       "key": "PlayerService.ListPlayerAccess",
@@ -1750,8 +1750,8 @@
       "method": "PardonPlayer",
       "proto": "player.proto",
       "stream": "unary",
-      "status": "unavailable",
-      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (player administration is not modeled)"
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/players/service.ts#createDemoPlayerService.pardonPlayer — typed FailedPrecondition refusal; no demo state is changed"
     },
     {
       "key": "PlayerService.RefreshPlayerSkin",
@@ -1759,8 +1759,8 @@
       "method": "RefreshPlayerSkin",
       "proto": "player.proto",
       "stream": "unary",
-      "status": "unavailable",
-      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (player administration is not modeled)"
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/players/service.ts#createDemoPlayerService.refreshPlayerSkin — typed FailedPrecondition refusal; no demo state is changed"
     },
     {
       "key": "PlayerService.SetOperator",
@@ -1768,8 +1768,8 @@
       "method": "SetOperator",
       "proto": "player.proto",
       "stream": "unary",
-      "status": "unavailable",
-      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (player administration is not modeled)"
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/players/service.ts#createDemoPlayerService.setOperator — typed FailedPrecondition refusal; no demo state is changed"
     },
     {
       "key": "PlayerService.SetWhitelistEntry",
@@ -1777,8 +1777,8 @@
       "method": "SetWhitelistEntry",
       "proto": "player.proto",
       "stream": "unary",
-      "status": "unavailable",
-      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (player administration is not modeled)"
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/players/service.ts#createDemoPlayerService.setWhitelistEntry — typed FailedPrecondition refusal; no demo state is changed"
     },
     {
       "key": "PlayerService.UndoPlayerAction",
@@ -1786,8 +1786,8 @@
       "method": "UndoPlayerAction",
       "proto": "player.proto",
       "stream": "unary",
-      "status": "unavailable",
-      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (player administration is not modeled)"
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/players/service.ts#createDemoPlayerService.undoPlayerAction — typed FailedPrecondition refusal; no demo state is changed"
     },
     {
       "key": "ProxyService.CreateProxyListener",
@@ -3267,12 +3267,12 @@
       "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (packwiz pack editing is not modeled)"
     },
     "PlayerService.BanPlayer": {
-      "status": "unavailable",
-      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (player administration is not modeled)"
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/players/service.ts#createDemoPlayerService.banPlayer — typed FailedPrecondition refusal; no demo state is changed"
     },
     "PlayerService.BulkPlayerAction": {
-      "status": "unavailable",
-      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (player administration is not modeled)"
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/players/service.ts#createDemoPlayerService.bulkPlayerAction — typed FailedPrecondition refusal; no demo state is changed"
     },
     "PlayerService.GetPlayer": {
       "status": "modeled",
@@ -3287,8 +3287,8 @@
       "evidence": "web/carbon-panel/src/lib/public-demo/players/service.ts#createDemoPlayerService.getPlayerSkin"
     },
     "PlayerService.KickPlayer": {
-      "status": "unavailable",
-      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (player administration is not modeled)"
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/players/service.ts#createDemoPlayerService.kickPlayer — typed FailedPrecondition refusal; no demo state is changed"
     },
     "PlayerService.ListPlayerAccess": {
       "status": "modeled",
@@ -3315,24 +3315,24 @@
       "evidence": "web/carbon-panel/src/lib/public-demo/players/service.ts#createDemoPlayerService.lookupPlayer"
     },
     "PlayerService.PardonPlayer": {
-      "status": "unavailable",
-      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (player administration is not modeled)"
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/players/service.ts#createDemoPlayerService.pardonPlayer — typed FailedPrecondition refusal; no demo state is changed"
     },
     "PlayerService.RefreshPlayerSkin": {
-      "status": "unavailable",
-      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (player administration is not modeled)"
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/players/service.ts#createDemoPlayerService.refreshPlayerSkin — typed FailedPrecondition refusal; no demo state is changed"
     },
     "PlayerService.SetOperator": {
-      "status": "unavailable",
-      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (player administration is not modeled)"
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/players/service.ts#createDemoPlayerService.setOperator — typed FailedPrecondition refusal; no demo state is changed"
     },
     "PlayerService.SetWhitelistEntry": {
-      "status": "unavailable",
-      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (player administration is not modeled)"
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/players/service.ts#createDemoPlayerService.setWhitelistEntry — typed FailedPrecondition refusal; no demo state is changed"
     },
     "PlayerService.UndoPlayerAction": {
-      "status": "unavailable",
-      "evidence": "web/carbon-panel/src/lib/public-demo/transport.ts — no typed handler is registered; the Connect router fails closed with Code.Unimplemented (player administration is not modeled)"
+      "status": "modeled",
+      "evidence": "web/carbon-panel/src/lib/public-demo/players/service.ts#createDemoPlayerService.undoPlayerAction — typed FailedPrecondition refusal; no demo state is changed"
     },
     "ProxyService.CreateProxyListener": {
       "status": "unavailable",

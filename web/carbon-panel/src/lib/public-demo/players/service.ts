@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 // Read-only PlayerService adapter for the public demo. Every read is derived
 // from the deterministic player directory and, for presence, the registered
-// fleet's current player sample. Mutating player procedures are intentionally
-// absent so Connect answers them with a typed Unimplemented error.
+// fleet's current player sample. Mutating player procedures are mounted as
+// explicit FailedPrecondition refusals so the UI shows one bounded demo sentence
+// instead of Connect's generic Unimplemented text.
 
 import { clone, create } from '@bufbuild/protobuf';
 import { TimestampSchema } from '@bufbuild/protobuf/wkt';
@@ -31,12 +32,18 @@ import {
 	PlayerSessionSchema,
 	PlayerSkinAssetSchema,
 	PlayerSummarySchema,
+	type BanPlayerRequest,
+	type BanPlayerResponse,
+	type BulkPlayerActionRequest,
+	type BulkPlayerActionResponse,
 	type GetPlayerDeepDataRequest,
 	type GetPlayerDeepDataResponse,
 	type GetPlayerRequest,
 	type GetPlayerResponse,
 	type GetPlayerSkinRequest,
 	type GetPlayerSkinResponse,
+	type KickPlayerRequest,
+	type KickPlayerResponse,
 	type ListPlayerAccessRequest,
 	type ListPlayerAccessResponse,
 	type ListPlayerCapabilitiesRequest,
@@ -49,9 +56,19 @@ import {
 	type ListPlayersResponse,
 	type LookupPlayerRequest,
 	type LookupPlayerResponse,
+	type PardonPlayerRequest,
+	type PardonPlayerResponse,
 	type PlayerCapabilityStatus,
 	type PlayerField,
-	type PlayerSummary
+	type PlayerSummary,
+	type RefreshPlayerSkinRequest,
+	type RefreshPlayerSkinResponse,
+	type SetOperatorRequest,
+	type SetOperatorResponse,
+	type SetWhitelistEntryRequest,
+	type SetWhitelistEntryResponse,
+	type UndoPlayerActionRequest,
+	type UndoPlayerActionResponse
 } from '../../proto/carbonpanel/v1/player_pb';
 import type { DemoFleet } from '../fleet/types';
 import {
@@ -73,10 +90,26 @@ export interface DemoPlayerService {
 	listPlayerCapabilities(request: ListPlayerCapabilitiesRequest): ListPlayerCapabilitiesResponse;
 	getPlayerSkin(request: GetPlayerSkinRequest): GetPlayerSkinResponse;
 	getPlayerDeepData(request: GetPlayerDeepDataRequest): GetPlayerDeepDataResponse;
+	kickPlayer(request: KickPlayerRequest): KickPlayerResponse;
+	banPlayer(request: BanPlayerRequest): BanPlayerResponse;
+	pardonPlayer(request: PardonPlayerRequest): PardonPlayerResponse;
+	setOperator(request: SetOperatorRequest): SetOperatorResponse;
+	setWhitelistEntry(request: SetWhitelistEntryRequest): SetWhitelistEntryResponse;
+	bulkPlayerAction(request: BulkPlayerActionRequest): BulkPlayerActionResponse;
+	undoPlayerAction(request: UndoPlayerActionRequest): UndoPlayerActionResponse;
+	refreshPlayerSkin(request: RefreshPlayerSkinRequest): RefreshPlayerSkinResponse;
 }
 
 function notFound(message: string): ConnectError {
 	return new ConnectError(message, Code.NotFound);
+}
+
+// The demo has no game server or moderation journal to write to. Refuse each
+// mutation with one bounded sentence that names the consequence, so the inline
+// error and toast stay specific instead of falling back to Connect's generic
+// Unimplemented copy. No handler reads or mutates demo state.
+function playerMutationRefusal(message: string): never {
+	throw new ConnectError(message, Code.FailedPrecondition);
 }
 
 function presenceRank(presence: PlayerPresence): number {
@@ -412,6 +445,54 @@ export function createDemoPlayerService(
 				fields: fields.map((entry) => clone(PlayerFieldSchema, entry)),
 				snapshotNote: 'Read-only synthetic public-demo snapshot.'
 			});
+		},
+
+		kickPlayer(_request: KickPlayerRequest) {
+			return playerMutationRefusal(
+				'Kicking players is unavailable in the public demo; no player was changed.'
+			);
+		},
+
+		banPlayer(_request: BanPlayerRequest) {
+			return playerMutationRefusal(
+				'Banning players is unavailable in the public demo; no ban was recorded.'
+			);
+		},
+
+		pardonPlayer(_request: PardonPlayerRequest) {
+			return playerMutationRefusal(
+				'Pardoning players is unavailable in the public demo; no ban was lifted.'
+			);
+		},
+
+		setOperator(_request: SetOperatorRequest) {
+			return playerMutationRefusal(
+				'Changing operator status is unavailable in the public demo; no permission was changed.'
+			);
+		},
+
+		setWhitelistEntry(_request: SetWhitelistEntryRequest) {
+			return playerMutationRefusal(
+				'Changing the allowlist is unavailable in the public demo; no allowlist entry was changed.'
+			);
+		},
+
+		bulkPlayerAction(_request: BulkPlayerActionRequest) {
+			return playerMutationRefusal(
+				'Bulk player actions are unavailable in the public demo; no player was changed.'
+			);
+		},
+
+		undoPlayerAction(_request: UndoPlayerActionRequest) {
+			return playerMutationRefusal(
+				'Undoing player actions is unavailable in the public demo; nothing was changed.'
+			);
+		},
+
+		refreshPlayerSkin(_request: RefreshPlayerSkinRequest) {
+			return playerMutationRefusal(
+				'Refreshing player skins is unavailable in the public demo; no external profile was contacted.'
+			);
 		}
 	} satisfies DemoPlayerService & Partial<ServiceImpl<typeof PlayerService>>;
 }
