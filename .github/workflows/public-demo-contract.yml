@@ -149,6 +149,37 @@ jobs:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/carbonpanel-demo-gate-browsers
         run: node scripts/review/setup-browser.mjs --with-deps
 
+      # The baseline self-test proves the gate rejects a known-bad page. It is
+      # judged against the exact 11-row baseline set, so a row that is skipped
+      # or missing makes the run ineligible and fails this step; --self-test
+      # exits non-zero for that verdict. The explicit check fails closed even if
+      # the CLI contract regresses.
+      - name: Run the baseline self-test
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/carbonpanel-demo-gate-browsers
+        run: |
+          node scripts/demo-gate/run.mjs --self-test --out tmp/demo-gate-self-test
+          node --input-type=module -e "
+            import { readFileSync } from 'node:fs';
+            const report = JSON.parse(readFileSync('tmp/demo-gate-self-test/gate.json', 'utf8'));
+            const notPassed = report.checks.filter((check) => check.status !== 'passed');
+            if (!report.eligibility.eligible || notPassed.length > 0) {
+              console.error('self-test is not eligible:', report.eligibility.blockers.join('; '));
+              console.error('rows not passed:', notPassed.map((check) => check.id + ' ' + check.status).join(', '));
+              process.exit(1);
+            }
+            console.log('self-test eligible:', report.checks.length, 'baseline rows passed');
+          "
+
+      - name: Upload self-test evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: public-demo-self-test-evidence-${{ github.sha }}
+          path: tmp/demo-gate-self-test/
+          if-no-files-found: warn
+          retention-days: 14
+
       - name: Run the artifact-target demo gate
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/carbonpanel-demo-gate-browsers
