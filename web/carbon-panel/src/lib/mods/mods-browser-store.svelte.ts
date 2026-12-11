@@ -528,7 +528,9 @@ export function createModsBrowserStore(ports: ModsBrowserPorts) {
 					message.startsWith(`invalid download for ${name}:`) ||
 					message.startsWith(`failed to download ${name}:`) ||
 					message.startsWith(`download ${name} failed with HTTP `) ||
-					message.startsWith(`failed to save ${name}:`);
+					message.startsWith(`failed to save ${name}:`) ||
+					message.startsWith(`incomplete download for ${name}:`) ||
+					message.startsWith(`failed to publish ${name}:`);
 				const failedItems = options.items.filter((item) => !isInstalled(item.file_name));
 				const detailFor = (item: InstallItem): string =>
 					response.errors.find((message) => namesError(message, item.name)) ??
