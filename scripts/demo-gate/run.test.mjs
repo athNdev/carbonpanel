@@ -19,6 +19,7 @@ import {
   writeReports,
 } from './run.mjs';
 import { evaluateEligibility } from './eligibility.mjs';
+import { readMatrix } from './inventory.mjs';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const RUN = resolve(ROOT, 'scripts', 'demo-gate', 'run.mjs');
@@ -480,6 +481,60 @@ test('artifact reports reject a caller-supplied subset and name the missing expe
   });
   assert.equal(fullEligibility.eligible, true, fullEligibility.blockers.join('; '));
   assert.deepEqual(fullEligibility.expectedChecks, canonical);
+});
+
+test('a malformed matrix is validated before reports render and blocks instead of throwing', () => {
+  const root = resolve('tmp', 'demo-gate-output', 'synthetic-malformed-matrix');
+  const matrix = readMatrix();
+  const digest = 'e'.repeat(64);
+  const artifact = {
+    root: join(root, 'artifact'),
+    digest,
+    manifest: {
+      sourceCommit: 'f'.repeat(40),
+      buildProfile: 'public-demo',
+      assetDigest: digest,
+    },
+    manifestPath: join(root, 'artifact', 'demo-manifest.json'),
+  };
+  const cases = [
+    {
+      name: 'null-viewport',
+      matrix: { ...matrix, artifact: { ...matrix.artifact, viewports: [null] } },
+      issue: 'matrix: artifact.viewports[0] must be an object',
+      reportText: 'artifact.viewports[0] must be an object',
+    },
+    {
+      name: 'null-route',
+      matrix: { ...matrix, routes: [null] },
+      issue: 'matrix: matrix could not be validated',
+      reportText: 'matrix could not be validated',
+    },
+  ];
+  for (const item of cases) {
+    const result = {
+      outDir: join(root, item.name),
+      checks: [{ id: 'baseline.matrix-drift', stage: 'baseline', status: 'passed' }],
+      artifacts: artifact,
+      observations: [],
+      shots: [],
+      limits: ['synthetic limit'],
+      driver: null,
+    };
+    const eligibility = writeReports(result, {
+      target: 'artifact',
+      head: null,
+      matrix: item.matrix,
+    });
+    assert.equal(eligibility.eligible, false, item.name);
+    assert.ok(
+      eligibility.blockers.some((blocker) => blocker.startsWith(item.issue)),
+      `${item.name}: ${eligibility.blockers.join('; ')}`,
+    );
+    const markdown = readFileSync(join(result.outDir, 'report.md'), 'utf8');
+    assert.ok(markdown.includes(`**INELIGIBLE for stage artifact**`), `${item.name}: ${markdown}`);
+    assert.ok(markdown.includes(item.reportText), `${item.name}: ${markdown}`);
+  }
 });
 
 test('redirectTarget substitutes and encodes the visited id', () => {

@@ -133,6 +133,22 @@ export function expectedArtifactChecks({ matrix = readMatrix(), target = 'artifa
   return ids;
 }
 
+/**
+ * Structural issues that make a matrix unsafe to gate on. The validator can
+ * throw on a badly shaped row (for example a null route), so that failure is
+ * reported as an issue too: writeReports must surface a malformed matrix as a
+ * blocker instead of failing while it derives expected ids.
+ */
+function matrixReportIssues(matrix) {
+  try {
+    return validateMatrix(matrix);
+  } catch (error) {
+    return [
+      `matrix could not be validated: ${error instanceof Error ? error.message : String(error)}`,
+    ];
+  }
+}
+
 const ALLOWED_OPTIONS = new Set(['self-test', 'update-matrix', 'artifact', 'out', 'head', 'target']);
 
 export function parseArgs(argv) {
@@ -1256,16 +1272,28 @@ export function writeReports(
   // partial run pass, so it is ignored here instead of trusted at the boundary.
   // Baseline keeps the exact self-test set the caller supplies: those ids are
   // not artifact ids and cannot be derived from the matrix.
+  //
+  // Validate before deriving or rendering: a malformed matrix must surface as a
+  // blocker in the report, never as an incidental throw from id derivation.
+  const matrixIssues = target === 'baseline' ? [] : matrixReportIssues(matrix);
   const requiredChecks =
-    target === 'baseline' ? expectedChecks : expectedArtifactChecks({ matrix, target });
+    target === 'baseline'
+      ? expectedChecks
+      : matrixIssues.length === 0
+        ? expectedArtifactChecks({ matrix, target })
+        : [];
   const eligibility = evaluateEligibility({
     target,
     checks: result.checks,
     artifact: result.artifacts ?? null,
     head,
-    matrix,
+    matrix: matrixIssues.length === 0 ? matrix : null,
     expectedChecks: requiredChecks,
   });
+  if (matrixIssues.length > 0) {
+    eligibility.blockers.unshift(...matrixIssues.map((issue) => `matrix: ${issue}`));
+    eligibility.eligible = eligibility.blockers.length === 0;
+  }
   const screenshots = evidencePaths(result.shots ?? [], outDir);
   const report = {
     schemaVersion: 1,
