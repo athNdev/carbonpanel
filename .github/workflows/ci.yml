@@ -82,7 +82,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version-file: 'go.mod' # pinned to Go 1.26.11 by the repository
+          go-version-file: 'go.mod' # pinned to Go 1.27.5 by the repository
           cache: true
 
       # Reused verbatim from the publication lane. No continue-on-error: the
@@ -186,7 +186,8 @@ jobs:
         if: github.event_name == 'pull_request'
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9
         with:
-          version: v2.13.2
+          version: v2.16.0
+          install-mode: goinstall
           only-new-issues: 'false'
           args: --new-from-rev=${{ github.event.pull_request.base.sha }}
 
@@ -196,7 +197,8 @@ jobs:
         if: github.event_name == 'push' && github.event.before != '' && github.event.before != '0000000000000000000000000000000000000000'
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9
         with:
-          version: v2.13.2
+          version: v2.16.0
+          install-mode: goinstall
           only-new-issues: 'false'
           args: --new-from-rev=${{ github.event.before }}
 
@@ -207,7 +209,8 @@ jobs:
         if: github.event_name != 'pull_request' && (github.event.before == '' || github.event.before == '0000000000000000000000000000000000000000')
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9
         with:
-          version: v2.13.2
+          version: v2.16.0
+          install-mode: goinstall
           only-new-issues: 'true'
 
       - name: Record full lint debt
