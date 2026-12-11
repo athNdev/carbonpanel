@@ -792,6 +792,32 @@ describe('mods browser store — install region', () => {
 		assert.match(store.installOutcomes[1].detail ?? '', /disk full/);
 	});
 
+	test('overlapping item names never borrow the root reason (E10)', async () => {
+		const store = makeStore({
+			install: async () => ({
+				success: false,
+				installed: [],
+				errors: [
+					'download Foo API failed with HTTP 404',
+					'failed to download Foo: HTTP 503'
+				],
+				message: 'Failed to install selected mods'
+			})
+		});
+		store.setTarget(serverTarget);
+		await store.submitSearch();
+		await store.installServerItems({
+			items: [
+				{ name: 'Foo API', file_name: 'foo-api.jar', download_url: 'u1' },
+				{ name: 'Foo', file_name: 'foo.jar', download_url: 'u2' }
+			],
+			root: { platform: 'modrinth', id: 'foo-api', title: 'Foo API', version: '1', depCount: 1 },
+			rootFileName: 'foo-api.jar'
+		});
+		assert.equal(store.installOutcomes[0].detail, 'download Foo API failed with HTTP 404');
+		assert.equal(store.installOutcomes[1].detail, 'failed to download Foo: HTTP 503');
+	});
+
 	test('closing keeps the query so a reopen re-runs it intentionally (E12)', async () => {
 		const store = await openWithResults();
 		store.query = 'sodium';
