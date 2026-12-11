@@ -791,6 +791,7 @@ jobs:
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           name: github-pages-nightly-probe
+          retention-days: 90
           path: .website-build/site
           include-hidden-files: true
       - name: Wait until the probe Pages artifact is visible to the artifacts API
@@ -972,6 +973,7 @@ jobs:
         if: steps.browser_ui.outcome == 'success'
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
+          retention-days: 90
           path: .website-build/site
           include-hidden-files: true
       - name: Wait until the final canonical artifact is visible to the artifacts API
@@ -1101,6 +1103,7 @@ jobs:
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           name: github-pages-prior
+          retention-days: 90
           path: .website-build/prior-site
           include-hidden-files: true
       - name: Wait until the prior docs artifact is visible to the artifacts API
@@ -1347,15 +1350,21 @@ jobs:
         with:
           path: .nightly-recovery/${{ steps.decision.outputs.pages_tree }}
           include-hidden-files: true
-          retention-days: 30
+          retention-days: 90
       - name: Check live state again before Pages deployment
         if: contains(fromJSON('["stage","final","prior"]'), steps.decision.outputs.action)
         id: pages_recheck
         run: |
           python3 -m scripts.nightly_recovery decide --phase "$RECOVERY_PHASE" \
             --plan-run "$PLAN_RUN" --plan-digest "$PLAN_DIGEST"
+      - name: Wait for the Pages artifact to be listed before deploy-pages
+        id: pages_artifact_wait
+        if: contains(fromJSON('["stage","docs","restore-docs"]'), inputs.recovery)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/wait_pages_artifact.py --name github-pages
       - name: Deploy the selected Pages artifact
-        if: steps.pages_recheck.outputs.action != '' && steps.pages_recheck.outputs.action == steps.decision.outputs.action
+        if: steps.pages_recheck.outputs.action != '' && steps.pages_recheck.outputs.action == steps.decision.outputs.action && steps.pages_artifact_wait.outcome == 'success'
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
 
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
