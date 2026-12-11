@@ -72,9 +72,47 @@ class PlanTests(unittest.TestCase):
         self.assertTrue(plan["noop"])
 
     def test_plan_only_deletes_exact_allowlisted_tags(self):
+        plan = cleanup.plan_cleanup(BASE_TAGS, ["sha-deadbeef"])
+        self.assertEqual(plan["delete"], ["sha-deadbeef"])
+        self.assertEqual(plan["blocked"], [])
+        self.assertEqual(plan["ignored"], ["v1.0.40"])
+        self.assertFalse(plan["noop"])
+
+    def test_synthetic_digest_shared_alias_is_blocked(self):
+        shared = "sha256:" + "9" * 64
+        tags = [
+            {"name": "stable", "digest": shared},
+            {"name": "nightly", "digest": NIGHTLY_DIGEST},
+            {"name": "latest", "digest": shared},
+            {"name": "2.2.1", "digest": shared},
+            {"name": "2.2", "digest": shared},
+        ]
+        plan = cleanup.plan_cleanup(tags, ["2.2"])
+        self.assertEqual(plan["delete"], [])
+        self.assertEqual(len(plan["blocked"]), 1)
+        blocked = plan["blocked"][0]
+        self.assertEqual(blocked["tag"], "2.2")
+        self.assertEqual(blocked["reason"], cleanup.BLOCKED_DIGEST_SHARE)
+        self.assertEqual(blocked["preserved_tags"], ["2.2.1", "latest", "stable"])
+        self.assertTrue(plan["noop"])
+
+    def test_fixture_alias_sharing_stable_digest_is_blocked(self):
+        # The repo's own fixture: v1.0.40 shares stable's digest, so deleting
+        # the alias would remove the live channel manifest.
         plan = cleanup.plan_cleanup(BASE_TAGS, ["v1.0.40"])
-        self.assertEqual(plan["delete"], ["v1.0.40"])
-        self.assertEqual(plan["ignored"], ["sha-deadbeef"])
+        self.assertEqual(plan["delete"], [])
+        self.assertEqual(plan["blocked"], [{
+            "tag": "v1.0.40",
+            "reason": cleanup.BLOCKED_DIGEST_SHARE,
+            "preserved_tags": ["stable"],
+        }])
+        self.assertTrue(plan["noop"])
+
+    def test_unique_digest_surplus_tag_remains_deletable(self):
+        tags = BASE_TAGS + [{"name": "build-2026-01-01", "digest": "sha256:" + "7" * 64}]
+        plan = cleanup.plan_cleanup(tags, ["build-2026-01-01"])
+        self.assertEqual(plan["delete"], ["build-2026-01-01"])
+        self.assertEqual(plan["blocked"], [])
         self.assertFalse(plan["noop"])
 
     def test_preserved_tags_cannot_be_allowlisted(self):
@@ -166,7 +204,7 @@ class ExecuteTests(unittest.TestCase):
             calls.append((args, kwargs))
             raise AssertionError("delete must not run in dry-run")
         with mock.patch.object(cleanup, "delete_tag_reference", side_effect=fake_delete):
-            rc = cleanup.main(["execute", "--tags-fixture", str(self.tags_file), "--allow-tag", "v1.0.40"])
+            rc = cleanup.main(["execute", "--tags-fixture", str(self.tags_file), "--allow-tag", "sha-deadbeef"])
         self.assertEqual(rc, 0)
         self.assertEqual(calls, [])
 
@@ -207,10 +245,34 @@ class ExecuteTests(unittest.TestCase):
             args = cleanup.build_parser().parse_args([
                 "execute", "--delete", "--i-understand-delete-tag-refs-only",
                 "--tags-fixture", str(self.tags_file), "--tags-after-fixture", str(self.tags_file),
-                "--allow-tag", "v1.0.40"])
+                "--allow-tag", "sha-deadbeef"])
             rc = cleanup.command_execute(args)
         self.assertEqual(rc, 0)
-        self.assertEqual([c["tag"] for c in calls], ["v1.0.40"])
+        self.assertEqual([c["tag"] for c in calls], ["sha-deadbeef"])
+
+    def test_delete_refuses_digest_shared_alias_without_deleting_others(self):
+        calls = []
+        def fake_login(*, opener=None, timeout=30):
+            return "jwt-token"
+        def fake_delete(tag, *, repository, token, opener=None, timeout=30):
+            calls.append(tag)
+            return {"tag": tag, "url": "x", "method": "DELETE", "deleted": True}
+        with mock.patch.object(cleanup, "hub_login", side_effect=fake_login), \
+             mock.patch.object(cleanup, "delete_tag_reference", side_effect=fake_delete), \
+             mock.patch.object(cleanup, "verify_stable_release_guard", return_value=self.guard_result()), \
+             mock.patch.object(cleanup, "verify_nightly_latest_move_guard", return_value=self.move_result()):
+            args = cleanup.build_parser().parse_args([
+                "execute", "--delete", "--i-understand-delete-tag-refs-only",
+                "--tags-fixture", str(self.tags_file), "--tags-after-fixture", str(self.tags_file),
+                "--allow-tag", "v1.0.40", "--allow-tag", "sha-deadbeef"])
+            with self.assertRaisesRegex(cleanup.CleanupError, "blocked-by-digest-share"):
+                cleanup.command_execute(args)
+        self.assertEqual(calls, [])
+
+    def test_cli_plan_exits_nonzero_for_digest_shared_alias(self):
+        rc = cleanup.main(["plan", "--tags-fixture", str(self.tags_file),
+                           "--allow-tag", "v1.0.40", "--allow-tag", "sha-deadbeef"])
+        self.assertEqual(rc, 2)
 
     def test_delete_rejects_oci_manifest_endpoint_usage_by_contract(self):
         formatted = cleanup.HUB_TAG_URL.format(namespace=cleanup.NAMESPACE, name=cleanup.REPO_NAME, tag="x")
@@ -220,6 +282,10 @@ class ExecuteTests(unittest.TestCase):
 
     def test_partial_failure_reports_and_still_checks_preserved_tags(self):
         deleted = []
+        extra = {"name": "build-2026-01-01", "digest": "sha256:" + "f" * 64}
+        tags = BASE_TAGS + [extra]
+        tags_file = self.root / "partial-tags.json"
+        tags_file.write_text(json.dumps(tags), encoding="utf-8")
         def fake_login(*, opener=None, timeout=30):
             return "jwt-token"
         def fake_delete(tag, *, repository, token, opener=None, timeout=30):
@@ -227,7 +293,7 @@ class ExecuteTests(unittest.TestCase):
             if tag == "sha-deadbeef":
                 raise cleanup.CleanupError("boom")
             return {"tag": tag, "url": "x", "method": "DELETE", "deleted": True}
-        after = [t for t in BASE_TAGS if t["name"] != "v1.0.40"]
+        after = [t for t in tags if t["name"] != "sha-deadbeef"]
         after_file = self.root / "after.json"
         after_file.write_text(json.dumps(after), encoding="utf-8")
         with mock.patch.object(cleanup, "hub_login", side_effect=fake_login), \
@@ -236,10 +302,11 @@ class ExecuteTests(unittest.TestCase):
              mock.patch.object(cleanup, "verify_nightly_latest_move_guard", return_value=self.move_result()):
             args = cleanup.build_parser().parse_args([
                 "execute", "--delete", "--i-understand-delete-tag-refs-only",
-                "--tags-fixture", str(self.tags_file), "--tags-after-fixture", str(after_file),
-                "--allow-tag", "v1.0.40", "--allow-tag", "sha-deadbeef"])
+                "--tags-fixture", str(tags_file), "--tags-after-fixture", str(after_file),
+                "--allow-tag", "build-2026-01-01", "--allow-tag", "sha-deadbeef"])
             with self.assertRaisesRegex(cleanup.CleanupError, "partial progress"):
                 cleanup.command_execute(args)
+        self.assertIn("build-2026-01-01", deleted)
         self.assertIn("sha-deadbeef", deleted)
 
     def test_partial_failure_fails_when_preserved_tags_missing_after(self):
@@ -257,7 +324,7 @@ class ExecuteTests(unittest.TestCase):
             rc = cleanup.main(["execute", "--delete", "--i-understand-delete-tag-refs-only",
                                "--tags-fixture", str(self.tags_file),
                                "--tags-after-fixture", str(after_file),
-                               "--allow-tag", "v1.0.40"])
+                               "--allow-tag", "sha-deadbeef"])
         self.assertEqual(rc, 2)
 
     def test_refuses_when_preserved_not_bound_before_delete(self):
@@ -272,7 +339,7 @@ class ExecuteTests(unittest.TestCase):
              mock.patch.object(cleanup, "verify_nightly_latest_move_guard", return_value=self.move_result()):
             rc = cleanup.main(["execute", "--delete", "--i-understand-delete-tag-refs-only",
                                "--tags-fixture", str(tags_file),
-                               "--allow-tag", "v1.0.40"])
+                               "--allow-tag", "sha-deadbeef"])
         self.assertEqual(rc, 2)
 
     def test_delete_requires_credentials_via_auth_boundary(self):
@@ -285,7 +352,7 @@ class ExecuteTests(unittest.TestCase):
             rc = cleanup.main(["execute", "--delete", "--i-understand-delete-tag-refs-only",
                                "--tags-fixture", str(self.tags_file),
                                "--tags-after-fixture", str(self.tags_file),
-                               "--allow-tag", "v1.0.40"])
+                               "--allow-tag", "sha-deadbeef"])
         self.assertEqual(rc, 2)
 
 

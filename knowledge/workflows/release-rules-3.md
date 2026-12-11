@@ -46,8 +46,8 @@ sources:
 - Do not publish an image that was built from a dirty or unverified tree.
 - Docker Hub (`atharvnaphade/carbonpanel`) and GHCR both carry the immutable
   exact image tag for every published app version, including prereleases.
-  Cleanup protects the product version namespace in planning and at deletion,
-  including while a release is being published.
+  Cleanup protects those names and also refuses an allowed tag whose digest is
+  shared with any preserved tag: blocked-by-digest-share exits non-zero.
 - Stable promotion moves `stable` and `latest` together. Prereleases keep their
   exact version. Qualified main CD stages by digest and moves `nightly`.
   The [release guide](../../docs/releases.md#container-channels) defines the tags.

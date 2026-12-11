@@ -34,6 +34,9 @@ REPOSITORY = "atharvnaphade/carbonpanel"
 NAMESPACE = "atharvnaphade"
 REPO_NAME = "carbonpanel"
 PRESERVED_TAGS = tuple(sorted(release_contract.DOCKER_HUB_CHANNEL_TAGS))
+# A tag name can be disposable while its manifest is still the live channel
+# manifest. Deleting such an alias would remove bytes that a preserved tag owns.
+BLOCKED_DIGEST_SHARE = "blocked-by-digest-share"
 HUB_API = "https://hub.docker.com"
 HUB_LOGIN_URL = HUB_API + "/v2/auth/token"
 HUB_TAGS_URL = HUB_API + "/v2/namespaces/{namespace}/repositories/{name}/tags"
@@ -180,13 +183,43 @@ def ensure_preserved_present(tags):
     return present
 
 
+def preserved_tag_digests(present):
+    """Map a manifest digest to the preserved tag names that own it.
+
+    The protected set includes the channel aliases checked by
+    ensure_preserved_bound and every exact product version protected by the
+    version guard. Any other tag sharing one of these digests is an alias of
+    live published bytes, not surplus.
+    """
+    owners = {}
+    for name, item in present.items():
+        if not release_contract.protected_dockerhub_tag(name):
+            continue
+        digest = item.get("digest")
+        if isinstance(digest, str) and digest:
+            owners.setdefault(digest, set()).add(name)
+    return {digest: sorted(names) for digest, names in owners.items()}
+
+
+def blocked_digest_share_error(plan):
+    details = "; ".join(
+        "{} shares a digest with preserved tag(s) {}".format(
+            entry["tag"], ", ".join(entry["preserved_tags"]))
+        for entry in plan["blocked"])
+    return CleanupError(
+        "refusing to delete digest-shared tag(s) [{}]: {}".format(
+            BLOCKED_DIGEST_SHARE, details))
+
+
 def plan_cleanup(tags, allowed_tags):
     present = ensure_preserved_present(tags)
     allowed = parse_allow_tags(allowed_tags)
     unknown = [tag for tag in allowed if tag not in present]
     if unknown:
         raise CleanupError("allowlisted tags are not present in the repository: " + ", ".join(unknown))
+    protected_digests = preserved_tag_digests(present)
     deletable = []
+    blocked = []
     skipped_preserved = []
     ignored = []
     for name in sorted(present):
@@ -194,7 +227,16 @@ def plan_cleanup(tags, allowed_tags):
             skipped_preserved.append(name)
             continue
         if name in allowed:
-            deletable.append(name)
+            digest = present[name].get("digest")
+            owners = protected_digests.get(digest) if isinstance(digest, str) and digest else None
+            if owners:
+                blocked.append({
+                    "tag": name,
+                    "reason": BLOCKED_DIGEST_SHARE,
+                    "preserved_tags": owners,
+                })
+            else:
+                deletable.append(name)
         else:
             ignored.append(name)
     return {
@@ -202,6 +244,7 @@ def plan_cleanup(tags, allowed_tags):
         "preserved": skipped_preserved,
         "allowed": allowed,
         "delete": deletable,
+        "blocked": blocked,
         "ignored": ignored,
         "noop": len(deletable) == 0,
     }
@@ -443,7 +486,11 @@ def command_plan(arguments):
         "noop": str(plan["noop"]).lower(),
         "delete_count": len(plan["delete"]),
         "delete_tags": ",".join(plan["delete"]),
+        "blocked_count": len(plan["blocked"]),
+        "blocked_tags": ",".join(entry["tag"] for entry in plan["blocked"]),
     })
+    if plan["blocked"]:
+        raise blocked_digest_share_error(plan)
     return 0
 
 
@@ -476,6 +523,22 @@ def command_execute(arguments):
     else:
         tags = enumerate_tags(repository=arguments.repository)
     plan = plan_cleanup(tags, allowed)
+    if plan["blocked"]:
+        summary = {
+            "repository": REPOSITORY,
+            "dry_run": False,
+            "deleted": [],
+            "blocked": plan["blocked"],
+            "reason": BLOCKED_DIGEST_SHARE,
+        }
+        print(json.dumps(summary, sort_keys=True))
+        emit_outputs({
+            "noop": str(plan["noop"]).lower(),
+            "delete_count": "0",
+            "blocked_count": len(plan["blocked"]),
+            "blocked_tags": ",".join(entry["tag"] for entry in plan["blocked"]),
+        })
+        raise blocked_digest_share_error(plan)
     ensure_preserved_bound(tags, stable_digest=stable_guard["stable"]["digest"],
                            nightly_digest=move_guard["nightly_digest"])
     if plan["noop"]:
