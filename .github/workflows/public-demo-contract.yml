@@ -30,6 +30,7 @@ on:
       - 'scripts/review/setup-browser.mjs'
       - 'scripts/test_cloudflare_workers_*.py'
       - 'scripts/test_public_demo_*.py'
+      - 'scripts/web-build-selector.test.mjs'
       - 'scripts/web-build.sh'
       - 'scripts/web-demo-build.sh'
       - 'web/carbon-panel/bun.lock'
@@ -54,6 +55,7 @@ on:
       - 'scripts/review/setup-browser.mjs'
       - 'scripts/test_cloudflare_workers_*.py'
       - 'scripts/test_public_demo_*.py'
+      - 'scripts/web-build-selector.test.mjs'
       - 'scripts/web-build.sh'
       - 'scripts/web-demo-build.sh'
       - 'web/carbon-panel/bun.lock'
@@ -119,6 +121,9 @@ jobs:
             scripts/demo-gate/registrations.test.mjs \
             scripts/demo-gate/run.test.mjs \
             scripts/demo-gate/static-origin.test.mjs
+
+      - name: Run web build selector contract
+        run: node --test scripts/web-build-selector.test.mjs
 
       - name: Build the demo artifact
         env:
