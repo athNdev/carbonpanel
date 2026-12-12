@@ -15,7 +15,9 @@ one at https://mozilla.org/MPL/2.0/.
 
 import { Aside } from '@astrojs/starlight/components';
 
-Carbon Panel has built-in server backups via the **Backup** task type. Backups run on a schedule (or on demand), safely archive your world data while the server is running, and clean up old backups automatically based on the retention rules you set.
+Use a **Backup** task to archive a Minecraft world on demand or on a schedule. Retention settings control when old archives are removed.
+
+Server backups cover world files and any extra server paths you include. Before a panel upgrade, also [snapshot the controller database](https://github.com/athNdev/carbonpanel/blob/main/docs/runbook-panel-db-restore.md#upgrade-snapshot-named-operator-script).
 
 ## Creating a backup task
 

@@ -32,7 +32,7 @@ The named Compose image recreate is `scripts/compose-upgrade.sh` (see
 `docs/deployment-modes.md`); that script snapshots first when you pass `--apply`.
 
 ```sh
-scripts/snapshot-panel-db.sh --data-dir /opt/carbon-panel/data
+bash scripts/snapshot-panel-db.sh --data-dir /opt/carbon-panel/data
 ```
 
 From a repo checkout with the default `./data` directory:
@@ -54,7 +54,7 @@ mounts are not read or written.
    rollback script (preferred) or by hand:
 
    ```sh
-   scripts/compose-upgrade-rollback.sh \
+   bash scripts/compose-upgrade-rollback.sh \
      --data-dir /opt/carbon-panel/data \
      --snapshot /opt/carbon-panel/carbon-panel-db-YYYYMMDDTHHMMSSZ.sqlite \
      --apply
