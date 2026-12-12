@@ -181,7 +181,7 @@ Carbon Panel publishes two image channels from the same source.
   [Nightly documentation](https://carbonpanel.dev/docs/nightly/).
 
 The Current Stable shown on the Docker Hub page comes from the verified release
-contract.
+contract. Prereleases never move `stable` or `latest`.
 
 ## Quick start
 
