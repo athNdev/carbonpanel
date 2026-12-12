@@ -137,15 +137,22 @@ rollback when you only have the snapshot file.
 2. **Verify the snapshot, then restore it:**
 
    ```sh
-   sqlite3 "$DATA_DIR/backups/panel-YYYYMMDD.sqlite" "PRAGMA integrity_check;"
+   SNAP="$DATA_DIR/backups/panel-YYYYMMDD.sqlite"
+   test -s "$SNAP" || { echo "missing or empty: $SNAP" >&2; exit 1; }
+   sqlite3 -readonly "$SNAP" "PRAGMA integrity_check;"
    # or the Python 3 form in
    # "Verifying snapshots without restoring" below
-   carbon-panel -config config.yaml -restore-panel-backup "$DATA_DIR/backups/panel-YYYYMMDD.sqlite"
+   carbon-panel -config /opt/carbon-panel -restore-panel-backup "$SNAP"
    ```
 
-   The integrity check must print `ok` before you restore. Run the restore
-   command with the same config (and mounts) as the panel, so it resolves the
-   same `database.path`.
+   The integrity check must print `ok` before you restore. `-config` takes the
+   **directory** that contains `config.yaml` (here `/opt/carbon-panel`), not the
+   file itself; use `-config .` when `config.yaml` is in the current directory.
+   Run the restore with the same working directory and environment as the
+   panel, so relative paths and `CARBONPANEL_*` overrides resolve to the same
+   `database.path`. When the panel runs in Docker, the configured path is the
+   container path: run the restore in an equivalent container with the same
+   config and bind mounts, or set `CARBONPANEL_DATABASE_PATH` to the host path.
 
    The command:
    - refuses to install a snapshot that fails `PRAGMA integrity_check`;
@@ -190,20 +197,28 @@ rm -f "$DB-wal" "$DB-shm"
 
 ## Verifying snapshots without restoring
 
+Both forms below open the snapshot read-only, and both refuse a missing or
+empty file: SQLite treats an empty file as an empty database and
+`integrity_check` would print `ok`.
+
 With the `sqlite3` CLI:
 
 ```sh
-sqlite3 /path/to/snapshot.sqlite "PRAGMA integrity_check;"
+snapshot=/path/to/snapshot.sqlite
+test -s "$snapshot" || { echo "missing or empty: $snapshot" >&2; exit 1; }
+sqlite3 -readonly "$snapshot" "PRAGMA integrity_check;"
 ```
 
-Or with Python 3's built-in `sqlite3` module (no CLI install needed; it
-opens the file read-only so it cannot modify the snapshot):
+Or with Python 3's built-in `sqlite3` module (no CLI install needed):
 
 ```sh
 python3 - /path/to/snapshot.sqlite <<'PY'
 import sqlite3, sys
 from pathlib import Path
-uri = Path(sys.argv[1]).resolve().as_uri() + "?mode=ro"
+path = Path(sys.argv[1])
+if not path.is_file() or path.stat().st_size == 0:
+    sys.exit(f"error: missing or empty: {path}")
+uri = path.resolve().as_uri() + "?mode=ro"
 con = None
 try:
     con = sqlite3.connect(uri, uri=True)
