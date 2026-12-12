@@ -83,7 +83,7 @@ The fixture configures:
 The included configuration uses development secrets and has no TLS. Before deploying to production:
 </Aside>
 
-- **Change all secrets**: `CARBONPANEL_AUTH_OIDC_CLIENT_SECRET`, `KC_BOOTSTRAP_ADMIN_PASSWORD`, the client `secret` in realm.json, and the Postgres password
+- **Change the development credentials**: update the administrator and PostgreSQL credentials. Keep `CARBONPANEL_AUTH_OIDC_CLIENT_SECRET` in sync with the secret set in the active Keycloak client. For a new realm, set the client secret in the seed JSON before first start.
 - **Enable TLS**: put Keycloak behind a reverse proxy with a real certificate and update `CARBONPANEL_AUTH_OIDC_ISSUER_URI` to `https://`
 - **Update redirect URIs**: set the exact HTTPS callback in both the Compose file and the active Keycloak client. For a new realm, set it in the seed JSON before first start.
 - **Disable local auth** (optional): set `CARBONPANEL_AUTH_LOCAL_ENABLED=false` if you want OIDC-only login
