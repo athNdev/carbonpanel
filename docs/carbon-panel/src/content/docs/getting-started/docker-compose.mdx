@@ -16,6 +16,8 @@ one at https://mozilla.org/MPL/2.0/.
 import { Code, Steps } from '@astrojs/starlight/components';
 import dockerCompose from '../../../../../../docker-compose.yml?raw';
 
+<span id="prerequisites" />
+
 Run Carbon Panel on a Linux Docker host with [Docker Engine](https://docs.docker.com/engine/install/) and the [Docker Compose plugin](https://docs.docker.com/compose/install/linux/). The example pulls the published Stable image and uses host networking. You can change the paths and networking before starting it.
 
 ## Install and start
@@ -23,6 +25,7 @@ Run Carbon Panel on a Linux Docker host with [Docker Engine](https://docs.docker
 <Steps>
 1. Save the example below as `compose.yaml` in a dedicated directory. Run the Compose commands from that directory.
 
+   <span id="compose-file" />
    <Code code={dockerCompose} lang="yaml" title="compose.yaml" />
 
 2. Check the host paths under `volumes`. The defaults store server worlds and the panel database in `/opt/carbon-panel/data` and backups in `/opt/carbon-panel/backups`. See [Volume paths](#volume-paths) if you need to change them.
