@@ -47,6 +47,12 @@ The panel reads `./config.yaml` when present. You can point the panel at a direc
 
 ## Keep your data during upgrades
 
-By default, data is under `./data` relative to the working directory. Set `storage.data_dir` or `CARBONPANEL_STORAGE_DATA_DIR` to use a different location. When the panel and Docker daemon run on the same host, they use the same host paths.
+The server data directory (`storage.data_dir`) defaults to `./data`. The controller database has a separate setting, `database.path`, which defaults to `./data/carbon-panel.db`. Resolve relative paths from the panel's working directory and check both settings before upgrading.
 
-Read the target release's upgrade notes and [snapshot the panel database](https://github.com/athNdev/carbonpanel/blob/main/docs/runbook-panel-db-restore.md#upgrade-snapshot-named-operator-script) before replacing the executable. Keep the existing data, backups, config file and working directory when starting the replacement.
+Read the target release's upgrade notes. Obtain the snapshot helper from a Carbon Panel checkout at the installed version. On the install host, run it with Bash and SQLite or Python 3 with SQLite support. Pass the real data directory and database file as absolute paths:
+
+```bash
+bash scripts/snapshot-panel-db.sh --data-dir /absolute/path/to/data --db /absolute/path/to/carbon-panel.db
+```
+
+Keep the verified snapshot, existing data, backups, config file and working directory when replacing the executable. For recovery, see the [database runbook](https://github.com/athNdev/carbonpanel/blob/main/docs/runbook-panel-db-restore.md).

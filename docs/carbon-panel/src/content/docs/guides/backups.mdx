@@ -17,7 +17,7 @@ import { Aside } from '@astrojs/starlight/components';
 
 Use a **Backup** task to archive a Minecraft world on demand or on a schedule. Retention settings control when old archives are removed.
 
-Server backups cover world files and any extra server paths you include. Before a panel upgrade, also [snapshot the controller database](https://github.com/athNdev/carbonpanel/blob/main/docs/runbook-panel-db-restore.md#upgrade-snapshot-named-operator-script).
+A backup uses the default world selection or the explicit paths you provide. Before a panel upgrade, also [snapshot the controller database](https://github.com/athNdev/carbonpanel/blob/main/docs/runbook-panel-db-restore.md#upgrade-snapshot-named-operator-script).
 
 ## Creating a backup task
 
@@ -33,7 +33,7 @@ Every run is recorded in the task's execution history, including the archive nam
 
 By default (with **Paths to Include** left empty), Carbon Panel backs up the server's **world directory**. On Paper, Spigot, and other Bukkit-based servers, the separate `world_nether` and `world_the_end` dimension folders are included automatically. On vanilla and Forge/Fabric servers, the nether and end already live inside the world folder, so they're covered either way.
 
-To back up more than the world — or a custom layout — list paths explicitly, comma-separated and relative to the server directory:
+To back up a custom selection, enter comma-separated paths relative to the server directory. This replaces the default selection. Include every world or dimension directory you want to keep:
 
 ```
 world, world_nether, world_the_end, server.properties, config

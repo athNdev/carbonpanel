@@ -23,6 +23,8 @@ services:
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - /tmp/carbon-panel:/app/data
+      # Trust the generated development certificate inside the panel.
+      - ./config/tls.crt:/etc/ssl/certs/carbon-panel-authelia.crt:ro
     environment:
       - TZ=UTC
 
@@ -38,9 +40,6 @@ services:
 
       # Claims and role mapping
       - CARBONPANEL_AUTH_OIDC_ROLE_CLAIM=groups
-
-      # Development only. Remove this override when using trusted TLS.
-      - CARBONPANEL_AUTH_OIDC_SKIP_TLS_VERIFY=true
     depends_on:
       authelia:
         condition: service_healthy

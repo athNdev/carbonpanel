@@ -39,10 +39,10 @@ docker compose up -d --build
 
 <Code code={composeFile} lang="yaml" title="oidc/keycloak/docker-compose.yaml" />
 
-Open `http://localhost:8080` in the test browser. For a different address, match the callback URL in the Compose file and the provider configuration. On a fresh install, create the first local
-administrator, then verify provider sign-in. Use [Link a local admin to
-OIDC](/guides/oidc/admin-linking/) if that administrator needs SSO. Keep a
-local administrator available while testing the provider.
+Open `http://localhost:8080` in the test browser. For a different address, match the callback URL in the Compose file and the provider configuration. Create the first local administrator on a fresh install. If the administrator
+will use SSO, [link that identity to the local account](/guides/oidc/admin-linking/)
+before signing in with it. Verify provider sign-in and keep a working local
+administrator account available.
 
 ### Key environment variables
 
@@ -57,7 +57,9 @@ local administrator available while testing the provider.
 
 ## Realm configuration
 
-The included realm JSON is imported automatically on first start via `--import-realm`. It configures:
+Keycloak imports the included realm JSON on first start. Edit the JSON before starting a fresh deployment. For an existing realm, update the active settings in the Keycloak console. For example, change the callback in **Clients → CARBONPANEL → Valid redirect URIs** and match it in the panel configuration.
+
+The fixture configures:
 
 - **Client** (`CARBONPANEL`): confidential client with standard (authorization code) flow
 - **Roles**: `admin` and `user` realm roles
@@ -83,5 +85,5 @@ The included configuration uses development secrets and has no TLS. Before deplo
 
 - **Change all secrets**: `CARBONPANEL_AUTH_OIDC_CLIENT_SECRET`, `KC_BOOTSTRAP_ADMIN_PASSWORD`, the client `secret` in realm.json, and the Postgres password
 - **Enable TLS**: put Keycloak behind a reverse proxy with a real certificate and update `CARBONPANEL_AUTH_OIDC_ISSUER_URI` to `https://`
-- **Update redirect URIs**: change `localhost` entries in both the compose file and realm.json to your actual domain
+- **Update redirect URIs**: set the exact HTTPS callback in both the Compose file and the active Keycloak client. For a new realm, set it in the seed JSON before first start.
 - **Disable local auth** (optional): set `CARBONPANEL_AUTH_LOCAL_ENABLED=false` if you want OIDC-only login
