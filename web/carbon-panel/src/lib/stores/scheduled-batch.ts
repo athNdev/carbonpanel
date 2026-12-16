@@ -97,7 +97,6 @@ export function resetScheduledBatch(serverId = ''): void {
 
 function startScheduledBatchRead(serverId: string): Promise<void> {
 	const read = ++generation;
-	let record!: ScheduledBatchRead;
 	const request = Promise.resolve()
 		.then(() => rpcClient.config.getUpdateBatch({ serverId }))
 		.then(
@@ -141,7 +140,7 @@ function startScheduledBatchRead(serverId: string): Promise<void> {
 	// Publish only after registering the request. Svelte subscribers run
 	// synchronously, so a subscriber may ask for the same current read while
 	// this one is still in flight.
-	record = { serverId, generation: read, promise: request };
+	const record = { serverId, generation: read, promise: request };
 	inFlight = record;
 	state.update((current) =>
 		current.serverId === serverId
