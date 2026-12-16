@@ -4,6 +4,7 @@
 import copy
 import json
 import os
+import re
 import shutil
 import tempfile
 import types
@@ -14,6 +15,17 @@ from scripts import proxmox_controller_ct as ct
 
 
 class ProvenanceTests(unittest.TestCase):
+    def test_readme_links_to_the_archive_in_the_maintained_guide(self):
+        guide = ct.ROOT / "docs/carbon-panel/src/content/docs/getting-started/proxmox.mdx"
+        archive_url = re.compile(
+            r"\]\((https://github\.com/athNdev/carbonpanel/releases/download/"
+            r"[^/()\s]+/carbonpanel-controller-ct\.tar\.zst)\)"
+        )
+        guide_links = set(archive_url.findall(guide.read_text(encoding="utf-8")))
+        readme_links = set(archive_url.findall((ct.ROOT / "README.md").read_text(encoding="utf-8")))
+        self.assertEqual(len(guide_links), 1, "expected one published CT archive in the maintained guide")
+        self.assertEqual(readme_links, guide_links)
+
     def test_manifest_matches_trusted_sources(self):
         m = ct.load_manifest()
         result = ct.verify_manifest_against_repo(m)

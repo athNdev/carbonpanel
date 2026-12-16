@@ -13,7 +13,8 @@ sources:
 
 - `python3 -m unittest scripts.test_proxmox_controller_ct -v` covers archive
   root shape, ownership/modes/links, guest evidence, failed-pull retry,
-  sticky success, refusals, pin drift and the publication gate.
+  sticky success, refusals, pin drift and the publication gate. It also checks
+  that the README links to the same CT archive as the maintained Proxmox guide.
 - `proxmox_controller_ct.py verify-manifest` cross-checks the controller
   version/digest against `docs/version-index.json` Stable (legacy path) or an
   explicit versioned approved pin under `packaging/proxmox-controller-ct/approved-pins/`
