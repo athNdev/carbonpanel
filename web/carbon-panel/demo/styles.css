@@ -68,12 +68,12 @@ a:focus-visible {
 	grid-template-columns: minmax(0, 1fr) auto;
 	align-items: start;
 	gap: 16px;
-	padding: 24px;
+	padding: 20px 22px;
 	border-bottom: 1px solid var(--border);
 }
 .demo-eyebrow {
 	display: block;
-	font: 10px/1.5 var(--carbon-font-mono);
+	font: 11px/1.5 var(--carbon-font-mono);
 	letter-spacing: 0.08em;
 	color: var(--muted-foreground);
 }
@@ -98,8 +98,8 @@ a:focus-visible {
 .demo-reset {
 	display: inline-grid;
 	place-items: center;
-	min-width: 40px;
-	min-height: 40px;
+	min-width: 38px;
+	min-height: 38px;
 	padding: 8px;
 	background: transparent;
 	border: 1px solid var(--border);
@@ -107,10 +107,12 @@ a:focus-visible {
 	cursor: pointer;
 	transition:
 		background-color 150ms ease,
+		border-color 150ms ease,
 		color 150ms ease;
 }
 .demo-reset:hover {
 	background: var(--card);
+	border-color: var(--muted-foreground);
 	color: var(--foreground);
 }
 .section-heading {
@@ -239,17 +241,28 @@ a:focus-visible {
 	font-size: 12px;
 }
 /* Server: resource values, connection detail, then actions. */
+.server-demo {
+	container-type: inline-size;
+}
 .server-resources {
 	border-top: 0;
 }
 .server-address {
 	margin: 0;
-	padding: 18px 22px;
+	padding: 16px 22px;
+	border-bottom: 1px solid var(--border);
+}
+.server-address > div {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 6px 16px;
 }
 .server-address dt {
 	color: var(--muted-foreground);
 	font-size: 12px;
-	margin-bottom: 6px;
+	margin: 0;
 }
 .server-address dd {
 	margin: 0;
@@ -257,9 +270,10 @@ a:focus-visible {
 .server-address code {
 	font: 13px/1.6 var(--carbon-font-mono);
 	overflow-wrap: anywhere;
+	color: var(--foreground);
 }
 .server-controls {
-	padding: 0 22px 22px;
+	padding: 18px 22px 20px;
 }
 .server-activity {
 	border-top: 1px solid var(--border);
@@ -307,12 +321,20 @@ a:focus-visible {
 }
 .studio-filters button {
 	min-height: 34px;
-	padding: 6px 11px;
+	padding: 6px 12px;
 	border: 1px solid var(--border);
 	background: transparent;
 	color: var(--muted-foreground);
 	font-size: 12px;
 	cursor: pointer;
+	transition:
+		background-color 150ms ease,
+		border-color 150ms ease,
+		color 150ms ease;
+}
+.studio-filters button:hover {
+	background: var(--card);
+	color: var(--foreground);
 }
 .studio-filters button.active {
 	background: var(--card);
@@ -332,7 +354,12 @@ a:focus-visible {
 	padding: 16px;
 	border: 1px solid var(--border);
 	background: var(--card);
-	transition: border-color 150ms ease;
+	transition:
+		border-color 150ms ease,
+		background-color 150ms ease;
+}
+.studio-catalog-item:hover {
+	border-color: color-mix(in srgb, var(--foreground) 24%, var(--border));
 }
 .studio-catalog-item.is-added {
 	border-color: color-mix(in srgb, var(--accent-text) 55%, var(--border));
@@ -362,7 +389,7 @@ a:focus-visible {
 .studio-dependency {
 	display: block;
 	margin-top: 8px;
-	font-size: 11px;
+	font-size: 12px;
 	color: var(--muted-foreground);
 }
 .catalog-footer {
@@ -671,7 +698,7 @@ a:focus-visible {
 	align-items: center;
 	gap: 7px;
 	margin: 3px 0 0;
-	font: 10px/1.5 var(--carbon-font-mono);
+	font: 11px/1.5 var(--carbon-font-mono);
 	color: var(--muted-foreground);
 }
 .status-dot {
@@ -700,7 +727,7 @@ a:focus-visible {
 }
 .setting-copy p {
 	margin: 3px 0 0;
-	font-size: 11px;
+	font-size: 12px;
 	line-height: 1.5;
 	color: var(--muted-foreground);
 }
@@ -710,12 +737,12 @@ a:focus-visible {
 }
 .setting-select {
 	min-width: 132px;
-	min-height: 40px;
-	padding: 0 10px;
+	height: 40px;
+	padding: 0 32px 0 12px;
 	border: 1px solid var(--border);
 	background: var(--background);
 	color: var(--foreground);
-	font: 12px var(--carbon-font-mono);
+	font: 12px/1 var(--carbon-font-mono);
 	color-scheme: inherit;
 }
 .setting-select:disabled {
@@ -724,7 +751,7 @@ a:focus-visible {
 }
 .settings-hint {
 	margin: 0;
-	font-size: 11px;
+	font-size: 12px;
 	color: var(--muted-foreground);
 }
 .unsaved-bar {
@@ -764,10 +791,10 @@ a:focus-visible {
 	align-items: center;
 	min-height: 24px;
 	max-width: 100%;
-	padding: 0 7px;
+	padding: 0 8px;
 	border: 1px solid var(--border);
 	background: var(--background);
-	font: 10px/1.4 var(--carbon-font-mono);
+	font: 11px/1.4 var(--carbon-font-mono);
 	color: var(--foreground);
 	overflow-wrap: anywhere;
 }
@@ -851,7 +878,7 @@ a:focus-visible {
 }
 .card-count {
 	margin: 3px 0 0;
-	font-size: 11px;
+	font-size: 12px;
 	line-height: 1.5;
 	color: var(--muted-foreground);
 	overflow-wrap: anywhere;
@@ -866,7 +893,7 @@ a:focus-visible {
 	align-items: center;
 	gap: 6px;
 	margin: 0;
-	font: 10px/1.5 var(--carbon-font-mono);
+	font: 11px/1.5 var(--carbon-font-mono);
 	letter-spacing: 0.02em;
 	text-transform: uppercase;
 	color: var(--muted-foreground);
@@ -880,7 +907,7 @@ a:focus-visible {
 }
 .card-window-detail {
 	margin: 5px 0 0;
-	font-size: 11px;
+	font-size: 12px;
 	line-height: 1.55;
 	color: var(--muted-foreground);
 	overflow-wrap: anywhere;
@@ -925,13 +952,13 @@ a:focus-visible {
 .runtime-strip {
 	display: grid;
 	grid-template-columns: repeat(3, minmax(0, 1fr));
-	margin: 12px 22px 0;
+	margin: 16px 22px 20px;
 	border: 1px solid var(--border);
 	background: var(--background);
 }
 .runtime-strip > div {
 	min-width: 0;
-	padding: 10px 12px;
+	padding: 12px 14px;
 	border-right: 1px solid var(--border);
 }
 .runtime-strip > div:last-child {
@@ -939,7 +966,7 @@ a:focus-visible {
 }
 .runtime-strip dt {
 	margin: 0 0 4px;
-	font: 10px/1.5 var(--carbon-font-mono);
+	font: 11px/1.5 var(--carbon-font-mono);
 	text-transform: uppercase;
 	color: var(--muted-foreground);
 }
@@ -953,7 +980,7 @@ a:focus-visible {
 }
 .runtime-strip small {
 	margin-left: 4px;
-	font-size: 10px;
+	font-size: 11px;
 	font-weight: 400;
 	color: var(--muted-foreground);
 }
@@ -963,13 +990,13 @@ a:focus-visible {
 	align-items: center;
 	justify-content: space-between;
 	gap: 10px 16px;
-	margin-top: 14px;
+	margin-top: 0;
 	padding: 14px 22px;
 	border-top: 1px solid var(--border);
 }
 .demo-controls p {
 	margin: 4px 0 0;
-	font-size: 11px;
+	font-size: 12px;
 	line-height: 1.5;
 	color: var(--muted-foreground);
 }
@@ -1017,7 +1044,7 @@ a:focus-visible {
 }
 .apply-note {
 	margin: 0;
-	font-size: 10px;
+	font-size: 11px;
 	line-height: 1.5;
 	color: var(--muted-foreground);
 }
@@ -1159,7 +1186,7 @@ a:focus-visible {
 }
 .review-label {
 	display: block;
-	font: 9px/1.5 var(--carbon-font-mono);
+	font: 11px/1.5 var(--carbon-font-mono);
 	letter-spacing: 0.02em;
 	text-transform: uppercase;
 	color: var(--muted-foreground);
