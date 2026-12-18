@@ -513,6 +513,7 @@ def build(root, base, site, promotion=None):
         assets = output / "assets"
         if assets.is_dir():
             shutil.copytree(assets, staging / "assets", dirs_exist_ok=True)
+        shutil.copy2(output / "llms.txt", staging / "llms.txt")
         (staging / "channel-marker.json").write_text(marker_text, encoding="utf-8")
         (staging / "version-index.json").write_text(
             version_contract.render_index(index), encoding="utf-8")
