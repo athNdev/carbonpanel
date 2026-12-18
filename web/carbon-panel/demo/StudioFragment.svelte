@@ -323,13 +323,7 @@
 					</CarbonButton>
 				</div>
 				<div class="studio-filters studio-side-filters" role="group" aria-label="Filter by side">
-					{#each [
-						['all', 'All'],
-						['both', 'Both'],
-						['server', 'Server'],
-						['client', 'Client'],
-						['pinned', 'Pinned']
-					] as const as [value, label] (value)}<button
+					{#each [['all', 'All'], ['both', 'Both'], ['server', 'Server'], ['client', 'Client'], ['pinned', 'Pinned']] as const as [value, label] (value)}<button
 							class:active={sideFilter === value}
 							aria-pressed={sideFilter === value}
 							onclick={() => (sideFilter = value)}

@@ -312,7 +312,9 @@ one at https://mozilla.org/MPL/2.0/.
 		line-height: 1.4;
 		font-weight: 600;
 		letter-spacing: -0.01em;
-		font-feature-settings: 'cv05' 1, 'ss01' 1;
+		font-feature-settings:
+			'cv05' 1,
+			'ss01' 1;
 		color: var(--foreground);
 	}
 	.section-kicker-muted {
@@ -321,7 +323,9 @@ one at https://mozilla.org/MPL/2.0/.
 		line-height: 1.45;
 		font-weight: 500;
 		letter-spacing: -0.01em;
-		font-feature-settings: 'cv05' 1, 'ss01' 1;
+		font-feature-settings:
+			'cv05' 1,
+			'ss01' 1;
 		color: var(--muted-foreground);
 	}
 	.focus-ring:focus-visible {
