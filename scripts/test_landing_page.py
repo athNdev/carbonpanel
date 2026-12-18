@@ -158,14 +158,16 @@ class LandingPageTests(unittest.TestCase):
     def test_narrow_compatibility_label_keeps_word_spacing(self):
         root = Path(__file__).resolve().parent.parent
         page = (root / "landing/index.html").read_text(encoding="utf-8")
-        label = re.search(r"<p>(FROM THE FIRST BLOCK.*?)</p>", page, re.S)
+        label = re.search(
+            r'<p class="compatibility-label">(.*?)</p>', page, re.S
+        )
         self.assertIsNotNone(label)
         # The narrow layout hides the line break, so removing the element must
         # still leave a space between the two clauses.
         collapsed = re.sub(r"<br\s*/?>", "", label.group(1))
         self.assertEqual(
             re.sub(r"\s+", " ", collapsed).strip(),
-            "FROM THE FIRST BLOCK TO YOUR NEXT MODPACK.",
+            "Supports all major mod loaders and plugin ecosystems",
         )
 
     def test_structured_data_is_channel_neutral_and_matches_the_visible_faq(self):
