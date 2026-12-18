@@ -3873,6 +3873,21 @@ class StableReleasePublicationTests(unittest.TestCase):
             json.dumps({"revision": self.COMMIT}), encoding="utf-8")
         return root
 
+    def test_stable_site_accepts_only_the_transferred_legacy_pin(self):
+        root = self.site()
+        organization = "https://github.com/carbon-mine/carbonpanel"
+        ok, problems = release.verify_stable_release_site(
+            root, self.COMMIT, self.DIGEST, self.VERSION, organization)
+        self.assertTrue(ok, problems)
+        page = root / "docs/index.html"
+        for pin in (f"https://github.com/other/carbonpanel/commit/{self.COMMIT}",
+                    f"https://github.com/athNdev/carbonpanel/commit/{self.COMMIT}0"):
+            page.write_text(f'<a href="{pin}">pin</a>', encoding="utf-8")
+            ok, problems = release.verify_stable_release_site(
+                root, self.COMMIT, self.DIGEST, self.VERSION, organization)
+            self.assertFalse(ok)
+            self.assertIn("stable page index.html lacks the exact full-SHA pinned link", problems)
+
     def test_release_workflow_uses_real_prior_bytes_and_qualifies_before_deploy(self):
         source = (release.ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
         job = source.split("  stable-channel-transaction:\n", 1)[1].split("\n  publish:\n", 1)[0]
