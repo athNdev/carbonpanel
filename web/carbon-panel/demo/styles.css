@@ -1077,6 +1077,26 @@ a:focus-visible {
 	background: rgba(10, 10, 10, 0.78);
 	backdrop-filter: blur(4px);
 }
+@media (prefers-reduced-motion: no-preference) {
+	.dialog-layer[open] {
+		transition:
+			opacity 180ms ease-out,
+			display 180ms allow-discrete,
+			overlay 180ms allow-discrete;
+		@starting-style {
+			opacity: 0;
+		}
+	}
+	.dialog-layer[open] .dialog-card {
+		transition:
+			transform 200ms cubic-bezier(0.2, 0, 0, 1),
+			opacity 180ms ease-out;
+		@starting-style {
+			opacity: 0;
+			transform: translateY(10px) scale(0.985);
+		}
+	}
+}
 .dialog-card {
 	display: flex;
 	flex-direction: column;

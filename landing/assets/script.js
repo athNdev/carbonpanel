@@ -62,7 +62,7 @@ document
     try {
       await navigator.clipboard.writeText(source.textContent.trim());
       button.textContent = "Copied";
-      status.textContent = "Source command copied.";
+      status.textContent = "Install commands copied.";
       clearTimeout(copyResetTimer);
       copyResetTimer = setTimeout(() => {
         button.textContent = "Copy";
@@ -71,3 +71,131 @@ document
       status.textContent = "Select the command to copy it manually.";
     }
   });
+
+// Interactive Sleep & Wake simulator
+const sleepSim = document.querySelector("[data-sleep-sim]");
+if (sleepSim) {
+  const badge = sleepSim.querySelector("[data-sleep-badge]");
+  const ram = sleepSim.querySelector("[data-sleep-ram]");
+  const bar = sleepSim.querySelector("[data-sleep-bar]");
+  const log = sleepSim.querySelector("[data-sleep-log]");
+  const wakeBtn = sleepSim.querySelector("[data-sleep-wake]");
+  const resetBtn = sleepSim.querySelector("[data-sleep-reset]");
+  const modeBtns = sleepSim.querySelectorAll("[data-sleep-mode]");
+  let sleepTimers = [];
+
+  const clearSleepTimers = () => {
+    sleepTimers.forEach(clearTimeout);
+    sleepTimers = [];
+  };
+
+  const renderSleepIdle = (mode) => {
+    clearSleepTimers();
+    sleepSim.dataset.mode = mode;
+    sleepSim.dataset.state = "asleep";
+    modeBtns.forEach((btn) =>
+      btn.setAttribute("aria-pressed", String(btn.dataset.sleepMode === mode))
+    );
+    wakeBtn.disabled = false;
+    wakeBtn.textContent = "Simulate player join";
+    resetBtn.hidden = true;
+    if (mode === "deep") {
+      badge.textContent = "Deep sleep";
+      ram.textContent = "0.0 / 4.0 GiB";
+      bar.style.width = "0%";
+      log.textContent =
+        "Container stopped · proxy listening for player connections.";
+    } else {
+      badge.textContent = "Frozen";
+      ram.textContent = "2.4 / 4.0 GiB";
+      bar.style.width = "60%";
+      log.textContent = "CPU paused · JVM memory retained for fast resume.";
+    }
+  };
+
+  modeBtns.forEach((btn) =>
+    btn.addEventListener("click", () => renderSleepIdle(btn.dataset.sleepMode))
+  );
+
+  wakeBtn.addEventListener("click", () => {
+    if (sleepSim.dataset.state !== "asleep") return;
+    clearSleepTimers();
+    const isDeep = sleepSim.dataset.mode === "deep";
+    sleepSim.dataset.state = "waking";
+    wakeBtn.disabled = true;
+    wakeBtn.textContent = "Waking world…";
+    badge.textContent = "Waking";
+    log.textContent = "Proxy intercepted join → survival.example.com";
+
+    if (isDeep) {
+      sleepTimers.push(
+        setTimeout(() => {
+          ram.textContent = "1.4 / 4.0 GiB";
+          bar.style.width = "35%";
+          log.textContent = "Starting container and loading Overworld chunks…";
+        }, 420)
+      );
+      sleepTimers.push(
+        setTimeout(() => {
+          sleepSim.dataset.state = "awake";
+          badge.textContent = "Running";
+          ram.textContent = "2.4 / 4.0 GiB";
+          bar.style.width = "60%";
+          log.textContent = "Online · 1 / 20 players connected (cold wake).";
+          wakeBtn.textContent = "World online";
+          resetBtn.hidden = false;
+        }, 1250)
+      );
+    } else {
+      sleepTimers.push(
+        setTimeout(() => {
+          sleepSim.dataset.state = "awake";
+          badge.textContent = "Running";
+          ram.textContent = "2.4 / 4.0 GiB";
+          bar.style.width = "60%";
+          log.textContent = "Online · 1 / 20 players connected (instant thaw).";
+          wakeBtn.textContent = "World online";
+          resetBtn.hidden = false;
+        }, 480)
+      );
+    }
+  });
+
+  resetBtn.addEventListener("click", () =>
+    renderSleepIdle(sleepSim.dataset.mode)
+  );
+}
+
+// Interactive Topology node route selector
+const topology = document.querySelector(".topology");
+const nodeButtons = document.querySelectorAll("[data-topology-node]");
+if (topology && nodeButtons.length) {
+  nodeButtons.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const target = btn.dataset.topologyNode;
+      topology.dataset.activeRoute = target;
+      nodeButtons.forEach((other) => {
+        const active = other === btn;
+        other.classList.toggle("is-selected", active);
+        other.setAttribute("aria-pressed", String(active));
+      });
+    });
+  });
+}
+
+// Subtle machined specular sheen on fine-pointer cards
+if (matchMedia("(pointer: fine)").matches) {
+  for (const card of document.querySelectorAll(
+    ".topology-card, .source-command"
+  )) {
+    card.addEventListener(
+      "pointermove",
+      (event) => {
+        const rect = card.getBoundingClientRect();
+        card.style.setProperty("--mx", `${event.clientX - rect.left}px`);
+        card.style.setProperty("--my", `${event.clientY - rect.top}px`);
+      },
+      { passive: true }
+    );
+  }
+}
