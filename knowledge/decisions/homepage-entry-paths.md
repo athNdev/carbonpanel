@@ -21,6 +21,8 @@ The navigation and footer link to the community at `discord.carbonpanel.dev`.
 On narrow screens the extra hero tint follows the copy and fades before the
 interactive preview so the surrounding world stays visible. The carousel
 shares one scene duration across autoplay, image movement and progress.
+The homepage and its share card use IBM Plex Sans Semibold for the main
+headline and Regular for the supporting lines.
 
 The homepage names no release channel and must not hard-code a product version
 in its metadata; channel identity belongs to the documentation version contract.
