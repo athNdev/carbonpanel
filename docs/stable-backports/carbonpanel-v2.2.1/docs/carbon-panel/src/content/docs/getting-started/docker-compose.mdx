@@ -23,15 +23,15 @@ Run Carbon Panel on a Linux Docker host with [Docker Engine](https://docs.docker
 
 ## Install and start
 
+Save the example as `compose.yaml` in a dedicated directory. Run the Compose commands from that directory.
+
+<span id="compose-file" />
+<YamlExample code={dockerCompose} title="compose.yaml" />
+
 <Steps>
-1. Save the example below as `compose.yaml` in a dedicated directory. Run the Compose commands from that directory.
+1. Check the host paths under `volumes`. The defaults store server worlds and the panel database in `/opt/carbon-panel/data` and backups in `/opt/carbon-panel/backups`. See [Volume paths](#volume-paths) if you need to change them.
 
-   <span id="compose-file" />
-   <YamlExample code={dockerCompose} title="compose.yaml" />
-
-2. Check the host paths under `volumes`. The defaults store server worlds and the panel database in `/opt/carbon-panel/data` and backups in `/opt/carbon-panel/backups`. See [Volume paths](#volume-paths) if you need to change them.
-
-3. Validate the file, start the panel, and check its status.
+2. Validate the file, start the panel, and check its status.
 
    ```bash
    docker compose config --quiet
@@ -39,7 +39,7 @@ Run Carbon Panel on a Linux Docker host with [Docker Engine](https://docs.docker
    docker compose ps carbon-panel
    ```
 
-4. Open `http://YOUR-HOST:8080` in a browser, using the Docker host's address, and create the first local administrator. If the panel does not start, run `docker compose logs --tail 100 carbon-panel` and see [Troubleshooting](/troubleshooting/#the-panel-does-not-start).
+3. Open `http://YOUR-HOST:8080` in a browser, using the Docker host's address, and create the first local administrator. If the panel does not start, run `docker compose logs --tail 100 carbon-panel` and see [Troubleshooting](/troubleshooting/#the-panel-does-not-start).
 </Steps>
 
 The Docker socket gives the panel control of the daemon so it can manage Minecraft containers. Run the panel on a Docker host you trust. Restrict access to a trusted network for first-time setup and serve the admin UI over HTTPS before exposing it externally.
