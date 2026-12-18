@@ -4309,13 +4309,14 @@ class BrowserCollectorFailClosedTests(unittest.TestCase):
             "versions": [],
         }
 
-    def run_check(self, mutate):
+    def run_check(self, mutate, *, sitemap="<urlset/>"):
         with tempfile.TemporaryDirectory() as root:
             site = Path(root)
             index = self.sample_index()
             (site / "version-index.json").write_text(json.dumps(index), encoding="utf-8")
             (site / "channel-marker.json").write_text(
                 json.dumps(vc.channel_marker(index)), encoding="utf-8")
+            (site / "sitemap.xml").write_text(sitemap, encoding="utf-8")
 
             def collector(origin, paths):
                 snapshot = {}
@@ -4387,6 +4388,16 @@ class BrowserCollectorFailClosedTests(unittest.TestCase):
             "/docs/nightly/|1440": {"html": "<html>ok</html>", "status": 404,
                                     "url": "http://127.0.0.1:1/docs/nightly/"}}))
         self.assertIn("HTTP status 404", message)
+
+    def test_published_sitemap_rejects_duplicate_edition_roots(self):
+        sitemap = "<urlset>" + "".join(
+            f"<url><loc>{bvc.BASE}{route}</loc></url>"
+            for route in ("/docs/", "/docs/nightly/", "/docs/versions/1.0.40/")
+        ) + "</urlset>"
+        message = self.run_check(lambda _: None, sitemap=sitemap)
+        self.assertIn("sitemap.xml: duplicate route /docs/nightly/ is listed", message)
+        self.assertIn("sitemap.xml: duplicate route /docs/versions/1.0.40/ is listed", message)
+        self.assertNotIn("sitemap.xml: missing /docs/", message)
 
 
 @patch.dict(os.environ, GITHUB_REPOSITORY="carbon-mine/carbonpanel")

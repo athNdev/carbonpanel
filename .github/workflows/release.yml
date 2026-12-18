@@ -1153,8 +1153,12 @@ jobs:
           RELEASE_VERSION: ${{ needs.plan.outputs.version }}
         run: |
           test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = "$RELEASE_VERSION"
-          curl -fsSL https://hub.docker.com/v2/repositories/atharvnaphade/carbonpanel/ -o "$RUNNER_TEMP/hub-repository.json"
-          jq -e '.full_description | contains("https://carbonpanel.dev/docs/") and contains("github.com/athNdev/carbonpanel/releases")' "$RUNNER_TEMP/hub-repository.json"
+          for hub_repository in atharvnaphade/carbonpanel carbonmine/carbon-panel; do
+            curl -fsSL "https://hub.docker.com/v2/repositories/$hub_repository/" -o "$RUNNER_TEMP/hub-repository.json"
+            jq -e --arg releases "https://github.com/$GITHUB_REPOSITORY/releases" \
+              '.full_description | contains("https://carbonpanel.dev/docs/") and contains($releases)' \
+              "$RUNNER_TEMP/hub-repository.json"
+          done
           curl -fsSL "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$RELEASE_VERSION/README.md" -o "$RUNNER_TEMP/release-readme"
           cmp README.md "$RUNNER_TEMP/release-readme"
 

@@ -161,8 +161,10 @@ def main():
             f'value="{channels["stable"]["route"]}"',
             f'value="{channels["nightly"]["route"]}"',
             ">Stable</option>", ">Nightly</option>",
-            f'<link rel="canonical" href="{BASE}{entry["route"]}">',
         ]
+
+    def canonical(path):
+        return f'<link rel="canonical" href="{BASE}{path}">'
 
     def absent(path):
         # A directory listing is not a published route; check for the page file.
@@ -221,7 +223,7 @@ def main():
         if is_candidate:
             # Public candidate probe happens at the staging path only.
             for width in (375, 1440):
-                expect(staging, shared_banner("nightly"), width)
+                expect(staging, shared_banner("nightly") + [canonical(staging)], width)
             reject(staging, [f'/commit/{nightly_marker["revision"][:7]}"'] + list(RETIRED))
             served = urlopen(origin + staging + "channel-marker.json", timeout=5).read().decode()
             if json.loads(served) != marker:
@@ -241,8 +243,9 @@ def main():
             expect("/docs/", shared_banner("stable") + ["Stable", "Nightly"])
             reject("/docs/", [f'/commit/{channels["stable"]["commit"][:7]}"'] + list(RETIRED))
             for width in (375, 1440):
-                expect("/docs/", shared_banner("stable"), width)
-                expect("/docs/nightly/", shared_banner("nightly"), width)
+                expect("/docs/", shared_banner("stable") + [canonical("/docs/")], width)
+                expect("/docs/nightly/", shared_banner("nightly") + [canonical("/docs/")], width)
+                reject("/docs/nightly/", [canonical("/docs/nightly/")], width)
             deep = expect("/docs/getting-started/docker-compose/", [
                 'value="/docs/getting-started/docker-compose/"',
             ])
@@ -255,8 +258,9 @@ def main():
             expect(stable_route, [
                 "data-version-switcher",
                 f"{index['repository']}/commit/{channels['stable']['commit']}",
-                f'<link rel="canonical" href="{BASE}{stable_route}">',
+                canonical("/docs/"),
             ])
+            reject(stable_route, [canonical(stable_route)])
             for page, sha in (("/docs/", channels["stable"]["commit"]),
                               ("/docs/nightly/", channels["nightly"]["commit"]),
                               (stable_route, channels["stable"]["commit"])):
@@ -267,9 +271,11 @@ def main():
                 absent(bad)
             locations = sitemap_locations(
                 urlopen(origin + "/sitemap.xml", timeout=5).read().decode())
-            for route in active_routes:
-                if f"{BASE}{route}" not in locations:
-                    failures.append(f"sitemap.xml: missing {route}")
+            if f"{BASE}/docs/" not in locations:
+                failures.append("sitemap.xml: missing /docs/")
+            for route in ("/docs/nightly/", stable_route):
+                if f"{BASE}{route}" in locations:
+                    failures.append(f"sitemap.xml: duplicate route {route} is listed")
             for retired in RETIRED:
                 if f"{BASE}/docs/versions/{retired}/" in locations:
                     failures.append(f"sitemap.xml: retired route {retired} is published")

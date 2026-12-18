@@ -25,3 +25,7 @@ revision so older release targets cannot remove or revert them.
 
 The maintained Proxmox guide links to the released controller CT archive,
 checksum and package receipt, and identifies the matching public GHCR artifact.
+
+Nightly and immutable docs with a matching Stable route use that route as their
+search canonical. The browser publication check verifies that both editions
+remain accessible and that their duplicate roots stay out of the sitemap.
