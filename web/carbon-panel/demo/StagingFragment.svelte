@@ -423,9 +423,6 @@
 						Server Configuration
 					</h4>
 				</div>
-				<p class="settings-status">
-					<span class="status-dot" aria-hidden="true"></span>Sample · no live connection
-				</p>
 			</div>
 			<div class="setting-row">
 				<div class="setting-copy">
@@ -540,7 +537,6 @@
 							</li>
 						{/each}
 					</ol>
-					<p class="apply-note">Simulated publish. The sample does not contact a server.</p>
 				</div>
 			</CarbonTile>
 		{:else if applied}
@@ -612,7 +608,7 @@
 		{#if staged && !applying}
 			<section class="demo-controls" aria-label="Simulated apply window">
 				<div>
-					<span class="demo-eyebrow">DEMO CONTROL · SAMPLE ONLY</span>
+					<span class="demo-eyebrow">PREVIEW CONTROL</span>
 					<p>
 						{#if staged.window.choice === 'next_restart'}
 							Commit the batch with a simulated next restart.

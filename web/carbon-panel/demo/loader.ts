@@ -42,9 +42,11 @@ async function hydrateFragment(host: HTMLElement) {
 		host.dataset.state = 'error';
 		const figure = host.closest('figure');
 		const note = figure?.querySelector<HTMLElement>('[data-fragment-note]');
-		if (note)
+		if (note) {
 			note.textContent =
-				'The interactive example could not load. You can still explore the interface and documentation.';
+				'The interactive preview could not load. You can still explore the documentation.';
+			note.hidden = false;
+		}
 		const recovery = figure?.querySelector<HTMLElement>('[data-fragment-recovery]');
 		if (recovery) recovery.hidden = false;
 	}

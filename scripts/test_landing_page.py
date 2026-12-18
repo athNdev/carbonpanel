@@ -140,7 +140,7 @@ class LandingPageTests(unittest.TestCase):
             self.assertEqual(page.count(f"<!-- fragment:{fragment} -->"), 1)
         self.assertNotIn("<iframe", page)
         self.assertNotIn("showcase/", page)
-        self.assertIn("No server connected", page)
+        self.assertIn("Interactive preview", page)
 
     def test_hero_separates_the_two_entry_paths_from_the_sample_controls(self):
         root = Path(__file__).resolve().parent.parent
