@@ -190,7 +190,7 @@ future artifact; no workflow or registry destination exists for it today.
 
 ## Downloads
 
-Download an archive from [GitHub Releases](https://github.com/athNdev/carbonpanel/releases).
+Download an archive from [GitHub Releases](https://github.com/carbon-mine/carbonpanel/releases).
 The five targets are Linux amd64/arm64, macOS Intel/Apple Silicon, and Windows
 amd64. The [Stable documentation](https://carbonpanel.dev/docs/) shows the
 published channel version. Archive names follow the SemVer field (for example

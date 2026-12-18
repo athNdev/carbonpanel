@@ -27,8 +27,8 @@ the infrastructure, worlds, configuration, and database.
 - Getting started with Docker Compose: https://carbonpanel.dev/docs/getting-started/docker-compose/
 - OIDC and SSO guide: https://carbonpanel.dev/docs/guides/oidc/keycloak/
 - API reference: https://carbonpanel.dev/docs/api/
-- Source repository: https://github.com/athNdev/carbonpanel
-- License: https://github.com/athNdev/carbonpanel/blob/main/LICENSE
+- Source repository: https://github.com/carbon-mine/carbonpanel
+- License: https://github.com/carbon-mine/carbonpanel/blob/main/LICENSE
 
 ## Scope
 

@@ -152,7 +152,7 @@ Before opening an issue, gather:
 
 1. Check this page and the [FAQ](/faq/) first.
 2. Try the latest version of Carbon Panel.
-3. Open an issue at [github.com/athNdev/carbon-panel/issues](https://github.com/athNdev/carbon-panel/issues)
+3. Open an issue at [github.com/athNdev/carbon-panel/issues](https://github.com/carbon-mine/carbonpanel/issues)
    with the details above.
 
 For quicker help, ask in the [Discord](https://discord.gg/6Z9yKTbsrP).

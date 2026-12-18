@@ -103,7 +103,7 @@ class WebsiteTests(unittest.TestCase):
     def test_subpath_links_and_source_links(self):
         source = '[Config](/configuration/) <iframe src="/api-reference.html"></iframe> ' + \
                  '[External](https://example.com/) git clone https://example.com/repo ' + \
-                 'https://github.com/athNdev/carbonpanel/blob/main/README.md'
+                 'https://github.com/carbon-mine/carbonpanel/blob/main/README.md'
         result = scoped_links(source, "/docs/", "a" * 40)
         self.assertIn("](/docs/configuration/)", result)
         self.assertIn('src="/docs/api-reference.html"', result)
@@ -177,7 +177,7 @@ class WebsiteTests(unittest.TestCase):
             design = output / "design-system"
             page = (design / "index.html").read_text(encoding="utf-8")
             self.assertIn('href="./tokens.css"', page)
-            self.assertIn("github.com/athNdev/carbonpanel/blob/main/docs/design-system/README.md", page)
+            self.assertIn("github.com/carbon-mine/carbonpanel/blob/main/docs/design-system/README.md", page)
             self.assertNotIn("../../web/carbon-panel/", page)
             self.assertIn('property="og:image"', page)
             self.assertIn('content="https://carbonpanel.dev/assets/og-design-system.png?v=20261201"', page)

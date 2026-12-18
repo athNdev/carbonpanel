@@ -127,14 +127,16 @@ jobs:
           LIVE_STATE: ${{ steps.live_state.outputs.state }}
           LIVE_REVISION: ${{ steps.live_state.outputs.revision }}
           LIVE_DIGEST: ${{ steps.live_state.outputs.digest }}
+          NIGHTLY_GHCR: ${{ steps.live_state.outputs.nightly_ghcr }}
           LIVE_RECEIPT: ${{ steps.live_state.outputs.receipt }}
           CARBONPANEL_STABLE_TAG: ${{ steps.live_state.outputs.stable_tag }}
           CARBONPANEL_STABLE_REVISION: ${{ steps.live_state.outputs.stable_revision }}
           CARBONPANEL_STABLE_DIGEST: ${{ steps.live_state.outputs.stable_digest }}
+          CARBONPANEL_STABLE_GHCR: ${{ steps.live_state.outputs.stable_ghcr }}
         run: |
           if [ "$LIVE_STATE" = final ]; then
             python3 scripts/build_website.py --nightly-revision "$LIVE_REVISION" \
-              --nightly-digest "$LIVE_DIGEST" --promotion-state final \
+              --nightly-digest "$LIVE_DIGEST" --nightly-ghcr "$NIGHTLY_GHCR" --promotion-state final \
               --promotion-receipt "$LIVE_RECEIPT"
             python3 scripts/check_website.py --expect-nightly-revision "$LIVE_REVISION" \
               --expect-nightly-digest "$LIVE_DIGEST" --expect-promotion-state final \
@@ -166,6 +168,7 @@ jobs:
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: .website-build/site
+          retention-days: 30
           include-hidden-files: true
 
   deploy:

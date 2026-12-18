@@ -1228,9 +1228,11 @@ def verify_rendered_guide_links(get_bytes, live_index, root=None):
                 except Exception as error:
                     problems.append(f"{name} fragment source is unavailable: {error}")
             else:
-                link = ("https://github.com/athNdev/carbonpanel/blob/" + source_revision
-                        + "/" + str(record.get("source_path")))
-                if link not in rendered:
+                source_path = str(record.get("source_path"))
+                if not any(
+                    f"https://github.com/{repository}/blob/{source_revision}/{source_path}" in rendered
+                    for repository in ("carbon-mine/carbonpanel", "athNdev/carbonpanel")
+                ):
                     problems.append(f"{name} rendered guide {path} lacks its exact source link")
     return (not problems), problems
 
@@ -1368,6 +1370,7 @@ def recover_prior_pages(destination, base_url, deployment_sha, root,
     argv = [sys.executable, str(Path(root) / "scripts/build_website.py")]
     if resolved["state"] == "final":
         argv += ["--nightly-revision", resolved["revision"],
+                 "--nightly-ghcr", live["channels"]["nightly"]["image"]["ghcr"],
                  "--nightly-digest", resolved["digest"],
                  "--promotion-state", "final",
                  "--promotion-receipt", resolved["receipt"]]
@@ -1545,7 +1548,10 @@ def main():
             if not ok:
                 raise ValueError("Public Nightly is not qualified for a site-only deployment: " + reason)
         stable_inputs = stable_render_inputs(stable) if stable else {}
-        emit({**resolved, **stable_inputs, "verified": True, "reason": ""})
+        emit({**resolved, **stable_inputs,
+              "nightly_ghcr": live["channels"]["nightly"]["image"]["ghcr"],
+              "stable_ghcr": live["channels"]["stable"]["image"]["ghcr"],
+              "verified": True, "reason": ""})
     elif args.command == "verify-docs-receipt":
         ok, problems = verify_docs_receipt(load_json(args.built), load_json(args.live))
         emit({"verified": ok, "problems": problems})

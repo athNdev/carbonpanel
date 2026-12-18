@@ -100,7 +100,7 @@ def scoped_links(text, docs_base, revision):
     # Starlight hero actions declare links in YAML frontmatter.
     text = re.sub(r"(?m)^(\s*link:\s*)/(?!/)", lambda m: m[1] + docs_base, text)
     return re.sub(
-        r"(https://github.com/athNdev/(?:carbonpanel|carbon-panel)/(?:blob|tree)/)main/",
+        r"(https://github.com/(?:athNdev/(?:carbonpanel|carbon-panel)|carbon-mine/carbonpanel)/(?:blob|tree)/)main/",
         lambda m: m[1] + revision + "/", text)
 
 
@@ -131,7 +131,7 @@ def publish_design_system(root, output):
     if page.count(source_link) != 2 or page.count("./README.md") != 2:
         raise ValueError("Design-system publication links no longer match the source page.")
     page = page.replace(source_link, "./tokens.css").replace(
-        "./README.md", "https://github.com/athNdev/carbonpanel/blob/main/docs/design-system/README.md")
+        "./README.md", "https://github.com/carbon-mine/carbonpanel/blob/main/docs/design-system/README.md")
     page = page.replace("../../landing/index.html", "../").replace(
         "../../landing/assets/", "../assets/").replace(
         "../carbon-panel/src/content/docs/index.mdx", "../docs/").replace(
@@ -516,6 +516,7 @@ if __name__ == "__main__":
     parser.add_argument("--site", default="https://carbonpanel.dev")
     parser.add_argument("--nightly-revision", help="exact promoted nightly commit (external input)")
     parser.add_argument("--nightly-digest", help="sha256 digest verified in BOTH registries")
+    parser.add_argument("--nightly-ghcr", help="verified organization package alias for this Nightly promotion")
     parser.add_argument("--promotion-state", default="candidate",
                         choices=version_contract.PROMOTION_STATES)
     parser.add_argument("--promotion-receipt", help="promotion receipt id from the gate")
@@ -528,6 +529,7 @@ if __name__ == "__main__":
                 "digest": args.nightly_digest,
                 "state": args.promotion_state,
                 "receipt": args.promotion_receipt or "",
+                "ghcr": args.nightly_ghcr,
             }
         else:
             raise ValueError("--nightly-revision and --nightly-digest must be supplied together")
