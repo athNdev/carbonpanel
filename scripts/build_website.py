@@ -2,7 +2,6 @@
 # SPDX-License-Identifier: MPL-2.0
 """Build homepage plus stable and immutable per-version docs from exact commits."""
 import argparse
-from datetime import datetime, timezone
 import html
 import io
 import json
@@ -375,10 +374,8 @@ def match_base(relative, bases):
 
 
 def build_sitemap(output, base, site, lastmod=None, bases=None):
-    """Write a sitemap for every navigable HTML page under its own base."""
-    if lastmod is None:
-        lastmod = datetime.now(timezone.utc).date().isoformat()
-    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", lastmod):
+    """Write a sitemap of canonical, indexable HTML pages."""
+    if lastmod is not None and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", lastmod):
         raise ValueError("The sitemap lastmod must be an ISO 8601 date.")
     bases = bases or [base]
     namespace = "http://www.sitemaps.org/schemas/sitemap/0.9"
@@ -392,12 +389,30 @@ def build_sitemap(output, base, site, lastmod=None, bases=None):
         if metadata.noindex:
             continue
         relative = page.relative_to(output).as_posix()
+        if version_contract.stable_canonical_page(output, relative) != relative:
+            continue
         page_base, remainder = match_base(relative, bases)
         route = remainder.removesuffix("index.html")
         url = ET.SubElement(sitemap, f"{{{namespace}}}url")
         ET.SubElement(url, f"{{{namespace}}}loc").text = site.rstrip("/") + page_base + route
-        ET.SubElement(url, f"{{{namespace}}}lastmod").text = lastmod
+        if lastmod is not None:
+            ET.SubElement(url, f"{{{namespace}}}lastmod").text = lastmod
     ET.ElementTree(sitemap).write(output / "sitemap.xml", encoding="utf-8", xml_declaration=True)
+
+
+def set_docs_canonicals(output, base, site):
+    for page in (output / "docs").rglob("*.html"):
+        if page.name == "404.html":
+            continue
+        relative = page.relative_to(output).as_posix()
+        canonical = version_contract.stable_canonical_page(output, relative)
+        if canonical == relative:
+            continue
+        address = site.rstrip("/") + base + canonical.removesuffix("index.html")
+        content = page.read_text(encoding="utf-8")
+        content = re.sub(r'(<link\s+rel="canonical"\s+href=")[^"]+', r'\g<1>' + address, content, count=1)
+        content = re.sub(r'(<meta\s+property="og:url"\s+content=")[^"]+', r'\g<1>' + address, content, count=1)
+        page.write_text(content, encoding="utf-8")
 
 
 def publish_shared_index(output, index):
@@ -501,6 +516,8 @@ def build(root, base, site, promotion=None):
         (staging / "channel-marker.json").write_text(marker_text, encoding="utf-8")
         (staging / "version-index.json").write_text(
             version_contract.render_index(index), encoding="utf-8")
+    if not candidate:
+        set_docs_canonicals(output, base, site)
     build_sitemap(output, staging_route if candidate else base, site, bases=bases)
     print(f"Website built at {output}; {len(index['versions'])} channels from exact pinned commits."
           + (f" Candidate probe: {staging_route}" if candidate else ""), flush=True)

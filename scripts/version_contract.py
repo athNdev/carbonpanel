@@ -37,6 +37,18 @@ CHANNEL_NAMES = ("stable", "nightly")
 CHANNEL_DISPLAY = {"stable": "Stable", "nightly": "Nightly"}
 CHANNEL_ROUTES = {"stable": "/docs/", "nightly": "/docs/nightly/"}
 ORGANIZATION_GHCR = "ghcr.io/carbon-mine/carbonpanel"
+
+
+def stable_canonical_page(root, relative):
+    """Use the matching Stable page as canonical for duplicate docs editions."""
+    variant = re.fullmatch(r"docs/(?:nightly|versions/[^/]+)/(.+\.html)", relative)
+    if variant:
+        stable = f"docs/{variant[1]}"
+        if (root / stable).is_file():
+            return stable
+    return relative
+
+
 REGISTRY_REFS = {
     "stable": {
         # OSS-535: latest follows Nightly. Stable consumers use :stable.

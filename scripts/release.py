@@ -1233,12 +1233,8 @@ def exact_main_ci_verified(commit, runs_json=None):
 
 
 def indexable_urls(event_name, before_sha="", changed_paths=()):
-    """Dry-run model of landing.yml's indexable-changes step.
-
-    Only a real push diff yields URLs. A dispatch deploy has no before SHA and
-    therefore yields none, so the deferred IndexNow job has nothing to notify.
-    """
-    if event_name != "push" or not before_sha or set(before_sha) == {"0"}:
+    """Map a genuine publish diff to public discovery URLs."""
+    if event_name not in {"push", "workflow_dispatch"} or not valid_commit(before_sha) or set(before_sha) == {"0"}:
         return []
     found = set()
     docs_prefix = "docs/carbon-panel/src/content/docs/"
@@ -1948,7 +1944,7 @@ def verify_release_history_cli(args):
 
 
 def indexable_urls_cli(args):
-    """Emit JSON URLs for the deferred IndexNow dry-run fixture and workflow."""
+    """Emit JSON URLs for the IndexNow workflow."""
     urls = indexable_urls(args.event, args.before, args.paths.splitlines())
     print(json.dumps(urls, separators=(",", ":")))
     return urls
