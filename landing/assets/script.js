@@ -169,16 +169,46 @@ if (sleepSim) {
 // Interactive Topology node route selector
 const topology = document.querySelector(".topology");
 const nodeButtons = document.querySelectorAll("[data-topology-node]");
+const topologyToggleBtns = document.querySelectorAll("[data-topology-toggle]");
+const topologyHost = document.querySelector("[data-topology-host]");
+const topologyStatus = document.querySelector("[data-topology-status]");
+
 if (topology && nodeButtons.length) {
+  const routes = {
+    local: {
+      host: "survival.example.com",
+      detail: "Local Docker node (same host)",
+    },
+    remote: {
+      host: "modded.example.com",
+      detail: "Remote Docker node (compatible host)",
+    },
+  };
+
+  const selectRoute = (target) => {
+    const route = routes[target];
+    if (!route) return;
+    topology.dataset.activeRoute = target;
+    nodeButtons.forEach((other) => {
+      const active = other.dataset.topologyNode === target;
+      other.classList.toggle("is-selected", active);
+      other.setAttribute("aria-pressed", String(active));
+    });
+    if (topologyHost) topologyHost.textContent = route.host;
+    if (topologyStatus) {
+      topologyStatus.innerHTML = `Active route: <code>${route.host}</code> → Carbon Panel TCP proxy → ${route.detail}`;
+    }
+  };
+
   nodeButtons.forEach((btn) => {
+    btn.addEventListener("click", () => selectRoute(btn.dataset.topologyNode));
+  });
+
+  topologyToggleBtns.forEach((btn) => {
     btn.addEventListener("click", () => {
-      const target = btn.dataset.topologyNode;
-      topology.dataset.activeRoute = target;
-      nodeButtons.forEach((other) => {
-        const active = other === btn;
-        other.classList.toggle("is-selected", active);
-        other.setAttribute("aria-pressed", String(active));
-      });
+      const next =
+        topology.dataset.activeRoute === "local" ? "remote" : "local";
+      selectRoute(next);
     });
   });
 }

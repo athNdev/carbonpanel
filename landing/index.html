@@ -729,10 +729,16 @@
 
           <div
             class="topology"
-            role="img"
-            aria-label="Players connect through the configured proxy to Minecraft server containers. The self-hosted Carbon Panel controller manages a local Docker node and an optional compatible remote Docker node."
+            data-active-route="local"
+            role="region"
+            aria-label="Interactive infrastructure topology"
           >
-            <div class="topology-card topology-players">
+            <button
+              type="button"
+              class="topology-card topology-players topology-interactive"
+              data-topology-toggle
+              title="Click to switch active route"
+            >
               <span class="topology-kicker">Ingress</span>
               <div class="topology-title-row">
                 <svg
@@ -751,10 +757,12 @@
                 </svg>
                 <strong>Players</strong>
               </div>
-              <span class="topology-meta">Hostname routing</span>
-            </div>
+              <span class="topology-meta topology-host" data-topology-host
+                >survival.example.com</span
+              >
+            </button>
 
-            <div class="topology-connector" aria-hidden="true">
+            <div class="topology-connector is-active-flow" aria-hidden="true">
               <span>Player traffic</span>
               <svg viewBox="0 0 120 16" fill="none" preserveAspectRatio="none">
                 <line
@@ -763,18 +771,24 @@
                   x2="112"
                   y2="8"
                   stroke="currentColor"
-                  stroke-width="1.25"
+                  stroke-width="1.5"
+                  stroke-dasharray="6 5"
                 />
                 <path
                   d="M108 4 116 8 108 12"
                   stroke="currentColor"
-                  stroke-width="1.25"
+                  stroke-width="1.5"
                   stroke-linecap="square"
                 />
               </svg>
             </div>
 
-            <div class="topology-card topology-controller">
+            <button
+              type="button"
+              class="topology-card topology-controller topology-interactive"
+              data-topology-toggle
+              title="Click to switch active route"
+            >
               <img
                 src="./assets/brand-mark-light.svg"
                 width="30"
@@ -785,10 +799,10 @@
                 <strong>Carbon Panel</strong>
                 <span class="topology-meta">Controller + TCP Proxy</span>
               </div>
-            </div>
+            </button>
 
             <div class="topology-connectors-split" aria-hidden="true">
-              <div class="topology-connector">
+              <div class="topology-connector is-active-flow">
                 <span>Proxied game traffic</span>
                 <svg
                   viewBox="0 0 120 16"
@@ -801,12 +815,13 @@
                     x2="112"
                     y2="8"
                     stroke="currentColor"
-                    stroke-width="1.25"
+                    stroke-width="1.5"
+                    stroke-dasharray="6 5"
                   />
                   <path
                     d="M108 4 116 8 108 12"
                     stroke="currentColor"
-                    stroke-width="1.25"
+                    stroke-width="1.5"
                     stroke-linecap="square"
                   />
                 </svg>
@@ -888,6 +903,15 @@
                   <span class="topology-meta">Optional host · modded.example.com</span>
                 </div>
               </button>
+            </div>
+
+            <div class="topology-route-bar" role="status">
+              <span class="route-dot" aria-hidden="true"></span>
+              <span class="route-text" data-topology-status
+                >Active route: <code>survival.example.com</code> → Carbon Panel
+                TCP proxy → Local Docker node (same host)</span
+              >
+              <span class="route-hint">Click a node to inspect route</span>
             </div>
           </div>
 
