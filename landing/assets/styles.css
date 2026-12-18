@@ -151,10 +151,43 @@ dl {
 
 /* Header & Navigation */
 .header {
-  position: relative;
-  z-index: 20;
-  border-bottom: 1px solid var(--border);
-  background: var(--bg);
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  background: transparent;
+  transition:
+    background-color 280ms ease,
+    box-shadow 280ms ease;
+}
+
+.header::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 -40px 0;
+  z-index: -1;
+  pointer-events: none;
+  background: linear-gradient(
+    180deg,
+    rgba(16, 16, 15, 0.72) 0%,
+    rgba(16, 16, 15, 0.36) 54%,
+    transparent 100%
+  );
+  transition: opacity 280ms ease;
+}
+
+.header.is-scrolled,
+.header.is-menu-open {
+  background: rgba(20, 20, 19, 0.82);
+  backdrop-filter: blur(14px) saturate(1.1);
+  -webkit-backdrop-filter: blur(14px) saturate(1.1);
+  box-shadow:
+    inset 0 -1px 0 rgba(241, 240, 234, 0.08),
+    0 12px 32px -16px rgba(0, 0, 0, 0.55);
+}
+
+.header.is-scrolled::before,
+.header.is-menu-open::before {
+  opacity: 0;
 }
 
 .nav {
@@ -172,6 +205,7 @@ dl {
 .brand img {
   width: 152px;
   height: auto;
+  filter: drop-shadow(0 1px 10px rgba(10, 10, 10, 0.55));
 }
 
 .nav-links {
@@ -179,7 +213,8 @@ dl {
   align-items: center;
   gap: clamp(14px, 1.8vw, 28px);
   margin-inline-start: auto;
-  color: var(--text-secondary);
+  color: rgba(241, 240, 234, 0.86);
+  text-shadow: 0 1px 10px rgba(10, 10, 10, 0.6);
   font-size: 14px;
 }
 
@@ -429,7 +464,9 @@ h2 {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  min-height: clamp(600px, 76vh, 840px);
+  margin-top: -72px;
+  padding-top: 72px;
+  min-height: clamp(672px, 84vh, 912px);
 }
 
 .hero-backdrop {
@@ -479,8 +516,9 @@ h2 {
     ),
     linear-gradient(
       180deg,
-      rgba(16, 16, 15, 0.24) 0%,
-      transparent 16%,
+      rgba(16, 16, 15, 0.42) 0%,
+      rgba(16, 16, 15, 0.14) 14%,
+      transparent 28%,
       transparent 74%,
       #141414 100%
     );
@@ -2653,7 +2691,12 @@ h2 {
   }
 
   html {
-    scroll-padding-top: 28px;
+    scroll-padding-top: 84px;
+  }
+
+  .hero {
+    margin-top: -64px;
+    padding-top: 64px;
   }
 
   .nav {

@@ -187,8 +187,17 @@ for (const [name, selector, phases] of [
   });
 }
 
+function syncHeaderState() {
+  if (!header) return;
+  header.classList.toggle("is-scrolled", window.scrollY > 24);
+}
+
+syncHeaderState();
+window.addEventListener("scroll", syncHeaderState, { passive: true });
+
 function closeMenu(restoreFocus = false) {
   navigation?.classList.remove("is-open");
+  header?.classList.remove("is-menu-open");
   if (navScrim) navScrim.hidden = true;
   menu?.setAttribute("aria-expanded", "false");
   menu?.setAttribute("aria-label", "Open menu");
@@ -199,6 +208,7 @@ menu?.addEventListener("click", () => {
   const expanded = menu.getAttribute("aria-expanded") === "true";
   const next = !expanded;
   navigation?.classList.toggle("is-open", next);
+  header?.classList.toggle("is-menu-open", next);
   if (navScrim) navScrim.hidden = !next;
   menu.setAttribute("aria-expanded", String(next));
   menu.setAttribute("aria-label", expanded ? "Open menu" : "Close menu");
