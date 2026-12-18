@@ -1423,12 +1423,14 @@ h2 {
 
 .closing-copy h2 {
   font-size: clamp(2rem, 1.35rem + 1.8vw, 3.25rem);
-  line-height: 1.15;
+  line-height: 1.12;
   letter-spacing: -0.035em;
+  text-wrap: balance;
+  max-width: 20ch;
 }
 
 .closing-copy h2 span {
-  color: var(--text-muted);
+  color: var(--text-secondary);
 }
 
 .closing-actions {
