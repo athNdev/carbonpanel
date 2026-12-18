@@ -14,6 +14,9 @@ on:
         description: 'Copy all existing tags from both legacy registries'
         type: boolean
         default: false
+      skip_ghcr_build_tag:
+        description: 'Optional legacy sha- build tag confirmed missing one or more source manifests'
+        type: string
   workflow_run:
     workflows: ['Docker Hub CD', 'Carbon Panel Release']
     types: [completed]
@@ -81,4 +84,11 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Copy verified legacy manifests to organization GHCR
-        run: python3 scripts/registry_mirror.py --registry ghcr --backfill
+        env:
+          SKIP_BUILD_TAG: ${{ github.event_name == 'push' && 'sha-59f3f715edbd6567b7c05ee36c28405582d8cbf5' || inputs.skip_ghcr_build_tag }}
+        run: |
+          args=(--registry ghcr --backfill)
+          if [[ -n "$SKIP_BUILD_TAG" ]]; then
+            args+=(--skip-ghcr-build-tag "$SKIP_BUILD_TAG")
+          fi
+          python3 scripts/registry_mirror.py "${args[@]}"

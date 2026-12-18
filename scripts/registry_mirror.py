@@ -4,7 +4,7 @@ import argparse
 import json
 import re
 import subprocess
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urljoin, urlsplit
 from urllib.request import Request, urlopen
 
 from release import RegistryError, observe_reference, valid_digest
@@ -17,29 +17,58 @@ CHANNELS = ("stable", "nightly", "latest")
 VERSION_INDEX = "https://carbonpanel.dev/version-index.json"
 TAG_PATTERN = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}")
 VERSION_PATTERN = re.compile(r"\d+\.\d+\.\d+(?:-(?:alpha|beta|rc)\.\d+)?")
+BUILD_TAG_PATTERN = re.compile(r"sha-[a-f0-9]{40}")
 
 
 def fetch_json(url, headers=None):
+    data, _ = fetch_page(url, headers)
+    return data
+
+
+def fetch_page(url, headers=None):
     request = Request(url, headers={"User-Agent": "carbonpanel-registry-mirror", **(headers or {})})
     with urlopen(request, timeout=30) as response:
-        if response.headers.get("Link"):
-            raise RegistryError("Unexpected pagination in registry response")
-        return json.load(response)
+        return json.load(response), response.headers.get("Link")
 
 
 def source_tags(source):
     if source == DOCKER_SOURCE:
         repo = source.removeprefix("docker.io/")
-        response = fetch_json(f"https://hub.docker.com/v2/repositories/{repo}/tags/?page_size=100")
-        tags = [entry["name"] for entry in response["results"]]
-        if response["next"] or len(tags) != response["count"]:
-            raise RegistryError("Expected the complete Docker Hub inventory")
+        endpoint = f"https://hub.docker.com/v2/repositories/{repo}/tags/"
+        tags = []
+        page_number = 1
+        while True:
+            response = fetch_json(f"{endpoint}?page_size=100&page={page_number}")
+            tags.extend(entry["name"] for entry in response["results"])
+            if not response["next"]:
+                break
+            if not response["results"]:
+                raise RegistryError("Unexpected empty Docker Hub inventory page")
+            page_number += 1
+        if len(tags) != response["count"]:
+            raise RegistryError("Docker Hub inventory changed during pagination")
     elif source == GHCR_SOURCE:
         repo = source.removeprefix("ghcr.io/")
         params = urlencode({"service": "ghcr.io", "scope": f"repository:{repo}:pull"})
         token = fetch_json(f"https://ghcr.io/token?{params}")["token"]
-        tags = fetch_json(f"https://ghcr.io/v2/{repo}/tags/list?n=100",
-                          {"Authorization": f"Bearer {token}"})["tags"]
+        endpoint = f"https://ghcr.io/v2/{repo}/tags/list"
+        page = f"{endpoint}?n=100"
+        tags = []
+        visited = set()
+        while page:
+            if page in visited:
+                raise RegistryError("Repeated GHCR inventory page")
+            visited.add(page)
+            response, link = fetch_page(page, {"Authorization": f"Bearer {token}"})
+            tags.extend(response["tags"])
+            page = None
+            if link:
+                match = re.fullmatch(r'<([^<>]+)>;\s*rel="next"', link)
+                if not match:
+                    raise RegistryError("Unexpected GHCR inventory pagination link")
+                page = urljoin(endpoint, match[1])
+                if urlsplit(page)._replace(query="", fragment="").geturl() != endpoint:
+                    raise RegistryError("Unexpected GHCR inventory pagination endpoint")
     else:
         raise RegistryError("Unexpected source registry")
     if not tags or len(set(tags)) != len(tags) or any(not TAG_PATTERN.fullmatch(tag) for tag in tags):
@@ -98,12 +127,21 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--registry", choices=("docker", "ghcr"), required=True)
     parser.add_argument("--backfill", action="store_true")
+    parser.add_argument("--skip-ghcr-build-tag", help="Omit one confirmed unpullable legacy build tag")
     args = parser.parse_args()
     if args.registry == "ghcr" and not args.backfill:
         parser.error("GHCR mirroring is a historical backfill")
+    if args.skip_ghcr_build_tag and (
+        args.registry != "ghcr" or not BUILD_TAG_PATTERN.fullmatch(args.skip_ghcr_build_tag)
+    ):
+        parser.error("--skip-ghcr-build-tag requires a GHCR backfill and a full sha- build tag")
     source, target = ((DOCKER_SOURCE, DOCKER_TARGET) if args.registry == "docker"
                       else (GHCR_SOURCE, GHCR_TARGET))
-    plan = plan_copies(source, target, source_tags(source), fetch_json(VERSION_INDEX), args.backfill)
+    tags = source_tags(source)
+    if args.skip_ghcr_build_tag:
+        tags.remove(args.skip_ghcr_build_tag)
+        print(f"Omitting legacy build {source}:{args.skip_ghcr_build_tag} as requested", flush=True)
+    plan = plan_copies(source, target, tags, fetch_json(VERSION_INDEX), args.backfill)
     mirror(source, target, plan)
 
 
