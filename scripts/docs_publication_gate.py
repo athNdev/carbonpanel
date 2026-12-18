@@ -1670,7 +1670,8 @@ def main():
             raise ValueError("Pages baseline resolution failed: " + reason)
     elif args.command == "fetch-prior-pages":
         api, _ = github_api(args.repository)
-        live = urllib.request.urlopen(args.live_url, timeout=60).read()
+        with urllib.request.urlopen(release.public_site_request(args.live_url), timeout=60) as response:
+            live = response.read()
         if args.run_id:
             listing = json.loads(api(
                 f"https://api.github.com/repos/{args.repository}/actions/runs"

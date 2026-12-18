@@ -64,6 +64,15 @@ def legacy_index():
 
 
 class DockerHubDescriptionTests(unittest.TestCase):
+    def test_public_index_requests_identify_the_publication_client(self):
+        def opener(request, timeout):
+            self.assertEqual(request.full_url, description.LIVE_INDEX_URL)
+            self.assertIn("CarbonPanel-Publication", request.get_header("User-agent"))
+            self.assertIsNone(request.get_header("Authorization"))
+            return io.BytesIO(b'{"schema_version": 3}')
+
+        self.assertEqual(description.fetch_live_index(opener=opener), {"schema_version": 3})
+
     def test_generation_is_deterministic_and_within_the_docker_hub_limit(self):
         with tempfile.TemporaryDirectory() as folder:
             first = Path(folder) / "first.md"

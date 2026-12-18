@@ -205,7 +205,7 @@ def fetch_live_index(opener=None, url=LIVE_INDEX_URL, timeout=30):
     """Fetch the published version index that reconciles carbonpanel.dev."""
     opener = opener or urllib.request.urlopen
     try:
-        with opener(url, timeout=timeout) as response:
+        with opener(release_contract.public_site_request(url), timeout=timeout) as response:
             return json.load(response)
     except urllib.error.HTTPError as error:
         raise DescriptionError("live version index returned HTTP " + str(error.code)

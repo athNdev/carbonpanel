@@ -31,3 +31,5 @@ search canonical. The browser publication check verifies that both editions
 remain accessible and that their duplicate roots stay out of the sitemap.
 The website build rewrites legacy project URLs to the transferred repository
 when it renders pinned documentation, preserving the linked commit or tag.
+Release probes identify themselves as Carbon Panel publication clients when
+fetching public Pages artifacts through Cloudflare.

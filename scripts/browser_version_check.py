@@ -26,7 +26,7 @@ from urllib.request import urlopen
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
-from scripts import version_contract as vc  # noqa: E402
+from scripts import release, version_contract as vc  # noqa: E402
 
 SITE = ROOT / ".website-build/site"
 BASE = "https://carbonpanel.dev"
@@ -37,6 +37,11 @@ RETIRED = ("1.0.39", "3.0.0-alpha.1")
 E2E = ROOT / "scripts" / "manual-review" / "e2e"
 DOM_HELPER = E2E / "version-check-dom.mjs"
 BROWSER_WIDTHS = (375, 1440)
+
+
+def fetch_page_file(url, timeout):
+    with urlopen(release.public_site_request(url), timeout=timeout) as response:
+        return response.read()
 
 
 def collect_dom(origin, paths):
@@ -69,9 +74,9 @@ def main():
     if live:
         origin = args.base_url.rstrip("/")
         BASE = origin
-        index = json.loads(urlopen(origin + "/version-index.json", timeout=60).read())
+        index = json.loads(fetch_page_file(origin + "/version-index.json", timeout=60))
         marker_path = None
-        marker = json.loads(urlopen(origin + "/channel-marker.json", timeout=60).read())
+        marker = json.loads(fetch_page_file(origin + "/channel-marker.json", timeout=60))
         server = None
     else:
         index_path = site / "version-index.json"
@@ -118,10 +123,12 @@ def main():
         if not live:
             return (site / path.lstrip("/")).is_file()
         try:
-            urlopen(origin + "/" + path.lstrip("/"), timeout=10)
-            return True
-        except HTTPError:
-            return False
+            with urlopen(release.public_site_request(origin + "/" + path.lstrip("/")), timeout=10):
+                return True
+        except HTTPError as error:
+            if error.code == 404:
+                return False
+            raise
 
 
     def dom(path, width=1440):
@@ -225,13 +232,13 @@ def main():
             for width in (375, 1440):
                 expect(staging, shared_banner("nightly") + [canonical(staging)], width)
             reject(staging, [f'/commit/{nightly_marker["revision"][:7]}"'] + list(RETIRED))
-            served = urlopen(origin + staging + "channel-marker.json", timeout=5).read().decode()
+            served = fetch_page_file(origin + staging + "channel-marker.json", timeout=5).decode()
             if json.loads(served) != marker:
                 failures.append("public staging marker differs from the packaged marker")
             for route in active_routes:
                 absent(route)
             locations = sitemap_locations(
-                urlopen(origin + "/sitemap.xml", timeout=5).read().decode())
+                fetch_page_file(origin + "/sitemap.xml", timeout=5).decode())
             if f"{BASE}{staging}" not in locations:
                 failures.append(f"sitemap.xml: missing staging route {staging}")
             for route in active_routes:
@@ -270,7 +277,7 @@ def main():
                         "/docs/versions/9.9.9/"):
                 absent(bad)
             locations = sitemap_locations(
-                urlopen(origin + "/sitemap.xml", timeout=5).read().decode())
+                fetch_page_file(origin + "/sitemap.xml", timeout=5).decode())
             if f"{BASE}/docs/" not in locations:
                 failures.append("sitemap.xml: missing /docs/")
             for route in ("/docs/nightly/", stable_route):
