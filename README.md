@@ -9,7 +9,7 @@ one at https://mozilla.org/MPL/2.0/.
 -->
 
 <div align="center">
-  <img src="https://raw.githubusercontent.com/carbon-mine/carbonpanel/main/assets/readme/hero.png?v=20261118" alt="Carbon Panel. Your worlds. Yours to run." width="100%" />
+  <img src="https://raw.githubusercontent.com/carbon-mine/carbonpanel/main/assets/readme/hero.png?v=20261219" alt="Carbon Panel. Beautiful, enterprise-grade Minecraft server management. Self-hosted and open-source." width="100%" />
 
   <p><strong>A home for the worlds you make.</strong></p>
   <p>Build your modpacks, look after your servers, and keep every block on your own terms.<br />
@@ -20,12 +20,12 @@ one at https://mozilla.org/MPL/2.0/.
     <a href="https://carbonpanel.dev/">Explore the website</a> &nbsp; · &nbsp;
     <a href="https://carbonpanel.dev/docs/">Documentation</a> &nbsp; · &nbsp;
     <a href="https://github.com/carbon-mine/carbonpanel/releases">Releases</a> &nbsp; · &nbsp;
-    <a href="https://hub.docker.com/r/atharvnaphade/carbonpanel">Docker image</a>
+    <a href="https://hub.docker.com/r/carbonmine/carbon-panel">Docker image</a>
   </p>
 
   <p>
     <a href="https://github.com/carbon-mine/carbonpanel/actions/workflows/ci.yml"><img src="https://github.com/carbon-mine/carbonpanel/actions/workflows/ci.yml/badge.svg" alt="Continuous Integration" /></a>
-    <a href="https://github.com/carbon-mine/carbonpanel/releases"><img src="https://img.shields.io/github/v/release/athNdev/carbonpanel?include_prereleases&label=release&color=555555" alt="Latest release" /></a>
+    <a href="https://github.com/carbon-mine/carbonpanel/releases"><img src="https://img.shields.io/github/v/release/carbon-mine/carbonpanel?include_prereleases&label=release&color=555555" alt="Latest release" /></a>
     <a href="LICENSE.MPL-2.0"><img src="https://img.shields.io/badge/license-MPL--2.0-555555" alt="License: MPL-2.0" /></a>
   </p>
 

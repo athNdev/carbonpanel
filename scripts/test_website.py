@@ -103,13 +103,17 @@ class WebsiteTests(unittest.TestCase):
     def test_subpath_links_and_source_links(self):
         source = '[Config](/configuration/) <iframe src="/api-reference.html"></iframe> ' + \
                  '[External](https://example.com/) git clone https://example.com/repo ' + \
-                 'https://github.com/carbon-mine/carbonpanel/blob/main/README.md'
+                 'https://github.com/athNdev/carbonpanel/blob/main/README.md ' + \
+                 'git clone https://github.com/athndev/carbonpanel.git ' + \
+                 'https://raw.githubusercontent.com/athNdev/carbonpanel/main/README.md'
         result = scoped_links(source, "/docs/", "a" * 40)
         self.assertIn("](/docs/configuration/)", result)
         self.assertIn('src="/docs/api-reference.html"', result)
         self.assertIn("[External](https://example.com/)", result)
         self.assertIn("git clone https://example.com/repo", result)
-        self.assertIn("/blob/" + "a" * 40 + "/README.md", result)
+        self.assertIn("https://github.com/carbon-mine/carbonpanel/blob/" + "a" * 40 + "/README.md", result)
+        self.assertIn("git clone https://github.com/carbon-mine/carbonpanel.git", result)
+        self.assertIn("https://raw.githubusercontent.com/carbon-mine/carbonpanel/main/README.md", result)
         external = "https://github.com/another/project/blob/main/README.md"
         self.assertEqual(scoped_links(external, "/docs/", "a" * 40), external)
 
@@ -180,7 +184,7 @@ class WebsiteTests(unittest.TestCase):
             self.assertIn("github.com/carbon-mine/carbonpanel/blob/main/docs/design-system/README.md", page)
             self.assertNotIn("../../web/carbon-panel/", page)
             self.assertIn('property="og:image"', page)
-            self.assertIn('content="https://carbonpanel.dev/assets/og-design-system.png?v=20261201"', page)
+            self.assertIn('content="https://carbonpanel.dev/assets/og-design-system.png?v=20261219"', page)
             self.assertEqual(
                 (design / "tokens.css").read_bytes(),
                 (root / "web/carbon-panel/src/lib/design-system/tokens.css").read_bytes())

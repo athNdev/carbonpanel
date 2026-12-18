@@ -1452,7 +1452,7 @@ def build_parser():
     state.add_argument("--verify-stable", action="store_true")
     state.add_argument("--require-nightly-parity", action="store_true")
     state.add_argument("--repository",
-                       default=os.environ.get("GITHUB_REPOSITORY", "athNdev/carbonpanel"))
+                       default=os.environ.get("GITHUB_REPOSITORY", "carbon-mine/carbonpanel"))
     receipt = commands.add_parser("verify-docs-receipt")
     receipt.add_argument("--built", required=True)
     receipt.add_argument("--live", required=True)
@@ -1474,7 +1474,7 @@ def build_parser():
     decision.add_argument("--require-publish", action="store_true")
     recheck = commands.add_parser("recheck-main-tip")
     recheck.add_argument("--repository",
-                         default=os.environ.get("GITHUB_REPOSITORY", "athNdev/carbonpanel"))
+                         default=os.environ.get("GITHUB_REPOSITORY", "carbon-mine/carbonpanel"))
     recheck.add_argument("--expected", required=True)
     stamp = commands.add_parser("stamp-publication-receipt")
     stamp.add_argument("--site", required=True)
@@ -1516,7 +1516,7 @@ def build_parser():
     live_receipt.add_argument("--base-url", default="https://carbonpanel.dev")
     baseline = commands.add_parser("pages-baseline")
     baseline.add_argument("--repository",
-                          default=os.environ.get("GITHUB_REPOSITORY", "athNdev/carbonpanel"))
+                          default=os.environ.get("GITHUB_REPOSITORY", "carbon-mine/carbonpanel"))
     prior = commands.add_parser("fetch-prior-pages")
     prior.add_argument("--site", required=True)
     prior.add_argument("--live-url", default=LIVE_INDEX_URL)

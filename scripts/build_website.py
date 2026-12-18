@@ -93,13 +93,17 @@ def export_snapshot(root, revision, destination):
 
 
 def scoped_links(text, docs_base, revision):
-    # Rebase prose and HTML links without changing shell commands or external URLs.
+    # Rebase documentation links and keep the transferred repository's URLs usable.
     text = re.sub(r"(\]\()/(?!/)", lambda m: m[1] + docs_base, text)
     text = re.sub(r"""((?:href|src)=["'])/(?!/)""", lambda m: m[1] + docs_base, text)
     # Starlight hero actions declare links in YAML frontmatter.
     text = re.sub(r"(?m)^(\s*link:\s*)/(?!/)", lambda m: m[1] + docs_base, text)
+    text = re.sub(
+        r"(https://(?:github\.com|raw\.githubusercontent\.com)/)"
+        r"athNdev/(?:carbonpanel|carbon-panel)(?=(?:\.git)?(?:[^\w.-]|$))",
+        r"\g<1>carbon-mine/carbonpanel", text, flags=re.IGNORECASE)
     return re.sub(
-        r"(https://github.com/(?:athNdev/(?:carbonpanel|carbon-panel)|carbon-mine/carbonpanel)/(?:blob|tree)/)main/",
+        r"(https://github.com/carbon-mine/carbonpanel/(?:blob|tree)/)main/",
         lambda m: m[1] + revision + "/", text)
 
 

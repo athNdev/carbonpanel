@@ -29,3 +29,5 @@ checksum and package receipt, and identifies the matching public GHCR artifact.
 Nightly and immutable docs with a matching Stable route use that route as their
 search canonical. The browser publication check verifies that both editions
 remain accessible and that their duplicate roots stay out of the sitemap.
+The website build rewrites legacy project URLs to the transferred repository
+when it renders pinned documentation, preserving the linked commit or tag.
