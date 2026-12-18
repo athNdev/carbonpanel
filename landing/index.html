@@ -908,22 +908,25 @@
               </li>
             </ol>
             <div class="source-command">
-              <span>Source checkout</span>
+              <span>Quick start</span>
               <div>
                 <!-- prettier-ignore -->
-                <code id="install-cmd">git clone https://github.com/athNdev/carbonpanel &amp;&amp; cd carbonpanel</code
+                <pre><code id="install-cmd">git clone https://github.com/athNdev/carbonpanel
+cd carbonpanel
+docker compose up -d</code></pre
                 ><button
                   type="button"
                   aria-label="Copy install command"
                   data-copy="install-cmd"
-                  title="Copy source checkout command"
+                  title="Copy install commands"
                 >
                   Copy
                 </button>
               </div>
               <p>
-                Downloads the repository source. Follow the Docker Compose guide
-                for production deployment.
+                Clones the repository and starts the panel with Docker Compose.
+                Review <code>docker-compose.yml</code> to configure your
+                persistent storage paths.
               </p>
               <span class="copy-status" role="status"></span>
             </div>

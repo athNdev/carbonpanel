@@ -1231,15 +1231,25 @@ h2 {
   display: contents;
 }
 
-.source-command code {
+.source-command pre {
   grid-column: 1 / -1;
   grid-row: 2;
+  margin: 0;
+  min-inline-size: 0;
+}
+
+.source-command pre code {
   display: block;
   min-inline-size: 0;
-  white-space: normal;
+  white-space: pre-wrap;
   overflow-wrap: anywhere;
-  font: 13px/1.7 var(--mono);
+  font: 13px/1.85 var(--mono);
   color: var(--text);
+}
+
+.source-command p code {
+  font: 12px/1.4 var(--mono);
+  color: var(--text-secondary);
 }
 
 .source-command button {
