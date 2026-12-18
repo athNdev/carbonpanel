@@ -59,7 +59,8 @@ administrator account available.
 | `CARBONPANEL_AUTH_OIDC_CLIENT_ID` | Must match the `client_id` in `configuration.yml` |
 | `CARBONPANEL_AUTH_OIDC_CLIENT_SECRET` | The **plaintext** secret — the hashed version is stored in `configuration.yml` |
 | `CARBONPANEL_AUTH_OIDC_REDIRECT_URL` | The callback URL — update `localhost:8080` to your public domain |
-| `CARBONPANEL_AUTH_OIDC_ROLE_CLAIM` | Set to `groups` to read Authelia group membership as Carbon Panel roles |
+| `CARBONPANEL_AUTH_OIDC_ROLE_CLAIM` | Reads Authelia group membership from the `groups` claim |
+| `CARBONPANEL_AUTH_OIDC_ROLE_MAPPING` | Maps provider groups to Panel roles. Review membership before assigning `admin`. |
 
 ## Authelia configuration
 
@@ -68,7 +69,7 @@ administrator account available.
 ### Notable sections
 
 - **`identity_providers.oidc.clients`**: the Carbon Panel OIDC client — `client_secret` is a PBKDF2-SHA512 hash of the plaintext secret
-- **`claims_policies.carbon-panel`**: puts `groups` directly in the ID token so Carbon Panel can read roles without a separate UserInfo call
+- **`claims_policies.carbon-panel`**: puts `groups` directly in the ID token so Carbon Panel can map group membership without a separate UserInfo call
 - **`identity_providers.oidc.jwks`**: an RSA key pair used for signing tokens — generate your own for production
 - **`session.cookies.domain`**: set to `traefik.me` for development — change to your actual domain
 
@@ -106,4 +107,4 @@ The included configuration uses development secrets and self-signed certificates
 - **Generate new JWKS keys**: replace the RSA key pair in `configuration.yml`
 - **Update the session domain**: change `traefik.me` to your actual domain
 - **Update redirect URIs**: change `localhost` entries to your actual domain
-- **Disable local auth** (optional): set `CARBONPANEL_AUTH_LOCAL_ENABLED=false` if you want OIDC-only login
+- Keep a working local administrator sign-in for recovery.

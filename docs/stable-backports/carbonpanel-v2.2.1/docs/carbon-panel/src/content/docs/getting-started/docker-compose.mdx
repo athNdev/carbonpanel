@@ -87,6 +87,8 @@ Use `docker compose stop carbon-panel` to stop the panel, or `docker compose dow
 
 Keep a backup of your Compose file. Before pulling, record the running image’s repository digest or exact release tag so you can roll back. Moving aliases such as `stable` can point to a different image after the upgrade. Before upgrading, use the upgrade script from a [Carbon Panel 2.2.1 checkout](https://github.com/carbon-mine/carbonpanel/tree/carbonpanel-v2.2.1). If you saved just the Compose example above, pass the path to that file with `--compose`. Pass the **host** source of `/app/data` with `--data-dir`. Install `sqlite3` or Python 3 with SQLite support on the host for an online database snapshot.
 
+The helper runs Compose with one file and the default project settings. If you normally use multiple `-f` arguments or a custom project name, take the database snapshot separately and use your existing Compose command and project for the upgrade.
+
 The helper expects the database at `<data-dir>/carbon-panel.db`. If you set a custom `database.path`, take an explicit snapshot with `bash scripts/snapshot-panel-db.sh --data-dir <host-data-directory> --db <host-database-path>` using the [database runbook](https://github.com/carbon-mine/carbonpanel/blob/main/docs/runbook-panel-db-restore.md#upgrade-snapshot-named-operator-script), then follow the target release’s upgrade steps.
 
 ```bash

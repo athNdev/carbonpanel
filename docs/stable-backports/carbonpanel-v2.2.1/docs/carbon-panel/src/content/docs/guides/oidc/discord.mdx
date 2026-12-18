@@ -110,7 +110,7 @@ If you want login restricted to a server **and** want Discord roles to translate
 - CARBONPANEL_AUTH_OIDC_EXTRA_CLAIMS_KEY=roles
 - CARBONPANEL_AUTH_OIDC_EXTRA_CLAIMS_NAME=discord_roles
 - CARBONPANEL_AUTH_OIDC_ROLE_CLAIM=discord_roles
-- CARBONPANEL_AUTH_OIDC_ROLE_MAPPING={"DISCORD_ROLE_ID":"admin","OTHER_ROLE_ID":"moderator"}
+- 'CARBONPANEL_AUTH_OIDC_ROLE_MAPPING={"DISCORD_ROLE_ID":"admin","OTHER_ROLE_ID":"user"}'
 - CARBONPANEL_AUTH_OIDC_REJECT_UNMAPPED=true
 ```
 
@@ -134,4 +134,4 @@ Before deploying to production:
 
 - **Update the redirect URI**: change `localhost:8080` to your public domain in both the compose file and the Discord Developer Portal
 - **HTTPS**: Discord allows `http://localhost` for development, but production deployments should use HTTPS
-- **Disable local auth** (optional): set `CARBONPANEL_AUTH_LOCAL_ENABLED=false` if you want OIDC-only login
+- Keep a working local administrator sign-in for recovery.

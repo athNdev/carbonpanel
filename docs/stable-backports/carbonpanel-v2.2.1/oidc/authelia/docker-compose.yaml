@@ -40,6 +40,7 @@ services:
 
       # Claims and role mapping
       - CARBONPANEL_AUTH_OIDC_ROLE_CLAIM=groups
+      - 'CARBONPANEL_AUTH_OIDC_ROLE_MAPPING={"admin":"admin"}'
     depends_on:
       authelia:
         condition: service_healthy

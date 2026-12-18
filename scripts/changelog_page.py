@@ -129,6 +129,9 @@ def presentation_fingerprint(root=ROOT):
     backports = docs_backports.fingerprint(root)
     if backports:
         payload["stable_docs_backports"] = backports
+        payload["stable_docs_backport_engine_sha256"] = _sha256(
+            _stable_bytes(Path(docs_backports.__file__).read_bytes())
+        )
     return {"fingerprint": _sha256(json.dumps(payload, sort_keys=True).encode("utf-8")),
             "schema_version": 1, "inputs": payload}
 

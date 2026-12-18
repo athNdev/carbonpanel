@@ -39,10 +39,10 @@ To back up a custom selection, enter comma-separated paths relative to the serve
 world, world_nether, world_the_end, server.properties, config
 ```
 
-Paths that don't exist yet (for example, a dimension that hasn't generated) are skipped and noted in the task output rather than failing the backup.
+Missing paths are skipped when at least one selected path exists. The task fails if none of the selected paths exist.
 
 <Aside type="note">
-If the server is running, Carbon Panel pauses world saving (`save-off`), flushes pending writes to disk (`save-all flush`), creates the archive, and then re-enables saving (`save-on`) — so the backup is consistent and your server keeps running. Servers that are offline can be backed up too; just disable **Require Server Online** in the task's Advanced section.
+For a running server, Carbon Panel attempts to pause and flush world saves before archiving. The task output labels the backup **verified quiesced** when both steps succeed, or **crash-consistent** when they cannot be verified. Carbon Panel attempts to resume saves after a successful pause and reports a failure if it cannot. To back up an offline server, turn off **Require Server Online** in the task’s advanced settings.
 </Aside>
 
 ## Backup options

@@ -122,8 +122,8 @@ node's storage, then deploy again.
   server. If the panel runs in Docker, mount it as a volume.
 - Retention is scoped to the task's backup name. Two tasks with different names
   do not prune each other's archives.
-- A restore is not a panel button: stop the server, replace the world folders
-  from the archive, then start it. See
+- In the server’s **Backups** tab, select **Restore** for the archive. Unbind
+  any active World Library binding for the server first. See
   [Restoring a backup](/guides/backups/#restoring-a-backup).
 
 ## Single sign-on
@@ -131,7 +131,7 @@ node's storage, then deploy again.
 - **Redirect loop or `redirect_uri` error.** The identity provider's redirect
   URI must match the panel's public URL exactly, including scheme and path.
 - **`no_mapped_roles` or access denied.** The provider authenticated the user
-  but no role mapping matched. Give the user or group a role in the panel.
+  but no role mapping matched. Map the provider’s claim value to a Carbon Panel role.
 - **Login works but every action is forbidden.** Check the user's roles and
   server-scoped permissions before assuming an OIDC fault.
 

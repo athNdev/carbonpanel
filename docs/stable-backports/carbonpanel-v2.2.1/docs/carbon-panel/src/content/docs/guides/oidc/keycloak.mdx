@@ -53,7 +53,8 @@ administrator account available.
 | `CARBONPANEL_AUTH_OIDC_CLIENT_ID` | Must match the `clientId` in the realm config |
 | `CARBONPANEL_AUTH_OIDC_CLIENT_SECRET` | Must match the `secret` in the realm config — **change this for production** |
 | `CARBONPANEL_AUTH_OIDC_REDIRECT_URL` | The callback URL — update `localhost:8080` to your public domain |
-| `CARBONPANEL_AUTH_OIDC_ROLE_CLAIM` | Set to `groups` to read Keycloak group membership as Carbon Panel roles |
+| `CARBONPANEL_AUTH_OIDC_ROLE_CLAIM` | Reads Keycloak group membership from the `groups` claim |
+| `CARBONPANEL_AUTH_OIDC_ROLE_MAPPING` | Maps provider groups to Panel roles. Review membership before assigning `admin`. |
 
 ## Realm configuration
 
@@ -86,4 +87,4 @@ The included configuration uses development secrets and has no TLS. Before deplo
 - **Change the development credentials**: update the administrator and PostgreSQL credentials. Keep `CARBONPANEL_AUTH_OIDC_CLIENT_SECRET` in sync with the secret set in the active Keycloak client. For a new realm, set the client secret in the seed JSON before first start.
 - **Enable TLS**: put Keycloak behind a reverse proxy with a real certificate and update `CARBONPANEL_AUTH_OIDC_ISSUER_URI` to `https://`
 - **Update redirect URIs**: set the exact HTTPS callback in both the Compose file and the active Keycloak client. For a new realm, set it in the seed JSON before first start.
-- **Disable local auth** (optional): set `CARBONPANEL_AUTH_LOCAL_ENABLED=false` if you want OIDC-only login
+- Keep a working local administrator sign-in for recovery.

@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 from scripts.build_website import (
     build_sitemap,
     export_snapshot,
@@ -75,6 +76,16 @@ class WebsiteTests(unittest.TestCase):
             self.assertEqual(api.read_bytes(), original_api)
             presentation = changelog_page.presentation_fingerprint()["inputs"]
             self.assertIn("docker-compose.yml", presentation["stable_docs_backports"][stable_tag])
+
+    def test_stable_docs_backport_engine_changes_presentation_fingerprint(self):
+        original = changelog_page.presentation_fingerprint()
+        with tempfile.TemporaryDirectory() as temporary:
+            engine = Path(temporary) / "docs_backports.py"
+            engine.write_bytes(Path(docs_backports.__file__).read_bytes() + b"\n# change\n")
+            with patch.object(docs_backports, "__file__", str(engine)):
+                modified = changelog_page.presentation_fingerprint()
+        self.assertNotEqual(original["fingerprint"], modified["fingerprint"])
+        self.assertEqual(original["inputs"]["stable_docs_backports"], modified["inputs"]["stable_docs_backports"])
 
     def test_stable_docs_backport_refuses_product_files(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -601,7 +612,8 @@ class ChannelChangelogTests(unittest.TestCase):
         """Channel state stays with the verified promotion authority, not this gate."""
         payload = changelog_page.presentation_fingerprint()["inputs"]
         self.assertEqual(set(payload), {"declaration", "notes", "generator_sha256",
-                                        "banner_sha256", "stable_docs_backports"})
+                                        "banner_sha256", "stable_docs_backports",
+                                        "stable_docs_backport_engine_sha256"})
         self.assertNotIn("index", payload)
         self.assertNotIn("version", payload)
 

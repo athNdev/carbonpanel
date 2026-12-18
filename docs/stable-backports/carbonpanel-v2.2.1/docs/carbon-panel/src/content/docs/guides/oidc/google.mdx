@@ -19,7 +19,7 @@ import composeFile from '../../../../../../../oidc/google/docker-compose.yaml?ra
 This guide walks through running Carbon Panel with [Google](https://developers.google.com/identity/openid-connect/openid-connect) as an OIDC identity provider. Unlike Keycloak or Authelia, Google is an external cloud provider — no IdP container is needed.
 
 <Aside>
-Google does not include a `groups` claim in its OIDC tokens. Users are assigned Carbon Panel's default roles on first login and can be promoted to admin via the Carbon Panel UI. See [Role mapping](#role-mapping) below for Google Workspace options.
+Carbon Panel grants no SSO roles with the sample configuration alone. Google ID tokens omit group membership. See [Role mapping](#role-mapping) for a Google Workspace example.
 </Aside>
 
 ## Prerequisites
@@ -78,22 +78,21 @@ administrator account available.
 | `CARBONPANEL_AUTH_OIDC_CLIENT_ID` | Your OAuth Client ID from Google Cloud Console |
 | `CARBONPANEL_AUTH_OIDC_CLIENT_SECRET` | Your OAuth Client Secret from Google Cloud Console |
 | `CARBONPANEL_AUTH_OIDC_REDIRECT_URL` | The callback URL — must match exactly what you entered in Google Cloud Console |
-| `CARBONPANEL_AUTH_OIDC_ROLE_CLAIM` | Leave empty for Google — see [Role mapping](#role-mapping) below |
+| `CARBONPANEL_AUTH_OIDC_ROLE_CLAIM` | Set to `hd` for the [Google Workspace mapping](#role-mapping) below |
 
 ## Role mapping
 
 Google's OIDC tokens include standard claims (`sub`, `email`, `name`, `picture`, `hd`) but **not** a `groups` claim. This means automatic group-to-role mapping isn't available out of the box.
 
-**For most setups**: leave `CARBONPANEL_AUTH_OIDC_ROLE_CLAIM` empty. Users get default roles on first login, and an admin can promote them in the Carbon Panel UI.
-
-**For Google Workspace organizations**: you can use the `hd` (hosted domain) claim to map an entire domain to a role:
+For Google Workspace, you can map the verified `hd` (hosted domain) claim to a Panel role. Use this example only if everyone who can sign in from the mapped domain should have the `user` role.
 
 ```yaml
 - CARBONPANEL_AUTH_OIDC_ROLE_CLAIM=hd
-- CARBONPANEL_AUTH_OIDC_ROLE_MAPPING={"yourdomain.com":"admin"}
+- 'CARBONPANEL_AUTH_OIDC_ROLE_MAPPING={"example.com":"user"}'
+- CARBONPANEL_AUTH_OIDC_REJECT_UNMAPPED=true
 ```
 
-This assigns the `admin` role to everyone who logs in from `yourdomain.com`.
+Replace `example.com` with your Workspace domain. Carbon Panel rejects sign-ins outside the mapping. Keep administrative access on the local account, or use an identity provider that can map a dedicated administrator group.
 
 ## Default credentials
 
@@ -111,4 +110,4 @@ Before deploying to production:
 - **Update the redirect URI**: change `localhost:8080` to your public domain in both the compose file and Google Cloud Console
 - **Publish the OAuth consent screen**: while in "Testing" status, only manually added test users can log in
 - **Restrict by organization** (optional): set the consent screen to **Internal** in Google Workspace to limit login to your org
-- **Disable local auth** (optional): set `CARBONPANEL_AUTH_LOCAL_ENABLED=false` if you want OIDC-only login
+- Keep a working local administrator sign-in for recovery.
