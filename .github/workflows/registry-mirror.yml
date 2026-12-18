@@ -2,12 +2,6 @@
 name: Mirror published Panel images
 
 on:
-  # Bootstrap the backfill from this isolated migration branch.
-  push:
-    branches: [codex/carbonmine-registry-mirror]
-    paths:
-      - '.github/workflows/registry-mirror.yml'
-      - 'scripts/registry_mirror.py'
   workflow_dispatch:
     inputs:
       backfill:
@@ -35,8 +29,7 @@ jobs:
     name: Mirror Docker Hub
     if: >-
       github.repository == 'carbon-mine/carbonpanel' &&
-      ((github.event_name == 'push' && github.ref == 'refs/heads/codex/carbonmine-registry-mirror') ||
-      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
       (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.head_repository.full_name == github.repository))
     runs-on: ubuntu-latest
@@ -54,20 +47,19 @@ jobs:
           password: ${{ secrets.DOCKER_HUB_PASSWORD || secrets.DOCKERHUB_TOKEN }}
       - name: Copy verified legacy manifests to Carbon Mine
         env:
-          BACKFILL: ${{ github.event_name == 'push' || inputs.backfill }}
+          BACKFILL: ${{ inputs.backfill }}
         run: |
           args=(--registry docker)
           if [[ "$BACKFILL" == "true" ]]; then
             args+=(--backfill)
           fi
-          python3 scripts/registry_mirror.py "${args[@]}"
+          python3 -m scripts.registry_mirror "${args[@]}"
 
   ghcr:
     name: Backfill GHCR
     if: >-
       github.repository == 'carbon-mine/carbonpanel' &&
-      ((github.event_name == 'push' && github.ref == 'refs/heads/codex/carbonmine-registry-mirror') ||
-      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.backfill))
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.backfill
     runs-on: ubuntu-latest
     timeout-minutes: 25
     permissions:
@@ -85,10 +77,10 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Copy verified legacy manifests to organization GHCR
         env:
-          SKIP_BUILD_TAG: ${{ github.event_name == 'push' && 'sha-59f3f715edbd6567b7c05ee36c28405582d8cbf5' || inputs.skip_ghcr_build_tag }}
+          SKIP_BUILD_TAG: ${{ inputs.skip_ghcr_build_tag }}
         run: |
           args=(--registry ghcr --backfill)
           if [[ -n "$SKIP_BUILD_TAG" ]]; then
             args+=(--skip-ghcr-build-tag "$SKIP_BUILD_TAG")
           fi
-          python3 scripts/registry_mirror.py "${args[@]}"
+          python3 -m scripts.registry_mirror "${args[@]}"

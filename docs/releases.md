@@ -47,11 +47,15 @@ During the Docker Hub namespace transition, existing installations can continue
 pulling from `docker.io/atharvnaphade/carbonpanel`. The mirror workflow copies
 qualified published digests to `docker.io/carbonmine/carbon-panel` after the
 source publication succeeds. It verifies the public version index before
-copying channel aliases and refuses to replace a conflicting version tag.
-Historical backfill also copies the legacy GHCR package to
-`ghcr.io/carbon-mine/carbonpanel`. Keep the legacy tags available for pinned
-installations. Verify public pulls and the registry digests on both namespaces
-before changing defaults in install or updater documentation.
+copying channel aliases. It requires a matching public release manifest before
+adding a new version tag and refuses to replace a conflicting version tag.
+Run **Mirror published Panel images** on `main` with `backfill=true` to copy
+historical tags, including the legacy GHCR package at
+`ghcr.io/athndev/carbonpanel` to `ghcr.io/carbon-mine/carbonpanel`.
+If a legacy build tag is missing a source manifest, record the source error and
+pass the exact `sha-<commit>` in `skip_ghcr_build_tag`. Keep the legacy tags
+available for pinned installations. Verify public pulls and registry digests
+on both namespaces before changing install or updater defaults.
 
 Record the exact stage run, commit, OCI digest, download checksums and
 qualification results before promotion. Use supported install paths and

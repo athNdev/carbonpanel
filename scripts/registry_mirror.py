@@ -1,13 +1,15 @@
+# SPDX-License-Identifier: MPL-2.0
 """Mirror approved Panel manifests without building or writing a legacy tag."""
 
 import argparse
 import json
 import re
 import subprocess
+from urllib.error import HTTPError
 from urllib.parse import urlencode, urljoin, urlsplit
 from urllib.request import Request, urlopen
 
-from release import RegistryError, observe_reference, valid_digest
+from scripts.release import RegistryError, observe_reference, valid_digest
 
 DOCKER_SOURCE = "docker.io/atharvnaphade/carbonpanel"
 DOCKER_TARGET = "docker.io/carbonmine/carbon-panel"
@@ -15,6 +17,7 @@ GHCR_SOURCE = "ghcr.io/athndev/carbonpanel"
 GHCR_TARGET = "ghcr.io/carbon-mine/carbonpanel"
 CHANNELS = ("stable", "nightly", "latest")
 VERSION_INDEX = "https://carbonpanel.dev/version-index.json"
+RELEASE_DOWNLOADS = "https://github.com/carbon-mine/carbonpanel/releases/download"
 TAG_PATTERN = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}")
 VERSION_PATTERN = re.compile(r"\d+\.\d+\.\d+(?:-(?:alpha|beta|rc)\.\d+)?")
 BUILD_TAG_PATTERN = re.compile(r"sha-[a-f0-9]{40}")
@@ -83,7 +86,20 @@ def lookup(reference):
     return details["digest"] if state == "present" else None
 
 
-def plan_copies(source, target, tags, version_index, backfill, observe=lookup):
+def has_public_release(tag, digest):
+    git_tag = f"carbonpanel-v{tag}"
+    try:
+        receipt = fetch_json(f"{RELEASE_DOWNLOADS}/{git_tag}/release-manifest.json")
+    except HTTPError as error:
+        if error.code == 404:
+            return False
+        raise
+    if (receipt.get("git_tag"), receipt.get("semver"), receipt.get("image_digest")) != (git_tag, tag, digest):
+        raise RegistryError(f"{tag} does not match the public release manifest")
+    return True
+
+
+def plan_copies(source, target, tags, version_index, backfill, observe=lookup, published=has_public_release):
     expected = {
         name: version_index["channels"][name]["image"]["digest"]
         for name in ("stable", "nightly")
@@ -107,6 +123,9 @@ def plan_copies(source, target, tags, version_index, backfill, observe=lookup):
         current = observe(f"{target}:{tag}")
         if current and current != digest and (tag not in CHANNELS or target == GHCR_TARGET):
             raise RegistryError(f"Refusing to replace existing tag {target}:{tag}")
+        if not backfill and tag not in CHANNELS and not current and not published(tag, digest):
+            print(f"Awaiting a public release manifest for {source}:{tag}", flush=True)
+            continue
         result.append((tag, digest, current != digest))
     return result
 
