@@ -41,6 +41,18 @@ testing, especially an upgrade with data or configuration changes. An RC that
 embeds its version has different bytes from the final release. Qualify the
 final-version candidate before moving Stable.
 
+### Mirroring published images
+
+During the Docker Hub namespace transition, existing installations can continue
+pulling from `docker.io/atharvnaphade/carbonpanel`. The mirror workflow copies
+qualified published digests to `docker.io/carbonmine/carbon-panel` after the
+source publication succeeds. It verifies the public version index before
+copying channel aliases and refuses to replace a conflicting version tag.
+Historical backfill also copies the legacy GHCR package to
+`ghcr.io/carbon-mine/carbonpanel`. Keep the legacy tags available for pinned
+installations. Verify public pulls and the registry digests on both namespaces
+before changing defaults in install or updater documentation.
+
 Record the exact stage run, commit, OCI digest, download checksums and
 qualification results before promotion. Use supported install paths and
 disposable copies of representative existing installations for upgrade
