@@ -279,8 +279,8 @@ test('server-detail forms reserve the floating bar clearance', () => {
 	);
 	assert.match(
 		route,
-		/scroll-padding-bottom: calc\(\s*var\(--carbon-floating-bar-clearance, 0px\) \+ var\(--carbon-space-4\)/s,
-		'main reserves the bar height for into-view scrolling'
+		/scroll-padding-bottom: max\(\s*var\(--carbon-bottom-inset, 0px\),\s*calc\(\s*var\(--carbon-floating-bar-clearance, 0px\) \+ var\(--carbon-space-4\)\s*\)\s*\)/s,
+		'main reserves the taller of the demo banner and the bar for into-view scrolling'
 	);
 
 	assert.match(settings, /class="server-settings-body/, 'Overview owns a named scrollport');
@@ -329,8 +329,8 @@ test('the page and every form scrollport reserve the bar only while it is mounte
 	);
 	assert.match(
 		route,
-		/:global\(html\[data-carbon-floating-bar-visible\] #carbon-main\)\s*\{\s*scroll-padding-bottom:\s*calc\(\s*var\(--carbon-floating-bar-clearance, 0px\) \+ var\(--carbon-space-4\)/s,
-		'the page scroll container pads only while the bar owns the bottom band'
+		/:global\(html\[data-carbon-floating-bar-visible\] #carbon-main\)\s*\{\s*scroll-padding-bottom:\s*max\(\s*var\(--carbon-bottom-inset, 0px\),\s*calc\(\s*var\(--carbon-floating-bar-clearance, 0px\) \+ var\(--carbon-space-4\)\s*\)\s*\);/s,
+		'the page scroll container pads by the taller of the demo banner and the mounted bar'
 	);
 
 	// The form body is the real scrollport, and its spacer only renders in
