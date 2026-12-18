@@ -2262,39 +2262,57 @@ h2 {
   }
 }
 
-/* Closing Section */
+/* Closing Section — Full-Bleed Atmospheric Horizon */
 .closing {
+  position: relative;
   overflow: clip;
   border-top: 1px solid var(--border);
-  min-height: 400px;
+  min-height: clamp(400px, 42vw, 520px);
   display: flex;
   align-items: center;
-  padding-block: clamp(64px, 7vw, 96px);
+  padding-block: clamp(72px, 8vw, 112px);
 }
 
-.closing-landscape {
+.closing-backdrop {
   position: absolute;
-  width: clamp(560px, 50vw, 960px);
-  aspect-ratio: 3 / 2;
-  right: max(-60px, calc(50% - 860px));
-  top: 50%;
-  transform: translateY(-50%);
-  opacity: 0.88;
-  mask-image:
-    linear-gradient(90deg, transparent 0%, #000 36%, #000 88%, transparent 100%),
-    linear-gradient(180deg, transparent 0%, #000 18%, #000 76%, transparent 100%);
-  mask-composite: intersect;
-  z-index: -1;
+  inset: 0;
+  z-index: 0;
+  background: #141414;
   pointer-events: none;
 }
 
-.closing-landscape img {
+.closing-backdrop img {
   width: 100%;
   height: 100%;
   object-fit: cover;
+  object-position: center 45%;
+}
+
+.closing-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background:
+    linear-gradient(
+      90deg,
+      rgba(16, 16, 15, 0.88) 0%,
+      rgba(16, 16, 15, 0.72) 42%,
+      rgba(16, 16, 15, 0.24) 76%,
+      rgba(16, 16, 15, 0.28) 100%
+    ),
+    linear-gradient(
+      180deg,
+      #141414 0%,
+      rgba(16, 16, 15, 0.12) 18%,
+      rgba(16, 16, 15, 0.12) 82%,
+      #141414 100%
+    );
 }
 
 .closing-copy {
+  position: relative;
+  z-index: 2;
   display: grid;
   grid-template-columns: repeat(12, minmax(0, 1fr));
 }
@@ -2316,10 +2334,12 @@ h2 {
   letter-spacing: -0.035em;
   text-wrap: balance;
   max-width: 20ch;
+  color: #ffffff;
+  text-shadow: 0 2px 18px rgba(10, 10, 10, 0.72);
 }
 
 .closing-copy h2 span {
-  color: var(--text-secondary);
+  color: #d4d2ca;
 }
 
 .closing-actions {
@@ -2695,18 +2715,20 @@ h2 {
   }
 
   .closing {
-    padding-block: 48px 248px;
+    min-height: auto;
+    padding-block: 56px 64px;
     align-items: flex-start;
   }
 
-  .closing-landscape {
-    width: 480px;
-    right: -110px;
-    top: auto;
-    bottom: -24px;
-    transform: none;
-    opacity: 0.78;
-    mask-image: linear-gradient(transparent 0%, #000 34%, #000 90%, transparent 100%);
+  .closing-scrim {
+    background:
+      linear-gradient(
+        180deg,
+        rgba(16, 16, 15, 0.72) 0%,
+        rgba(16, 16, 15, 0.56) 45%,
+        rgba(16, 16, 15, 0.74) 85%,
+        #141414 100%
+      );
   }
 
   .footer-links {
@@ -2753,7 +2775,8 @@ h2 {
   .structural-grid::after,
   .hero-backdrop,
   .hero-scrim,
-  .closing-landscape,
+  .closing-backdrop,
+  .closing-scrim,
   .scroll-progress {
     display: none;
   }
@@ -2865,21 +2888,6 @@ h2 {
         animation: section-reveal linear both;
         animation-timeline: view();
         animation-range: entry 0% entry 20%;
-      }
-
-      @keyframes terrain-drift {
-        from {
-          translate: 0 16px;
-        }
-        to {
-          translate: 0 -20px;
-        }
-      }
-
-      .closing-landscape {
-        animation: terrain-drift linear both;
-        animation-timeline: view();
-        animation-range: cover 0% cover 100%;
       }
     }
   }
