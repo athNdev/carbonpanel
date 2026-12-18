@@ -290,10 +290,10 @@ dl {
 }
 
 .eyebrow {
-  font: 12px/1.5 var(--mono);
+  font: 500 13px/1.5 var(--mono);
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: var(--text-muted);
+  color: var(--text-secondary);
 }
 
 h1 {
@@ -1172,10 +1172,10 @@ h2 {
 }
 
 .guide-label {
-  font: 12px/1.5 var(--mono);
+  font: 500 13px/1.5 var(--mono);
   text-transform: uppercase;
   letter-spacing: 0.08em;
-  color: var(--text-muted);
+  color: var(--text-secondary);
 }
 
 .install-guide ol {
