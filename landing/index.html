@@ -198,7 +198,8 @@
     <link rel="stylesheet" href="./assets/styles.css" />
     <noscript
       ><style>
-        .menu-toggle {
+        .menu-toggle,
+        .hero-carousel-lines {
           display: none;
         }
       </style></noscript
@@ -279,8 +280,66 @@
         </button>
       </nav>
     </header>
+    <div class="nav-scrim" data-nav-scrim hidden aria-hidden="true"></div>
     <main id="main">
-      <section class="hero chapter" aria-labelledby="hero-title">
+      <section
+        class="hero chapter"
+        data-world-state="running"
+        data-hero-carousel
+        aria-labelledby="hero-title"
+      >
+        <div class="hero-backdrop" aria-hidden="true">
+          <img
+            class="hero-slide is-active"
+            src="./assets/worlds/cherry-plaza.webp"
+            srcset="
+              ./assets/worlds/cherry-plaza-1280.webp 1280w,
+              ./assets/worlds/cherry-plaza.webp      2560w
+            "
+            sizes="100vw"
+            width="2560"
+            height="1440"
+            alt=""
+            fetchpriority="high"
+            decoding="async"
+            data-slide-credit="Cherry City by minuyo &amp; Alphaboy98yt (CC BY-SA 4.0)"
+          />
+          <img
+            class="hero-slide"
+            data-src="./assets/worlds/kingdom-keep.webp"
+            data-srcset="./assets/worlds/kingdom-keep-1280.webp 1280w, ./assets/worlds/kingdom-keep.webp 2560w"
+            sizes="100vw"
+            width="2560"
+            height="1440"
+            alt=""
+            decoding="async"
+            data-slide-credit="Kingdom by MCFilms &amp; dennisbuilds (CC BY-SA 4.0)"
+          />
+          <img
+            class="hero-slide"
+            data-src="./assets/worlds/tuscany-villas.webp"
+            data-srcset="./assets/worlds/tuscany-villas-1280.webp 1280w, ./assets/worlds/tuscany-villas.webp 2560w"
+            sizes="100vw"
+            width="2560"
+            height="1440"
+            alt=""
+            decoding="async"
+            data-slide-credit="Tuscany Hills by Zynnphony (CC BY-SA 4.0)"
+          />
+          <img
+            class="hero-slide"
+            data-src="./assets/worlds/mistral-lagoon.webp"
+            data-srcset="./assets/worlds/mistral-lagoon-1280.webp 1280w, ./assets/worlds/mistral-lagoon.webp 2560w"
+            sizes="100vw"
+            width="2560"
+            height="1440"
+            alt=""
+            decoding="async"
+            data-slide-credit="Mistral Bay by Juiceswl (CC BY-SA 4.0)"
+          />
+        </div>
+        <div class="hero-scrim" aria-hidden="true"></div>
+
         <div class="frame hero-grid structural-grid">
           <div class="hero-copy">
             <h1 id="hero-title">
@@ -336,20 +395,8 @@
               >
             </p>
           </div>
-          <div class="hero-object" id="product" data-world-state="running">
+          <div class="hero-object" id="product">
             <h2 class="visually-hidden">Interactive server example</h2>
-            <div class="world-scene" aria-hidden="true">
-              <img
-                class="terrain"
-                src="./assets/graphite-world.webp"
-                width="1536"
-                height="1024"
-                alt=""
-                fetchpriority="high"
-              />
-              <div class="world-entrance"></div>
-              <div class="world-threshold"></div>
-            </div>
             <figure class="product-fragment hero-fragment" id="server-example">
               <figcaption class="fragment-caption">
                 <span class="caption-status"
@@ -371,6 +418,68 @@
             </figure>
           </div>
         </div>
+
+        <div class="frame hero-carousel-bar">
+          <div
+            class="hero-carousel-lines"
+            role="group"
+            aria-label="Background world scenes"
+          >
+            <button
+              class="hero-line-btn"
+              type="button"
+              data-hero-slide="0"
+              aria-label="Show world scene 1 of 4"
+              aria-pressed="true"
+            >
+              <span class="hero-line-track" aria-hidden="true"
+                ><span class="hero-line-fill"></span
+              ></span>
+            </button>
+            <button
+              class="hero-line-btn"
+              type="button"
+              data-hero-slide="1"
+              aria-label="Show world scene 2 of 4"
+              aria-pressed="false"
+            >
+              <span class="hero-line-track" aria-hidden="true"
+                ><span class="hero-line-fill"></span
+              ></span>
+            </button>
+            <button
+              class="hero-line-btn"
+              type="button"
+              data-hero-slide="2"
+              aria-label="Show world scene 3 of 4"
+              aria-pressed="false"
+            >
+              <span class="hero-line-track" aria-hidden="true"
+                ><span class="hero-line-fill"></span
+              ></span>
+            </button>
+            <button
+              class="hero-line-btn"
+              type="button"
+              data-hero-slide="3"
+              aria-label="Show world scene 4 of 4"
+              aria-pressed="false"
+            >
+              <span class="hero-line-track" aria-hidden="true"
+                ><span class="hero-line-fill"></span
+              ></span>
+            </button>
+          </div>
+          <button
+            type="button"
+            class="hero-credit"
+            data-hero-credit
+            data-hero-credit-open
+            aria-haspopup="dialog"
+          >
+            Cherry City by minuyo &amp; Alphaboy98yt (CC BY-SA 4.0)
+          </button>
+        </div>
       </section>
 
       <section
@@ -381,171 +490,76 @@
           Supports all major mod loaders <br />and plugin ecosystems
         </p>
         <ul class="compatibility-list">
-          <li style="--loader-color: #6cc349">
-            <svg
+          <li style="--loader-color: #6bbf3b">
+            <img
               class="loader-icon"
-              width="20"
-              height="20"
-              viewBox="0 0 24 24"
-              fill="none"
+              src="./assets/loaders/vanilla.svg"
+              width="26"
+              height="26"
+              alt=""
               aria-hidden="true"
-            >
-              <path
-                d="M12 3 20 7.5 12 12 4 7.5 12 3Z"
-                fill="#6cc349"
-                fill-opacity="0.28"
-                stroke="#6cc349"
-                stroke-width="1.5"
-                stroke-linejoin="round"
-              />
-              <path
-                d="M4 7.5v9L12 21v-9L4 7.5Z"
-                fill="#9e744e"
-                fill-opacity="0.24"
-                stroke="#9e744e"
-                stroke-width="1.5"
-                stroke-linejoin="round"
-              />
-              <path
-                d="M20 7.5v9L12 21v-9l8-4.5Z"
-                fill="#7d593a"
-                fill-opacity="0.32"
-                stroke="#9e744e"
-                stroke-width="1.5"
-                stroke-linejoin="round"
-              />
-            </svg>
+              decoding="async"
+            />
             <span><strong>Vanilla</strong><small>Core</small></span>
           </li>
-          <li style="--loader-color: #38a3f1">
-            <svg
+          <li style="--loader-color: #428edb">
+            <img
               class="loader-icon"
-              width="20"
-              height="20"
-              viewBox="0 0 24 24"
-              fill="none"
+              src="./assets/loaders/paper.svg"
+              width="26"
+              height="26"
+              alt=""
               aria-hidden="true"
-            >
-              <path
-                d="M21 4 3 11.5l6.5 2.5L19 6l-7.5 9.5V20l3.5-3.5 3.5 1.5L21 4Z"
-                fill="#38a3f1"
-                fill-opacity="0.22"
-                stroke="#4db3ff"
-                stroke-width="1.5"
-                stroke-linejoin="round"
-              />
-            </svg>
+              decoding="async"
+            />
             <span><strong>Paper</strong><small>Plugins</small></span>
           </li>
           <li style="--loader-color: #dbd0b4">
-            <svg
-              class="loader-icon"
-              width="20"
-              height="20"
-              viewBox="0 0 24 24"
-              fill="none"
+            <img
+              class="loader-icon loader-icon-pixel"
+              src="./assets/loaders/fabric.png"
+              width="26"
+              height="26"
+              alt=""
               aria-hidden="true"
-            >
-              <path
-                d="M7 5h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H7"
-                fill="#dbd0b4"
-                fill-opacity="0.2"
-                stroke="#dbd0b4"
-                stroke-width="1.5"
-              />
-              <path
-                d="M5 7a2 2 0 0 1 2-2h2v14H7a2 2 0 0 1-2-2V7Z"
-                fill="#c2b494"
-                fill-opacity="0.35"
-                stroke="#dbd0b4"
-                stroke-width="1.5"
-              />
-              <path
-                d="M12 9h4M12 13h4"
-                stroke="#dbd0b4"
-                stroke-width="1.5"
-                stroke-linecap="round"
-              />
-            </svg>
+              decoding="async"
+            />
             <span><strong>Fabric</strong><small>Mods</small></span>
           </li>
-          <li style="--loader-color: #6b8eb8">
-            <svg
+          <li style="--loader-color: #dfa86a">
+            <img
               class="loader-icon"
-              width="20"
-              height="20"
-              viewBox="0 0 24 24"
-              fill="none"
+              src="./assets/loaders/forge.svg"
+              width="26"
+              height="26"
+              alt=""
               aria-hidden="true"
-            >
-              <path
-                d="M4 8h16v3c0 2.2-1.8 4-4 4h-1l1 4H8l1-4H8c-2.2 0-4-1.8-4-4V8Z"
-                fill="#5c7fa8"
-                fill-opacity="0.28"
-                stroke="#7da3cf"
-                stroke-width="1.5"
-                stroke-linejoin="round"
-              />
-              <path
-                d="M2 10h2M20 10h2"
-                stroke="#dfa86a"
-                stroke-width="1.75"
-                stroke-linecap="round"
-              />
-            </svg>
+              decoding="async"
+            />
             <span><strong>Forge</strong><small>Mods</small></span>
           </li>
-          <li style="--loader-color: #eb7331">
-            <svg
+          <li style="--loader-color: #e58b36">
+            <img
               class="loader-icon"
-              width="20"
-              height="20"
-              viewBox="0 0 24 24"
-              fill="none"
+              src="./assets/loaders/neoforge.svg"
+              width="26"
+              height="26"
+              alt=""
               aria-hidden="true"
-            >
-              <path
-                d="M5 5 9 9h6l4-4v8l-7 6-7-6V5Z"
-                fill="#eb7331"
-                fill-opacity="0.25"
-                stroke="#f28c38"
-                stroke-width="1.5"
-                stroke-linejoin="round"
-              />
-              <path
-                d="M9.5 13h.01M14.5 13h.01"
-                stroke="#ffd09b"
-                stroke-width="2"
-                stroke-linecap="round"
-              />
-            </svg>
+              decoding="async"
+            />
             <span><strong>NeoForge</strong><small>Mods</small></span>
           </li>
-          <li style="--loader-color: #b472e6">
-            <svg
+          <li style="--loader-color: #c55bff">
+            <img
               class="loader-icon"
-              width="20"
-              height="20"
-              viewBox="0 0 24 24"
-              fill="none"
+              src="./assets/loaders/purpur.svg"
+              width="26"
+              height="26"
+              alt=""
               aria-hidden="true"
-            >
-              <rect
-                x="4"
-                y="4"
-                width="16"
-                height="16"
-                fill="#a864d8"
-                fill-opacity="0.24"
-                stroke="#c185ea"
-                stroke-width="1.5"
-              />
-              <path
-                d="M4 12h16M12 4v16"
-                stroke="#c185ea"
-                stroke-width="1.5"
-              />
-            </svg>
+              decoding="async"
+            />
             <span><strong>Purpur</strong><small>Plugins</small></span>
           </li>
         </ul>
@@ -1109,7 +1123,7 @@
             </div>
           </div>
           <div class="craft-copy">
-            <p class="eyebrow">A CLOSER LOOK AT THE CRAFT</p>
+            <p class="eyebrow">A closer look at the craft</p>
             <h2 id="craft-title">
               Obsessively designed,<br />to the very last pixel.
             </h2>
@@ -1150,7 +1164,8 @@
             <h2 id="install-title">Deploy on your own infrastructure</h2>
             <p>
               No hosted account required. Your worlds, SQLite database, and
-              configuration stay on the storage you control under MPL-2.0.
+              configuration stay on the storage you control under
+              <span class="nowrap">MPL-2.0</span>.
             </p>
             <a class="button" href="./docs/getting-started/docker-compose/"
               >Start with Docker Compose
@@ -1403,11 +1418,17 @@ docker compose up -d</code></pre
       <section class="closing chapter" aria-labelledby="closing-title">
         <div class="closing-landscape" aria-hidden="true">
           <img
-            src="./assets/graphite-world.webp"
-            width="1536"
-            height="1024"
+            src="./assets/worlds/kingdom-keep.webp"
+            srcset="
+              ./assets/worlds/kingdom-keep-1280.webp 1280w,
+              ./assets/worlds/kingdom-keep.webp      2560w
+            "
+            sizes="(max-width: 700px) 480px, 960px"
+            width="2560"
+            height="1440"
             alt=""
             loading="lazy"
+            decoding="async"
           />
         </div>
         <div class="frame closing-copy">
@@ -1518,6 +1539,72 @@ docker compose up -d</code></pre
         >
       </div>
     </footer>
+    <dialog
+      class="world-credit-dialog"
+      data-world-credit-dialog
+      aria-labelledby="credit-dialog-title"
+    >
+      <div class="credit-dialog-card">
+        <div class="credit-dialog-head">
+          <div>
+            <p class="eyebrow">World render credits</p>
+            <h2 id="credit-dialog-title">Featured community worlds</h2>
+          </div>
+          <button
+            type="button"
+            class="credit-dialog-close"
+            data-world-credit-close
+            aria-label="Close attribution dialog"
+          >
+            <svg
+              width="16"
+              height="16"
+              viewBox="0 0 16 16"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.5"
+              aria-hidden="true"
+            >
+              <path d="M3 3l10 10M13 3L3 13" />
+            </svg>
+          </button>
+        </div>
+        <div class="credit-dialog-body">
+          <p>
+            Homepage scenery frames are adapted from maps published under
+            <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>
+            via
+            <a href="https://github.com/OvercastCommunity/CommunityMaps">OvercastCommunity/CommunityMaps</a>,
+            captured in Fabric 1.21.1 with Sodium, Iris, Falling Leaves, Subtle
+            Effects, Particular, and Better Leaves, and encoded as 2560×1440 and
+            1280×720 WebP stills.
+          </p>
+          <ul class="credit-world-list">
+            <li>
+              <strong>Cherry City (Cherry Blossom Plaza)</strong>
+              <span>Authors: minuyo &amp; Alphaboy98yt (XML by Eliminate) · Complementary Unbound + Euphoria Patches</span>
+            </li>
+            <li>
+              <strong>Kingdom (Kingdom North Keep)</strong>
+              <span>Authors: MCFilms &amp; dennisbuilds · Photon Shader v1.4</span>
+            </li>
+            <li>
+              <strong>Tuscany Hills (Tuscany Villas)</strong>
+              <span>Author: Zynnphony (XML by zzuf) · Photon Shader v1.4</span>
+            </li>
+            <li>
+              <strong>Mistral Bay (Mistral Lagoon Overlook)</strong>
+              <span>Author: Juiceswl (XML by _Pear) · Photon Shader v1.4 &amp; Wakes</span>
+            </li>
+          </ul>
+          <p class="credit-dialog-foot">
+            Reused image stills remain under CC BY-SA 4.0. Carbon Panel source
+            code stays under MPL-2.0.
+            <a href="./assets/worlds/NOTICE.md">Read full notice</a>
+          </p>
+        </div>
+      </div>
+    </dialog>
     <script src="./assets/script.js" defer></script>
     <!-- fragment:loader -->
   </body>

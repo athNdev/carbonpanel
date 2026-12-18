@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 const menu = document.querySelector(".menu-toggle");
 const navigation = document.querySelector("#navigation");
+const header = document.querySelector(".header");
+const navScrim = document.querySelector("[data-nav-scrim]");
 
 // Only the fixture server island emits this event. The artwork mirrors its
 // completed state; text in the real control remains the status indicator.
@@ -10,6 +12,166 @@ document.addEventListener("carbon-demo-server-state", (event) => {
   if (world)
     world.dataset.worldState = event.detail.running ? "running" : "stopped";
 });
+
+// Hero Community World Backdrop Carousel (line-based indicators)
+const heroCarousel = document.querySelector("[data-hero-carousel]");
+if (heroCarousel) {
+  const carouselBar = heroCarousel.querySelector(".hero-carousel-lines");
+  const slides = Array.from(heroCarousel.querySelectorAll(".hero-slide"));
+  const buttons = Array.from(heroCarousel.querySelectorAll("[data-hero-slide]"));
+  const creditEl = heroCarousel.querySelector("[data-hero-credit]");
+  const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
+  let activeIndex = 0;
+  let timer = 0;
+  let barHovered = false;
+  let barFocused = false;
+
+  const hydrateSlide = (img) => {
+    if (!img || img.dataset.hydrated) return Promise.resolve();
+    img.dataset.hydrated = "1";
+    if (img.dataset.srcset) img.srcset = img.dataset.srcset;
+    if (img.dataset.src) img.src = img.dataset.src;
+    if (img.complete) return Promise.resolve();
+    return new Promise((resolve) => {
+      img.addEventListener("load", resolve, { once: true });
+      img.addEventListener("error", resolve, { once: true });
+    });
+  };
+
+  const warmSlides = () => {
+    slides.forEach((img, idx) => {
+      if (idx > 0) void hydrateSlide(img);
+    });
+  };
+
+  const setSlide = async (index, restartAuto = true) => {
+    const nextIndex = ((index % slides.length) + slides.length) % slides.length;
+    const nextImg = slides[nextIndex];
+    if (nextImg) await hydrateSlide(nextImg);
+    activeIndex = nextIndex;
+    slides.forEach((img, i) => {
+      img.classList.toggle("is-active", i === activeIndex);
+    });
+    buttons.forEach((btn, i) => {
+      const isCurrent = i === activeIndex;
+      btn.setAttribute("aria-pressed", String(isCurrent));
+      if (isCurrent) {
+        const fill = btn.querySelector(".hero-line-fill");
+        if (fill) {
+          fill.style.animation = "none";
+          void fill.offsetWidth;
+          fill.style.animation = "";
+        }
+      }
+    });
+    if (creditEl) {
+      creditEl.textContent = slides[activeIndex]?.dataset.slideCredit || "";
+    }
+    if (restartAuto) scheduleNext();
+  };
+
+  const stopAuto = () => {
+    clearTimeout(timer);
+    timer = 0;
+    heroCarousel.dataset.carouselAuto = "paused";
+  };
+
+  const scheduleNext = () => {
+    clearTimeout(timer);
+    if (barHovered || barFocused || reduceMotion.matches || document.hidden) {
+      heroCarousel.dataset.carouselAuto = "paused";
+      return;
+    }
+    heroCarousel.dataset.carouselAuto = "running";
+    timer = setTimeout(() => void setSlide(activeIndex + 1, true), 9000);
+  };
+
+  buttons.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      void setSlide(Number(btn.dataset.heroSlide), true);
+    });
+    btn.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowRight") {
+        e.preventDefault();
+        const next = (activeIndex + 1) % slides.length;
+        void setSlide(next, true);
+        buttons[next]?.focus();
+      } else if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        const prev = (activeIndex - 1 + slides.length) % slides.length;
+        void setSlide(prev, true);
+        buttons[prev]?.focus();
+      }
+    });
+  });
+
+  if (carouselBar) {
+    carouselBar.addEventListener("pointerenter", (e) => {
+      if (e.pointerType !== "mouse") return;
+      barHovered = true;
+      stopAuto();
+    });
+    carouselBar.addEventListener("pointerleave", (e) => {
+      if (e.pointerType !== "mouse") return;
+      barHovered = false;
+      scheduleNext();
+    });
+    carouselBar.addEventListener("focusin", (e) => {
+      if (e.target instanceof Element && e.target.matches(":focus-visible")) {
+        barFocused = true;
+        stopAuto();
+      }
+    });
+    carouselBar.addEventListener("focusout", (e) => {
+      if (!carouselBar.contains(e.relatedTarget)) {
+        barFocused = false;
+        scheduleNext();
+      }
+    });
+  }
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) stopAuto();
+    else scheduleNext();
+  });
+  reduceMotion.addEventListener("change", () => {
+    if (reduceMotion.matches) stopAuto();
+    else scheduleNext();
+  });
+
+  if ("requestIdleCallback" in window) {
+    requestIdleCallback(warmSlides, { timeout: 2500 });
+  } else {
+    setTimeout(warmSlides, 1800);
+  }
+  scheduleNext();
+}
+
+// Formatted CC BY-SA 4.0 World Attribution Dialog
+const creditDialog = document.querySelector("[data-world-credit-dialog]");
+const creditOpen = document.querySelector("[data-hero-credit-open]");
+const creditClose = document.querySelector("[data-world-credit-close]");
+if (creditDialog && creditOpen) {
+  let creditReturnFocus = null;
+  const openCredit = () => {
+    creditReturnFocus = document.activeElement;
+    document.documentElement.style.overflow = "hidden";
+    creditDialog.showModal();
+    creditClose?.focus();
+  };
+  const closeCredit = () => {
+    if (creditDialog.open) creditDialog.close();
+  };
+  creditOpen.addEventListener("click", openCredit);
+  creditClose?.addEventListener("click", closeCredit);
+  creditDialog.addEventListener("click", (e) => {
+    if (e.target === creditDialog) closeCredit();
+  });
+  creditDialog.addEventListener("close", () => {
+    document.documentElement.style.overflow = "";
+    if (creditReturnFocus instanceof HTMLElement) creditReturnFocus.focus();
+  });
+}
 
 // Each isolated fixture owns its own decorative signal. Payloads carry only
 // allowlisted presentation states; they never drive another demo's data.
@@ -27,6 +189,7 @@ for (const [name, selector, phases] of [
 
 function closeMenu(restoreFocus = false) {
   navigation?.classList.remove("is-open");
+  if (navScrim) navScrim.hidden = true;
   menu?.setAttribute("aria-expanded", "false");
   menu?.setAttribute("aria-label", "Open menu");
   if (restoreFocus) menu?.focus();
@@ -34,9 +197,22 @@ function closeMenu(restoreFocus = false) {
 
 menu?.addEventListener("click", () => {
   const expanded = menu.getAttribute("aria-expanded") === "true";
-  navigation?.classList.toggle("is-open", !expanded);
-  menu.setAttribute("aria-expanded", String(!expanded));
+  const next = !expanded;
+  navigation?.classList.toggle("is-open", next);
+  if (navScrim) navScrim.hidden = !next;
+  menu.setAttribute("aria-expanded", String(next));
   menu.setAttribute("aria-label", expanded ? "Open menu" : "Close menu");
+});
+
+navScrim?.addEventListener("click", () => closeMenu());
+document.addEventListener("pointerdown", (event) => {
+  if (
+    menu?.getAttribute("aria-expanded") === "true" &&
+    header &&
+    !header.contains(event.target)
+  ) {
+    closeMenu();
+  }
 });
 
 navigation
@@ -48,7 +224,7 @@ document.addEventListener("keydown", (event) => {
     closeMenu(true);
 });
 
-matchMedia("(min-width: 701px)").addEventListener("change", (event) => {
+matchMedia("(min-width: 1041px)").addEventListener("change", (event) => {
   if (event.matches) closeMenu();
 });
 
