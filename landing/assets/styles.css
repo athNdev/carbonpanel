@@ -1152,17 +1152,17 @@ h2 {
 
 .topology {
   margin-top: 48px;
-  padding: clamp(24px, 3vw, 40px);
+  padding: clamp(24px, 3vw, 38px);
   display: grid;
   grid-template-columns:
-    minmax(150px, 0.9fr)
-    minmax(84px, 130px)
-    minmax(210px, 1.1fr)
-    minmax(110px, 156px)
-    minmax(230px, 1.3fr);
+    minmax(175px, 0.95fr)
+    minmax(84px, 124px)
+    minmax(230px, 1.15fr)
+    minmax(118px, 152px)
+    minmax(250px, 1.35fr);
   align-items: center;
   gap: 16px;
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border);
   background: var(--bg-elevated);
 }
 
@@ -1227,17 +1227,27 @@ h2 {
 }
 
 .topology-node-btn.is-selected {
-  border-color: var(--accent-blue);
-  background: #1b2230;
-  box-shadow: inset 3px 0 0 var(--accent-blue);
+  border-color: rgba(130, 174, 255, 0.34);
+  background: #1d2027;
+}
+
+.topology-domain {
+  display: block;
+  margin-top: 5px;
+  font: 12px/1.4 var(--mono);
+  color: var(--text-secondary);
+}
+
+.topology-node-btn.is-selected .topology-domain {
+  color: #a6c4ff;
 }
 
 .topology-host {
-  color: #8cb4ff;
+  color: #a6c4ff;
 }
 
 .topology-connector.is-active-flow svg {
-  color: var(--accent-blue);
+  color: rgba(130, 174, 255, 0.65);
 }
 
 .topology-connector.is-active-flow span {
@@ -1250,7 +1260,7 @@ h2 {
   flex-wrap: wrap;
   align-items: center;
   gap: 10px 14px;
-  margin-top: 12px;
+  margin-top: 10px;
   padding-top: 16px;
   border-top: 1px solid var(--border);
   font: 13px/1.5 var(--sans);
@@ -1258,17 +1268,18 @@ h2 {
 }
 
 .route-dot {
-  width: 8px;
-  height: 8px;
-  background: var(--accent-blue);
+  width: 6px;
+  height: 6px;
+  background: rgba(130, 174, 255, 0.85);
   flex-shrink: 0;
 }
 
 .route-text code {
   font: 12px/1.4 var(--mono);
-  color: #a6c8ff;
-  background: rgba(69, 137, 255, 0.14);
-  padding: 2px 6px;
+  color: var(--text);
+  background: rgba(241, 240, 234, 0.06);
+  border: 1px solid var(--border);
+  padding: 2px 7px;
 }
 
 .route-hint {
@@ -1909,11 +1920,8 @@ h2 {
 
 .faq-list details {
   border-bottom: 1px solid var(--border);
-  border-inline-start: 2px solid transparent;
-  padding-inline: 18px;
-  transition:
-    background-color 160ms ease,
-    border-color 180ms ease;
+  padding-inline: 16px;
+  transition: background-color 160ms ease;
 }
 
 .faq-list details:first-of-type {
@@ -1928,7 +1936,6 @@ h2 {
 
 .faq-list details[open] {
   background: var(--surface);
-  border-inline-start-color: var(--accent-blue);
 }
 
 .faq-list summary {
@@ -2476,7 +2483,7 @@ h2 {
 
   .topology .topology-connector.is-active-flow line,
   .topology:hover .topology-connector.is-dashed line {
-    animation: topology-flow 1s linear infinite;
+    animation: topology-flow 1.8s linear infinite;
   }
 
   @supports ((animation-timeline: scroll()) and (animation-timeline: view()) and (animation-range: entry)) {
