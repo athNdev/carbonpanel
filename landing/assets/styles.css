@@ -84,6 +84,7 @@ a {
 
 button {
   cursor: pointer;
+  touch-action: manipulation;
 }
 
 button:focus-visible,
@@ -258,11 +259,13 @@ dl {
   transition: transform 150ms cubic-bezier(0.2, 0, 0, 1);
 }
 
-.button:hover .arrow-up-right,
-.text-link:hover .arrow-up-right,
-.nav-source:hover .arrow-up-right,
-.footer a:hover .arrow-up-right {
-  transform: translate(2px, -2px);
+@media (hover: hover) {
+  .button:hover .arrow-up-right,
+  .text-link:hover .arrow-up-right,
+  .nav-source:hover .arrow-up-right,
+  .footer a:hover .arrow-up-right {
+    transform: translate(2px, -2px);
+  }
 }
 
 .menu-toggle {
@@ -901,9 +904,10 @@ h2 {
 
 .sleep-sim-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 8px 12px;
 }
 
 .sleep-sim-kicker {
@@ -1149,20 +1153,31 @@ h2 {
   transition: opacity 220ms ease;
 }
 
-.topology-card:hover::after,
-.source-command:hover::after {
-  opacity: 1;
+@media (hover: hover) {
+  .topology-card:hover::after,
+  .source-command:hover::after {
+    opacity: 1;
+  }
+
+  .topology-node-btn:hover,
+  .topology-interactive:hover {
+    border-color: rgba(241, 240, 234, 0.34);
+  }
 }
 
 .topology-node-btn,
 .topology-interactive {
   width: 100%;
   cursor: pointer;
+  transition:
+    border-color 180ms ease,
+    background-color 180ms ease,
+    transform 140ms ease;
 }
 
-.topology-node-btn:hover,
-.topology-interactive:hover {
-  border-color: rgba(241, 240, 234, 0.34);
+.topology-node-btn:active,
+.topology-interactive:active {
+  transform: scale(0.985);
 }
 
 .topology-node-btn.is-selected {
@@ -1390,9 +1405,10 @@ h2 {
 
 .specimen-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 6px 12px;
 }
 
 .craft-specimen .diagram-label,
@@ -1423,6 +1439,12 @@ h2 {
   margin: 26px 0 22px;
   cursor: ew-resize;
   user-select: none;
+  touch-action: manipulation;
+}
+
+.specimen-type:focus-visible {
+  outline: 2px solid #0f62fe;
+  outline-offset: 6px;
 }
 
 .specimen-glyph {
@@ -1521,14 +1543,17 @@ h2 {
     box-shadow 150ms ease;
 }
 
-.specimen-swatch:hover,
-.specimen-swatch:focus-visible {
-  transform: translateY(-4px);
-  z-index: 2;
-  box-shadow: 0 8px 16px -6px rgba(0, 0, 0, 0.45);
+@media (hover: hover) {
+  .specimen-swatch:hover {
+    transform: translateY(-4px);
+    z-index: 2;
+    box-shadow: 0 8px 16px -6px rgba(0, 0, 0, 0.45);
+  }
 }
 
 .specimen-swatch:focus-visible {
+  transform: translateY(-4px);
+  z-index: 2;
   outline: 2px solid #0f62fe;
   outline-offset: 2px;
 }
@@ -1539,8 +1564,9 @@ h2 {
 
 .specimen-caption {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
-  gap: 16px;
+  gap: 4px 16px;
   margin-top: 12px;
   font: 11px/1.6 var(--mono);
   color: #656259;
@@ -2175,6 +2201,19 @@ h2 {
     grid-template-columns: 1fr;
   }
 
+  .topology-route-bar {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .route-hint {
+    margin-inline-start: 0;
+  }
+
+  .sleep-sim-actions > button {
+    flex: 1 1 auto;
+  }
+
   .closing {
     padding-block: 48px 220px;
     align-items: flex-start;
@@ -2243,6 +2282,23 @@ h2 {
   }
 }
 
+@media (pointer: coarse) {
+  .sleep-mode-switch button,
+  .sleep-trigger,
+  .sleep-reset,
+  .source-command button {
+    min-height: 44px;
+  }
+
+  .specimen-swatches {
+    height: 44px;
+  }
+
+  .specimen-type {
+    cursor: pointer;
+  }
+}
+
 /* Scroll Progress Hairline & Progressive Scroll-Driven Polish */
 .scroll-progress {
   position: fixed;
@@ -2289,8 +2345,8 @@ h2 {
 
     @keyframes section-reveal {
       from {
-        opacity: 0.25;
-        translate: 0 22px;
+        opacity: 0.65;
+        translate: 0 16px;
       }
       to {
         opacity: 1;
@@ -2298,32 +2354,34 @@ h2 {
       }
     }
 
-    .studio-section .studio-layout,
-    .staging-section .story-grid,
-    .rest-section .rest-grid,
-    .machines-section .frame,
-    .craft-section .craft-grid,
-    .install-section .install-grid,
-    .faq-section .faq-grid {
-      animation: section-reveal linear both;
-      animation-timeline: view();
-      animation-range: entry 0% entry 28%;
-    }
-
-    @keyframes terrain-drift {
-      from {
-        translate: 0 18px;
+    @media (min-width: 701px) {
+      .studio-section .studio-layout,
+      .staging-section .story-grid,
+      .rest-section .rest-grid,
+      .machines-section .frame,
+      .craft-section .craft-grid,
+      .install-section .install-grid,
+      .faq-section .faq-grid {
+        animation: section-reveal linear both;
+        animation-timeline: view();
+        animation-range: entry 0% entry 20%;
       }
-      to {
-        translate: 0 -22px;
-      }
-    }
 
-    .world-scene,
-    .closing-landscape {
-      animation: terrain-drift linear both;
-      animation-timeline: view();
-      animation-range: cover 0% cover 100%;
+      @keyframes terrain-drift {
+        from {
+          translate: 0 16px;
+        }
+        to {
+          translate: 0 -20px;
+        }
+      }
+
+      .world-scene,
+      .closing-landscape {
+        animation: terrain-drift linear both;
+        animation-timeline: view();
+        animation-range: cover 0% cover 100%;
+      }
     }
   }
 }

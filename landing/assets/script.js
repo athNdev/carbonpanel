@@ -250,9 +250,12 @@ if (specimen) {
     if (metrics) metrics.textContent = `WGHT ${wght} · -0.06EM`;
   };
 
+  const presetWeights = [400, 250, 600, 750];
+  let presetIndex = 0;
+
   if (stage) {
     stage.addEventListener("pointermove", (event) => {
-      if (!allowMotion.matches) return;
+      if (event.pointerType !== "mouse" || !allowMotion.matches) return;
       const rect = stage.getBoundingClientRect();
       const ratio = Math.min(
         1,
@@ -262,13 +265,26 @@ if (specimen) {
       setWeight(wght);
     });
 
-    stage.addEventListener("pointerleave", () => {
+    stage.addEventListener("pointerleave", (event) => {
+      if (event.pointerType !== "mouse") return;
       if (!specimen.classList.contains("is-inspecting")) setWeight(400);
     });
 
-    stage.addEventListener("click", () => {
-      const locked = specimen.classList.toggle("is-inspecting");
-      if (!locked) setWeight(400);
+    const cycleInspect = () => {
+      presetIndex = (presetIndex + 1) % presetWeights.length;
+      const nextWeight = presetWeights[presetIndex];
+      const inspecting = presetIndex !== 0;
+      specimen.classList.toggle("is-inspecting", inspecting);
+      stage.setAttribute("aria-pressed", String(inspecting));
+      setWeight(nextWeight);
+    };
+
+    stage.addEventListener("click", cycleInspect);
+    stage.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        cycleInspect();
+      }
     });
   }
 
