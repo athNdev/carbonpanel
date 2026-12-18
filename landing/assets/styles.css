@@ -637,20 +637,20 @@ h2 {
     color 160ms ease;
 }
 
-.compatibility-list li:hover {
-  background: var(--surface-raised);
-  border-color: var(--border-strong);
-  color: var(--text);
+@media (hover: hover) {
+  .compatibility-list li:hover {
+    background: var(--surface-raised);
+    border-color: color-mix(
+      in srgb,
+      var(--loader-color, #f1f0ea) 42%,
+      var(--border-strong)
+    );
+    color: var(--text);
+  }
 }
 
 .loader-icon {
   flex-shrink: 0;
-  color: var(--text-muted);
-  transition: color 160ms ease;
-}
-
-.compatibility-list li:hover .loader-icon {
-  color: var(--text);
 }
 
 .compatibility-list li span {
