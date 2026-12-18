@@ -947,17 +947,82 @@
         aria-labelledby="craft-title"
       >
         <div class="frame craft-grid structural-grid">
-          <div class="craft-specimen" aria-hidden="true">
-            <span class="diagram-label">THE CARBON DESIGN SYSTEM</span>
-            <div class="specimen-type">Ag<span>{ }</span></div>
-            <div class="specimen-rule">
-              <span>INTER</span><span>JETBRAINS MONO</span>
+          <div
+            class="craft-specimen"
+            data-craft-specimen
+            style="--specimen-wght: 400; --specimen-mono-wght: 400"
+          >
+            <div class="specimen-head">
+              <span class="diagram-label">THE CARBON DESIGN SYSTEM</span>
+              <span class="specimen-metrics" data-specimen-metrics
+                >WGHT 400 · -0.06EM</span
+              >
             </div>
-            <div class="specimen-swatches">
-              <i></i><i></i><i></i><i></i><i></i>
+            <div
+              class="specimen-type"
+              data-specimen-stage
+              title="Move cursor to scrub variable weight · Click to toggle redlines"
+            >
+              <span class="specimen-glyph">Ag</span>
+              <span class="specimen-braces">{ }</span>
+              <div class="specimen-guides" aria-hidden="true">
+                <i class="guide-cap"><span>CAP</span></i>
+                <i class="guide-xh"><span>X-H</span></i>
+                <i class="guide-base"><span>BASE</span></i>
+              </div>
+            </div>
+            <div class="specimen-rule">
+              <span>INTER VARIABLE</span><span>JETBRAINS MONO</span>
+            </div>
+            <div
+              class="specimen-swatches"
+              role="group"
+              aria-label="Carbon Panel color tokens"
+            >
+              <button
+                type="button"
+                class="specimen-swatch"
+                style="--swatch: #262626"
+                data-swatch-name="LAYER"
+                data-swatch-hex="#262626"
+                aria-label="Copy Layer token #262626"
+              ></button>
+              <button
+                type="button"
+                class="specimen-swatch"
+                style="--swatch: #393939"
+                data-swatch-name="BORDER"
+                data-swatch-hex="#393939"
+                aria-label="Copy Border token #393939"
+              ></button>
+              <button
+                type="button"
+                class="specimen-swatch"
+                style="--swatch: #a8a8a8"
+                data-swatch-name="MUTED"
+                data-swatch-hex="#A8A8A8"
+                aria-label="Copy Muted token #A8A8A8"
+              ></button>
+              <button
+                type="button"
+                class="specimen-swatch"
+                style="--swatch: #f4f4f4"
+                data-swatch-name="TEXT"
+                data-swatch-hex="#F4F4F4"
+                aria-label="Copy Text token #F4F4F4"
+              ></button>
+              <button
+                type="button"
+                class="specimen-swatch"
+                style="--swatch: #0f62fe"
+                data-swatch-name="ACCENT"
+                data-swatch-hex="#0F62FE"
+                aria-label="Copy Accent token #0F62FE"
+              ></button>
             </div>
             <div class="specimen-caption">
-              <span>SURFACE → ACCENT</span><span>FORM + FUNCTION</span>
+              <span data-swatch-info>SURFACE → ACCENT</span>
+              <span data-swatch-status role="status">FORM + FUNCTION</span>
             </div>
           </div>
           <div class="craft-copy">

@@ -1358,32 +1358,141 @@ h2 {
   border: 1px solid #e5e0d4;
   background: #e9e5da;
   color: #262621;
+  transition:
+    border-color 200ms ease,
+    box-shadow 240ms ease;
 }
 
-.craft-specimen .diagram-label {
+.craft-specimen::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-image:
+    linear-gradient(rgba(15, 98, 254, 0.065) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(15, 98, 254, 0.065) 1px, transparent 1px);
+  background-size: 16px 16px;
+  opacity: 0;
+  transition: opacity 220ms ease;
+}
+
+.craft-specimen:hover::before,
+.craft-specimen.is-inspecting::before {
+  opacity: 1;
+}
+
+.craft-specimen:hover,
+.craft-specimen.is-inspecting {
+  border-color: #d6cfc0;
+  box-shadow: 0 22px 48px -24px rgba(0, 0, 0, 0.65);
+}
+
+.specimen-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.craft-specimen .diagram-label,
+.specimen-metrics {
   font: 11px/1.6 var(--mono);
   letter-spacing: 0.05em;
   color: #656259;
+  font-variant-numeric: tabular-nums;
+}
+
+.specimen-metrics {
+  color: #0f62fe;
+  opacity: 0.72;
+  transition: opacity 180ms ease;
+}
+
+.craft-specimen:hover .specimen-metrics,
+.craft-specimen.is-inspecting .specimen-metrics {
+  opacity: 1;
 }
 
 .specimen-type {
+  position: relative;
   display: flex;
   align-items: baseline;
   justify-content: space-between;
   gap: 12px;
   margin: 26px 0 22px;
+  cursor: ew-resize;
+  user-select: none;
+}
+
+.specimen-glyph {
   font:
     clamp(4.75rem, 2.75rem + 5.5vw, 8.75rem)/1.08 "Inter Variable",
     sans-serif;
+  font-variation-settings: "wght" var(--specimen-wght, 400);
   letter-spacing: -0.06em;
+  transition: font-variation-settings 90ms linear;
 }
 
-.specimen-type span {
+.specimen-braces {
   font:
     clamp(1.5rem, 1rem + 1.4vw, 2.5rem) "JetBrains Mono Variable",
     monospace;
+  font-variation-settings: "wght" var(--specimen-mono-wght, 400);
   color: #716c60;
   letter-spacing: -0.05em;
+  transition:
+    font-variation-settings 90ms linear,
+    color 180ms ease;
+}
+
+.craft-specimen:hover .specimen-braces,
+.craft-specimen.is-inspecting .specimen-braces {
+  color: #0f62fe;
+}
+
+.specimen-guides {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 200ms ease;
+}
+
+.craft-specimen:hover .specimen-guides,
+.craft-specimen.is-inspecting .specimen-guides {
+  opacity: 1;
+}
+
+.specimen-guides i {
+  position: absolute;
+  inset-inline: 0;
+  border-top: 1px dashed rgba(15, 98, 254, 0.42);
+  font-style: normal;
+}
+
+.specimen-guides i span {
+  position: absolute;
+  right: 0;
+  top: -13px;
+  font: 500 9px/1 var(--mono);
+  letter-spacing: 0.06em;
+  color: #0f62fe;
+  background: rgba(233, 229, 218, 0.92);
+  padding: 1px 4px;
+}
+
+.specimen-guides .guide-cap {
+  top: 17%;
+}
+
+.specimen-guides .guide-xh {
+  top: 38%;
+}
+
+.specimen-guides .guide-base {
+  top: 79%;
+  border-top-style: solid;
 }
 
 .specimen-rule {
@@ -1402,24 +1511,30 @@ h2 {
   height: 38px;
 }
 
-.specimen-swatches i {
-  background: #262626;
+.specimen-swatch {
+  background: var(--swatch);
+  border: 0;
+  padding: 0;
+  position: relative;
+  transition:
+    transform 150ms cubic-bezier(0.2, 0, 0, 1),
+    box-shadow 150ms ease;
 }
 
-.specimen-swatches i:nth-child(2) {
-  background: #393939;
+.specimen-swatch:hover,
+.specimen-swatch:focus-visible {
+  transform: translateY(-4px);
+  z-index: 2;
+  box-shadow: 0 8px 16px -6px rgba(0, 0, 0, 0.45);
 }
 
-.specimen-swatches i:nth-child(3) {
-  background: #a8a8a8;
+.specimen-swatch:focus-visible {
+  outline: 2px solid #0f62fe;
+  outline-offset: 2px;
 }
 
-.specimen-swatches i:nth-child(4) {
-  background: #f4f4f4;
-}
-
-.specimen-swatches i:nth-child(5) {
-  background: #0f62fe;
+.specimen-swatch:active {
+  transform: translateY(-1px) scale(0.96);
 }
 
 .specimen-caption {
@@ -1429,6 +1544,11 @@ h2 {
   margin-top: 12px;
   font: 11px/1.6 var(--mono);
   color: #656259;
+}
+
+.specimen-caption [data-swatch-status].is-copied {
+  color: #0f62fe;
+  font-weight: 500;
 }
 
 .craft-copy h2 {

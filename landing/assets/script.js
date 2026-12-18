@@ -229,3 +229,76 @@ if (matchMedia("(pointer: fine)").matches) {
     );
   }
 }
+
+// Craft specimen: live variable-font weight scrub, redline toggle & copyable swatches
+const specimen = document.querySelector("[data-craft-specimen]");
+if (specimen) {
+  const stage = specimen.querySelector("[data-specimen-stage]");
+  const metrics = specimen.querySelector("[data-specimen-metrics]");
+  const info = specimen.querySelector("[data-swatch-info]");
+  const status = specimen.querySelector("[data-swatch-status]");
+  const swatches = specimen.querySelectorAll("[data-swatch-hex]");
+  const allowMotion = matchMedia("(prefers-reduced-motion: no-preference)");
+  let swatchTimer;
+
+  const setWeight = (wght) => {
+    specimen.style.setProperty("--specimen-wght", String(wght));
+    specimen.style.setProperty(
+      "--specimen-mono-wght",
+      String(Math.min(700, Math.max(300, Math.round(wght * 0.9))))
+    );
+    if (metrics) metrics.textContent = `WGHT ${wght} · -0.06EM`;
+  };
+
+  if (stage) {
+    stage.addEventListener("pointermove", (event) => {
+      if (!allowMotion.matches) return;
+      const rect = stage.getBoundingClientRect();
+      const ratio = Math.min(
+        1,
+        Math.max(0, (event.clientX - rect.left) / rect.width)
+      );
+      const wght = Math.round((250 + ratio * 500) / 5) * 5;
+      setWeight(wght);
+    });
+
+    stage.addEventListener("pointerleave", () => {
+      if (!specimen.classList.contains("is-inspecting")) setWeight(400);
+    });
+
+    stage.addEventListener("click", () => {
+      const locked = specimen.classList.toggle("is-inspecting");
+      if (!locked) setWeight(400);
+    });
+  }
+
+  swatches.forEach((btn) => {
+    const label = `${btn.dataset.swatchName} · ${btn.dataset.swatchHex}`;
+    const show = () => {
+      if (info) info.textContent = label;
+    };
+    const resetInfo = () => {
+      if (info) info.textContent = "SURFACE → ACCENT";
+    };
+    btn.addEventListener("mouseenter", show);
+    btn.addEventListener("focus", show);
+    btn.addEventListener("mouseleave", resetInfo);
+    btn.addEventListener("blur", resetInfo);
+    btn.addEventListener("click", async () => {
+      const hex = btn.dataset.swatchHex;
+      if (!status) return;
+      try {
+        await navigator.clipboard.writeText(hex);
+        status.textContent = `COPIED ${hex}`;
+        status.classList.add("is-copied");
+      } catch {
+        status.textContent = hex;
+      }
+      clearTimeout(swatchTimer);
+      swatchTimer = setTimeout(() => {
+        status.textContent = "FORM + FUNCTION";
+        status.classList.remove("is-copied");
+      }, 1600);
+    });
+  });
+}
