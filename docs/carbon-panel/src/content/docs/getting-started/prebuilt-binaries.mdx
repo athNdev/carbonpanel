@@ -55,4 +55,6 @@ Read the target release's upgrade notes. Obtain the snapshot helper from a Carbo
 bash scripts/snapshot-panel-db.sh --data-dir /absolute/path/to/data --db /absolute/path/to/carbon-panel.db
 ```
 
-Keep the verified snapshot, existing data, backups, config file and working directory when replacing the executable. For recovery, see the [database runbook](https://github.com/athNdev/carbonpanel/blob/main/docs/runbook-panel-db-restore.md).
+Before replacing the executable, [verify the snapshot](https://github.com/athNdev/carbonpanel/blob/main/docs/runbook-panel-db-restore.md#verifying-snapshots-without-restoring) with SQLite or Python 3. Proceed only if the integrity check prints `ok`.
+
+Stop the panel, replace the executable, then restart from the same working directory with the existing config. Keep the verified snapshot, data and backups. For recovery, see the [database runbook](https://github.com/athNdev/carbonpanel/blob/main/docs/runbook-panel-db-restore.md).

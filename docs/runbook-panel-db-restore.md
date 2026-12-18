@@ -106,10 +106,10 @@ snapshot above with `--db` first, then recreate with
    Equivalent copy-back:
 
    ```sh
-   cp "$SNAPSHOT" "$DB"
-   rm -f "$DB-wal" "$DB-shm"
+   cp "$SNAPSHOT" "$DB" && rm -f "$DB-wal" "$DB-shm"
    ```
 
+   Keep the panel stopped if copying the snapshot or removing the stale sidecars fails.
    The sidecars are named after the full database path
    (`<database.path>-wal`, `<database.path>-shm`), so a database named
    `panel.db` has `panel.db-wal` and `panel.db-shm`. Do not copy the snapshot
@@ -173,16 +173,19 @@ starting the panel.
 
 If the binary cannot run on the host: stop the panel, verify the snapshot
 first (see [Verifying snapshots without restoring](#verifying-snapshots-without-restoring)),
-move the current database aside, copy the snapshot to `database.path`, and
-delete `<database.path>-wal` and `<database.path>-shm`:
+use the same verified `$SNAP` path from the daily restore steps. Move the current
+database aside, install the snapshot, then remove the stale sidecars:
 
 ```sh
-mv "$DB" "$DB.pre-restore"
-cp "$DATA_DIR/backups/panel-YYYYMMDD.sqlite" "$DB"
-rm -f "$DB-wal" "$DB-shm"
+test -s "$SNAP" && test ! -e "$DB.pre-restore" &&
+  mv "$DB" "$DB.pre-restore" &&
+  cp "$SNAP" "$DB" &&
+  rm -f "$DB-wal" "$DB-shm"
 ```
 
-Never skip the sidecar cleanup.
+If `$DB.pre-restore` already exists, preserve it under a separate name before
+retrying. Keep the panel stopped until the snapshot is installed and stale
+sidecar cleanup succeeds.
 
 ## Rolling back a mistaken restore
 
@@ -191,9 +194,11 @@ panel, move it back to `database.path`, and remove any
 `<database.path>-wal` / `<database.path>-shm` sidecars again:
 
 ```sh
-mv "$DB.pre-restore" "$DB"
-rm -f "$DB-wal" "$DB-shm"
+mv "$DB.pre-restore" "$DB" && rm -f "$DB-wal" "$DB-shm"
 ```
+
+Keep the panel stopped if either command fails. A failed move leaves the
+current database and its sidecars in place.
 
 ## Verifying snapshots without restoring
 

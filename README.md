@@ -197,7 +197,7 @@ Use the published Stable image on a Linux Docker host with Docker Compose.
    docker compose ps carbon-panel
    ```
 
-Open `http://YOUR-HOST:8080` using the Docker host's address and create the first local administrator. Keep the data and backup bind mounts when updating the panel. Use the guide's database snapshot and upgrade steps before pulling a newer image.
+Open `http://YOUR-HOST:8080` using the Docker host's address and create the first local administrator. Keep the data and backup bind mounts when updating the panel. Use the guide's database snapshot and upgrade steps before pulling a newer image. When running the upgrade helper from a repository checkout, pass your standalone file with `--compose` and the host path mounted at `/app/data` with `--data-dir`.
 
 For another installation method, see [prebuilt binaries](https://carbonpanel.dev/docs/getting-started/prebuilt-binaries/), [Proxmox](https://carbonpanel.dev/docs/getting-started/proxmox/), or [building from source](https://carbonpanel.dev/docs/getting-started/build-from-source/). Product release tags and checksums are listed in [release downloads](docs/releases.md).
 
