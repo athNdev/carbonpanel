@@ -472,7 +472,7 @@
 				</div>
 				<div class="unsaved-actions" role="group" aria-label="Unsaved changes actions">
 					<button
-						class="bar-button"
+						class="bar-button schedule-cta"
 						type="button"
 						aria-haspopup="dialog"
 						title="Stage these changes and choose when they apply"
