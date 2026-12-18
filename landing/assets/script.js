@@ -213,17 +213,49 @@ if (topology && nodeButtons.length) {
   });
 }
 
-// Subtle machined specular sheen on fine-pointer cards
-if (matchMedia("(pointer: fine)").matches) {
+// Subtle, damped ambient sheen on fine-pointer cards
+if (
+  matchMedia("(pointer: fine)").matches &&
+  matchMedia("(prefers-reduced-motion: no-preference)").matches
+) {
   for (const card of document.querySelectorAll(
     ".topology-card, .source-command"
   )) {
+    let curX = 0;
+    let curY = 0;
+    let targetX = 0;
+    let targetY = 0;
+    let initialized = false;
+    let rafId = 0;
+
+    const tick = () => {
+      curX += (targetX - curX) * 0.08;
+      curY += (targetY - curY) * 0.08;
+      card.style.setProperty("--mx", `${curX.toFixed(1)}px`);
+      card.style.setProperty("--my", `${curY.toFixed(1)}px`);
+      if (Math.abs(targetX - curX) > 0.4 || Math.abs(targetY - curY) > 0.4) {
+        rafId = requestAnimationFrame(tick);
+      } else {
+        rafId = 0;
+      }
+    };
+
     card.addEventListener(
       "pointermove",
       (event) => {
+        if (event.pointerType !== "mouse") return;
         const rect = card.getBoundingClientRect();
-        card.style.setProperty("--mx", `${event.clientX - rect.left}px`);
-        card.style.setProperty("--my", `${event.clientY - rect.top}px`);
+        const cx = rect.width * 0.5;
+        const cy = rect.height * 0.5;
+        // Dampen travel toward the card center so the sheen drifts lazily.
+        targetX = cx + (event.clientX - rect.left - cx) * 0.55;
+        targetY = cy + (event.clientY - rect.top - cy) * 0.55;
+        if (!initialized) {
+          curX = targetX;
+          curY = targetY;
+          initialized = true;
+        }
+        if (!rafId) rafId = requestAnimationFrame(tick);
       },
       { passive: true }
     );
