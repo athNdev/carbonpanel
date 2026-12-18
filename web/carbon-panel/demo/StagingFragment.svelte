@@ -352,8 +352,12 @@
 		<header class="demo-heading">
 			<div class="demo-identity">
 				<span class="demo-eyebrow">SERVER SETTINGS</span>
-				<h3>Weekend survival</h3>
-				<p>Paper · Minecraft 1.21.1</p>
+				<div class="server-title-row">
+					<h3>Weekend survival</h3>
+					<span class="engine-pill engine-pill-teal">Paper</span>
+					<span class="engine-pill">MC 1.21.1</span>
+				</div>
+				<p>Local Docker node · 20.0 TPS</p>
 			</div>
 			<div class="demo-heading-actions">
 				<CarbonTag type={applying ? 'blue' : 'green'}>
@@ -587,15 +591,21 @@
 		<dl class="runtime-strip" aria-label="Runtime metrics (sample)">
 			<div>
 				<dt>Players</dt>
-				<dd>2<small>/ 20</small></dd>
+				<dd class="is-healthy">2<small>/ 20</small></dd>
 			</div>
 			<div>
 				<dt>CPU</dt>
 				<dd>14<small>%</small></dd>
+				<div class="telemetry-track telemetry-track-sm" aria-hidden="true">
+					<span class="telemetry-fill telemetry-fill-cpu" style="width:14%"></span>
+				</div>
 			</div>
 			<div>
 				<dt>Memory</dt>
 				<dd>3.2<small>/ 6 GiB</small></dd>
+				<div class="telemetry-track telemetry-track-sm" aria-hidden="true">
+					<span class="telemetry-fill telemetry-fill-ram" style="width:53%"></span>
+				</div>
 			</div>
 		</dl>
 
