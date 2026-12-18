@@ -1058,13 +1058,24 @@ a:focus-visible {
 }
 .dialog-layer {
 	position: fixed;
-	z-index: 50;
 	inset: 0;
+	margin: 0;
+	max-width: none;
+	max-height: none;
+	width: 100%;
+	height: 100%;
+	border: 0;
 	display: grid;
 	place-items: center;
 	overflow-y: auto;
+	overscroll-behavior: contain;
 	padding: 16px;
-	background: color-mix(in srgb, var(--background) 76%, transparent);
+	background: transparent;
+	color: var(--foreground);
+}
+.dialog-layer::backdrop {
+	background: rgba(10, 10, 10, 0.78);
+	backdrop-filter: blur(4px);
 }
 .dialog-card {
 	display: flex;
@@ -1083,6 +1094,7 @@ a:focus-visible {
 .dialog-body {
 	min-height: 0;
 	overflow-y: auto;
+	overscroll-behavior: contain;
 }
 .dialog-head {
 	display: flex;

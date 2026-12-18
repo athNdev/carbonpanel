@@ -65,6 +65,7 @@
 	let settingSelect = $state<HTMLSelectElement | null>(null);
 	let scheduledHeading = $state<HTMLElement | null>(null);
 	let appliedHeading = $state<HTMLElement | null>(null);
+	let dialogLayer = $state<HTMLDialogElement | null>(null);
 	let dialogCard = $state<HTMLElement | null>(null);
 	let dialogHeading = $state<HTMLElement | null>(null);
 	let dialogError = $state<HTMLElement | null>(null);
@@ -93,6 +94,20 @@
 	onDestroy(() => cancelTimers());
 	$effect(() => {
 		if (ready) publishDemoState(root, 'staging', phase);
+	});
+	$effect(() => {
+		if (!dialog || !dialogLayer) return;
+		if (typeof dialogLayer.showModal === 'function' && !dialogLayer.open) {
+			dialogLayer.showModal();
+		}
+		const previousOverflow = document.documentElement.style.overflow;
+		document.documentElement.style.overflow = 'hidden';
+		return () => {
+			document.documentElement.style.overflow = previousOverflow;
+			if (dialogLayer?.open && typeof dialogLayer.close === 'function') {
+				dialogLayer.close();
+			}
+		};
 	});
 
 	function cancelTimers() {
@@ -616,9 +631,13 @@
 		{/if}
 
 		{#if dialog}
-			<div
+			<dialog
 				class="dialog-layer"
-				role="presentation"
+				bind:this={dialogLayer}
+				oncancel={(event) => {
+					event.preventDefault();
+					closeDialog();
+				}}
 				onclick={(event) => {
 					if (event.target === event.currentTarget) closeDialog();
 				}}
@@ -811,7 +830,7 @@
 						{/if}
 					</footer>
 				</div>
-			</div>
+			</dialog>
 		{/if}
 
 		<div class="sr-only" role="status">{announcement}</div>
