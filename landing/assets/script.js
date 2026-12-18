@@ -350,3 +350,26 @@ if (specimen) {
     });
   });
 }
+
+// FAQ Expand/Collapse All toggle synced with individual <details>
+const faqList = document.querySelector("[data-faq-list]");
+const faqToggleAll = document.querySelector("[data-faq-toggle-all]");
+if (faqList && faqToggleAll) {
+  const items = [...faqList.querySelectorAll("details")];
+  const syncToggle = () => {
+    const allOpen = items.every((item) => item.open);
+    faqToggleAll.setAttribute("aria-expanded", String(allOpen));
+    faqToggleAll.textContent = allOpen ? "Collapse all" : "Expand all";
+  };
+
+  faqToggleAll.addEventListener("click", () => {
+    const expand = faqToggleAll.getAttribute("aria-expanded") !== "true";
+    items.forEach((item) => {
+      item.open = expand;
+    });
+    syncToggle();
+  });
+
+  items.forEach((item) => item.addEventListener("toggle", syncToggle));
+  syncToggle();
+}
