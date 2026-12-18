@@ -190,6 +190,41 @@ dl {
   color: #ffffff;
 }
 
+.nav-discord {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 12px;
+  background: rgba(88, 101, 242, 0.14);
+  border: 1px solid rgba(88, 101, 242, 0.36);
+  color: #d8dcff;
+  font-weight: 500;
+  transition:
+    background-color 150ms ease,
+    border-color 150ms ease,
+    color 150ms ease;
+}
+
+.nav-discord .discord-icon {
+  color: #7c86ff;
+  flex-shrink: 0;
+  transition: color 150ms ease;
+}
+
+.nav-discord:hover {
+  background: rgba(88, 101, 242, 0.24);
+  border-color: rgba(124, 134, 255, 0.62);
+  color: #ffffff;
+}
+
+.nav-discord:hover .discord-icon {
+  color: #9ea6ff;
+}
+
+.footer .nav-discord {
+  padding: 3px 10px;
+}
+
 .nav-source {
   display: inline-flex;
   align-items: center;
@@ -2165,6 +2200,12 @@ h2 {
 
   .nav-links a {
     padding: 12px 0;
+  }
+
+  .nav-links .nav-discord {
+    align-self: flex-start;
+    margin-block: 6px;
+    padding: 8px 14px;
   }
 
   .nav-links .nav-source {
