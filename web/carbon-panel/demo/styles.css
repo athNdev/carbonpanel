@@ -424,6 +424,28 @@ a:focus-visible {
 	color: var(--accent-text);
 }
 /* Studio: navigation, working surface and a single primary next action. */
+.studio-title-row {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+	margin-top: 5px;
+}
+.studio-title-row h3 {
+	margin: 0;
+}
+.studio-tabs {
+	padding-inline: 22px;
+	background: var(--background);
+}
+.studio-tabs [data-tab] {
+	padding-inline: 16px;
+	height: 44px;
+}
+.studio-side-filters {
+	padding-bottom: 14px;
+	border-bottom: 1px solid var(--border);
+}
 .studio-stage {
 	min-height: 320px;
 	container-type: inline-size;
