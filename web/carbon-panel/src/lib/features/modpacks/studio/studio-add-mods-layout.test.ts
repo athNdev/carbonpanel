@@ -27,7 +27,7 @@ const resultCard = fs.readFileSync(
 test('the pack Add Mods modal renders the shared catalog result card', () => {
 	assert.match(
 		studioPage,
-		/import ModsCatalogResultCard from '\$lib\/mods\/ModsCatalogResultCard\.svelte'/,
+		/import ModsCatalogResultCard from '\$lib\/features\/mods\/ModsCatalogResultCard\.svelte'/,
 		'the studio modal must use the shared card, not a local row copy'
 	);
 	assert.match(
