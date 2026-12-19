@@ -70,12 +70,24 @@ class WebsiteTests(unittest.TestCase):
                 docs_backports.apply(vc.ROOT, snapshot, {"channel": channel, "tag": tag})
                 self.assertEqual(compose.read_bytes(), original_compose)
             docs_backports.apply(vc.ROOT, snapshot, {"channel": "stable", "tag": stable_tag})
-            self.assertIn("carbonpanel:2.2.1", compose.read_text(encoding="utf-8"))
+            self.assertIn("image: carbonmine/carbon-panel:2.2.1", compose.read_text(encoding="utf-8"))
             guide = snapshot / docs_backports.CONTENT / "getting-started/docker-compose.mdx"
             self.assertIn("## Choose a network mode", guide.read_text(encoding="utf-8"))
             self.assertEqual(api.read_bytes(), original_api)
             presentation = changelog_page.presentation_fingerprint()["inputs"]
             self.assertIn("docker-compose.yml", presentation["stable_docs_backports"][stable_tag])
+
+    def test_current_install_examples_use_carbon_mine_registries(self):
+        docs = vc.ROOT / "docs/carbon-panel/src/content/docs"
+        compose = (vc.ROOT / "docker-compose.yml").read_text(encoding="utf-8")
+        self.assertIn("image: carbonmine/carbon-panel:stable", compose)
+        for path in (docs / "getting-started/docker-compose.mdx",
+                     docs / "getting-started/proxmox.mdx"):
+            guide = path.read_text(encoding="utf-8")
+            self.assertIn("carbonmine/carbon-panel", guide)
+            self.assertIn("ghcr.io/carbon-mine/carbonpanel", guide)
+            self.assertNotIn("atharvnaphade/carbonpanel", guide)
+            self.assertNotIn("ghcr.io/athndev/carbonpanel", guide)
 
     def test_nightly_docs_backport_only_applies_to_matching_commit(self):
         with tempfile.TemporaryDirectory() as temporary:
