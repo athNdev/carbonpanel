@@ -14,6 +14,7 @@ import (
 	"path"
 	"time"
 
+	"github.com/athNdev/carbon-panel/internal/activity"
 	storage "github.com/athNdev/carbon-panel/internal/db"
 	"github.com/athNdev/carbon-panel/internal/nodestorage"
 	"github.com/athNdev/carbon-panel/internal/operation"
@@ -243,7 +244,7 @@ func compensateRecoveredPublication(ctx context.Context, store *storage.Store, s
 		if cfg.BatchID != batch.ID {
 			continue
 		}
-		if _, err := store.RevertStagedConfigApplyToStaged(ctx, cfg.ID); err != nil {
+		if _, err := transitionBatchConfig(ctx, store, cfg.ID, activity.EventStagedConfigRevert); err != nil {
 			return fmt.Errorf("restage config %s after uncertain publication: %w", cfg.ID, err)
 		}
 	}
