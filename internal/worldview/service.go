@@ -96,8 +96,32 @@ func (s *Service) ListWorldViewTargets(ctx context.Context, _ *connect.Request[v
 		}
 		target, _, _ := s.targetFor(ctx, server, nil, &budget)
 		targets = append(targets, target)
+		if s.deps.Native == nil {
+			continue
+		}
+		// Bukkit-style servers keep the Nether, End and custom dimensions as
+		// sibling save folders rather than subfolders of the primary level.
+		// The confined accessor reports only folders with level.dat + region/;
+		// each becomes its own server-local target so the existing World View
+		// link and session flow can open it without a new RPC field.
+		for _, level := range s.deps.Native.siblingLevels(ctx, server) {
+			sibling, _, _ := s.targetFor(ctx, server, &v1.WorldRef{
+				Kind: v1.WorldRef_KIND_SERVER_LOCAL, ServerId: server.ID, LevelName: level,
+			}, &budget)
+			sibling.Name = siblingTargetName(server.Name, level)
+			targets = append(targets, sibling)
+		}
 	}
 	return connect.NewResponse(&v1.ListWorldViewTargetsResponse{Targets: targets}), nil
+}
+
+// siblingTargetName keeps sibling cards distinguishable from the primary
+// world when the console renders several targets for one server.
+func siblingTargetName(serverName, level string) string {
+	if strings.TrimSpace(serverName) == "" {
+		return level
+	}
+	return serverName + " (" + level + ")"
 }
 
 func (s *Service) GetWorldViewStatus(ctx context.Context, req *connect.Request[v1.GetWorldViewStatusRequest]) (*connect.Response[v1.GetWorldViewStatusResponse], error) {
