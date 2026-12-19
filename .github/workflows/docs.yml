@@ -78,6 +78,14 @@ jobs:
         run: python3 scripts/build_website.py
       - name: Check every local route, asset and version route
         run: python3 scripts/check_website.py
+      - name: Validate generated OpenAPI documents
+        run: |
+          python3 -m venv "$RUNNER_TEMP/openapi-validator"
+          validator="$RUNNER_TEMP/openapi-validator/bin"
+          "$validator/pip" install 'openapi-spec-validator==0.9.0'
+          mapfile -d '' schemas < <(find .website-build/site -name schemav1.yaml -type f -print0)
+          test "${#schemas[@]}" -gt 0
+          "$validator/openapi-spec-validator" "${schemas[@]}"
       - name: Validate rendered and packaged outputs with the atomic check
         run: python3 scripts/version_bump.py prepare --check --site .website-build/site
       # The switcher/banner regression is a real-browser gate on the SAME exact
