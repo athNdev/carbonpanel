@@ -454,7 +454,8 @@ After applying the rules, run:
 python3 scripts/check_website_headers.py
 ```
 
-The probe performs fresh HTTPS requests to the homepage and both default
+The same probe is available in the Website Checks workflow using the
+`verify_live_headers` dispatch input. The probe performs fresh HTTPS requests to the homepage and both default
 documentation channels from a foreign test origin. It verifies single header
 values along with the credential and cookie policy. Inspect the page in a
 browser for CSP violations and exercise the interactive previews. If rollback

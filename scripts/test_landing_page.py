@@ -168,7 +168,7 @@ class LandingPageTests(unittest.TestCase):
         styles = (root / "landing/assets/styles.css").read_text(encoding="utf-8")
         self.assertIn('setProperty("--hero-slide-duration", `${slideDuration}ms`)', script)
         self.assertIn(
-            "setTimeout(() => void setSlide(activeIndex + 1, true, true), slideDuration)", script
+            "setTimeout(() => void setSlide(activeIndex + 1, { automatic: true }), slideDuration)", script
         )
         self.assertIn("transform var(--hero-slide-duration, 0s) linear", styles)
         self.assertIn("animation: hero-line-progress var(--hero-slide-duration) linear", styles)

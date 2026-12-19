@@ -5,7 +5,6 @@
 import json
 from pathlib import Path
 import re
-from urllib.error import URLError
 from urllib.request import Request, urlopen
 
 
@@ -20,13 +19,14 @@ def check_headers(headers, expected):
         wanted = operation["value"]
         if name == "strict-transport-security" and len(values) == 1:
             match = re.match(r"max-age=(\d+)(?:\s*;|$)", values[0], re.IGNORECASE)
-            if match and int(match[1]) >= 86400:
+            minimum = re.fullmatch(r"max-age=(\d+)", wanted)
+            if match and minimum and int(match[1]) >= int(minimum[1]):
                 continue
         if values != [wanted]:
             errors.append(f"expected a single {name} header matching the site policy")
     if headers.get_all("Set-Cookie"):
         errors.append("public HTML sets a cookie")
-    if any(value.lower() == "true"
+    if any(value.strip().lower() == "true"
            for value in headers.get_all("Access-Control-Allow-Credentials", [])):
         errors.append("public HTML permits credentialed CORS")
     return errors
@@ -51,9 +51,11 @@ def main():
             with urlopen(request, timeout=15) as response:
                 if response.geturl().rstrip("/") != (SITE + path).rstrip("/"):
                     errors = ["unexpected redirect"]
+                elif response.status != 200 or response.headers.get_content_type() != "text/html":
+                    errors = ["expected a successful HTML response"]
                 else:
                     errors = check_headers(response.headers, expected)
-        except (OSError, URLError):
+        except OSError:
             errors = ["could not fetch HTTPS response"]
         print(f"{path}: " + ("; ".join(errors) if errors else "pass"))
         passed &= not errors

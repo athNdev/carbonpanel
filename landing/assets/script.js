@@ -54,7 +54,7 @@ if (heroCarousel) {
     });
   };
 
-  const setSlide = async (index, restartAuto = true, automatic = false) => {
+  const setSlide = async (index, { automatic = false } = {}) => {
     const request = ++selection;
     clearTimeout(timer);
     const nextIndex = ((index % slides.length) + slides.length) % slides.length;
@@ -80,7 +80,7 @@ if (heroCarousel) {
     if (creditEl) {
       creditEl.textContent = slides[activeIndex]?.dataset.slideCredit || "";
     }
-    if (restartAuto) scheduleNext();
+    scheduleNext();
   };
 
   const stopAuto = () => {
@@ -96,24 +96,24 @@ if (heroCarousel) {
       return;
     }
     heroCarousel.dataset.carouselAuto = "running";
-    timer = setTimeout(() => void setSlide(activeIndex + 1, true, true), slideDuration);
+    timer = setTimeout(() => void setSlide(activeIndex + 1, { automatic: true }), slideDuration);
   };
 
   buttons.forEach((btn) => {
     btn.addEventListener("click", () => {
-      void setSlide(Number(btn.dataset.heroSlide), true);
+      void setSlide(Number(btn.dataset.heroSlide));
     });
     btn.addEventListener("keydown", (e) => {
       const focusedIndex = Number(btn.dataset.heroSlide);
       if (e.key === "ArrowRight") {
         e.preventDefault();
         const next = (focusedIndex + 1) % slides.length;
-        void setSlide(next, true);
+        void setSlide(next);
         buttons[next]?.focus();
       } else if (e.key === "ArrowLeft") {
         e.preventDefault();
         const prev = (focusedIndex - 1 + slides.length) % slides.length;
-        void setSlide(prev, true);
+        void setSlide(prev);
         buttons[prev]?.focus();
       }
     });
