@@ -172,10 +172,10 @@ Quiet surfaces, clear states and a shared set of foundations.
 ## Release channels
 
 - **Stable** — `:stable` and `:latest` follow tested releases. Pin an exact release
-  tag or digest for repeatable installs. See [Stable docs](https://carbonpanel.dev/docs/)
+  tag or digest for repeatable installs. See [Stable documentation](https://carbonpanel.dev/docs/)
   and [releases](https://github.com/carbon-mine/carbonpanel/releases).
 - **Nightly** — `:nightly` follows qualified main builds and can contain changes
-  ahead of Stable. See the [Nightly docs](https://carbonpanel.dev/docs/nightly/).
+  ahead of Stable. See the [Nightly documentation](https://carbonpanel.dev/docs/nightly/).
 
 Prereleases never move `stable` or `latest`.
 
