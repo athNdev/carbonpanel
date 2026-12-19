@@ -20,7 +20,7 @@ const studioPage = fs.readFileSync(
 	'utf-8'
 );
 const resultCard = fs.readFileSync(
-	path.resolve(import.meta.dirname, '../../../mods/ModsCatalogResultCard.svelte'),
+	path.resolve(import.meta.dirname, '../../mods/ModsCatalogResultCard.svelte'),
 	'utf-8'
 );
 
