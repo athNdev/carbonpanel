@@ -106,9 +106,19 @@ class WebsiteTests(unittest.TestCase):
                 docs_backports.apply(root, root / "snapshot", context)
                 self.assertEqual(target.read_text(encoding="utf-8"), "original")
 
-            docs_backports.apply(root, root / "snapshot", {"channel": "nightly", "commit": pin})
-            self.assertEqual(target.read_text(encoding="utf-8"), "copyable example")
-            self.assertIn(page.as_posix(), docs_backports.fingerprint(root, channel="nightly")[pin])
+            alias = "c" * 40
+            manifest = root / docs_backports.NIGHTLY_DIRECTORY / docs_backports.NIGHTLY_ALIASES
+            manifest.write_text(json.dumps({alias: pin}), encoding="utf-8")
+            for revision in (pin, alias):
+                target.write_text("original", encoding="utf-8")
+                docs_backports.apply(root, root / "snapshot", {"channel": "nightly", "commit": revision})
+                self.assertEqual(target.read_text(encoding="utf-8"), "copyable example")
+            fingerprint = docs_backports.fingerprint(root, channel="nightly")
+            self.assertIn(page.as_posix(), fingerprint[pin])
+            self.assertEqual(fingerprint[alias], {"shares_backport_with": pin})
+            manifest.write_text(json.dumps({alias: "d" * 40}), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "existing backport"):
+                docs_backports.apply(root, root / "snapshot", {"channel": "nightly", "commit": alias})
 
     def test_stable_docs_backport_engine_changes_presentation_fingerprint(self):
         original = changelog_page.presentation_fingerprint()
